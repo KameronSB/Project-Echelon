@@ -1,0 +1,24 @@
+mod product;
+
+use bevy::{
+    DefaultPlugins,
+    app::{App, PluginGroup},
+    window::{Window, WindowPlugin},
+};
+
+fn main() {
+    eprintln!(
+        "Starting Project Echelon with ech_core {}.",
+        ech_core::version()
+    );
+
+    App::new()
+        .add_plugins(DefaultPlugins.set(WindowPlugin {
+            primary_window: Some(Window {
+                title: product::window_title().to_owned(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }))
+        .run();
+}

@@ -1,0 +1,12 @@
+[package]
+name = "ech_mapgen"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ech_core.workspace = true
+
+[lints]
+workspace = true
