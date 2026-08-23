@@ -2,6 +2,10 @@
 
 //! Authoritative, engine-independent domain code for Project Echelon.
 
+mod micro_hex;
+
+pub use micro_hex::MicroHexCoord;
+
 /// Returns the current `ech_core` package version.
 #[must_use]
 pub const fn version() -> &'static str {
