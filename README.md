@@ -14,14 +14,14 @@ These candidates are provisional and are not used in package names, stable APIs,
 The repository currently contains:
 
 - A three-crate Cargo workspace with a committed dependency lockfile.
-- Engine-independent micro-hex coordinates, including neighbours, distance, rings, radius queries, lines, and serialization.
-- An exact deterministic partition of micro hexes into 61-cell, radius-4 macro regions.
+- Engine-independent micro-hex coordinates with full-range `u64` distance, checked and stably ordered neighbour/ring/radius enumeration, exact integer-rounded lines, and serialization.
+- An exact deterministic partition of micro hexes into 61-cell, radius-4 macro regions, with checked coordinate-producing APIs at `i32` boundaries.
 - A Bevy 0.19 presentation prototype showing a radius-10 map of 331 raised flat-top hexes.
 - Deterministic synthetic plains, hills, and mountains with shared materials, lighting, and an angled orthographic camera.
-- Operational-map camera controls for panning, zooming, rotating, dragging, and resetting the view.
+- Operational-map camera controls for panning, zooming, rotating, dragging, and resetting the view, with an effective camera floor at least 0.5 world units above the highest synthetic terrain.
 - Mouse hover and click selection with distinct highlights and a development coordinate/elevation readout.
 - An offline map-generation placeholder; GIS generation and ingestion are not implemented.
-- Automated tests for coordinate invariants, macro ownership, bidirectional world-space layout, map-boundary rejection, the product title, and the map-generator command.
+- Automated tests for full-range coordinate extremes and ordering, exact line and macro rounding, bidirectional world-space layout, map-boundary rejection, combined camera input, concrete terrain values, selection-state and material precedence, the product title, and the map-generator command.
 
 ## Workspace
 

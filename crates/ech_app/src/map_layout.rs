@@ -29,7 +29,7 @@ pub(crate) fn micro_hex_at_world_xz(world: Vec2) -> Option<MicroHexCoord> {
     let r = scaled_z / SQRT_3 - 0.5 * q;
     let coord = round_fractional_axial(q, r)?;
 
-    (MicroHexCoord::new(0, 0).distance_to(coord) <= MAP_RADIUS).then_some(coord)
+    (MicroHexCoord::new(0, 0).distance_to(coord) <= u64::from(MAP_RADIUS)).then_some(coord)
 }
 
 fn round_fractional_axial(q: f32, r: f32) -> Option<MicroHexCoord> {
@@ -88,7 +88,10 @@ mod tests {
     fn every_generated_centre_round_trips() {
         let origin = MicroHexCoord::new(0, 0);
 
-        for coord in origin.within_radius(MAP_RADIUS) {
+        for coord in origin
+            .checked_within_radius(MAP_RADIUS)
+            .expect("the generated map fits the coordinate domain")
+        {
             assert_eq!(
                 micro_hex_at_world_xz(micro_hex_center_xz(coord)),
                 Some(coord)
@@ -101,7 +104,10 @@ mod tests {
         let base = MicroHexCoord::new(-4, 7);
         let base_world = micro_hex_center_xz(base);
 
-        for neighbour in base.neighbours() {
+        for neighbour in base
+            .checked_neighbours()
+            .expect("test coordinate has representable neighbours")
+        {
             let neighbour_world = micro_hex_center_xz(neighbour);
             assert_eq!(
                 micro_hex_at_world_xz(base_world.lerp(neighbour_world, 0.499)),

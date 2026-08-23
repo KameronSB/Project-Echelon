@@ -32,6 +32,29 @@ pub(crate) struct MapSelection {
     selected: Option<MicroHexCoord>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TileHighlight {
+    Base,
+    Hovered,
+    Selected,
+}
+
+fn apply_primary_click(selection: &mut MapSelection, just_pressed: bool) {
+    if just_pressed {
+        selection.selected = selection.hovered;
+    }
+}
+
+fn tile_highlight(selection: MapSelection, coord: MicroHexCoord) -> TileHighlight {
+    if selection.selected == Some(coord) {
+        TileHighlight::Selected
+    } else if selection.hovered == Some(coord) {
+        TileHighlight::Hovered
+    } else {
+        TileHighlight::Base
+    }
+}
+
 #[derive(Resource)]
 struct SelectionMaterials {
     hovered: Handle<StandardMaterial>,
@@ -99,9 +122,10 @@ fn update_selected_hex(
     mouse_buttons: Res<ButtonInput<MouseButton>>,
     mut selection: ResMut<MapSelection>,
 ) {
-    if mouse_buttons.just_pressed(MouseButton::Left) {
-        selection.selected = selection.hovered;
-    }
+    apply_primary_click(
+        &mut selection,
+        mouse_buttons.just_pressed(MouseButton::Left),
+    );
 }
 
 fn apply_selection_materials(
@@ -114,12 +138,10 @@ fn apply_selection_materials(
     }
 
     for (tile, mut material) in &mut tiles {
-        let desired = if selection.selected == Some(tile.coord()) {
-            selection_materials.selected.clone()
-        } else if selection.hovered == Some(tile.coord()) {
-            selection_materials.hovered.clone()
-        } else {
-            tile.base_material()
+        let desired = match tile_highlight(*selection, tile.coord()) {
+            TileHighlight::Base => tile.base_material(),
+            TileHighlight::Hovered => selection_materials.hovered.clone(),
+            TileHighlight::Selected => selection_materials.selected.clone(),
         };
         if material.0 != desired {
             material.0 = desired;
@@ -160,9 +182,108 @@ fn selection_readout(selected: Option<MicroHexCoord>, elevation: Option<f32>) ->
 
 #[cfg(test)]
 mod tests {
+    use bevy::prelude::*;
     use ech_core::MicroHexCoord;
 
-    use super::selection_readout;
+    use crate::terrain::TerrainTile;
+
+    use super::{
+        MapSelection, SelectionMaterials, TileHighlight, apply_primary_click,
+        apply_selection_materials, selection_readout, tile_highlight,
+    };
+
+    #[test]
+    fn click_selects_hovered_hex_persists_and_clears_outside() {
+        let first = MicroHexCoord::new(-4, 7);
+        let second = MicroHexCoord::new(2, -3);
+        let mut selection = MapSelection {
+            hovered: Some(first),
+            selected: None,
+        };
+
+        apply_primary_click(&mut selection, true);
+        assert_eq!(selection.selected, Some(first));
+
+        selection.hovered = Some(second);
+        apply_primary_click(&mut selection, false);
+        assert_eq!(selection.selected, Some(first));
+
+        selection.hovered = None;
+        apply_primary_click(&mut selection, true);
+        assert_eq!(selection.selected, None);
+    }
+
+    #[test]
+    fn selected_highlight_wins_and_cleared_state_restores_base() {
+        let selected = MicroHexCoord::new(-4, 7);
+        let hovered = MicroHexCoord::new(2, -3);
+        let unrelated = MicroHexCoord::new(0, 0);
+        let selection = MapSelection {
+            hovered: Some(selected),
+            selected: Some(selected),
+        };
+
+        assert_eq!(tile_highlight(selection, selected), TileHighlight::Selected);
+
+        let selection = MapSelection {
+            hovered: Some(hovered),
+            selected: Some(selected),
+        };
+        assert_eq!(tile_highlight(selection, selected), TileHighlight::Selected);
+        assert_eq!(tile_highlight(selection, hovered), TileHighlight::Hovered);
+        assert_eq!(tile_highlight(selection, unrelated), TileHighlight::Base);
+        assert_eq!(
+            tile_highlight(MapSelection::default(), selected),
+            TileHighlight::Base
+        );
+    }
+
+    #[test]
+    fn material_system_prioritises_selection_and_restores_base_handle() {
+        let coord = MicroHexCoord::new(-4, 7);
+        let mut assets = Assets::<StandardMaterial>::default();
+        let base = assets.add(StandardMaterial::default());
+        let hovered = assets.add(StandardMaterial::default());
+        let selected = assets.add(StandardMaterial::default());
+        let mut app = App::new();
+        app.insert_resource(MapSelection {
+            hovered: Some(coord),
+            selected: Some(coord),
+        });
+        app.insert_resource(SelectionMaterials {
+            hovered: hovered.clone(),
+            selected: selected.clone(),
+        });
+        let tile = app
+            .world_mut()
+            .spawn((
+                TerrainTile::new(coord, 1.15, base.clone()),
+                MeshMaterial3d(base.clone()),
+            ))
+            .id();
+        app.add_systems(Update, apply_selection_materials);
+
+        app.update();
+        assert_eq!(
+            app.world()
+                .entity(tile)
+                .get::<MeshMaterial3d<StandardMaterial>>()
+                .unwrap()
+                .0,
+            selected
+        );
+
+        *app.world_mut().resource_mut::<MapSelection>() = MapSelection::default();
+        app.update();
+        assert_eq!(
+            app.world()
+                .entity(tile)
+                .get::<MeshMaterial3d<StandardMaterial>>()
+                .unwrap()
+                .0,
+            base
+        );
+    }
 
     #[test]
     fn readout_reports_no_selection() {

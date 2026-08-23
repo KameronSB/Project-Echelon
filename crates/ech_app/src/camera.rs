@@ -7,8 +7,11 @@ use bevy::{
     prelude::*,
 };
 
+use crate::terrain::MAX_SYNTHETIC_TERRAIN_HEIGHT;
+
 const DEFAULT_VIEWPORT_HEIGHT: f32 = 44.0;
-const DEFAULT_MIN_CAMERA_HEIGHT: f32 = 2.7;
+const TERRAIN_CLEARANCE: f32 = 0.5;
+const DEFAULT_MIN_CAMERA_HEIGHT: f32 = MAX_SYNTHETIC_TERRAIN_HEIGHT + TERRAIN_CLEARANCE;
 const SAFE_MIN_PITCH: f32 = 0.05;
 const SAFE_MAX_PITCH: f32 = FRAC_PI_2 - 0.05;
 const MIN_ORBIT_DISTANCE: f32 = 0.1;
@@ -28,7 +31,7 @@ impl Plugin for OperationalCameraPlugin {
 ///
 /// Applications can insert a customized value before adding
 /// [`OperationalCameraPlugin`]. The controller sanitizes ranges before use so
-/// malformed settings cannot place the camera below the configured floor or
+/// malformed settings cannot place the camera below the terrain clearance or
 /// produce a non-positive orthographic scale.
 #[derive(Clone, Debug, Resource)]
 pub(crate) struct OperationalCameraSettings {
@@ -60,7 +63,6 @@ impl Default for OperationalCameraSettings {
             initial_yaw: 39.0_f32.to_radians(),
             initial_pitch: 40.0_f32.to_radians(),
             orbit_distance: 52.0,
-            // The current terrain reaches 2.2 world units high.
             minimum_camera_height: DEFAULT_MIN_CAMERA_HEIGHT,
             minimum_pitch: 25.0_f32.to_radians(),
             maximum_pitch: 75.0_f32.to_radians(),
@@ -81,6 +83,11 @@ impl Default for OperationalCameraSettings {
 impl OperationalCameraSettings {
     fn viewport_height(&self) -> f32 {
         positive_finite_or(self.viewport_height, DEFAULT_VIEWPORT_HEIGHT)
+    }
+
+    fn effective_camera_floor(&self) -> f32 {
+        finite_or(self.minimum_camera_height, DEFAULT_MIN_CAMERA_HEIGHT)
+            .max(DEFAULT_MIN_CAMERA_HEIGHT)
     }
 
     fn pitch_bounds(&self) -> (f32, f32) {
@@ -342,7 +349,7 @@ fn camera_transform(
         pitch: settings.clamp_pitch(controller.pitch),
         ..controller
     };
-    let floor = finite_or(settings.minimum_camera_height, DEFAULT_MIN_CAMERA_HEIGHT);
+    let floor = settings.effective_camera_floor();
     let configured_distance =
         positive_finite_or(settings.orbit_distance, MIN_ORBIT_DISTANCE).max(MIN_ORBIT_DISTANCE);
     let distance_needed_for_floor =
@@ -455,6 +462,44 @@ mod tests {
         );
     }
 
+    fn combined_input_trajectory(frame_rate: u32) -> (Vec3, f32, Vec2, f32) {
+        let settings = OperationalCameraSettings::default();
+        let delta_seconds = 1.0 / frame_rate as f32;
+        let mut target = Vec3::ZERO;
+        let mut yaw = 0.73;
+        let mut pan_velocity = Vec2::ZERO;
+        let mut yaw_velocity = 0.0;
+
+        for _ in 0..frame_rate * 3 {
+            let yaw_before_rotation = yaw;
+            let (next_yaw, next_yaw_velocity, yaw_delta) = keyboard_rotation_step(
+                yaw,
+                yaw_velocity,
+                1.0,
+                settings.keyboard_rotation_speed,
+                settings.keyboard_rotation_response,
+                delta_seconds,
+            );
+            yaw = next_yaw;
+            yaw_velocity = next_yaw_velocity;
+
+            let movement_yaw = super::normalized_yaw(yaw_before_rotation + yaw_delta * 0.5);
+            let (next_pan_velocity, displacement) = keyboard_pan_step(
+                movement_yaw,
+                pan_velocity,
+                Vec2::new(0.65, 1.0),
+                settings.keyboard_pan_speed,
+                1.0,
+                settings.keyboard_pan_response,
+                delta_seconds,
+            );
+            pan_velocity = next_pan_velocity;
+            target += displacement;
+        }
+
+        (target, yaw, pan_velocity, yaw_velocity)
+    }
+
     #[test]
     fn camera_relative_basis_stays_horizontal_and_does_not_invert() {
         let cases = [
@@ -506,6 +551,20 @@ mod tests {
 
         assert!((one_frame_yaw - quarter_yaw).abs() <= EPSILON);
         assert!((one_frame_velocity - quarter_velocity).abs() <= EPSILON);
+    }
+
+    #[test]
+    fn combined_pan_and_rotation_are_stable_across_frame_rates() {
+        const TRAJECTORY_EPSILON: f32 = 0.005;
+
+        let (target_30, yaw_30, pan_velocity_30, yaw_velocity_30) = combined_input_trajectory(30);
+        let (target_144, yaw_144, pan_velocity_144, yaw_velocity_144) =
+            combined_input_trajectory(144);
+
+        assert!(target_30.distance(target_144) <= TRAJECTORY_EPSILON);
+        assert!((yaw_30 - yaw_144).abs() <= TRAJECTORY_EPSILON);
+        assert!(pan_velocity_30.distance(pan_velocity_144) <= TRAJECTORY_EPSILON);
+        assert!((yaw_velocity_30 - yaw_velocity_144).abs() <= TRAJECTORY_EPSILON);
     }
 
     #[test]
@@ -568,10 +627,24 @@ mod tests {
         assert!(controller.pitch <= maximum_pitch);
         assert!(reset_zoom >= minimum_zoom);
         assert!(reset_zoom <= maximum_zoom);
-        assert!(transform.translation.y >= settings.minimum_camera_height);
+        assert!(transform.translation.y >= settings.effective_camera_floor());
         assert!(transform.translation.is_finite());
         assert_eq!(controller.local_pan_velocity, Vec2::ZERO);
         assert_eq!(controller.yaw_velocity, 0.0);
+    }
+
+    #[test]
+    fn configured_floor_cannot_drop_camera_into_synthetic_terrain() {
+        let settings = OperationalCameraSettings {
+            initial_target: Vec3::new(0.0, -20.0, 0.0),
+            orbit_distance: 0.1,
+            minimum_camera_height: -100.0,
+            ..OperationalCameraSettings::default()
+        };
+        let transform = camera_transform(settings.initial_state(), &settings);
+
+        assert!(transform.translation.y >= settings.effective_camera_floor());
+        assert!(transform.translation.y >= super::DEFAULT_MIN_CAMERA_HEIGHT);
     }
 
     #[test]
@@ -596,7 +669,7 @@ mod tests {
         let (minimum_zoom, maximum_zoom) = settings.zoom_bounds();
 
         assert!(transform.translation.is_finite());
-        assert!(transform.translation.y >= settings.minimum_camera_height);
+        assert!(transform.translation.y >= settings.effective_camera_floor());
         assert!(scale.is_finite());
         assert!(scale >= minimum_zoom && scale <= maximum_zoom);
     }

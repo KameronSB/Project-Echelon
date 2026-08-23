@@ -7,6 +7,7 @@ use crate::map_layout::{HEX_SIDE, MAP_RADIUS, SQRT_3, micro_hex_center_xz};
 
 const HALF_SQRT_3: f32 = SQRT_3 * 0.5;
 const INV_SQRT_3: f32 = 0.577_350_26;
+pub(crate) const MAX_SYNTHETIC_TERRAIN_HEIGHT: f32 = 2.2;
 
 pub(crate) struct TerrainPlugin;
 
@@ -49,6 +50,18 @@ pub(crate) struct TerrainTile {
 }
 
 impl TerrainTile {
+    pub(crate) fn new(
+        coord: MicroHexCoord,
+        elevation: f32,
+        base_material: Handle<StandardMaterial>,
+    ) -> Self {
+        Self {
+            coord,
+            elevation,
+            base_material,
+        }
+    }
+
     pub(crate) const fn coord(&self) -> MicroHexCoord {
         self.coord
     }
@@ -96,7 +109,11 @@ fn setup_terrain(
         }),
     };
 
-    for coord in MicroHexCoord::new(0, 0).within_radius(MAP_RADIUS) {
+    let Some(map_coords) = MicroHexCoord::new(0, 0).checked_within_radius(MAP_RADIUS) else {
+        error!("synthetic map radius does not fit the micro-hex coordinate domain");
+        return;
+    };
+    for coord in map_coords {
         let center = micro_hex_center_xz(coord);
         let appearance = terrain_appearance(coord);
         let base_material = terrain_materials.for_kind(appearance.kind);
@@ -108,11 +125,7 @@ fn setup_terrain(
                 appearance.height,
                 1.0,
             )),
-            TerrainTile {
-                coord,
-                elevation: appearance.height,
-                base_material,
-            },
+            TerrainTile::new(coord, appearance.height, base_material),
         ));
     }
 
@@ -142,7 +155,7 @@ fn terrain_appearance(coord: MicroHexCoord) -> TerrainAppearance {
         },
         _ => TerrainAppearance {
             kind: TerrainKind::Mountains,
-            height: 2.2,
+            height: MAX_SYNTHETIC_TERRAIN_HEIGHT,
         },
     }
 }
@@ -226,7 +239,8 @@ fn hex_column_mesh() -> Mesh {
 #[cfg(test)]
 mod tests {
     use super::{
-        MAP_RADIUS, SQRT_3, TerrainAppearance, TerrainKind, micro_hex_center_xz, terrain_appearance,
+        MAP_RADIUS, MAX_SYNTHETIC_TERRAIN_HEIGHT, SQRT_3, TerrainAppearance, TerrainKind,
+        micro_hex_center_xz, terrain_appearance,
     };
     use bevy::prelude::Vec2;
     use ech_core::MicroHexCoord;
@@ -262,7 +276,10 @@ mod tests {
         let center_coord = MicroHexCoord::new(-4, 7);
         let center = micro_hex_center_xz(center_coord);
 
-        for neighbour in center_coord.neighbours() {
+        for neighbour in center_coord
+            .checked_neighbours()
+            .expect("test coordinate has representable neighbours")
+        {
             let spacing = center.distance(micro_hex_center_xz(neighbour));
             assert!((spacing - SQRT_3).abs() <= EPSILON);
         }
@@ -271,7 +288,10 @@ mod tests {
     #[test]
     fn synthetic_grid_contains_expected_number_of_hexes() {
         assert_eq!(
-            MicroHexCoord::new(0, 0).within_radius(MAP_RADIUS).len(),
+            MicroHexCoord::new(0, 0)
+                .checked_within_radius(MAP_RADIUS)
+                .expect("the synthetic grid fits the coordinate domain")
+                .len(),
             331
         );
     }
@@ -288,15 +308,12 @@ mod tests {
         };
         let mountains = TerrainAppearance {
             kind: TerrainKind::Mountains,
-            height: 2.2,
+            height: MAX_SYNTHETIC_TERRAIN_HEIGHT,
         };
 
         assert_eq!(terrain_appearance(MicroHexCoord::new(0, 0)), plains);
         assert_eq!(terrain_appearance(MicroHexCoord::new(-1, 0)), hills);
         assert_eq!(terrain_appearance(MicroHexCoord::new(0, 1)), mountains);
-        assert_eq!(
-            terrain_appearance(MicroHexCoord::new(-8, 5)),
-            terrain_appearance(MicroHexCoord::new(-8, 5))
-        );
+        assert_eq!(terrain_appearance(MicroHexCoord::new(-8, 5)), plains);
     }
 }

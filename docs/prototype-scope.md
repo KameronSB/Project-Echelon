@@ -4,19 +4,19 @@
 
 - A Rust 2024 Cargo workspace with a committed lockfile and three project-owned crates.
 - An engine-independent `ech_core` library with no Bevy dependency.
-- A project-owned `MicroHexCoord` type supporting neighbours, distance, rings, radius enumeration, lines, external-coordinate conversion, and serialization.
+- A project-owned `MicroHexCoord` type with full-domain `u64` distance, checked and stably ordered neighbours/rings/radius enumeration, exact integer-rounded lines, external-coordinate conversion, and serialization.
 - A project-owned `MacroHexCoord` type and deterministic integer-only parent assignment for radius-4 regions of exactly 61 micro hexes.
 - Checked macro-centre and owned-cell enumeration at `i32` boundaries, with stable cell ordering.
-- Extensive core tests, including negative coordinates, overflow, boundary ties, symmetry, unique ownership, and bounded exhaustive gap/duplicate checks.
+- Extensive core tests, including `i32` extremes, checked-enumeration failures and order, full-range distance, exact line values and reversal, overflow, macro boundary and tie cases, symmetry, unique ownership, and bounded exhaustive gap/duplicate checks.
 - A Bevy 0.19 application window titled `Project Echelon`, with the development title isolated from crate and format identifiers.
 - A synthetic radius-10 map containing 331 aligned flat-top micro-hex columns.
 - Deterministic visual elevation and simple plains, hills, and mountains materials.
 - A reusable column mesh, ambient and directional lighting, and an angled orthographic camera that frames the map.
-- A configurable operational-camera controller with camera-relative keyboard pan, wheel zoom, keyboard rotation, middle-mouse drag, reset, and safety clamps.
+- A configurable operational-camera controller with camera-relative keyboard pan, wheel zoom, keyboard rotation, middle-mouse drag, reset, and safety clamps, including an effective floor at least 0.5 world units above the maximum synthetic terrain height.
 - Mouse hover and left-click selection using a Bevy cursor ray and a defined map plane, with radius-10 boundary rejection.
 - Distinct hover and selected material highlights plus a development axial-coordinate and synthetic-elevation overlay.
 - Presentation-only selection state that remains independent of authoritative simulation code.
-- Unit tests for nonvisual bidirectional world conversion, edge-adjacent points, map boundaries, neighbour spacing, map size, and terrain classification.
+- Unit tests for nonvisual bidirectional world conversion, edge-adjacent points, map boundaries, neighbour spacing, map size, concrete terrain classifications/heights, combined frame-rate-independent camera input, camera-floor fallback, selection transitions, and material precedence/restoration.
 - A successful `ech_mapgen` placeholder command with no GIS dependency.
 - Reserved `assets/rules` and `assets/scenarios` directories.
 

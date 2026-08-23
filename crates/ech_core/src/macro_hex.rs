@@ -56,16 +56,11 @@ impl MacroHexCoord {
     #[must_use]
     pub fn checked_micro_hexes(self) -> Option<impl ExactSizeIterator<Item = MicroHexCoord>> {
         let center = self.checked_micro_center()?;
-        let radius = i32::try_from(Self::MICRO_RADIUS).ok()?;
-
-        center.q().checked_sub(radius)?;
-        center.q().checked_add(radius)?;
-        center.r().checked_sub(radius)?;
-        center.r().checked_add(radius)?;
-
         let center_q = i64::from(center.q());
         let center_r = i64::from(center.r());
-        let mut cells = center.within_radius(Self::MICRO_RADIUS).collect::<Vec<_>>();
+        let mut cells = center
+            .checked_within_radius(Self::MICRO_RADIUS)?
+            .collect::<Vec<_>>();
         cells.sort_unstable_by_key(|coord| {
             (
                 i64::from(coord.q()) - center_q,
@@ -87,7 +82,8 @@ impl MicroHexCoord {
     /// Returns the unique macro hex that owns this micro hex.
     ///
     /// Ownership uses exact integer cube-coordinate rounding, including for
-    /// negative coordinates. No floating-point arithmetic is used.
+    /// negative coordinates. Equal correction errors use deterministic priority
+    /// `U`, then `V`, then `W`. No floating-point arithmetic is used.
     #[must_use]
     pub fn macro_parent(self) -> MacroHexCoord {
         let (u_numerator, v_numerator, w_numerator) = macro_cube_numerators(self);
@@ -240,7 +236,7 @@ mod tests {
             assert_eq!(cells.len(), MacroHexCoord::MICRO_HEX_COUNT);
             assert_eq!(unique.len(), MacroHexCoord::MICRO_HEX_COUNT);
             for cell in cells {
-                assert!(center.distance_to(cell) <= MacroHexCoord::MICRO_RADIUS);
+                assert!(center.distance_to(cell) <= u64::from(MacroHexCoord::MICRO_RADIUS));
                 assert_eq!(cell.macro_parent(), owner);
             }
         }
@@ -275,12 +271,16 @@ mod tests {
 
         assert!(
             micro_origin
-                .within_radius(MacroHexCoord::MICRO_RADIUS)
+                .checked_within_radius(MacroHexCoord::MICRO_RADIUS)
+                .unwrap()
                 .all(|cell| cell.macro_parent() == macro_origin)
         );
 
         let mut counts = BTreeMap::new();
-        for cell in micro_origin.ring(MacroHexCoord::MICRO_RADIUS + 1) {
+        for cell in micro_origin
+            .checked_ring(MacroHexCoord::MICRO_RADIUS + 1)
+            .unwrap()
+        {
             let owner = cell.macro_parent();
             assert_ne!(owner, macro_origin);
             *counts.entry((owner.q(), owner.r())).or_insert(0_usize) += 1;
@@ -341,7 +341,8 @@ mod tests {
     #[test]
     fn origin_region_represents_every_lattice_residue_once() {
         let residues = MicroHexCoord::new(0, 0)
-            .within_radius(MacroHexCoord::MICRO_RADIUS)
+            .checked_within_radius(MacroHexCoord::MICRO_RADIUS)
+            .unwrap()
             .map(macro_cube_numerators)
             .map(|(u, v, _)| (u.rem_euclid(LATTICE_INDEX), v.rem_euclid(LATTICE_INDEX)))
             .collect::<BTreeSet<_>>();
