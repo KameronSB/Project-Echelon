@@ -15,6 +15,10 @@ bevy = { workspace = true, features = [
     "bevy_mesh",
     "bevy_pbr",
     "bevy_render",
+    "bevy_text",
+    "bevy_ui",
+    "bevy_ui_render",
+    "default_font",
 ] }
 ech_core.workspace = true
 

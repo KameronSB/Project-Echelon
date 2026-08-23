@@ -1,5 +1,7 @@
 mod camera;
+mod map_layout;
 mod product;
+mod selection;
 mod terrain;
 
 use bevy::{
@@ -22,6 +24,10 @@ fn main() {
             }),
             ..Default::default()
         }))
-        .add_plugins((terrain::TerrainPlugin, camera::OperationalCameraPlugin))
+        .add_plugins((
+            terrain::TerrainPlugin,
+            camera::OperationalCameraPlugin,
+            selection::MapSelectionPlugin,
+        ))
         .run();
 }

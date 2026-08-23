@@ -13,17 +13,18 @@
 - Deterministic visual elevation and simple plains, hills, and mountains materials.
 - A reusable column mesh, ambient and directional lighting, and an angled orthographic camera that frames the map.
 - A configurable operational-camera controller with camera-relative keyboard pan, wheel zoom, keyboard rotation, middle-mouse drag, reset, and safety clamps.
-- Unit tests for nonvisual axial-to-world conversion, neighbour spacing, map size, and terrain classification.
+- Mouse hover and left-click selection using a Bevy cursor ray and a defined map plane, with radius-10 boundary rejection.
+- Distinct hover and selected material highlights plus a development axial-coordinate and synthetic-elevation overlay.
+- Presentation-only selection state that remains independent of authoritative simulation code.
+- Unit tests for nonvisual bidirectional world conversion, edge-adjacent points, map boundaries, neighbour spacing, map size, and terrain classification.
 - A successful `ech_mapgen` placeholder command with no GIS dependency.
 - Reserved `assets/rules` and `assets/scenarios` directories.
 
 ## Next vertical-slice work
 
-- Hover and click selection of a micro hex.
-- A minimal visual indication of the selected coordinate.
 - A small authoritative scenario state connected to presentation without moving simulation rules into Bevy.
 
-These items are planned, not implemented.
+This item is planned, not implemented.
 
 ## Deferred and out of scope
 
@@ -38,6 +39,7 @@ These items are planned, not implemented.
 
 - Terrain is a deterministic visual pattern, not authoritative terrain data.
 - The displayed map is synthetic, finite, and stationary; the core coordinate and macro lattices do not yet define scenario map bounds.
-- There is no hover/click interaction, units, or gameplay loop.
+- Pointer picking intersects the `y = 0` map plane rather than the variable-height terrain surfaces.
+- There are no units or gameplay loop.
 - `ech_mapgen` reports that GIS generation is unimplemented and creates no files.
 - Successful automated tests validate geometry invariants but cannot replace visual inspection on every graphics driver and platform.

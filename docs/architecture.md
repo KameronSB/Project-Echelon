@@ -27,7 +27,7 @@ Tests cover positive and negative coordinates, neighbour order, distances, line 
 
 ## `ech_app`: Bevy presentation
 
-`ech_app` owns rendering, cameras, lighting, window integration, and future input. It consumes `MicroHexCoord` values from `ech_core`; rendering components and Bevy types remain inside this crate.
+`ech_app` owns rendering, cameras, lighting, window integration, and input presentation. It consumes `MicroHexCoord` values from `ech_core`; rendering components and Bevy types remain inside this crate.
 
 The current startup scene:
 
@@ -41,11 +41,13 @@ The current startup scene:
 
 The dedicated operational-camera plugin owns camera presentation state and a configurable settings resource. `WASD` pans in camera-relative horizontal directions, `Q`/`E` orbits around the viewed point, the mouse wheel changes orthographic scale, middle-mouse drag pans, and `Home` restores a sanitized startup view. Keyboard movement and rotation use analytically integrated local velocities for frame-rate-independent easing; accumulated wheel and pointer deltas are applied directly because Bevy has already accumulated those events for the frame. Pitch, zoom, and camera height are bounded, and zoom-aware pan speeds keep the orthographic controls comfortable.
 
-Hover, clicking, selection, bounded-map presentation, and simulation state are not implemented yet. Nonvisual coordinate-to-world conversion, tile counts, camera orientation, frame-independent movement, zoom limits, reset validity, and terrain-floor invariants have unit tests.
+The map-selection plugin owns a presentation-only resource containing the hovered and selected `MicroHexCoord`. After camera transforms propagate, it converts the primary-window cursor to a world ray with Bevy, intersects a fixed `y = 0` map plane, and applies the inverse flat-top layout. Project-owned cube rounding has a documented deterministic tie rule, and coordinates outside the generated radius-10 map are rejected. Hover and selection swap tile material handles, with selection taking priority; the underlying shared terrain materials are never mutated. A built-in Bevy text overlay reports the selected axial coordinate and synthetic elevation. This state does not feed into `ech_core` or become simulation state.
+
+The ground-plane intersection is intentionally an initial presentation approximation: it does not raycast variable-height column surfaces. Nonvisual forward/inverse coordinate conversion, all generated centres, edge-adjacent points, map-boundary rejection, tile counts, camera orientation, frame-independent movement, zoom limits, reset validity, and terrain-floor invariants have unit tests.
 
 The development-facing window title is isolated in the `product` module as `Project Echelon`. This temporary title does not affect crate names or stable data formats and can be replaced after public branding is decided.
 
-Bevy is pinned at the workspace level to the 0.19 release and is enabled only by `ech_app`. The selected features cover the current windowed PBR renderer without adding physics, a separate UI framework, GIS, or third-party picking.
+Bevy is pinned at the workspace level to the 0.19 release and is enabled only by `ech_app`. The selected features cover the current windowed PBR renderer and its minimal built-in text UI without adding physics, a separate UI framework, GIS, or third-party picking.
 
 ## `ech_mapgen`: offline tooling
 

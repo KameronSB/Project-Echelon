@@ -19,8 +19,9 @@ The repository currently contains:
 - A Bevy 0.19 presentation prototype showing a radius-10 map of 331 raised flat-top hexes.
 - Deterministic synthetic plains, hills, and mountains with shared materials, lighting, and an angled orthographic camera.
 - Operational-map camera controls for panning, zooming, rotating, dragging, and resetting the view.
+- Mouse hover and click selection with distinct highlights and a development coordinate/elevation readout.
 - An offline map-generation placeholder; GIS generation and ingestion are not implemented.
-- Automated tests for coordinate invariants, macro ownership, world-space layout, the product title, and the map-generator command.
+- Automated tests for coordinate invariants, macro ownership, bidirectional world-space layout, map-boundary rejection, the product title, and the map-generator command.
 
 ## Workspace
 
@@ -52,7 +53,14 @@ Camera controls:
 - Middle-mouse drag: pan by dragging the map.
 - `Home`: restore the startup view.
 
-Hover and hex selection have not been implemented. Close the window normally, or press `Ctrl+C` in the terminal, to stop the application. A working graphical environment and graphics adapter are required.
+Selection controls:
+
+- Move the pointer over the map: highlight the nearest in-bounds micro hex in gold.
+- Left click: select the hovered micro hex and retain a cyan highlight.
+- Move or click beyond the generated radius-10 map: reject the coordinate; clicking clears the selection.
+- Read the selected axial `q`/`r` coordinate and synthetic elevation in the upper-left development overlay.
+
+Picking currently intersects a fixed ground plane; it does not raycast the variable-height column surfaces. Close the window normally, or press `Ctrl+C` in the terminal, to stop the application. A working graphical environment and graphics adapter are required.
 
 ### Run the map-generation placeholder
 

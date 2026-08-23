@@ -3,9 +3,8 @@ use bevy::{
 };
 use ech_core::MicroHexCoord;
 
-const MAP_RADIUS: u32 = 10;
-const HEX_SIDE: f32 = 1.0;
-const SQRT_3: f32 = 1.732_050_8;
+use crate::map_layout::{HEX_SIDE, MAP_RADIUS, SQRT_3, micro_hex_center_xz};
+
 const HALF_SQRT_3: f32 = SQRT_3 * 0.5;
 const INV_SQRT_3: f32 = 0.577_350_26;
 
@@ -40,6 +39,27 @@ struct TerrainMaterials {
     plains: Handle<StandardMaterial>,
     hills: Handle<StandardMaterial>,
     mountains: Handle<StandardMaterial>,
+}
+
+#[derive(Clone, Debug, Component)]
+pub(crate) struct TerrainTile {
+    coord: MicroHexCoord,
+    elevation: f32,
+    base_material: Handle<StandardMaterial>,
+}
+
+impl TerrainTile {
+    pub(crate) const fn coord(&self) -> MicroHexCoord {
+        self.coord
+    }
+
+    pub(crate) const fn elevation(&self) -> f32 {
+        self.elevation
+    }
+
+    pub(crate) fn base_material(&self) -> Handle<StandardMaterial> {
+        self.base_material.clone()
+    }
 }
 
 impl TerrainMaterials {
@@ -79,14 +99,20 @@ fn setup_terrain(
     for coord in MicroHexCoord::new(0, 0).within_radius(MAP_RADIUS) {
         let center = micro_hex_center_xz(coord);
         let appearance = terrain_appearance(coord);
+        let base_material = terrain_materials.for_kind(appearance.kind);
         commands.spawn((
             Mesh3d(hex_mesh.clone()),
-            MeshMaterial3d(terrain_materials.for_kind(appearance.kind)),
+            MeshMaterial3d(base_material.clone()),
             Transform::from_xyz(center.x, 0.0, center.y).with_scale(Vec3::new(
                 1.0,
                 appearance.height,
                 1.0,
             )),
+            TerrainTile {
+                coord,
+                elevation: appearance.height,
+                base_material,
+            },
         ));
     }
 
@@ -119,12 +145,6 @@ fn terrain_appearance(coord: MicroHexCoord) -> TerrainAppearance {
             height: 2.2,
         },
     }
-}
-
-fn micro_hex_center_xz(coord: MicroHexCoord) -> Vec2 {
-    let q = coord.q() as f32;
-    let r = coord.r() as f32;
-    Vec2::new(1.5 * HEX_SIDE * q, SQRT_3 * HEX_SIDE * (r + 0.5 * q))
 }
 
 fn hex_column_mesh() -> Mesh {
