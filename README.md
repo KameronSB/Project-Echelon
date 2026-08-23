@@ -1,33 +1,49 @@
 # Project Echelon
 
-Project Echelon is the development name for a top-down 3D operational wargame written in Rust.
+Project Echelon is the development name for a top-down 3D operational wargame written in Rust. Authoritative game logic is kept independent of its Bevy presentation layer.
 
 The public title is undecided. Current candidates are:
 
 - Iron Echelon
 - Echelon: Iron Front
 
-These candidates are provisional and are not used in package names or technical interfaces.
+These candidates are provisional and are not used in package names, stable APIs, save formats, or asset formats.
+
+## Current status
+
+The repository currently contains:
+
+- A three-crate Cargo workspace with a committed dependency lockfile.
+- Engine-independent micro-hex coordinates, including neighbours, distance, rings, radius queries, lines, and serialization.
+- An exact deterministic partition of micro hexes into 61-cell, radius-4 macro regions.
+- A Bevy 0.19 presentation prototype showing a stationary radius-10 map of 331 raised flat-top hexes.
+- Deterministic synthetic plains, hills, and mountains with shared materials, lighting, and an angled orthographic camera.
+- An offline map-generation placeholder; GIS generation and ingestion are not implemented.
+- Automated tests for coordinate invariants, macro ownership, world-space layout, the product title, and the map-generator command.
 
 ## Workspace
 
-- `ech_core`: engine-independent authoritative domain code.
-- `ech_app`: the Bevy presentation application.
-- `ech_mapgen`: offline map-generation tooling.
+- `ech_core`: authoritative, deterministic domain code with no Bevy dependency.
+- `ech_app`: Bevy-based 3D presentation and platform integration.
+- `ech_mapgen`: offline map-generation tooling; currently a successful placeholder command.
 
-The initial scaffold intentionally contains no hex logic, GIS ingestion, combat systems, or final branding.
+Dependency flow is one-way: `ech_app` and `ech_mapgen` may depend on `ech_core`, while `ech_core` must remain independent of presentation crates.
+
+See [Architecture](docs/architecture.md) for the current technical boundaries and [Prototype scope](docs/prototype-scope.md) for implemented and deferred work.
 
 ## Running Project Echelon
 
-Install a stable Rust toolchain with Cargo, then run commands from the repository root (the directory containing this README and the root `Cargo.toml`). Cargo uses the workspace `Cargo.lock`; the first run may take longer while it downloads and compiles dependencies.
+Install Rust 1.95 or newer with Cargo, then run commands from the repository root (the directory containing this README and the root `Cargo.toml`). Cargo uses the checked-in `Cargo.lock`; a first build may take several minutes while dependencies compile.
 
-### Launch the application
+### Launch the 3D map prototype
 
 ```bash
 cargo run -p ech_app
 ```
 
-This builds and runs the Bevy presentation application. The current scaffold opens a basic window titled `Project Echelon` and continues running until you close the window or press `Ctrl+C` in the terminal.
+This builds and runs the Bevy presentation application. It opens a window titled `Project Echelon` and renders the complete synthetic radius-10 micro-hex map. The display includes deterministic elevation, plains/hills/mountains, lighting, and a fixed top-down angled camera.
+
+The current map and camera are intentionally stationary: movement, zoom, hover, and selection controls have not been implemented. Close the window normally, or press `Ctrl+C` in the terminal, to stop the application. A working graphical environment and graphics adapter are required.
 
 ### Run the map-generation placeholder
 
@@ -35,9 +51,17 @@ This builds and runs the Bevy presentation application. The current scaffold ope
 cargo run -p ech_mapgen
 ```
 
-This builds and runs the offline map-generation command. GIS generation is not implemented yet, so the command prints a placeholder message and exits successfully.
+This runs the offline map-generation binary. It reports that Project Echelon GIS generation is not implemented and exits successfully; it does not create map data.
 
-### Verify the workspace
+### Test only the authoritative core
+
+```bash
+cargo test -p ech_core
+```
+
+This runs the micro-coordinate and macro-partition tests without launching Bevy.
+
+### Verify the whole workspace
 
 ```bash
 cargo fmt --all -- --check
@@ -48,7 +72,11 @@ cargo test --workspace --all-targets
 
 These commands, in order:
 
-1. Check Rust formatting without changing files.
-2. Type-check every workspace crate and target without running the applications.
-3. Run Clippy across the workspace and fail on any warning.
-4. Run all workspace tests, including the `ech_core` version-function test.
+1. Check Rust formatting without modifying files.
+2. Type-check every workspace crate and target.
+3. Run Clippy across all targets and fail on warnings.
+4. Run all workspace tests.
+
+## Deliberately not implemented
+
+The current slice does not include combat, units, supply, economics, technology, diplomacy, naval or air systems, GIS ingestion, imported terrain, physics, multiplayer, final artwork, or final public branding.

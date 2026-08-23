@@ -1,4 +1,5 @@
 mod product;
+mod terrain;
 
 use bevy::{
     DefaultPlugins,
@@ -20,5 +21,6 @@ fn main() {
             }),
             ..Default::default()
         }))
+        .add_plugins(terrain::TerrainPlugin)
         .run();
 }

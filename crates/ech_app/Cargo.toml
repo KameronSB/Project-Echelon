@@ -6,7 +6,16 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-bevy.workspace = true
+bevy = { workspace = true, features = [
+    "bevy_asset",
+    "bevy_camera",
+    "bevy_color",
+    "bevy_core_pipeline",
+    "bevy_light",
+    "bevy_mesh",
+    "bevy_pbr",
+    "bevy_render",
+] }
 ech_core.workspace = true
 
 [lints]
