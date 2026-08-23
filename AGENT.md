@@ -1,0 +1,186 @@
+# AGENTS.md
+
+## Project identity
+
+- **Development name:** Project Echelon
+- **Internal short code:** ECH
+- **Machine-readable short code:** `ech`
+- **Public title:** not yet selected
+- **Current public-title candidates:**
+  - Iron Echelon
+  - Echelon: Iron Front
+
+Use **Project Echelon** in development documentation, diagnostic output, temporary window titles, and internal discussion until a public title is selected.
+
+Use `ech` for project-owned crate and package names where a short machine-readable identifier is useful:
+
+- `ech_core`
+- `ech_app`
+- `ech_mapgen`
+
+Do not force `ech` into standard ecosystem filenames or generic repository files. Keep names such as `AGENTS.md`, `README.md`, `Cargo.toml`, `Cargo.lock`, `LICENSE`, and standard source filenames unchanged unless there is a functional reason to rename them.
+
+Treat both public-title candidates as provisional. Do not embed either candidate into crate names, stable APIs, save formats, scenario identifiers, asset formats, or other difficult-to-change technical interfaces unless explicitly instructed.
+
+## Project overview
+
+Project Echelon is a top-down 3D operational wargame written in Rust.
+
+The game uses:
+
+- 3 km-side micro hexes.
+- Macro hexes containing exactly 61 micro hexes.
+- Battalion-level tactical simulation.
+- Division, corps, and army operational views.
+- Bevy 0.19 for presentation and rendering.
+
+The authoritative simulation must remain independent from Bevy.
+
+## Current development objective
+
+Build the first technical vertical slice only.
+
+The first vertical slice includes:
+
+- A Rust Cargo workspace.
+- Pure Rust micro-hex coordinates.
+- Pure Rust macro-hex partitioning.
+- A synthetic raised 3D hex map.
+- Operational-map camera controls.
+- Mouse hover and click selection.
+
+The first vertical slice does not include:
+
+- Economics.
+- Technology or research.
+- Diplomacy.
+- Combat.
+- Supply.
+- Naval or air systems.
+- GIS ingestion.
+- Imported terrain models.
+- Detailed graphics.
+- Multiplayer.
+- Final public branding.
+
+Do not implement out-of-scope systems unless explicitly requested.
+
+## Repository architecture
+
+The intended workspace structure is:
+
+- `crates/ech_core`
+  - Authoritative simulation and game rules.
+  - Must not depend on Bevy.
+  - Prefer deterministic, testable, pure Rust code.
+
+- `crates/ech_app`
+  - Bevy application and 3D presentation.
+  - May depend on `ech_core`.
+  - Contains rendering, camera, input, and presentation state.
+
+- `crates/ech_mapgen`
+  - Offline map-generation tools.
+  - May depend on `ech_core` when shared coordinate types are needed.
+  - Must not contain runtime simulation logic.
+  - GIS support is not part of the first vertical slice.
+
+Dependency direction must remain:
+
+```text
+ech_app -> ech_core
+ech_mapgen -> ech_core
+```
+
+`ech_core` must never depend on `ech_app`, `ech_mapgen`, Bevy, or rendering code.
+
+## Naming rules
+
+- Use `Project Echelon` for the development-facing product name.
+- Use `ECH` in prose when referring to the internal project code.
+- Use lowercase `ech` in crate names, package names, command names, and project-specific filenames.
+- Prefer descriptive names over adding `ech` mechanically.
+- Do not rename standard files merely to add the project code.
+- Use `Project Echelon` as the temporary application window title.
+- Keep the public title configurable or isolated so it can be changed later without renaming internal crates.
+
+## Engineering rules
+
+- Keep authoritative game logic independent from Bevy ECS.
+- Wrap important external-library types behind project-owned types.
+- Prefer deterministic algorithms and stable iteration order.
+- Test negative coordinates and boundary conditions.
+- Avoid hidden global state.
+- Avoid unchecked indexing and unnecessary panics.
+- Do not add dependencies without explaining why they are needed.
+- Do not upgrade pinned dependency versions unless explicitly requested.
+- Do not add a physics engine for hex selection.
+- Do not add one collider per hex.
+- Do not add a third-party picking plugin during the first vertical slice.
+- Do not begin GIS work prematurely.
+- Do not introduce final public branding while the title remains undecided.
+
+## Rust conventions
+
+- Use stable Rust.
+- Format code with `cargo fmt`.
+- Treat Clippy warnings as errors.
+- Prefer explicit error handling over `unwrap()` and `expect()` in production code.
+- Small, justified `expect()` calls may be used in tests or where an invariant is proven and documented.
+- Public types and non-obvious algorithms should have concise documentation.
+- Tests should be deterministic.
+
+## Required verification
+
+After modifying code, run:
+
+```bash
+cargo fmt --all -- --check
+cargo check --workspace --all-targets
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace --all-targets
+```
+
+Run relevant binaries when appropriate:
+
+```bash
+cargo run -p ech_mapgen
+cargo run -p ech_app
+```
+
+Do not claim a command passed unless it was actually executed.
+
+If the graphical application cannot be launched because the environment has no display, report that limitation clearly instead of claiming success.
+
+## Working procedure
+
+Before editing:
+
+1. Inspect the repository.
+2. Summarise the relevant existing structure.
+3. Present a concise implementation plan.
+4. Identify ambiguities or risks.
+
+During implementation:
+
+1. Make only changes required for the current task.
+2. Avoid unrelated refactoring.
+3. Keep simulation and presentation concerns separated.
+4. Add or update tests alongside behaviour changes.
+5. Preserve the internal naming rules in this file.
+
+After implementation:
+
+1. Run the complete verification suite.
+2. Report every changed file.
+3. Report the exact commands run and their results.
+4. Mention unresolved limitations or assumptions.
+5. Do not commit automatically unless explicitly instructed.
+
+## Git discipline
+
+- Complete one milestone at a time.
+- Keep commits small and focused.
+- Do not combine unrelated milestones.
+- Never rewrite published history.
+- Never discard user changes without explicit permission.
