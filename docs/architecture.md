@@ -36,10 +36,12 @@ The current startup scene:
 - Converts flat-top axial `(q, r)` to the horizontal XZ plane using `x = 1.5q` and `z = sqrt(3) * (r + q/2)`.
 - Reuses one custom flat-top hexagonal-column mesh for every tile.
 - Selects deterministic synthetic plains, hills, and mountains from the coordinates and represents them with three shared materials and three fixed column heights.
-- Uses global ambient light, one directional light, and a fixed angled orthographic camera sized to frame the map.
+- Uses global ambient light, one directional light, and an angled orthographic camera initially sized to frame the map.
 - Disables tonemapping for this minimal scene so no color-grading LUT asset is required.
 
-The scene is static. Camera controls, hover, clicking, selection, bounded-map presentation, and simulation state are not implemented yet. Nonvisual coordinate-to-world conversion and tile-count invariants have unit tests.
+The dedicated operational-camera plugin owns camera presentation state and a configurable settings resource. `WASD` pans in camera-relative horizontal directions, `Q`/`E` orbits around the viewed point, the mouse wheel changes orthographic scale, middle-mouse drag pans, and `Home` restores a sanitized startup view. Keyboard movement and rotation use analytically integrated local velocities for frame-rate-independent easing; accumulated wheel and pointer deltas are applied directly because Bevy has already accumulated those events for the frame. Pitch, zoom, and camera height are bounded, and zoom-aware pan speeds keep the orthographic controls comfortable.
+
+Hover, clicking, selection, bounded-map presentation, and simulation state are not implemented yet. Nonvisual coordinate-to-world conversion, tile counts, camera orientation, frame-independent movement, zoom limits, reset validity, and terrain-floor invariants have unit tests.
 
 The development-facing window title is isolated in the `product` module as `Project Echelon`. This temporary title does not affect crate names or stable data formats and can be replaced after public branding is decided.
 

@@ -1,6 +1,5 @@
 use bevy::{
-    asset::RenderAssetUsages, camera::ScalingMode, core_pipeline::tonemapping::Tonemapping,
-    mesh::Indices, prelude::*, render::render_resource::PrimitiveTopology,
+    asset::RenderAssetUsages, mesh::Indices, prelude::*, render::render_resource::PrimitiveTopology,
 };
 use ech_core::MicroHexCoord;
 
@@ -9,7 +8,6 @@ const HEX_SIDE: f32 = 1.0;
 const SQRT_3: f32 = 1.732_050_8;
 const HALF_SQRT_3: f32 = SQRT_3 * 0.5;
 const INV_SQRT_3: f32 = 0.577_350_26;
-const CAMERA_VIEW_HEIGHT: f32 = 44.0;
 
 pub(crate) struct TerrainPlugin;
 
@@ -99,18 +97,6 @@ fn setup_terrain(
             ..default()
         },
         Transform::from_xyz(24.0, 32.0, 28.0).looking_at(Vec3::ZERO, Vec3::Y),
-    ));
-
-    commands.spawn((
-        Camera3d::default(),
-        Tonemapping::None,
-        Projection::from(OrthographicProjection {
-            scaling_mode: ScalingMode::FixedVertical {
-                viewport_height: CAMERA_VIEW_HEIGHT,
-            },
-            ..OrthographicProjection::default_3d()
-        }),
-        Transform::from_xyz(26.0, 34.0, 32.0).looking_at(Vec3::new(0.0, 0.8, 0.0), Vec3::Y),
     ));
 }
 

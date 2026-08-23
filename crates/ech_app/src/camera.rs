@@ -1,0 +1,603 @@
+use std::f32::consts::{FRAC_PI_2, TAU};
+
+use bevy::{
+    camera::ScalingMode,
+    core_pipeline::tonemapping::Tonemapping,
+    input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit},
+    prelude::*,
+};
+
+const DEFAULT_VIEWPORT_HEIGHT: f32 = 44.0;
+const DEFAULT_MIN_CAMERA_HEIGHT: f32 = 2.7;
+const SAFE_MIN_PITCH: f32 = 0.05;
+const SAFE_MAX_PITCH: f32 = FRAC_PI_2 - 0.05;
+const MIN_ORBIT_DISTANCE: f32 = 0.1;
+const MIN_ZOOM_SCALE: f32 = 0.01;
+
+pub(crate) struct OperationalCameraPlugin;
+
+impl Plugin for OperationalCameraPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<OperationalCameraSettings>()
+            .add_systems(Startup, spawn_operational_camera)
+            .add_systems(Update, update_operational_camera);
+    }
+}
+
+/// Presentation-only settings for an orthographic operational-map camera.
+///
+/// Applications can insert a customized value before adding
+/// [`OperationalCameraPlugin`]. The controller sanitizes ranges before use so
+/// malformed settings cannot place the camera below the configured floor or
+/// produce a non-positive orthographic scale.
+#[derive(Clone, Debug, Resource)]
+pub(crate) struct OperationalCameraSettings {
+    pub(crate) viewport_height: f32,
+    pub(crate) initial_target: Vec3,
+    pub(crate) initial_yaw: f32,
+    pub(crate) initial_pitch: f32,
+    pub(crate) orbit_distance: f32,
+    pub(crate) minimum_camera_height: f32,
+    pub(crate) minimum_pitch: f32,
+    pub(crate) maximum_pitch: f32,
+    pub(crate) default_zoom_scale: f32,
+    pub(crate) minimum_zoom_scale: f32,
+    pub(crate) maximum_zoom_scale: f32,
+    pub(crate) keyboard_pan_speed: f32,
+    pub(crate) keyboard_pan_response: f32,
+    pub(crate) keyboard_rotation_speed: f32,
+    pub(crate) keyboard_rotation_response: f32,
+    pub(crate) mouse_drag_sensitivity: f32,
+    pub(crate) mouse_wheel_line_sensitivity: f32,
+    pub(crate) mouse_wheel_pixel_sensitivity: f32,
+}
+
+impl Default for OperationalCameraSettings {
+    fn default() -> Self {
+        Self {
+            viewport_height: DEFAULT_VIEWPORT_HEIGHT,
+            initial_target: Vec3::new(0.0, 0.8, 0.0),
+            initial_yaw: 39.0_f32.to_radians(),
+            initial_pitch: 40.0_f32.to_radians(),
+            orbit_distance: 52.0,
+            // The current terrain reaches 2.2 world units high.
+            minimum_camera_height: DEFAULT_MIN_CAMERA_HEIGHT,
+            minimum_pitch: 25.0_f32.to_radians(),
+            maximum_pitch: 75.0_f32.to_radians(),
+            default_zoom_scale: 1.0,
+            minimum_zoom_scale: 0.3,
+            maximum_zoom_scale: 2.5,
+            keyboard_pan_speed: 14.0,
+            keyboard_pan_response: 12.0,
+            keyboard_rotation_speed: 1.2,
+            keyboard_rotation_response: 14.0,
+            mouse_drag_sensitivity: 0.04,
+            mouse_wheel_line_sensitivity: 0.12,
+            mouse_wheel_pixel_sensitivity: 0.002,
+        }
+    }
+}
+
+impl OperationalCameraSettings {
+    fn viewport_height(&self) -> f32 {
+        positive_finite_or(self.viewport_height, DEFAULT_VIEWPORT_HEIGHT)
+    }
+
+    fn pitch_bounds(&self) -> (f32, f32) {
+        let first =
+            finite_or(self.minimum_pitch, SAFE_MIN_PITCH).clamp(SAFE_MIN_PITCH, SAFE_MAX_PITCH);
+        let second =
+            finite_or(self.maximum_pitch, SAFE_MAX_PITCH).clamp(SAFE_MIN_PITCH, SAFE_MAX_PITCH);
+        ordered_pair(first, second)
+    }
+
+    fn clamp_pitch(&self, pitch: f32) -> f32 {
+        let (minimum, maximum) = self.pitch_bounds();
+        let fallback =
+            finite_or(self.initial_pitch, (minimum + maximum) * 0.5).clamp(minimum, maximum);
+        finite_or(pitch, fallback).clamp(minimum, maximum)
+    }
+
+    fn zoom_bounds(&self) -> (f32, f32) {
+        let first = positive_finite_or(self.minimum_zoom_scale, MIN_ZOOM_SCALE).max(MIN_ZOOM_SCALE);
+        let second = positive_finite_or(self.maximum_zoom_scale, first).max(MIN_ZOOM_SCALE);
+        ordered_pair(first, second)
+    }
+
+    fn clamp_zoom(&self, scale: f32) -> f32 {
+        let (minimum, maximum) = self.zoom_bounds();
+        let fallback = finite_or(self.default_zoom_scale, 1.0).clamp(minimum, maximum);
+        finite_or(scale, fallback).clamp(minimum, maximum)
+    }
+
+    fn initial_state(&self) -> OperationalCamera {
+        let target = if self.initial_target.is_finite() {
+            self.initial_target
+        } else {
+            Vec3::new(0.0, 0.8, 0.0)
+        };
+        OperationalCamera {
+            target,
+            yaw: normalized_yaw(finite_or(self.initial_yaw, 0.0)),
+            pitch: self.clamp_pitch(self.initial_pitch),
+            local_pan_velocity: Vec2::ZERO,
+            yaw_velocity: 0.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Component)]
+struct OperationalCamera {
+    target: Vec3,
+    yaw: f32,
+    pitch: f32,
+    local_pan_velocity: Vec2,
+    yaw_velocity: f32,
+}
+
+fn spawn_operational_camera(mut commands: Commands, settings: Res<OperationalCameraSettings>) {
+    let controller = settings.initial_state();
+    let transform = camera_transform(controller, &settings);
+
+    commands.spawn((
+        Name::new("Operational map camera"),
+        Camera3d::default(),
+        Tonemapping::None,
+        Projection::from(OrthographicProjection {
+            scaling_mode: ScalingMode::FixedVertical {
+                viewport_height: settings.viewport_height(),
+            },
+            scale: settings.clamp_zoom(settings.default_zoom_scale),
+            ..OrthographicProjection::default_3d()
+        }),
+        transform,
+        controller,
+    ));
+}
+
+fn update_operational_camera(
+    settings: Res<OperationalCameraSettings>,
+    time: Res<Time>,
+    keyboard: Res<ButtonInput<KeyCode>>,
+    mouse_buttons: Res<ButtonInput<MouseButton>>,
+    mouse_motion: Res<AccumulatedMouseMotion>,
+    mouse_scroll: Res<AccumulatedMouseScroll>,
+    mut cameras: Query<(&mut OperationalCamera, &mut Transform, &mut Projection), With<Camera3d>>,
+) {
+    let Ok((mut controller, mut transform, mut projection)) = cameras.single_mut() else {
+        return;
+    };
+    let Projection::Orthographic(orthographic) = &mut *projection else {
+        return;
+    };
+
+    if keyboard.just_pressed(KeyCode::Home) {
+        *controller = settings.initial_state();
+        orthographic.scale = settings.clamp_zoom(settings.default_zoom_scale);
+    } else {
+        controller.pitch = settings.clamp_pitch(controller.pitch);
+        controller.yaw = normalized_yaw(finite_or(controller.yaw, settings.initial_state().yaw));
+        if !controller.target.is_finite() {
+            controller.target = settings.initial_state().target;
+        }
+        if !controller.local_pan_velocity.is_finite() {
+            controller.local_pan_velocity = Vec2::ZERO;
+        }
+        controller.yaw_velocity = finite_or(controller.yaw_velocity, 0.0);
+
+        let delta_seconds = time.delta_secs();
+
+        let rotation_input = key_axis(
+            keyboard.pressed(KeyCode::KeyE),
+            keyboard.pressed(KeyCode::KeyQ),
+        );
+        let yaw_before_rotation = controller.yaw;
+        let (yaw, yaw_velocity, yaw_delta) = keyboard_rotation_step(
+            controller.yaw,
+            controller.yaw_velocity,
+            rotation_input,
+            settings.keyboard_rotation_speed,
+            settings.keyboard_rotation_response,
+            delta_seconds,
+        );
+        controller.yaw = yaw;
+        controller.yaw_velocity = yaw_velocity;
+
+        let pan_input = Vec2::new(
+            key_axis(
+                keyboard.pressed(KeyCode::KeyD),
+                keyboard.pressed(KeyCode::KeyA),
+            ),
+            key_axis(
+                keyboard.pressed(KeyCode::KeyW),
+                keyboard.pressed(KeyCode::KeyS),
+            ),
+        );
+        let movement_yaw = normalized_yaw(yaw_before_rotation + yaw_delta * 0.5);
+        let (pan_velocity, keyboard_delta) = keyboard_pan_step(
+            movement_yaw,
+            controller.local_pan_velocity,
+            pan_input,
+            settings.keyboard_pan_speed,
+            orthographic.scale,
+            settings.keyboard_pan_response,
+            delta_seconds,
+        );
+        controller.local_pan_velocity = pan_velocity;
+        controller.target += keyboard_delta;
+
+        if mouse_buttons.pressed(MouseButton::Middle) {
+            let drag_delta = mouse_drag_pan_delta(
+                controller.yaw,
+                mouse_motion.delta,
+                settings.mouse_drag_sensitivity,
+                orthographic.scale,
+            );
+            controller.target += drag_delta;
+        }
+
+        orthographic.scale = zoomed_scale(
+            orthographic.scale,
+            mouse_scroll.delta.y,
+            mouse_scroll.unit,
+            &settings,
+        );
+    }
+
+    controller.pitch = settings.clamp_pitch(controller.pitch);
+    orthographic.scale = settings.clamp_zoom(orthographic.scale);
+    *transform = camera_transform(*controller, &settings);
+}
+
+fn camera_basis(yaw: f32) -> (Vec3, Vec3) {
+    let outward = Vec3::new(yaw.sin(), 0.0, yaw.cos());
+    let forward = -outward;
+    let right = Vec3::new(outward.z, 0.0, -outward.x);
+    (forward, right)
+}
+
+fn keyboard_pan_step(
+    yaw: f32,
+    current_velocity: Vec2,
+    input: Vec2,
+    speed: f32,
+    zoom_scale: f32,
+    response: f32,
+    delta_seconds: f32,
+) -> (Vec2, Vec3) {
+    let (forward, right) = camera_basis(yaw);
+    let direction = input.normalize_or_zero();
+    let desired_speed = finite_or(
+        non_negative_finite_or(speed, 0.0) * positive_finite_or(zoom_scale, 1.0),
+        0.0,
+    );
+    let desired_velocity = direction * desired_speed;
+    let current_velocity = if current_velocity.is_finite() {
+        current_velocity
+    } else {
+        Vec2::ZERO
+    };
+    let (velocity, local_displacement) =
+        integrate_smoothed_vec2(current_velocity, desired_velocity, response, delta_seconds);
+    let world_displacement = right * local_displacement.x + forward * local_displacement.y;
+    (velocity, world_displacement)
+}
+
+fn integrate_smoothed_vec2(
+    current: Vec2,
+    desired: Vec2,
+    response: f32,
+    delta_seconds: f32,
+) -> (Vec2, Vec2) {
+    let delta_seconds = non_negative_finite_or(delta_seconds, 0.0);
+    let response = non_negative_finite_or(response, 0.0);
+    if delta_seconds == 0.0 {
+        return (current, Vec2::ZERO);
+    }
+    if response <= f32::EPSILON {
+        return (desired, desired * delta_seconds);
+    }
+
+    let decay = (-response * delta_seconds).exp();
+    let difference = current - desired;
+    let velocity = desired + difference * decay;
+    let displacement = desired * delta_seconds + difference * ((1.0 - decay) / response);
+    (velocity, displacement)
+}
+
+fn mouse_drag_pan_delta(yaw: f32, motion: Vec2, sensitivity: f32, zoom_scale: f32) -> Vec3 {
+    let (forward, right) = camera_basis(yaw);
+    let sensitivity = non_negative_finite_or(sensitivity, 0.0);
+    let zoom_scale = positive_finite_or(zoom_scale, 1.0);
+    (right * -motion.x + forward * motion.y) * sensitivity * zoom_scale
+}
+
+fn zoomed_scale(
+    current: f32,
+    scroll_y: f32,
+    unit: MouseScrollUnit,
+    settings: &OperationalCameraSettings,
+) -> f32 {
+    let sensitivity = match unit {
+        MouseScrollUnit::Line => settings.mouse_wheel_line_sensitivity,
+        MouseScrollUnit::Pixel => settings.mouse_wheel_pixel_sensitivity,
+    };
+    let sensitivity = non_negative_finite_or(sensitivity, 0.0);
+    let scroll_y = finite_or(scroll_y, 0.0);
+    let exponent = (-scroll_y * sensitivity).clamp(-50.0, 50.0);
+    settings.clamp_zoom(settings.clamp_zoom(current) * exponent.exp())
+}
+
+fn camera_transform(
+    controller: OperationalCamera,
+    settings: &OperationalCameraSettings,
+) -> Transform {
+    let controller = OperationalCamera {
+        target: if controller.target.is_finite() {
+            controller.target
+        } else {
+            settings.initial_state().target
+        },
+        yaw: normalized_yaw(finite_or(controller.yaw, settings.initial_state().yaw)),
+        pitch: settings.clamp_pitch(controller.pitch),
+        ..controller
+    };
+    let floor = finite_or(settings.minimum_camera_height, DEFAULT_MIN_CAMERA_HEIGHT);
+    let configured_distance =
+        positive_finite_or(settings.orbit_distance, MIN_ORBIT_DISTANCE).max(MIN_ORBIT_DISTANCE);
+    let distance_needed_for_floor =
+        ((floor - controller.target.y) / controller.pitch.sin()).max(0.0);
+    let distance = configured_distance.max(distance_needed_for_floor);
+    let horizontal_distance = distance * controller.pitch.cos();
+    let mut position = controller.target
+        + Vec3::new(
+            controller.yaw.sin() * horizontal_distance,
+            controller.pitch.sin() * distance,
+            controller.yaw.cos() * horizontal_distance,
+        );
+    position.y = position.y.max(floor);
+
+    Transform::from_translation(position).looking_at(controller.target, Vec3::Y)
+}
+
+fn key_axis(positive: bool, negative: bool) -> f32 {
+    let positive = if positive { 1.0 } else { 0.0 };
+    let negative = if negative { 1.0 } else { 0.0 };
+    positive - negative
+}
+
+fn keyboard_rotation_step(
+    yaw: f32,
+    current_velocity: f32,
+    input: f32,
+    speed: f32,
+    response: f32,
+    delta_seconds: f32,
+) -> (f32, f32, f32) {
+    let desired_velocity = finite_or(
+        finite_or(input, 0.0) * non_negative_finite_or(speed, 0.0),
+        0.0,
+    );
+    let (velocity, yaw_delta) = integrate_smoothed_f32(
+        finite_or(current_velocity, 0.0),
+        desired_velocity,
+        response,
+        delta_seconds,
+    );
+    (normalized_yaw(yaw + yaw_delta), velocity, yaw_delta)
+}
+
+fn integrate_smoothed_f32(
+    current: f32,
+    desired: f32,
+    response: f32,
+    delta_seconds: f32,
+) -> (f32, f32) {
+    let delta_seconds = non_negative_finite_or(delta_seconds, 0.0);
+    let response = non_negative_finite_or(response, 0.0);
+    if delta_seconds == 0.0 {
+        return (current, 0.0);
+    }
+    if response <= f32::EPSILON {
+        return (desired, desired * delta_seconds);
+    }
+
+    let decay = (-response * delta_seconds).exp();
+    let difference = current - desired;
+    let velocity = desired + difference * decay;
+    let displacement = desired * delta_seconds + difference * ((1.0 - decay) / response);
+    (velocity, displacement)
+}
+
+fn normalized_yaw(yaw: f32) -> f32 {
+    yaw.rem_euclid(TAU)
+}
+
+fn finite_or(value: f32, fallback: f32) -> f32 {
+    if value.is_finite() { value } else { fallback }
+}
+
+fn positive_finite_or(value: f32, fallback: f32) -> f32 {
+    let value = finite_or(value, fallback);
+    if value > 0.0 { value } else { fallback }
+}
+
+fn non_negative_finite_or(value: f32, fallback: f32) -> f32 {
+    let value = finite_or(value, fallback);
+    if value >= 0.0 { value } else { fallback }
+}
+
+fn ordered_pair(first: f32, second: f32) -> (f32, f32) {
+    if first <= second {
+        (first, second)
+    } else {
+        (second, first)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f32::consts::{FRAC_PI_2, PI};
+
+    use bevy::{input::mouse::MouseScrollUnit, prelude::*};
+
+    use super::{
+        OperationalCamera, OperationalCameraSettings, camera_basis, camera_transform,
+        keyboard_pan_step, keyboard_rotation_step, mouse_drag_pan_delta, zoomed_scale,
+    };
+
+    const EPSILON: f32 = 0.000_01;
+
+    fn assert_vec3_close(actual: Vec3, expected: Vec3) {
+        assert!(
+            actual.distance(expected) <= EPSILON,
+            "expected {expected:?}, got {actual:?}"
+        );
+    }
+
+    #[test]
+    fn camera_relative_basis_stays_horizontal_and_does_not_invert() {
+        let cases = [
+            (0.0, Vec3::NEG_Z, Vec3::X),
+            (FRAC_PI_2, Vec3::NEG_X, Vec3::NEG_Z),
+            (PI, Vec3::Z, Vec3::NEG_X),
+        ];
+
+        for (yaw, expected_forward, expected_right) in cases {
+            let (forward, right) = camera_basis(yaw);
+            assert_vec3_close(forward, expected_forward);
+            assert_vec3_close(right, expected_right);
+            assert!((forward.length() - 1.0).abs() <= EPSILON);
+            assert!((right.length() - 1.0).abs() <= EPSILON);
+            assert!(forward.dot(right).abs() <= EPSILON);
+        }
+    }
+
+    #[test]
+    fn keyboard_pan_is_frame_rate_independent() {
+        let input = Vec2::new(1.0, 1.0);
+        let (one_frame_velocity, one_frame_displacement) =
+            keyboard_pan_step(0.73, Vec2::ZERO, input, 14.0, 1.4, 12.0, 1.0);
+        let mut quarter_velocity = Vec2::ZERO;
+        let mut quarter_displacement = Vec3::ZERO;
+        for _ in 0..4 {
+            let (velocity, displacement) =
+                keyboard_pan_step(0.73, quarter_velocity, input, 14.0, 1.4, 12.0, 0.25);
+            quarter_velocity = velocity;
+            quarter_displacement += displacement;
+        }
+
+        assert!(one_frame_velocity.distance(quarter_velocity) <= EPSILON);
+        assert_vec3_close(one_frame_displacement, quarter_displacement);
+    }
+
+    #[test]
+    fn keyboard_rotation_is_frame_rate_independent() {
+        let (one_frame_yaw, one_frame_velocity, _) =
+            keyboard_rotation_step(0.73, 0.0, 1.0, 1.2, 14.0, 1.0);
+        let mut quarter_yaw = 0.73;
+        let mut quarter_velocity = 0.0;
+        for _ in 0..4 {
+            let (yaw, velocity, _) =
+                keyboard_rotation_step(quarter_yaw, quarter_velocity, 1.0, 1.2, 14.0, 0.25);
+            quarter_yaw = yaw;
+            quarter_velocity = velocity;
+        }
+
+        assert!((one_frame_yaw - quarter_yaw).abs() <= EPSILON);
+        assert!((one_frame_velocity - quarter_velocity).abs() <= EPSILON);
+    }
+
+    #[test]
+    fn keyboard_pan_eases_in_and_out() {
+        let frame_seconds = 1.0 / 60.0;
+        let (pressed_velocity, pressed_displacement) =
+            keyboard_pan_step(0.0, Vec2::ZERO, Vec2::Y, 14.0, 1.0, 12.0, frame_seconds);
+        let (released_velocity, released_displacement) = keyboard_pan_step(
+            0.0,
+            pressed_velocity,
+            Vec2::ZERO,
+            14.0,
+            1.0,
+            12.0,
+            frame_seconds,
+        );
+
+        assert!(pressed_velocity.y > 0.0 && pressed_velocity.y < 14.0);
+        assert!(pressed_displacement.length() > 0.0);
+        assert!(pressed_displacement.length() < 14.0 * frame_seconds);
+        assert!(released_velocity.y > 0.0);
+        assert!(released_velocity.y < pressed_velocity.y);
+        assert!(released_displacement.length() > 0.0);
+    }
+
+    #[test]
+    fn middle_drag_uses_screen_relative_axes() {
+        let drag = mouse_drag_pan_delta(0.0, Vec2::new(10.0, 5.0), 0.1, 1.0);
+        assert_vec3_close(drag, Vec3::new(-1.0, 0.0, -0.5));
+    }
+
+    #[test]
+    fn orthographic_zoom_is_directional_and_clamped() {
+        let settings = OperationalCameraSettings::default();
+        let zoomed_in = zoomed_scale(1.0, 1.0, MouseScrollUnit::Line, &settings);
+        let zoomed_out = zoomed_scale(1.0, -1.0, MouseScrollUnit::Line, &settings);
+
+        assert!(zoomed_in < 1.0);
+        assert!(zoomed_out > 1.0);
+        assert_eq!(
+            zoomed_scale(1.0, f32::MAX, MouseScrollUnit::Line, &settings),
+            settings.minimum_zoom_scale
+        );
+        assert_eq!(
+            zoomed_scale(1.0, f32::MIN, MouseScrollUnit::Line, &settings),
+            settings.maximum_zoom_scale
+        );
+    }
+
+    #[test]
+    fn reset_state_is_valid_and_camera_stays_above_terrain() {
+        let settings = OperationalCameraSettings::default();
+        let controller = settings.initial_state();
+        let transform = camera_transform(controller, &settings);
+        let (minimum_pitch, maximum_pitch) = settings.pitch_bounds();
+        let (minimum_zoom, maximum_zoom) = settings.zoom_bounds();
+        let reset_zoom = settings.clamp_zoom(settings.default_zoom_scale);
+
+        assert!(controller.pitch >= minimum_pitch);
+        assert!(controller.pitch <= maximum_pitch);
+        assert!(reset_zoom >= minimum_zoom);
+        assert!(reset_zoom <= maximum_zoom);
+        assert!(transform.translation.y >= settings.minimum_camera_height);
+        assert!(transform.translation.is_finite());
+        assert_eq!(controller.local_pan_velocity, Vec2::ZERO);
+        assert_eq!(controller.yaw_velocity, 0.0);
+    }
+
+    #[test]
+    fn invalid_pitch_zoom_and_distance_settings_are_sanitized() {
+        let settings = OperationalCameraSettings {
+            initial_pitch: f32::NAN,
+            orbit_distance: -1.0,
+            default_zoom_scale: f32::NAN,
+            minimum_pitch: -PI,
+            maximum_pitch: PI,
+            ..OperationalCameraSettings::default()
+        };
+        let controller = OperationalCamera {
+            target: Vec3::ZERO,
+            yaw: 0.0,
+            pitch: -PI,
+            local_pan_velocity: Vec2::ZERO,
+            yaw_velocity: 0.0,
+        };
+        let transform = camera_transform(controller, &settings);
+        let scale = settings.clamp_zoom(f32::NAN);
+        let (minimum_zoom, maximum_zoom) = settings.zoom_bounds();
+
+        assert!(transform.translation.is_finite());
+        assert!(transform.translation.y >= settings.minimum_camera_height);
+        assert!(scale.is_finite());
+        assert!(scale >= minimum_zoom && scale <= maximum_zoom);
+    }
+}

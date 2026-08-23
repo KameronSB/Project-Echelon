@@ -16,8 +16,9 @@ The repository currently contains:
 - A three-crate Cargo workspace with a committed dependency lockfile.
 - Engine-independent micro-hex coordinates, including neighbours, distance, rings, radius queries, lines, and serialization.
 - An exact deterministic partition of micro hexes into 61-cell, radius-4 macro regions.
-- A Bevy 0.19 presentation prototype showing a stationary radius-10 map of 331 raised flat-top hexes.
+- A Bevy 0.19 presentation prototype showing a radius-10 map of 331 raised flat-top hexes.
 - Deterministic synthetic plains, hills, and mountains with shared materials, lighting, and an angled orthographic camera.
+- Operational-map camera controls for panning, zooming, rotating, dragging, and resetting the view.
 - An offline map-generation placeholder; GIS generation and ingestion are not implemented.
 - Automated tests for coordinate invariants, macro ownership, world-space layout, the product title, and the map-generator command.
 
@@ -41,9 +42,17 @@ Install Rust 1.95 or newer with Cargo, then run commands from the repository roo
 cargo run -p ech_app
 ```
 
-This builds and runs the Bevy presentation application. It opens a window titled `Project Echelon` and renders the complete synthetic radius-10 micro-hex map. The display includes deterministic elevation, plains/hills/mountains, lighting, and a fixed top-down angled camera.
+This builds and runs the Bevy presentation application. It opens a window titled `Project Echelon` and renders the complete synthetic radius-10 micro-hex map. The display includes deterministic elevation, plains/hills/mountains, lighting, and an angled orthographic camera.
 
-The current map and camera are intentionally stationary: movement, zoom, hover, and selection controls have not been implemented. Close the window normally, or press `Ctrl+C` in the terminal, to stop the application. A working graphical environment and graphics adapter are required.
+Camera controls:
+
+- `W`, `A`, `S`, and `D`: pan relative to the current view.
+- Mouse wheel: zoom in and out.
+- `Q` and `E`: rotate around the viewed map point.
+- Middle-mouse drag: pan by dragging the map.
+- `Home`: restore the startup view.
+
+Hover and hex selection have not been implemented. Close the window normally, or press `Ctrl+C` in the terminal, to stop the application. A working graphical environment and graphics adapter are required.
 
 ### Run the map-generation placeholder
 

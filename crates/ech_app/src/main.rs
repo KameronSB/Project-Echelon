@@ -1,3 +1,4 @@
+mod camera;
 mod product;
 mod terrain;
 
@@ -21,6 +22,6 @@ fn main() {
             }),
             ..Default::default()
         }))
-        .add_plugins(terrain::TerrainPlugin)
+        .add_plugins((terrain::TerrainPlugin, camera::OperationalCameraPlugin))
         .run();
 }
