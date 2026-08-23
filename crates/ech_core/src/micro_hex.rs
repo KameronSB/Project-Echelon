@@ -38,7 +38,7 @@ impl MicroHexCoord {
     /// `(1, -1)`.
     #[must_use]
     pub fn neighbours(self) -> [Self; 6] {
-        self.to_hexx().all_neighbors().map(Self::from_hexx)         
+        self.to_hexx().all_neighbors().map(Self::from_hexx)
     }
 
     /// Returns the hex-grid distance to `other` in number of cell steps.
