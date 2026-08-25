@@ -12,11 +12,11 @@
 - A synthetic radius-10 map containing 331 aligned flat-top micro-hex columns.
 - Deterministic visual elevation and simple plains, hills, and mountains materials.
 - A reusable column mesh, ambient and directional lighting, and an angled orthographic camera that frames the map.
-- A configurable operational-camera controller with camera-relative keyboard pan, wheel zoom, keyboard rotation, middle-mouse drag, reset, and safety clamps, including an effective floor at least 0.5 world units above the maximum synthetic terrain height.
+- A configurable operational-camera controller with camera-relative keyboard pan, wheel zoom, keyboard yaw, immediate keyboard pitch with a degree readout, middle-mouse drag, reset, bounded spatial settings, and safety clamps, including an effective floor at least 0.5 world units above the maximum synthetic terrain height.
 - Mouse hover and left-click selection using a Bevy cursor ray and a defined map plane, with radius-10 boundary rejection.
 - Distinct hover and selected material highlights plus a development axial-coordinate and synthetic-elevation overlay.
 - Presentation-only selection state that remains independent of authoritative simulation code.
-- Unit tests for nonvisual bidirectional world conversion, edge-adjacent points, map boundaries, neighbour spacing, map size, concrete terrain classifications/heights, combined frame-rate-independent camera input, camera-floor fallback, selection transitions, and material precedence/restoration.
+- Unit tests for nonvisual bidirectional world conversion, edge-adjacent points, map boundaries, neighbour spacing, map size, concrete terrain classifications/heights, frame-rate-independent camera input and immediate pitch, R/F binding direction, pitch readout formatting, camera limits and extreme-value sanitization, selection transitions, and material precedence/restoration.
 - A successful `ech_mapgen` placeholder command with no GIS dependency.
 - Reserved `assets/rules` and `assets/scenarios` directories.
 

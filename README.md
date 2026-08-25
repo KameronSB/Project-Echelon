@@ -18,7 +18,7 @@ The repository currently contains:
 - An exact deterministic partition of micro hexes into 61-cell, radius-4 macro regions, with checked coordinate-producing APIs at `i32` boundaries.
 - A Bevy 0.19 presentation prototype showing a radius-10 map of 331 raised flat-top hexes.
 - Deterministic synthetic plains, hills, and mountains with shared materials, lighting, and an angled orthographic camera.
-- Operational-map camera controls for panning, zooming, rotating, dragging, and resetting the view, with an effective camera floor at least 0.5 world units above the highest synthetic terrain.
+- Operational-map camera controls for panning, zooming, rotating, immediately changing the viewing angle, dragging, and resetting the view, with bounded configuration and an effective camera floor at least 0.5 world units above the highest synthetic terrain.
 - Mouse hover and click selection with distinct highlights and a development coordinate/elevation readout.
 - An offline map-generation placeholder; GIS generation and ingestion are not implemented.
 - Automated tests for full-range coordinate extremes and ordering, exact line and macro rounding, bidirectional world-space layout, map-boundary rejection, combined camera input, concrete terrain values, selection-state and material precedence, the product title, and the map-generator command.
@@ -45,13 +45,25 @@ cargo run -p ech_app
 
 This builds and runs the Bevy presentation application. It opens a window titled `Project Echelon` and renders the complete synthetic radius-10 micro-hex map. The display includes deterministic elevation, plains/hills/mountains, lighting, and an angled orthographic camera.
 
+For 4K graphical testing on Windows, prefer a native Windows checkout and a release build so Bevy can use DX12 directly:
+
+```powershell
+cargo run --release -p ech_app
+```
+
+If Bevy reports `llvmpipe` or warning B0006, it is using CPU software rendering rather than the GPU. This can be especially slow at fullscreen 4K even when a smaller window feels responsive.
+
 Camera controls:
 
 - `W`, `A`, `S`, and `D`: pan relative to the current view.
 - Mouse wheel: zoom in and out.
 - `Q` and `E`: rotate around the viewed map point.
+- Hold `R`: immediately make the viewing angle steeper and more top-down.
+- Hold `F`: immediately make the viewing angle shallower.
 - Middle-mouse drag: pan by dragging the map.
 - `Home`: restore the startup view.
+
+The upper-right development overlay reports the current camera pitch in degrees. Pitch is measured above the horizontal map plane and is clamped from 25 degrees to 75 degrees; `Home` restores 40 degrees.
 
 Selection controls:
 

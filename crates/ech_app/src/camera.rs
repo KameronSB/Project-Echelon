@@ -15,6 +15,7 @@ const DEFAULT_MIN_CAMERA_HEIGHT: f32 = MAX_SYNTHETIC_TERRAIN_HEIGHT + TERRAIN_CL
 const SAFE_MIN_PITCH: f32 = 0.05;
 const SAFE_MAX_PITCH: f32 = FRAC_PI_2 - 0.05;
 const MIN_ORBIT_DISTANCE: f32 = 0.1;
+const MAX_CAMERA_SPATIAL_MAGNITUDE: f32 = 100_000.0;
 const MIN_ZOOM_SCALE: f32 = 0.01;
 
 pub(crate) struct OperationalCameraPlugin;
@@ -23,7 +24,10 @@ impl Plugin for OperationalCameraPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<OperationalCameraSettings>()
             .add_systems(Startup, spawn_operational_camera)
-            .add_systems(Update, update_operational_camera);
+            .add_systems(
+                Update,
+                (update_operational_camera, update_camera_pitch_readout).chain(),
+            );
     }
 }
 
@@ -50,6 +54,7 @@ pub(crate) struct OperationalCameraSettings {
     pub(crate) keyboard_pan_response: f32,
     pub(crate) keyboard_rotation_speed: f32,
     pub(crate) keyboard_rotation_response: f32,
+    pub(crate) keyboard_pitch_speed: f32,
     pub(crate) mouse_drag_sensitivity: f32,
     pub(crate) mouse_wheel_line_sensitivity: f32,
     pub(crate) mouse_wheel_pixel_sensitivity: f32,
@@ -73,6 +78,7 @@ impl Default for OperationalCameraSettings {
             keyboard_pan_response: 12.0,
             keyboard_rotation_speed: 1.2,
             keyboard_rotation_response: 14.0,
+            keyboard_pitch_speed: 0.9,
             mouse_drag_sensitivity: 0.04,
             mouse_wheel_line_sensitivity: 0.12,
             mouse_wheel_pixel_sensitivity: 0.002,
@@ -83,11 +89,29 @@ impl Default for OperationalCameraSettings {
 impl OperationalCameraSettings {
     fn viewport_height(&self) -> f32 {
         positive_finite_or(self.viewport_height, DEFAULT_VIEWPORT_HEIGHT)
+            .min(MAX_CAMERA_SPATIAL_MAGNITUDE)
     }
 
     fn effective_camera_floor(&self) -> f32 {
         finite_or(self.minimum_camera_height, DEFAULT_MIN_CAMERA_HEIGHT)
-            .max(DEFAULT_MIN_CAMERA_HEIGHT)
+            .clamp(DEFAULT_MIN_CAMERA_HEIGHT, MAX_CAMERA_SPATIAL_MAGNITUDE)
+    }
+
+    fn orbit_distance(&self) -> f32 {
+        positive_finite_or(self.orbit_distance, MIN_ORBIT_DISTANCE)
+            .clamp(MIN_ORBIT_DISTANCE, MAX_CAMERA_SPATIAL_MAGNITUDE)
+    }
+
+    fn sanitize_target(&self, target: Vec3) -> Vec3 {
+        let fallback = Vec3::new(0.0, 0.8, 0.0);
+        if !target.is_finite() {
+            return fallback;
+        }
+
+        target.clamp(
+            Vec3::splat(-MAX_CAMERA_SPATIAL_MAGNITUDE),
+            Vec3::splat(MAX_CAMERA_SPATIAL_MAGNITUDE),
+        )
     }
 
     fn pitch_bounds(&self) -> (f32, f32) {
@@ -118,13 +142,8 @@ impl OperationalCameraSettings {
     }
 
     fn initial_state(&self) -> OperationalCamera {
-        let target = if self.initial_target.is_finite() {
-            self.initial_target
-        } else {
-            Vec3::new(0.0, 0.8, 0.0)
-        };
         OperationalCamera {
-            target,
+            target: self.sanitize_target(self.initial_target),
             yaw: normalized_yaw(finite_or(self.initial_yaw, 0.0)),
             pitch: self.clamp_pitch(self.initial_pitch),
             local_pan_velocity: Vec2::ZERO,
@@ -141,6 +160,9 @@ struct OperationalCamera {
     local_pan_velocity: Vec2,
     yaw_velocity: f32,
 }
+
+#[derive(Component)]
+struct CameraPitchReadout;
 
 fn spawn_operational_camera(mut commands: Commands, settings: Res<OperationalCameraSettings>) {
     let controller = settings.initial_state();
@@ -159,6 +181,23 @@ fn spawn_operational_camera(mut commands: Commands, settings: Res<OperationalCam
         }),
         transform,
         controller,
+    ));
+
+    commands.spawn((
+        Name::new("Operational camera pitch readout"),
+        Text::new(camera_pitch_readout(controller.pitch)),
+        TextFont {
+            font_size: FontSize::Px(18.0),
+            ..default()
+        },
+        TextColor(Color::WHITE),
+        Node {
+            position_type: PositionType::Absolute,
+            top: px(12),
+            right: px(12),
+            ..default()
+        },
+        CameraPitchReadout,
     ));
 }
 
@@ -184,9 +223,7 @@ fn update_operational_camera(
     } else {
         controller.pitch = settings.clamp_pitch(controller.pitch);
         controller.yaw = normalized_yaw(finite_or(controller.yaw, settings.initial_state().yaw));
-        if !controller.target.is_finite() {
-            controller.target = settings.initial_state().target;
-        }
+        controller.target = settings.sanitize_target(controller.target);
         if !controller.local_pan_velocity.is_finite() {
             controller.local_pan_velocity = Vec2::ZERO;
         }
@@ -209,6 +246,14 @@ fn update_operational_camera(
         );
         controller.yaw = yaw;
         controller.yaw_velocity = yaw_velocity;
+
+        controller.pitch = keyboard_pitch_step(
+            controller.pitch,
+            keyboard_pitch_input(&keyboard),
+            settings.keyboard_pitch_speed,
+            delta_seconds,
+            &settings,
+        );
 
         let pan_input = Vec2::new(
             key_axis(
@@ -242,6 +287,7 @@ fn update_operational_camera(
             );
             controller.target += drag_delta;
         }
+        controller.target = settings.sanitize_target(controller.target);
 
         orthographic.scale = zoomed_scale(
             orthographic.scale,
@@ -254,6 +300,20 @@ fn update_operational_camera(
     controller.pitch = settings.clamp_pitch(controller.pitch);
     orthographic.scale = settings.clamp_zoom(orthographic.scale);
     *transform = camera_transform(*controller, &settings);
+}
+
+fn update_camera_pitch_readout(
+    cameras: Query<&OperationalCamera, With<Camera3d>>,
+    mut readouts: Query<&mut Text, With<CameraPitchReadout>>,
+) {
+    let Ok(controller) = cameras.single() else {
+        return;
+    };
+    let Ok(mut text) = readouts.single_mut() else {
+        return;
+    };
+
+    **text = camera_pitch_readout(controller.pitch);
 }
 
 fn camera_basis(yaw: f32) -> (Vec3, Vec3) {
@@ -339,19 +399,30 @@ fn camera_transform(
     controller: OperationalCamera,
     settings: &OperationalCameraSettings,
 ) -> Transform {
+    let transform = bounded_camera_transform(controller, settings);
+    if transform.translation.is_finite()
+        && transform.rotation.is_finite()
+        && transform.scale.is_finite()
+    {
+        return transform;
+    }
+
+    let fallback_settings = OperationalCameraSettings::default();
+    bounded_camera_transform(fallback_settings.initial_state(), &fallback_settings)
+}
+
+fn bounded_camera_transform(
+    controller: OperationalCamera,
+    settings: &OperationalCameraSettings,
+) -> Transform {
     let controller = OperationalCamera {
-        target: if controller.target.is_finite() {
-            controller.target
-        } else {
-            settings.initial_state().target
-        },
+        target: settings.sanitize_target(controller.target),
         yaw: normalized_yaw(finite_or(controller.yaw, settings.initial_state().yaw)),
         pitch: settings.clamp_pitch(controller.pitch),
         ..controller
     };
     let floor = settings.effective_camera_floor();
-    let configured_distance =
-        positive_finite_or(settings.orbit_distance, MIN_ORBIT_DISTANCE).max(MIN_ORBIT_DISTANCE);
+    let configured_distance = settings.orbit_distance();
     let distance_needed_for_floor =
         ((floor - controller.target.y) / controller.pitch.sin()).max(0.0);
     let distance = configured_distance.max(distance_needed_for_floor);
@@ -373,6 +444,13 @@ fn key_axis(positive: bool, negative: bool) -> f32 {
     positive - negative
 }
 
+fn keyboard_pitch_input(keyboard: &ButtonInput<KeyCode>) -> f32 {
+    key_axis(
+        keyboard.pressed(KeyCode::KeyR),
+        keyboard.pressed(KeyCode::KeyF),
+    )
+}
+
 fn keyboard_rotation_step(
     yaw: f32,
     current_velocity: f32,
@@ -392,6 +470,29 @@ fn keyboard_rotation_step(
         delta_seconds,
     );
     (normalized_yaw(yaw + yaw_delta), velocity, yaw_delta)
+}
+
+fn keyboard_pitch_step(
+    pitch: f32,
+    input: f32,
+    speed: f32,
+    delta_seconds: f32,
+    settings: &OperationalCameraSettings,
+) -> f32 {
+    let pitch_delta = finite_or(
+        finite_or(input, 0.0)
+            * non_negative_finite_or(speed, 0.0)
+            * non_negative_finite_or(delta_seconds, 0.0),
+        0.0,
+    );
+    settings.clamp_pitch(settings.clamp_pitch(pitch) + pitch_delta)
+}
+
+fn camera_pitch_readout(pitch: f32) -> String {
+    format!(
+        "Camera pitch: {:.0}° (R/F)",
+        finite_or(pitch, 0.0).to_degrees()
+    )
 }
 
 fn integrate_smoothed_f32(
@@ -449,8 +550,9 @@ mod tests {
     use bevy::{input::mouse::MouseScrollUnit, prelude::*};
 
     use super::{
-        OperationalCamera, OperationalCameraSettings, camera_basis, camera_transform,
-        keyboard_pan_step, keyboard_rotation_step, mouse_drag_pan_delta, zoomed_scale,
+        OperationalCamera, OperationalCameraSettings, camera_basis, camera_pitch_readout,
+        camera_transform, keyboard_pan_step, keyboard_pitch_input, keyboard_pitch_step,
+        keyboard_rotation_step, mouse_drag_pan_delta, zoomed_scale,
     };
 
     const EPSILON: f32 = 0.000_01;
@@ -554,6 +656,125 @@ mod tests {
     }
 
     #[test]
+    fn keyboard_pitch_is_directional_and_frame_rate_independent() {
+        let settings = OperationalCameraSettings::default();
+        let start_pitch = 40.0_f32.to_radians();
+        let steeper_pitch = keyboard_pitch_step(
+            start_pitch,
+            1.0,
+            settings.keyboard_pitch_speed,
+            1.0 / 60.0,
+            &settings,
+        );
+        let shallower_pitch = keyboard_pitch_step(
+            start_pitch,
+            -1.0,
+            settings.keyboard_pitch_speed,
+            1.0 / 60.0,
+            &settings,
+        );
+        assert!(steeper_pitch > start_pitch);
+        assert!(shallower_pitch < start_pitch);
+        assert!(
+            (steeper_pitch - start_pitch - settings.keyboard_pitch_speed / 60.0).abs() <= EPSILON
+        );
+
+        let one_step_pitch = keyboard_pitch_step(
+            start_pitch,
+            1.0,
+            settings.keyboard_pitch_speed,
+            0.25,
+            &settings,
+        );
+        let mut subdivided_pitch = start_pitch;
+        for _ in 0..15 {
+            subdivided_pitch = keyboard_pitch_step(
+                subdivided_pitch,
+                1.0,
+                settings.keyboard_pitch_speed,
+                1.0 / 60.0,
+                &settings,
+            );
+        }
+
+        assert!((one_step_pitch - subdivided_pitch).abs() <= EPSILON);
+    }
+
+    #[test]
+    fn r_and_f_map_to_opposite_pitch_directions() {
+        let mut keyboard = ButtonInput::<KeyCode>::default();
+
+        keyboard.press(KeyCode::KeyR);
+        assert_eq!(keyboard_pitch_input(&keyboard), 1.0);
+
+        keyboard.release(KeyCode::KeyR);
+        keyboard.press(KeyCode::KeyF);
+        assert_eq!(keyboard_pitch_input(&keyboard), -1.0);
+
+        keyboard.press(KeyCode::KeyR);
+        assert_eq!(keyboard_pitch_input(&keyboard), 0.0);
+    }
+
+    #[test]
+    fn keyboard_pitch_stops_at_configured_bounds() {
+        let settings = OperationalCameraSettings::default();
+        let (minimum_pitch, maximum_pitch) = settings.pitch_bounds();
+
+        let minimum_result = keyboard_pitch_step(
+            minimum_pitch,
+            -1.0,
+            settings.keyboard_pitch_speed,
+            1.0,
+            &settings,
+        );
+        let maximum_result = keyboard_pitch_step(
+            maximum_pitch,
+            1.0,
+            settings.keyboard_pitch_speed,
+            1.0,
+            &settings,
+        );
+
+        assert_eq!(minimum_result, minimum_pitch);
+        assert_eq!(maximum_result, maximum_pitch);
+
+        let away_from_minimum = keyboard_pitch_step(
+            minimum_result,
+            1.0,
+            settings.keyboard_pitch_speed,
+            1.0 / 60.0,
+            &settings,
+        );
+        let away_from_maximum = keyboard_pitch_step(
+            maximum_result,
+            -1.0,
+            settings.keyboard_pitch_speed,
+            1.0 / 60.0,
+            &settings,
+        );
+        assert!(away_from_minimum > minimum_pitch);
+        assert!(away_from_maximum < maximum_pitch);
+    }
+
+    #[test]
+    fn keyboard_pitch_rejects_non_finite_input() {
+        let settings = OperationalCameraSettings::default();
+        let pitch =
+            keyboard_pitch_step(settings.initial_pitch, -1.0, f32::MAX, f32::MAX, &settings);
+
+        assert!(pitch.is_finite());
+        assert_eq!(pitch, settings.clamp_pitch(settings.initial_pitch));
+    }
+
+    #[test]
+    fn pitch_readout_reports_degrees_and_controls() {
+        assert_eq!(
+            camera_pitch_readout(40.0_f32.to_radians()),
+            "Camera pitch: 40° (R/F)"
+        );
+    }
+
+    #[test]
     fn combined_pan_and_rotation_are_stable_across_frame_rates() {
         const TRAJECTORY_EPSILON: f32 = 0.005;
 
@@ -629,6 +850,7 @@ mod tests {
         assert!(reset_zoom <= maximum_zoom);
         assert!(transform.translation.y >= settings.effective_camera_floor());
         assert!(transform.translation.is_finite());
+        assert!(transform.rotation.is_finite());
         assert_eq!(controller.local_pan_velocity, Vec2::ZERO);
         assert_eq!(controller.yaw_velocity, 0.0);
     }
@@ -672,5 +894,34 @@ mod tests {
         assert!(transform.translation.y >= settings.effective_camera_floor());
         assert!(scale.is_finite());
         assert!(scale >= minimum_zoom && scale <= maximum_zoom);
+    }
+
+    #[test]
+    fn finite_extreme_spatial_settings_produce_a_finite_transform() {
+        let cases = [
+            Vec3::splat(f32::MAX),
+            Vec3::splat(-f32::MAX),
+            Vec3::new(f32::MAX, -f32::MAX, f32::MAX),
+        ];
+
+        for initial_target in cases {
+            let settings = OperationalCameraSettings {
+                initial_target,
+                initial_yaw: f32::MAX,
+                initial_pitch: f32::MIN,
+                orbit_distance: f32::MAX,
+                minimum_camera_height: f32::MAX,
+                ..OperationalCameraSettings::default()
+            };
+            let controller = settings.initial_state();
+            let transform = camera_transform(controller, &settings);
+
+            assert!(controller.target.is_finite());
+            assert!(controller.target.abs().max_element() <= super::MAX_CAMERA_SPATIAL_MAGNITUDE);
+            assert!(transform.translation.is_finite());
+            assert!(transform.rotation.is_finite());
+            assert!(transform.scale.is_finite());
+            assert!(transform.translation.y >= settings.effective_camera_floor());
+        }
     }
 }
