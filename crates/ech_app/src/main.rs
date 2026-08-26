@@ -3,7 +3,9 @@ mod map_layout;
 mod picking;
 mod product;
 mod selection;
+mod simulation;
 mod terrain;
+mod units;
 
 use bevy::{
     DefaultPlugins,
@@ -26,9 +28,11 @@ fn main() {
             ..Default::default()
         }))
         .add_plugins((
+            simulation::SimulationPlugin,
             terrain::TerrainPlugin,
             camera::OperationalCameraPlugin,
             selection::MapSelectionPlugin,
+            units::UnitPresentationPlugin,
         ))
         .run();
 }

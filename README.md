@@ -13,24 +13,27 @@ These candidates are provisional and are not used in package names, stable APIs,
 
 The repository currently contains:
 
-- A three-crate Cargo workspace with a committed dependency lockfile.
+- A four-crate Cargo workspace with a committed dependency lockfile.
 - Engine-independent micro-hex coordinates with full-range `u64` distance, checked and stably ordered neighbour/ring/radius enumeration, exact integer-rounded lines, and serialization.
 - An exact deterministic partition of micro hexes into 61-cell, radius-4 macro regions, with checked coordinate-producing APIs at `i32` boundaries.
 - An authoritative `ech_core` micro-hex map with ordered unique tiles, minimal terrain classes, fixed-point elevation, traversability, and a deterministic radius-10 synthetic-map generator.
+- A pure-Rust `ech_sim` runtime layer with stable unit identities, deterministic unit and occupancy lookup, validated one-unit-per-hex placement, and a six-unit provisional scenario.
 - A Bevy 0.19 presentation prototype showing a radius-10 map of 331 raised flat-top hexes.
 - `ech_app` converts authoritative fixed-point elevations into Bevy world heights, then renders deterministic plains, hills, and mountains with shared materials, lighting, and an angled orthographic camera.
 - Operational-map camera controls for panning, zooming, rotating, immediately changing the viewing angle, dragging, and resetting the view, with bounded configuration and an effective camera floor at least 0.5 world units above the highest synthetic terrain.
-- Height-aware mouse hover and click selection against authoritative raised tile tops, with distinct highlights and a development coordinate/elevation readout.
+- Six lightweight counters derived from authoritative units, with distinct provisional faction colors and elevation-aware placement.
+- Height-aware mouse hover and click selection against authoritative raised tile tops, with distinct tile/unit highlights and development coordinate, elevation, and unit readouts.
 - An offline map-generation placeholder; GIS generation and ingestion are not implemented.
 - Automated tests for full-range coordinate extremes and ordering, exact line and macro rounding, bidirectional world-space layout, map-boundary rejection, combined camera input, headless camera key/reset wiring, idle presentation updates, concrete terrain values, selection-state and material precedence, the product title, and the map-generator command.
 
 ## Workspace
 
 - `ech_core`: authoritative, deterministic domain code with no Bevy dependency, including the current synthetic map generator and map state.
-- `ech_app`: Bevy-based 3D presentation and platform integration; it converts core map tiles into Bevy entities.
+- `ech_sim`: authoritative, deterministic runtime game and unit state with no Bevy dependency; it depends only on `ech_core` and `serde`.
+- `ech_app`: Bevy-based 3D presentation and platform integration; it converts authoritative map and unit state into Bevy entities.
 - `ech_mapgen`: offline map-generation tooling; currently a successful placeholder command.
 
-Dependency flow is one-way: `ech_app` and `ech_mapgen` may depend on `ech_core`, while `ech_core` must remain independent of presentation crates.
+Dependency flow is one-way: `ech_mapgen` and `ech_sim` depend on `ech_core`; `ech_app` depends on `ech_core` and `ech_sim`. `ech_core` and `ech_sim` remain independent of Bevy and presentation crates.
 
 See [Architecture](docs/architecture.md) for the current technical boundaries and [Prototype scope](docs/prototype-scope.md) for implemented and deferred work.
 
@@ -44,7 +47,7 @@ Install Rust 1.95 or newer with Cargo, then run commands from the repository roo
 cargo run -p ech_app
 ```
 
-This builds and runs the Bevy presentation application. It opens a window titled `Project Echelon` and renders the complete synthetic radius-10 micro-hex map. The display includes deterministic elevation, plains/hills/mountains, lighting, and an angled orthographic camera.
+This builds and runs the Bevy presentation application. It opens a window titled `Project Echelon` and renders the complete synthetic radius-10 micro-hex map plus six provisional unit counters. The display includes deterministic elevation, plains/hills/mountains, lighting, and an angled orthographic camera.
 
 For 4K graphical testing on Windows, prefer a native Windows checkout and a release build so Bevy can use the hardware GPU directly. Bevy/wgpu normally chooses an available hardware backend automatically; a normal native-Windows launch does not guarantee DX12:
 
@@ -77,11 +80,12 @@ The upper-right development overlay reports the current camera pitch in degrees.
 Selection controls:
 
 - Move the pointer over the map: highlight the nearest in-bounds micro hex in gold.
-- Left click: select the hovered micro hex and retain a cyan highlight.
+- Left click an occupied hex: select both the hex and its authoritative occupant; the counter receives a yellow highlight.
+- Left click an empty valid hex: select the hex and clear unit selection.
 - Move or click beyond the generated radius-10 map: reject the coordinate; clicking clears the selection.
-- Read the selected axial `q`/`r` coordinate and synthetic elevation in the upper-left development overlay.
+- Read the selected axial `q`/`r` coordinate, synthetic elevation, and selected unit's technical label, faction, coordinate, and movement points in the upper-left development overlays.
 
-Picking constructs a Bevy cursor ray, derives a small bounded coordinate corridor through the map's authoritative elevation range, and tests only those raised hexagonal top surfaces. It uses no physics engine, per-tile colliders, or picking plugin. Close the window normally, or press `Ctrl+C` in the terminal, to stop the application. A working graphical environment and graphics adapter are required.
+Picking constructs a Bevy cursor ray, derives a small bounded coordinate corridor through the map's authoritative elevation range, and tests only those raised hexagonal top surfaces. Unit selection then performs one authoritative occupancy lookup for that picked coordinate. It uses no physics engine, per-tile or per-unit colliders, or picking plugin. Close the window normally, or press `Ctrl+C` in the terminal, to stop the application. A working graphical environment and graphics adapter are required.
 
 ### Run the map-generation placeholder
 
@@ -115,6 +119,14 @@ These commands, in order:
 3. Run Clippy across all targets and fail on warnings.
 4. Run all workspace tests.
 
+### Test the pure-Rust simulation layer
+
+```bash
+cargo test -p ech_sim
+```
+
+This tests stable unit identity, placement validation, occupancy, deterministic iteration, and the provisional scenario without launching Bevy.
+
 ## Deliberately not implemented
 
-The current slice does not include combat, units, movement, pathfinding, supply, economics, technology, diplomacy, naval or air systems, GIS ingestion, imported terrain, save files, physics, multiplayer, final artwork, or final public branding.
+The current slice does not include movement execution, pathfinding, turns, combat, objectives, supply, AI, economics, technology, diplomacy, detailed unit attributes, naval or air systems, GIS ingestion, imported terrain, save files, physics, networking, final artwork, or final public branding.

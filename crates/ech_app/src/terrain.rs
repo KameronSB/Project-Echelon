@@ -1,84 +1,16 @@
 use bevy::{
     asset::RenderAssetUsages, mesh::Indices, prelude::*, render::render_resource::PrimitiveTopology,
 };
-use ech_core::{
-    Elevation, MicroHexCoord, MicroHexMap, MicroHexTile, SyntheticMapConfig, TerrainClass,
-    generate_synthetic_map,
-};
+use ech_core::{Elevation, MicroHexCoord, MicroHexTile, TerrainClass};
 
-use crate::map_layout::{HEX_SIDE, SQRT_3, micro_hex_center_xz};
+use crate::{
+    map_layout::{HEX_SIDE, SQRT_3, micro_hex_center_xz},
+    simulation::SimulationResource,
+};
 
 const HALF_SQRT_3: f32 = SQRT_3 * 0.5;
 const INV_SQRT_3: f32 = 0.577_350_26;
 pub(crate) const MAX_SYNTHETIC_TERRAIN_HEIGHT: f32 = 2.2;
-
-/// Bevy-owned access to the authoritative map used by this presentation scene.
-#[derive(Resource)]
-pub(crate) struct AuthoritativeMapResource {
-    map: MicroHexMap,
-    bounds: Option<AuthoritativeMapBounds>,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct AuthoritativeMapBounds {
-    pub(crate) minimum_q: i32,
-    pub(crate) maximum_q: i32,
-    pub(crate) minimum_r: i32,
-    pub(crate) maximum_r: i32,
-    pub(crate) minimum_elevation: Elevation,
-    pub(crate) maximum_elevation: Elevation,
-}
-
-impl AuthoritativeMapResource {
-    fn demonstration() -> Self {
-        let map = generate_synthetic_map(SyntheticMapConfig::demonstration())
-            .expect("the fixed radius-10 synthetic map is representable");
-        Self::new(map)
-    }
-
-    pub(crate) fn new(map: MicroHexMap) -> Self {
-        let bounds = authoritative_map_bounds(&map);
-        Self { map, bounds }
-    }
-
-    pub(crate) fn get(&self, coordinate: MicroHexCoord) -> Option<&MicroHexTile> {
-        self.map.get(coordinate)
-    }
-
-    pub(crate) const fn bounds(&self) -> Option<AuthoritativeMapBounds> {
-        self.bounds
-    }
-
-    fn iter(&self) -> impl ExactSizeIterator<Item = &MicroHexTile> + DoubleEndedIterator {
-        self.map.iter()
-    }
-}
-
-fn authoritative_map_bounds(map: &MicroHexMap) -> Option<AuthoritativeMapBounds> {
-    let mut tiles = map.iter();
-    let first = *tiles.next()?;
-    let first_coordinate = first.coordinate();
-    let mut bounds = AuthoritativeMapBounds {
-        minimum_q: first_coordinate.q(),
-        maximum_q: first_coordinate.q(),
-        minimum_r: first_coordinate.r(),
-        maximum_r: first_coordinate.r(),
-        minimum_elevation: first.elevation(),
-        maximum_elevation: first.elevation(),
-    };
-
-    for tile in tiles {
-        let coordinate = tile.coordinate();
-        bounds.minimum_q = bounds.minimum_q.min(coordinate.q());
-        bounds.maximum_q = bounds.maximum_q.max(coordinate.q());
-        bounds.minimum_r = bounds.minimum_r.min(coordinate.r());
-        bounds.maximum_r = bounds.maximum_r.max(coordinate.r());
-        bounds.minimum_elevation = bounds.minimum_elevation.min(tile.elevation());
-        bounds.maximum_elevation = bounds.maximum_elevation.max(tile.elevation());
-    }
-
-    Some(bounds)
-}
 
 /// Converts authoritative hundredths of an elevation unit to Bevy world height.
 ///
@@ -92,8 +24,7 @@ pub(crate) struct TerrainPlugin;
 
 impl Plugin for TerrainPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(AuthoritativeMapResource::demonstration())
-            .insert_resource(ClearColor(Color::srgb(0.08, 0.11, 0.14)))
+        app.insert_resource(ClearColor(Color::srgb(0.08, 0.11, 0.14)))
             .insert_resource(GlobalAmbientLight {
                 color: Color::srgb(0.72, 0.78, 0.9),
                 brightness: 250.0,
@@ -146,7 +77,7 @@ fn setup_terrain(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    authoritative_map: Res<AuthoritativeMapResource>,
+    simulation: Res<SimulationResource>,
 ) {
     let hex_mesh = meshes.add(hex_column_mesh());
     let terrain_materials = TerrainMaterials {
@@ -167,7 +98,7 @@ fn setup_terrain(
         }),
     };
 
-    for tile in authoritative_map.iter() {
+    for tile in simulation.state().map().iter() {
         let center = micro_hex_center_xz(tile.coordinate());
         let height = elevation_to_world_height(tile.elevation());
         let base_material = terrain_materials.for_kind(tile.terrain());

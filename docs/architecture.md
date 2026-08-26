@@ -1,13 +1,17 @@
 # Architecture
 
-Project Echelon is a three-crate Cargo workspace with one-way dependency flow:
+Project Echelon is a four-crate Cargo workspace with one-way dependency flow:
 
 ```text
-ech_app ----> ech_core <---- ech_mapgen
-  Bevy       pure Rust       offline tool
+ech_mapgen ----> ech_core <---- ech_sim
+ offline tool    pure Rust    pure Rust runtime
+                    ^             ^
+                    |             |
+                    +--- ech_app -+
+                          Bevy
 ```
 
-`ech_core` must not depend on Bevy or another presentation crate. The application and offline tools translate core-owned domain values at their boundaries.
+`ech_core` and `ech_sim` must not depend on Bevy or a presentation crate. `ech_core` does not depend on `ech_sim`; the simulation builds on the core domain, while the application translates both crates' values at the presentation boundary.
 
 ## `ech_core`: authoritative domain code
 
@@ -33,9 +37,19 @@ Core tests cover positive, negative, and `i32`-extreme coordinates; the full `u6
 
 The current `generate_synthetic_map` function also belongs to `ech_core`: it produces the authoritative finite radius-10 demonstration map deterministically from `SyntheticMapConfig`, without a seed, Bevy type, GIS input, or file output. It intentionally remains a compact demonstration generator rather than a final terrain taxonomy or map-import pipeline.
 
+## `ech_sim`: authoritative runtime state
+
+`ech_sim` owns authoritative runtime game and unit state. It is pure Rust, depends on `ech_core`, and contains no Bevy types. `UnitId` is a stable ordered numeric identity rather than a Bevy `Entity` or collection index: an ECS entity is presentation-lifetime state and may change when entities are respawned, while an authoritative identifier must remain deterministic and suitable for later commands, logs, replays, and save data.
+
+The minimal `Unit` contains only its `UnitId`, provisional `FactionId`, technical label, current `MicroHexCoord`, and integer maximum and remaining movement points. It deliberately has no combat, supply, hierarchy, equipment, or other detailed military attributes.
+
+`GameState` owns the authoritative map and units. Units are stored by `UnitId` in a `BTreeMap`, producing unambiguous lookup and stable ascending iteration. A second ordered coordinate index supports occupancy lookup and enforces the current temporary one-unit-per-micro-hex stacking rule. Insertion rejects duplicate IDs, absent coordinates, untraversable tiles, and occupied coordinates with explicit errors. The map is immutable through the public runtime API, so an accepted placement cannot later lose its referenced tile.
+
+The deterministic provisional scenario builder is separate from `GameState` storage and validation. It creates factions `A` and `B`, three technically labelled units for each, and unique valid placements on the radius-10 synthetic map. This constructor can later be replaced by scenario loading without rewriting the runtime model.
+
 ## `ech_app`: Bevy presentation
 
-`ech_app` owns rendering, cameras, lighting, window integration, and input presentation. It consumes authoritative `MicroHexMap` data from `ech_core`; rendering components and Bevy types remain inside this crate.
+`ech_app` owns rendering, cameras, lighting, window integration, and input presentation. A single Bevy resource wraps the authoritative `ech_sim::GameState`; terrain rendering reads its core-owned map, and unit presentation reads its simulation-owned units. Rendering components and Bevy types remain inside this crate.
 
 The current startup scene:
 
@@ -44,16 +58,18 @@ The current startup scene:
 - Converts flat-top axial `(q, r)` to the horizontal XZ plane using `x = 1.5q` and `z = sqrt(3) * (r + q/2)`.
 - Reuses one custom flat-top hexagonal-column mesh for every tile.
 - Converts each authoritative fixed-point elevation to a Bevy `f32` world height only while constructing its column entity, then represents the three terrain classes with shared materials.
+- Creates one lightweight cuboid marker for each authoritative unit. Its component stores only `UnitId`; marker transform and faction material are derived from `GameState`, so Bevy entities never become authoritative unit state.
+- Positions each marker above the tile's converted authoritative elevation, colors provisional faction A blue and faction B red, and uses a yellow presentation-only selected material.
 - Uses global ambient light, one directional light, and an angled orthographic camera initially sized to frame the map.
 - Disables tonemapping for this minimal scene so no color-grading LUT asset is required.
 
 The dedicated operational-camera plugin owns camera presentation state, its upper-right pitch readout, and a configurable settings resource. `WASD` pans in camera-relative horizontal directions, `Q`/`E` orbits around the viewed point, `R` immediately makes the view steeper, `F` immediately makes it shallower, the mouse wheel changes orthographic scale, middle-mouse drag pans, and `Home` restores a sanitized startup view. Keyboard movement and yaw use analytically integrated local velocities for frame-rate-independent easing; pitch directly integrates configured angular speed over frame time so even short input is visible without sacrificing frame-rate independence. Accumulated wheel and pointer deltas are applied directly because Bevy has already accumulated those events for the frame. Pitch is measured above the horizontal map plane, displayed in degrees, and clamped from 25 to 75 degrees; the text is replaced only when its displayed whole-degree value changes. Zoom and camera height are also bounded, and zoom-aware pan speeds keep the orthographic controls comfortable. The effective minimum camera height is the greater of the sanitized configured floor and `MAX_SYNTHETIC_TERRAIN_HEIGHT + 0.5`; with the current 2.2-unit maximum terrain this is at least 2.7 world units. Finite spatial settings are clamped to a conservative 100,000-world-unit magnitude, and the generated transform is validated with a known-valid default fallback, preventing even extreme configuration values from producing a non-finite camera.
 
-The map-selection plugin owns a presentation-only resource containing the hovered and selected `MicroHexCoord`. After camera transforms propagate, it asks Bevy to construct the primary-window cursor ray and passes that world-space ray to the app-owned height-aware picker. Hover updates first and click selection is chained immediately afterward, so a click always consumes the same result displayed as hovered. Hover and selection swap tile material handles, with selection taking priority; the underlying shared terrain materials are never mutated. A built-in Bevy text overlay reports the selected axial coordinate and a presentation conversion of its authoritative elevation. This state does not feed into `ech_core` or become simulation state.
+The map-selection plugin owns a presentation-only resource containing the hovered and selected `MicroHexCoord` plus an optional selected `UnitId`. After camera transforms propagate, it asks Bevy to construct the primary-window cursor ray and passes that world-space ray to the app-owned height-aware picker. Hover updates first and click selection is chained immediately afterward, so a click always consumes the same result displayed as hovered. The selected unit is resolved by one `GameState::occupant_at` lookup on that picked coordinate: occupied hexes select their unit, empty valid hexes clear unit selection, and no-hit hover changes do not mutate authoritative state. Hover and selection swap tile material handles, with selection taking priority; the underlying shared terrain materials are never mutated. Built-in Bevy text overlays report the selected coordinate/elevation and the selected unit's technical label, faction, coordinate, and integer movement points.
 
 The height-aware picker first clips the downward ray to the minimum and maximum authoritative tile-top heights. It projects that finite segment into fractional axial coordinates, adds a one-cell footprint margin, clips the rectangle to cached authoritative map bounds, and rejects any corridor wider than 12 coordinates on either axis. It then performs coordinate lookups only inside that corridor, ignores absent coordinates, intersects each present tile's horizontal top plane, and checks the hit point against the exact flat-top hex footprint. The nearest positive intersection wins; an exact distance tie uses ascending `(q, r)` coordinate order. Runtime work is `O(C)` for `C` corridor coordinates, with `C <= 144`, independent of total map tile count. The current camera's 25-degree minimum pitch and 1.85-world-unit terrain-height range normally produce a much smaller corridor. This avoids a physics engine, colliders, a picking plugin, and a full per-frame scan or raycast of all 331 tiles.
 
-Nonvisual tests cover raised-top picking, elevated-tile occlusion, nearest-hit ordering, negative and absent coordinates, no-hit behavior, deterministic edge ties, camera pitch/yaw extremes, cursor-ray/map-space agreement, hover/click consistency, forward/inverse coordinate conversion, map boundaries, camera controls, terrain values, and presentation conversion of authoritative elevation.
+Nonvisual tests cover raised-top picking, elevated-tile occlusion, nearest-hit ordering, negative and absent coordinates, no-hit behavior, deterministic edge ties, camera pitch/yaw extremes, cursor-ray/map-space agreement, hover/click consistency, authoritative occupancy selection, empty-hex clearing, immutable simulation state during selection, forward/inverse coordinate conversion, map boundaries, camera controls, terrain values, and presentation conversion of authoritative elevation for terrain and unit markers.
 
 The development-facing window title is isolated in the `product` module as `Project Echelon`. This temporary title does not affect crate names or stable data formats and can be replaced after public branding is decided.
 
@@ -65,6 +81,8 @@ Bevy is pinned at the workspace level to the 0.19 release and is enabled only by
 
 ## Determinism boundary
 
-Authoritative outcomes must be reproducible from authoritative inputs in `ech_core`. Iteration and boundary tie rules that can affect outcomes require explicit ordering. Presentation may convert coordinates to floating-point world positions, choose materials, and create Bevy entities, but those values are visual only and must not feed back into simulation decisions.
+Authoritative outcomes must be reproducible from authoritative inputs in `ech_core` and `ech_sim`. Iteration and boundary tie rules that can affect outcomes require explicit ordering. Presentation may convert coordinates to floating-point world positions, choose materials, create Bevy entities, and remember current UI selection, but those values are visual only and must not feed back into simulation decisions.
 
-The current terrain generator and its tile values are deterministic authoritative demonstration data in `ech_core`. Its material colors, mesh geometry, world-height conversion, height-aware ray construction/intersection, lighting, and entity layout remain synthetic presentation concerns in `ech_app`.
+The current terrain generator and its tile values are deterministic authoritative demonstration data in `ech_core`. Runtime units, occupancy, and placement validation are authoritative in `ech_sim`. Material colors, mesh geometry, world-height conversion, height-aware ray construction/intersection, lighting, selected highlights, and entity layout remain presentation concerns in `ech_app`.
+
+Movement execution, pathfinding, turns, combat, objectives, supply, AI, networking, save files, and detailed unit attributes are deliberately deferred.

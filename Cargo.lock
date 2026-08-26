@@ -1832,6 +1832,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "ech_core",
+ "ech_sim",
 ]
 
 [[package]]
@@ -1848,6 +1849,14 @@ name = "ech_mapgen"
 version = "0.1.0"
 dependencies = [
  "ech_core",
+]
+
+[[package]]
+name = "ech_sim"
+version = "0.1.0"
+dependencies = [
+ "ech_core",
+ "serde",
 ]
 
 [[package]]

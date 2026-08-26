@@ -21,6 +21,7 @@ bevy = { workspace = true, features = [
     "default_font",
 ] }
 ech_core.workspace = true
+ech_sim.workspace = true
 
 [lints]
 workspace = true

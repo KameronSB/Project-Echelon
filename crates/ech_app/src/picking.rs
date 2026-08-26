@@ -5,7 +5,8 @@ use ech_core::{MicroHexCoord, MicroHexTile};
 
 use crate::{
     map_layout::{HEX_SIDE, SQRT_3, micro_hex_center_xz, world_xz_to_fractional_axial},
-    terrain::{AuthoritativeMapBounds, AuthoritativeMapResource, elevation_to_world_height},
+    simulation::{SimulationMapBounds, SimulationResource},
+    terrain::elevation_to_world_height,
 };
 
 const CANDIDATE_PADDING: f32 = 1.0;
@@ -56,16 +57,16 @@ struct TopHit {
 pub(crate) fn pick_visible_micro_hex(
     origin: Vec3,
     direction: Vec3,
-    map: &AuthoritativeMapResource,
+    simulation: &SimulationResource,
 ) -> Option<MicroHexCoord> {
     let ray = MapRay::new(origin, direction)?;
-    let candidate_bounds = candidate_bounds(ray, map.bounds()?)?;
+    let candidate_bounds = candidate_bounds(ray, simulation.map_bounds()?)?;
     let mut nearest: Option<TopHit> = None;
 
     for q in candidate_bounds.minimum_q..=candidate_bounds.maximum_q {
         for r in candidate_bounds.minimum_r..=candidate_bounds.maximum_r {
             let coordinate = MicroHexCoord::new(q, r);
-            let Some(tile) = map.get(coordinate) else {
+            let Some(tile) = simulation.tile(coordinate) else {
                 continue;
             };
             let Some(distance) = top_intersection_distance(ray, tile) else {
@@ -85,7 +86,7 @@ pub(crate) fn pick_visible_micro_hex(
     nearest.map(|hit| hit.coordinate)
 }
 
-fn candidate_bounds(ray: MapRay, map: AuthoritativeMapBounds) -> Option<CandidateBounds> {
+fn candidate_bounds(ray: MapRay, map: SimulationMapBounds) -> Option<CandidateBounds> {
     let minimum_height = elevation_to_world_height(map.minimum_elevation);
     let maximum_height = elevation_to_world_height(map.maximum_elevation);
     let first_distance = (minimum_height - ray.origin.y) / ray.direction.y;
@@ -161,21 +162,21 @@ fn hit_precedes(candidate: TopHit, current: TopHit) -> bool {
 mod tests {
     use bevy::prelude::{Vec2, Vec3};
     use ech_core::{Elevation, MicroHexCoord, MicroHexMap, MicroHexTile, TerrainClass};
+    use ech_sim::GameState;
 
     use super::pick_visible_micro_hex;
     use crate::{
         map_layout::{micro_hex_center_xz, world_xz_to_fractional_axial},
-        terrain::{AuthoritativeMapResource, elevation_to_world_height},
+        simulation::SimulationResource,
+        terrain::elevation_to_world_height,
     };
 
-    fn authoritative_map(
-        tiles: impl IntoIterator<Item = MicroHexTile>,
-    ) -> AuthoritativeMapResource {
+    fn authoritative_map(tiles: impl IntoIterator<Item = MicroHexTile>) -> SimulationResource {
         let mut map = MicroHexMap::new();
         for tile in tiles {
             map.insert(tile).unwrap();
         }
-        AuthoritativeMapResource::new(map)
+        SimulationResource::new(GameState::new(map))
     }
 
     fn tile(coordinate: MicroHexCoord, elevation_units: i32) -> MicroHexTile {

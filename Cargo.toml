@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/ech_core",
+    "crates/ech_sim",
     "crates/ech_app",
     "crates/ech_mapgen",
 ]
@@ -22,6 +23,7 @@ bevy = { version = "=0.19.0", default-features = false, features = [
     "x11",
 ] }
 ech_core = { path = "crates/ech_core" }
+ech_sim = { path = "crates/ech_sim" }
 hexx = { version = "=0.25.0", default-features = false }
 serde = { version = "=1.0.229", features = ["derive"] }
 
