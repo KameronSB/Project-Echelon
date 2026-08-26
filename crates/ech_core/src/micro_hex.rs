@@ -11,7 +11,7 @@ const RING_STEPS: [(i64, i64); 6] = [(-1, 1), (-1, 0), (0, -1), (1, -1), (1, 0),
 /// Micro hexes have a real-world side length of 3 km. This type represents only
 /// their discrete grid position; world-space conversion belongs to presentation
 /// code.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct MicroHexCoord {
     q: i32,
     r: i32,

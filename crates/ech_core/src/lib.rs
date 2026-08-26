@@ -3,9 +3,14 @@
 //! Authoritative, engine-independent domain code for Project Echelon.
 
 mod macro_hex;
+mod map;
 mod micro_hex;
 
 pub use macro_hex::MacroHexCoord;
+pub use map::{
+    DuplicateMicroHexTile, Elevation, MicroHexMap, MicroHexTile, SyntheticMapConfig,
+    SyntheticMapGenerationError, TerrainClass, generate_synthetic_map,
+};
 pub use micro_hex::MicroHexCoord;
 
 /// Returns the current `ech_core` package version.
@@ -21,5 +26,10 @@ mod tests {
     #[test]
     fn reports_package_version() {
         assert_eq!(version(), env!("CARGO_PKG_VERSION"));
+    }
+
+    #[test]
+    fn core_manifest_has_no_bevy_dependency() {
+        assert!(!include_str!("../Cargo.toml").contains("bevy"));
     }
 }

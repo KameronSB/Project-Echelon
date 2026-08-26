@@ -16,8 +16,9 @@ The repository currently contains:
 - A three-crate Cargo workspace with a committed dependency lockfile.
 - Engine-independent micro-hex coordinates with full-range `u64` distance, checked and stably ordered neighbour/ring/radius enumeration, exact integer-rounded lines, and serialization.
 - An exact deterministic partition of micro hexes into 61-cell, radius-4 macro regions, with checked coordinate-producing APIs at `i32` boundaries.
+- An authoritative `ech_core` micro-hex map with ordered unique tiles, minimal terrain classes, fixed-point elevation, traversability, and a deterministic radius-10 synthetic-map generator.
 - A Bevy 0.19 presentation prototype showing a radius-10 map of 331 raised flat-top hexes.
-- Deterministic synthetic plains, hills, and mountains with shared materials, lighting, and an angled orthographic camera.
+- `ech_app` converts authoritative fixed-point elevations into Bevy world heights, then renders deterministic plains, hills, and mountains with shared materials, lighting, and an angled orthographic camera.
 - Operational-map camera controls for panning, zooming, rotating, immediately changing the viewing angle, dragging, and resetting the view, with bounded configuration and an effective camera floor at least 0.5 world units above the highest synthetic terrain.
 - Mouse hover and click selection with distinct highlights and a development coordinate/elevation readout.
 - An offline map-generation placeholder; GIS generation and ingestion are not implemented.
@@ -25,8 +26,8 @@ The repository currently contains:
 
 ## Workspace
 
-- `ech_core`: authoritative, deterministic domain code with no Bevy dependency.
-- `ech_app`: Bevy-based 3D presentation and platform integration.
+- `ech_core`: authoritative, deterministic domain code with no Bevy dependency, including the current synthetic map generator and map state.
+- `ech_app`: Bevy-based 3D presentation and platform integration; it converts core map tiles into Bevy entities.
 - `ech_mapgen`: offline map-generation tooling; currently a successful placeholder command.
 
 Dependency flow is one-way: `ech_app` and `ech_mapgen` may depend on `ech_core`, while `ech_core` must remain independent of presentation crates.
@@ -116,4 +117,4 @@ These commands, in order:
 
 ## Deliberately not implemented
 
-The current slice does not include combat, units, supply, economics, technology, diplomacy, naval or air systems, GIS ingestion, imported terrain, physics, multiplayer, final artwork, or final public branding.
+The current slice does not include combat, units, movement, pathfinding, supply, economics, technology, diplomacy, naval or air systems, GIS ingestion, imported terrain, save files, physics, multiplayer, final artwork, or final public branding.

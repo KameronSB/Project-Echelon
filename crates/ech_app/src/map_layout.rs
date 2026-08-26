@@ -1,7 +1,7 @@
 use bevy::prelude::Vec2;
-use ech_core::MicroHexCoord;
+use ech_core::{MicroHexCoord, SyntheticMapConfig};
 
-pub(crate) const MAP_RADIUS: u32 = 10;
+pub(crate) const MAP_RADIUS: u32 = SyntheticMapConfig::DEMONSTRATION_RADIUS;
 pub(crate) const HEX_SIDE: f32 = 1.0;
 pub(crate) const SQRT_3: f32 = 1.732_050_8;
 

@@ -11,7 +11,7 @@ ech_app ----> ech_core <---- ech_mapgen
 
 ## `ech_core`: authoritative domain code
 
-`ech_core` owns deterministic, engine-independent rules and coordinates.
+`ech_core` owns deterministic, engine-independent rules, coordinates, and authoritative map state.
 
 `MicroHexCoord` is the public project-owned axial-coordinate type. It wraps conversion to the pinned `hexx` implementation instead of making an external coordinate type the domain model. A micro hex has a real-world side length of 3 km; the core does not assign it a rendering-space size. Its total scalar `distance_to` query returns `u64`, which represents the distance across the full pairwise `i32` coordinate domain without narrowing.
 
@@ -29,23 +29,27 @@ The transform has determinant 61. Parent assignment uses the exact integer inver
 
 Core tests cover positive, negative, and `i32`-extreme coordinates; the full `u64` distance range; checked neighbour, ring, and radius failures and ordering; exact line values, adjacency, reversal, and rounding ties; serialization; macro boundary cases and `U`/`V`/`W` tie priority; translation and negation symmetry; overflow; unique ownership; and bounded exhaustive checks for gaps and duplicates.
 
+`MicroHexMap` owns the authoritative tile set. It uses a coordinate-keyed `BTreeMap`, so a coordinate can have at most one `MicroHexTile`, absence is an explicit `None` lookup result, and iteration is stable ascending `(q, r)`. A tile stores its project-owned coordinate, minimal `TerrainClass` (`Plains`, `Hills`, or `Mountains`), `Elevation`, and traversability. `Elevation` is an `i32` fixed-point value measured in hundredths of an elevation unit, not a floating-point rendering height. This keeps authoritative values exact and reproducible across platforms.
+
+The current `generate_synthetic_map` function also belongs to `ech_core`: it produces the authoritative finite radius-10 demonstration map deterministically from `SyntheticMapConfig`, without a seed, Bevy type, GIS input, or file output. It intentionally remains a compact demonstration generator rather than a final terrain taxonomy or map-import pipeline.
+
 ## `ech_app`: Bevy presentation
 
-`ech_app` owns rendering, cameras, lighting, window integration, and input presentation. It consumes `MicroHexCoord` values from `ech_core`; rendering components and Bevy types remain inside this crate.
+`ech_app` owns rendering, cameras, lighting, window integration, and input presentation. It consumes authoritative `MicroHexMap` data from `ech_core`; rendering components and Bevy types remain inside this crate.
 
 The current startup scene:
 
-- Enumerates a radius-10 grid containing 331 micro hexes.
+- Receives the authoritative radius-10 map containing 331 micro hexes from `ech_core`.
 - Treats one micro-hex side as 1.0 Bevy world unit.
 - Converts flat-top axial `(q, r)` to the horizontal XZ plane using `x = 1.5q` and `z = sqrt(3) * (r + q/2)`.
 - Reuses one custom flat-top hexagonal-column mesh for every tile.
-- Selects deterministic synthetic plains, hills, and mountains from the coordinates and represents them with three shared materials and three fixed column heights.
+- Converts each authoritative fixed-point elevation to a Bevy `f32` world height only while constructing its column entity, then represents the three terrain classes with shared materials.
 - Uses global ambient light, one directional light, and an angled orthographic camera initially sized to frame the map.
 - Disables tonemapping for this minimal scene so no color-grading LUT asset is required.
 
 The dedicated operational-camera plugin owns camera presentation state, its upper-right pitch readout, and a configurable settings resource. `WASD` pans in camera-relative horizontal directions, `Q`/`E` orbits around the viewed point, `R` immediately makes the view steeper, `F` immediately makes it shallower, the mouse wheel changes orthographic scale, middle-mouse drag pans, and `Home` restores a sanitized startup view. Keyboard movement and yaw use analytically integrated local velocities for frame-rate-independent easing; pitch directly integrates configured angular speed over frame time so even short input is visible without sacrificing frame-rate independence. Accumulated wheel and pointer deltas are applied directly because Bevy has already accumulated those events for the frame. Pitch is measured above the horizontal map plane, displayed in degrees, and clamped from 25 to 75 degrees; the text is replaced only when its displayed whole-degree value changes. Zoom and camera height are also bounded, and zoom-aware pan speeds keep the orthographic controls comfortable. The effective minimum camera height is the greater of the sanitized configured floor and `MAX_SYNTHETIC_TERRAIN_HEIGHT + 0.5`; with the current 2.2-unit maximum terrain this is at least 2.7 world units. Finite spatial settings are clamped to a conservative 100,000-world-unit magnitude, and the generated transform is validated with a known-valid default fallback, preventing even extreme configuration values from producing a non-finite camera.
 
-The map-selection plugin owns a presentation-only resource containing the hovered and selected `MicroHexCoord`. After camera transforms propagate, it converts the primary-window cursor to a world ray with Bevy, intersects a fixed `y = 0` map plane, and applies the inverse flat-top layout. Project-owned cube rounding has a documented deterministic tie rule, and coordinates outside the generated radius-10 map are rejected. Hover and selection swap tile material handles, with selection taking priority; the underlying shared terrain materials are never mutated. Selection is mutably accessed only when a primary-button click changes the selected coordinate, so idle and redundant-click frames do not trigger material or selection-readout work. A built-in Bevy text overlay reports the selected axial coordinate and synthetic elevation. This state does not feed into `ech_core` or become simulation state.
+The map-selection plugin owns a presentation-only resource containing the hovered and selected `MicroHexCoord`. After camera transforms propagate, it converts the primary-window cursor to a world ray with Bevy, intersects a fixed `y = 0` map plane, and applies the inverse flat-top layout. The coordinate must also be present in the authoritative map before it can be hovered or selected. Hover and selection swap tile material handles, with selection taking priority; the underlying shared terrain materials are never mutated. Selection is mutably accessed only when a primary-button click changes the selected coordinate, so idle and redundant-click frames do not trigger material or selection-readout work. A built-in Bevy text overlay reports the selected axial coordinate and a presentation conversion of its authoritative elevation. This state does not feed into `ech_core` or become simulation state.
 
 The ground-plane intersection is intentionally an initial presentation approximation: it does not raycast variable-height column surfaces. Nonvisual tests cover forward/inverse coordinate conversion, all generated centres, edge-adjacent points, map-boundary rejection, tile counts, camera orientation, frame-independent movement and pitch, simultaneous pan-and-rotation trajectories at different frame rates, zoom limits, reset validity, low configured camera floors, extreme spatial settings, concrete expected terrain classifications and heights, and a headless camera-system path from `R`/`F`/`Home` input through controller state, camera transform, and the pitch readout. Headless selection tests cover hover-to-click transitions, persistence while hover moves, clearing on an outside click, selected-material precedence over hover, restoration of the base material when neither state applies, and idle/no-op click change detection.
 
@@ -61,4 +65,4 @@ Bevy is pinned at the workspace level to the 0.19 release and is enabled only by
 
 Authoritative outcomes must be reproducible from authoritative inputs in `ech_core`. Iteration and boundary tie rules that can affect outcomes require explicit ordering. Presentation may convert coordinates to floating-point world positions, choose materials, and create Bevy entities, but those values are visual only and must not feed back into simulation decisions.
 
-The current terrain classifier is deterministic, but it belongs to `ech_app` and is synthetic presentation data rather than an authoritative terrain model.
+The current terrain generator and its tile values are deterministic authoritative demonstration data in `ech_core`. Its material colors, mesh geometry, world-height conversion, lighting, and entity layout remain synthetic presentation concerns in `ech_app`.

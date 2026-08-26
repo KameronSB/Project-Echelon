@@ -1,7 +1,10 @@
 use bevy::{prelude::*, transform::TransformSystems, window::PrimaryWindow};
 use ech_core::MicroHexCoord;
 
-use crate::{map_layout::micro_hex_at_world_xz, terrain::TerrainTile};
+use crate::{
+    map_layout::micro_hex_at_world_xz,
+    terrain::{AuthoritativeMapResource, TerrainTile, elevation_to_world_height},
+};
 
 const MAP_PLANE_Y: f32 = 0.0;
 
@@ -97,6 +100,7 @@ fn setup_selection(mut commands: Commands, mut materials: ResMut<Assets<Standard
 fn update_hovered_hex(
     windows: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    authoritative_map: Res<AuthoritativeMapResource>,
     mut selection: ResMut<MapSelection>,
 ) {
     let hovered = windows.single().ok().zip(cameras.single().ok()).and_then(
@@ -108,6 +112,7 @@ fn update_hovered_hex(
                 InfinitePlane3d::new(Vec3::Y),
             )?;
             micro_hex_at_world_xz(point.xz())
+                .filter(|coordinate| authoritative_map.get(*coordinate).is_some())
         },
     );
 
@@ -150,7 +155,7 @@ fn apply_selection_materials(
 
 fn update_selection_readout(
     selection: Res<MapSelection>,
-    tiles: Query<&TerrainTile>,
+    authoritative_map: Res<AuthoritativeMapResource>,
     mut readouts: Query<&mut Text, With<SelectionReadout>>,
 ) {
     if !selection.is_changed() {
@@ -159,12 +164,10 @@ fn update_selection_readout(
     let Ok(mut text) = readouts.single_mut() else {
         return;
     };
-    let elevation = selection.selected.and_then(|selected| {
-        tiles
-            .iter()
-            .find(|tile| tile.coord() == selected)
-            .map(TerrainTile::elevation)
-    });
+    let elevation = selection
+        .selected
+        .and_then(|selected| authoritative_map.get(selected))
+        .map(|tile| elevation_to_world_height(tile.elevation()));
     **text = selection_readout(selection.selected, elevation);
 }
 
@@ -314,7 +317,15 @@ mod tests {
         let tile = app
             .world_mut()
             .spawn((
-                TerrainTile::new(coord, 1.15, base.clone()),
+                TerrainTile::new(
+                    ech_core::MicroHexTile::new(
+                        coord,
+                        ech_core::TerrainClass::Hills,
+                        ech_core::Elevation::new(115),
+                        true,
+                    ),
+                    base.clone(),
+                ),
                 MeshMaterial3d(base.clone()),
             ))
             .id();

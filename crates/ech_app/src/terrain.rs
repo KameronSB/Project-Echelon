@@ -1,19 +1,51 @@
 use bevy::{
     asset::RenderAssetUsages, mesh::Indices, prelude::*, render::render_resource::PrimitiveTopology,
 };
-use ech_core::MicroHexCoord;
+use ech_core::{
+    Elevation, MicroHexCoord, MicroHexMap, MicroHexTile, SyntheticMapConfig, TerrainClass,
+    generate_synthetic_map,
+};
 
-use crate::map_layout::{HEX_SIDE, MAP_RADIUS, SQRT_3, micro_hex_center_xz};
+use crate::map_layout::{HEX_SIDE, SQRT_3, micro_hex_center_xz};
 
 const HALF_SQRT_3: f32 = SQRT_3 * 0.5;
 const INV_SQRT_3: f32 = 0.577_350_26;
 pub(crate) const MAX_SYNTHETIC_TERRAIN_HEIGHT: f32 = 2.2;
 
+/// Bevy-owned access to the authoritative map used by this presentation scene.
+#[derive(Resource)]
+pub(crate) struct AuthoritativeMapResource(MicroHexMap);
+
+impl AuthoritativeMapResource {
+    fn demonstration() -> Self {
+        let map = generate_synthetic_map(SyntheticMapConfig::demonstration())
+            .expect("the fixed radius-10 synthetic map is representable");
+        Self(map)
+    }
+
+    pub(crate) fn get(&self, coordinate: MicroHexCoord) -> Option<&MicroHexTile> {
+        self.0.get(coordinate)
+    }
+
+    fn iter(&self) -> impl ExactSizeIterator<Item = &MicroHexTile> + DoubleEndedIterator {
+        self.0.iter()
+    }
+}
+
+/// Converts authoritative hundredths of an elevation unit to Bevy world height.
+///
+/// This is deliberately a presentation-boundary conversion; `ech_core` stores
+/// only the integer [`Elevation`] value.
+pub(crate) fn elevation_to_world_height(elevation: Elevation) -> f32 {
+    elevation.units() as f32 / Elevation::UNITS_PER_ELEVATION as f32
+}
+
 pub(crate) struct TerrainPlugin;
 
 impl Plugin for TerrainPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(ClearColor(Color::srgb(0.08, 0.11, 0.14)))
+        app.insert_resource(AuthoritativeMapResource::demonstration())
+            .insert_resource(ClearColor(Color::srgb(0.08, 0.11, 0.14)))
             .insert_resource(GlobalAmbientLight {
                 color: Color::srgb(0.72, 0.78, 0.9),
                 brightness: 250.0,
@@ -21,19 +53,6 @@ impl Plugin for TerrainPlugin {
             })
             .add_systems(Startup, setup_terrain);
     }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum TerrainKind {
-    Plains,
-    Hills,
-    Mountains,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct TerrainAppearance {
-    kind: TerrainKind,
-    height: f32,
 }
 
 struct TerrainMaterials {
@@ -45,19 +64,13 @@ struct TerrainMaterials {
 #[derive(Clone, Debug, Component)]
 pub(crate) struct TerrainTile {
     coord: MicroHexCoord,
-    elevation: f32,
     base_material: Handle<StandardMaterial>,
 }
 
 impl TerrainTile {
-    pub(crate) fn new(
-        coord: MicroHexCoord,
-        elevation: f32,
-        base_material: Handle<StandardMaterial>,
-    ) -> Self {
+    pub(crate) fn new(tile: MicroHexTile, base_material: Handle<StandardMaterial>) -> Self {
         Self {
-            coord,
-            elevation,
+            coord: tile.coordinate(),
             base_material,
         }
     }
@@ -66,21 +79,17 @@ impl TerrainTile {
         self.coord
     }
 
-    pub(crate) const fn elevation(&self) -> f32 {
-        self.elevation
-    }
-
     pub(crate) fn base_material(&self) -> Handle<StandardMaterial> {
         self.base_material.clone()
     }
 }
 
 impl TerrainMaterials {
-    fn for_kind(&self, kind: TerrainKind) -> Handle<StandardMaterial> {
+    fn for_kind(&self, kind: TerrainClass) -> Handle<StandardMaterial> {
         match kind {
-            TerrainKind::Plains => self.plains.clone(),
-            TerrainKind::Hills => self.hills.clone(),
-            TerrainKind::Mountains => self.mountains.clone(),
+            TerrainClass::Plains => self.plains.clone(),
+            TerrainClass::Hills => self.hills.clone(),
+            TerrainClass::Mountains => self.mountains.clone(),
         }
     }
 }
@@ -89,6 +98,7 @@ fn setup_terrain(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    authoritative_map: Res<AuthoritativeMapResource>,
 ) {
     let hex_mesh = meshes.add(hex_column_mesh());
     let terrain_materials = TerrainMaterials {
@@ -109,23 +119,15 @@ fn setup_terrain(
         }),
     };
 
-    let Some(map_coords) = MicroHexCoord::new(0, 0).checked_within_radius(MAP_RADIUS) else {
-        error!("synthetic map radius does not fit the micro-hex coordinate domain");
-        return;
-    };
-    for coord in map_coords {
-        let center = micro_hex_center_xz(coord);
-        let appearance = terrain_appearance(coord);
-        let base_material = terrain_materials.for_kind(appearance.kind);
+    for tile in authoritative_map.iter() {
+        let center = micro_hex_center_xz(tile.coordinate());
+        let height = elevation_to_world_height(tile.elevation());
+        let base_material = terrain_materials.for_kind(tile.terrain());
         commands.spawn((
             Mesh3d(hex_mesh.clone()),
             MeshMaterial3d(base_material.clone()),
-            Transform::from_xyz(center.x, 0.0, center.y).with_scale(Vec3::new(
-                1.0,
-                appearance.height,
-                1.0,
-            )),
-            TerrainTile::new(coord, appearance.height, base_material),
+            Transform::from_xyz(center.x, 0.0, center.y).with_scale(Vec3::new(1.0, height, 1.0)),
+            TerrainTile::new(*tile, base_material),
         ));
     }
 
@@ -137,27 +139,6 @@ fn setup_terrain(
         },
         Transform::from_xyz(24.0, 32.0, 28.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
-}
-
-fn terrain_appearance(coord: MicroHexCoord) -> TerrainAppearance {
-    let q = i128::from(coord.q());
-    let r = i128::from(coord.r());
-    let signal = (q * q + 3 * r * r + 2 * q * r + 7 * q - 5 * r).rem_euclid(23);
-
-    match signal {
-        0..=12 => TerrainAppearance {
-            kind: TerrainKind::Plains,
-            height: 0.35,
-        },
-        13..=19 => TerrainAppearance {
-            kind: TerrainKind::Hills,
-            height: 1.15,
-        },
-        _ => TerrainAppearance {
-            kind: TerrainKind::Mountains,
-            height: MAX_SYNTHETIC_TERRAIN_HEIGHT,
-        },
-    }
 }
 
 fn hex_column_mesh() -> Mesh {
@@ -238,82 +219,16 @@ fn hex_column_mesh() -> Mesh {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        MAP_RADIUS, MAX_SYNTHETIC_TERRAIN_HEIGHT, SQRT_3, TerrainAppearance, TerrainKind,
-        micro_hex_center_xz, terrain_appearance,
-    };
-    use bevy::prelude::Vec2;
-    use ech_core::MicroHexCoord;
-
-    const EPSILON: f32 = 0.000_01;
-
-    fn assert_vec2_close(actual: Vec2, expected: Vec2) {
-        assert!(
-            actual.distance(expected) <= EPSILON,
-            "expected {expected:?}, got {actual:?}"
-        );
-    }
+    use super::{MAX_SYNTHETIC_TERRAIN_HEIGHT, elevation_to_world_height};
+    use ech_core::Elevation;
 
     #[test]
-    fn flat_top_axial_coordinates_map_to_expected_centres() {
-        assert_vec2_close(micro_hex_center_xz(MicroHexCoord::new(0, 0)), Vec2::ZERO);
-        assert_vec2_close(
-            micro_hex_center_xz(MicroHexCoord::new(1, 0)),
-            Vec2::new(1.5, SQRT_3 * 0.5),
-        );
-        assert_vec2_close(
-            micro_hex_center_xz(MicroHexCoord::new(0, 1)),
-            Vec2::new(0.0, SQRT_3),
-        );
-        assert_vec2_close(
-            micro_hex_center_xz(MicroHexCoord::new(-2, 3)),
-            Vec2::new(-3.0, SQRT_3 * 2.0),
-        );
-    }
-
-    #[test]
-    fn all_adjacent_hex_centres_have_two_apothems_of_spacing() {
-        let center_coord = MicroHexCoord::new(-4, 7);
-        let center = micro_hex_center_xz(center_coord);
-
-        for neighbour in center_coord
-            .checked_neighbours()
-            .expect("test coordinate has representable neighbours")
-        {
-            let spacing = center.distance(micro_hex_center_xz(neighbour));
-            assert!((spacing - SQRT_3).abs() <= EPSILON);
-        }
-    }
-
-    #[test]
-    fn synthetic_grid_contains_expected_number_of_hexes() {
+    fn fixed_point_elevation_converts_to_existing_world_heights() {
+        assert_eq!(elevation_to_world_height(Elevation::new(35)), 0.35);
+        assert_eq!(elevation_to_world_height(Elevation::new(115)), 1.15);
         assert_eq!(
-            MicroHexCoord::new(0, 0)
-                .checked_within_radius(MAP_RADIUS)
-                .expect("the synthetic grid fits the coordinate domain")
-                .len(),
-            331
+            elevation_to_world_height(Elevation::new(220)),
+            MAX_SYNTHETIC_TERRAIN_HEIGHT
         );
-    }
-
-    #[test]
-    fn terrain_elevation_is_coordinate_based_and_deterministic() {
-        let plains = TerrainAppearance {
-            kind: TerrainKind::Plains,
-            height: 0.35,
-        };
-        let hills = TerrainAppearance {
-            kind: TerrainKind::Hills,
-            height: 1.15,
-        };
-        let mountains = TerrainAppearance {
-            kind: TerrainKind::Mountains,
-            height: MAX_SYNTHETIC_TERRAIN_HEIGHT,
-        };
-
-        assert_eq!(terrain_appearance(MicroHexCoord::new(0, 0)), plains);
-        assert_eq!(terrain_appearance(MicroHexCoord::new(-1, 0)), hills);
-        assert_eq!(terrain_appearance(MicroHexCoord::new(0, 1)), mountains);
-        assert_eq!(terrain_appearance(MicroHexCoord::new(-8, 5)), plains);
     }
 }
