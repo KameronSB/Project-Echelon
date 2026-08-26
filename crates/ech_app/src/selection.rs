@@ -15,7 +15,7 @@ impl Plugin for MapSelectionPlugin {
                 PostUpdate,
                 (
                     update_hovered_hex,
-                    update_selected_hex,
+                    update_selected_hex.run_if(primary_click_requires_selection_change),
                     apply_selection_materials,
                     update_selection_readout,
                 )
@@ -39,10 +39,8 @@ enum TileHighlight {
     Selected,
 }
 
-fn apply_primary_click(selection: &mut MapSelection, just_pressed: bool) {
-    if just_pressed {
-        selection.selected = selection.hovered;
-    }
+fn apply_primary_click(selection: &mut MapSelection) {
+    selection.selected = selection.hovered;
 }
 
 fn tile_highlight(selection: MapSelection, coord: MicroHexCoord) -> TileHighlight {
@@ -118,14 +116,15 @@ fn update_hovered_hex(
     }
 }
 
-fn update_selected_hex(
+fn primary_click_requires_selection_change(
     mouse_buttons: Res<ButtonInput<MouseButton>>,
-    mut selection: ResMut<MapSelection>,
-) {
-    apply_primary_click(
-        &mut selection,
-        mouse_buttons.just_pressed(MouseButton::Left),
-    );
+    selection: Res<MapSelection>,
+) -> bool {
+    mouse_buttons.just_pressed(MouseButton::Left) && selection.selected != selection.hovered
+}
+
+fn update_selected_hex(mut selection: ResMut<MapSelection>) {
+    apply_primary_click(&mut selection);
 }
 
 fn apply_selection_materials(
@@ -189,8 +188,21 @@ mod tests {
 
     use super::{
         MapSelection, SelectionMaterials, TileHighlight, apply_primary_click,
-        apply_selection_materials, selection_readout, tile_highlight,
+        apply_selection_materials, primary_click_requires_selection_change, selection_readout,
+        tile_highlight, update_selected_hex,
     };
+
+    #[derive(Default, Resource)]
+    struct SelectionChangeCount(usize);
+
+    fn count_selection_changes(
+        selection: Res<MapSelection>,
+        mut changes: ResMut<SelectionChangeCount>,
+    ) {
+        if selection.is_changed() {
+            changes.0 += 1;
+        }
+    }
 
     #[test]
     fn click_selects_hovered_hex_persists_and_clears_outside() {
@@ -201,16 +213,61 @@ mod tests {
             selected: None,
         };
 
-        apply_primary_click(&mut selection, true);
+        apply_primary_click(&mut selection);
         assert_eq!(selection.selected, Some(first));
 
         selection.hovered = Some(second);
-        apply_primary_click(&mut selection, false);
         assert_eq!(selection.selected, Some(first));
 
         selection.hovered = None;
-        apply_primary_click(&mut selection, true);
+        apply_primary_click(&mut selection);
         assert_eq!(selection.selected, None);
+    }
+
+    #[test]
+    fn selection_only_changes_for_an_effective_primary_click() {
+        let selected = MicroHexCoord::new(-4, 7);
+        let next = MicroHexCoord::new(2, -3);
+        let mut app = App::new();
+        app.insert_resource(MapSelection {
+            hovered: Some(selected),
+            selected: Some(selected),
+        });
+        app.insert_resource(ButtonInput::<MouseButton>::default());
+        app.init_resource::<SelectionChangeCount>();
+        app.add_systems(
+            Update,
+            (
+                update_selected_hex.run_if(primary_click_requires_selection_change),
+                count_selection_changes,
+            )
+                .chain(),
+        );
+
+        app.update();
+        app.world_mut().resource_mut::<SelectionChangeCount>().0 = 0;
+        app.world_mut().clear_trackers();
+        app.update();
+        assert_eq!(app.world().resource::<SelectionChangeCount>().0, 0);
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.update();
+        assert_eq!(app.world().resource::<SelectionChangeCount>().0, 0);
+
+        app.world_mut().resource_mut::<MapSelection>().hovered = Some(next);
+        {
+            let mut mouse_buttons = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            *mouse_buttons = ButtonInput::default();
+            mouse_buttons.press(MouseButton::Left);
+        }
+        app.world_mut().clear_trackers();
+        app.update();
+
+        let selection = app.world().resource_ref::<MapSelection>();
+        assert_eq!(selection.selected, Some(next));
+        assert_eq!(app.world().resource::<SelectionChangeCount>().0, 1);
     }
 
     #[test]

@@ -16,7 +16,7 @@
 - Mouse hover and left-click selection using a Bevy cursor ray and a defined map plane, with radius-10 boundary rejection.
 - Distinct hover and selected material highlights plus a development axial-coordinate and synthetic-elevation overlay.
 - Presentation-only selection state that remains independent of authoritative simulation code.
-- Unit tests for nonvisual bidirectional world conversion, edge-adjacent points, map boundaries, neighbour spacing, map size, concrete terrain classifications/heights, frame-rate-independent camera input and immediate pitch, R/F binding direction, pitch readout formatting, camera limits and extreme-value sanitization, selection transitions, and material precedence/restoration.
+- Unit tests for nonvisual bidirectional world conversion, edge-adjacent points, map boundaries, neighbour spacing, map size, concrete terrain classifications/heights, frame-rate-independent camera input and immediate pitch, headless R/F/Home system wiring and readout updates, camera limits and extreme-value sanitization, idle selection change detection, selection transitions, and material precedence/restoration.
 - A successful `ech_mapgen` placeholder command with no GIS dependency.
 - Reserved `assets/rules` and `assets/scenarios` directories.
 

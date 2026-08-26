@@ -162,11 +162,14 @@ struct OperationalCamera {
 }
 
 #[derive(Component)]
-struct CameraPitchReadout;
+struct CameraPitchReadout {
+    displayed_degrees: i32,
+}
 
 fn spawn_operational_camera(mut commands: Commands, settings: Res<OperationalCameraSettings>) {
     let controller = settings.initial_state();
     let transform = camera_transform(controller, &settings);
+    let displayed_degrees = camera_pitch_degrees(controller.pitch);
 
     commands.spawn((
         Name::new("Operational map camera"),
@@ -197,7 +200,7 @@ fn spawn_operational_camera(mut commands: Commands, settings: Res<OperationalCam
             right: px(12),
             ..default()
         },
-        CameraPitchReadout,
+        CameraPitchReadout { displayed_degrees },
     ));
 }
 
@@ -304,15 +307,21 @@ fn update_operational_camera(
 
 fn update_camera_pitch_readout(
     cameras: Query<&OperationalCamera, With<Camera3d>>,
-    mut readouts: Query<&mut Text, With<CameraPitchReadout>>,
+    mut readouts: Query<(&mut Text, &mut CameraPitchReadout)>,
 ) {
     let Ok(controller) = cameras.single() else {
         return;
     };
-    let Ok(mut text) = readouts.single_mut() else {
+    let Ok((mut text, mut readout)) = readouts.single_mut() else {
         return;
     };
 
+    let displayed_degrees = camera_pitch_degrees(controller.pitch);
+    if readout.displayed_degrees == displayed_degrees {
+        return;
+    }
+
+    readout.displayed_degrees = displayed_degrees;
     **text = camera_pitch_readout(controller.pitch);
 }
 
@@ -489,10 +498,11 @@ fn keyboard_pitch_step(
 }
 
 fn camera_pitch_readout(pitch: f32) -> String {
-    format!(
-        "Camera pitch: {:.0}° (R/F)",
-        finite_or(pitch, 0.0).to_degrees()
-    )
+    format!("Camera pitch: {}° (R/F)", camera_pitch_degrees(pitch))
+}
+
+fn camera_pitch_degrees(pitch: f32) -> i32 {
+    finite_or(pitch, 0.0).to_degrees().round() as i32
 }
 
 fn integrate_smoothed_f32(
@@ -546,13 +556,18 @@ fn ordered_pair(first: f32, second: f32) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use std::f32::consts::{FRAC_PI_2, PI};
+    use std::time::Duration;
 
-    use bevy::{input::mouse::MouseScrollUnit, prelude::*};
+    use bevy::{
+        input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit},
+        prelude::*,
+    };
 
     use super::{
-        OperationalCamera, OperationalCameraSettings, camera_basis, camera_pitch_readout,
-        camera_transform, keyboard_pan_step, keyboard_pitch_input, keyboard_pitch_step,
-        keyboard_rotation_step, mouse_drag_pan_delta, zoomed_scale,
+        CameraPitchReadout, OperationalCamera, OperationalCameraSettings, camera_basis,
+        camera_pitch_degrees, camera_pitch_readout, camera_transform, keyboard_pan_step,
+        keyboard_pitch_input, keyboard_pitch_step, keyboard_rotation_step, mouse_drag_pan_delta,
+        update_camera_pitch_readout, update_operational_camera, zoomed_scale,
     };
 
     const EPSILON: f32 = 0.000_01;
@@ -562,6 +577,34 @@ mod tests {
             actual.distance(expected) <= EPSILON,
             "expected {expected:?}, got {actual:?}"
         );
+    }
+
+    fn assert_camera_presentation_consistent(
+        app: &App,
+        camera: Entity,
+        readout: Entity,
+        settings: &OperationalCameraSettings,
+    ) -> OperationalCamera {
+        let camera_entity = app.world().entity(camera);
+        let controller = *camera_entity.get::<OperationalCamera>().unwrap();
+        let transform = camera_entity.get::<Transform>().unwrap();
+        let expected_transform = camera_transform(controller, settings);
+
+        assert_vec3_close(transform.translation, expected_transform.translation);
+        assert_vec3_close(transform.scale, expected_transform.scale);
+        let rotation_alignment = transform.rotation.dot(expected_transform.rotation).abs();
+        assert!((1.0 - rotation_alignment).abs() <= EPSILON);
+
+        let readout_entity = app.world().entity(readout);
+        let text = readout_entity.get::<Text>().unwrap();
+        let pitch_readout = readout_entity.get::<CameraPitchReadout>().unwrap();
+        assert_eq!(
+            pitch_readout.displayed_degrees,
+            camera_pitch_degrees(controller.pitch)
+        );
+        assert_eq!(text.as_str(), camera_pitch_readout(controller.pitch));
+
+        controller
     }
 
     fn combined_input_trajectory(frame_rate: u32) -> (Vec3, f32, Vec2, f32) {
@@ -771,6 +814,125 @@ mod tests {
         assert_eq!(
             camera_pitch_readout(40.0_f32.to_radians()),
             "Camera pitch: 40° (R/F)"
+        );
+    }
+
+    #[test]
+    fn camera_system_wires_pitch_keys_readout_and_reset() {
+        let settings = OperationalCameraSettings::default();
+        let initial = settings.initial_state();
+        let mut time: Time = Time::default();
+        time.advance_by(Duration::from_secs_f32(1.0 / 60.0));
+
+        let mut app = App::new();
+        app.insert_resource(settings.clone());
+        app.insert_resource(time);
+        app.insert_resource(ButtonInput::<KeyCode>::default());
+        app.insert_resource(ButtonInput::<MouseButton>::default());
+        app.insert_resource(AccumulatedMouseMotion::default());
+        app.insert_resource(AccumulatedMouseScroll::default());
+
+        let camera = app
+            .world_mut()
+            .spawn((
+                Camera3d::default(),
+                Projection::from(OrthographicProjection::default_3d()),
+                camera_transform(initial, &settings),
+                initial,
+            ))
+            .id();
+        let readout = app
+            .world_mut()
+            .spawn((
+                Text::new(camera_pitch_readout(initial.pitch)),
+                CameraPitchReadout {
+                    displayed_degrees: camera_pitch_degrees(initial.pitch),
+                },
+            ))
+            .id();
+        app.add_systems(
+            Update,
+            (update_operational_camera, update_camera_pitch_readout).chain(),
+        );
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyR);
+        app.update();
+        let steeper = assert_camera_presentation_consistent(&app, camera, readout, &settings);
+        assert!(steeper.pitch > initial.pitch);
+        assert_eq!(
+            app.world().entity(readout).get::<Text>().unwrap().as_str(),
+            "Camera pitch: 41° (R/F)"
+        );
+
+        {
+            let mut keyboard = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keyboard.release(KeyCode::KeyR);
+            keyboard.press(KeyCode::KeyF);
+        }
+        app.update();
+        app.update();
+        let shallower = assert_camera_presentation_consistent(&app, camera, readout, &settings);
+        assert!(shallower.pitch < initial.pitch);
+        assert_eq!(
+            app.world().entity(readout).get::<Text>().unwrap().as_str(),
+            "Camera pitch: 39° (R/F)"
+        );
+
+        {
+            let mut keyboard = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keyboard.release(KeyCode::KeyF);
+            keyboard.press(KeyCode::Home);
+        }
+        app.update();
+        let reset = assert_camera_presentation_consistent(&app, camera, readout, &settings);
+        assert_eq!(reset.pitch, initial.pitch);
+        assert_eq!(reset.target, initial.target);
+        assert_eq!(reset.yaw, initial.yaw);
+        assert_eq!(reset.local_pan_velocity, initial.local_pan_velocity);
+        assert_eq!(reset.yaw_velocity, initial.yaw_velocity);
+        let projection = app.world().entity(camera).get::<Projection>().unwrap();
+        let Projection::Orthographic(orthographic) = projection else {
+            panic!("operational camera projection should remain orthographic");
+        };
+        assert_eq!(
+            orthographic.scale,
+            settings.clamp_zoom(settings.default_zoom_scale)
+        );
+        assert_eq!(
+            app.world().entity(readout).get::<Text>().unwrap().as_str(),
+            "Camera pitch: 40° (R/F)"
+        );
+    }
+
+    #[test]
+    fn unchanged_displayed_pitch_does_not_mutate_readout_text() {
+        let settings = OperationalCameraSettings::default();
+        let controller = settings.initial_state();
+        let mut app = App::new();
+        app.world_mut().spawn((Camera3d::default(), controller));
+        let readout = app
+            .world_mut()
+            .spawn((
+                Text::new(camera_pitch_readout(controller.pitch)),
+                CameraPitchReadout {
+                    displayed_degrees: camera_pitch_degrees(controller.pitch),
+                },
+            ))
+            .id();
+        app.add_systems(Update, update_camera_pitch_readout);
+
+        app.update();
+        app.world_mut().clear_trackers();
+        app.update();
+
+        assert!(
+            !app.world()
+                .entity(readout)
+                .get_ref::<Text>()
+                .unwrap()
+                .is_changed()
         );
     }
 

@@ -21,7 +21,7 @@ The repository currently contains:
 - Operational-map camera controls for panning, zooming, rotating, immediately changing the viewing angle, dragging, and resetting the view, with bounded configuration and an effective camera floor at least 0.5 world units above the highest synthetic terrain.
 - Mouse hover and click selection with distinct highlights and a development coordinate/elevation readout.
 - An offline map-generation placeholder; GIS generation and ingestion are not implemented.
-- Automated tests for full-range coordinate extremes and ordering, exact line and macro rounding, bidirectional world-space layout, map-boundary rejection, combined camera input, concrete terrain values, selection-state and material precedence, the product title, and the map-generator command.
+- Automated tests for full-range coordinate extremes and ordering, exact line and macro rounding, bidirectional world-space layout, map-boundary rejection, combined camera input, headless camera key/reset wiring, idle presentation updates, concrete terrain values, selection-state and material precedence, the product title, and the map-generator command.
 
 ## Workspace
 
@@ -45,10 +45,18 @@ cargo run -p ech_app
 
 This builds and runs the Bevy presentation application. It opens a window titled `Project Echelon` and renders the complete synthetic radius-10 micro-hex map. The display includes deterministic elevation, plains/hills/mountains, lighting, and an angled orthographic camera.
 
-For 4K graphical testing on Windows, prefer a native Windows checkout and a release build so Bevy can use DX12 directly:
+For 4K graphical testing on Windows, prefer a native Windows checkout and a release build so Bevy can use the hardware GPU directly. Bevy/wgpu normally chooses an available hardware backend automatically; a normal native-Windows launch does not guarantee DX12:
 
 ```powershell
 cargo run --release -p ech_app
+```
+
+To request DX12 explicitly for a PowerShell session, set `WGPU_BACKEND` before launching, then remove it after the application exits:
+
+```powershell
+$env:WGPU_BACKEND = "dx12"
+cargo run -p ech_app
+Remove-Item Env:WGPU_BACKEND
 ```
 
 If Bevy reports `llvmpipe` or warning B0006, it is using CPU software rendering rather than the GPU. This can be especially slow at fullscreen 4K even when a smaller window feels responsive.
