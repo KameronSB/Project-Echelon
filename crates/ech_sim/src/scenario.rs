@@ -1,6 +1,6 @@
 use ech_core::{MicroHexCoord, MicroHexMap};
 
-use crate::{FactionId, GameState, MovementPoints, Unit, UnitId, UnitPlacementError};
+use crate::{FactionId, GameState, MovementProfile, Unit, UnitId, UnitPlacementError};
 
 struct ProvisionalUnit {
     id: u32,
@@ -67,7 +67,7 @@ pub fn build_provisional_scenario(map: MicroHexMap) -> Result<GameState, UnitPla
             provisional.faction,
             provisional.label,
             MicroHexCoord::new(provisional.q, provisional.r),
-            MovementPoints::new(6),
+            MovementProfile::ProvisionalGround,
         ))?;
     }
     Ok(state)
@@ -80,7 +80,7 @@ mod tests {
     use ech_core::{SyntheticMapConfig, generate_synthetic_map};
 
     use super::build_provisional_scenario;
-    use crate::FactionId;
+    use crate::{DEFAULT_PLANNING_HORIZON, FactionId, TravelTicks, reachable_area};
 
     fn scenario() -> crate::GameState {
         let map = generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap();
@@ -123,5 +123,22 @@ mod tests {
             factions,
             BTreeSet::from([FactionId::SideA, FactionId::SideB])
         );
+    }
+
+    #[test]
+    fn default_horizon_is_a_real_boundary_on_the_demonstration_map() {
+        let state = scenario();
+
+        assert!(state.units().all(|unit| {
+            let default_count = reachable_area(&state, unit.id(), DEFAULT_PLANNING_HORIZON)
+                .unwrap()
+                .iter()
+                .count();
+            let unbounded_count = reachable_area(&state, unit.id(), TravelTicks::new(u64::MAX))
+                .unwrap()
+                .iter()
+                .count();
+            default_count > 1 && default_count < unbounded_count
+        }));
     }
 }

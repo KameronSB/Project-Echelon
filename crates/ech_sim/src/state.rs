@@ -123,7 +123,7 @@ mod tests {
     use ech_core::{Elevation, MicroHexCoord, MicroHexMap, MicroHexTile, TerrainClass};
 
     use super::{GameState, UnitPlacementError};
-    use crate::{FactionId, MovementPoints, Unit, UnitId};
+    use crate::{FactionId, MovementProfile, Unit, UnitId};
 
     fn tile(coordinate: MicroHexCoord, traversable: bool) -> MicroHexTile {
         MicroHexTile::new(
@@ -148,7 +148,7 @@ mod tests {
             FactionId::SideA,
             format!("T-{id}"),
             coordinate,
-            MovementPoints::new(6),
+            MovementProfile::ProvisionalGround,
         )
     }
 

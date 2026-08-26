@@ -3,6 +3,8 @@ use std::fmt;
 use ech_core::MicroHexCoord;
 use serde::{Deserialize, Serialize};
 
+use crate::MovementProfile;
+
 /// Stable authoritative identity for a unit.
 ///
 /// This value is independent of Bevy entities and collection positions, so it
@@ -56,31 +58,6 @@ impl fmt::Display for FactionId {
     }
 }
 
-/// Deterministic integer movement-point quantity.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
-#[repr(transparent)]
-pub struct MovementPoints(u16);
-
-impl MovementPoints {
-    /// Creates a movement-point quantity.
-    #[must_use]
-    pub const fn new(value: u16) -> Self {
-        Self(value)
-    }
-
-    /// Returns the integer movement-point value.
-    #[must_use]
-    pub const fn value(self) -> u16 {
-        self.0
-    }
-}
-
-impl fmt::Display for MovementPoints {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(formatter)
-    }
-}
-
 /// Minimal authoritative runtime unit state.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Unit {
@@ -88,27 +65,25 @@ pub struct Unit {
     faction: FactionId,
     technical_label: String,
     position: MicroHexCoord,
-    maximum_movement_points: MovementPoints,
-    remaining_movement_points: MovementPoints,
+    movement_profile: MovementProfile,
 }
 
 impl Unit {
-    /// Creates a unit with its movement points initially full.
+    /// Creates a unit with the supplied authoritative movement profile.
     #[must_use]
     pub fn new(
         id: UnitId,
         faction: FactionId,
         technical_label: impl Into<String>,
         position: MicroHexCoord,
-        maximum_movement_points: MovementPoints,
+        movement_profile: MovementProfile,
     ) -> Self {
         Self {
             id,
             faction,
             technical_label: technical_label.into(),
             position,
-            maximum_movement_points,
-            remaining_movement_points: maximum_movement_points,
+            movement_profile,
         }
     }
 
@@ -133,13 +108,8 @@ impl Unit {
     }
 
     #[must_use]
-    pub const fn maximum_movement_points(&self) -> MovementPoints {
-        self.maximum_movement_points
-    }
-
-    #[must_use]
-    pub const fn remaining_movement_points(&self) -> MovementPoints {
-        self.remaining_movement_points
+    pub const fn movement_profile(&self) -> MovementProfile {
+        self.movement_profile
     }
 }
 

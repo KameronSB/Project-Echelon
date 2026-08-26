@@ -1,0 +1,760 @@
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BinaryHeap},
+    error::Error,
+    fmt,
+};
+
+use ech_core::{MicroHexCoord, MicroHexTile, TerrainClass};
+use serde::{Deserialize, Serialize};
+
+use crate::{GameState, Unit, UnitId};
+
+/// Provisional duration represented by one deterministic simulation tick.
+pub const MINUTES_PER_SIMULATION_TICK: u64 = 15;
+
+/// Current 24-hour movement-planning horizon: 96 fifteen-minute ticks.
+pub const DEFAULT_PLANNING_HORIZON: TravelTicks = TravelTicks::new(96);
+
+/// Deterministic authoritative travel duration in fixed simulation ticks.
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
+)]
+#[repr(transparent)]
+pub struct TravelTicks(u64);
+
+impl TravelTicks {
+    pub const ZERO: Self = Self(0);
+
+    #[must_use]
+    pub const fn new(value: u64) -> Self {
+        Self(value)
+    }
+
+    #[must_use]
+    pub const fn value(self) -> u64 {
+        self.0
+    }
+
+    fn checked_add(self, other: Self) -> Option<Self> {
+        self.0.checked_add(other.0).map(Self)
+    }
+}
+
+impl fmt::Display for TravelTicks {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+
+/// Small provisional movement profile shared by the demonstration units.
+///
+/// Entry costs are 6 ticks for plains, 9 for hills, and 15 for mountains.
+/// Uphill movement adds one tick for each started 100 authoritative elevation
+/// units; level and downhill movement add no elevation penalty.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+pub enum MovementProfile {
+    ProvisionalGround,
+}
+
+impl MovementProfile {
+    #[must_use]
+    pub const fn terrain_entry_duration(self, terrain: TerrainClass) -> TravelTicks {
+        match (self, terrain) {
+            (Self::ProvisionalGround, TerrainClass::Plains) => TravelTicks::new(6),
+            (Self::ProvisionalGround, TerrainClass::Hills) => TravelTicks::new(9),
+            (Self::ProvisionalGround, TerrainClass::Mountains) => TravelTicks::new(15),
+        }
+    }
+
+    /// Returns the duration for entering an adjacent destination tile.
+    #[must_use]
+    pub fn adjacent_entry_duration(
+        self,
+        source: &MicroHexTile,
+        destination: &MicroHexTile,
+    ) -> TravelTicks {
+        const ELEVATION_UNITS_PER_PENALTY_TICK: u64 = 100;
+
+        let ascent =
+            i64::from(destination.elevation().units()) - i64::from(source.elevation().units());
+        let elevation_penalty = if ascent > 0 {
+            ascent
+                .unsigned_abs()
+                .div_ceil(ELEVATION_UNITS_PER_PENALTY_TICK)
+        } else {
+            0
+        };
+        TravelTicks::new(
+            self.terrain_entry_duration(destination.terrain()).value() + elevation_penalty,
+        )
+    }
+}
+
+/// Error shared by authoritative movement queries.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MovementQueryError {
+    UnknownUnit(UnitId),
+}
+
+impl fmt::Display for MovementQueryError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownUnit(id) => write!(formatter, "unit ID {id} does not exist"),
+        }
+    }
+}
+
+impl Error for MovementQueryError {}
+
+/// Reason that a destination is not a valid map location for movement.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InvalidDestinationReason {
+    AbsentCoordinate,
+    UntraversableTile,
+}
+
+/// One deterministic successful route, including both endpoints.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlannedRoute {
+    path: Vec<MicroHexCoord>,
+    total_duration: TravelTicks,
+}
+
+impl PlannedRoute {
+    #[must_use]
+    pub fn path(&self) -> &[MicroHexCoord] {
+        &self.path
+    }
+
+    #[must_use]
+    pub const fn total_duration(&self) -> TravelTicks {
+        self.total_duration
+    }
+}
+
+/// Explicit outcome of planning toward one destination.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RoutePlan {
+    InvalidDestination {
+        destination: MicroHexCoord,
+        reason: InvalidDestinationReason,
+    },
+    BlockedDestination {
+        destination: MicroHexCoord,
+        occupant: UnitId,
+    },
+    Unreachable {
+        destination: MicroHexCoord,
+    },
+    Found(PlannedRoute),
+}
+
+/// Stable arrival durations for every coordinate inside one planning horizon.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReachableArea {
+    unit: UnitId,
+    start: MicroHexCoord,
+    horizon: TravelTicks,
+    arrivals: BTreeMap<MicroHexCoord, TravelTicks>,
+}
+
+impl ReachableArea {
+    #[must_use]
+    pub const fn unit(&self) -> UnitId {
+        self.unit
+    }
+
+    #[must_use]
+    pub const fn start(&self) -> MicroHexCoord {
+        self.start
+    }
+
+    #[must_use]
+    pub const fn horizon(&self) -> TravelTicks {
+        self.horizon
+    }
+
+    #[must_use]
+    pub fn arrival_at(&self, coordinate: MicroHexCoord) -> Option<TravelTicks> {
+        self.arrivals.get(&coordinate).copied()
+    }
+
+    /// Iterates coordinates in stable ascending `(q, r)` order.
+    pub fn iter(
+        &self,
+    ) -> impl ExactSizeIterator<Item = (MicroHexCoord, TravelTicks)> + DoubleEndedIterator + '_
+    {
+        self.arrivals
+            .iter()
+            .map(|(&coordinate, &duration)| (coordinate, duration))
+    }
+}
+
+#[derive(Debug)]
+struct SearchResult {
+    arrivals: BTreeMap<MicroHexCoord, TravelTicks>,
+    predecessors: BTreeMap<MicroHexCoord, MicroHexCoord>,
+}
+
+/// Finds every coordinate reachable by `unit_id` within `horizon`.
+///
+/// The query reads but never mutates [`GameState`].
+pub fn reachable_area(
+    state: &GameState,
+    unit_id: UnitId,
+    horizon: TravelTicks,
+) -> Result<ReachableArea, MovementQueryError> {
+    let unit = state
+        .unit(unit_id)
+        .ok_or(MovementQueryError::UnknownUnit(unit_id))?;
+    let search = dijkstra(state, unit, horizon);
+    Ok(ReachableArea {
+        unit: unit_id,
+        start: unit.position(),
+        horizon,
+        arrivals: search.arrivals,
+    })
+}
+
+/// Plans a deterministic route without moving or reserving the unit.
+///
+/// Frontier ties are processed by ascending coordinate. Equal-duration arrivals
+/// retain the lower predecessor coordinate, making route reconstruction stable.
+pub fn plan_route(
+    state: &GameState,
+    unit_id: UnitId,
+    destination: MicroHexCoord,
+    horizon: TravelTicks,
+) -> Result<RoutePlan, MovementQueryError> {
+    let unit = state
+        .unit(unit_id)
+        .ok_or(MovementQueryError::UnknownUnit(unit_id))?;
+    let start = unit.position();
+    let Some(destination_tile) = state.map().get(destination) else {
+        return Ok(RoutePlan::InvalidDestination {
+            destination,
+            reason: InvalidDestinationReason::AbsentCoordinate,
+        });
+    };
+    if !destination_tile.is_traversable() {
+        return Ok(RoutePlan::InvalidDestination {
+            destination,
+            reason: InvalidDestinationReason::UntraversableTile,
+        });
+    }
+    if destination != start
+        && let Some(occupant) = state.occupant_at(destination)
+    {
+        return Ok(RoutePlan::BlockedDestination {
+            destination,
+            occupant,
+        });
+    }
+
+    let search = dijkstra(state, unit, horizon);
+    let Some(&total_duration) = search.arrivals.get(&destination) else {
+        return Ok(RoutePlan::Unreachable { destination });
+    };
+    let Some(path) = reconstruct_path(start, destination, &search.predecessors) else {
+        return Ok(RoutePlan::Unreachable { destination });
+    };
+    Ok(RoutePlan::Found(PlannedRoute {
+        path,
+        total_duration,
+    }))
+}
+
+fn dijkstra(state: &GameState, unit: &Unit, horizon: TravelTicks) -> SearchResult {
+    let start = unit.position();
+    let mut arrivals = BTreeMap::from([(start, TravelTicks::ZERO)]);
+    let mut predecessors = BTreeMap::new();
+    let mut frontier = BinaryHeap::from([Reverse((TravelTicks::ZERO, start))]);
+
+    while let Some(Reverse((duration, coordinate))) = frontier.pop() {
+        if arrivals.get(&coordinate).copied() != Some(duration) {
+            continue;
+        }
+        let Some(source_tile) = state.map().get(coordinate) else {
+            continue;
+        };
+        let Some(mut neighbours) = coordinate.checked_neighbours() else {
+            continue;
+        };
+        neighbours.sort();
+
+        for neighbour in neighbours {
+            let Some(destination_tile) = state.map().get(neighbour) else {
+                continue;
+            };
+            if !destination_tile.is_traversable() || state.occupant_at(neighbour).is_some() {
+                continue;
+            }
+            let edge_duration = unit
+                .movement_profile()
+                .adjacent_entry_duration(source_tile, destination_tile);
+            let Some(candidate_duration) = duration.checked_add(edge_duration) else {
+                continue;
+            };
+            if candidate_duration > horizon {
+                continue;
+            }
+
+            match arrivals.get(&neighbour).copied() {
+                None => {
+                    arrivals.insert(neighbour, candidate_duration);
+                    predecessors.insert(neighbour, coordinate);
+                    frontier.push(Reverse((candidate_duration, neighbour)));
+                }
+                Some(current_duration) if candidate_duration < current_duration => {
+                    arrivals.insert(neighbour, candidate_duration);
+                    predecessors.insert(neighbour, coordinate);
+                    frontier.push(Reverse((candidate_duration, neighbour)));
+                }
+                Some(current_duration) if candidate_duration == current_duration => {
+                    if predecessors
+                        .get(&neighbour)
+                        .is_none_or(|&current| coordinate < current)
+                    {
+                        predecessors.insert(neighbour, coordinate);
+                    }
+                }
+                Some(_) => {}
+            }
+        }
+    }
+
+    SearchResult {
+        arrivals,
+        predecessors,
+    }
+}
+
+fn reconstruct_path(
+    start: MicroHexCoord,
+    destination: MicroHexCoord,
+    predecessors: &BTreeMap<MicroHexCoord, MicroHexCoord>,
+) -> Option<Vec<MicroHexCoord>> {
+    let mut path = vec![destination];
+    let mut current = destination;
+    while current != start {
+        current = *predecessors.get(&current)?;
+        path.push(current);
+    }
+    path.reverse();
+    Some(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use ech_core::{Elevation, MicroHexCoord, MicroHexMap, MicroHexTile, TerrainClass};
+
+    use super::{
+        DEFAULT_PLANNING_HORIZON, InvalidDestinationReason, MovementProfile, MovementQueryError,
+        RoutePlan, TravelTicks, plan_route, reachable_area,
+    };
+    use crate::{FactionId, GameState, Unit, UnitId};
+
+    fn tile(
+        coordinate: MicroHexCoord,
+        terrain: TerrainClass,
+        elevation: i32,
+        traversable: bool,
+    ) -> MicroHexTile {
+        MicroHexTile::new(coordinate, terrain, Elevation::new(elevation), traversable)
+    }
+
+    fn map(tiles: impl IntoIterator<Item = MicroHexTile>) -> MicroHexMap {
+        let mut map = MicroHexMap::new();
+        for tile in tiles {
+            map.insert(tile).unwrap();
+        }
+        map
+    }
+
+    fn unit(id: u32, faction: FactionId, coordinate: MicroHexCoord) -> Unit {
+        Unit::new(
+            UnitId::new(id),
+            faction,
+            format!("T-{id}"),
+            coordinate,
+            MovementProfile::ProvisionalGround,
+        )
+    }
+
+    fn state_with_unit(
+        tiles: impl IntoIterator<Item = MicroHexTile>,
+        start: MicroHexCoord,
+    ) -> GameState {
+        let mut state = GameState::new(map(tiles));
+        state.insert_unit(unit(1, FactionId::SideA, start)).unwrap();
+        state
+    }
+
+    fn found_route(plan: RoutePlan) -> super::PlannedRoute {
+        match plan {
+            RoutePlan::Found(route) => route,
+            other => panic!("expected a route, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn all_six_neighbouring_coordinates_are_considered() {
+        let start = MicroHexCoord::new(0, 0);
+        let neighbours = start.checked_neighbours().unwrap();
+        let tiles = std::iter::once(tile(start, TerrainClass::Plains, 0, true))
+            .chain(neighbours.map(|coordinate| tile(coordinate, TerrainClass::Plains, 0, true)));
+        let state = state_with_unit(tiles, start);
+
+        let area = reachable_area(&state, UnitId::new(1), TravelTicks::new(6)).unwrap();
+
+        assert_eq!(area.iter().count(), 7);
+        for neighbour in neighbours {
+            assert_eq!(area.arrival_at(neighbour), Some(TravelTicks::new(6)));
+        }
+    }
+
+    #[test]
+    fn negative_coordinate_routes_work() {
+        let coordinates = [
+            MicroHexCoord::new(-3, -2),
+            MicroHexCoord::new(-2, -2),
+            MicroHexCoord::new(-1, -2),
+        ];
+        let state = state_with_unit(
+            coordinates.map(|coordinate| tile(coordinate, TerrainClass::Plains, 0, true)),
+            coordinates[0],
+        );
+
+        let route = found_route(
+            plan_route(&state, UnitId::new(1), coordinates[2], TravelTicks::new(12)).unwrap(),
+        );
+
+        assert_eq!(route.path(), coordinates);
+        assert_eq!(route.total_duration(), TravelTicks::new(12));
+    }
+
+    #[test]
+    fn absent_coordinates_cannot_be_entered() {
+        let start = MicroHexCoord::new(0, 0);
+        let absent = MicroHexCoord::new(1, 0);
+        let state = state_with_unit([tile(start, TerrainClass::Plains, 0, true)], start);
+
+        assert_eq!(
+            plan_route(&state, UnitId::new(1), absent, DEFAULT_PLANNING_HORIZON),
+            Ok(RoutePlan::InvalidDestination {
+                destination: absent,
+                reason: InvalidDestinationReason::AbsentCoordinate,
+            })
+        );
+        assert_eq!(
+            reachable_area(&state, UnitId::new(1), DEFAULT_PLANNING_HORIZON)
+                .unwrap()
+                .arrival_at(absent),
+            None
+        );
+    }
+
+    #[test]
+    fn untraversable_coordinates_cannot_be_entered() {
+        let start = MicroHexCoord::new(0, 0);
+        let blocked = MicroHexCoord::new(1, 0);
+        let state = state_with_unit(
+            [
+                tile(start, TerrainClass::Plains, 0, true),
+                tile(blocked, TerrainClass::Plains, 0, false),
+            ],
+            start,
+        );
+
+        assert_eq!(
+            plan_route(&state, UnitId::new(1), blocked, DEFAULT_PLANNING_HORIZON),
+            Ok(RoutePlan::InvalidDestination {
+                destination: blocked,
+                reason: InvalidDestinationReason::UntraversableTile,
+            })
+        );
+    }
+
+    #[test]
+    fn friendly_occupied_coordinates_are_blocked() {
+        occupied_destination_is_blocked(FactionId::SideA);
+    }
+
+    #[test]
+    fn enemy_occupied_coordinates_are_blocked() {
+        occupied_destination_is_blocked(FactionId::SideB);
+    }
+
+    fn occupied_destination_is_blocked(occupant_faction: FactionId) {
+        let start = MicroHexCoord::new(0, 0);
+        let destination = MicroHexCoord::new(1, 0);
+        let mut state = state_with_unit(
+            [
+                tile(start, TerrainClass::Plains, 0, true),
+                tile(destination, TerrainClass::Plains, 0, true),
+            ],
+            start,
+        );
+        state
+            .insert_unit(unit(2, occupant_faction, destination))
+            .unwrap();
+
+        assert_eq!(
+            plan_route(
+                &state,
+                UnitId::new(1),
+                destination,
+                DEFAULT_PLANNING_HORIZON
+            ),
+            Ok(RoutePlan::BlockedDestination {
+                destination,
+                occupant: UnitId::new(2),
+            })
+        );
+        assert_eq!(
+            reachable_area(&state, UnitId::new(1), DEFAULT_PLANNING_HORIZON)
+                .unwrap()
+                .arrival_at(destination),
+            None
+        );
+    }
+
+    #[test]
+    fn terrain_types_have_documented_integer_durations() {
+        let profile = MovementProfile::ProvisionalGround;
+
+        assert_eq!(
+            profile.terrain_entry_duration(TerrainClass::Plains),
+            TravelTicks::new(6)
+        );
+        assert_eq!(
+            profile.terrain_entry_duration(TerrainClass::Hills),
+            TravelTicks::new(9)
+        );
+        assert_eq!(
+            profile.terrain_entry_duration(TerrainClass::Mountains),
+            TravelTicks::new(15)
+        );
+    }
+
+    #[test]
+    fn integer_elevation_ascent_penalties_round_up_and_descent_is_free() {
+        let coordinate = MicroHexCoord::new(0, 0);
+        let profile = MovementProfile::ProvisionalGround;
+        let low = tile(coordinate, TerrainClass::Plains, 0, true);
+        let one_hundred = tile(coordinate, TerrainClass::Plains, 100, true);
+        let one_hundred_one = tile(coordinate, TerrainClass::Plains, 101, true);
+
+        assert_eq!(
+            profile.adjacent_entry_duration(&low, &one_hundred),
+            TravelTicks::new(7)
+        );
+        assert_eq!(
+            profile.adjacent_entry_duration(&low, &one_hundred_one),
+            TravelTicks::new(8)
+        );
+        assert_eq!(
+            profile.adjacent_entry_duration(&one_hundred_one, &low),
+            TravelTicks::new(6)
+        );
+    }
+
+    #[test]
+    fn identical_inputs_produce_identical_reachable_results_and_routes() {
+        let coordinates = [
+            MicroHexCoord::new(0, 0),
+            MicroHexCoord::new(1, 0),
+            MicroHexCoord::new(2, 0),
+        ];
+        let state = state_with_unit(
+            coordinates.map(|coordinate| tile(coordinate, TerrainClass::Plains, 0, true)),
+            coordinates[0],
+        );
+
+        assert_eq!(
+            reachable_area(&state, UnitId::new(1), DEFAULT_PLANNING_HORIZON),
+            reachable_area(&state, UnitId::new(1), DEFAULT_PLANNING_HORIZON)
+        );
+        assert_eq!(
+            plan_route(
+                &state,
+                UnitId::new(1),
+                coordinates[2],
+                DEFAULT_PLANNING_HORIZON,
+            ),
+            plan_route(
+                &state,
+                UnitId::new(1),
+                coordinates[2],
+                DEFAULT_PLANNING_HORIZON,
+            )
+        );
+    }
+
+    #[test]
+    fn equal_duration_routes_choose_the_lower_predecessor_coordinate() {
+        let start = MicroHexCoord::new(0, 0);
+        let lower_predecessor = MicroHexCoord::new(0, 1);
+        let higher_predecessor = MicroHexCoord::new(1, 0);
+        let destination = MicroHexCoord::new(1, 1);
+        let state = state_with_unit(
+            [start, lower_predecessor, higher_predecessor, destination]
+                .map(|coordinate| tile(coordinate, TerrainClass::Plains, 0, true)),
+            start,
+        );
+
+        let route = found_route(
+            plan_route(
+                &state,
+                UnitId::new(1),
+                destination,
+                DEFAULT_PLANNING_HORIZON,
+            )
+            .unwrap(),
+        );
+
+        assert_eq!(route.path(), [start, lower_predecessor, destination]);
+    }
+
+    #[test]
+    fn lowest_duration_route_wins_over_geometrically_shorter_route() {
+        let start = MicroHexCoord::new(0, 0);
+        let slow_short_step = MicroHexCoord::new(1, 0);
+        let detour_first = MicroHexCoord::new(0, 1);
+        let detour_second = MicroHexCoord::new(1, 1);
+        let destination = MicroHexCoord::new(2, 0);
+        let state = state_with_unit(
+            [
+                tile(start, TerrainClass::Plains, 0, true),
+                tile(slow_short_step, TerrainClass::Mountains, 0, true),
+                tile(detour_first, TerrainClass::Plains, 0, true),
+                tile(detour_second, TerrainClass::Plains, 0, true),
+                tile(destination, TerrainClass::Plains, 0, true),
+            ],
+            start,
+        );
+
+        let route = found_route(
+            plan_route(
+                &state,
+                UnitId::new(1),
+                destination,
+                DEFAULT_PLANNING_HORIZON,
+            )
+            .unwrap(),
+        );
+
+        assert_eq!(
+            route.path(),
+            [start, detour_first, detour_second, destination]
+        );
+        assert_eq!(route.total_duration(), TravelTicks::new(18));
+    }
+
+    #[test]
+    fn start_has_zero_arrival_duration_and_reconstructs_as_single_coordinate() {
+        let start = MicroHexCoord::new(-2, 3);
+        let state = state_with_unit([tile(start, TerrainClass::Plains, 0, true)], start);
+
+        let area = reachable_area(&state, UnitId::new(1), TravelTicks::ZERO).unwrap();
+        let route =
+            found_route(plan_route(&state, UnitId::new(1), start, TravelTicks::ZERO).unwrap());
+
+        assert_eq!(area.arrival_at(start), Some(TravelTicks::ZERO));
+        assert_eq!(route.path(), [start]);
+        assert_eq!(route.total_duration(), TravelTicks::ZERO);
+    }
+
+    #[test]
+    fn horizon_is_inclusive_and_excludes_later_destinations() {
+        let start = MicroHexCoord::new(0, 0);
+        let first = MicroHexCoord::new(1, 0);
+        let exact = MicroHexCoord::new(2, 0);
+        let state = state_with_unit(
+            [start, first, exact].map(|coordinate| tile(coordinate, TerrainClass::Plains, 0, true)),
+            start,
+        );
+
+        let exact_area = reachable_area(&state, UnitId::new(1), TravelTicks::new(12)).unwrap();
+        let short_area = reachable_area(&state, UnitId::new(1), TravelTicks::new(11)).unwrap();
+        let exact_route =
+            found_route(plan_route(&state, UnitId::new(1), exact, TravelTicks::new(12)).unwrap());
+
+        assert_eq!(exact_area.arrival_at(exact), Some(TravelTicks::new(12)));
+        assert_eq!(exact_route.total_duration(), TravelTicks::new(12));
+        assert_eq!(short_area.arrival_at(exact), None);
+        assert_eq!(
+            plan_route(&state, UnitId::new(1), exact, TravelTicks::new(11)),
+            Ok(RoutePlan::Unreachable { destination: exact })
+        );
+    }
+
+    #[test]
+    fn path_reconstruction_includes_start_and_destination() {
+        let coordinates = [
+            MicroHexCoord::new(0, 0),
+            MicroHexCoord::new(1, 0),
+            MicroHexCoord::new(2, 0),
+        ];
+        let state = state_with_unit(
+            coordinates.map(|coordinate| tile(coordinate, TerrainClass::Plains, 0, true)),
+            coordinates[0],
+        );
+
+        let route = found_route(
+            plan_route(
+                &state,
+                UnitId::new(1),
+                coordinates[2],
+                DEFAULT_PLANNING_HORIZON,
+            )
+            .unwrap(),
+        );
+
+        assert_eq!(route.path().first(), Some(&coordinates[0]));
+        assert_eq!(route.path().last(), Some(&coordinates[2]));
+    }
+
+    #[test]
+    fn unknown_unit_is_reported_explicitly() {
+        let state = GameState::new(MicroHexMap::new());
+        let unknown = UnitId::new(404);
+
+        assert_eq!(
+            reachable_area(&state, unknown, DEFAULT_PLANNING_HORIZON),
+            Err(MovementQueryError::UnknownUnit(unknown))
+        );
+        assert_eq!(
+            plan_route(
+                &state,
+                unknown,
+                MicroHexCoord::new(0, 0),
+                DEFAULT_PLANNING_HORIZON,
+            ),
+            Err(MovementQueryError::UnknownUnit(unknown))
+        );
+    }
+
+    #[test]
+    fn movement_queries_do_not_mutate_authoritative_state() {
+        let start = MicroHexCoord::new(0, 0);
+        let destination = MicroHexCoord::new(1, 0);
+        let state = state_with_unit(
+            [start, destination].map(|coordinate| tile(coordinate, TerrainClass::Plains, 0, true)),
+            start,
+        );
+        let original = state.clone();
+
+        let _ = reachable_area(&state, UnitId::new(1), DEFAULT_PLANNING_HORIZON).unwrap();
+        let _ = plan_route(
+            &state,
+            UnitId::new(1),
+            destination,
+            DEFAULT_PLANNING_HORIZON,
+        )
+        .unwrap();
+
+        assert_eq!(state, original);
+    }
+}

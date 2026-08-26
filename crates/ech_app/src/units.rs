@@ -167,24 +167,22 @@ fn update_selected_unit_readout(
 
 fn selected_unit_readout(unit: Option<&Unit>) -> String {
     let Some(unit) = unit else {
-        return "Selected unit: none\nFaction: --\nMicro hex: --\nMovement: -- / --".to_owned();
+        return "Selected unit: none\nFaction: --\nMicro hex: --".to_owned();
     };
     let position = unit.position();
     format!(
-        "Selected unit: {}\nFaction: {}\nMicro hex: q={}, r={}\nMovement: {} / {}",
+        "Selected unit: {}\nFaction: {}\nMicro hex: q={}, r={}",
         unit.technical_label(),
         unit.faction(),
         position.q(),
-        position.r(),
-        unit.remaining_movement_points(),
-        unit.maximum_movement_points()
+        position.r()
     )
 }
 
 #[cfg(test)]
 mod tests {
     use ech_core::{Elevation, MicroHexCoord, MicroHexMap, MicroHexTile, TerrainClass};
-    use ech_sim::{FactionId, GameState, MovementPoints, Unit, UnitId};
+    use ech_sim::{FactionId, GameState, MovementProfile, Unit, UnitId};
 
     use super::{
         UNIT_MARKER_CLEARANCE, UNIT_MARKER_HEIGHT, selected_unit_readout, unit_world_position,
@@ -206,7 +204,7 @@ mod tests {
             FactionId::SideA,
             "A-01",
             coordinate,
-            MovementPoints::new(6),
+            MovementProfile::ProvisionalGround,
         );
         let mut state = GameState::new(map);
         state.insert_unit(unit.clone()).unwrap();
@@ -235,11 +233,11 @@ mod tests {
 
         assert_eq!(
             selected_unit_readout(Some(&unit)),
-            "Selected unit: A-01\nFaction: A\nMicro hex: q=-4, r=7\nMovement: 6 / 6"
+            "Selected unit: A-01\nFaction: A\nMicro hex: q=-4, r=7"
         );
         assert_eq!(
             selected_unit_readout(None),
-            "Selected unit: none\nFaction: --\nMicro hex: --\nMovement: -- / --"
+            "Selected unit: none\nFaction: --\nMicro hex: --"
         );
     }
 }

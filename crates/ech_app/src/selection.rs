@@ -3,9 +3,8 @@ use ech_core::MicroHexCoord;
 use ech_sim::UnitId;
 
 use crate::{
-    picking::pick_visible_micro_hex,
-    simulation::SimulationResource,
-    terrain::{TerrainTile, elevation_to_world_height},
+    picking::pick_visible_micro_hex, simulation::SimulationResource,
+    terrain::elevation_to_world_height,
 };
 
 pub(crate) struct MapSelectionPlugin;
@@ -22,12 +21,14 @@ impl Plugin for MapSelectionPlugin {
                 (
                     update_hovered_hex,
                     update_selected_hex.run_if(primary_click_requires_selection_change),
-                    apply_selection_materials,
-                    update_selection_readout,
                 )
                     .chain()
                     .after(TransformSystems::Propagate)
                     .in_set(SelectionResolved),
+            )
+            .add_systems(
+                PostUpdate,
+                update_selection_readout.after(SelectionResolved),
             );
     }
 }
@@ -41,16 +42,17 @@ pub(crate) struct MapSelection {
 }
 
 impl MapSelection {
+    pub(crate) const fn hovered(self) -> Option<MicroHexCoord> {
+        self.hovered
+    }
+
+    pub(crate) const fn selected(self) -> Option<MicroHexCoord> {
+        self.selected
+    }
+
     pub(crate) const fn selected_unit(self) -> Option<UnitId> {
         self.selected_unit
     }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum TileHighlight {
-    Base,
-    Hovered,
-    Selected,
 }
 
 fn apply_primary_click(selection: &mut MapSelection, simulation: &SimulationResource) {
@@ -64,39 +66,10 @@ fn apply_hover_result(selection: &mut MapSelection, hovered: Option<MicroHexCoor
     selection.hovered = hovered;
 }
 
-fn tile_highlight(selection: MapSelection, coord: MicroHexCoord) -> TileHighlight {
-    if selection.selected == Some(coord) {
-        TileHighlight::Selected
-    } else if selection.hovered == Some(coord) {
-        TileHighlight::Hovered
-    } else {
-        TileHighlight::Base
-    }
-}
-
-#[derive(Resource)]
-struct SelectionMaterials {
-    hovered: Handle<StandardMaterial>,
-    selected: Handle<StandardMaterial>,
-}
-
 #[derive(Component)]
 struct SelectionReadout;
 
-fn setup_selection(mut commands: Commands, mut materials: ResMut<Assets<StandardMaterial>>) {
-    commands.insert_resource(SelectionMaterials {
-        hovered: materials.add(StandardMaterial {
-            base_color: Color::srgb(0.95, 0.72, 0.12),
-            unlit: true,
-            ..default()
-        }),
-        selected: materials.add(StandardMaterial {
-            base_color: Color::srgb(0.1, 0.82, 0.95),
-            unlit: true,
-            ..default()
-        }),
-    });
-
+fn setup_selection(mut commands: Commands) {
     commands.spawn((
         Name::new("Micro hex selection readout"),
         Text::new(selection_readout(None, None)),
@@ -150,27 +123,6 @@ fn update_selected_hex(mut selection: ResMut<MapSelection>, simulation: Res<Simu
     apply_primary_click(&mut selection, &simulation);
 }
 
-fn apply_selection_materials(
-    selection: Res<MapSelection>,
-    selection_materials: Res<SelectionMaterials>,
-    mut tiles: Query<(&TerrainTile, &mut MeshMaterial3d<StandardMaterial>)>,
-) {
-    if !selection.is_changed() && !selection_materials.is_changed() {
-        return;
-    }
-
-    for (tile, mut material) in &mut tiles {
-        let desired = match tile_highlight(*selection, tile.coord()) {
-            TileHighlight::Base => tile.base_material(),
-            TileHighlight::Hovered => selection_materials.hovered.clone(),
-            TileHighlight::Selected => selection_materials.selected.clone(),
-        };
-        if material.0 != desired {
-            material.0 = desired;
-        }
-    }
-}
-
 fn update_selection_readout(
     selection: Res<MapSelection>,
     simulation: Res<SimulationResource>,
@@ -204,14 +156,13 @@ fn selection_readout(selected: Option<MicroHexCoord>, elevation: Option<f32>) ->
 mod tests {
     use bevy::prelude::*;
     use ech_core::{Elevation, MicroHexCoord, MicroHexMap, MicroHexTile, TerrainClass};
-    use ech_sim::{FactionId, GameState, MovementPoints, Unit, UnitId};
+    use ech_sim::{FactionId, GameState, MovementProfile, Unit, UnitId};
 
-    use crate::{simulation::SimulationResource, terrain::TerrainTile};
+    use crate::simulation::SimulationResource;
 
     use super::{
-        MapSelection, SelectionMaterials, TileHighlight, apply_hover_result, apply_primary_click,
-        apply_selection_materials, primary_click_requires_selection_change, selection_readout,
-        tile_highlight, update_selected_hex,
+        MapSelection, apply_hover_result, apply_primary_click,
+        primary_click_requires_selection_change, selection_readout, update_selected_hex,
     };
 
     #[derive(Default, Resource)]
@@ -244,7 +195,7 @@ mod tests {
                 FactionId::SideA,
                 "A-01",
                 unit_coordinate,
-                MovementPoints::new(6),
+                MovementProfile::ProvisionalGround,
             ))
             .unwrap();
         SimulationResource::new(state)
@@ -397,89 +348,6 @@ mod tests {
         let selection = app.world().resource_ref::<MapSelection>();
         assert_eq!(selection.selected, Some(next));
         assert_eq!(app.world().resource::<SelectionChangeCount>().0, 1);
-    }
-
-    #[test]
-    fn selected_highlight_wins_and_cleared_state_restores_base() {
-        let selected = MicroHexCoord::new(-4, 7);
-        let hovered = MicroHexCoord::new(2, -3);
-        let unrelated = MicroHexCoord::new(0, 0);
-        let selection = MapSelection {
-            hovered: Some(selected),
-            selected: Some(selected),
-            selected_unit: None,
-        };
-
-        assert_eq!(tile_highlight(selection, selected), TileHighlight::Selected);
-
-        let selection = MapSelection {
-            hovered: Some(hovered),
-            selected: Some(selected),
-            selected_unit: None,
-        };
-        assert_eq!(tile_highlight(selection, selected), TileHighlight::Selected);
-        assert_eq!(tile_highlight(selection, hovered), TileHighlight::Hovered);
-        assert_eq!(tile_highlight(selection, unrelated), TileHighlight::Base);
-        assert_eq!(
-            tile_highlight(MapSelection::default(), selected),
-            TileHighlight::Base
-        );
-    }
-
-    #[test]
-    fn material_system_prioritises_selection_and_restores_base_handle() {
-        let coord = MicroHexCoord::new(-4, 7);
-        let mut assets = Assets::<StandardMaterial>::default();
-        let base = assets.add(StandardMaterial::default());
-        let hovered = assets.add(StandardMaterial::default());
-        let selected = assets.add(StandardMaterial::default());
-        let mut app = App::new();
-        app.insert_resource(MapSelection {
-            hovered: Some(coord),
-            selected: Some(coord),
-            selected_unit: None,
-        });
-        app.insert_resource(SelectionMaterials {
-            hovered: hovered.clone(),
-            selected: selected.clone(),
-        });
-        let tile = app
-            .world_mut()
-            .spawn((
-                TerrainTile::new(
-                    ech_core::MicroHexTile::new(
-                        coord,
-                        ech_core::TerrainClass::Hills,
-                        ech_core::Elevation::new(115),
-                        true,
-                    ),
-                    base.clone(),
-                ),
-                MeshMaterial3d(base.clone()),
-            ))
-            .id();
-        app.add_systems(Update, apply_selection_materials);
-
-        app.update();
-        assert_eq!(
-            app.world()
-                .entity(tile)
-                .get::<MeshMaterial3d<StandardMaterial>>()
-                .unwrap()
-                .0,
-            selected
-        );
-
-        *app.world_mut().resource_mut::<MapSelection>() = MapSelection::default();
-        app.update();
-        assert_eq!(
-            app.world()
-                .entity(tile)
-                .get::<MeshMaterial3d<StandardMaterial>>()
-                .unwrap()
-                .0,
-            base
-        );
     }
 
     #[test]

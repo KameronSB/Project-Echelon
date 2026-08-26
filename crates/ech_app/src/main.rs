@@ -1,5 +1,6 @@
 mod camera;
 mod map_layout;
+mod movement;
 mod picking;
 mod product;
 mod selection;
@@ -32,6 +33,7 @@ fn main() {
             terrain::TerrainPlugin,
             camera::OperationalCameraPlugin,
             selection::MapSelectionPlugin,
+            movement::MovementPresentationPlugin,
             units::UnitPresentationPlugin,
         ))
         .run();

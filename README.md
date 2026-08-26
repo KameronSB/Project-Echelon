@@ -17,12 +17,13 @@ The repository currently contains:
 - Engine-independent micro-hex coordinates with full-range `u64` distance, checked and stably ordered neighbour/ring/radius enumeration, exact integer-rounded lines, and serialization.
 - An exact deterministic partition of micro hexes into 61-cell, radius-4 macro regions, with checked coordinate-producing APIs at `i32` boundaries.
 - An authoritative `ech_core` micro-hex map with ordered unique tiles, minimal terrain classes, fixed-point elevation, traversability, and a deterministic radius-10 synthetic-map generator.
-- A pure-Rust `ech_sim` runtime layer with stable unit identities, deterministic unit and occupancy lookup, validated one-unit-per-hex placement, and a six-unit provisional scenario.
+- A pure-Rust `ech_sim` runtime layer with stable unit identities, deterministic unit and occupancy lookup, validated one-unit-per-hex placement, a six-unit provisional scenario, and deterministic weighted movement planning.
 - A Bevy 0.19 presentation prototype showing a radius-10 map of 331 raised flat-top hexes.
 - `ech_app` converts authoritative fixed-point elevations into Bevy world heights, then renders deterministic plains, hills, and mountains with shared materials, lighting, and an angled orthographic camera.
 - Operational-map camera controls for panning, zooming, rotating, immediately changing the viewing angle, dragging, and resetting the view, with bounded configuration and an effective camera floor at least 0.5 world units above the highest synthetic terrain.
 - Six lightweight counters derived from authoritative units, with distinct provisional faction colors and elevation-aware placement.
 - Height-aware mouse hover and click selection against authoritative raised tile tops, with distinct tile/unit highlights and development coordinate, elevation, and unit readouts.
+- A 24-game-hour reachable-area display and stable route preview using authoritative 15-minute travel ticks, terrain entry costs, integer elevation penalties, and occupancy blocking.
 - An offline map-generation placeholder; GIS generation and ingestion are not implemented.
 - Automated tests for full-range coordinate extremes and ordering, exact line and macro rounding, bidirectional world-space layout, map-boundary rejection, combined camera input, headless camera key/reset wiring, idle presentation updates, concrete terrain values, selection-state and material precedence, the product title, and the map-generator command.
 
@@ -83,9 +84,16 @@ Selection controls:
 - Left click an occupied hex: select both the hex and its authoritative occupant; the counter receives a yellow highlight.
 - Left click an empty valid hex: select the hex and clear unit selection.
 - Move or click beyond the generated radius-10 map: reject the coordinate; clicking clears the selection.
-- Read the selected axial `q`/`r` coordinate, synthetic elevation, and selected unit's technical label, faction, coordinate, and movement points in the upper-left development overlays.
+- Read the selected axial `q`/`r` coordinate, synthetic elevation, and selected unit's technical label, faction, and coordinate in the upper-left development overlays.
 
-Picking constructs a Bevy cursor ray, derives a small bounded coordinate corridor through the map's authoritative elevation range, and tests only those raised hexagonal top surfaces. Unit selection then performs one authoritative occupancy lookup for that picked coordinate. It uses no physics engine, per-tile or per-unit colliders, or picking plugin. Close the window normally, or press `Ctrl+C` in the terminal, to stop the application. A working graphical environment and graphics adapter are required.
+Movement planning:
+
+- Select a unit to highlight every unoccupied traversable coordinate reachable inside the current 96-tick/24-game-hour planning horizon in green.
+- Hover a reachable coordinate to preview the deterministic route in purple and display its travel ticks plus formatted game hours/minutes.
+- Hover an occupied, invalid, or unreachable coordinate to receive an unavailable indication instead of a false route.
+- Clicking a destination retains the existing hex/unit-selection behavior and does not move the authoritative unit.
+
+Picking constructs a Bevy cursor ray, derives a small bounded coordinate corridor through the map's authoritative elevation range, and tests only those raised hexagonal top surfaces. Unit selection then performs one authoritative occupancy lookup for that picked coordinate. Movement queries run in pure Rust over authoritative map and unit state; Bevy only displays their ordered results. These systems use no physics engine, per-tile or per-unit colliders, or picking plugin. Close the window normally, or press `Ctrl+C` in the terminal, to stop the application. A working graphical environment and graphics adapter are required.
 
 ### Run the map-generation placeholder
 
@@ -125,8 +133,8 @@ These commands, in order:
 cargo test -p ech_sim
 ```
 
-This tests stable unit identity, placement validation, occupancy, deterministic iteration, and the provisional scenario without launching Bevy.
+This tests stable unit identity, placement validation, occupancy, deterministic iteration, the provisional scenario, terrain/elevation travel costs, reachable areas, route outcomes, horizon boundaries, and deterministic path ties without launching Bevy.
 
 ## Deliberately not implemented
 
-The current slice does not include movement execution, pathfinding, turns, combat, objectives, supply, AI, economics, technology, diplomacy, detailed unit attributes, naval or air systems, GIS ingestion, imported terrain, save files, physics, networking, final artwork, or final public branding.
+The current slice does not include movement execution, a running simulation clock, pause/speed controls, movement-order queues, alternating turns, zones of control, roads, railways, weather, combat, objectives, supply, AI, economics, technology, diplomacy, detailed unit attributes, naval or air systems, GIS ingestion, imported terrain, save files, physics, networking, final artwork, or final public branding.
