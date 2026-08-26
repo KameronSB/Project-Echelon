@@ -1,5 +1,6 @@
 mod camera;
 mod map_layout;
+mod picking;
 mod product;
 mod selection;
 mod terrain;

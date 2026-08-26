@@ -15,10 +15,10 @@
 - `ech_app` conversion of authoritative integer elevation units into visual world heights, with simple plains, hills, and mountains materials.
 - A reusable column mesh, ambient and directional lighting, and an angled orthographic camera that frames the map.
 - A configurable operational-camera controller with camera-relative keyboard pan, wheel zoom, keyboard yaw, immediate keyboard pitch with a degree readout, middle-mouse drag, reset, bounded spatial settings, and safety clamps, including an effective floor at least 0.5 world units above the maximum synthetic terrain height.
-- Mouse hover and left-click selection using a Bevy cursor ray and a defined map plane, with radius-10 boundary rejection.
+- Height-aware mouse hover and left-click selection using a Bevy cursor ray, a bounded authoritative-map candidate corridor, and raised hex-top intersection tests.
 - Distinct hover and selected material highlights plus a development axial-coordinate and synthetic-elevation overlay.
 - Presentation-only selection state that remains independent of authoritative simulation code.
-- Unit tests for authoritative map uniqueness, absence, negative coordinates, stable iteration, deterministic generation, radius-10 coverage, and terrain values; plus nonvisual bidirectional world conversion, authoritative-elevation-to-world-height conversion, edge-adjacent points, map boundaries, frame-rate-independent camera input and immediate pitch, headless R/F/Home system wiring and readout updates, camera limits and extreme-value sanitization, idle selection change detection, selection transitions, and material precedence/restoration.
+- Unit tests for authoritative map uniqueness, absence, negative coordinates, stable iteration, deterministic generation, radius-10 coverage, and terrain values; plus raised-top picking, elevated occlusion, nearest-hit and deterministic-tie behavior, camera pitch/yaw extremes, no-hit and absent-coordinate behavior, hover/click consistency, bidirectional world conversion, authoritative-elevation-to-world-height conversion, map boundaries, camera controls, idle selection change detection, and material precedence/restoration.
 - A successful `ech_mapgen` placeholder command with no GIS dependency.
 - Reserved `assets/rules` and `assets/scenarios` directories.
 
@@ -41,7 +41,7 @@ This item is planned, not implemented.
 
 - Terrain classes, elevation, and traversability are authoritative synthetic demonstration data. Meshes, materials, lighting, and world-space elevation conversion remain presentation-only.
 - The displayed map is synthetic, finite, and stationary; the core coordinate and macro lattices do not yet define scenario map bounds.
-- Pointer picking intersects the `y = 0` map plane rather than the variable-height terrain surfaces.
+- Pointer picking tests raised horizontal tile tops but not vertical column sides; a cursor over a visible side face may therefore produce no hit or select a top surface behind it.
 - There are no units or gameplay loop.
 - `ech_mapgen` reports that GIS generation is unimplemented and creates no files.
 - Successful automated tests validate geometry invariants but cannot replace visual inspection on every graphics driver and platform.

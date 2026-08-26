@@ -14,22 +14,70 @@ pub(crate) const MAX_SYNTHETIC_TERRAIN_HEIGHT: f32 = 2.2;
 
 /// Bevy-owned access to the authoritative map used by this presentation scene.
 #[derive(Resource)]
-pub(crate) struct AuthoritativeMapResource(MicroHexMap);
+pub(crate) struct AuthoritativeMapResource {
+    map: MicroHexMap,
+    bounds: Option<AuthoritativeMapBounds>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AuthoritativeMapBounds {
+    pub(crate) minimum_q: i32,
+    pub(crate) maximum_q: i32,
+    pub(crate) minimum_r: i32,
+    pub(crate) maximum_r: i32,
+    pub(crate) minimum_elevation: Elevation,
+    pub(crate) maximum_elevation: Elevation,
+}
 
 impl AuthoritativeMapResource {
     fn demonstration() -> Self {
         let map = generate_synthetic_map(SyntheticMapConfig::demonstration())
             .expect("the fixed radius-10 synthetic map is representable");
-        Self(map)
+        Self::new(map)
+    }
+
+    pub(crate) fn new(map: MicroHexMap) -> Self {
+        let bounds = authoritative_map_bounds(&map);
+        Self { map, bounds }
     }
 
     pub(crate) fn get(&self, coordinate: MicroHexCoord) -> Option<&MicroHexTile> {
-        self.0.get(coordinate)
+        self.map.get(coordinate)
+    }
+
+    pub(crate) const fn bounds(&self) -> Option<AuthoritativeMapBounds> {
+        self.bounds
     }
 
     fn iter(&self) -> impl ExactSizeIterator<Item = &MicroHexTile> + DoubleEndedIterator {
-        self.0.iter()
+        self.map.iter()
     }
+}
+
+fn authoritative_map_bounds(map: &MicroHexMap) -> Option<AuthoritativeMapBounds> {
+    let mut tiles = map.iter();
+    let first = *tiles.next()?;
+    let first_coordinate = first.coordinate();
+    let mut bounds = AuthoritativeMapBounds {
+        minimum_q: first_coordinate.q(),
+        maximum_q: first_coordinate.q(),
+        minimum_r: first_coordinate.r(),
+        maximum_r: first_coordinate.r(),
+        minimum_elevation: first.elevation(),
+        maximum_elevation: first.elevation(),
+    };
+
+    for tile in tiles {
+        let coordinate = tile.coordinate();
+        bounds.minimum_q = bounds.minimum_q.min(coordinate.q());
+        bounds.maximum_q = bounds.maximum_q.max(coordinate.q());
+        bounds.minimum_r = bounds.minimum_r.min(coordinate.r());
+        bounds.maximum_r = bounds.maximum_r.max(coordinate.r());
+        bounds.minimum_elevation = bounds.minimum_elevation.min(tile.elevation());
+        bounds.maximum_elevation = bounds.maximum_elevation.max(tile.elevation());
+    }
+
+    Some(bounds)
 }
 
 /// Converts authoritative hundredths of an elevation unit to Bevy world height.

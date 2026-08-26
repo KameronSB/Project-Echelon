@@ -2,11 +2,9 @@ use bevy::{prelude::*, transform::TransformSystems, window::PrimaryWindow};
 use ech_core::MicroHexCoord;
 
 use crate::{
-    map_layout::micro_hex_at_world_xz,
+    picking::pick_visible_micro_hex,
     terrain::{AuthoritativeMapResource, TerrainTile, elevation_to_world_height},
 };
-
-const MAP_PLANE_Y: f32 = 0.0;
 
 pub(crate) struct MapSelectionPlugin;
 
@@ -44,6 +42,10 @@ enum TileHighlight {
 
 fn apply_primary_click(selection: &mut MapSelection) {
     selection.selected = selection.hovered;
+}
+
+fn apply_hover_result(selection: &mut MapSelection, hovered: Option<MicroHexCoord>) {
+    selection.hovered = hovered;
 }
 
 fn tile_highlight(selection: MapSelection, coord: MicroHexCoord) -> TileHighlight {
@@ -107,17 +109,12 @@ fn update_hovered_hex(
         |(window, (camera, camera_transform))| {
             let cursor = window.cursor_position()?;
             let ray = camera.viewport_to_world(camera_transform, cursor).ok()?;
-            let point = ray.plane_intersection_point(
-                Vec3::new(0.0, MAP_PLANE_Y, 0.0),
-                InfinitePlane3d::new(Vec3::Y),
-            )?;
-            micro_hex_at_world_xz(point.xz())
-                .filter(|coordinate| authoritative_map.get(*coordinate).is_some())
+            pick_visible_micro_hex(ray.origin, *ray.direction, &authoritative_map)
         },
     );
 
     if selection.hovered != hovered {
-        selection.hovered = hovered;
+        apply_hover_result(&mut selection, hovered);
     }
 }
 
@@ -190,7 +187,7 @@ mod tests {
     use crate::terrain::TerrainTile;
 
     use super::{
-        MapSelection, SelectionMaterials, TileHighlight, apply_primary_click,
+        MapSelection, SelectionMaterials, TileHighlight, apply_hover_result, apply_primary_click,
         apply_selection_materials, primary_click_requires_selection_change, selection_readout,
         tile_highlight, update_selected_hex,
     };
@@ -225,6 +222,32 @@ mod tests {
         selection.hovered = None;
         apply_primary_click(&mut selection);
         assert_eq!(selection.selected, None);
+    }
+
+    #[test]
+    fn no_hit_clears_hover_without_corrupting_selection() {
+        let selected = MicroHexCoord::new(-4, 7);
+        let mut selection = MapSelection {
+            hovered: Some(selected),
+            selected: Some(selected),
+        };
+
+        apply_hover_result(&mut selection, None);
+
+        assert_eq!(selection.hovered, None);
+        assert_eq!(selection.selected, Some(selected));
+    }
+
+    #[test]
+    fn click_selects_exactly_the_current_height_aware_hover_result() {
+        let hovered = MicroHexCoord::new(-2, -5);
+        let mut selection = MapSelection::default();
+
+        apply_hover_result(&mut selection, Some(hovered));
+        apply_primary_click(&mut selection);
+
+        assert_eq!(selection.hovered, Some(hovered));
+        assert_eq!(selection.selected, selection.hovered);
     }
 
     #[test]

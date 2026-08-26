@@ -20,7 +20,7 @@ The repository currently contains:
 - A Bevy 0.19 presentation prototype showing a radius-10 map of 331 raised flat-top hexes.
 - `ech_app` converts authoritative fixed-point elevations into Bevy world heights, then renders deterministic plains, hills, and mountains with shared materials, lighting, and an angled orthographic camera.
 - Operational-map camera controls for panning, zooming, rotating, immediately changing the viewing angle, dragging, and resetting the view, with bounded configuration and an effective camera floor at least 0.5 world units above the highest synthetic terrain.
-- Mouse hover and click selection with distinct highlights and a development coordinate/elevation readout.
+- Height-aware mouse hover and click selection against authoritative raised tile tops, with distinct highlights and a development coordinate/elevation readout.
 - An offline map-generation placeholder; GIS generation and ingestion are not implemented.
 - Automated tests for full-range coordinate extremes and ordering, exact line and macro rounding, bidirectional world-space layout, map-boundary rejection, combined camera input, headless camera key/reset wiring, idle presentation updates, concrete terrain values, selection-state and material precedence, the product title, and the map-generator command.
 
@@ -81,7 +81,7 @@ Selection controls:
 - Move or click beyond the generated radius-10 map: reject the coordinate; clicking clears the selection.
 - Read the selected axial `q`/`r` coordinate and synthetic elevation in the upper-left development overlay.
 
-Picking currently intersects a fixed ground plane; it does not raycast the variable-height column surfaces. Close the window normally, or press `Ctrl+C` in the terminal, to stop the application. A working graphical environment and graphics adapter are required.
+Picking constructs a Bevy cursor ray, derives a small bounded coordinate corridor through the map's authoritative elevation range, and tests only those raised hexagonal top surfaces. It uses no physics engine, per-tile colliders, or picking plugin. Close the window normally, or press `Ctrl+C` in the terminal, to stop the application. A working graphical environment and graphics adapter are required.
 
 ### Run the map-generation placeholder
 
