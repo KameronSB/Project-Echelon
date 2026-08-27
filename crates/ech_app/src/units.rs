@@ -20,7 +20,13 @@ impl Plugin for UnitPresentationPlugin {
         app.add_systems(Startup, setup_unit_presentation)
             .add_systems(
                 PostUpdate,
-                (apply_unit_highlighting, update_selected_unit_readout).after(SelectionResolved),
+                (
+                    sync_unit_markers,
+                    apply_unit_highlighting,
+                    update_selected_unit_readout,
+                )
+                    .chain()
+                    .after(SelectionResolved),
             );
     }
 }
@@ -124,6 +130,30 @@ fn unit_world_position(unit: &Unit, state: &GameState) -> Option<Vec3> {
         top + UNIT_MARKER_CLEARANCE + UNIT_MARKER_HEIGHT * 0.5,
         center.y,
     ))
+}
+
+/// Snaps each unit marker's transform to its authoritative position.
+///
+/// Movement changes the authoritative coordinate only when a route edge
+/// completes; this system reads that coordinate and sets the marker's world
+/// transform. Snapping (no interpolation) is deliberate for this milestone.
+fn sync_unit_markers(
+    simulation: Res<SimulationResource>,
+    mut markers: Query<(&UnitMarker, &mut Transform)>,
+) {
+    if !simulation.is_changed() {
+        return;
+    }
+    for (marker, mut transform) in &mut markers {
+        let Some(unit) = simulation.unit(marker.0) else {
+            continue;
+        };
+        if let Some(position) = unit_world_position(unit, simulation.state())
+            && transform.translation != position
+        {
+            transform.translation = position;
+        }
+    }
 }
 
 fn apply_unit_highlighting(

@@ -1,8 +1,10 @@
 mod camera;
+mod clock;
 mod map_layout;
 mod movement;
 mod picking;
 mod product;
+mod reachability;
 mod selection;
 mod simulation;
 mod terrain;
@@ -30,11 +32,13 @@ fn main() {
         }))
         .add_plugins((
             simulation::SimulationPlugin,
+            clock::ClockPlugin,
             terrain::TerrainPlugin,
             camera::OperationalCameraPlugin,
             selection::MapSelectionPlugin,
             movement::MovementPresentationPlugin,
             units::UnitPresentationPlugin,
+            reachability::ReachabilityPlugin,
         ))
         .run();
 }

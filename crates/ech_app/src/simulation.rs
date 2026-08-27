@@ -2,7 +2,10 @@ use bevy::prelude::*;
 use ech_core::{
     Elevation, MicroHexCoord, MicroHexTile, SyntheticMapConfig, generate_synthetic_map,
 };
-use ech_sim::{GameState, Unit, UnitId, build_provisional_scenario};
+use ech_sim::{
+    CommandResult, ContactFrictionRule, FactionId, GameCommand, GameState, MovementOrder, SimClock,
+    Unit, UnitId, build_provisional_scenario,
+};
 
 /// Cached presentation bounds derived from the authoritative map.
 #[derive(Clone, Copy, Debug)]
@@ -20,10 +23,14 @@ pub(crate) struct SimulationMapBounds {
 pub(crate) struct SimulationResource {
     state: GameState,
     map_bounds: Option<SimulationMapBounds>,
+    /// Monotonically increasing version bumped whenever authoritative structure
+    /// changes (units move, orders change status, commands accepted/rejected).
+    /// Presentation systems key their rebuilds on this to avoid per-frame work.
+    structure_version: u64,
 }
 
 impl SimulationResource {
-    fn provisional() -> Self {
+    pub(crate) fn provisional() -> Self {
         let map = generate_synthetic_map(SyntheticMapConfig::demonstration())
             .expect("the fixed radius-10 synthetic map is representable");
         let state = build_provisional_scenario(map)
@@ -33,11 +40,45 @@ impl SimulationResource {
 
     pub(crate) fn new(state: GameState) -> Self {
         let map_bounds = simulation_map_bounds(&state);
-        Self { state, map_bounds }
+        Self {
+            state,
+            map_bounds,
+            structure_version: 0,
+        }
     }
 
     pub(crate) const fn state(&self) -> &GameState {
         &self.state
+    }
+
+    /// Returns the authoritative simulation clock.
+    #[must_use]
+    pub(crate) const fn clock(&self) -> &SimClock {
+        self.state.clock()
+    }
+
+    /// Advances authoritative simulation time by exactly one tick. Returns
+    /// `true` when any unit moved or any order changed status, so presentation
+    /// can refresh only when authoritative structure changed.
+    pub(crate) fn advance_one_tick(&mut self) {
+        let changed = self.state.advance_one_tick();
+        if changed {
+            self.structure_version = self.structure_version.saturating_add(1);
+        }
+    }
+
+    /// Applies an authoritative command and returns its deterministic result.
+    /// Bumps `structure_version` when the command changes authoritative state.
+    pub(crate) fn apply_command(&mut self, command: &GameCommand) -> CommandResult {
+        let result = self.state.apply_command(command);
+        match &result {
+            CommandResult::MovementOrderIssued { .. }
+            | CommandResult::MovementOrderCancelled { .. } => {
+                self.structure_version = self.structure_version.saturating_add(1);
+            }
+            _ => {}
+        }
+        result
     }
 
     pub(crate) fn tile(&self, coordinate: MicroHexCoord) -> Option<&MicroHexTile> {
@@ -48,9 +89,55 @@ impl SimulationResource {
         self.state.unit(id)
     }
 
+    pub(crate) fn order(&self, id: UnitId) -> Option<&MovementOrder> {
+        self.state.order(id)
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn has_hostile_adjacent(&self, faction: FactionId, coord: MicroHexCoord) -> bool {
+        self.state.has_hostile_adjacent(faction, coord)
+    }
+
+    #[allow(dead_code)]
+    pub(crate) const fn contact_friction(&self) -> ContactFrictionRule {
+        self.state.contact_friction()
+    }
+
+    pub(crate) const fn structure_version(&self) -> u64 {
+        self.structure_version
+    }
+
     pub(crate) const fn map_bounds(&self) -> Option<SimulationMapBounds> {
         self.map_bounds
     }
+}
+
+/// Ordered queue of authoritative commands awaiting application at the next
+/// deterministic boundary. Drained and applied in insertion order before the
+/// simulation clock advances each frame.
+#[derive(Resource, Default)]
+pub(crate) struct CommandQueue {
+    commands: Vec<GameCommand>,
+}
+
+impl CommandQueue {
+    pub(crate) fn push(&mut self, command: GameCommand) {
+        self.commands.push(command);
+    }
+
+    pub(crate) fn drain(&mut self) -> Vec<GameCommand> {
+        std::mem::take(&mut self.commands)
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.commands.is_empty()
+    }
+}
+
+/// Latest command outcome relevant to the selected unit, for display.
+#[derive(Resource, Default, Clone, Debug)]
+pub(crate) struct CommandOutcome {
+    pub(crate) result: Option<CommandResult>,
 }
 
 fn simulation_map_bounds(state: &GameState) -> Option<SimulationMapBounds> {
@@ -83,6 +170,8 @@ pub(crate) struct SimulationPlugin;
 
 impl Plugin for SimulationPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(SimulationResource::provisional());
+        app.insert_resource(SimulationResource::provisional())
+            .init_resource::<CommandQueue>()
+            .init_resource::<CommandOutcome>();
     }
 }

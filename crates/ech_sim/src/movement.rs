@@ -10,9 +10,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::{GameState, Unit, UnitId};
 
-/// Provisional duration represented by one deterministic simulation tick.
-pub const MINUTES_PER_SIMULATION_TICK: u64 = 15;
-
 /// Current 24-hour movement-planning horizon: 96 fifteen-minute ticks.
 pub const DEFAULT_PLANNING_HORIZON: TravelTicks = TravelTicks::new(96);
 
@@ -36,7 +33,7 @@ impl TravelTicks {
         self.0
     }
 
-    fn checked_add(self, other: Self) -> Option<Self> {
+    pub(crate) fn checked_add(self, other: Self) -> Option<Self> {
         self.0.checked_add(other.0).map(Self)
     }
 }
@@ -265,6 +262,51 @@ pub fn plan_route(
     }))
 }
 
+/// Computes the authoritative duration of one movement edge, including
+/// contact-friction delay.
+///
+/// The base cost is the moving unit's terrain/elevation entry cost. When either
+/// `source` or `destination` is adjacent to a unit hostile to the moving unit's
+/// faction, the configured [`ContactFrictionRule`] delay is added **once**
+/// (even when both endpoints are contacted). The delay never makes the edge
+/// cost zero or negative; it only increases the duration.
+///
+/// This is the single shared edge-cost function used by both Dijkstra planning
+/// and per-tick movement execution, so route previews and executed travel
+/// times agree under the contact conditions present at planning time.
+#[must_use]
+pub(crate) fn edge_duration(
+    state: &GameState,
+    unit: &Unit,
+    source: MicroHexCoord,
+    destination: MicroHexCoord,
+) -> TravelTicks {
+    let source_tile = state.map().get(source);
+    let dest_tile = state.map().get(destination);
+    let base = match (source_tile, dest_tile) {
+        (Some(src), Some(dst)) => unit.movement_profile().adjacent_entry_duration(src, dst),
+        // Execution calls this only for valid edges; planning guards absence
+        // earlier. If called with an absent tile, return the terrain cost of
+        // the destination alone as a conservative non-zero fallback.
+        (Some(_), None) | (None, _) => {
+            return TravelTicks::new(
+                unit.movement_profile()
+                    .terrain_entry_duration(TerrainClass::Plains)
+                    .value(),
+            );
+        }
+    };
+    let faction = unit.faction();
+    let contacted = state.has_hostile_adjacent(faction, source)
+        || state.has_hostile_adjacent(faction, destination);
+    if contacted {
+        base.checked_add(state.contact_friction().delay())
+            .unwrap_or(base)
+    } else {
+        base
+    }
+}
+
 fn dijkstra(state: &GameState, unit: &Unit, horizon: TravelTicks) -> SearchResult {
     let start = unit.position();
     let mut arrivals = BTreeMap::from([(start, TravelTicks::ZERO)]);
@@ -275,9 +317,6 @@ fn dijkstra(state: &GameState, unit: &Unit, horizon: TravelTicks) -> SearchResul
         if arrivals.get(&coordinate).copied() != Some(duration) {
             continue;
         }
-        let Some(source_tile) = state.map().get(coordinate) else {
-            continue;
-        };
         let Some(mut neighbours) = coordinate.checked_neighbours() else {
             continue;
         };
@@ -290,9 +329,7 @@ fn dijkstra(state: &GameState, unit: &Unit, horizon: TravelTicks) -> SearchResul
             if !destination_tile.is_traversable() || state.occupant_at(neighbour).is_some() {
                 continue;
             }
-            let edge_duration = unit
-                .movement_profile()
-                .adjacent_entry_duration(source_tile, destination_tile);
+            let edge_duration = crate::movement::edge_duration(state, unit, coordinate, neighbour);
             let Some(candidate_duration) = duration.checked_add(edge_duration) else {
                 continue;
             };
@@ -756,5 +793,42 @@ mod tests {
         .unwrap();
 
         assert_eq!(state, original);
+    }
+
+    #[test]
+    fn advancing_time_does_not_alter_planned_routes() {
+        let start = MicroHexCoord::new(0, 0);
+        let first = MicroHexCoord::new(1, 0);
+        let destination = MicroHexCoord::new(2, 0);
+        let mut state = state_with_unit(
+            [start, first, destination]
+                .map(|coordinate| tile(coordinate, TerrainClass::Plains, 0, true)),
+            start,
+        );
+
+        let route_before = plan_route(
+            &state,
+            UnitId::new(1),
+            destination,
+            DEFAULT_PLANNING_HORIZON,
+        )
+        .unwrap();
+        let area_before = reachable_area(&state, UnitId::new(1), DEFAULT_PLANNING_HORIZON).unwrap();
+
+        state.advance_ticks(50);
+
+        let route_after = plan_route(
+            &state,
+            UnitId::new(1),
+            destination,
+            DEFAULT_PLANNING_HORIZON,
+        )
+        .unwrap();
+        let area_after = reachable_area(&state, UnitId::new(1), DEFAULT_PLANNING_HORIZON).unwrap();
+
+        assert_eq!(route_after, route_before);
+        assert_eq!(area_after, area_before);
+        assert_eq!(state.unit(UnitId::new(1)).unwrap().position(), start);
+        assert_eq!(state.clock().elapsed(), crate::SimTick::new(50));
     }
 }

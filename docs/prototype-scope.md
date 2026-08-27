@@ -23,13 +23,22 @@
 - Distinct hover and selected material highlights plus development coordinate, synthetic-elevation, and selected-unit overlays.
 - Presentation-only hover and selection state; authoritative unit selection is resolved by occupancy lookup on the existing height-aware picked hex.
 - Presentation-only green reachable-area, purple route, red-orange unavailable-hover, formatted travel-duration display, and deterministic highlight precedence using existing terrain entities.
-- Unit tests for authoritative map uniqueness, simulation identity and placement validation, occupancy, negative coordinates, deterministic map/scenario/unit iteration, scenario coverage, terrain/elevation movement costs, all six neighbours, occupied/invalid/unreachable route outcomes, horizon boundaries, weighted and tied route selection, route reconstruction, raised-top picking, elevated occlusion, camera pitch/yaw extremes, hover/click and occupancy-selection consistency, simulation immutability during selection/planning, travel-time formatting, unit presentation height, bidirectional world conversion, map boundaries, camera controls, and highlight precedence.
+- A deterministic continuous simulation clock in `ech_sim` with a provisional `1 January 1935, 00:00` epoch, a 15-minute authoritative tick, integer-only Gregorian calendar conversion (including century leap-year rules), and a `GameState::advance_one_tick()` per-tick integration point.
+- Pause/resume, five selectable speeds (1/4/12/32/96 ticks per real second), a fixed-step integer-nanosecond accumulator, a per-frame catch-up cap, retained excess time with a 2-second ceiling, and a compact top-right clock interface with keyboard and click controls.
+- Clock keyboard controls (`Space`, `Minus`, `Equal`, `Digit1`–`Digit5`) and clickable `[-] [Pause/Resume] [+]` / `1 2 3 4 5` controls, with the clock panel blocking map hover and selection beneath it.
+- An authoritative command API in `ech_sim` (`GameCommand::IssueMovementOrder`/`CancelMovementOrder`) with explicit `CommandResult` failure variants, shared by the human interface and any future AI.
+- Movement-order state (`MovementOrder` in `GameState.orders`) with `OrderStatus` values (Waiting, Moving, Blocked, Completed, Cancelled), executed per-tick from `GameState::advance_one_tick()` in stable `UnitId` order over active orders only, with atomic hex entry on edge completion and `Blocked` retries on occupancy conflict.
+- A `ContactFrictionRule` (default 8 ticks = 2 game hours) applied once per edge when origin or destination is adjacent to a hostile unit, with edge durations fixed once an edge begins.
+- An incremental `ContactIndex` in `GameState` maintaining hostile adjacency with `O(log n)` lookup and underflow-safe saturating counters.
+- Reachability-band overlays at 12 hours (48 ticks, cyan) and 24 hours (96 ticks, amber), rendered as thin hex-ring quads with one batched mesh per band rebuilt only on change.
+- A command boundary in the `ech_app` clock chain: `apply_queued_commands` drains the queue before the fixed-step advance, with right-click queuing `IssueMovementOrder` and `H` queuing `CancelMovementOrder` (just-pressed, no repeat).
+- Unit tests for authoritative map uniqueness, simulation identity and placement validation, occupancy, negative coordinates, deterministic map/scenario/unit iteration, scenario coverage, terrain/elevation movement costs, all six neighbours, occupied/invalid/unreachable route outcomes, horizon boundaries, weighted and tied route selection, route reconstruction, raised-top picking, elevated occlusion, camera pitch/yaw extremes, hover/click and occupancy-selection consistency, simulation immutability during selection/planning, travel-time formatting, unit presentation height, bidirectional world conversion, map boundaries, camera controls, highlight precedence, calendar conversion and leap-year rules, clock tick accumulation and catch-up, clock keyboard and click controls, clock-UI map-click blocking, command-result variants, movement-order execution and blocking, contact-friction application, hostile-adjacency index maintenance, reachability-band rebuild, the new speed mapping, right-click order issuance and `H` cancellation, and read-only planning queries while active orders execute.
 - A successful `ech_mapgen` placeholder command with no GIS dependency.
 - Reserved `assets/rules` and `assets/scenarios` directories.
 
 ## Deferred and out of scope
 
-- Movement execution, a running simulation clock, pause/game-speed controls, movement-order queues, alternating turns, zones of control, roads/rail, weather, combat, objectives, formations, detailed unit attributes, supply, AI, economics, technology, and diplomacy.
+- Box selection, group orders, attacking enemy hexes, smooth interpolation, alternating turns, zones of control, roads/rail, weather, combat, objectives, formations, detailed unit attributes, supply, AI, economics, technology, and diplomacy.
 - Naval and air systems.
 - GIS ingestion, real-world map imports, and map-generation output formats.
 - Physics, a separate UI framework, and third-party picking plugins.
@@ -41,6 +50,9 @@
 - Terrain classes, elevation, and traversability are authoritative synthetic demonstration data. Meshes, materials, lighting, and world-space elevation conversion remain presentation-only.
 - The displayed map is synthetic, finite, and stationary; the core coordinate and macro lattices do not yet define scenario map bounds.
 - Pointer picking tests raised horizontal tile tops but not vertical column sides; a cursor over a visible side face may therefore produce no hit or select a top surface behind it.
-- The six provisional units remain stationary. Route/reachable queries are estimates only and do not execute or reserve movement; there is no running clock, order queue, turn structure, or gameplay loop.
+- Units now move via authoritative movement orders, but only one order per unit at a time; there is no box selection, group ordering, or attacking enemy hexes (combat not implemented). Movement hops atomically between hexes each tick with no smooth interpolation.
+- The contact-friction penalty (default 8 ticks) and hostile-adjacency index are provisional first-pass rules; their constants and adjacency semantics may change when combat and zones of control are designed.
+- Reachability-band outlines are presentation-only ring quads; their 12h/24h thresholds are code-owned defaults not yet scenario-configurable.
+- The provisional `1935-01-01 00:00` epoch is a development default; a future scenario definition will supply the starting date and time without replacing the clock architecture.
 - `ech_mapgen` reports that GIS generation is unimplemented and creates no files.
-- Successful automated tests validate geometry invariants but cannot replace visual inspection on every graphics driver and platform.
+- Successful automated tests validate geometry and clock invariants but cannot replace visual inspection on every graphics driver and platform.

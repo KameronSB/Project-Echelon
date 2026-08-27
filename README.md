@@ -17,15 +17,16 @@ The repository currently contains:
 - Engine-independent micro-hex coordinates with full-range `u64` distance, checked and stably ordered neighbour/ring/radius enumeration, exact integer-rounded lines, and serialization.
 - An exact deterministic partition of micro hexes into 61-cell, radius-4 macro regions, with checked coordinate-producing APIs at `i32` boundaries.
 - An authoritative `ech_core` micro-hex map with ordered unique tiles, minimal terrain classes, fixed-point elevation, traversability, and a deterministic radius-10 synthetic-map generator.
-- A pure-Rust `ech_sim` runtime layer with stable unit identities, deterministic unit and occupancy lookup, validated one-unit-per-hex placement, a six-unit provisional scenario, and deterministic weighted movement planning.
+- A pure-Rust `ech_sim` runtime layer with stable unit identities, deterministic unit and occupancy lookup, validated one-unit-per-hex placement, a six-unit provisional scenario, deterministic weighted movement planning, an authoritative command API (`IssueMovementOrder`/`CancelMovementOrder` with explicit `CommandResult` failure variants), per-tick movement-order execution, a contact-friction rule, and an incremental hostile-adjacency index.
 - A Bevy 0.19 presentation prototype showing a radius-10 map of 331 raised flat-top hexes.
 - `ech_app` converts authoritative fixed-point elevations into Bevy world heights, then renders deterministic plains, hills, and mountains with shared materials, lighting, and an angled orthographic camera.
 - Operational-map camera controls for panning, zooming, rotating, immediately changing the viewing angle, dragging, and resetting the view, with bounded configuration and an effective camera floor at least 0.5 world units above the highest synthetic terrain.
 - Six lightweight counters derived from authoritative units, with distinct provisional faction colors and elevation-aware placement.
 - Height-aware mouse hover and click selection against authoritative raised tile tops, with distinct tile/unit highlights and development coordinate, elevation, and unit readouts.
-- A 24-game-hour reachable-area display and stable route preview using authoritative 15-minute travel ticks, terrain entry costs, integer elevation penalties, and occupancy blocking.
+- A 24-game-hour reachable-area display and stable route preview using authoritative 15-minute travel ticks, terrain entry costs, integer elevation penalties, and occupancy blocking, with presentation-only reachability-band outlines at 12 hours (48 ticks, cyan) and 24 hours (96 ticks, amber) rendered as batched thin hex-ring quads rebuilt only on change.
+- A deterministic continuous simulation clock with a provisional `1 January 1935, 00:00` epoch, a 15-minute authoritative tick, pause/resume controls, five selectable speeds, a fixed-step real-time accumulator with a per-frame catch-up cap, and a compact top-right clock interface.
 - An offline map-generation placeholder; GIS generation and ingestion are not implemented.
-- Automated tests for full-range coordinate extremes and ordering, exact line and macro rounding, bidirectional world-space layout, map-boundary rejection, combined camera input, headless camera key/reset wiring, idle presentation updates, concrete terrain values, selection-state and material precedence, the product title, and the map-generator command.
+- Automated tests for full-range coordinate extremes and ordering, exact line and macro rounding, bidirectional world-space layout, map-boundary rejection, combined camera input, headless camera key/reset wiring, idle presentation updates, concrete terrain values, selection-state and material precedence, the product title, the map-generator command, calendar conversion and leap-year rules, clock tick accumulation and catch-up, clock keyboard and click controls, clock-UI map-click blocking, command-result variants, movement-order execution and blocking, contact-friction application, hostile-adjacency index maintenance, reachability-band rebuild, and the new speed mapping.
 
 ## Workspace
 
@@ -86,12 +87,26 @@ Selection controls:
 - Move or click beyond the generated radius-10 map: reject the coordinate; clicking clears the selection.
 - Read the selected axial `q`/`r` coordinate, synthetic elevation, and selected unit's technical label, faction, and coordinate in the upper-left development overlays.
 
-Movement planning:
+Movement orders:
 
-- Select a unit to highlight every unoccupied traversable coordinate reachable inside the current 96-tick/24-game-hour planning horizon in green.
+- Select a unit to highlight every unoccupied traversable coordinate reachable inside the current 96-tick/24-game-hour planning horizon, with presentation-only reachability-band outlines at 12 hours (cyan) and 24 hours (amber).
 - Hover a reachable coordinate to preview the deterministic route in purple and display its travel ticks plus formatted game hours/minutes.
 - Hover an occupied, invalid, or unreachable coordinate to receive an unavailable indication instead of a false route.
-- Clicking a destination retains the existing hex/unit-selection behavior and does not move the authoritative unit.
+- Right-click a reachable coordinate to issue an authoritative movement order; the selected unit advances hex by hex as the clock ticks, with contact friction added when adjacent to a hostile unit.
+- Press `H` to cancel the selected unit's active movement order.
+- Left click retains the existing hex/unit-selection behavior and does not itself issue an order.
+
+Simulation clock:
+
+- The application starts paused at `1 January 1935, 00:00` with Speed 1 selected.
+- The top-right strip shows the current date, 24-hour time, paused/running state, and selected speed level, plus clickable `[-] [Pause/Resume] [+]` and `1 2 3 4 5` controls.
+- `Space`: pause or resume. `Minus`: decrease selected speed. `Plus`/`Equals`: increase selected speed. `1` through `5`: select Speed 1 through Speed 5.
+- The provisional speeds advance `1, 4, 12, 32, and 96` authoritative ticks per real second; with a 15-minute tick this is `15 minutes, 1 hour, 3 hours, 8 hours, and 24 hours` of in-game time per real second.
+- Changing speed while paused does not resume time. Speed does not wrap below Speed 1 or above Speed 5.
+- Authoritative time advances only in whole 15-minute ticks; frame delta is never passed into the simulation. A per-frame cap limits catch-up after a stall, and retained excess time is preserved for later frames (clamped only to prevent a permanent spiral).
+- Advancing the clock also processes active movement orders: each tick advances in-progress edges and atomically enters the next hex when an edge completes, with contact-friction durations fixed once an edge begins. The clock remains the time foundation that later combat and AI systems will use.
+- Issued and cancelled movement orders queue ahead of the clock advance each frame, so a right-click or `H` press takes effect at the next tick boundary rather than mid-tick.
+- Clicking the clock controls does not select the map beneath the UI.
 
 Picking constructs a Bevy cursor ray, derives a small bounded coordinate corridor through the map's authoritative elevation range, and tests only those raised hexagonal top surfaces. Unit selection then performs one authoritative occupancy lookup for that picked coordinate. Movement queries run in pure Rust over authoritative map and unit state; Bevy only displays their ordered results. These systems use no physics engine, per-tile or per-unit colliders, or picking plugin. Close the window normally, or press `Ctrl+C` in the terminal, to stop the application. A working graphical environment and graphics adapter are required.
 
@@ -137,4 +152,4 @@ This tests stable unit identity, placement validation, occupancy, deterministic 
 
 ## Deliberately not implemented
 
-The current slice does not include movement execution, a running simulation clock, pause/speed controls, movement-order queues, alternating turns, zones of control, roads, railways, weather, combat, objectives, supply, AI, economics, technology, diplomacy, detailed unit attributes, naval or air systems, GIS ingestion, imported terrain, save files, physics, networking, final artwork, or final public branding.
+The current slice does not include box selection, group orders, attacking enemy hexes, smooth interpolation, AI, alternating turns, zones of control, roads, railways, weather, combat, objectives, supply, economics, technology, diplomacy, detailed unit attributes, naval or air systems, GIS ingestion, imported terrain, save files, physics, networking, final artwork, or final public branding.

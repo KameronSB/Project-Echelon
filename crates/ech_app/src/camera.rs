@@ -196,7 +196,7 @@ fn spawn_operational_camera(mut commands: Commands, settings: Res<OperationalCam
         TextColor(Color::WHITE),
         Node {
             position_type: PositionType::Absolute,
-            top: px(12),
+            top: px(140),
             right: px(12),
             ..default()
         },
@@ -498,7 +498,7 @@ fn keyboard_pitch_step(
 }
 
 fn camera_pitch_readout(pitch: f32) -> String {
-    format!("Camera pitch: {}° (R/F)", camera_pitch_degrees(pitch))
+    format!("Camera pitch: {} deg (R/F)", camera_pitch_degrees(pitch))
 }
 
 fn camera_pitch_degrees(pitch: f32) -> i32 {
@@ -813,7 +813,7 @@ mod tests {
     fn pitch_readout_reports_degrees_and_controls() {
         assert_eq!(
             camera_pitch_readout(40.0_f32.to_radians()),
-            "Camera pitch: 40° (R/F)"
+            "Camera pitch: 40 deg (R/F)"
         );
     }
 
@@ -863,7 +863,7 @@ mod tests {
         assert!(steeper.pitch > initial.pitch);
         assert_eq!(
             app.world().entity(readout).get::<Text>().unwrap().as_str(),
-            "Camera pitch: 41° (R/F)"
+            "Camera pitch: 41 deg (R/F)"
         );
 
         {
@@ -877,7 +877,7 @@ mod tests {
         assert!(shallower.pitch < initial.pitch);
         assert_eq!(
             app.world().entity(readout).get::<Text>().unwrap().as_str(),
-            "Camera pitch: 39° (R/F)"
+            "Camera pitch: 39 deg (R/F)"
         );
 
         {
@@ -902,7 +902,7 @@ mod tests {
         );
         assert_eq!(
             app.world().entity(readout).get::<Text>().unwrap().as_str(),
-            "Camera pitch: 40° (R/F)"
+            "Camera pitch: 40 deg (R/F)"
         );
     }
 

@@ -1,14 +1,16 @@
 use bevy::prelude::*;
 use ech_core::MicroHexCoord;
 use ech_sim::{
-    DEFAULT_PLANNING_HORIZON, GameState, InvalidDestinationReason, MINUTES_PER_SIMULATION_TICK,
-    PlannedRoute, ReachableArea, RoutePlan, TravelTicks, UnitId, plan_route, reachable_area,
+    CommandResult, DEFAULT_PLANNING_HORIZON, GameState, InvalidDestinationReason,
+    MINUTES_PER_SIMULATION_TICK, OrderStatus, PlannedRoute, ReachableArea, RoutePlan, TravelTicks,
+    UnitId, plan_route, reachable_area,
 };
 
 use crate::{
+    map_layout::micro_hex_center_xz,
     selection::{MapSelection, SelectionResolved},
     simulation::SimulationResource,
-    terrain::TerrainTile,
+    terrain::{TerrainTile, elevation_to_world_height},
 };
 
 pub(crate) struct MovementPresentationPlugin;
@@ -20,6 +22,7 @@ impl Plugin for MovementPresentationPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<MovementPlanningSettings>()
             .init_resource::<MovementPreview>()
+            .init_resource::<OrderPresentation>()
             .add_systems(Startup, setup_movement_presentation)
             .add_systems(
                 PostUpdate,
@@ -29,7 +32,12 @@ impl Plugin for MovementPresentationPlugin {
             )
             .add_systems(
                 PostUpdate,
-                (apply_map_highlighting, update_movement_readout).after(MovementPreviewResolved),
+                (
+                    apply_map_highlighting,
+                    update_movement_readout,
+                    update_order_presentation,
+                )
+                    .after(MovementPreviewResolved),
             );
     }
 }
@@ -82,7 +90,6 @@ struct MovementPreview {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum MapHighlight {
     Base,
-    Reachable,
     Route,
     Hovered,
     HoveredUnavailable,
@@ -91,7 +98,6 @@ enum MapHighlight {
 
 #[derive(Resource)]
 struct MapHighlightMaterials {
-    reachable: Handle<StandardMaterial>,
     route: Handle<StandardMaterial>,
     hovered: Handle<StandardMaterial>,
     hovered_unavailable: Handle<StandardMaterial>,
@@ -101,16 +107,18 @@ struct MapHighlightMaterials {
 #[derive(Component)]
 struct MovementReadout;
 
+#[derive(Component)]
+struct OrderStatusReadout;
+
+#[derive(Component)]
+struct DestinationMarker;
+
 fn setup_movement_presentation(
     mut commands: Commands,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut meshes: ResMut<Assets<Mesh>>,
 ) {
     commands.insert_resource(MapHighlightMaterials {
-        reachable: materials.add(StandardMaterial {
-            base_color: Color::srgb(0.16, 0.68, 0.34),
-            unlit: true,
-            ..default()
-        }),
         route: materials.add(StandardMaterial {
             base_color: Color::srgb(0.72, 0.3, 0.92),
             unlit: true,
@@ -133,6 +141,22 @@ fn setup_movement_presentation(
         }),
     });
 
+    let destination_material = materials.add(StandardMaterial {
+        base_color: Color::srgb(1.0, 0.86, 0.12),
+        unlit: true,
+        ..default()
+    });
+    let destination_mesh = meshes.add(Cuboid::new(0.3, 0.06, 0.3));
+
+    commands.spawn((
+        Name::new("Movement destination marker"),
+        Mesh3d(destination_mesh),
+        MeshMaterial3d(destination_material),
+        Transform::from_xyz(0.0, -1000.0, 0.0),
+        Visibility::Hidden,
+        DestinationMarker,
+    ));
+
     commands.spawn((
         Name::new("Movement route readout"),
         Text::new(movement_readout(
@@ -152,6 +176,23 @@ fn setup_movement_presentation(
             ..default()
         },
         MovementReadout,
+    ));
+
+    commands.spawn((
+        Name::new("Order status readout"),
+        Text::new("No active order"),
+        TextFont {
+            font_size: FontSize::Px(18.0),
+            ..default()
+        },
+        TextColor(Color::WHITE),
+        Node {
+            position_type: PositionType::Absolute,
+            top: px(186),
+            left: px(12),
+            ..default()
+        },
+        OrderStatusReadout,
     ));
 }
 
@@ -212,12 +253,22 @@ fn query_route_preview(
 fn apply_map_highlighting(
     selection: Res<MapSelection>,
     preview: Res<MovementPreview>,
+    simulation: Res<SimulationResource>,
     highlight_materials: Res<MapHighlightMaterials>,
     mut tiles: Query<(&TerrainTile, &mut MeshMaterial3d<StandardMaterial>)>,
 ) {
-    if !selection.is_changed() && !preview.is_changed() && !highlight_materials.is_changed() {
+    if !selection.is_changed()
+        && !preview.is_changed()
+        && !highlight_materials.is_changed()
+        && !simulation.is_changed()
+    {
         return;
     }
+
+    let issued_route: Option<&[MicroHexCoord]> = selection
+        .selected_unit()
+        .and_then(|id| simulation.order(id))
+        .map(|order| order.remaining_path());
 
     for (tile, mut material) in &mut tiles {
         let desired = match map_highlight(
@@ -225,9 +276,9 @@ fn apply_map_highlighting(
             selection.hovered(),
             tile.coord(),
             &preview,
+            issued_route,
         ) {
             MapHighlight::Base => tile.base_material(),
-            MapHighlight::Reachable => highlight_materials.reachable.clone(),
             MapHighlight::Route => highlight_materials.route.clone(),
             MapHighlight::Hovered => highlight_materials.hovered.clone(),
             MapHighlight::HoveredUnavailable => highlight_materials.hovered_unavailable.clone(),
@@ -244,6 +295,7 @@ fn map_highlight(
     hovered: Option<MicroHexCoord>,
     coordinate: MicroHexCoord,
     preview: &MovementPreview,
+    issued_route: Option<&[MicroHexCoord]>,
 ) -> MapHighlight {
     if selected == Some(coordinate) {
         MapHighlight::Selected
@@ -256,12 +308,10 @@ fn map_highlight(
         RoutePreview::Found(route) if route.path().contains(&coordinate)
     ) {
         MapHighlight::Route
-    } else if preview
-        .reachable
-        .as_ref()
-        .is_some_and(|area| area.arrival_at(coordinate).is_some())
+    } else if let Some(path) = issued_route
+        && path.contains(&coordinate)
     {
-        MapHighlight::Reachable
+        MapHighlight::Route
     } else {
         MapHighlight::Base
     }
@@ -334,11 +384,150 @@ fn format_travel_time(duration: TravelTicks) -> String {
     }
 }
 
+/// Cached presentation view of the selected unit's active movement order.
+#[derive(Clone, Default, Resource)]
+struct OrderPresentation {
+    structure_version: u64,
+    selected_unit: Option<UnitId>,
+    status: Option<OrderStatus>,
+    destination: Option<MicroHexCoord>,
+    remaining: Option<TravelTicks>,
+}
+
+fn update_order_presentation(
+    selection: Res<MapSelection>,
+    simulation: Res<SimulationResource>,
+    clock_control: Res<crate::clock::ClockControl>,
+    outcome: Res<crate::simulation::CommandOutcome>,
+    mut presentation: ResMut<OrderPresentation>,
+    mut readouts: Query<&mut Text, With<OrderStatusReadout>>,
+    mut markers: Query<&mut Transform, With<DestinationMarker>>,
+) {
+    let version = simulation.structure_version();
+    let selected = selection.selected_unit();
+    let needs_update = presentation.structure_version != version
+        || presentation.selected_unit != selected
+        || selection.is_changed()
+        || outcome.is_changed();
+
+    if !needs_update {
+        return;
+    }
+
+    presentation.structure_version = version;
+    presentation.selected_unit = selected;
+    presentation.status = None;
+    presentation.destination = None;
+    presentation.remaining = None;
+
+    let order_view = selected.and_then(|id| simulation.order(id));
+    if let Some(order) = order_view {
+        presentation.status = Some(order.status());
+        presentation.destination = Some(order.destination());
+        presentation.remaining = Some(order.estimated_remaining(simulation.state()));
+    }
+
+    let paused = clock_control.is_paused();
+
+    let text = order_status_text(
+        presentation.status,
+        presentation.destination,
+        presentation.remaining,
+        paused,
+        outcome.result.as_ref(),
+    );
+
+    if let Ok(mut readout) = readouts.single_mut()
+        && readout.as_str() != text
+    {
+        **readout = text;
+    }
+
+    let marker_pos = order_view.map(|order| {
+        let center = micro_hex_center_xz(order.destination());
+        let height = simulation
+            .tile(order.destination())
+            .map(|t| elevation_to_world_height(t.elevation()))
+            .unwrap_or(0.0)
+            + 0.15;
+        Vec3::new(center.x, height, center.y)
+    });
+
+    if let Ok(mut transform) = markers.single_mut() {
+        if let Some(pos) = marker_pos {
+            transform.translation = pos;
+        } else {
+            transform.translation = Vec3::new(0.0, -1000.0, 0.0);
+        }
+    }
+}
+
+fn order_status_text(
+    status: Option<OrderStatus>,
+    destination: Option<MicroHexCoord>,
+    remaining: Option<TravelTicks>,
+    paused: bool,
+    last_result: Option<&CommandResult>,
+) -> String {
+    let Some(status) = status else {
+        return match last_result {
+            Some(CommandResult::EnemyOccupiedDestination { destination, .. }) => format!(
+                "Order rejected: combat not implemented at q={}, r={}",
+                destination.q(),
+                destination.r()
+            ),
+            Some(CommandResult::BlockedDestination { destination, .. }) => format!(
+                "Order rejected: occupied at q={}, r={}",
+                destination.q(),
+                destination.r()
+            ),
+            Some(CommandResult::UnreachableDestination { destination, .. }) => format!(
+                "Order rejected: unreachable at q={}, r={}",
+                destination.q(),
+                destination.r()
+            ),
+            Some(CommandResult::DestinationEqualsOrigin { destination, .. }) => format!(
+                "Order rejected: destination equals origin at q={}, r={}",
+                destination.q(),
+                destination.r()
+            ),
+            _ => "No active order".to_owned(),
+        };
+    };
+
+    let status_label = match status {
+        OrderStatus::Waiting => "Waiting",
+        OrderStatus::Moving => "Moving",
+        OrderStatus::Blocked => "Blocked",
+        OrderStatus::Completed => "Completed",
+        OrderStatus::Cancelled => "Cancelled",
+    };
+
+    let paused_suffix = if paused && status.is_active() {
+        " (paused)"
+    } else {
+        ""
+    };
+
+    match (destination, remaining) {
+        (Some(dest), Some(eta)) => {
+            let eta = format_travel_time(eta);
+            format!(
+                "Order: {status_label}{paused_suffix}\nDestination: q={}, r={}\nETA: {eta}",
+                dest.q(),
+                dest.r()
+            )
+        }
+        _ => format!("Order: {status_label}{paused_suffix}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use ech_core::{Elevation, MicroHexCoord, MicroHexMap, MicroHexTile, TerrainClass};
     use ech_sim::{
-        FactionId, GameState, MovementProfile, TravelTicks, Unit, UnitId, reachable_area,
+        DEFAULT_PLANNING_HORIZON, FactionId, GameState, MovementProfile, TravelTicks, Unit, UnitId,
+        reachable_area,
     };
 
     use super::{
@@ -392,6 +581,14 @@ mod tests {
     }
 
     #[test]
+    fn route_estimate_remains_consistent_with_the_fifteen_minute_tick() {
+        // 46 ticks * 15 minutes = 690 minutes = 11 hours 30 minutes.
+        assert_eq!(format_travel_time(TravelTicks::new(46)), "11h 30m");
+        // The planning horizon stays 96 ticks = 24 game hours.
+        assert_eq!(format_travel_time(DEFAULT_PLANNING_HORIZON), "24h");
+    }
+
+    #[test]
     fn movement_preview_queries_do_not_mutate_authoritative_game_state() {
         let state = state();
         let original = state.clone();
@@ -411,7 +608,7 @@ mod tests {
     }
 
     #[test]
-    fn highlight_precedence_is_selected_unavailable_hover_route_then_reachable() {
+    fn highlight_precedence_is_selected_unavailable_hover_route_then_base() {
         let state = state();
         let start = MicroHexCoord::new(-2, 1);
         let destination = MicroHexCoord::new(-1, 1);
@@ -431,15 +628,15 @@ mod tests {
         };
 
         assert_eq!(
-            map_highlight(Some(start), Some(destination), start, &preview),
+            map_highlight(Some(start), Some(destination), start, &preview, None),
             MapHighlight::Selected
         );
         assert_eq!(
-            map_highlight(Some(start), Some(destination), destination, &preview),
+            map_highlight(Some(start), Some(destination), destination, &preview, None),
             MapHighlight::Hovered
         );
         assert_eq!(
-            map_highlight(None, None, start, &preview),
+            map_highlight(None, None, start, &preview, None),
             MapHighlight::Route
         );
 
@@ -448,21 +645,30 @@ mod tests {
             ..preview
         };
         assert_eq!(
-            map_highlight(None, Some(destination), destination, &unavailable),
+            map_highlight(None, Some(destination), destination, &unavailable, None),
             MapHighlight::HoveredUnavailable
         );
 
+        // With no hover and no issued route, a reachable-but-not-on-route
+        // coordinate is now Base (reachable display moved to outline overlays).
         let reachable_only = MovementPreview {
             route: RoutePreview::AwaitingDestination,
             ..unavailable.clone()
         };
         assert_eq!(
-            map_highlight(None, None, destination, &reachable_only),
-            MapHighlight::Reachable
+            map_highlight(None, None, destination, &reachable_only, None),
+            MapHighlight::Base
         );
         assert_eq!(
-            map_highlight(None, None, MicroHexCoord::new(9, 9), &reachable_only,),
+            map_highlight(None, None, MicroHexCoord::new(9, 9), &reachable_only, None),
             MapHighlight::Base
+        );
+
+        // An issued route highlights its remaining path.
+        let issued_path = [start, destination];
+        assert_eq!(
+            map_highlight(None, None, destination, &reachable_only, Some(&issued_path)),
+            MapHighlight::Route
         );
     }
 

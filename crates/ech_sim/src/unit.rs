@@ -50,6 +50,18 @@ impl FactionId {
             Self::SideB => "B",
         }
     }
+
+    /// Returns the opposing provisional faction.
+    ///
+    /// This is the single source of truth for "the other side" used by
+    /// faction-relative rules such as hostile-adjacency indexing.
+    #[must_use]
+    pub const fn opposite(self) -> Self {
+        match self {
+            Self::SideA => Self::SideB,
+            Self::SideB => Self::SideA,
+        }
+    }
 }
 
 impl fmt::Display for FactionId {
@@ -111,11 +123,20 @@ impl Unit {
     pub const fn movement_profile(&self) -> MovementProfile {
         self.movement_profile
     }
+
+    /// Sets the unit's authoritative position.
+    ///
+    /// This is crate-private: only [`crate::GameState`] movement execution calls
+    /// it, and only when a route edge completes atomically. The application
+    /// must never directly mutate a unit coordinate.
+    pub(crate) fn set_position(&mut self, position: MicroHexCoord) {
+        self.position = position;
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::UnitId;
+    use super::{FactionId, UnitId};
 
     #[test]
     fn unit_id_ordering_and_equality_are_deterministic() {
@@ -127,5 +148,12 @@ mod tests {
         assert_ne!(first, later);
         assert!(first < later);
         assert_eq!([later, first, same].into_iter().min(), Some(first));
+    }
+
+    #[test]
+    fn opposite_faction_is_a_perfect_involution() {
+        assert_eq!(FactionId::SideA.opposite(), FactionId::SideB);
+        assert_eq!(FactionId::SideB.opposite(), FactionId::SideA);
+        assert_eq!(FactionId::SideA.opposite().opposite(), FactionId::SideA);
     }
 }
