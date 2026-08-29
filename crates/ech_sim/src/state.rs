@@ -4,9 +4,9 @@ use ech_core::{MicroHexCoord, MicroHexMap};
 
 use crate::{
     CommandResult, ContactFrictionRule, ContactIndex, FactionId, GameCommand,
-    InvalidDestinationReason, MovementOrder, OobValidationError, OrderOfBattle,
-    OrderOfBattleDefinition, OrderStatus, RoutePlan, SimClock, SimEpoch, TravelTicks, Unit, UnitId,
-    plan_route,
+    InvalidDestinationReason, MovementBlockReason, MovementOrder, OobValidationError,
+    OrderOfBattle, OrderOfBattleDefinition, OrderStatus, RoutePlan, SimClock, SimEpoch,
+    TravelTicks, Unit, UnitId, plan_route, plan_route_from,
 };
 
 /// Deterministic transient result from one fixed simulation tick.
@@ -267,15 +267,19 @@ impl GameState {
     /// unit immediately; movement executes through [`Self::advance_one_tick`].
     pub fn apply_command(&mut self, command: &GameCommand) -> CommandResult {
         match command {
-            GameCommand::IssueMovementOrder {
+            GameCommand::ReplaceMovementPlan {
                 unit_id,
                 destination,
-            } => self.issue_movement_order(*unit_id, *destination),
-            GameCommand::CancelMovementOrder { unit_id } => self.cancel_movement_order(*unit_id),
+            } => self.replace_movement_plan(*unit_id, *destination),
+            GameCommand::AppendMovementWaypoint {
+                unit_id,
+                destination,
+            } => self.append_movement_waypoint(*unit_id, *destination),
+            GameCommand::ClearMovementPlan { unit_id } => self.clear_movement_plan(*unit_id),
         }
     }
 
-    fn issue_movement_order(
+    fn replace_movement_plan(
         &mut self,
         unit_id: UnitId,
         destination: MicroHexCoord,
@@ -287,9 +291,10 @@ impl GameState {
         let moving_faction = unit.faction();
 
         if destination == origin {
-            return CommandResult::DestinationEqualsOrigin {
+            return CommandResult::InvalidWaypoint {
                 unit_id,
-                destination,
+                waypoint: destination,
+                reason: crate::InvalidWaypointReason::EqualsCurrentPosition,
             };
         }
 
@@ -356,30 +361,167 @@ impl GameState {
             },
             Ok(RoutePlan::Found(route)) => {
                 let issued_at = self.clock.elapsed();
-                let order = MovementOrder::new(unit_id, route.clone(), issued_at);
+                let revision = self
+                    .orders
+                    .get(&unit_id)
+                    .map_or(1, |order| order.revision().saturating_add(1));
+                let order = MovementOrder::new(unit_id, destination, route, issued_at, revision);
                 self.orders.insert(unit_id, order);
-                CommandResult::MovementOrderIssued {
+                CommandResult::MovementPlanReplaced {
                     unit_id,
-                    route,
+                    destination,
                     issued_at,
+                    revision,
                 }
             }
         }
     }
 
-    fn cancel_movement_order(&mut self, unit_id: UnitId) -> CommandResult {
+    fn append_movement_waypoint(
+        &mut self,
+        unit_id: UnitId,
+        destination: MicroHexCoord,
+    ) -> CommandResult {
+        let Some(unit) = self.units.get(&unit_id) else {
+            return CommandResult::UnknownUnit(unit_id);
+        };
+        let origin = self
+            .orders
+            .get(&unit_id)
+            .filter(|plan| plan.status().is_active())
+            .and_then(MovementOrder::destination)
+            .unwrap_or_else(|| unit.position());
+        if destination == origin {
+            return CommandResult::InvalidWaypoint {
+                unit_id,
+                waypoint: destination,
+                reason: if origin == unit.position() {
+                    crate::InvalidWaypointReason::EqualsCurrentPosition
+                } else {
+                    crate::InvalidWaypointReason::DuplicatesQueueTail
+                },
+            };
+        }
+        if let Some(result) = self.destination_rejection(unit_id, destination) {
+            return result;
+        }
+        match plan_route_from(
+            self,
+            unit_id,
+            origin,
+            destination,
+            crate::DEFAULT_PLANNING_HORIZON,
+        ) {
+            Err(_) => CommandResult::UnknownUnit(unit_id),
+            Ok(RoutePlan::InvalidDestination { reason, .. }) => CommandResult::InvalidDestination {
+                unit_id,
+                destination,
+                reason,
+            },
+            Ok(RoutePlan::BlockedDestination { occupant, .. }) => {
+                self.occupied_destination_result(unit_id, destination, occupant)
+            }
+            Ok(RoutePlan::Unreachable { .. }) => CommandResult::UnreachableDestination {
+                unit_id,
+                destination,
+            },
+            Ok(RoutePlan::Found(route)) => {
+                if let Some(plan) = self
+                    .orders
+                    .get_mut(&unit_id)
+                    .filter(|plan| plan.status().is_active())
+                {
+                    plan.append(destination);
+                } else {
+                    let issued_at = self.clock.elapsed();
+                    let revision = self
+                        .orders
+                        .get(&unit_id)
+                        .map_or(1, |plan| plan.revision().saturating_add(1));
+                    self.orders.insert(
+                        unit_id,
+                        MovementOrder::new(unit_id, destination, route, issued_at, revision),
+                    );
+                }
+                let plan = &self.orders[&unit_id];
+                CommandResult::MovementWaypointAppended {
+                    unit_id,
+                    destination,
+                    waypoint_count: plan.waypoint_count(),
+                    revision: plan.revision(),
+                }
+            }
+        }
+    }
+
+    fn destination_rejection(
+        &self,
+        unit_id: UnitId,
+        destination: MicroHexCoord,
+    ) -> Option<CommandResult> {
+        let unit = self.units.get(&unit_id)?;
+        let tile = match self.map.get(destination) {
+            Some(tile) => tile,
+            None => {
+                return Some(CommandResult::InvalidDestination {
+                    unit_id,
+                    destination,
+                    reason: InvalidDestinationReason::AbsentCoordinate,
+                });
+            }
+        };
+        if !tile.is_traversable() {
+            return Some(CommandResult::InvalidDestination {
+                unit_id,
+                destination,
+                reason: InvalidDestinationReason::UntraversableTile,
+            });
+        }
+        self.occupant_at(destination)
+            .map(|occupant| self.occupied_destination_result(unit_id, destination, occupant))
+            .or_else(|| {
+                let _ = unit;
+                None
+            })
+    }
+
+    fn occupied_destination_result(
+        &self,
+        unit_id: UnitId,
+        destination: MicroHexCoord,
+        occupant: UnitId,
+    ) -> CommandResult {
+        let friendly = self.units.get(&unit_id).map(Unit::faction)
+            == self.units.get(&occupant).map(Unit::faction);
+        if friendly {
+            CommandResult::BlockedDestination {
+                unit_id,
+                destination,
+                occupant,
+            }
+        } else {
+            CommandResult::EnemyOccupiedDestination {
+                unit_id,
+                destination,
+                occupant,
+            }
+        }
+    }
+
+    fn clear_movement_plan(&mut self, unit_id: UnitId) -> CommandResult {
         let coordinate = match self.units.get(&unit_id) {
             Some(unit) => unit.position(),
             None => return CommandResult::UnknownUnit(unit_id),
         };
 
-        if self.orders.remove(&unit_id).is_none() {
-            return CommandResult::NoActiveOrder(unit_id);
-        }
-
-        CommandResult::MovementOrderCancelled {
+        let Some(plan) = self.orders.get_mut(&unit_id) else {
+            return CommandResult::NoMovementPlan(unit_id);
+        };
+        plan.clear();
+        CommandResult::MovementPlanCleared {
             unit_id,
             coordinate,
+            revision: plan.revision(),
         }
     }
 
@@ -408,21 +550,33 @@ impl GameState {
 
         match status {
             OrderStatus::Waiting => {
-                let edge_index = self.orders.get(&unit_id).unwrap().edge_index();
-                let duration = self.compute_edge_duration_for_order(unit_id, edge_index);
-                let order = self.orders.get_mut(&unit_id).unwrap();
-                order.set_ticks_remaining_on_edge(duration);
+                let duration = self.compute_edge_duration_for_order(unit_id);
+                let Some(order) = self.orders.get_mut(&unit_id) else {
+                    return false;
+                };
+                let Some(leg) = order.active_route_mut() else {
+                    return false;
+                };
+                leg.set_ticks_remaining(duration);
+                leg.decrement_tick();
                 order.set_status(OrderStatus::Moving);
-                order.decrement_edge_tick();
-                if order.ticks_remaining_on_edge() == TravelTicks::ZERO {
+                if order
+                    .active_route()
+                    .is_some_and(|leg| leg.ticks_remaining_on_edge() == TravelTicks::ZERO)
+                {
                     return self.complete_edge(unit_id);
                 }
                 true
             }
             OrderStatus::Moving => {
-                let order = self.orders.get_mut(&unit_id).unwrap();
-                order.decrement_edge_tick();
-                if order.ticks_remaining_on_edge() == TravelTicks::ZERO {
+                let Some(order) = self.orders.get_mut(&unit_id) else {
+                    return false;
+                };
+                let Some(leg) = order.active_route_mut() else {
+                    return false;
+                };
+                leg.decrement_tick();
+                if leg.ticks_remaining_on_edge() == TravelTicks::ZERO {
                     return self.complete_edge(unit_id);
                 }
                 true
@@ -433,21 +587,27 @@ impl GameState {
     }
 
     fn complete_edge(&mut self, unit_id: UnitId) -> bool {
-        let (current, next) = match self.orders.get(&unit_id) {
-            Some(order) => match order.next_coordinate() {
-                Some(next) => (order.current_coordinate(), next),
+        let (current, next) = match self.orders.get(&unit_id).and_then(|o| o.active_route()) {
+            Some(leg) => match leg.next_coordinate() {
+                Some(next) => (leg.current_coordinate(), next),
                 None => {
-                    let order = self.orders.get_mut(&unit_id).unwrap();
-                    order.set_status(OrderStatus::Completed);
+                    if let Some(order) = self.orders.get_mut(&unit_id) {
+                        order.set_status(OrderStatus::Completed);
+                    }
                     return true;
                 }
             },
             None => return false,
         };
 
-        if self.occupant_at(next).is_some() {
-            let order = self.orders.get_mut(&unit_id).unwrap();
-            order.set_status(OrderStatus::Blocked);
+        if let Some(occupant) = self.occupant_at(next) {
+            if let Some(order) = self.orders.get_mut(&unit_id) {
+                order.set_block_reason(Some(MovementBlockReason::OccupiedEdge {
+                    coordinate: next,
+                    occupant,
+                }));
+                order.set_status(OrderStatus::Blocked);
+            }
             return true;
         }
 
@@ -465,27 +625,76 @@ impl GameState {
             unit.set_position(next);
         }
 
-        let at_destination = {
-            let order = self.orders.get_mut(&unit_id).unwrap();
-            order.advance_edge();
-            !order.has_remaining_edges()
+        let at_waypoint = {
+            let Some(order) = self.orders.get_mut(&unit_id) else {
+                return true;
+            };
+            let Some(leg) = order.active_route_mut() else {
+                return true;
+            };
+            leg.advance_edge();
+            let at_waypoint = !leg.has_remaining_edges();
+            order.bump_revision();
+            at_waypoint
         };
 
-        if at_destination {
-            let order = self.orders.get_mut(&unit_id).unwrap();
-            order.set_status(OrderStatus::Completed);
+        if at_waypoint {
+            if let Some(order) = self.orders.get_mut(&unit_id) {
+                order.pop_front_waypoint();
+            }
+            self.activate_next_waypoint(unit_id);
         } else {
-            let new_edge_index = self.orders.get(&unit_id).unwrap().edge_index();
-            let duration = self.compute_edge_duration_for_order(unit_id, new_edge_index);
-            let order = self.orders.get_mut(&unit_id).unwrap();
-            order.set_ticks_remaining_on_edge(duration);
-            order.set_status(OrderStatus::Moving);
+            let duration = self.compute_edge_duration_for_order(unit_id);
+            if let Some(order) = self.orders.get_mut(&unit_id) {
+                if let Some(leg) = order.active_route_mut() {
+                    leg.set_ticks_remaining(duration);
+                }
+                order.set_block_reason(None);
+                order.set_status(OrderStatus::Moving);
+            }
         }
         true
     }
 
+    fn activate_next_waypoint(&mut self, unit_id: UnitId) {
+        let next_waypoint = self
+            .orders
+            .get(&unit_id)
+            .and_then(MovementOrder::front_waypoint);
+        let Some(destination) = next_waypoint else {
+            if let Some(order) = self.orders.get_mut(&unit_id) {
+                order.set_active_route(None);
+                order.set_block_reason(None);
+                order.set_status(OrderStatus::Completed);
+            }
+            return;
+        };
+        match plan_route(self, unit_id, destination, crate::DEFAULT_PLANNING_HORIZON) {
+            Ok(RoutePlan::Found(route)) => {
+                if let Some(order) = self.orders.get_mut(&unit_id) {
+                    order.set_active_route(Some(route));
+                    order.set_block_reason(None);
+                    order.set_status(OrderStatus::Waiting);
+                }
+            }
+            _ => {
+                if let Some(order) = self.orders.get_mut(&unit_id) {
+                    order.set_active_route(None);
+                    order.set_block_reason(Some(MovementBlockReason::InvalidLaterWaypoint {
+                        coordinate: destination,
+                    }));
+                    order.set_status(OrderStatus::Blocked);
+                }
+            }
+        }
+    }
+
     fn try_unblock_order(&mut self, unit_id: UnitId) -> bool {
-        let next = self.orders.get(&unit_id).and_then(|o| o.next_coordinate());
+        let next = self
+            .orders
+            .get(&unit_id)
+            .and_then(MovementOrder::active_route)
+            .and_then(|leg| leg.next_coordinate());
 
         match next {
             Some(next) if self.occupant_at(next).is_none() => self.complete_edge(unit_id),
@@ -493,21 +702,20 @@ impl GameState {
         }
     }
 
-    fn compute_edge_duration_for_order(&self, unit_id: UnitId, edge_index: usize) -> TravelTicks {
+    fn compute_edge_duration_for_order(&self, unit_id: UnitId) -> TravelTicks {
         let Some(unit) = self.units.get(&unit_id) else {
             return TravelTicks::ZERO;
         };
         let Some(order) = self.orders.get(&unit_id) else {
             return TravelTicks::ZERO;
         };
-        let path = order.route().path();
-        let Some(&source) = path.get(edge_index) else {
+        let Some(leg) = order.active_route() else {
             return TravelTicks::ZERO;
         };
-        let Some(&destination) = path.get(edge_index + 1) else {
+        let Some(destination) = leg.next_coordinate() else {
             return TravelTicks::ZERO;
         };
-        crate::movement::edge_duration(self, unit, source, destination)
+        crate::movement::edge_duration(self, unit, leg.current_coordinate(), destination)
     }
 }
 
@@ -719,7 +927,8 @@ mod order_tests {
 
     use super::GameState;
     use crate::{
-        CommandResult, FactionId, GameCommand, MovementProfile, OrderStatus, Unit, UnitId,
+        CommandResult, FactionId, GameCommand, MovementBlockReason, MovementProfile, OrderStatus,
+        TravelTicks, Unit, UnitId,
     };
 
     fn tile(coordinate: MicroHexCoord) -> MicroHexTile {
@@ -765,12 +974,12 @@ mod order_tests {
 
     /// Issues an order and asserts it was accepted, returning the result.
     fn issue_accept(state: &mut GameState, unit_id: u32, dest: MicroHexCoord) {
-        let result = state.apply_command(&GameCommand::IssueMovementOrder {
+        let result = state.apply_command(&GameCommand::ReplaceMovementPlan {
             unit_id: UnitId::new(unit_id),
             destination: dest,
         });
         assert!(
-            matches!(result, CommandResult::MovementOrderIssued { .. }),
+            matches!(result, CommandResult::MovementPlanReplaced { .. }),
             "expected order issued, got {result:?}"
         );
     }
@@ -782,13 +991,13 @@ mod order_tests {
             .insert_unit(side_a_unit(1, MicroHexCoord::new(0, 0)))
             .unwrap();
 
-        let result = state.apply_command(&GameCommand::IssueMovementOrder {
+        let result = state.apply_command(&GameCommand::ReplaceMovementPlan {
             unit_id: UnitId::new(1),
             destination: MicroHexCoord::new(3, 0),
         });
 
         assert!(
-            matches!(result, CommandResult::MovementOrderIssued { unit_id, .. } if unit_id == UnitId::new(1))
+            matches!(result, CommandResult::MovementPlanReplaced { unit_id, .. } if unit_id == UnitId::new(1))
         );
         assert!(state.order(UnitId::new(1)).is_some());
         assert_eq!(
@@ -801,7 +1010,7 @@ mod order_tests {
     fn unknown_unit_is_rejected() {
         let mut state = GameState::new(line_map(3));
 
-        let result = state.apply_command(&GameCommand::IssueMovementOrder {
+        let result = state.apply_command(&GameCommand::ReplaceMovementPlan {
             unit_id: UnitId::new(999),
             destination: MicroHexCoord::new(1, 0),
         });
@@ -816,7 +1025,7 @@ mod order_tests {
             .insert_unit(side_a_unit(1, MicroHexCoord::new(0, 0)))
             .unwrap();
 
-        let result = state.apply_command(&GameCommand::IssueMovementOrder {
+        let result = state.apply_command(&GameCommand::ReplaceMovementPlan {
             unit_id: UnitId::new(1),
             destination: MicroHexCoord::new(9, 9),
         });
@@ -841,7 +1050,7 @@ mod order_tests {
             .insert_unit(side_a_unit(1, MicroHexCoord::new(0, 0)))
             .unwrap();
 
-        let result = state.apply_command(&GameCommand::IssueMovementOrder {
+        let result = state.apply_command(&GameCommand::ReplaceMovementPlan {
             unit_id: UnitId::new(1),
             destination: blocked,
         });
@@ -864,7 +1073,7 @@ mod order_tests {
             .unwrap();
         state.insert_unit(side_a_unit(2, dest)).unwrap();
 
-        let result = state.apply_command(&GameCommand::IssueMovementOrder {
+        let result = state.apply_command(&GameCommand::ReplaceMovementPlan {
             unit_id: UnitId::new(1),
             destination: dest,
         });
@@ -886,7 +1095,7 @@ mod order_tests {
             .unwrap();
         state.insert_unit(side_b_unit(5, dest)).unwrap();
 
-        let result = state.apply_command(&GameCommand::IssueMovementOrder {
+        let result = state.apply_command(&GameCommand::ReplaceMovementPlan {
             unit_id: UnitId::new(1),
             destination: dest,
         });
@@ -912,7 +1121,7 @@ mod order_tests {
             .insert_unit(side_a_unit(1, MicroHexCoord::new(0, 0)))
             .unwrap();
 
-        let result = state.apply_command(&GameCommand::IssueMovementOrder {
+        let result = state.apply_command(&GameCommand::ReplaceMovementPlan {
             unit_id: UnitId::new(1),
             destination: dest,
         });
@@ -930,15 +1139,18 @@ mod order_tests {
         let mut state = GameState::new(line_map(3));
         state.insert_unit(side_a_unit(1, origin)).unwrap();
 
-        let result = state.apply_command(&GameCommand::IssueMovementOrder {
+        let result = state.apply_command(&GameCommand::ReplaceMovementPlan {
             unit_id: UnitId::new(1),
             destination: origin,
         });
 
         assert!(matches!(
             result,
-            CommandResult::DestinationEqualsOrigin { unit_id, destination }
-            if unit_id == UnitId::new(1) && destination == origin
+            CommandResult::InvalidWaypoint {
+                unit_id,
+                waypoint,
+                reason: crate::InvalidWaypointReason::EqualsCurrentPosition,
+            } if unit_id == UnitId::new(1) && waypoint == origin
         ));
         assert!(state.order(UnitId::new(1)).is_none());
     }
@@ -1105,10 +1317,22 @@ mod order_tests {
 
         // Issue an order to (4,0), then replace with an order to (2,0).
         issue_accept(&mut state, 1, MicroHexCoord::new(4, 0));
-        let first_route = state.order(UnitId::new(1)).unwrap().route().clone();
+        let first_route = state
+            .order(UnitId::new(1))
+            .unwrap()
+            .active_route()
+            .unwrap()
+            .route()
+            .clone();
 
         issue_accept(&mut state, 1, MicroHexCoord::new(2, 0));
-        let second_route = state.order(UnitId::new(1)).unwrap().route().clone();
+        let second_route = state
+            .order(UnitId::new(1))
+            .unwrap()
+            .active_route()
+            .unwrap()
+            .route()
+            .clone();
 
         assert_ne!(first_route.path(), second_route.path());
         assert_eq!(second_route.path().last(), Some(&MicroHexCoord::new(2, 0)));
@@ -1132,13 +1356,15 @@ mod order_tests {
         );
 
         // Cancel.
-        let result = state.apply_command(&GameCommand::CancelMovementOrder {
+        let result = state.apply_command(&GameCommand::ClearMovementPlan {
             unit_id: UnitId::new(1),
         });
         assert!(
-            matches!(result, CommandResult::MovementOrderCancelled { coordinate, .. } if coordinate == MicroHexCoord::new(1, 0))
+            matches!(result, CommandResult::MovementPlanCleared { coordinate, .. } if coordinate == MicroHexCoord::new(1, 0))
         );
-        assert!(state.order(UnitId::new(1)).is_none());
+        let cleared = state.order(UnitId::new(1)).unwrap();
+        assert_eq!(cleared.status(), OrderStatus::Cancelled);
+        assert_eq!(cleared.waypoint_count(), 0);
         assert_eq!(
             state.unit(UnitId::new(1)).unwrap().position(),
             MicroHexCoord::new(1, 0)
@@ -1159,11 +1385,154 @@ mod order_tests {
             .insert_unit(side_a_unit(1, MicroHexCoord::new(0, 0)))
             .unwrap();
 
-        let result = state.apply_command(&GameCommand::CancelMovementOrder {
+        let result = state.apply_command(&GameCommand::ClearMovementPlan {
             unit_id: UnitId::new(1),
         });
 
-        assert_eq!(result, CommandResult::NoActiveOrder(UnitId::new(1)));
+        assert_eq!(result, CommandResult::NoMovementPlan(UnitId::new(1)));
+    }
+
+    #[test]
+    fn waypoint_replacement_append_and_clear_are_ordered() {
+        let mut state = GameState::new(line_map(4));
+        state
+            .insert_unit(side_a_unit(1, MicroHexCoord::new(0, 0)))
+            .unwrap();
+        issue_accept(&mut state, 1, MicroHexCoord::new(2, 0));
+        let append = state.apply_command(&GameCommand::AppendMovementWaypoint {
+            unit_id: UnitId::new(1),
+            destination: MicroHexCoord::new(4, 0),
+        });
+        assert!(matches!(
+            append,
+            CommandResult::MovementWaypointAppended {
+                waypoint_count: 2,
+                ..
+            }
+        ));
+        assert_eq!(
+            state
+                .order(UnitId::new(1))
+                .unwrap()
+                .waypoints()
+                .map(crate::MovementWaypoint::coordinate)
+                .collect::<Vec<_>>(),
+            [MicroHexCoord::new(2, 0), MicroHexCoord::new(4, 0)]
+        );
+
+        issue_accept(&mut state, 1, MicroHexCoord::new(3, 0));
+        assert_eq!(
+            state
+                .order(UnitId::new(1))
+                .unwrap()
+                .waypoints()
+                .map(crate::MovementWaypoint::coordinate)
+                .collect::<Vec<_>>(),
+            [MicroHexCoord::new(3, 0)]
+        );
+    }
+
+    #[test]
+    fn multi_waypoint_plan_visits_and_removes_waypoints_in_order() {
+        let mut state = GameState::new(line_map(3));
+        state
+            .insert_unit(side_a_unit(1, MicroHexCoord::new(0, 0)))
+            .unwrap();
+        issue_accept(&mut state, 1, MicroHexCoord::new(1, 0));
+        assert!(matches!(
+            state.apply_command(&GameCommand::AppendMovementWaypoint {
+                unit_id: UnitId::new(1),
+                destination: MicroHexCoord::new(3, 0),
+            }),
+            CommandResult::MovementWaypointAppended { .. }
+        ));
+
+        state.advance_ticks(6);
+        let plan = state.order(UnitId::new(1)).unwrap();
+        assert_eq!(
+            state.unit(UnitId::new(1)).unwrap().position(),
+            MicroHexCoord::new(1, 0)
+        );
+        assert_eq!(plan.waypoint_count(), 1);
+        assert_eq!(plan.front_waypoint(), Some(MicroHexCoord::new(3, 0)));
+        state.advance_ticks(12);
+        assert_eq!(
+            state.unit(UnitId::new(1)).unwrap().position(),
+            MicroHexCoord::new(3, 0)
+        );
+        assert_eq!(
+            state.order(UnitId::new(1)).unwrap().status(),
+            OrderStatus::Completed
+        );
+        assert_eq!(state.order(UnitId::new(1)).unwrap().waypoint_count(), 0);
+    }
+
+    #[test]
+    fn invalid_later_waypoint_blocks_without_discarding_intent() {
+        let mut state = GameState::new(line_map(2));
+        state
+            .insert_unit(side_a_unit(1, MicroHexCoord::new(0, 0)))
+            .unwrap();
+        issue_accept(&mut state, 1, MicroHexCoord::new(1, 0));
+        assert!(matches!(
+            state.apply_command(&GameCommand::AppendMovementWaypoint {
+                unit_id: UnitId::new(1),
+                destination: MicroHexCoord::new(2, 0),
+            }),
+            CommandResult::MovementWaypointAppended { .. }
+        ));
+        state
+            .insert_unit(side_b_unit(2, MicroHexCoord::new(2, 0)))
+            .unwrap();
+        state.advance_ticks(14);
+        let plan = state.order(UnitId::new(1)).unwrap();
+        assert_eq!(plan.status(), OrderStatus::Blocked);
+        assert_eq!(plan.front_waypoint(), Some(MicroHexCoord::new(2, 0)));
+        assert_eq!(
+            plan.block_reason(),
+            Some(MovementBlockReason::InvalidLaterWaypoint {
+                coordinate: MicroHexCoord::new(2, 0)
+            })
+        );
+        let revision = plan.revision();
+        state.advance_ticks(20);
+        assert_eq!(state.order(UnitId::new(1)).unwrap().revision(), revision);
+    }
+
+    #[test]
+    fn replacement_while_partway_through_an_edge_restarts_from_current_hex() {
+        let mut state = GameState::new(line_map(4));
+        state
+            .insert_unit(side_a_unit(1, MicroHexCoord::new(0, 0)))
+            .unwrap();
+        issue_accept(&mut state, 1, MicroHexCoord::new(4, 0));
+        state.advance_ticks(3);
+        assert_eq!(
+            state.unit(UnitId::new(1)).unwrap().position(),
+            MicroHexCoord::new(0, 0)
+        );
+        issue_accept(&mut state, 1, MicroHexCoord::new(2, 0));
+        let leg = state.order(UnitId::new(1)).unwrap().active_route().unwrap();
+        assert_eq!(leg.route().path().first(), Some(&MicroHexCoord::new(0, 0)));
+        assert_eq!(leg.progress_ticks(), TravelTicks::ZERO);
+        state.advance_ticks(6);
+        assert_eq!(
+            state.unit(UnitId::new(1)).unwrap().position(),
+            MicroHexCoord::new(1, 0)
+        );
+    }
+
+    #[test]
+    fn movement_plan_revision_does_not_change_on_every_progress_tick() {
+        let mut state = GameState::new(line_map(2));
+        state
+            .insert_unit(side_a_unit(1, MicroHexCoord::new(0, 0)))
+            .unwrap();
+        issue_accept(&mut state, 1, MicroHexCoord::new(2, 0));
+        state.advance_one_tick();
+        let revision = state.order(UnitId::new(1)).unwrap().revision();
+        state.advance_ticks(4);
+        assert_eq!(state.order(UnitId::new(1)).unwrap().revision(), revision);
     }
 
     #[test]
@@ -1409,12 +1778,12 @@ mod contact_movement_tests {
     }
 
     fn issue_accept(state: &mut GameState, unit_id: u32, dest: MicroHexCoord) {
-        let result = state.apply_command(&GameCommand::IssueMovementOrder {
+        let result = state.apply_command(&GameCommand::ReplaceMovementPlan {
             unit_id: UnitId::new(unit_id),
             destination: dest,
         });
         assert!(
-            matches!(result, crate::CommandResult::MovementOrderIssued { .. }),
+            matches!(result, crate::CommandResult::MovementPlanReplaced { .. }),
             "expected order issued, got {result:?}"
         );
     }

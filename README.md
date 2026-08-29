@@ -17,15 +17,15 @@ The repository currently contains:
 - Engine-independent micro-hex coordinates with full-range `u64` distance, checked and stably ordered neighbour/ring/radius enumeration, exact integer-rounded lines, and serialization.
 - An exact deterministic partition of micro hexes into 61-cell, radius-4 macro regions, with checked coordinate-producing APIs at `i32` boundaries.
 - An authoritative `ech_core` micro-hex map with ordered unique tiles, minimal terrain classes, fixed-point elevation, traversability, and a deterministic radius-10 synthetic-map generator.
-- A pure-Rust `ech_sim` runtime layer with stable unit and formation identities, deterministic unit and occupancy lookup, a validated flat authoritative Order of Battle, a ten-unit provisional scenario, deterministic weighted movement planning, an authoritative command API (`IssueMovementOrder`/`CancelMovementOrder` with explicit `CommandResult` failure variants), per-tick movement-order execution, a contact-friction rule, and an incremental hostile-adjacency index.
+- A pure-Rust `ech_sim` runtime layer with stable unit and formation identities, deterministic unit and occupancy lookup, a validated flat authoritative Order of Battle, deterministic weighted movement planning, and authoritative replace/append/clear waypoint commands with explicit results.
 - A Bevy 0.19 presentation prototype showing a radius-10 map of 331 raised flat-top hexes.
 - `ech_app` converts authoritative fixed-point elevations into Bevy world heights, then renders deterministic plains, hills, and mountains with shared materials, lighting, and an angled orthographic camera.
 - Operational-map camera controls for panning, zooming, rotating, immediately changing the viewing angle, dragging, and resetting the view, with bounded configuration and an effective camera floor at least 0.5 world units above the highest synthetic terrain.
-- Ten lightweight counters derived from authoritative units, including two distinguishable division-HQ counters, with provisional faction colors and elevation-aware placement. Data-only formations create no map entities.
+- Ten lightweight counters derived from authoritative units, with crossed-line infantry markings and readable `HQ` markings over unchanged provisional faction colours. Data-only formations create no map entities.
 - Height-aware mouse hover, click, Shift-click, and drag-box selection against authoritative raised tile tops, with sorted same-faction unit selection, distinct tile/unit highlights, and development coordinate, elevation, and unit readouts.
 - A command-oriented, collapsible OOB browser showing Force, Army, Corps, Division, and independently commandable formations, with a separate formation inspector, explicit descendant-unit selection, independent HQ selection, cached viewport rows, and `O` visibility control.
 - A grand-strategy-style operational shell with the OOB at upper-left, the clock at upper-right, an inspector at lower-left, a contextual order strip at lower-centre, and optional development readouts behind `F3`.
-- A 24-game-hour reachable-area display and stable route preview using authoritative 15-minute travel ticks, terrain entry costs, integer elevation penalties, and occupancy blocking, with presentation-only reachability-band outlines at 12 hours (48 ticks, cyan) and 24 hours (96 ticks, amber) rendered as batched thin hex-ring quads rebuilt only on change.
+- A 24-game-hour reachable-area display and stable route preview using authoritative 15-minute travel ticks. Reachability bands and raised route ribbons are batched meshes rebuilt only when their inputs change; arrowheads and waypoint diamonds leave terrain visible.
 - A deterministic continuous simulation clock with a provisional `1 January 1935, 00:00` epoch, a 15-minute authoritative tick, pause/resume controls, five selectable speeds, a fixed-step real-time accumulator with a per-frame catch-up cap, and a compact top-right clock interface.
 - An offline map-generation placeholder; GIS generation and ingestion are not implemented.
 - Automated tests for full-range coordinate extremes and ordering, exact line and macro rounding, bidirectional world-space layout, map-boundary rejection, combined camera input, headless camera key/reset wiring, idle presentation updates, concrete terrain values, selection-state and material precedence, the product title, the map-generator command, calendar conversion and leap-year rules, clock tick accumulation and catch-up, clock keyboard and click controls, clock-UI map-click blocking, command-result variants, movement-order execution and blocking, contact-friction application, hostile-adjacency index maintenance, reachability-band rebuild, and the new speed mapping.
@@ -79,7 +79,7 @@ Camera controls:
 - Middle-mouse drag: pan by dragging the map.
 - `Home`: restore the startup view.
 
-The optional `F3` development overlay reports camera pitch and other technical diagnostics. Pitch is measured above the horizontal map plane and is clamped from 25 degrees to 75 degrees; `Home` restores 40 degrees.
+The optional `F3` development overlay reports camera pitch and other technical diagnostics. Pitch is clamped from 25 degrees to 75 degrees; startup and `Home` reset use the configured maximum.
 
 Selection controls:
 
@@ -104,11 +104,11 @@ Order of Battle controls:
 Movement orders:
 
 - Select a unit to highlight every unoccupied traversable coordinate reachable inside the current 96-tick/24-game-hour planning horizon, with presentation-only reachability-band outlines at 12 hours (cyan) and 24 hours (amber).
-- Hover a reachable coordinate to preview the deterministic route in purple and display its travel ticks plus formatted game hours/minutes.
+- Hover a reachable coordinate to preview a raised deterministic arrow route and display its travel ticks plus formatted game hours/minutes.
 - Hover an occupied, invalid, or unreachable coordinate to receive an unavailable indication instead of a false route.
-- Right-click a reachable coordinate to issue an authoritative movement order; the selected unit advances hex by hex as the clock ticks, with contact friction added when adjacent to a hostile unit.
+- Right-click a valid empty coordinate to replace the remaining plan; Shift-right-click appends a waypoint. Later legs are calculated only when needed.
 - When multiple units are selected, right-click issues no order and the movement readout reports that group movement is deferred.
-- Press `H` to cancel the selected unit's active movement order.
+- Press `H` to clear the remaining plan without changing the unit's authoritative hex.
 - The contextual order strip also offers an enabled single-unit `[HALT]` control and visibly disabled group movement.
 - Left click retains the existing hex/unit-selection behavior and does not itself issue an order.
 
@@ -121,7 +121,7 @@ Simulation clock:
 - Changing speed while paused does not resume time. Speed does not wrap below Speed 1 or above Speed 5.
 - Authoritative time advances only in whole 15-minute ticks; frame delta is never passed into the simulation. A per-frame cap limits catch-up after a stall, and retained excess time is preserved for later frames (clamped only to prevent a permanent spiral).
 - Advancing the clock also processes active movement orders: each tick advances in-progress edges and atomically enters the next hex when an edge completes, with contact-friction durations fixed once an edge begins. The clock remains the time foundation that later combat and AI systems will use.
-- Issued and cancelled movement orders queue ahead of the clock advance each frame, so a right-click or `H` press takes effect at the next tick boundary rather than mid-tick.
+- Replace, append, and clear commands queue ahead of clock advancement. Paused time accepts plan changes but processes no movement progress.
 - Clicking the clock controls does not select the map beneath the UI.
 
 Picking constructs a Bevy cursor ray, derives a small bounded coordinate corridor through the map's authoritative elevation range, and tests only those raised hexagonal top surfaces. Click selection performs one authoritative occupancy lookup for the picked coordinate. Box selection projects on-map unit positions only when a drag completes, so it does not scan units every frame. Movement and OOB queries are read-only; Bevy only displays their ordered results. These systems use no physics engine, per-tile or per-unit colliders, GPU readback, or picking plugin. Close the window normally, or press `Ctrl+C` in the terminal, to stop the application. A working graphical environment and graphics adapter are required.

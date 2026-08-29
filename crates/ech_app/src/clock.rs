@@ -562,8 +562,9 @@ fn apply_queued_commands(
     for command in queue.drain() {
         let result = simulation.apply_command(&command);
         match &result {
-            ech_sim::CommandResult::MovementOrderIssued { unit_id, .. }
-            | ech_sim::CommandResult::MovementOrderCancelled { unit_id, .. } => {
+            ech_sim::CommandResult::MovementPlanReplaced { unit_id, .. }
+            | ech_sim::CommandResult::MovementWaypointAppended { unit_id, .. }
+            | ech_sim::CommandResult::MovementPlanCleared { unit_id, .. } => {
                 if let Some(invalidations) = invalidations.as_deref_mut() {
                     invalidations.mark_unit(*unit_id);
                 }

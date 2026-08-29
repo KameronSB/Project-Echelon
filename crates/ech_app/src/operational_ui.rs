@@ -276,7 +276,7 @@ fn handle_order_strip_click(
             .order(unit_id)
             .is_some_and(|order| order.status().is_active())
     {
-        queue.push(GameCommand::CancelMovementOrder { unit_id });
+        queue.push(GameCommand::ClearMovementPlan { unit_id });
     }
 }
 
@@ -628,11 +628,11 @@ mod tests {
         let destination = ech_core::MicroHexCoord::new(-2, -2);
         for unit_id in [UnitId::new(1001), UnitId::new(1002)] {
             assert!(matches!(
-                simulation.apply_command(&GameCommand::IssueMovementOrder {
+                simulation.apply_command(&GameCommand::ReplaceMovementPlan {
                     unit_id,
                     destination,
                 }),
-                CommandResult::MovementOrderIssued { .. }
+                CommandResult::MovementPlanReplaced { .. }
             ));
         }
         let waiting =

@@ -97,6 +97,8 @@ pub struct FormationRecord {
     display_slot: u16,
     unit: Option<UnitId>,
     hq_unit: Option<UnitId>,
+    #[serde(default)]
+    command_host: Option<FormationId>,
     capabilities: FormationCapabilities,
     active: bool,
 }
@@ -124,6 +126,7 @@ impl FormationRecord {
             display_slot,
             unit,
             hq_unit,
+            command_host: None,
             capabilities: FormationCapabilities::ORGANIC,
             active,
         }
@@ -132,6 +135,13 @@ impl FormationRecord {
     #[must_use]
     pub const fn with_capabilities(mut self, capabilities: FormationCapabilities) -> Self {
         self.capabilities = capabilities;
+        self
+    }
+
+    /// Nominates an existing formation whose HQ hosts this formation's command.
+    #[must_use]
+    pub const fn with_command_host(mut self, command_host: FormationId) -> Self {
+        self.command_host = Some(command_host);
         self
     }
 
@@ -166,6 +176,10 @@ impl FormationRecord {
     #[must_use]
     pub const fn hq_unit(&self) -> Option<UnitId> {
         self.hq_unit
+    }
+    #[must_use]
+    pub const fn command_host(&self) -> Option<FormationId> {
+        self.command_host
     }
     #[must_use]
     pub const fn capabilities(&self) -> FormationCapabilities {
@@ -291,6 +305,20 @@ pub enum OobValidationError {
         formation: FormationId,
         unit: UnitId,
     },
+    UnknownCommandHost {
+        formation: FormationId,
+        host: FormationId,
+    },
+    SelfCommandHost(FormationId),
+    CrossFactionCommandHost {
+        formation: FormationId,
+        host: FormationId,
+    },
+    CommandHostWithoutHq {
+        formation: FormationId,
+        host: FormationId,
+    },
+    MissingRequiredCommandNode(FormationId),
     RegimentBattalionCount {
         formation: FormationId,
         count: usize,
@@ -486,6 +514,7 @@ impl OrderOfBattle {
         }
         validate_structure(&definition.formations, &children, definition.policy)?;
         validate_assignments(&definition, &id_to_index, &parent_indices)?;
+        validate_command_nodes(&definition, &id_to_index, &parent_indices)?;
 
         let mut assignments_by_formation = vec![Vec::<usize>::new(); definition.formations.len()];
         let mut operational_boundary_ticks = Vec::new();
@@ -888,15 +917,6 @@ fn validate_assignments(
                 "cross-faction assignment",
             ));
         }
-        if !definition.formations[assignee]
-            .capabilities
-            .is_independently_commandable()
-        {
-            return Err(OobValidationError::InvalidOperationalAssignment(
-                assignment.assignment_id,
-                "assignee is not independently commandable",
-            ));
-        }
         if definition.formations[parent].kind == FormationKind::BattalionFormation {
             return Err(OobValidationError::InvalidOperationalAssignment(
                 assignment.assignment_id,
@@ -973,6 +993,86 @@ fn validate_assignments(
         }
     }
     Ok(())
+}
+
+fn validate_command_nodes(
+    definition: &OrderOfBattleDefinition,
+    ids: &BTreeMap<FormationId, usize>,
+    administrative_parents: &[Option<usize>],
+) -> Result<(), OobValidationError> {
+    for record in &definition.formations {
+        if let Some(host_id) = record.command_host {
+            if host_id == record.id {
+                return Err(OobValidationError::SelfCommandHost(record.id));
+            }
+            let Some(&host_index) = ids.get(&host_id) else {
+                return Err(OobValidationError::UnknownCommandHost {
+                    formation: record.id,
+                    host: host_id,
+                });
+            };
+            let host = &definition.formations[host_index];
+            if host.faction != record.faction {
+                return Err(OobValidationError::CrossFactionCommandHost {
+                    formation: record.id,
+                    host: host_id,
+                });
+            }
+            if host.hq_unit.is_none() {
+                return Err(OobValidationError::CommandHostWithoutHq {
+                    formation: record.id,
+                    host: host_id,
+                });
+            }
+        }
+    }
+
+    for (index, record) in definition.formations.iter().enumerate() {
+        let administrative_parent_kind =
+            administrative_parents[index].map(|parent| definition.formations[parent].kind);
+        let requires_node = requires_command_node(record, administrative_parent_kind)
+            || definition
+                .operational_assignments
+                .iter()
+                .filter(|assignment| assignment.assignee == record.id)
+                .any(|assignment| {
+                    let parent_kind = ids
+                        .get(&assignment.operational_parent)
+                        .map(|&parent| definition.formations[parent].kind);
+                    requires_command_node(record, parent_kind)
+                });
+        if requires_node && record.hq_unit.is_none() && record.command_host.is_none() {
+            return Err(OobValidationError::MissingRequiredCommandNode(record.id));
+        }
+    }
+    Ok(())
+}
+
+fn requires_command_node(
+    record: &FormationRecord,
+    reporting_parent: Option<FormationKind>,
+) -> bool {
+    if record.kind == FormationKind::Division {
+        return true;
+    }
+    if !record.capabilities.is_independently_commandable() {
+        return false;
+    }
+    match record.kind {
+        FormationKind::Brigade => true,
+        FormationKind::Regiment | FormationKind::BattalionFormation | FormationKind::AdHocGroup => {
+            reporting_parent.is_some_and(|kind| {
+                matches!(
+                    kind,
+                    FormationKind::Force
+                        | FormationKind::ArmyGroup
+                        | FormationKind::Army
+                        | FormationKind::ArmyCorps
+                )
+            })
+        }
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -1603,6 +1703,125 @@ mod tests {
             oob.operational_revision_at(SimTick::new(9)),
             oob.operational_revision_at(SimTick::new(10))
         );
+    }
+
+    #[test]
+    fn command_responsibility_requires_an_hq_or_valid_host() {
+        let units = valid_units();
+        let mut records = valid_records();
+        records[2] = records[2]
+            .clone()
+            .with_capabilities(FormationCapabilities::INDEPENDENTLY_COMMANDABLE);
+        let mut direct = definition(records.clone());
+        direct.operational_assignments.push(OperationalAssignment {
+            assignment_id: 41,
+            assignee: FormationId::new(3),
+            operational_parent: FormationId::new(1),
+            effective_tick: SimTick::ZERO,
+            expiry_tick: None,
+            sequence: 41,
+        });
+        assert_eq!(
+            OrderOfBattle::new(direct, &units),
+            Err(OobValidationError::MissingRequiredCommandNode(
+                FormationId::new(3)
+            ))
+        );
+
+        records[2] = records[2].clone().with_command_host(FormationId::new(2));
+        let mut hosted = definition(records);
+        hosted.operational_assignments.push(OperationalAssignment {
+            assignment_id: 41,
+            assignee: FormationId::new(3),
+            operational_parent: FormationId::new(1),
+            effective_tick: SimTick::ZERO,
+            expiry_tick: None,
+            sequence: 41,
+        });
+        let oob = OrderOfBattle::new(hosted, &units).unwrap();
+        assert_eq!(
+            oob.formation(FormationId::new(3)).unwrap().command_host(),
+            Some(FormationId::new(2))
+        );
+        assert_eq!(
+            oob.administrative_parent(FormationId::new(3))
+                .map(FormationRecord::id),
+            Some(FormationId::new(2))
+        );
+    }
+
+    #[test]
+    fn division_requires_an_authoritative_command_node() {
+        let mut records = valid_records();
+        records[1] = record(
+            2,
+            FormationKind::Division,
+            FactionId::SideA,
+            Some(1),
+            0,
+            None,
+            None,
+        );
+        assert_eq!(
+            build(records, &valid_units()),
+            Err(OobValidationError::MissingRequiredCommandNode(
+                FormationId::new(2)
+            ))
+        );
+    }
+
+    #[test]
+    fn organic_and_attached_non_independent_formations_need_no_hq() {
+        let records = valid_records();
+        let mut attached = definition(records);
+        attached
+            .operational_assignments
+            .push(OperationalAssignment {
+                assignment_id: 42,
+                assignee: FormationId::new(4),
+                operational_parent: FormationId::new(1),
+                effective_tick: SimTick::ZERO,
+                expiry_tick: None,
+                sequence: 42,
+            });
+        let oob = OrderOfBattle::new(attached, &valid_units()).unwrap();
+        assert_eq!(oob.formation(FormationId::new(3)).unwrap().hq_unit(), None);
+        assert_eq!(oob.formation(FormationId::new(4)).unwrap().hq_unit(), None);
+    }
+
+    #[test]
+    fn independently_tasked_battalion_uses_the_same_command_node_rule() {
+        let mut records = valid_records();
+        records[3] = records[3]
+            .clone()
+            .with_capabilities(FormationCapabilities::INDEPENDENTLY_COMMANDABLE);
+        let mut direct = definition(records.clone());
+        direct.operational_assignments.push(OperationalAssignment {
+            assignment_id: 43,
+            assignee: FormationId::new(4),
+            operational_parent: FormationId::new(1),
+            effective_tick: SimTick::ZERO,
+            expiry_tick: None,
+            sequence: 43,
+        });
+        assert_eq!(
+            OrderOfBattle::new(direct, &valid_units()),
+            Err(OobValidationError::MissingRequiredCommandNode(
+                FormationId::new(4)
+            ))
+        );
+
+        records[3] = records[3].clone().with_command_host(FormationId::new(2));
+        let mut hosted = definition(records);
+        hosted.operational_assignments.push(OperationalAssignment {
+            assignment_id: 43,
+            assignee: FormationId::new(4),
+            operational_parent: FormationId::new(1),
+            effective_tick: SimTick::ZERO,
+            expiry_tick: None,
+            sequence: 43,
+        });
+        assert!(OrderOfBattle::new(hosted, &valid_units()).is_ok());
     }
 
     #[test]

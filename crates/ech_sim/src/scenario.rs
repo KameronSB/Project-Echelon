@@ -265,8 +265,9 @@ fn add_side_oob(
             true,
         );
         if regiment_offset == 1 {
-            regiment_record =
-                regiment_record.with_capabilities(FormationCapabilities::INDEPENDENTLY_COMMANDABLE);
+            regiment_record = regiment_record
+                .with_capabilities(FormationCapabilities::INDEPENDENTLY_COMMANDABLE)
+                .with_command_host(division_id);
         }
         records.push(regiment_record);
         for leaf_offset in 0..2 {

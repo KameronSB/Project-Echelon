@@ -43,7 +43,6 @@ pub(crate) struct OperationalCameraSettings {
     pub(crate) viewport_height: f32,
     pub(crate) initial_target: Vec3,
     pub(crate) initial_yaw: f32,
-    pub(crate) initial_pitch: f32,
     pub(crate) orbit_distance: f32,
     pub(crate) minimum_camera_height: f32,
     pub(crate) minimum_pitch: f32,
@@ -67,7 +66,6 @@ impl Default for OperationalCameraSettings {
             viewport_height: DEFAULT_VIEWPORT_HEIGHT,
             initial_target: Vec3::new(0.0, 0.8, 0.0),
             initial_yaw: 39.0_f32.to_radians(),
-            initial_pitch: 40.0_f32.to_radians(),
             orbit_distance: 52.0,
             minimum_camera_height: DEFAULT_MIN_CAMERA_HEIGHT,
             minimum_pitch: 25.0_f32.to_radians(),
@@ -125,8 +123,7 @@ impl OperationalCameraSettings {
 
     fn clamp_pitch(&self, pitch: f32) -> f32 {
         let (minimum, maximum) = self.pitch_bounds();
-        let fallback =
-            finite_or(self.initial_pitch, (minimum + maximum) * 0.5).clamp(minimum, maximum);
+        let fallback = maximum;
         finite_or(pitch, fallback).clamp(minimum, maximum)
     }
 
@@ -146,7 +143,7 @@ impl OperationalCameraSettings {
         OperationalCamera {
             target: self.sanitize_target(self.initial_target),
             yaw: normalized_yaw(finite_or(self.initial_yaw, 0.0)),
-            pitch: self.clamp_pitch(self.initial_pitch),
+            pitch: self.pitch_bounds().1,
             local_pan_velocity: Vec2::ZERO,
             yaw_velocity: 0.0,
         }
@@ -822,11 +819,11 @@ mod tests {
     #[test]
     fn keyboard_pitch_rejects_non_finite_input() {
         let settings = OperationalCameraSettings::default();
-        let pitch =
-            keyboard_pitch_step(settings.initial_pitch, -1.0, f32::MAX, f32::MAX, &settings);
+        let initial_pitch = settings.initial_state().pitch;
+        let pitch = keyboard_pitch_step(initial_pitch, -1.0, f32::MAX, f32::MAX, &settings);
 
         assert!(pitch.is_finite());
-        assert_eq!(pitch, settings.clamp_pitch(settings.initial_pitch));
+        assert_eq!(pitch, settings.clamp_pitch(initial_pitch));
     }
 
     #[test]
@@ -880,10 +877,10 @@ mod tests {
             .press(KeyCode::KeyR);
         app.update();
         let steeper = assert_camera_presentation_consistent(&app, camera, readout, &settings);
-        assert!(steeper.pitch > initial.pitch);
+        assert_eq!(steeper.pitch, initial.pitch);
         assert_eq!(
             app.world().entity(readout).get::<Text>().unwrap().as_str(),
-            "Camera pitch: 41 deg (R/F)"
+            "Camera pitch: 75 deg (R/F)"
         );
 
         {
@@ -897,7 +894,7 @@ mod tests {
         assert!(shallower.pitch < initial.pitch);
         assert_eq!(
             app.world().entity(readout).get::<Text>().unwrap().as_str(),
-            "Camera pitch: 39 deg (R/F)"
+            "Camera pitch: 73 deg (R/F)"
         );
 
         {
@@ -922,7 +919,7 @@ mod tests {
         );
         assert_eq!(
             app.world().entity(readout).get::<Text>().unwrap().as_str(),
-            "Camera pitch: 40 deg (R/F)"
+            "Camera pitch: 75 deg (R/F)"
         );
     }
 
@@ -1054,7 +1051,6 @@ mod tests {
     #[test]
     fn invalid_pitch_zoom_and_distance_settings_are_sanitized() {
         let settings = OperationalCameraSettings {
-            initial_pitch: f32::NAN,
             orbit_distance: -1.0,
             default_zoom_scale: f32::NAN,
             minimum_pitch: -PI,
@@ -1090,7 +1086,6 @@ mod tests {
             let settings = OperationalCameraSettings {
                 initial_target,
                 initial_yaw: f32::MAX,
-                initial_pitch: f32::MIN,
                 orbit_distance: f32::MAX,
                 minimum_camera_height: f32::MAX,
                 ..OperationalCameraSettings::default()

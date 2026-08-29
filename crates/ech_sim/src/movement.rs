@@ -105,14 +105,14 @@ impl fmt::Display for MovementQueryError {
 impl Error for MovementQueryError {}
 
 /// Reason that a destination is not a valid map location for movement.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum InvalidDestinationReason {
     AbsentCoordinate,
     UntraversableTile,
 }
 
 /// One deterministic successful route, including both endpoints.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PlannedRoute {
     path: Vec<MicroHexCoord>,
     total_duration: TravelTicks,
@@ -227,7 +227,24 @@ pub fn plan_route(
     let unit = state
         .unit(unit_id)
         .ok_or(MovementQueryError::UnknownUnit(unit_id))?;
-    let start = unit.position();
+    plan_route_from(state, unit_id, unit.position(), destination, horizon)
+}
+
+/// Plans one authoritative waypoint leg from an explicitly resolved origin.
+///
+/// This is used to validate appended intent without storing a route spanning
+/// every queued waypoint. Runtime execution replans each later leg when its
+/// predecessor is reached, allowing intervening occupancy to block safely.
+pub fn plan_route_from(
+    state: &GameState,
+    unit_id: UnitId,
+    start: MicroHexCoord,
+    destination: MicroHexCoord,
+    horizon: TravelTicks,
+) -> Result<RoutePlan, MovementQueryError> {
+    let unit = state
+        .unit(unit_id)
+        .ok_or(MovementQueryError::UnknownUnit(unit_id))?;
     let Some(destination_tile) = state.map().get(destination) else {
         return Ok(RoutePlan::InvalidDestination {
             destination,
@@ -249,7 +266,7 @@ pub fn plan_route(
         });
     }
 
-    let search = dijkstra(state, unit, horizon);
+    let search = dijkstra_from(state, unit, start, horizon);
     let Some(&total_duration) = search.arrivals.get(&destination) else {
         return Ok(RoutePlan::Unreachable { destination });
     };
@@ -308,7 +325,15 @@ pub(crate) fn edge_duration(
 }
 
 fn dijkstra(state: &GameState, unit: &Unit, horizon: TravelTicks) -> SearchResult {
-    let start = unit.position();
+    dijkstra_from(state, unit, unit.position(), horizon)
+}
+
+fn dijkstra_from(
+    state: &GameState,
+    unit: &Unit,
+    start: MicroHexCoord,
+    horizon: TravelTicks,
+) -> SearchResult {
     let mut arrivals = BTreeMap::from([(start, TravelTicks::ZERO)]);
     let mut predecessors = BTreeMap::new();
     let mut frontier = BinaryHeap::from([Reverse((TravelTicks::ZERO, start))]);

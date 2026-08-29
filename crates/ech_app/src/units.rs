@@ -12,6 +12,7 @@ const UNIT_MARKER_WIDTH: f32 = 0.85;
 const UNIT_MARKER_HEIGHT: f32 = 0.22;
 const UNIT_MARKER_DEPTH: f32 = 0.65;
 const UNIT_MARKER_CLEARANCE: f32 = 0.08;
+const COUNTER_MARKING_RAISE: f32 = 0.02;
 
 pub(crate) struct UnitPresentationPlugin;
 
@@ -36,6 +37,18 @@ impl Plugin for UnitPresentationPlugin {
 /// Position, faction, and gameplay data remain in `ech_sim::GameState`.
 #[derive(Clone, Copy, Debug, Component, Eq, PartialEq)]
 struct UnitMarker(UnitId);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CounterMarking {
+    InfantryCross,
+    HeadquartersLabel,
+}
+
+#[derive(Component)]
+struct InfantryCounterMark;
+
+#[derive(Component)]
+struct HeadquartersCounterMark;
 
 #[derive(Resource)]
 struct UnitMaterials {
@@ -72,6 +85,12 @@ fn setup_unit_presentation(
         UNIT_MARKER_DEPTH,
     ));
     let hq_mesh = meshes.add(Cuboid::new(0.68, 0.34, 0.68));
+    let infantry_line_mesh = meshes.add(Cuboid::new(0.78, 0.025, 0.045));
+    let marking_material = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.96, 0.96, 0.9),
+        unlit: true,
+        ..default()
+    });
     let unit_materials = UnitMaterials {
         side_a: materials.add(StandardMaterial {
             base_color: Color::srgb(0.18, 0.4, 0.92),
@@ -108,7 +127,11 @@ fn setup_unit_presentation(
             );
             continue;
         };
-        commands.spawn((
+        let marking = match unit.role() {
+            UnitRole::Battalion => CounterMarking::InfantryCross,
+            UnitRole::Headquarters => CounterMarking::HeadquartersLabel,
+        };
+        let mut marker = commands.spawn((
             Name::new(format!("Provisional unit {}", unit.technical_label())),
             Mesh3d(if unit.role() == UnitRole::Headquarters {
                 hq_mesh.clone()
@@ -119,6 +142,40 @@ fn setup_unit_presentation(
             Transform::from_translation(position),
             UnitMarker(unit.id()),
         ));
+        marker.with_children(|parent| match marking {
+            CounterMarking::InfantryCross => {
+                let angle = (UNIT_MARKER_DEPTH / UNIT_MARKER_WIDTH).atan();
+                for rotation in [angle, -angle] {
+                    parent.spawn((
+                        Name::new("Provisional infantry counter marking"),
+                        Mesh3d(infantry_line_mesh.clone()),
+                        MeshMaterial3d(marking_material.clone()),
+                        Transform::from_xyz(
+                            0.0,
+                            UNIT_MARKER_HEIGHT * 0.5 + COUNTER_MARKING_RAISE,
+                            0.0,
+                        )
+                        .with_rotation(Quat::from_rotation_y(rotation)),
+                        InfantryCounterMark,
+                    ));
+                }
+            }
+            CounterMarking::HeadquartersLabel => {
+                parent.spawn((
+                    Name::new("Provisional headquarters counter marking"),
+                    Text2d::new("HQ"),
+                    TextFont {
+                        font_size: FontSize::Px(22.0),
+                        ..default()
+                    },
+                    TextColor(Color::WHITE),
+                    Transform::from_xyz(0.0, 0.19, 0.0)
+                        .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2))
+                        .with_scale(Vec3::splat(0.025)),
+                    HeadquartersCounterMark,
+                ));
+            }
+        });
     }
 
     commands.insert_resource(unit_materials);
@@ -324,6 +381,41 @@ mod tests {
             .count();
         assert_eq!(marker_count, unit_count);
         assert!(formation_count > marker_count);
+    }
+
+    #[test]
+    fn provisional_counters_use_role_driven_markings() {
+        let map = ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration())
+            .unwrap();
+        let state = build_provisional_scenario(map).unwrap();
+        let battalions = state
+            .units()
+            .filter(|unit| unit.role() == ech_sim::UnitRole::Battalion)
+            .count();
+        let headquarters = state
+            .units()
+            .filter(|unit| unit.role() == ech_sim::UnitRole::Headquarters)
+            .count();
+        let mut app = App::new();
+        app.insert_resource(SimulationResource::new(state));
+        app.insert_resource(Assets::<Mesh>::default());
+        app.insert_resource(Assets::<StandardMaterial>::default());
+        app.add_systems(Startup, super::setup_unit_presentation);
+        app.update();
+
+        let crossed_lines = app
+            .world_mut()
+            .query::<&super::InfantryCounterMark>()
+            .iter(app.world())
+            .count();
+        let hq_labels = app
+            .world_mut()
+            .query::<(&super::HeadquartersCounterMark, &Text2d)>()
+            .iter(app.world())
+            .map(|(_, text)| text.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(crossed_lines, battalions * 2);
+        assert_eq!(hq_labels, vec!["HQ"; headquarters]);
     }
 
     #[test]

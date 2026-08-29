@@ -410,14 +410,23 @@ fn queue_movement_commands(
             )
         });
         if !blocked && let Some(destination) = selection.hovered {
-            queue.push(GameCommand::IssueMovementOrder {
-                unit_id,
-                destination,
+            let append =
+                keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
+            queue.push(if append {
+                GameCommand::AppendMovementWaypoint {
+                    unit_id,
+                    destination,
+                }
+            } else {
+                GameCommand::ReplaceMovementPlan {
+                    unit_id,
+                    destination,
+                }
             });
         }
     }
     if keyboard.just_pressed(KeyCode::KeyH) {
-        queue.push(GameCommand::CancelMovementOrder { unit_id });
+        queue.push(GameCommand::ClearMovementPlan { unit_id });
     }
 }
 
@@ -612,6 +621,40 @@ mod tests {
             .press(MouseButton::Right);
         app.update();
         assert!(!app.world().resource::<CommandQueue>().is_empty());
+    }
+
+    #[test]
+    fn shift_right_click_queues_waypoint_append() {
+        let mut map_selection = MapSelection {
+            hovered: Some(MicroHexCoord::new(2, 0)),
+            ..default()
+        };
+        map_selection.select_unit(UnitId::new(3), FactionId::SideA, false);
+        let mut app = App::new();
+        app.insert_resource(map_selection);
+        app.insert_resource(ButtonInput::<MouseButton>::default());
+        app.insert_resource(ButtonInput::<KeyCode>::default());
+        app.insert_resource(crate::oob_panel::OobPanelState::default());
+        app.init_resource::<CommandQueue>();
+        let mut window = Window::default();
+        window.resolution.set(1280.0, 720.0);
+        window.set_physical_cursor_position(Some(bevy::math::DVec2::new(1100.0, 500.0)));
+        app.world_mut().spawn((window, PrimaryWindow));
+        app.add_systems(Update, queue_movement_commands);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ShiftLeft);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Right);
+        app.update();
+        assert_eq!(
+            app.world_mut().resource_mut::<CommandQueue>().drain(),
+            vec![GameCommand::AppendMovementWaypoint {
+                unit_id: UnitId::new(3),
+                destination: MicroHexCoord::new(2, 0),
+            }]
+        );
     }
 
     #[test]

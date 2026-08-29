@@ -80,8 +80,9 @@ impl SimulationResource {
     pub(crate) fn apply_command(&mut self, command: &GameCommand) -> CommandResult {
         let result = self.state.apply_command(command);
         match &result {
-            CommandResult::MovementOrderIssued { .. }
-            | CommandResult::MovementOrderCancelled { .. } => {
+            CommandResult::MovementPlanReplaced { .. }
+            | CommandResult::MovementWaypointAppended { .. }
+            | CommandResult::MovementPlanCleared { .. } => {
                 self.structure_version = self.structure_version.saturating_add(1);
             }
             _ => {}

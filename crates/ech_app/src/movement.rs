@@ -1,4 +1,6 @@
-use bevy::prelude::*;
+use bevy::{
+    asset::RenderAssetUsages, mesh::Indices, prelude::*, render::render_resource::PrimitiveTopology,
+};
 use ech_core::MicroHexCoord;
 use ech_sim::{
     CommandResult, DEFAULT_PLANNING_HORIZON, GameState, InvalidDestinationReason,
@@ -23,6 +25,8 @@ impl Plugin for MovementPresentationPlugin {
         app.init_resource::<MovementPlanningSettings>()
             .init_resource::<MovementPreview>()
             .init_resource::<OrderPresentation>()
+            .init_resource::<RouteArrowConfig>()
+            .init_resource::<RouteArrowCache>()
             .add_systems(Startup, setup_movement_presentation)
             .add_systems(
                 PostUpdate,
@@ -34,6 +38,7 @@ impl Plugin for MovementPresentationPlugin {
                 PostUpdate,
                 (
                     apply_map_highlighting,
+                    update_route_arrows,
                     update_movement_readout,
                     update_order_presentation,
                 )
@@ -92,7 +97,6 @@ struct MovementPreview {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum MapHighlight {
     Base,
-    Route,
     Hovered,
     HoveredUnavailable,
     Selected,
@@ -100,7 +104,6 @@ enum MapHighlight {
 
 #[derive(Resource)]
 struct MapHighlightMaterials {
-    route: Handle<StandardMaterial>,
     hovered: Handle<StandardMaterial>,
     hovered_unavailable: Handle<StandardMaterial>,
     selected: Handle<StandardMaterial>,
@@ -112,20 +115,91 @@ struct MovementReadout;
 #[derive(Component)]
 struct OrderStatusReadout;
 
-#[derive(Component)]
-struct DestinationMarker;
+/// Central presentation-only route geometry and colour configuration.
+#[derive(Clone, Debug, Resource)]
+pub(crate) struct RouteArrowConfig {
+    pub(crate) ribbon_width: f32,
+    pub(crate) arrowhead_size: f32,
+    pub(crate) terrain_height_offset: f32,
+    pub(crate) waypoint_marker_size: f32,
+    pub(crate) preview_colour: Color,
+    pub(crate) waiting_colour: Color,
+    pub(crate) moving_colour: Color,
+    pub(crate) blocked_colour: Color,
+}
+
+impl Default for RouteArrowConfig {
+    fn default() -> Self {
+        Self {
+            ribbon_width: 0.16,
+            arrowhead_size: 0.42,
+            terrain_height_offset: 0.12,
+            waypoint_marker_size: 0.26,
+            preview_colour: Color::srgb(0.3, 0.82, 1.0),
+            waiting_colour: Color::srgb(1.0, 0.78, 0.2),
+            moving_colour: Color::srgb(0.2, 0.95, 0.45),
+            blocked_colour: Color::srgb(1.0, 0.18, 0.12),
+        }
+    }
+}
+
+impl RouteArrowConfig {
+    fn validate(&self) -> Result<(), &'static str> {
+        if !self.ribbon_width.is_finite() || self.ribbon_width <= 0.0 {
+            return Err("ribbon width must be positive");
+        }
+        if !self.arrowhead_size.is_finite() || self.arrowhead_size <= 0.0 {
+            return Err("arrowhead size must be positive");
+        }
+        if !self.waypoint_marker_size.is_finite() || self.waypoint_marker_size <= 0.0 {
+            return Err("waypoint marker size must be positive");
+        }
+        if !self.terrain_height_offset.is_finite() || self.terrain_height_offset < 0.0 {
+            return Err("terrain height offset must be finite and non-negative");
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Component, Debug, Eq, PartialEq)]
+enum RouteArrowSurface {
+    Preview,
+    Active,
+}
+
+#[derive(Resource)]
+struct RouteArrowMaterials {
+    preview: Handle<StandardMaterial>,
+    waiting: Handle<StandardMaterial>,
+    moving: Handle<StandardMaterial>,
+    blocked: Handle<StandardMaterial>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+struct RouteArrowStamp {
+    selected: Option<UnitId>,
+    preview_path: Vec<MicroHexCoord>,
+    unit_coordinate: Option<MicroHexCoord>,
+    plan_revision: Option<u64>,
+    status: Option<OrderStatus>,
+}
+
+#[derive(Default, Resource)]
+struct RouteArrowCache {
+    stamp: Option<RouteArrowStamp>,
+    rebuild_count: u64,
+}
 
 fn setup_movement_presentation(
     mut commands: Commands,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
+    config: Res<RouteArrowConfig>,
 ) {
+    if let Err(reason) = config.validate() {
+        error!("invalid route-arrow configuration: {reason}");
+    }
     commands.insert_resource(MapHighlightMaterials {
-        route: materials.add(StandardMaterial {
-            base_color: Color::srgb(0.72, 0.3, 0.92),
-            unlit: true,
-            ..default()
-        }),
         hovered: materials.add(StandardMaterial {
             base_color: Color::srgb(0.95, 0.72, 0.12),
             unlit: true,
@@ -143,21 +217,29 @@ fn setup_movement_presentation(
         }),
     });
 
-    let destination_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(1.0, 0.86, 0.12),
-        unlit: true,
-        ..default()
-    });
-    let destination_mesh = meshes.add(Cuboid::new(0.3, 0.06, 0.3));
-
-    commands.spawn((
-        Name::new("Movement destination marker"),
-        Mesh3d(destination_mesh),
-        MeshMaterial3d(destination_material),
-        Transform::from_xyz(0.0, -1000.0, 0.0),
-        Visibility::Hidden,
-        DestinationMarker,
-    ));
+    let route_materials = RouteArrowMaterials {
+        preview: route_material(&mut materials, config.preview_colour),
+        waiting: route_material(&mut materials, config.waiting_colour),
+        moving: route_material(&mut materials, config.moving_colour),
+        blocked: route_material(&mut materials, config.blocked_colour),
+    };
+    for surface in [RouteArrowSurface::Preview, RouteArrowSurface::Active] {
+        commands.spawn((
+            Name::new(match surface {
+                RouteArrowSurface::Preview => "Movement route preview",
+                RouteArrowSurface::Active => "Authoritative movement route",
+            }),
+            Mesh3d(meshes.add(empty_route_mesh())),
+            MeshMaterial3d(match surface {
+                RouteArrowSurface::Preview => route_materials.preview.clone(),
+                RouteArrowSurface::Active => route_materials.waiting.clone(),
+            }),
+            Transform::default(),
+            Visibility::Hidden,
+            surface,
+        ));
+    }
+    commands.insert_resource(route_materials);
 
     commands.spawn((
         Name::new("Movement route readout"),
@@ -277,21 +359,14 @@ fn apply_map_highlighting(
         return;
     }
 
-    let issued_route: Option<&[MicroHexCoord]> = selection
-        .single_selected_unit()
-        .and_then(|id| simulation.order(id))
-        .map(|order| order.remaining_path());
-
     for (tile, mut material) in &mut tiles {
         let desired = match map_highlight(
             selection.selected(),
             selection.hovered(),
             tile.coord(),
             &preview,
-            issued_route,
         ) {
             MapHighlight::Base => tile.base_material(),
-            MapHighlight::Route => highlight_materials.route.clone(),
             MapHighlight::Hovered => highlight_materials.hovered.clone(),
             MapHighlight::HoveredUnavailable => highlight_materials.hovered_unavailable.clone(),
             MapHighlight::Selected => highlight_materials.selected.clone(),
@@ -307,7 +382,6 @@ fn map_highlight(
     hovered: Option<MicroHexCoord>,
     coordinate: MicroHexCoord,
     preview: &MovementPreview,
-    issued_route: Option<&[MicroHexCoord]>,
 ) -> MapHighlight {
     if selected == Some(coordinate) {
         MapHighlight::Selected
@@ -315,18 +389,215 @@ fn map_highlight(
         MapHighlight::HoveredUnavailable
     } else if hovered == Some(coordinate) {
         MapHighlight::Hovered
-    } else if matches!(
-        &preview.route,
-        RoutePreview::Found(route) if route.path().contains(&coordinate)
-    ) {
-        MapHighlight::Route
-    } else if let Some(path) = issued_route
-        && path.contains(&coordinate)
-    {
-        MapHighlight::Route
     } else {
         MapHighlight::Base
     }
+}
+
+fn route_material(
+    materials: &mut Assets<StandardMaterial>,
+    colour: Color,
+) -> Handle<StandardMaterial> {
+    materials.add(StandardMaterial {
+        base_color: colour,
+        unlit: true,
+        cull_mode: None,
+        ..default()
+    })
+}
+
+fn empty_route_mesh() -> Mesh {
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD,
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, Vec::<[f32; 3]>::new())
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, Vec::<[f32; 3]>::new())
+    .with_inserted_indices(Indices::U32(Vec::new()))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_route_arrows(
+    selection: Res<MapSelection>,
+    preview: Res<MovementPreview>,
+    simulation: Res<SimulationResource>,
+    config: Res<RouteArrowConfig>,
+    route_materials: Res<RouteArrowMaterials>,
+    mut cache: ResMut<RouteArrowCache>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut surfaces: Query<(
+        &RouteArrowSurface,
+        &Mesh3d,
+        &mut MeshMaterial3d<StandardMaterial>,
+        &mut Visibility,
+    )>,
+) {
+    let selected = selection.single_selected_unit();
+    let preview_path = match &preview.route {
+        RoutePreview::Found(route) => route.path().to_vec(),
+        _ => Vec::new(),
+    };
+    let unit_coordinate = selected.and_then(|id| simulation.unit(id).map(|unit| unit.position()));
+    let plan = selected.and_then(|id| simulation.order(id));
+    let stamp = RouteArrowStamp {
+        selected,
+        preview_path: preview_path.clone(),
+        unit_coordinate,
+        plan_revision: plan.map(|plan| plan.revision()),
+        status: plan.map(|plan| plan.status()),
+    };
+    if !route_arrow_needs_rebuild(&cache, &stamp, config.is_changed()) {
+        return;
+    }
+    cache.stamp = Some(stamp);
+    cache.rebuild_count = cache.rebuild_count.saturating_add(1);
+
+    let active_path = plan.map_or(&[][..], |plan| plan.remaining_path());
+    let waypoints = plan
+        .map(|plan| {
+            plan.waypoints()
+                .map(|waypoint| waypoint.coordinate())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let active_visible = plan.is_some_and(|plan| {
+        plan.status().is_active() && (!active_path.is_empty() || !waypoints.is_empty())
+    });
+    let active_material = match plan.map(|plan| plan.status()) {
+        Some(OrderStatus::Blocked) => route_materials.blocked.clone(),
+        Some(OrderStatus::Moving) => route_materials.moving.clone(),
+        _ => route_materials.waiting.clone(),
+    };
+
+    for (surface, mesh_handle, mut material, mut visibility) in &mut surfaces {
+        let (path, markers, visible, desired_material) = match surface {
+            RouteArrowSurface::Preview => (
+                preview_path.as_slice(),
+                &[][..],
+                !preview_path.is_empty(),
+                route_materials.preview.clone(),
+            ),
+            RouteArrowSurface::Active => (
+                active_path,
+                waypoints.as_slice(),
+                active_visible,
+                active_material.clone(),
+            ),
+        };
+        if let Some(mut mesh) = meshes.get_mut(&mesh_handle.0) {
+            *mesh = build_route_mesh(simulation.state(), path, markers, &config);
+        }
+        material.0 = desired_material;
+        *visibility = if visible {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+    }
+}
+
+fn route_arrow_needs_rebuild(
+    cache: &RouteArrowCache,
+    stamp: &RouteArrowStamp,
+    config_changed: bool,
+) -> bool {
+    config_changed || cache.stamp.as_ref() != Some(stamp)
+}
+
+fn build_route_mesh(
+    state: &GameState,
+    path: &[MicroHexCoord],
+    waypoint_markers: &[MicroHexCoord],
+    config: &RouteArrowConfig,
+) -> Mesh {
+    let mut positions = Vec::<[f32; 3]>::new();
+    let mut indices = Vec::<u32>::new();
+    let points = path
+        .iter()
+        .filter_map(|&coordinate| route_world_position(state, coordinate, config))
+        .collect::<Vec<_>>();
+    for pair in points.windows(2) {
+        let from = pair[0];
+        let to = pair[1];
+        let direction = Vec2::new(to.x - from.x, to.z - from.z).normalize_or_zero();
+        let side = Vec3::new(-direction.y, 0.0, direction.x) * config.ribbon_width * 0.5;
+        push_quad(
+            &mut positions,
+            &mut indices,
+            from - side,
+            from + side,
+            to + side,
+            to - side,
+        );
+    }
+    if let [.., previous, destination] = points.as_slice() {
+        let direction =
+            Vec2::new(destination.x - previous.x, destination.z - previous.z).normalize_or_zero();
+        let back = Vec3::new(direction.x, 0.0, direction.y) * config.arrowhead_size;
+        let side = Vec3::new(-direction.y, 0.0, direction.x) * config.arrowhead_size * 0.65;
+        push_triangle(
+            &mut positions,
+            &mut indices,
+            *destination,
+            *destination - back + side,
+            *destination - back - side,
+        );
+    }
+    for &coordinate in waypoint_markers {
+        if let Some(center) = route_world_position(state, coordinate, config) {
+            let radius = config.waypoint_marker_size * 0.5;
+            push_quad(
+                &mut positions,
+                &mut indices,
+                center + Vec3::new(0.0, 0.01, -radius),
+                center + Vec3::new(radius, 0.01, 0.0),
+                center + Vec3::new(0.0, 0.01, radius),
+                center + Vec3::new(-radius, 0.01, 0.0),
+            );
+        }
+    }
+    let normals = vec![[0.0, 1.0, 0.0]; positions.len()];
+    empty_route_mesh()
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_indices(Indices::U32(indices))
+}
+
+fn route_world_position(
+    state: &GameState,
+    coordinate: MicroHexCoord,
+    config: &RouteArrowConfig,
+) -> Option<Vec3> {
+    let tile = state.map().get(coordinate)?;
+    let center = micro_hex_center_xz(coordinate);
+    Some(Vec3::new(
+        center.x,
+        elevation_to_world_height(tile.elevation()) + config.terrain_height_offset,
+        center.y,
+    ))
+}
+
+fn push_quad(
+    positions: &mut Vec<[f32; 3]>,
+    indices: &mut Vec<u32>,
+    a: Vec3,
+    b: Vec3,
+    c: Vec3,
+    d: Vec3,
+) {
+    let Ok(base) = u32::try_from(positions.len()) else {
+        return;
+    };
+    positions.extend([a.to_array(), b.to_array(), c.to_array(), d.to_array()]);
+    indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+}
+
+fn push_triangle(positions: &mut Vec<[f32; 3]>, indices: &mut Vec<u32>, a: Vec3, b: Vec3, c: Vec3) {
+    let Ok(base) = u32::try_from(positions.len()) else {
+        return;
+    };
+    positions.extend([a.to_array(), b.to_array(), c.to_array()]);
+    indices.extend([base, base + 1, base + 2]);
 }
 
 fn update_movement_readout(
@@ -416,7 +687,6 @@ fn update_order_presentation(
     outcome: Res<crate::simulation::CommandOutcome>,
     mut presentation: ResMut<OrderPresentation>,
     mut readouts: Query<&mut Text, With<OrderStatusReadout>>,
-    mut markers: Query<&mut Transform, With<DestinationMarker>>,
 ) {
     let version = simulation.structure_version();
     let selected = selection.single_selected_unit();
@@ -438,7 +708,7 @@ fn update_order_presentation(
     let order_view = selected.and_then(|id| simulation.order(id));
     if let Some(order) = order_view {
         presentation.status = Some(order.status());
-        presentation.destination = Some(order.destination());
+        presentation.destination = order.destination();
         presentation.remaining = Some(order.estimated_remaining(simulation.state()));
     }
 
@@ -456,24 +726,6 @@ fn update_order_presentation(
         && readout.as_str() != text
     {
         **readout = text;
-    }
-
-    let marker_pos = order_view.map(|order| {
-        let center = micro_hex_center_xz(order.destination());
-        let height = simulation
-            .tile(order.destination())
-            .map(|t| elevation_to_world_height(t.elevation()))
-            .unwrap_or(0.0)
-            + 0.15;
-        Vec3::new(center.x, height, center.y)
-    });
-
-    if let Ok(mut transform) = markers.single_mut() {
-        if let Some(pos) = marker_pos {
-            transform.translation = pos;
-        } else {
-            transform.translation = Vec3::new(0.0, -1000.0, 0.0);
-        }
     }
 }
 
@@ -501,10 +753,12 @@ fn order_status_text(
                 destination.q(),
                 destination.r()
             ),
-            Some(CommandResult::DestinationEqualsOrigin { destination, .. }) => format!(
-                "Order rejected: destination equals origin at q={}, r={}",
-                destination.q(),
-                destination.r()
+            Some(CommandResult::InvalidWaypoint {
+                waypoint, reason, ..
+            }) => format!(
+                "Order rejected: invalid waypoint at q={}, r={} ({reason:?})",
+                waypoint.q(),
+                waypoint.r()
             ),
             _ => "No active order".to_owned(),
         };
@@ -539,6 +793,7 @@ fn order_status_text(
 
 #[cfg(test)]
 mod tests {
+    use bevy::prelude::*;
     use ech_core::{Elevation, MicroHexCoord, MicroHexMap, MicroHexTile, TerrainClass};
     use ech_sim::{
         DEFAULT_PLANNING_HORIZON, FactionId, GameState, MovementProfile, TravelTicks, Unit, UnitId,
@@ -546,8 +801,10 @@ mod tests {
     };
 
     use super::{
-        MapHighlight, MovementPlanningSettings, MovementPreview, RoutePreview, format_travel_time,
-        map_highlight, movement_readout, query_route_preview,
+        MapHighlight, MovementPlanningSettings, MovementPreview, RouteArrowCache, RouteArrowConfig,
+        RouteArrowStamp, RouteArrowSurface, RoutePreview, build_route_mesh, format_travel_time,
+        map_highlight, movement_readout, query_route_preview, route_arrow_needs_rebuild,
+        route_world_position,
     };
 
     fn state() -> GameState {
@@ -623,7 +880,7 @@ mod tests {
     }
 
     #[test]
-    fn highlight_precedence_is_selected_unavailable_hover_route_then_base() {
+    fn route_paths_do_not_replace_terrain_materials() {
         let state = state();
         let start = MicroHexCoord::new(-2, 1);
         let destination = MicroHexCoord::new(-1, 1);
@@ -644,16 +901,16 @@ mod tests {
         };
 
         assert_eq!(
-            map_highlight(Some(start), Some(destination), start, &preview, None),
+            map_highlight(Some(start), Some(destination), start, &preview),
             MapHighlight::Selected
         );
         assert_eq!(
-            map_highlight(Some(start), Some(destination), destination, &preview, None),
+            map_highlight(Some(start), Some(destination), destination, &preview),
             MapHighlight::Hovered
         );
         assert_eq!(
-            map_highlight(None, None, start, &preview, None),
-            MapHighlight::Route
+            map_highlight(None, None, start, &preview),
+            MapHighlight::Base
         );
 
         let unavailable = MovementPreview {
@@ -661,7 +918,7 @@ mod tests {
             ..preview
         };
         assert_eq!(
-            map_highlight(None, Some(destination), destination, &unavailable, None),
+            map_highlight(None, Some(destination), destination, &unavailable),
             MapHighlight::HoveredUnavailable
         );
 
@@ -672,19 +929,12 @@ mod tests {
             ..unavailable.clone()
         };
         assert_eq!(
-            map_highlight(None, None, destination, &reachable_only, None),
+            map_highlight(None, None, destination, &reachable_only),
             MapHighlight::Base
         );
         assert_eq!(
-            map_highlight(None, None, MicroHexCoord::new(9, 9), &reachable_only, None),
+            map_highlight(None, None, MicroHexCoord::new(9, 9), &reachable_only),
             MapHighlight::Base
-        );
-
-        // An issued route highlights its remaining path.
-        let issued_path = [start, destination];
-        assert_eq!(
-            map_highlight(None, None, destination, &reachable_only, Some(&issued_path)),
-            MapHighlight::Route
         );
     }
 
@@ -703,5 +953,64 @@ mod tests {
             movement_readout(Some(destination), TravelTicks::new(96), &preview),
             "Route preview: q=-1, r=1\nEstimated travel: 1h 30m (6 ticks)\nPlanning horizon: 24h"
         );
+    }
+
+    #[test]
+    fn route_geometry_is_deterministic_and_uses_terrain_height_offset() {
+        let state = state();
+        let config = RouteArrowConfig::default();
+        let path = [MicroHexCoord::new(-2, 1), MicroHexCoord::new(-1, 1)];
+        let first = build_route_mesh(&state, &path, &[path[1]], &config);
+        let second = build_route_mesh(&state, &path, &[path[1]], &config);
+        assert_eq!(
+            first.attribute(Mesh::ATTRIBUTE_POSITION),
+            second.attribute(Mesh::ATTRIBUTE_POSITION)
+        );
+        let destination = route_world_position(&state, path[1], &config).unwrap();
+        assert_eq!(
+            destination.y,
+            crate::terrain::elevation_to_world_height(
+                state.map().get(path[1]).unwrap().elevation()
+            ) + config.terrain_height_offset
+        );
+        let positions = first
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        // One quad, one arrowhead, and one four-vertex waypoint diamond.
+        assert_eq!(positions.len(), 11);
+    }
+
+    #[test]
+    fn route_arrow_rebuild_is_change_driven() {
+        let stamp = RouteArrowStamp {
+            selected: Some(UnitId::new(1)),
+            preview_path: vec![MicroHexCoord::new(0, 0)],
+            unit_coordinate: Some(MicroHexCoord::new(0, 0)),
+            plan_revision: Some(7),
+            status: Some(ech_sim::OrderStatus::Moving),
+        };
+        let mut cache = RouteArrowCache::default();
+        assert!(route_arrow_needs_rebuild(&cache, &stamp, false));
+        cache.stamp = Some(stamp.clone());
+        assert!(!route_arrow_needs_rebuild(&cache, &stamp, false));
+        assert!(route_arrow_needs_rebuild(&cache, &stamp, true));
+    }
+
+    #[test]
+    fn route_presentation_uses_two_batched_entities() {
+        let mut app = App::new();
+        app.insert_resource(Assets::<Mesh>::default());
+        app.insert_resource(Assets::<StandardMaterial>::default());
+        app.insert_resource(RouteArrowConfig::default());
+        app.add_systems(Startup, super::setup_movement_presentation);
+        app.update();
+        let surfaces = app
+            .world_mut()
+            .query::<&RouteArrowSurface>()
+            .iter(app.world())
+            .count();
+        assert_eq!(surfaces, 2);
     }
 }

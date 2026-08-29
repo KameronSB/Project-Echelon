@@ -51,6 +51,7 @@ The first vertical slice includes:
 - A compact flat authoritative Order of Battle with on-map division headquarters.
 - A provisional Force, Army, Corps, Division command hierarchy with independent-command capability and non-destructive operational assignments.
 - Deterministic client-local unit selection, formation selection, cached command-OOB browsing, and formation-summary presentation.
+- Deterministic authoritative queued movement waypoints with change-driven batched arrow presentation and role-driven provisional counters.
 
 The first vertical slice does not include:
 
