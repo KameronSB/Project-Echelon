@@ -1,5 +1,6 @@
 mod camera;
 mod clock;
+mod command_lines;
 mod map_layout;
 mod movement;
 mod oob_panel;
@@ -43,6 +44,7 @@ fn main() {
             movement::MovementPresentationPlugin,
             units::UnitPresentationPlugin,
             reachability::ReachabilityPlugin,
+            command_lines::CommandLinesPlugin,
         ))
         .run();
 }

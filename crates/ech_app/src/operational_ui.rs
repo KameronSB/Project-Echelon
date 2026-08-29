@@ -74,6 +74,10 @@ pub(crate) struct InspectorState {
 }
 
 impl InspectorState {
+    pub(crate) const fn focus(&self) -> InspectorFocus {
+        self.focus
+    }
+
     pub(crate) fn focus_formation(&mut self) {
         self.focus = InspectorFocus::Formation;
     }
@@ -568,7 +572,10 @@ mod tests {
     use super::*;
     use crate::simulation::SimulationResource;
     use ech_core::{SyntheticMapConfig, generate_synthetic_map};
-    use ech_sim::{CommandResult, FactionId, FormationId, GameCommand, build_provisional_scenario};
+    use ech_sim::{
+        CommandResult, FactionId, FormationId, GameCommand, MovementProfile, Unit,
+        build_provisional_scenario,
+    };
 
     fn simulation() -> SimulationResource {
         SimulationResource::new(
@@ -624,8 +631,23 @@ mod tests {
 
     #[test]
     fn moving_and_blocked_counts_follow_authoritative_orders() {
-        let mut simulation = simulation();
         let destination = ech_core::MicroHexCoord::new(-2, -2);
+        let mut state = build_provisional_scenario(
+            generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap(),
+        )
+        .unwrap();
+        for id in 9001..=9003 {
+            state
+                .insert_unit(Unit::new(
+                    UnitId::new(id),
+                    FactionId::SideA,
+                    format!("STACK-{id}"),
+                    destination,
+                    MovementProfile::ProvisionalGround,
+                ))
+                .unwrap();
+        }
+        let mut simulation = SimulationResource::new(state);
         for unit_id in [UnitId::new(1001), UnitId::new(1002)] {
             assert!(matches!(
                 simulation.apply_command(&GameCommand::ReplaceMovementPlan {

@@ -1,15 +1,18 @@
+use std::collections::BTreeMap;
+
 use bevy::{
     asset::RenderAssetUsages, mesh::Indices, prelude::*, render::render_resource::PrimitiveTopology,
 };
 use ech_core::MicroHexCoord;
 use ech_sim::{
-    CommandResult, DEFAULT_PLANNING_HORIZON, GameState, InvalidDestinationReason,
+    CommandResult, DEFAULT_PLANNING_HORIZON, FactionId, GameState, InvalidDestinationReason,
     MINUTES_PER_SIMULATION_TICK, OrderStatus, PlannedRoute, ReachableArea, RoutePlan, TravelTicks,
-    UnitId, plan_route, reachable_area,
+    UNBOUNDED_ROUTE_HORIZON, UnitId, plan_route, plan_route_from, reachable_area,
 };
 
 use crate::{
     map_layout::micro_hex_center_xz,
+    operational_ui::FormationSelection,
     selection::{MapSelection, SelectionResolved},
     simulation::SimulationResource,
     terrain::{TerrainTile, elevation_to_world_height},
@@ -27,6 +30,9 @@ impl Plugin for MovementPresentationPlugin {
             .init_resource::<OrderPresentation>()
             .init_resource::<RouteArrowConfig>()
             .init_resource::<RouteArrowCache>()
+            .init_resource::<RouteDisplayPolicy>()
+            .init_resource::<RouteOwnershipPolicy>()
+            .init_resource::<RouteLayerAssets>()
             .add_systems(Startup, setup_movement_presentation)
             .add_systems(
                 PostUpdate,
@@ -120,12 +126,17 @@ struct OrderStatusReadout;
 pub(crate) struct RouteArrowConfig {
     pub(crate) ribbon_width: f32,
     pub(crate) arrowhead_size: f32,
-    pub(crate) terrain_height_offset: f32,
+    pub(crate) route_clearance: f32,
+    pub(crate) counter_clearance: f32,
+    pub(crate) marker_clearance: f32,
     pub(crate) waypoint_marker_size: f32,
     pub(crate) preview_colour: Color,
     pub(crate) waiting_colour: Color,
     pub(crate) moving_colour: Color,
     pub(crate) blocked_colour: Color,
+    pub(crate) queued_colour: Color,
+    pub(crate) medium_colour: Color,
+    pub(crate) subdued_colour: Color,
 }
 
 impl Default for RouteArrowConfig {
@@ -133,12 +144,17 @@ impl Default for RouteArrowConfig {
         Self {
             ribbon_width: 0.16,
             arrowhead_size: 0.42,
-            terrain_height_offset: 0.12,
+            route_clearance: 0.18,
+            counter_clearance: 0.78,
+            marker_clearance: 0.035,
             waypoint_marker_size: 0.26,
             preview_colour: Color::srgb(0.3, 0.82, 1.0),
             waiting_colour: Color::srgb(1.0, 0.78, 0.2),
             moving_colour: Color::srgb(0.2, 0.95, 0.45),
             blocked_colour: Color::srgb(1.0, 0.18, 0.12),
+            queued_colour: Color::srgb(0.55, 0.92, 1.0),
+            medium_colour: Color::srgb(0.35, 0.78, 0.55),
+            subdued_colour: Color::srgba(0.45, 0.65, 0.5, 0.72),
         }
     }
 }
@@ -154,17 +170,98 @@ impl RouteArrowConfig {
         if !self.waypoint_marker_size.is_finite() || self.waypoint_marker_size <= 0.0 {
             return Err("waypoint marker size must be positive");
         }
-        if !self.terrain_height_offset.is_finite() || self.terrain_height_offset < 0.0 {
-            return Err("terrain height offset must be finite and non-negative");
+        for (name, value) in [
+            ("route clearance", self.route_clearance),
+            ("counter clearance", self.counter_clearance),
+            ("marker clearance", self.marker_clearance),
+        ] {
+            if !value.is_finite() || value < 0.0 {
+                return Err(match name {
+                    "route clearance" => "route clearance must be finite and non-negative",
+                    "counter clearance" => "counter clearance must be finite and non-negative",
+                    _ => "marker clearance must be finite and non-negative",
+                });
+            }
         }
         Ok(())
     }
 }
 
-#[derive(Clone, Copy, Component, Debug, Eq, PartialEq)]
-enum RouteArrowSurface {
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Resource)]
+#[allow(dead_code)] // Reserved client-local policy choices; the provisional UI uses the default.
+pub(crate) enum RouteDisplayPolicy {
+    SelectedOnly,
+    SelectedFormation,
+    #[default]
+    AllLocallyControlledActiveOrders,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum RouteEmphasis {
+    Selected,
+    Formation,
+    Local,
+}
+
+fn route_emphasis(
+    policy: RouteDisplayPolicy,
+    unit: UnitId,
+    selected: Option<UnitId>,
+    in_selected_formation: bool,
+) -> Option<RouteEmphasis> {
+    if selected == Some(unit) {
+        return Some(RouteEmphasis::Selected);
+    }
+    match policy {
+        RouteDisplayPolicy::SelectedOnly => None,
+        RouteDisplayPolicy::SelectedFormation if in_selected_formation => {
+            Some(RouteEmphasis::Formation)
+        }
+        RouteDisplayPolicy::SelectedFormation => None,
+        RouteDisplayPolicy::AllLocallyControlledActiveOrders if in_selected_formation => {
+            Some(RouteEmphasis::Formation)
+        }
+        RouteDisplayPolicy::AllLocallyControlledActiveOrders => Some(RouteEmphasis::Local),
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Resource)]
+struct RouteOwnershipPolicy {
+    side_a_locally_controlled: bool,
+    side_b_locally_controlled: bool,
+}
+
+impl Default for RouteOwnershipPolicy {
+    fn default() -> Self {
+        Self {
+            // The provisional sandbox allows the local user to command either
+            // side. A future player/ownership boundary can narrow this without
+            // changing authoritative movement plans.
+            side_a_locally_controlled: true,
+            side_b_locally_controlled: true,
+        }
+    }
+}
+
+impl RouteOwnershipPolicy {
+    fn permits(self, faction: FactionId) -> bool {
+        match faction {
+            FactionId::SideA => self.side_a_locally_controlled,
+            FactionId::SideB => self.side_b_locally_controlled,
+        }
+    }
+}
+
+#[derive(Clone, Component, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum RouteLayerKind {
     Preview,
-    Active,
+    SelectedActive,
+    SelectedQueued,
+    SelectedWaypoints,
+    SelectedBlocked,
+    FormationActive,
+    LocalActive,
+    LocalBlocked,
 }
 
 #[derive(Resource)]
@@ -173,27 +270,107 @@ struct RouteArrowMaterials {
     waiting: Handle<StandardMaterial>,
     moving: Handle<StandardMaterial>,
     blocked: Handle<StandardMaterial>,
+    queued: Handle<StandardMaterial>,
+    medium: Handle<StandardMaterial>,
+    subdued: Handle<StandardMaterial>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct DisplayPlanKey {
+    unit: UnitId,
+    plan_revision: u64,
+    unit_coordinate: MicroHexCoord,
+    occupancy_revision: u64,
+    map_revision: u64,
+    movement_rule_revision: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum DisplayRouteLegKind {
+    Active,
+    Queued,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct DisplayRouteLeg {
+    kind: DisplayRouteLegKind,
+    coordinates: Vec<MicroHexCoord>,
+}
+
+/// Read-only complete presentation of an authoritative one-leg-at-a-time plan.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct DisplayMovementPlan {
+    key: DisplayPlanKey,
+    legs: Vec<DisplayRouteLeg>,
+    waypoints: Vec<MicroHexCoord>,
+    blocked_endpoint: Option<MicroHexCoord>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 struct RouteArrowStamp {
+    policy: RouteDisplayPolicy,
+    locally_controlled_factions: (bool, bool),
     selected: Option<UnitId>,
+    selected_formation: Option<ech_sim::FormationId>,
     preview_path: Vec<MicroHexCoord>,
-    unit_coordinate: Option<MicroHexCoord>,
-    plan_revision: Option<u64>,
-    status: Option<OrderStatus>,
+    permitted_plans: Vec<(UnitId, u64, MicroHexCoord, OrderStatus)>,
+    occupancy_revision: u64,
+    map_revision: u64,
+    movement_rule_revision: u64,
 }
 
 #[derive(Default, Resource)]
 struct RouteArrowCache {
     stamp: Option<RouteArrowStamp>,
     rebuild_count: u64,
+    display_plans: BTreeMap<UnitId, DisplayMovementPlan>,
+}
+
+struct RouteLayerAsset {
+    entity: Entity,
+    mesh: Handle<Mesh>,
+}
+
+#[derive(Default, Resource)]
+struct RouteLayerAssets {
+    layers: BTreeMap<RouteLayerKind, RouteLayerAsset>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+struct RouteMeshData {
+    positions: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+    indices: Vec<u32>,
+}
+
+impl RouteMeshData {
+    fn is_valid(&self) -> bool {
+        !self.positions.is_empty()
+            && self.positions.len() == self.normals.len()
+            && !self.indices.is_empty()
+            && self.indices.len().is_multiple_of(3)
+            && self
+                .indices
+                .iter()
+                .all(|&index| (index as usize) < self.positions.len())
+    }
+
+    fn into_mesh(self) -> Option<Mesh> {
+        self.is_valid().then(|| {
+            Mesh::new(
+                PrimitiveTopology::TriangleList,
+                RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD,
+            )
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
+            .with_inserted_indices(Indices::U32(self.indices))
+        })
+    }
 }
 
 fn setup_movement_presentation(
     mut commands: Commands,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut meshes: ResMut<Assets<Mesh>>,
     config: Res<RouteArrowConfig>,
 ) {
     if let Err(reason) = config.validate() {
@@ -222,32 +399,15 @@ fn setup_movement_presentation(
         waiting: route_material(&mut materials, config.waiting_colour),
         moving: route_material(&mut materials, config.moving_colour),
         blocked: route_material(&mut materials, config.blocked_colour),
+        queued: route_material(&mut materials, config.queued_colour),
+        medium: route_material(&mut materials, config.medium_colour),
+        subdued: route_material(&mut materials, config.subdued_colour),
     };
-    for surface in [RouteArrowSurface::Preview, RouteArrowSurface::Active] {
-        commands.spawn((
-            Name::new(match surface {
-                RouteArrowSurface::Preview => "Movement route preview",
-                RouteArrowSurface::Active => "Authoritative movement route",
-            }),
-            Mesh3d(meshes.add(empty_route_mesh())),
-            MeshMaterial3d(match surface {
-                RouteArrowSurface::Preview => route_materials.preview.clone(),
-                RouteArrowSurface::Active => route_materials.waiting.clone(),
-            }),
-            Transform::default(),
-            Visibility::Hidden,
-            surface,
-        ));
-    }
     commands.insert_resource(route_materials);
 
     commands.spawn((
         Name::new("Movement route readout"),
-        Text::new(movement_readout(
-            None,
-            DEFAULT_PLANNING_HORIZON,
-            &RoutePreview::NoSelectedUnit,
-        )),
+        Text::new(movement_readout(None, &RoutePreview::NoSelectedUnit)),
         TextFont {
             font_size: FontSize::Px(18.0),
             ..default()
@@ -308,7 +468,12 @@ fn update_movement_preview(
     preview.route = if selection_count > 1 {
         RoutePreview::GroupMovementDeferred
     } else {
-        query_route_preview(simulation.state(), selected_unit, hovered, settings.horizon)
+        query_route_preview(
+            simulation.state(),
+            selected_unit,
+            hovered,
+            UNBOUNDED_ROUTE_HORIZON,
+        )
     };
     preview.selected_unit = selected_unit;
     preview.selection_count = selection_count;
@@ -406,45 +571,64 @@ fn route_material(
     })
 }
 
-fn empty_route_mesh() -> Mesh {
-    Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD,
-    )
-    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, Vec::<[f32; 3]>::new())
-    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, Vec::<[f32; 3]>::new())
-    .with_inserted_indices(Indices::U32(Vec::new()))
-}
-
 #[allow(clippy::too_many_arguments)]
 fn update_route_arrows(
+    mut commands: Commands,
     selection: Res<MapSelection>,
+    formation_selection: Res<FormationSelection>,
     preview: Res<MovementPreview>,
     simulation: Res<SimulationResource>,
     config: Res<RouteArrowConfig>,
+    display_policy: Res<RouteDisplayPolicy>,
+    ownership: Res<RouteOwnershipPolicy>,
     route_materials: Res<RouteArrowMaterials>,
     mut cache: ResMut<RouteArrowCache>,
+    mut layers: ResMut<RouteLayerAssets>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut surfaces: Query<(
-        &RouteArrowSurface,
-        &Mesh3d,
-        &mut MeshMaterial3d<StandardMaterial>,
-        &mut Visibility,
-    )>,
+    mut layer_query: Query<(&mut MeshMaterial3d<StandardMaterial>, &mut Visibility)>,
 ) {
+    if !selection.is_changed()
+        && !formation_selection.is_changed()
+        && !preview.is_changed()
+        && !simulation.is_changed()
+        && !config.is_changed()
+        && !display_policy.is_changed()
+        && !ownership.is_changed()
+    {
+        return;
+    }
+
     let selected = selection.single_selected_unit();
     let preview_path = match &preview.route {
         RoutePreview::Found(route) => route.path().to_vec(),
         _ => Vec::new(),
     };
-    let unit_coordinate = selected.and_then(|id| simulation.unit(id).map(|unit| unit.position()));
-    let plan = selected.and_then(|id| simulation.order(id));
+    let state = simulation.state();
+    let permitted_plans = state
+        .orders()
+        .filter_map(|plan| {
+            let unit = state.unit(plan.unit_id())?;
+            (plan.status().is_active() && ownership.permits(unit.faction())).then_some((
+                plan.unit_id(),
+                plan.revision(),
+                unit.position(),
+                plan.status(),
+            ))
+        })
+        .collect::<Vec<_>>();
     let stamp = RouteArrowStamp {
+        policy: *display_policy,
+        locally_controlled_factions: (
+            ownership.side_a_locally_controlled,
+            ownership.side_b_locally_controlled,
+        ),
         selected,
+        selected_formation: formation_selection.selected(),
         preview_path: preview_path.clone(),
-        unit_coordinate,
-        plan_revision: plan.map(|plan| plan.revision()),
-        status: plan.map(|plan| plan.status()),
+        permitted_plans,
+        occupancy_revision: state.occupancy_revision(),
+        map_revision: state.map_revision(),
+        movement_rule_revision: state.movement_rule_revision(),
     };
     if !route_arrow_needs_rebuild(&cache, &stamp, config.is_changed()) {
         return;
@@ -452,47 +636,153 @@ fn update_route_arrows(
     cache.stamp = Some(stamp);
     cache.rebuild_count = cache.rebuild_count.saturating_add(1);
 
-    let active_path = plan.map_or(&[][..], |plan| plan.remaining_path());
-    let waypoints = plan
-        .map(|plan| {
-            plan.waypoints()
-                .map(|waypoint| waypoint.coordinate())
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    let active_visible = plan.is_some_and(|plan| {
-        plan.status().is_active() && (!active_path.is_empty() || !waypoints.is_empty())
+    let selected_formation_units = formation_selection.selected().map_or_else(Vec::new, |id| {
+        let mut ids = state.oob().descendant_unit_ids(id);
+        if let Some(hq) = state
+            .oob()
+            .formation(id)
+            .and_then(|record| record.hq_unit())
+        {
+            ids.push(hq);
+            ids.sort_unstable();
+            ids.dedup();
+        }
+        ids
     });
-    let active_material = match plan.map(|plan| plan.status()) {
+
+    let mut preview_geometry = RouteMeshData::default();
+    append_route_ribbon(
+        state,
+        &preview_path,
+        &config,
+        true,
+        true,
+        &mut preview_geometry,
+    );
+    let mut selected_active = RouteMeshData::default();
+    let mut selected_queued = RouteMeshData::default();
+    let mut selected_waypoints = RouteMeshData::default();
+    let mut selected_blocked = RouteMeshData::default();
+    let mut formation_active = RouteMeshData::default();
+    let mut local_active = RouteMeshData::default();
+    let mut local_blocked = RouteMeshData::default();
+    let mut selected_status = None;
+
+    let visible_plans = cache
+        .stamp
+        .as_ref()
+        .expect("stamp was set")
+        .permitted_plans
+        .clone();
+    for (unit_id, _, _, status) in visible_plans {
+        let Some(plan) = state.order(unit_id) else {
+            continue;
+        };
+        let in_selected_formation = selected_formation_units.binary_search(&unit_id).is_ok();
+        if route_emphasis(*display_policy, unit_id, selected, in_selected_formation)
+            == Some(RouteEmphasis::Selected)
+        {
+            selected_status = Some(status);
+            let display = cached_display_plan(&mut cache.display_plans, state, unit_id, plan);
+            if let Some(active) = display
+                .legs
+                .iter()
+                .find(|leg| leg.kind == DisplayRouteLegKind::Active)
+            {
+                append_route_ribbon(
+                    state,
+                    &active.coordinates,
+                    &config,
+                    true,
+                    true,
+                    &mut selected_active,
+                );
+            }
+            let queued = connected_queued_coordinates(&display.legs);
+            append_route_ribbon(state, &queued, &config, false, true, &mut selected_queued);
+            append_waypoint_markers(state, &display.waypoints, &config, &mut selected_waypoints);
+            if let Some(blocked) = display.blocked_endpoint {
+                append_blocked_marker(state, blocked, &config, &mut selected_blocked);
+            }
+            continue;
+        }
+
+        let path = plan.remaining_path();
+        if path.len() < 2 {
+            if status == OrderStatus::Blocked
+                && let Some(destination) = plan.destination()
+            {
+                append_blocked_marker(state, destination, &config, &mut local_blocked);
+            }
+            continue;
+        }
+        match route_emphasis(*display_policy, unit_id, selected, in_selected_formation) {
+            Some(RouteEmphasis::Formation) => {
+                append_route_ribbon(state, path, &config, true, true, &mut formation_active);
+            }
+            Some(RouteEmphasis::Local) => {
+                append_route_ribbon(state, path, &config, true, true, &mut local_active);
+            }
+            Some(RouteEmphasis::Selected) | None => {}
+        }
+    }
+
+    let selected_material = match selected_status {
         Some(OrderStatus::Blocked) => route_materials.blocked.clone(),
         Some(OrderStatus::Moving) => route_materials.moving.clone(),
         _ => route_materials.waiting.clone(),
     };
-
-    for (surface, mesh_handle, mut material, mut visibility) in &mut surfaces {
-        let (path, markers, visible, desired_material) = match surface {
-            RouteArrowSurface::Preview => (
-                preview_path.as_slice(),
-                &[][..],
-                !preview_path.is_empty(),
-                route_materials.preview.clone(),
-            ),
-            RouteArrowSurface::Active => (
-                active_path,
-                waypoints.as_slice(),
-                active_visible,
-                active_material.clone(),
-            ),
-        };
-        if let Some(mut mesh) = meshes.get_mut(&mesh_handle.0) {
-            *mesh = build_route_mesh(simulation.state(), path, markers, &config);
-        }
-        material.0 = desired_material;
-        *visibility = if visible {
-            Visibility::Visible
-        } else {
-            Visibility::Hidden
-        };
+    for (kind, geometry, material) in [
+        (
+            RouteLayerKind::Preview,
+            preview_geometry,
+            route_materials.preview.clone(),
+        ),
+        (
+            RouteLayerKind::SelectedActive,
+            selected_active,
+            selected_material,
+        ),
+        (
+            RouteLayerKind::SelectedQueued,
+            selected_queued,
+            route_materials.queued.clone(),
+        ),
+        (
+            RouteLayerKind::SelectedWaypoints,
+            selected_waypoints,
+            route_materials.queued.clone(),
+        ),
+        (
+            RouteLayerKind::SelectedBlocked,
+            selected_blocked,
+            route_materials.blocked.clone(),
+        ),
+        (
+            RouteLayerKind::FormationActive,
+            formation_active,
+            route_materials.medium.clone(),
+        ),
+        (
+            RouteLayerKind::LocalActive,
+            local_active,
+            route_materials.subdued.clone(),
+        ),
+        (
+            RouteLayerKind::LocalBlocked,
+            local_blocked,
+            route_materials.blocked.clone(),
+        ),
+    ] {
+        update_route_layer(
+            &mut commands,
+            &mut layers,
+            &mut meshes,
+            &mut layer_query,
+            kind,
+            geometry,
+            material,
+        );
     }
 }
 
@@ -504,100 +794,341 @@ fn route_arrow_needs_rebuild(
     config_changed || cache.stamp.as_ref() != Some(stamp)
 }
 
-fn build_route_mesh(
+fn cached_display_plan<'a>(
+    plans: &'a mut BTreeMap<UnitId, DisplayMovementPlan>,
     state: &GameState,
-    path: &[MicroHexCoord],
-    waypoint_markers: &[MicroHexCoord],
-    config: &RouteArrowConfig,
-) -> Mesh {
-    let mut positions = Vec::<[f32; 3]>::new();
-    let mut indices = Vec::<u32>::new();
-    let points = path
-        .iter()
-        .filter_map(|&coordinate| route_world_position(state, coordinate, config))
-        .collect::<Vec<_>>();
-    for pair in points.windows(2) {
-        let from = pair[0];
-        let to = pair[1];
-        let direction = Vec2::new(to.x - from.x, to.z - from.z).normalize_or_zero();
-        let side = Vec3::new(-direction.y, 0.0, direction.x) * config.ribbon_width * 0.5;
-        push_quad(
-            &mut positions,
-            &mut indices,
-            from - side,
-            from + side,
-            to + side,
-            to - side,
-        );
+    unit_id: UnitId,
+    plan: &ech_sim::MovementPlan,
+) -> &'a DisplayMovementPlan {
+    let unit_coordinate = state
+        .unit(unit_id)
+        .map_or(MicroHexCoord::new(0, 0), |unit| unit.position());
+    let key = DisplayPlanKey {
+        unit: unit_id,
+        plan_revision: plan.revision(),
+        unit_coordinate,
+        occupancy_revision: state.occupancy_revision(),
+        map_revision: state.map_revision(),
+        movement_rule_revision: state.movement_rule_revision(),
+    };
+    let stale = plans.get(&unit_id).is_none_or(|cached| cached.key != key);
+    if stale {
+        plans.insert(unit_id, build_display_movement_plan(state, plan, key));
     }
-    if let [.., previous, destination] = points.as_slice() {
-        let direction =
-            Vec2::new(destination.x - previous.x, destination.z - previous.z).normalize_or_zero();
-        let back = Vec3::new(direction.x, 0.0, direction.y) * config.arrowhead_size;
-        let side = Vec3::new(-direction.y, 0.0, direction.x) * config.arrowhead_size * 0.65;
-        push_triangle(
-            &mut positions,
-            &mut indices,
-            *destination,
-            *destination - back + side,
-            *destination - back - side,
-        );
-    }
-    for &coordinate in waypoint_markers {
-        if let Some(center) = route_world_position(state, coordinate, config) {
-            let radius = config.waypoint_marker_size * 0.5;
-            push_quad(
-                &mut positions,
-                &mut indices,
-                center + Vec3::new(0.0, 0.01, -radius),
-                center + Vec3::new(radius, 0.01, 0.0),
-                center + Vec3::new(0.0, 0.01, radius),
-                center + Vec3::new(-radius, 0.01, 0.0),
-            );
-        }
-    }
-    let normals = vec![[0.0, 1.0, 0.0]; positions.len()];
-    empty_route_mesh()
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-        .with_inserted_indices(Indices::U32(indices))
+    plans.get(&unit_id).expect("display plan was inserted")
 }
 
-fn route_world_position(
+fn build_display_movement_plan(
+    state: &GameState,
+    plan: &ech_sim::MovementPlan,
+    key: DisplayPlanKey,
+) -> DisplayMovementPlan {
+    let waypoints = plan
+        .waypoints()
+        .map(|waypoint| waypoint.coordinate())
+        .collect::<Vec<_>>();
+    let mut legs = Vec::new();
+    let mut blocked_endpoint = None;
+    let mut cursor = key.unit_coordinate;
+    let mut queued_start = 0;
+    if let Some(active) = plan.active_route() {
+        let coordinates = active.remaining_path().to_vec();
+        if let Some(&end) = coordinates.last() {
+            cursor = end;
+        }
+        if coordinates.len() >= 2 {
+            legs.push(DisplayRouteLeg {
+                kind: DisplayRouteLegKind::Active,
+                coordinates,
+            });
+        }
+        queued_start = usize::from(!waypoints.is_empty());
+    }
+    for &destination in waypoints.iter().skip(queued_start) {
+        match plan_route_from(
+            state,
+            plan.unit_id(),
+            cursor,
+            destination,
+            UNBOUNDED_ROUTE_HORIZON,
+        ) {
+            Ok(RoutePlan::Found(route)) if route.path().first() == Some(&cursor) => {
+                let coordinates = route.path().to_vec();
+                cursor = destination;
+                if coordinates.len() >= 2 {
+                    legs.push(DisplayRouteLeg {
+                        kind: DisplayRouteLegKind::Queued,
+                        coordinates,
+                    });
+                }
+            }
+            _ => {
+                blocked_endpoint = Some(destination);
+                break;
+            }
+        }
+    }
+    DisplayMovementPlan {
+        key,
+        legs,
+        waypoints,
+        blocked_endpoint,
+    }
+}
+
+fn connected_queued_coordinates(legs: &[DisplayRouteLeg]) -> Vec<MicroHexCoord> {
+    let mut coordinates = Vec::new();
+    for leg in legs
+        .iter()
+        .filter(|leg| leg.kind == DisplayRouteLegKind::Queued)
+    {
+        if coordinates.is_empty() {
+            coordinates.extend_from_slice(&leg.coordinates);
+        } else if coordinates.last() == leg.coordinates.first() {
+            coordinates.extend_from_slice(&leg.coordinates[1..]);
+        } else {
+            break;
+        }
+    }
+    coordinates
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_route_layer(
+    commands: &mut Commands,
+    layers: &mut RouteLayerAssets,
+    meshes: &mut Assets<Mesh>,
+    query: &mut Query<(&mut MeshMaterial3d<StandardMaterial>, &mut Visibility)>,
+    kind: RouteLayerKind,
+    geometry: RouteMeshData,
+    material: Handle<StandardMaterial>,
+) {
+    if !geometry.is_valid() {
+        if let Some(layer) = layers.layers.get(&kind)
+            && let Ok((_, mut visibility)) = query.get_mut(layer.entity)
+        {
+            *visibility = Visibility::Hidden;
+        }
+        return;
+    }
+    let mesh = geometry.into_mesh().expect("validated route geometry");
+    if let Some(layer) = layers.layers.get(&kind) {
+        if let Some(mut existing) = meshes.get_mut(&layer.mesh) {
+            *existing = mesh;
+        }
+        if let Ok((mut existing_material, mut visibility)) = query.get_mut(layer.entity) {
+            existing_material.0 = material;
+            *visibility = Visibility::Visible;
+        }
+    } else {
+        let handle = meshes.add(mesh);
+        let entity = commands
+            .spawn((
+                Name::new(format!("Route layer {kind:?}")),
+                Mesh3d(handle.clone()),
+                MeshMaterial3d(material),
+                Transform::default(),
+                Visibility::Visible,
+                kind,
+            ))
+            .id();
+        layers.layers.insert(
+            kind,
+            RouteLayerAsset {
+                entity,
+                mesh: handle,
+            },
+        );
+    }
+}
+
+fn append_route_ribbon(
+    state: &GameState,
+    path: &[MicroHexCoord],
+    config: &RouteArrowConfig,
+    trim_start: bool,
+    arrowhead: bool,
+    geometry: &mut RouteMeshData,
+) {
+    let mut points = terrain_clear_route_points(state, path, config);
+    if points.len() < 2 {
+        return;
+    }
+    if trim_start {
+        let first_direction = horizontal_direction(points[0], points[1]);
+        let first_edge_length = points[0].distance(points[1]);
+        points[0] += first_direction * config.counter_clearance.min(first_edge_length * 0.55);
+    }
+    let half_width = config.ribbon_width * 0.5;
+    let mut left = Vec::with_capacity(points.len());
+    let mut right = Vec::with_capacity(points.len());
+    for index in 0..points.len() {
+        let side = if index == 0 {
+            perpendicular(horizontal_direction(points[0], points[1])) * half_width
+        } else if index + 1 == points.len() {
+            perpendicular(horizontal_direction(points[index - 1], points[index])) * half_width
+        } else {
+            let incoming = perpendicular(horizontal_direction(points[index - 1], points[index]));
+            let outgoing = perpendicular(horizontal_direction(points[index], points[index + 1]));
+            let miter = (incoming + outgoing).normalize_or_zero();
+            let denominator = miter.dot(outgoing).abs().max(0.5);
+            miter * (half_width / denominator).min(half_width * 2.0)
+        };
+        left.push(points[index] + side);
+        right.push(points[index] - side);
+    }
+    for index in 0..points.len() - 1 {
+        push_quad(
+            geometry,
+            left[index],
+            right[index],
+            right[index + 1],
+            left[index + 1],
+        );
+    }
+    if arrowhead {
+        let destination = *points.last().expect("at least two points");
+        let previous = points[points.len() - 2];
+        let direction = horizontal_direction(previous, destination);
+        let back = direction * config.arrowhead_size;
+        let side = perpendicular(direction) * config.arrowhead_size * 0.65;
+        push_triangle(
+            geometry,
+            destination,
+            destination - back + side,
+            destination - back - side,
+        );
+    }
+}
+
+fn terrain_clear_route_points(
+    state: &GameState,
+    path: &[MicroHexCoord],
+    config: &RouteArrowConfig,
+) -> Vec<Vec3> {
+    path.iter()
+        .enumerate()
+        .filter_map(|(index, &coordinate)| {
+            let current = state.map().get(coordinate)?;
+            let mut height = elevation_to_world_height(current.elevation());
+            for neighbour in [
+                index.checked_sub(1),
+                (index + 1 < path.len()).then_some(index + 1),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if let Some(tile) = state.map().get(path[neighbour]) {
+                    height = height.max(elevation_to_world_height(tile.elevation()));
+                }
+            }
+            let center = micro_hex_center_xz(coordinate);
+            Some(Vec3::new(
+                center.x,
+                height + config.route_clearance,
+                center.y,
+            ))
+        })
+        .collect()
+}
+
+fn horizontal_direction(from: Vec3, to: Vec3) -> Vec3 {
+    Vec3::new(to.x - from.x, 0.0, to.z - from.z).normalize_or_zero()
+}
+
+fn perpendicular(direction: Vec3) -> Vec3 {
+    Vec3::new(-direction.z, 0.0, direction.x)
+}
+
+fn append_waypoint_markers(
+    state: &GameState,
+    waypoints: &[MicroHexCoord],
+    config: &RouteArrowConfig,
+    geometry: &mut RouteMeshData,
+) {
+    let radius = config.waypoint_marker_size * 0.5;
+    for &coordinate in waypoints {
+        let Some(tile) = state.map().get(coordinate) else {
+            continue;
+        };
+        let center_xz = micro_hex_center_xz(coordinate);
+        let center = Vec3::new(
+            center_xz.x,
+            elevation_to_world_height(tile.elevation())
+                + config.route_clearance
+                + config.marker_clearance,
+            center_xz.y,
+        );
+        push_quad(
+            geometry,
+            center + Vec3::new(0.0, 0.0, -radius),
+            center + Vec3::new(radius, 0.0, 0.0),
+            center + Vec3::new(0.0, 0.0, radius),
+            center + Vec3::new(-radius, 0.0, 0.0),
+        );
+    }
+}
+
+fn append_blocked_marker(
     state: &GameState,
     coordinate: MicroHexCoord,
     config: &RouteArrowConfig,
-) -> Option<Vec3> {
-    let tile = state.map().get(coordinate)?;
-    let center = micro_hex_center_xz(coordinate);
-    Some(Vec3::new(
-        center.x,
-        elevation_to_world_height(tile.elevation()) + config.terrain_height_offset,
-        center.y,
-    ))
-}
-
-fn push_quad(
-    positions: &mut Vec<[f32; 3]>,
-    indices: &mut Vec<u32>,
-    a: Vec3,
-    b: Vec3,
-    c: Vec3,
-    d: Vec3,
+    geometry: &mut RouteMeshData,
 ) {
-    let Ok(base) = u32::try_from(positions.len()) else {
+    let Some(tile) = state.map().get(coordinate) else {
         return;
     };
-    positions.extend([a.to_array(), b.to_array(), c.to_array(), d.to_array()]);
-    indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+    let xz = micro_hex_center_xz(coordinate);
+    let center = Vec3::new(
+        xz.x,
+        elevation_to_world_height(tile.elevation())
+            + config.route_clearance
+            + config.marker_clearance,
+        xz.y,
+    );
+    let radius = config.waypoint_marker_size * 0.6;
+    let width = config.ribbon_width * 0.7;
+    append_stroke(
+        geometry,
+        center + Vec3::new(-radius, 0.0, -radius),
+        center + Vec3::new(radius, 0.0, radius),
+        width,
+    );
+    append_stroke(
+        geometry,
+        center + Vec3::new(-radius, 0.0, radius),
+        center + Vec3::new(radius, 0.0, -radius),
+        width,
+    );
 }
 
-fn push_triangle(positions: &mut Vec<[f32; 3]>, indices: &mut Vec<u32>, a: Vec3, b: Vec3, c: Vec3) {
-    let Ok(base) = u32::try_from(positions.len()) else {
+fn append_stroke(geometry: &mut RouteMeshData, from: Vec3, to: Vec3, width: f32) {
+    let side = perpendicular(horizontal_direction(from, to)) * width * 0.5;
+    push_quad(geometry, from - side, from + side, to + side, to - side);
+}
+
+fn push_quad(geometry: &mut RouteMeshData, a: Vec3, b: Vec3, c: Vec3, d: Vec3) {
+    let Ok(base) = u32::try_from(geometry.positions.len()) else {
         return;
     };
-    positions.extend([a.to_array(), b.to_array(), c.to_array()]);
-    indices.extend([base, base + 1, base + 2]);
+    geometry
+        .positions
+        .extend([a.to_array(), b.to_array(), c.to_array(), d.to_array()]);
+    geometry.normals.extend([[0.0, 1.0, 0.0]; 4]);
+    geometry
+        .indices
+        .extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+}
+
+fn push_triangle(geometry: &mut RouteMeshData, a: Vec3, b: Vec3, c: Vec3) {
+    let Ok(base) = u32::try_from(geometry.positions.len()) else {
+        return;
+    };
+    geometry
+        .positions
+        .extend([a.to_array(), b.to_array(), c.to_array()]);
+    geometry.normals.extend([[0.0, 1.0, 0.0]; 3]);
+    geometry.indices.extend([base, base + 1, base + 2]);
 }
 
 fn update_movement_readout(
@@ -610,48 +1141,35 @@ fn update_movement_readout(
     let Ok(mut text) = readouts.single_mut() else {
         return;
     };
-    **text = movement_readout(preview.hovered, preview.horizon, &preview.route);
+    **text = movement_readout(preview.hovered, &preview.route);
 }
 
-fn movement_readout(
-    destination: Option<MicroHexCoord>,
-    horizon: TravelTicks,
-    route: &RoutePreview,
-) -> String {
-    let horizon = format_travel_time(horizon);
+fn movement_readout(destination: Option<MicroHexCoord>, route: &RoutePreview) -> String {
     match route {
-        RoutePreview::NoSelectedUnit => {
-            format!("Movement planning: select a unit\nPlanning horizon: {horizon}")
-        }
+        RoutePreview::NoSelectedUnit => "Movement planning: select a unit".to_owned(),
         RoutePreview::GroupMovementDeferred => {
-            format!("Movement planning: group movement deferred\nPlanning horizon: {horizon}")
+            "Movement planning: group movement deferred".to_owned()
         }
-        RoutePreview::AwaitingDestination => {
-            format!("Route preview: hover a destination\nPlanning horizon: {horizon}")
-        }
+        RoutePreview::AwaitingDestination => "Route preview: hover a destination".to_owned(),
         RoutePreview::InvalidUnit => {
-            format!(
-                "Route preview: unavailable\nReason: selected unit is invalid\nPlanning horizon: {horizon}"
-            )
+            "Route preview: unavailable\nReason: selected unit is invalid".to_owned()
         }
-        RoutePreview::InvalidDestination(InvalidDestinationReason::AbsentCoordinate) => format!(
-            "Route preview: unavailable\nReason: coordinate is absent\nPlanning horizon: {horizon}"
-        ),
-        RoutePreview::InvalidDestination(InvalidDestinationReason::UntraversableTile) => format!(
-            "Route preview: unavailable\nReason: terrain is untraversable\nPlanning horizon: {horizon}"
-        ),
-        RoutePreview::Blocked(occupant) => format!(
-            "Route preview: unavailable\nReason: occupied by unit {occupant}\nPlanning horizon: {horizon}"
-        ),
-        RoutePreview::Unreachable => format!(
-            "Route preview: unavailable\nReason: outside horizon or disconnected\nPlanning horizon: {horizon}"
-        ),
+        RoutePreview::InvalidDestination(InvalidDestinationReason::AbsentCoordinate) => {
+            "Route preview: unavailable\nReason: coordinate is absent".to_owned()
+        }
+        RoutePreview::InvalidDestination(InvalidDestinationReason::UntraversableTile) => {
+            "Route preview: unavailable\nReason: terrain is untraversable".to_owned()
+        }
+        RoutePreview::Blocked(occupant) => {
+            format!("Route preview: unavailable\nReason: occupied by unit {occupant}")
+        }
+        RoutePreview::Unreachable => "Route preview: unavailable\nReason: disconnected".to_owned(),
         RoutePreview::Found(found) => {
             let destination = destination
                 .map(|coordinate| format!("q={}, r={}", coordinate.q(), coordinate.r()))
                 .unwrap_or_else(|| "--".to_owned());
             format!(
-                "Route preview: {destination}\nEstimated travel: {} ({} ticks)\nPlanning horizon: {horizon}",
+                "Route preview: {destination}\nEstimated travel: {} ({} ticks)",
                 format_travel_time(found.total_duration()),
                 found.total_duration()
             )
@@ -796,22 +1314,31 @@ mod tests {
     use bevy::prelude::*;
     use ech_core::{Elevation, MicroHexCoord, MicroHexMap, MicroHexTile, TerrainClass};
     use ech_sim::{
-        DEFAULT_PLANNING_HORIZON, FactionId, GameState, MovementProfile, TravelTicks, Unit, UnitId,
-        reachable_area,
+        DEFAULT_PLANNING_HORIZON, FactionId, GameCommand, GameState, MovementProfile, TravelTicks,
+        Unit, UnitId, reachable_area,
     };
 
     use super::{
-        MapHighlight, MovementPlanningSettings, MovementPreview, RouteArrowCache, RouteArrowConfig,
-        RouteArrowStamp, RouteArrowSurface, RoutePreview, build_route_mesh, format_travel_time,
-        map_highlight, movement_readout, query_route_preview, route_arrow_needs_rebuild,
-        route_world_position,
+        DisplayRouteLegKind, MapHighlight, MovementPlanningSettings, MovementPreview,
+        RouteArrowCache, RouteArrowConfig, RouteArrowStamp, RouteDisplayPolicy, RouteEmphasis,
+        RouteLayerAssets, RouteLayerKind, RouteMeshData, RouteOwnershipPolicy, RoutePreview,
+        append_route_ribbon, build_display_movement_plan, connected_queued_coordinates,
+        format_travel_time, map_highlight, movement_readout, query_route_preview,
+        route_arrow_needs_rebuild, route_emphasis, setup_movement_presentation,
+        terrain_clear_route_points, update_route_layer,
     };
+    use crate::map_layout::micro_hex_center_xz;
 
     fn state() -> GameState {
         let start = MicroHexCoord::new(-2, 1);
         let destination = MicroHexCoord::new(-1, 1);
         let mut map = MicroHexMap::new();
-        for coordinate in [start, destination] {
+        for coordinate in [
+            start,
+            destination,
+            MicroHexCoord::new(0, 1),
+            MicroHexCoord::new(1, 1),
+        ] {
             map.insert(MicroHexTile::new(
                 coordinate,
                 TerrainClass::Plains,
@@ -950,46 +1477,94 @@ mod tests {
         );
 
         assert_eq!(
-            movement_readout(Some(destination), TravelTicks::new(96), &preview),
-            "Route preview: q=-1, r=1\nEstimated travel: 1h 30m (6 ticks)\nPlanning horizon: 24h"
+            movement_readout(Some(destination), &preview),
+            "Route preview: q=-1, r=1\nEstimated travel: 1h 30m (6 ticks)"
         );
     }
 
     #[test]
-    fn route_geometry_is_deterministic_and_uses_terrain_height_offset() {
+    fn route_geometry_is_deterministic_and_clears_adjacent_tile_tops() {
         let state = state();
         let config = RouteArrowConfig::default();
-        let path = [MicroHexCoord::new(-2, 1), MicroHexCoord::new(-1, 1)];
-        let first = build_route_mesh(&state, &path, &[path[1]], &config);
-        let second = build_route_mesh(&state, &path, &[path[1]], &config);
-        assert_eq!(
-            first.attribute(Mesh::ATTRIBUTE_POSITION),
-            second.attribute(Mesh::ATTRIBUTE_POSITION)
+        let path = [
+            MicroHexCoord::new(-2, 1),
+            MicroHexCoord::new(-1, 1),
+            MicroHexCoord::new(0, 1),
+        ];
+        let first = terrain_clear_route_points(&state, &path, &config);
+        let second = terrain_clear_route_points(&state, &path, &config);
+        assert_eq!(first, second);
+        for point in first {
+            assert_eq!(
+                point.y,
+                crate::terrain::elevation_to_world_height(Elevation::new(35))
+                    + config.route_clearance
+            );
+        }
+    }
+
+    #[test]
+    fn ribbon_starts_beyond_counter_and_reuses_join_vertices_without_gaps() {
+        let state = state();
+        let config = RouteArrowConfig::default();
+        let path = [
+            MicroHexCoord::new(-2, 1),
+            MicroHexCoord::new(-1, 1),
+            MicroHexCoord::new(0, 1),
+        ];
+        let mut geometry = RouteMeshData::default();
+        append_route_ribbon(&state, &path, &config, true, true, &mut geometry);
+        assert!(geometry.is_valid());
+        let centre = micro_hex_center_xz(path[0]);
+        let start_midpoint = (Vec3::from_array(geometry.positions[0])
+            + Vec3::from_array(geometry.positions[1]))
+            * 0.5;
+        assert!(
+            Vec2::new(start_midpoint.x - centre.x, start_midpoint.z - centre.y).length()
+                >= config.counter_clearance - f32::EPSILON
         );
-        let destination = route_world_position(&state, path[1], &config).unwrap();
+        assert_eq!(geometry.positions[2], geometry.positions[5]);
+        assert_eq!(geometry.positions[3], geometry.positions[4]);
+        let mut repeat = RouteMeshData::default();
+        append_route_ribbon(&state, &path, &config, true, true, &mut repeat);
+        assert_eq!(geometry, repeat);
+    }
+
+    #[test]
+    fn default_visibility_keeps_orders_for_both_sandbox_factions() {
+        let policy = RouteDisplayPolicy::default();
+        let selected = UnitId::new(1001);
+        let other = UnitId::new(1002);
         assert_eq!(
-            destination.y,
-            crate::terrain::elevation_to_world_height(
-                state.map().get(path[1]).unwrap().elevation()
-            ) + config.terrain_height_offset
+            route_emphasis(policy, selected, Some(selected), false),
+            Some(RouteEmphasis::Selected)
         );
-        let positions = first
-            .attribute(Mesh::ATTRIBUTE_POSITION)
-            .unwrap()
-            .as_float3()
-            .unwrap();
-        // One quad, one arrowhead, and one four-vertex waypoint diamond.
-        assert_eq!(positions.len(), 11);
+        assert_eq!(
+            route_emphasis(policy, other, Some(selected), false),
+            Some(RouteEmphasis::Local)
+        );
+        let ownership = RouteOwnershipPolicy::default();
+        assert!(ownership.permits(FactionId::SideA));
+        assert!(ownership.permits(FactionId::SideB));
     }
 
     #[test]
     fn route_arrow_rebuild_is_change_driven() {
         let stamp = RouteArrowStamp {
+            policy: RouteDisplayPolicy::AllLocallyControlledActiveOrders,
+            locally_controlled_factions: (true, true),
             selected: Some(UnitId::new(1)),
+            selected_formation: None,
             preview_path: vec![MicroHexCoord::new(0, 0)],
-            unit_coordinate: Some(MicroHexCoord::new(0, 0)),
-            plan_revision: Some(7),
-            status: Some(ech_sim::OrderStatus::Moving),
+            permitted_plans: vec![(
+                UnitId::new(1),
+                7,
+                MicroHexCoord::new(0, 0),
+                ech_sim::OrderStatus::Moving,
+            )],
+            occupancy_revision: 1,
+            map_revision: 0,
+            movement_rule_revision: 0,
         };
         let mut cache = RouteArrowCache::default();
         assert!(route_arrow_needs_rebuild(&cache, &stamp, false));
@@ -999,18 +1574,196 @@ mod tests {
     }
 
     #[test]
-    fn route_presentation_uses_two_batched_entities() {
+    fn startup_with_no_routes_creates_no_empty_route_mesh_asset() {
         let mut app = App::new();
         app.insert_resource(Assets::<Mesh>::default());
         app.insert_resource(Assets::<StandardMaterial>::default());
         app.insert_resource(RouteArrowConfig::default());
-        app.add_systems(Startup, super::setup_movement_presentation);
+        app.add_systems(Startup, setup_movement_presentation);
         app.update();
-        let surfaces = app
-            .world_mut()
-            .query::<&RouteArrowSurface>()
-            .iter(app.world())
-            .count();
-        assert_eq!(surfaces, 2);
+        assert!(app.world().resource::<Assets<Mesh>>().is_empty());
+        assert!(
+            app.world_mut()
+                .query::<&RouteLayerKind>()
+                .iter(app.world())
+                .next()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn empty_and_invalid_indexed_route_geometry_cannot_be_uploaded() {
+        assert!(RouteMeshData::default().into_mesh().is_none());
+        let invalid = RouteMeshData {
+            positions: vec![[0.0, 0.0, 0.0]],
+            normals: vec![[0.0, 1.0, 0.0]],
+            indices: vec![0, 1, 2],
+        };
+        assert!(invalid.into_mesh().is_none());
+    }
+
+    #[test]
+    fn display_plan_connects_all_valid_waypoints_and_classifies_queued_legs() {
+        let mut state = state();
+        let unit = UnitId::new(1001);
+        assert!(matches!(
+            state.apply_command(&GameCommand::ReplaceMovementPlan {
+                unit_id: unit,
+                destination: MicroHexCoord::new(-1, 1),
+            }),
+            ech_sim::CommandResult::MovementPlanReplaced { .. }
+        ));
+        assert!(matches!(
+            state.apply_command(&GameCommand::AppendMovementWaypoint {
+                unit_id: unit,
+                destination: MicroHexCoord::new(0, 1),
+            }),
+            ech_sim::CommandResult::MovementWaypointAppended { .. }
+        ));
+        assert!(matches!(
+            state.apply_command(&GameCommand::AppendMovementWaypoint {
+                unit_id: unit,
+                destination: MicroHexCoord::new(1, 1),
+            }),
+            ech_sim::CommandResult::MovementWaypointAppended { .. }
+        ));
+        let plan = state.order(unit).unwrap();
+        let key = super::DisplayPlanKey {
+            unit,
+            plan_revision: plan.revision(),
+            unit_coordinate: state.unit(unit).unwrap().position(),
+            occupancy_revision: state.occupancy_revision(),
+            map_revision: state.map_revision(),
+            movement_rule_revision: state.movement_rule_revision(),
+        };
+        let display = build_display_movement_plan(&state, plan, key);
+        assert_eq!(display.legs[0].kind, DisplayRouteLegKind::Active);
+        assert!(
+            display.legs[1..]
+                .iter()
+                .all(|leg| leg.kind == DisplayRouteLegKind::Queued)
+        );
+        for adjacent in display.legs.windows(2) {
+            assert_eq!(
+                adjacent[0].coordinates.last(),
+                adjacent[1].coordinates.first()
+            );
+        }
+        assert_eq!(
+            connected_queued_coordinates(&display.legs),
+            vec![
+                MicroHexCoord::new(-1, 1),
+                MicroHexCoord::new(0, 1),
+                MicroHexCoord::new(1, 1)
+            ]
+        );
+        assert_eq!(display.blocked_endpoint, None);
+    }
+
+    #[test]
+    fn invalid_later_waypoint_keeps_preceding_display_legs_and_marks_endpoint() {
+        let mut state = state();
+        let unit = UnitId::new(1001);
+        for command in [
+            GameCommand::ReplaceMovementPlan {
+                unit_id: unit,
+                destination: MicroHexCoord::new(-1, 1),
+            },
+            GameCommand::AppendMovementWaypoint {
+                unit_id: unit,
+                destination: MicroHexCoord::new(0, 1),
+            },
+            GameCommand::AppendMovementWaypoint {
+                unit_id: unit,
+                destination: MicroHexCoord::new(1, 1),
+            },
+        ] {
+            state.apply_command(&command);
+        }
+        state
+            .insert_unit(Unit::new(
+                UnitId::new(2000),
+                FactionId::SideB,
+                "BLOCKER",
+                MicroHexCoord::new(1, 1),
+                MovementProfile::ProvisionalGround,
+            ))
+            .unwrap();
+        let plan = state.order(unit).unwrap();
+        let display = build_display_movement_plan(
+            &state,
+            plan,
+            super::DisplayPlanKey {
+                unit,
+                plan_revision: plan.revision(),
+                unit_coordinate: state.unit(unit).unwrap().position(),
+                occupancy_revision: state.occupancy_revision(),
+                map_revision: state.map_revision(),
+                movement_rule_revision: state.movement_rule_revision(),
+            },
+        );
+        assert_eq!(display.blocked_endpoint, Some(MicroHexCoord::new(1, 1)));
+        assert_eq!(display.legs.len(), 2);
+        assert_eq!(
+            display.legs[0].coordinates.last(),
+            display.legs[1].coordinates.first()
+        );
+    }
+
+    #[derive(Resource)]
+    struct TestLayerGeometry(RouteMeshData);
+
+    fn apply_test_layer(
+        mut commands: Commands,
+        geometry: Res<TestLayerGeometry>,
+        mut layers: ResMut<RouteLayerAssets>,
+        mut meshes: ResMut<Assets<Mesh>>,
+        mut query: Query<(&mut MeshMaterial3d<StandardMaterial>, &mut Visibility)>,
+    ) {
+        update_route_layer(
+            &mut commands,
+            &mut layers,
+            &mut meshes,
+            &mut query,
+            RouteLayerKind::Preview,
+            geometry.0.clone(),
+            Handle::default(),
+        );
+    }
+
+    fn valid_triangle() -> RouteMeshData {
+        RouteMeshData {
+            positions: vec![[0.0, 0.1, 0.0], [1.0, 0.1, 0.0], [0.0, 0.1, 1.0]],
+            normals: vec![[0.0, 1.0, 0.0]; 3],
+            indices: vec![0, 1, 2],
+        }
+    }
+
+    #[test]
+    fn route_layer_reuses_handle_and_hides_instead_of_uploading_empty_mesh() {
+        let mut app = App::new();
+        app.insert_resource(Assets::<Mesh>::default());
+        app.insert_resource(RouteLayerAssets::default());
+        app.insert_resource(TestLayerGeometry(valid_triangle()));
+        app.add_systems(Update, apply_test_layer);
+        app.update();
+        app.update();
+        let first = app.world().resource::<RouteLayerAssets>().layers[&RouteLayerKind::Preview]
+            .mesh
+            .clone();
+        app.world_mut().resource_mut::<TestLayerGeometry>().0 = valid_triangle();
+        app.update();
+        let second = app.world().resource::<RouteLayerAssets>().layers[&RouteLayerKind::Preview]
+            .mesh
+            .clone();
+        assert_eq!(first, second);
+        app.world_mut().resource_mut::<TestLayerGeometry>().0 = RouteMeshData::default();
+        app.update();
+        let layer = &app.world().resource::<RouteLayerAssets>().layers[&RouteLayerKind::Preview];
+        assert_eq!(layer.mesh, first);
+        assert_eq!(
+            *app.world().get::<Visibility>(layer.entity).unwrap(),
+            Visibility::Hidden
+        );
     }
 }

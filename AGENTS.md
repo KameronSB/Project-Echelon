@@ -48,10 +48,10 @@ The first vertical slice includes:
 - A synthetic raised 3D hex map.
 - Operational-map camera controls.
 - Mouse hover and click selection.
-- A compact flat authoritative Order of Battle with on-map division headquarters.
+- A compact flat authoritative Order of Battle with on-map division and independently commanded regiment headquarters.
 - A provisional Force, Army, Corps, Division command hierarchy with independent-command capability and non-destructive operational assignments.
 - Deterministic client-local unit selection, formation selection, cached command-OOB browsing, and formation-summary presentation.
-- Deterministic authoritative queued movement waypoints with change-driven batched arrow presentation and role-driven provisional counters.
+- Deterministic authoritative queued movement waypoints without a presentation-range order cap, connected terrain-clear batched arrows for both sandbox factions, bounded stable-ID micro-hex stacking, enlarged role/echelon counters, and client-local dotted command relationships.
 
 The first vertical slice does not include:
 

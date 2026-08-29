@@ -17,7 +17,7 @@ struct ProvisionalUnit {
     role: UnitRole,
 }
 
-const PROVISIONAL_UNITS: [ProvisionalUnit; 10] = [
+const PROVISIONAL_UNITS: [ProvisionalUnit; 12] = [
     ProvisionalUnit {
         id: 1001,
         faction: FactionId::SideA,
@@ -56,6 +56,14 @@ const PROVISIONAL_UNITS: [ProvisionalUnit; 10] = [
         label: "A-DIV-HQ",
         q: -5,
         r: -1,
+        role: UnitRole::Headquarters,
+    },
+    ProvisionalUnit {
+        id: 1190,
+        faction: FactionId::SideA,
+        label: "A-REG-HQ",
+        q: -4,
+        r: 0,
         role: UnitRole::Headquarters,
     },
     ProvisionalUnit {
@@ -98,6 +106,14 @@ const PROVISIONAL_UNITS: [ProvisionalUnit; 10] = [
         r: 1,
         role: UnitRole::Headquarters,
     },
+    ProvisionalUnit {
+        id: 2190,
+        faction: FactionId::SideB,
+        label: "B-REG-HQ",
+        q: 4,
+        r: 0,
+        role: UnitRole::Headquarters,
+    },
 ];
 
 /// Failure while assembling deterministic provisional scenario data.
@@ -127,7 +143,7 @@ impl From<OobValidationError> for ProvisionalScenarioError {
     }
 }
 
-/// Builds two deterministic four-battalion divisions and their on-map HQs.
+/// Builds two deterministic four-battalion divisions and their command HQ units.
 pub fn build_provisional_scenario(map: MicroHexMap) -> Result<GameState, ProvisionalScenarioError> {
     let mut state = GameState::new(map);
     for provisional in PROVISIONAL_UNITS {
@@ -159,6 +175,7 @@ fn provisional_oob_definition() -> OrderOfBattleDefinition {
         [10001, 10002, 10003, 10004],
         [1001, 1002, 1003, 1004],
         1090,
+        1190,
         1,
         "A",
     );
@@ -174,6 +191,7 @@ fn provisional_oob_definition() -> OrderOfBattleDefinition {
         [20001, 20002, 20003, 20004],
         [2001, 2002, 2003, 2004],
         2090,
+        2190,
         2,
         "B",
     );
@@ -197,6 +215,7 @@ fn add_side_oob(
     leaves: [u32; 4],
     battalions: [u32; 4],
     hq: u32,
+    independent_regiment_hq: u32,
     assignment_id: u32,
     side: &str,
 ) {
@@ -261,13 +280,12 @@ fn add_side_oob(
             Some(division_id),
             regiment_offset as u16,
             None,
-            None,
+            (regiment_offset == 1).then_some(UnitId::new(independent_regiment_hq)),
             true,
         );
         if regiment_offset == 1 {
-            regiment_record = regiment_record
-                .with_capabilities(FormationCapabilities::INDEPENDENTLY_COMMANDABLE)
-                .with_command_host(division_id);
+            regiment_record =
+                regiment_record.with_capabilities(FormationCapabilities::INDEPENDENTLY_COMMANDABLE);
         }
         records.push(regiment_record);
         for leaf_offset in 0..2 {
@@ -302,7 +320,7 @@ mod tests {
         DEFAULT_PLANNING_HORIZON, FactionId, FormationId, FormationKind, SimTick, TravelTicks,
         UnitId, UnitRole, reachable_area,
     };
-    use ech_core::{SyntheticMapConfig, generate_synthetic_map};
+    use ech_core::{MicroHexCoord, SyntheticMapConfig, generate_synthetic_map};
     use std::collections::BTreeSet;
 
     fn scenario() -> crate::GameState {
@@ -315,7 +333,7 @@ mod tests {
     #[test]
     fn all_provisional_units_occupy_existing_traversable_tiles() {
         let state = scenario();
-        assert_eq!(state.units().len(), 10);
+        assert_eq!(state.units().len(), 12);
         for unit in state.units() {
             assert!(state.map().get(unit.position()).unwrap().is_traversable());
             assert_eq!(state.occupant_at(unit.position()), Some(unit.id()));
@@ -336,7 +354,7 @@ mod tests {
                 .map(|unit| unit.id())
                 .collect::<BTreeSet<_>>()
                 .len(),
-            10
+            12
         );
         assert_eq!(
             state
@@ -344,7 +362,7 @@ mod tests {
                 .map(|unit| unit.position())
                 .collect::<BTreeSet<_>>()
                 .len(),
-            10
+            12
         );
         assert_eq!(
             state
@@ -387,6 +405,31 @@ mod tests {
             assert_eq!(record.hq_unit(), Some(hq));
             assert_eq!(state.unit(hq).unwrap().role(), UnitRole::Headquarters);
             assert_ne!(u64::from(division.value()), u64::from(hq.value()));
+        }
+    }
+
+    #[test]
+    fn direct_to_corps_regiments_have_stable_own_headquarters() {
+        let state = scenario();
+        for (regiment, hq, coordinate) in [
+            (
+                FormationId::new(112),
+                UnitId::new(1190),
+                MicroHexCoord::new(-4, 0),
+            ),
+            (
+                FormationId::new(212),
+                UnitId::new(2190),
+                MicroHexCoord::new(4, 0),
+            ),
+        ] {
+            let record = state.oob().formation(regiment).unwrap();
+            assert_eq!(record.hq_unit(), Some(hq));
+            assert_eq!(state.oob().hq_formation_for_unit(hq), Some(record));
+            let unit = state.unit(hq).unwrap();
+            assert_eq!(unit.role(), UnitRole::Headquarters);
+            assert_eq!(unit.position(), coordinate);
+            assert_eq!(state.occupant_at(coordinate), Some(hq));
         }
     }
 
@@ -445,14 +488,26 @@ mod tests {
     #[test]
     fn non_spatial_formations_add_no_map_occupancy() {
         let state = scenario();
-        assert_eq!(state.units().len(), 10);
+        assert_eq!(state.units().len(), 12);
         assert_eq!(state.oob().formations().count(), 20);
+        let regiments = state
+            .oob()
+            .formations()
+            .filter(|record| record.kind() == FormationKind::Regiment)
+            .collect::<Vec<_>>();
+        assert_eq!(regiments.len(), 4);
+        assert!(regiments.iter().all(|record| record.unit().is_none()));
         assert!(
-            state
-                .oob()
-                .formations()
-                .filter(|record| record.kind() == FormationKind::Regiment)
-                .all(|record| record.unit().is_none() && record.hq_unit().is_none())
+            regiments
+                .iter()
+                .filter(|record| !record.capabilities().is_independently_commandable())
+                .all(|record| record.hq_unit().is_none())
+        );
+        assert!(
+            regiments
+                .iter()
+                .filter(|record| record.capabilities().is_independently_commandable())
+                .all(|record| record.hq_unit().is_some())
         );
     }
 

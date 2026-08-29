@@ -13,6 +13,12 @@ use crate::{GameState, Unit, UnitId};
 /// Current 24-hour movement-planning horizon: 96 fifteen-minute ticks.
 pub const DEFAULT_PLANNING_HORIZON: TravelTicks = TravelTicks::new(96);
 
+/// Movement orders may target any reachable coordinate in the loaded map.
+///
+/// The finite 24-hour constant remains useful for informational reachability
+/// overlays, but it is not an order-issuance limit.
+pub const UNBOUNDED_ROUTE_HORIZON: TravelTicks = TravelTicks::new(u64::MAX);
+
 /// Deterministic authoritative travel duration in fixed simulation ticks.
 #[derive(
     Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
@@ -258,7 +264,7 @@ pub fn plan_route_from(
         });
     }
     if destination != start
-        && let Some(occupant) = state.occupant_at(destination)
+        && let Some(occupant) = state.blocking_occupant_for(unit_id, destination)
     {
         return Ok(RoutePlan::BlockedDestination {
             destination,
@@ -351,7 +357,9 @@ fn dijkstra_from(
             let Some(destination_tile) = state.map().get(neighbour) else {
                 continue;
             };
-            if !destination_tile.is_traversable() || state.occupant_at(neighbour).is_some() {
+            if !destination_tile.is_traversable()
+                || state.blocking_occupant_for(unit.id(), neighbour).is_some()
+            {
                 continue;
             }
             let edge_duration = crate::movement::edge_duration(state, unit, coordinate, neighbour);
@@ -539,8 +547,29 @@ mod tests {
     }
 
     #[test]
-    fn friendly_occupied_coordinates_are_blocked() {
-        occupied_destination_is_blocked(FactionId::SideA);
+    fn friendly_occupied_coordinates_are_enterable_below_capacity() {
+        let start = MicroHexCoord::new(0, 0);
+        let destination = MicroHexCoord::new(1, 0);
+        let mut state = state_with_unit(
+            [
+                tile(start, TerrainClass::Plains, 0, true),
+                tile(destination, TerrainClass::Plains, 0, true),
+            ],
+            start,
+        );
+        state
+            .insert_unit(unit(2, FactionId::SideA, destination))
+            .unwrap();
+
+        assert!(matches!(
+            plan_route(
+                &state,
+                UnitId::new(1),
+                destination,
+                DEFAULT_PLANNING_HORIZON
+            ),
+            Ok(RoutePlan::Found(_))
+        ));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 use bevy::{prelude::*, transform::TransformSystems, window::PrimaryWindow};
 use ech_core::MicroHexCoord;
-use ech_sim::{FactionId, GameCommand, UnitId};
+use ech_sim::{FactionId, FormationKind, GameCommand, Unit, UnitId, UnitRole};
 
 use crate::{
     picking::pick_visible_micro_hex,
@@ -10,6 +10,10 @@ use crate::{
 };
 
 const DRAG_THRESHOLD: f32 = 6.0;
+const STACK_TRAY_WIDTH: f32 = 220.0;
+const STACK_TRAY_HEADER_HEIGHT: f32 = 26.0;
+const STACK_TRAY_ROW_HEIGHT: f32 = 25.0;
+const STACK_TRAY_OFFSET: Vec2 = Vec2::new(42.0, -24.0);
 
 pub(crate) struct MapSelectionPlugin;
 
@@ -20,10 +24,16 @@ impl Plugin for MapSelectionPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<MapSelection>()
             .init_resource::<DragSelection>()
+            .init_resource::<StackTrayState>()
             .add_systems(Startup, setup_selection)
             .add_systems(
                 PostUpdate,
-                (update_hovered_hex, update_pointer_selection)
+                (
+                    select_stack_tray_row,
+                    update_hovered_hex,
+                    update_pointer_selection,
+                    update_stack_tray,
+                )
                     .chain()
                     .after(TransformSystems::Propagate)
                     .in_set(SelectionResolved),
@@ -195,6 +205,39 @@ struct DragSelection {
     current: Option<Vec2>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct StackTrayRect {
+    min: Vec2,
+    max: Vec2,
+}
+
+impl StackTrayRect {
+    fn contains(self, point: Vec2) -> bool {
+        point.x >= self.min.x
+            && point.x <= self.max.x
+            && point.y >= self.min.y
+            && point.y <= self.max.y
+    }
+
+    fn row_at(self, point: Vec2, row_count: usize) -> Option<usize> {
+        if !self.contains(point) || point.y < self.min.y + STACK_TRAY_HEADER_HEIGHT {
+            return None;
+        }
+        let row = ((point.y - self.min.y - STACK_TRAY_HEADER_HEIGHT) / STACK_TRAY_ROW_HEIGHT)
+            .floor() as usize;
+        (row < row_count).then_some(row)
+    }
+}
+
+#[derive(Clone, Debug, Default, Resource)]
+struct StackTrayState {
+    rect: Option<StackTrayRect>,
+    rows: Vec<UnitId>,
+}
+
+#[derive(Component)]
+struct StackTray;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PointerRelease {
     Click,
@@ -214,15 +257,33 @@ fn cursor_over_ui(
     width: f32,
     height: f32,
     panel: &crate::oob_panel::OobPanelState,
+    stack_tray: Option<&StackTrayState>,
 ) -> bool {
     crate::operational_ui::cursor_over_operational_ui(cursor, width, height, panel)
+        || cursor.is_some_and(|point| {
+            stack_tray
+                .and_then(|tray| tray.rect)
+                .is_some_and(|rect| rect.contains(point))
+        })
 }
 
 fn apply_click(selection: &mut MapSelection, simulation: &SimulationResource, additive: bool) {
-    selection.selected = selection.hovered;
-    let occupant = selection
-        .hovered
-        .and_then(|coord| simulation.state().occupant_at(coord));
+    let coordinate = selection.hovered;
+    let occupant = coordinate.and_then(|coordinate| {
+        let occupants = simulation.state().occupants_at(coordinate);
+        if occupants.is_empty() {
+            return None;
+        }
+        if !additive
+            && selection.selected == Some(coordinate)
+            && let Some(primary) = selection.units.primary()
+            && let Ok(index) = occupants.binary_search(&primary)
+        {
+            return Some(occupants[(index + occupants.len() - 1) % occupants.len()]);
+        }
+        occupants.last().copied()
+    });
+    selection.selected = coordinate;
     match occupant.and_then(|id| simulation.unit(id).map(|unit| (id, unit.faction()))) {
         Some((id, faction)) if additive => {
             selection.units.toggle(id, faction);
@@ -279,19 +340,171 @@ fn setup_selection(mut commands: Commands) {
         Visibility::Hidden,
         SelectionBox,
     ));
+    commands.spawn((
+        Name::new("Selected micro-hex stack tray"),
+        Text::new(""),
+        TextFont {
+            font_size: FontSize::Px(15.0),
+            ..default()
+        },
+        TextColor(Color::WHITE),
+        BackgroundColor(Color::srgba(0.025, 0.035, 0.05, 0.94)),
+        Node {
+            position_type: PositionType::Absolute,
+            width: px(STACK_TRAY_WIDTH),
+            padding: UiRect::all(px(6.0)),
+            ..default()
+        },
+        Visibility::Hidden,
+        StackTray,
+    ));
+}
+
+fn select_stack_tray_row(
+    mouse: Res<ButtonInput<MouseButton>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    tray: Res<StackTrayState>,
+    simulation: Res<SimulationResource>,
+    mut selection: ResMut<MapSelection>,
+    mut inspector: Option<ResMut<crate::operational_ui::InspectorState>>,
+) {
+    if !mouse.just_pressed(MouseButton::Left) {
+        return;
+    }
+    let Some(cursor) = windows.single().ok().and_then(Window::cursor_position) else {
+        return;
+    };
+    let Some(row) = tray
+        .rect
+        .and_then(|rect| rect.row_at(cursor, tray.rows.len()))
+    else {
+        return;
+    };
+    let Some(unit_id) = tray.rows.get(row).copied() else {
+        return;
+    };
+    let Some(unit) = simulation.unit(unit_id) else {
+        return;
+    };
+    selection.selected = Some(unit.position());
+    selection.units.replace(unit_id, unit.faction());
+    if let Some(inspector) = inspector.as_deref_mut() {
+        inspector.focus_unit();
+    }
+}
+
+fn update_stack_tray(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    selection: Res<MapSelection>,
+    simulation: Res<SimulationResource>,
+    mut tray: ResMut<StackTrayState>,
+    mut displays: Query<(&mut Text, &mut Node, &mut Visibility), With<StackTray>>,
+) {
+    let Ok((mut text, mut node, mut visibility)) = displays.single_mut() else {
+        return;
+    };
+    let Some(coordinate) = selection.selected else {
+        tray.rect = None;
+        tray.rows.clear();
+        *visibility = Visibility::Hidden;
+        return;
+    };
+    let occupants = simulation.state().occupants_at(coordinate);
+    if occupants.len() < 2 {
+        tray.rect = None;
+        tray.rows.clear();
+        *visibility = Visibility::Hidden;
+        return;
+    }
+    let Some((window, (camera, camera_transform))) =
+        windows.single().ok().zip(cameras.single().ok())
+    else {
+        return;
+    };
+    let Some(representative) = occupants.last().and_then(|id| simulation.unit(*id)) else {
+        return;
+    };
+    let Some(world_position) = unit_world_position(representative, simulation.state()) else {
+        return;
+    };
+    let Ok(projected) = camera.world_to_viewport(camera_transform, world_position) else {
+        tray.rect = None;
+        *visibility = Visibility::Hidden;
+        return;
+    };
+
+    let height = STACK_TRAY_HEADER_HEIGHT + occupants.len() as f32 * STACK_TRAY_ROW_HEIGHT;
+    let left = (projected.x + STACK_TRAY_OFFSET.x).clamp(0.0, window.width() - STACK_TRAY_WIDTH);
+    let top = (projected.y + STACK_TRAY_OFFSET.y).clamp(0.0, window.height() - height);
+    let rect = StackTrayRect {
+        min: Vec2::new(left, top),
+        max: Vec2::new(left + STACK_TRAY_WIDTH, top + height),
+    };
+    let rows = occupants.iter().rev().copied().collect::<Vec<_>>();
+    let mut output = format!("STACK {}\n", rows.len());
+    for unit_id in &rows {
+        let Some(unit) = simulation.unit(*unit_id) else {
+            continue;
+        };
+        let selected = if selection.units.contains(*unit_id) {
+            ">"
+        } else {
+            " "
+        };
+        output.push_str(&format!(
+            "{selected} {}  [{}]\n",
+            unit.technical_label(),
+            stack_tray_symbol(unit, simulation.state())
+        ));
+    }
+    if text.as_str() != output {
+        **text = output;
+    }
+    node.left = px(left);
+    node.top = px(top);
+    node.height = px(height);
+    tray.rect = Some(rect);
+    tray.rows = rows;
+    *visibility = Visibility::Visible;
+}
+
+fn stack_tray_symbol(unit: &Unit, state: &ech_sim::GameState) -> &'static str {
+    match unit.role() {
+        UnitRole::Battalion => "INF II",
+        UnitRole::Headquarters => match state
+            .oob()
+            .hq_formation_for_unit(unit.id())
+            .map(|formation| formation.kind())
+        {
+            Some(FormationKind::Regiment) => "HQ III",
+            Some(FormationKind::Division) => "HQ XX",
+            Some(FormationKind::Brigade) => "HQ X",
+            Some(FormationKind::ArmyCorps) => "HQ XXX",
+            Some(FormationKind::Army) => "HQ XXXX",
+            _ => "HQ",
+        },
+    }
 }
 
 fn update_hovered_hex(
     windows: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     panel: Res<crate::oob_panel::OobPanelState>,
+    stack_tray: Option<Res<StackTrayState>>,
     simulation: Res<SimulationResource>,
     mut selection: ResMut<MapSelection>,
 ) {
     let hovered = windows.single().ok().zip(cameras.single().ok()).and_then(
         |(window, (camera, camera_transform))| {
             let cursor = window.cursor_position()?;
-            if cursor_over_ui(Some(cursor), window.width(), window.height(), &panel) {
+            if cursor_over_ui(
+                Some(cursor),
+                window.width(),
+                window.height(),
+                &panel,
+                stack_tray.as_deref(),
+            ) {
                 return None;
             }
             let ray = camera.viewport_to_world(camera_transform, cursor).ok()?;
@@ -310,6 +523,7 @@ fn update_pointer_selection(
     windows: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     panel: Res<crate::oob_panel::OobPanelState>,
+    stack_tray: Option<Res<StackTrayState>>,
     simulation: Res<SimulationResource>,
     mut selection: ResMut<MapSelection>,
     mut drag: ResMut<DragSelection>,
@@ -320,7 +534,13 @@ fn update_pointer_selection(
         return;
     };
     let cursor = window.cursor_position();
-    let over_ui = cursor_over_ui(cursor, window.width(), window.height(), &panel);
+    let over_ui = cursor_over_ui(
+        cursor,
+        window.width(),
+        window.height(),
+        &panel,
+        stack_tray.as_deref(),
+    );
     if mouse.just_pressed(MouseButton::Left) && !over_ui {
         drag.start = cursor;
         drag.current = cursor;
@@ -394,6 +614,7 @@ fn queue_movement_commands(
     keyboard: Res<ButtonInput<KeyCode>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     panel: Res<crate::oob_panel::OobPanelState>,
+    stack_tray: Option<Res<StackTrayState>>,
     selection: Res<MapSelection>,
     mut queue: ResMut<CommandQueue>,
 ) {
@@ -407,6 +628,7 @@ fn queue_movement_commands(
                 window.width(),
                 window.height(),
                 &panel,
+                stack_tray.as_deref(),
             )
         });
         if !blocked && let Some(destination) = selection.hovered {
@@ -532,6 +754,59 @@ mod tests {
         assert!(selection.units.contains(UnitId::new(3)));
         apply_click(&mut selection, &sim, true);
         assert!(selection.units.is_empty());
+    }
+
+    #[test]
+    fn repeated_clicks_cycle_a_stack_without_enabling_group_movement() {
+        let coordinate = MicroHexCoord::new(0, 0);
+        let mut map = MicroHexMap::new();
+        map.insert(MicroHexTile::new(
+            coordinate,
+            TerrainClass::Plains,
+            Elevation::new(0),
+            true,
+        ))
+        .unwrap();
+        let mut state = GameState::new(map);
+        for id in [1, 3, 2] {
+            state
+                .insert_unit(Unit::new(
+                    UnitId::new(id),
+                    FactionId::SideA,
+                    format!("U{id}"),
+                    coordinate,
+                    MovementProfile::ProvisionalGround,
+                ))
+                .unwrap();
+        }
+        let simulation = SimulationResource::new(state);
+        let mut selection = MapSelection {
+            hovered: Some(coordinate),
+            ..default()
+        };
+
+        apply_click(&mut selection, &simulation, false);
+        assert_eq!(selection.single_selected_unit(), Some(UnitId::new(3)));
+        apply_click(&mut selection, &simulation, false);
+        assert_eq!(selection.single_selected_unit(), Some(UnitId::new(2)));
+        apply_click(&mut selection, &simulation, false);
+        assert_eq!(selection.single_selected_unit(), Some(UnitId::new(1)));
+        assert_eq!(selection.units().len(), 1);
+    }
+
+    #[test]
+    fn stack_tray_rows_are_deterministic_and_header_is_not_selectable() {
+        let rect = StackTrayRect {
+            min: Vec2::new(100.0, 80.0),
+            max: Vec2::new(
+                100.0 + STACK_TRAY_WIDTH,
+                80.0 + STACK_TRAY_HEADER_HEIGHT + 3.0 * STACK_TRAY_ROW_HEIGHT,
+            ),
+        };
+        assert_eq!(rect.row_at(Vec2::new(110.0, 90.0), 3), None);
+        assert_eq!(rect.row_at(Vec2::new(110.0, 110.0), 3), Some(0));
+        assert_eq!(rect.row_at(Vec2::new(110.0, 135.0), 3), Some(1));
+        assert_eq!(rect.row_at(Vec2::new(110.0, 160.0), 3), Some(2));
     }
 
     #[test]

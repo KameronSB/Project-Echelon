@@ -17,15 +17,15 @@ The repository currently contains:
 - Engine-independent micro-hex coordinates with full-range `u64` distance, checked and stably ordered neighbour/ring/radius enumeration, exact integer-rounded lines, and serialization.
 - An exact deterministic partition of micro hexes into 61-cell, radius-4 macro regions, with checked coordinate-producing APIs at `i32` boundaries.
 - An authoritative `ech_core` micro-hex map with ordered unique tiles, minimal terrain classes, fixed-point elevation, traversability, and a deterministic radius-10 synthetic-map generator.
-- A pure-Rust `ech_sim` runtime layer with stable unit and formation identities, deterministic unit and occupancy lookup, a validated flat authoritative Order of Battle, deterministic weighted movement planning, and authoritative replace/append/clear waypoint commands with explicit results.
+- A pure-Rust `ech_sim` runtime layer with stable unit and formation identities, deterministic bounded unit-stack and occupancy lookup, a validated flat authoritative Order of Battle, deterministic weighted movement planning, and authoritative replace/append/clear waypoint commands with explicit results.
 - A Bevy 0.19 presentation prototype showing a radius-10 map of 331 raised flat-top hexes.
 - `ech_app` converts authoritative fixed-point elevations into Bevy world heights, then renders deterministic plains, hills, and mountains with shared materials, lighting, and an angled orthographic camera.
 - Operational-map camera controls for panning, zooming, rotating, immediately changing the viewing angle, dragging, and resetting the view, with bounded configuration and an effective camera floor at least 0.5 world units above the highest synthetic terrain.
-- Ten lightweight counters derived from authoritative units, with crossed-line infantry markings and readable `HQ` markings over unchanged provisional faction colours. Data-only formations create no map entities.
+- Twelve lightweight counters derived from authoritative units: eight enlarged infantry battalions place `II` inside the upper opening of their crossed infantry mark; two Regiment HQs use `HQ` plus `III`; and two Division HQs use `HQ` plus `XX`. Faction colours remain unchanged, symbol meshes are shared, and data-only formations create no map entities.
 - Height-aware mouse hover, click, Shift-click, and drag-box selection against authoritative raised tile tops, with sorted same-faction unit selection, distinct tile/unit highlights, and development coordinate, elevation, and unit readouts.
 - A command-oriented, collapsible OOB browser showing Force, Army, Corps, Division, and independently commandable formations, with a separate formation inspector, explicit descendant-unit selection, independent HQ selection, cached viewport rows, and `O` visibility control.
 - A grand-strategy-style operational shell with the OOB at upper-left, the clock at upper-right, an inspector at lower-left, a contextual order strip at lower-centre, and optional development readouts behind `F3`.
-- A 24-game-hour reachable-area display and stable route preview using authoritative 15-minute travel ticks. Reachability bands and raised route ribbons are batched meshes rebuilt only when their inputs change; arrowheads and waypoint diamonds leave terrain visible.
+- A 24-game-hour reachable-area display and stable route preview using authoritative 15-minute travel ticks. Validated, persistent batched route layers show connected waypoint plans without uploading empty meshes: the selected route is strongest and other locally commandable active legs remain subdued after deselection. Both factions are locally commandable in the provisional sandbox; a future ownership/intelligence policy can narrow visibility.
 - A deterministic continuous simulation clock with a provisional `1 January 1935, 00:00` epoch, a 15-minute authoritative tick, pause/resume controls, five selectable speeds, a fixed-step real-time accumulator with a per-frame catch-up cap, and a compact top-right clock interface.
 - An offline map-generation placeholder; GIS generation and ingestion are not implemented.
 - Automated tests for full-range coordinate extremes and ordering, exact line and macro rounding, bidirectional world-space layout, map-boundary rejection, combined camera input, headless camera key/reset wiring, idle presentation updates, concrete terrain values, selection-state and material precedence, the product title, the map-generator command, calendar conversion and leap-year rules, clock tick accumulation and catch-up, clock keyboard and click controls, clock-UI map-click blocking, command-result variants, movement-order execution and blocking, contact-friction application, hostile-adjacency index maintenance, reachability-band rebuild, and the new speed mapping.
@@ -51,7 +51,7 @@ Install Rust 1.95 or newer with Cargo, then run commands from the repository roo
 cargo run -p ech_app
 ```
 
-This builds and runs the Bevy presentation application. It opens a window titled `Project Echelon` and renders the complete synthetic radius-10 micro-hex map plus eight battalion and two division-HQ counters. The display includes deterministic elevation, plains/hills/mountains, lighting, and an angled orthographic camera.
+This builds and runs the Bevy presentation application. It opens a window titled `Project Echelon` and renders the complete synthetic radius-10 micro-hex map plus eight battalion, two Regiment-HQ, and two Division-HQ counters. The display includes deterministic elevation, plains/hills/mountains, lighting, and an angled orthographic camera.
 
 For 4K graphical testing on Windows, prefer a native Windows checkout and a release build so Bevy can use the hardware GPU directly. Bevy/wgpu normally chooses an available hardware backend automatically; a normal native-Windows launch does not guarantee DX12:
 
@@ -85,6 +85,7 @@ Selection controls:
 
 - Move the pointer over the map: highlight the nearest in-bounds micro hex in gold.
 - Left click an occupied hex: select both the hex and its authoritative occupant; the counter receives a yellow highlight.
+- Friendly stacks hold up to four units in stable `UnitId` order. Only one representative counter is rendered on the hex and it carries a geometric count badge. Selecting the hex opens a compact stack tray beside the counter; click a tray row to select that exact unit. Repeated map clicks also cycle occupants while keeping exactly one movement subject selected.
 - Left click an empty valid hex: select the hex and clear unit selection.
 - Shift-left-click a same-faction unit: add or remove it without disturbing the rest of the selection. Opposing factions never coexist in one selection.
 - Drag with the left button and release: select projected on-map counters inside the box. Shift-drag adds matching same-faction units. Small pointer motion remains a click.
@@ -99,14 +100,16 @@ Order of Battle controls:
 - Click a formation label to select and inspect that formation. This does not alter selected units or issue a command.
 - Use `[SELECT N UNITS]` in the contextual order strip to replace unit selection with deterministic descendant battalions; Shift-click the control adds compatible descendants.
 - Click a formation's `[HQ]` area to select its on-map HQ independently. HQ selection does not change formation selection, and selecting descendants does not implicitly include the HQ.
+- Selecting an HQ, or focusing a formation with an HQ, draws one batched dotted command overlay to the battalions that currently report through that formation. Effective operational parentage is used, so detached Regiments are not shown under their former Division HQ.
 - OOB, inspector, order-strip, and clock clicks are consumed by the UI and do not select or order the map beneath them.
 
 Movement orders:
 
-- Select a unit to highlight every unoccupied traversable coordinate reachable inside the current 96-tick/24-game-hour planning horizon, with presentation-only reachability-band outlines at 12 hours (cyan) and 24 hours (amber).
+- Select a unit to show informational reachability-band outlines at 12 hours (cyan) and 24 hours (amber). These bands do not limit movement orders.
 - Hover a reachable coordinate to preview a raised deterministic arrow route and display its travel ticks plus formatted game hours/minutes.
 - Hover an occupied, invalid, or unreachable coordinate to receive an unavailable indication instead of a false route.
-- Right-click a valid empty coordinate to replace the remaining plan; Shift-right-click appends a waypoint. Later legs are calculated only when needed.
+- Right-click any reachable valid empty coordinate on the loaded map to replace the remaining plan; Shift-right-click appends another waypoint without a 24-hour distance cap. Later legs are calculated only when needed.
+- The selected unit shows its complete connected waypoint chain: the stored active leg is authoritative, while later display legs are cached advisory paths. Other locally controlled active orders retain subdued active-leg arrows after deselection. Both sides are locally controlled in this sandbox; multiplayer ownership and intelligence filtering remain deferred.
 - When multiple units are selected, right-click issues no order and the movement readout reports that group movement is deferred.
 - Press `H` to clear the remaining plan without changing the unit's authoritative hex.
 - The contextual order strip also offers an enabled single-unit `[HALT]` control and visibly disabled group movement.

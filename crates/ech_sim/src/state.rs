@@ -9,6 +9,12 @@ use crate::{
     TravelTicks, Unit, UnitId, plan_route, plan_route_from,
 };
 
+/// Provisional authoritative capacity of one micro hex.
+///
+/// Occupants remain ordered by stable [`UnitId`]; presentation entity order is
+/// never used to resolve a stack.
+pub const MAX_UNITS_PER_HEX: usize = 4;
+
 /// Deterministic transient result from one fixed simulation tick.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct TickOutcome {
@@ -37,6 +43,10 @@ pub enum UnitPlacementError {
         coordinate: MicroHexCoord,
         occupant: UnitId,
     },
+    FullCoordinate {
+        coordinate: MicroHexCoord,
+        capacity: usize,
+    },
 }
 
 impl fmt::Display for UnitPlacementError {
@@ -64,6 +74,15 @@ impl fmt::Display for UnitPlacementError {
                 coordinate.q(),
                 coordinate.r()
             ),
+            Self::FullCoordinate {
+                coordinate,
+                capacity,
+            } => write!(
+                formatter,
+                "unit coordinate q={}, r={} has reached its capacity of {capacity}",
+                coordinate.q(),
+                coordinate.r()
+            ),
         }
     }
 }
@@ -73,7 +92,7 @@ impl Error for UnitPlacementError {}
 /// Authoritative runtime game state.
 ///
 /// Units are ordered by stable [`UnitId`]. A second ordered index maps occupied
-/// micro hexes to unit IDs and enforces the temporary one-unit-per-hex rule.
+/// micro hexes to stable, sorted unit-ID stacks with a bounded capacity.
 /// The deterministic [`SimClock`] is the authoritative source of simulation time.
 /// Authoritative movement orders are keyed by [`UnitId`] so iteration visits
 /// only active movers, not every stationary unit. An incremental [`ContactIndex`]
@@ -83,10 +102,12 @@ impl Error for UnitPlacementError {}
 pub struct GameState {
     map: MicroHexMap,
     units: BTreeMap<UnitId, Unit>,
-    occupancy: BTreeMap<MicroHexCoord, UnitId>,
+    occupancy: BTreeMap<MicroHexCoord, Vec<UnitId>>,
+    occupancy_revision: u64,
     orders: BTreeMap<UnitId, MovementOrder>,
     contact: ContactIndex,
     contact_friction: ContactFrictionRule,
+    movement_rule_revision: u64,
     clock: SimClock,
     oob: OrderOfBattle,
 }
@@ -107,9 +128,11 @@ impl GameState {
             map,
             units: BTreeMap::new(),
             occupancy: BTreeMap::new(),
+            occupancy_revision: 0,
             orders: BTreeMap::new(),
             contact: ContactIndex::new(),
             contact_friction: ContactFrictionRule::provisional(),
+            movement_rule_revision: 0,
             clock: SimClock::new_at_epoch(epoch),
             oob: OrderOfBattle::default(),
         }
@@ -187,14 +210,29 @@ impl GameState {
         if !tile.is_traversable() {
             return Err(UnitPlacementError::UntraversableCoordinate(coordinate));
         }
-        if let Some(occupant) = self.occupancy.get(&coordinate).copied() {
-            return Err(UnitPlacementError::OccupiedCoordinate {
-                coordinate,
-                occupant,
-            });
+        if let Some(occupants) = self.occupancy.get(&coordinate) {
+            if let Some(occupant) = occupants.iter().copied().find(|occupant| {
+                self.units
+                    .get(occupant)
+                    .is_some_and(|existing| existing.faction() != unit.faction())
+            }) {
+                return Err(UnitPlacementError::OccupiedCoordinate {
+                    coordinate,
+                    occupant,
+                });
+            }
+            if occupants.len() >= MAX_UNITS_PER_HEX {
+                return Err(UnitPlacementError::FullCoordinate {
+                    coordinate,
+                    capacity: MAX_UNITS_PER_HEX,
+                });
+            }
         }
 
-        self.occupancy.insert(coordinate, id);
+        let occupants = self.occupancy.entry(coordinate).or_default();
+        let index = occupants.binary_search(&id).unwrap_or_else(|index| index);
+        occupants.insert(index, id);
+        self.occupancy_revision = self.occupancy_revision.saturating_add(1);
         self.contact.add_influence(coordinate, unit.faction());
         self.units.insert(id, unit);
         Ok(())
@@ -211,10 +249,56 @@ impl GameState {
         self.units.values()
     }
 
-    /// Returns the unit ID occupying a coordinate, or `None` when unoccupied.
+    /// Returns the top unit ID in a coordinate's deterministic stack.
     #[must_use]
     pub fn occupant_at(&self, coordinate: MicroHexCoord) -> Option<UnitId> {
-        self.occupancy.get(&coordinate).copied()
+        self.occupancy
+            .get(&coordinate)
+            .and_then(|occupants| occupants.last().copied())
+    }
+
+    /// Returns every occupant in stable ascending [`UnitId`] order.
+    #[must_use]
+    pub fn occupants_at(&self, coordinate: MicroHexCoord) -> &[UnitId] {
+        self.occupancy.get(&coordinate).map_or(&[], Vec::as_slice)
+    }
+
+    /// Returns a stable blocking occupant, or `None` when `unit_id` may enter.
+    #[must_use]
+    pub fn blocking_occupant_for(
+        &self,
+        unit_id: UnitId,
+        coordinate: MicroHexCoord,
+    ) -> Option<UnitId> {
+        let moving_faction = self.units.get(&unit_id)?.faction();
+        let occupants = self.occupants_at(coordinate);
+        if let Some(hostile) = occupants.iter().copied().find(|occupant| {
+            self.units
+                .get(occupant)
+                .is_none_or(|unit| unit.faction() != moving_faction)
+        }) {
+            return Some(hostile);
+        }
+        (occupants.len() >= MAX_UNITS_PER_HEX && !occupants.contains(&unit_id))
+            .then(|| occupants[0])
+    }
+
+    /// Revision of authoritative occupancy and derived hostile-contact state.
+    #[must_use]
+    pub const fn occupancy_revision(&self) -> u64 {
+        self.occupancy_revision
+    }
+
+    /// The current map is immutable after construction, so its revision is stable.
+    #[must_use]
+    pub const fn map_revision(&self) -> u64 {
+        0
+    }
+
+    /// Revision of deterministic movement-cost rules.
+    #[must_use]
+    pub const fn movement_rule_revision(&self) -> u64 {
+        self.movement_rule_revision
     }
 
     /// Returns the active movement order for `unit_id`, if any.
@@ -254,7 +338,10 @@ impl GameState {
     /// Sets the contact-friction rule. Affects edges that begin after the change;
     /// edges already in progress retain their established duration.
     pub fn set_contact_friction(&mut self, rule: ContactFrictionRule) {
-        self.contact_friction = rule;
+        if self.contact_friction != rule {
+            self.contact_friction = rule;
+            self.movement_rule_revision = self.movement_rule_revision.saturating_add(1);
+        }
     }
 
     /// Applies an authoritative [`GameCommand`] and returns its deterministic
@@ -313,7 +400,7 @@ impl GameState {
             };
         }
 
-        if let Some(occupant) = self.occupant_at(destination) {
+        if let Some(occupant) = self.blocking_occupant_for(unit_id, destination) {
             let occupant_faction = self.units.get(&occupant).map(|u| u.faction());
             match occupant_faction {
                 Some(faction) if faction == moving_faction => {
@@ -340,7 +427,7 @@ impl GameState {
             }
         }
 
-        let plan = plan_route(self, unit_id, destination, crate::DEFAULT_PLANNING_HORIZON);
+        let plan = plan_route(self, unit_id, destination, crate::UNBOUNDED_ROUTE_HORIZON);
         match plan {
             Err(_) => CommandResult::UnknownUnit(unit_id),
             Ok(RoutePlan::InvalidDestination { reason, .. }) => CommandResult::InvalidDestination {
@@ -410,7 +497,7 @@ impl GameState {
             unit_id,
             origin,
             destination,
-            crate::DEFAULT_PLANNING_HORIZON,
+            crate::UNBOUNDED_ROUTE_HORIZON,
         ) {
             Err(_) => CommandResult::UnknownUnit(unit_id),
             Ok(RoutePlan::InvalidDestination { reason, .. }) => CommandResult::InvalidDestination {
@@ -477,7 +564,7 @@ impl GameState {
                 reason: InvalidDestinationReason::UntraversableTile,
             });
         }
-        self.occupant_at(destination)
+        self.blocking_occupant_for(unit_id, destination)
             .map(|occupant| self.occupied_destination_result(unit_id, destination, occupant))
             .or_else(|| {
                 let _ = unit;
@@ -600,7 +687,7 @@ impl GameState {
             None => return false,
         };
 
-        if let Some(occupant) = self.occupant_at(next) {
+        if let Some(occupant) = self.blocking_occupant_for(unit_id, next) {
             if let Some(order) = self.orders.get_mut(&unit_id) {
                 order.set_block_reason(Some(MovementBlockReason::OccupiedEdge {
                     coordinate: next,
@@ -617,8 +704,20 @@ impl GameState {
             .map(|u| u.faction())
             .unwrap_or(FactionId::SideA);
 
-        self.occupancy.remove(&current);
-        self.occupancy.insert(next, unit_id);
+        if let Some(occupants) = self.occupancy.get_mut(&current) {
+            if let Ok(index) = occupants.binary_search(&unit_id) {
+                occupants.remove(index);
+            }
+            if occupants.is_empty() {
+                self.occupancy.remove(&current);
+            }
+        }
+        let occupants = self.occupancy.entry(next).or_default();
+        let index = occupants
+            .binary_search(&unit_id)
+            .unwrap_or_else(|index| index);
+        occupants.insert(index, unit_id);
+        self.occupancy_revision = self.occupancy_revision.saturating_add(1);
         self.contact.remove_influence(current, faction);
         self.contact.add_influence(next, faction);
         if let Some(unit) = self.units.get_mut(&unit_id) {
@@ -669,7 +768,7 @@ impl GameState {
             }
             return;
         };
-        match plan_route(self, unit_id, destination, crate::DEFAULT_PLANNING_HORIZON) {
+        match plan_route(self, unit_id, destination, crate::UNBOUNDED_ROUTE_HORIZON) {
             Ok(RoutePlan::Found(route)) => {
                 if let Some(order) = self.orders.get_mut(&unit_id) {
                     order.set_active_route(Some(route));
@@ -697,7 +796,9 @@ impl GameState {
             .and_then(|leg| leg.next_coordinate());
 
         match next {
-            Some(next) if self.occupant_at(next).is_none() => self.complete_edge(unit_id),
+            Some(next) if self.blocking_occupant_for(unit_id, next).is_none() => {
+                self.complete_edge(unit_id)
+            }
             _ => false,
         }
     }
@@ -829,19 +930,30 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_occupation_is_rejected_and_original_occupant_remains() {
+    fn friendly_occupants_stack_in_stable_order_until_capacity() {
         let coordinate = MicroHexCoord::new(2, -4);
         let mut state = GameState::new(map([tile(coordinate, true)]));
 
-        state.insert_unit(unit(1, coordinate)).unwrap();
+        for id in [4, 1, 3, 2] {
+            state.insert_unit(unit(id, coordinate)).unwrap();
+        }
         assert_eq!(
-            state.insert_unit(unit(2, coordinate)),
-            Err(UnitPlacementError::OccupiedCoordinate {
+            state.occupants_at(coordinate),
+            [
+                UnitId::new(1),
+                UnitId::new(2),
+                UnitId::new(3),
+                UnitId::new(4)
+            ]
+        );
+        assert_eq!(
+            state.insert_unit(unit(5, coordinate)),
+            Err(UnitPlacementError::FullCoordinate {
                 coordinate,
-                occupant: UnitId::new(1),
+                capacity: super::MAX_UNITS_PER_HEX,
             })
         );
-        assert_eq!(state.occupant_at(coordinate), Some(UnitId::new(1)));
+        assert_eq!(state.occupant_at(coordinate), Some(UnitId::new(4)));
     }
 
     #[test]
@@ -1007,6 +1119,32 @@ mod order_tests {
     }
 
     #[test]
+    fn replacement_and_append_are_not_limited_to_the_reachability_overlay_horizon() {
+        let mut state = GameState::new(line_map(40));
+        state
+            .insert_unit(side_a_unit(1, MicroHexCoord::new(0, 0)))
+            .unwrap();
+
+        assert!(matches!(
+            state.apply_command(&GameCommand::ReplaceMovementPlan {
+                unit_id: UnitId::new(1),
+                destination: MicroHexCoord::new(20, 0),
+            }),
+            CommandResult::MovementPlanReplaced { .. }
+        ));
+        assert!(matches!(
+            state.apply_command(&GameCommand::AppendMovementWaypoint {
+                unit_id: UnitId::new(1),
+                destination: MicroHexCoord::new(40, 0),
+            }),
+            CommandResult::MovementWaypointAppended {
+                waypoint_count: 2,
+                ..
+            }
+        ));
+    }
+
+    #[test]
     fn unknown_unit_is_rejected() {
         let mut state = GameState::new(line_map(3));
 
@@ -1065,7 +1203,7 @@ mod order_tests {
     }
 
     #[test]
-    fn friendly_occupied_destination_is_rejected() {
+    fn friendly_occupied_destination_accepts_a_stack_waypoint() {
         let dest = MicroHexCoord::new(2, 0);
         let mut state = GameState::new(line_map(3));
         state
@@ -1078,12 +1216,8 @@ mod order_tests {
             destination: dest,
         });
 
-        assert!(matches!(
-            result,
-            CommandResult::BlockedDestination { unit_id, destination, occupant }
-            if unit_id == UnitId::new(1) && destination == dest && occupant == UnitId::new(2)
-        ));
-        assert!(state.order(UnitId::new(1)).is_none());
+        assert!(matches!(result, CommandResult::MovementPlanReplaced { .. }));
+        assert!(state.order(UnitId::new(1)).is_some());
     }
 
     #[test]
@@ -1548,7 +1682,9 @@ mod order_tests {
         issue_accept(&mut state, 1, dest);
 
         // Now insert a blocker on the first edge's destination.
-        state.insert_unit(side_a_unit(2, blocker_coord)).unwrap();
+        for id in 2..=5 {
+            state.insert_unit(side_a_unit(id, blocker_coord)).unwrap();
+        }
 
         // The first edge (0,0)->(1,0) cannot complete because (1,0) is occupied.
         state.advance_ticks(6);
@@ -1561,7 +1697,7 @@ mod order_tests {
             state.unit(UnitId::new(1)).unwrap().position(),
             MicroHexCoord::new(0, 0)
         );
-        assert_eq!(state.occupant_at(blocker_coord), Some(UnitId::new(2)));
+        assert_eq!(state.occupants_at(blocker_coord).len(), 4);
 
         // Advancing more ticks does not move the blocked unit or swap units.
         state.advance_ticks(20);
@@ -1573,7 +1709,7 @@ mod order_tests {
             state.unit(UnitId::new(1)).unwrap().position(),
             MicroHexCoord::new(0, 0)
         );
-        assert_eq!(state.occupant_at(blocker_coord), Some(UnitId::new(2)));
+        assert_eq!(state.occupants_at(blocker_coord).len(), 4);
     }
 
     #[test]
@@ -1589,7 +1725,9 @@ mod order_tests {
         issue_accept(&mut state, 1, dest);
 
         // Insert a blocker on the first edge's destination.
-        state.insert_unit(side_a_unit(2, blocker_coord)).unwrap();
+        for id in 2..=5 {
+            state.insert_unit(side_a_unit(id, blocker_coord)).unwrap();
+        }
 
         // The unit is blocked at (0,0) because (1,0) is occupied.
         state.advance_ticks(6);
@@ -1602,7 +1740,7 @@ mod order_tests {
         issue_accept(&mut state, 2, MicroHexCoord::new(5, 0));
         // 6 ticks for the blocker to move (1,0)->(2,0).
         state.advance_ticks(6);
-        assert_eq!(state.occupant_at(blocker_coord), None);
+        assert_eq!(state.occupants_at(blocker_coord).len(), 3);
 
         // The blocked unit should now retry and complete its edge.
         state.advance_ticks(1);

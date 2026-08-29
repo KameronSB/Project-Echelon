@@ -45,6 +45,14 @@ pub enum FormationKind {
     AdHocGroup,
 }
 
+/// Provisional command-node requirement derived from responsibility, not echelon alone.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+pub enum HeadquartersRequirement {
+    None,
+    OwnOrCommandHost,
+    OwnHeadquarters,
+}
+
 /// Serializable formation capabilities that are independent of echelon.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct FormationCapabilities {
@@ -297,6 +305,7 @@ pub enum OobValidationError {
         unit: UnitId,
     },
     DuplicateBattalionUnit(UnitId),
+    DuplicateHqUnit(UnitId),
     InvalidHqUnit {
         formation: FormationId,
         unit: UnitId,
@@ -377,6 +386,7 @@ pub struct OrderOfBattle {
     child_indices: Vec<usize>,
     root_indices: Vec<usize>,
     unit_to_formation_index: BTreeMap<UnitId, usize>,
+    hq_unit_to_formation_index: BTreeMap<UnitId, usize>,
     assignment_offsets: Vec<usize>,
     assignment_indices: Vec<usize>,
     operational_boundary_ticks: Vec<SimTick>,
@@ -424,6 +434,7 @@ impl OrderOfBattle {
             .collect::<BTreeMap<_, _>>();
         let mut parent_indices = Vec::with_capacity(definition.formations.len());
         let mut unit_to_formation_index = BTreeMap::new();
+        let mut hq_unit_to_formation_index = BTreeMap::new();
 
         for (index, record) in definition.formations.iter().enumerate() {
             let parent_index = match record.administrative_parent {
@@ -485,6 +496,9 @@ impl OrderOfBattle {
                         formation: record.id,
                         unit: hq,
                     });
+                }
+                if hq_unit_to_formation_index.insert(hq, index).is_some() {
+                    return Err(OobValidationError::DuplicateHqUnit(hq));
                 }
             }
         }
@@ -566,6 +580,7 @@ impl OrderOfBattle {
             child_indices,
             root_indices: roots,
             unit_to_formation_index,
+            hq_unit_to_formation_index,
             assignment_offsets,
             assignment_indices,
             operational_boundary_ticks,
@@ -608,6 +623,13 @@ impl OrderOfBattle {
     #[must_use]
     pub fn battalion_formation_for_unit(&self, unit: UnitId) -> Option<&FormationRecord> {
         self.unit_to_formation_index
+            .get(&unit)
+            .map(|&index| &self.definition.formations[index])
+    }
+    /// Resolves the formation commanded by an authoritative HQ unit.
+    #[must_use]
+    pub fn hq_formation_for_unit(&self, unit: UnitId) -> Option<&FormationRecord> {
+        self.hq_unit_to_formation_index
             .get(&unit)
             .map(|&index| &self.definition.formations[index])
     }
@@ -1030,49 +1052,78 @@ fn validate_command_nodes(
     for (index, record) in definition.formations.iter().enumerate() {
         let administrative_parent_kind =
             administrative_parents[index].map(|parent| definition.formations[parent].kind);
-        let requires_node = requires_command_node(record, administrative_parent_kind)
-            || definition
-                .operational_assignments
-                .iter()
-                .filter(|assignment| assignment.assignee == record.id)
-                .any(|assignment| {
+        let requirement = definition
+            .operational_assignments
+            .iter()
+            .filter(|assignment| assignment.assignee == record.id)
+            .fold(
+                headquarters_requirement(record, administrative_parent_kind),
+                |current, assignment| {
                     let parent_kind = ids
                         .get(&assignment.operational_parent)
                         .map(|&parent| definition.formations[parent].kind);
-                    requires_command_node(record, parent_kind)
-                });
-        if requires_node && record.hq_unit.is_none() && record.command_host.is_none() {
+                    current.max(headquarters_requirement(record, parent_kind))
+                },
+            );
+        let satisfied = match requirement {
+            HeadquartersRequirement::None => true,
+            HeadquartersRequirement::OwnHeadquarters => record.hq_unit.is_some(),
+            HeadquartersRequirement::OwnOrCommandHost => {
+                record.hq_unit.is_some() || record.command_host.is_some()
+            }
+        };
+        if !satisfied {
             return Err(OobValidationError::MissingRequiredCommandNode(record.id));
         }
     }
     Ok(())
 }
 
-fn requires_command_node(
+/// Returns the command-node requirement for one reporting relationship.
+#[must_use]
+pub fn headquarters_requirement(
     record: &FormationRecord,
     reporting_parent: Option<FormationKind>,
-) -> bool {
+) -> HeadquartersRequirement {
     if record.kind == FormationKind::Division {
-        return true;
+        return HeadquartersRequirement::OwnHeadquarters;
+    }
+    if record.kind == FormationKind::AdHocGroup {
+        return HeadquartersRequirement::OwnOrCommandHost;
     }
     if !record.capabilities.is_independently_commandable() {
-        return false;
+        return HeadquartersRequirement::None;
     }
     match record.kind {
-        FormationKind::Brigade => true,
-        FormationKind::Regiment | FormationKind::BattalionFormation | FormationKind::AdHocGroup => {
-            reporting_parent.is_some_and(|kind| {
-                matches!(
-                    kind,
-                    FormationKind::Force
-                        | FormationKind::ArmyGroup
-                        | FormationKind::Army
-                        | FormationKind::ArmyCorps
-                )
-            })
+        FormationKind::Brigade => HeadquartersRequirement::OwnHeadquarters,
+        FormationKind::Regiment => {
+            if reports_to_high_command(reporting_parent) {
+                HeadquartersRequirement::OwnHeadquarters
+            } else {
+                HeadquartersRequirement::None
+            }
         }
-        _ => false,
+        FormationKind::BattalionFormation => {
+            if reports_to_high_command(reporting_parent) {
+                HeadquartersRequirement::OwnOrCommandHost
+            } else {
+                HeadquartersRequirement::None
+            }
+        }
+        _ => HeadquartersRequirement::None,
     }
+}
+
+fn reports_to_high_command(reporting_parent: Option<FormationKind>) -> bool {
+    reporting_parent.is_some_and(|kind| {
+        matches!(
+            kind,
+            FormationKind::Force
+                | FormationKind::ArmyGroup
+                | FormationKind::Army
+                | FormationKind::ArmyCorps
+        )
+    })
 }
 
 #[cfg(test)]
@@ -1210,6 +1261,76 @@ mod tests {
             assert!(!organic.capabilities().is_independently_commandable());
             assert!(independent.capabilities().is_independently_commandable());
         }
+    }
+
+    #[test]
+    fn headquarters_policy_follows_command_responsibility() {
+        let organic_regiment = record(
+            20,
+            FormationKind::Regiment,
+            FactionId::SideA,
+            None,
+            0,
+            None,
+            None,
+        );
+        let independent_regiment = organic_regiment
+            .clone()
+            .with_capabilities(FormationCapabilities::INDEPENDENTLY_COMMANDABLE);
+        let attached_battalion = record(
+            21,
+            FormationKind::BattalionFormation,
+            FactionId::SideA,
+            None,
+            0,
+            Some(1),
+            None,
+        );
+        let independent_battalion = attached_battalion
+            .clone()
+            .with_capabilities(FormationCapabilities::INDEPENDENTLY_COMMANDABLE);
+        let division = record(
+            22,
+            FormationKind::Division,
+            FactionId::SideA,
+            None,
+            0,
+            None,
+            None,
+        );
+        let ad_hoc = record(
+            23,
+            FormationKind::AdHocGroup,
+            FactionId::SideA,
+            None,
+            0,
+            None,
+            None,
+        );
+        assert_eq!(
+            headquarters_requirement(&organic_regiment, Some(FormationKind::Division)),
+            HeadquartersRequirement::None
+        );
+        assert_eq!(
+            headquarters_requirement(&independent_regiment, Some(FormationKind::ArmyCorps)),
+            HeadquartersRequirement::OwnHeadquarters
+        );
+        assert_eq!(
+            headquarters_requirement(&attached_battalion, Some(FormationKind::ArmyCorps)),
+            HeadquartersRequirement::None
+        );
+        assert_eq!(
+            headquarters_requirement(&independent_battalion, Some(FormationKind::ArmyCorps)),
+            HeadquartersRequirement::OwnOrCommandHost
+        );
+        assert_eq!(
+            headquarters_requirement(&division, Some(FormationKind::ArmyCorps)),
+            HeadquartersRequirement::OwnHeadquarters
+        );
+        assert_eq!(
+            headquarters_requirement(&ad_hoc, Some(FormationKind::Army)),
+            HeadquartersRequirement::OwnOrCommandHost
+        );
     }
 
     #[test]
@@ -1706,8 +1827,9 @@ mod tests {
     }
 
     #[test]
-    fn command_responsibility_requires_an_hq_or_valid_host() {
-        let units = valid_units();
+    fn independently_commanded_regiment_requires_its_own_hq() {
+        let mut units = valid_units();
+        units.push(unit(10, FactionId::SideA));
         let mut records = valid_records();
         records[2] = records[2]
             .clone()
@@ -1729,19 +1851,49 @@ mod tests {
         );
 
         records[2] = records[2].clone().with_command_host(FormationId::new(2));
-        let mut hosted = definition(records);
-        hosted.operational_assignments.push(OperationalAssignment {
-            assignment_id: 41,
-            assignee: FormationId::new(3),
-            operational_parent: FormationId::new(1),
-            effective_tick: SimTick::ZERO,
-            expiry_tick: None,
-            sequence: 41,
-        });
-        let oob = OrderOfBattle::new(hosted, &units).unwrap();
+        let mut hosted_only = definition(records.clone());
+        hosted_only
+            .operational_assignments
+            .push(OperationalAssignment {
+                assignment_id: 41,
+                assignee: FormationId::new(3),
+                operational_parent: FormationId::new(1),
+                effective_tick: SimTick::ZERO,
+                expiry_tick: None,
+                sequence: 41,
+            });
         assert_eq!(
-            oob.formation(FormationId::new(3)).unwrap().command_host(),
-            Some(FormationId::new(2))
+            OrderOfBattle::new(hosted_only, &units),
+            Err(OobValidationError::MissingRequiredCommandNode(
+                FormationId::new(3)
+            ))
+        );
+
+        records[2] = record(
+            3,
+            FormationKind::Regiment,
+            FactionId::SideA,
+            Some(2),
+            0,
+            None,
+            Some(10),
+        )
+        .with_capabilities(FormationCapabilities::INDEPENDENTLY_COMMANDABLE);
+        let mut with_own_hq = definition(records);
+        with_own_hq
+            .operational_assignments
+            .push(OperationalAssignment {
+                assignment_id: 41,
+                assignee: FormationId::new(3),
+                operational_parent: FormationId::new(1),
+                effective_tick: SimTick::ZERO,
+                expiry_tick: None,
+                sequence: 41,
+            });
+        let oob = OrderOfBattle::new(with_own_hq, &units).unwrap();
+        assert_eq!(
+            oob.formation(FormationId::new(3)).unwrap().hq_unit(),
+            Some(UnitId::new(10))
         );
         assert_eq!(
             oob.administrative_parent(FormationId::new(3))
