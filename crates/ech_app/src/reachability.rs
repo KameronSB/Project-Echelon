@@ -24,7 +24,7 @@ impl Plugin for ReachabilityPlugin {
             .add_systems(
                 PostUpdate,
                 update_reachability_overlay.after(SelectionResolved),
-        );
+            );
     }
 }
 
@@ -203,7 +203,7 @@ fn update_reachability_overlay(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut overlays: Query<Entity, With<ReachabilityOverlay>>,
 ) {
-    let selected_unit = selection.selected_unit();
+    let selected_unit = selection.single_selected_unit();
     let structure_version = simulation.structure_version();
     let band_version = bands.version();
 

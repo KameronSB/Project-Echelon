@@ -48,6 +48,9 @@ The first vertical slice includes:
 - A synthetic raised 3D hex map.
 - Operational-map camera controls.
 - Mouse hover and click selection.
+- A compact flat authoritative Order of Battle with on-map division headquarters.
+- A provisional Force, Army, Corps, Division command hierarchy with independent-command capability and non-destructive operational assignments.
+- Deterministic client-local unit selection, formation selection, cached command-OOB browsing, and formation-summary presentation.
 
 The first vertical slice does not include:
 
@@ -61,6 +64,7 @@ The first vertical slice does not include:
 - Imported terrain models.
 - Detailed graphics.
 - Multiplayer.
+- Group movement and command effects.
 - Final public branding.
 
 Do not implement out-of-scope systems unless explicitly requested.
@@ -79,6 +83,11 @@ The intended workspace structure is:
   - May depend on `ech_core`.
   - Contains rendering, camera, input, and presentation state.
 
+- `crates/ech_sim`
+  - Authoritative runtime units, occupancy, fixed-tick commands, and flat OOB state.
+  - May depend on `ech_core` but must not depend on Bevy or presentation crates.
+  - Stable IDs cross scenario, command, snapshot, and future network boundaries; dense OOB indices remain private runtime caches.
+
 - `crates/ech_mapgen`
   - Offline map-generation tools.
   - May depend on `ech_core` when shared coordinate types are needed.
@@ -89,6 +98,7 @@ Dependency direction must remain:
 
 ```text
 ech_app -> ech_core
+ech_app -> ech_sim -> ech_core
 ech_mapgen -> ech_core
 ```
 

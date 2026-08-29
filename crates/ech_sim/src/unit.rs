@@ -41,6 +41,15 @@ pub enum FactionId {
     SideB = 1,
 }
 
+/// Minimal authoritative role needed to distinguish spatial HQ units.
+///
+/// This does not imply combat strength, command effects, or presentation style.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+pub enum UnitRole {
+    Battalion,
+    Headquarters,
+}
+
 impl FactionId {
     /// Returns a short technical identifier suitable for development UI.
     #[must_use]
@@ -78,6 +87,7 @@ pub struct Unit {
     technical_label: String,
     position: MicroHexCoord,
     movement_profile: MovementProfile,
+    role: UnitRole,
 }
 
 impl Unit {
@@ -90,12 +100,33 @@ impl Unit {
         position: MicroHexCoord,
         movement_profile: MovementProfile,
     ) -> Self {
+        Self::new_with_role(
+            id,
+            faction,
+            technical_label,
+            position,
+            movement_profile,
+            UnitRole::Battalion,
+        )
+    }
+
+    /// Creates a unit with an explicit authoritative role.
+    #[must_use]
+    pub fn new_with_role(
+        id: UnitId,
+        faction: FactionId,
+        technical_label: impl Into<String>,
+        position: MicroHexCoord,
+        movement_profile: MovementProfile,
+        role: UnitRole,
+    ) -> Self {
         Self {
             id,
             faction,
             technical_label: technical_label.into(),
             position,
             movement_profile,
+            role,
         }
     }
 
@@ -122,6 +153,11 @@ impl Unit {
     #[must_use]
     pub const fn movement_profile(&self) -> MovementProfile {
         self.movement_profile
+    }
+
+    #[must_use]
+    pub const fn role(&self) -> UnitRole {
+        self.role
     }
 
     /// Sets the unit's authoritative position.

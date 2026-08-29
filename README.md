@@ -17,12 +17,14 @@ The repository currently contains:
 - Engine-independent micro-hex coordinates with full-range `u64` distance, checked and stably ordered neighbour/ring/radius enumeration, exact integer-rounded lines, and serialization.
 - An exact deterministic partition of micro hexes into 61-cell, radius-4 macro regions, with checked coordinate-producing APIs at `i32` boundaries.
 - An authoritative `ech_core` micro-hex map with ordered unique tiles, minimal terrain classes, fixed-point elevation, traversability, and a deterministic radius-10 synthetic-map generator.
-- A pure-Rust `ech_sim` runtime layer with stable unit identities, deterministic unit and occupancy lookup, validated one-unit-per-hex placement, a six-unit provisional scenario, deterministic weighted movement planning, an authoritative command API (`IssueMovementOrder`/`CancelMovementOrder` with explicit `CommandResult` failure variants), per-tick movement-order execution, a contact-friction rule, and an incremental hostile-adjacency index.
+- A pure-Rust `ech_sim` runtime layer with stable unit and formation identities, deterministic unit and occupancy lookup, a validated flat authoritative Order of Battle, a ten-unit provisional scenario, deterministic weighted movement planning, an authoritative command API (`IssueMovementOrder`/`CancelMovementOrder` with explicit `CommandResult` failure variants), per-tick movement-order execution, a contact-friction rule, and an incremental hostile-adjacency index.
 - A Bevy 0.19 presentation prototype showing a radius-10 map of 331 raised flat-top hexes.
 - `ech_app` converts authoritative fixed-point elevations into Bevy world heights, then renders deterministic plains, hills, and mountains with shared materials, lighting, and an angled orthographic camera.
 - Operational-map camera controls for panning, zooming, rotating, immediately changing the viewing angle, dragging, and resetting the view, with bounded configuration and an effective camera floor at least 0.5 world units above the highest synthetic terrain.
-- Six lightweight counters derived from authoritative units, with distinct provisional faction colors and elevation-aware placement.
-- Height-aware mouse hover and click selection against authoritative raised tile tops, with distinct tile/unit highlights and development coordinate, elevation, and unit readouts.
+- Ten lightweight counters derived from authoritative units, including two distinguishable division-HQ counters, with provisional faction colors and elevation-aware placement. Data-only formations create no map entities.
+- Height-aware mouse hover, click, Shift-click, and drag-box selection against authoritative raised tile tops, with sorted same-faction unit selection, distinct tile/unit highlights, and development coordinate, elevation, and unit readouts.
+- A command-oriented, collapsible OOB browser showing Force, Army, Corps, Division, and independently commandable formations, with a separate formation inspector, explicit descendant-unit selection, independent HQ selection, cached viewport rows, and `O` visibility control.
+- A grand-strategy-style operational shell with the OOB at upper-left, the clock at upper-right, an inspector at lower-left, a contextual order strip at lower-centre, and optional development readouts behind `F3`.
 - A 24-game-hour reachable-area display and stable route preview using authoritative 15-minute travel ticks, terrain entry costs, integer elevation penalties, and occupancy blocking, with presentation-only reachability-band outlines at 12 hours (48 ticks, cyan) and 24 hours (96 ticks, amber) rendered as batched thin hex-ring quads rebuilt only on change.
 - A deterministic continuous simulation clock with a provisional `1 January 1935, 00:00` epoch, a 15-minute authoritative tick, pause/resume controls, five selectable speeds, a fixed-step real-time accumulator with a per-frame catch-up cap, and a compact top-right clock interface.
 - An offline map-generation placeholder; GIS generation and ingestion are not implemented.
@@ -49,7 +51,7 @@ Install Rust 1.95 or newer with Cargo, then run commands from the repository roo
 cargo run -p ech_app
 ```
 
-This builds and runs the Bevy presentation application. It opens a window titled `Project Echelon` and renders the complete synthetic radius-10 micro-hex map plus six provisional unit counters. The display includes deterministic elevation, plains/hills/mountains, lighting, and an angled orthographic camera.
+This builds and runs the Bevy presentation application. It opens a window titled `Project Echelon` and renders the complete synthetic radius-10 micro-hex map plus eight battalion and two division-HQ counters. The display includes deterministic elevation, plains/hills/mountains, lighting, and an angled orthographic camera.
 
 For 4K graphical testing on Windows, prefer a native Windows checkout and a release build so Bevy can use the hardware GPU directly. Bevy/wgpu normally chooses an available hardware backend automatically; a normal native-Windows launch does not guarantee DX12:
 
@@ -77,15 +79,27 @@ Camera controls:
 - Middle-mouse drag: pan by dragging the map.
 - `Home`: restore the startup view.
 
-The upper-right development overlay reports the current camera pitch in degrees. Pitch is measured above the horizontal map plane and is clamped from 25 degrees to 75 degrees; `Home` restores 40 degrees.
+The optional `F3` development overlay reports camera pitch and other technical diagnostics. Pitch is measured above the horizontal map plane and is clamped from 25 degrees to 75 degrees; `Home` restores 40 degrees.
 
 Selection controls:
 
 - Move the pointer over the map: highlight the nearest in-bounds micro hex in gold.
 - Left click an occupied hex: select both the hex and its authoritative occupant; the counter receives a yellow highlight.
 - Left click an empty valid hex: select the hex and clear unit selection.
+- Shift-left-click a same-faction unit: add or remove it without disturbing the rest of the selection. Opposing factions never coexist in one selection.
+- Drag with the left button and release: select projected on-map counters inside the box. Shift-drag adds matching same-faction units. Small pointer motion remains a click.
 - Move or click beyond the generated radius-10 map: reject the coordinate; clicking clears the selection.
-- Read the selected axial `q`/`r` coordinate, synthetic elevation, and selected unit's technical label, faction, and coordinate in the upper-left development overlays.
+- Press `F3` to show or hide selected-coordinate, unit, camera, route, and command diagnostics.
+
+Order of Battle controls:
+
+- Press `O` to show or hide the OOB panel.
+- Click the disclosure area on a formation row to expand or collapse it.
+- Command mode follows the current operational hierarchy and normally shows Force, Army, Corps, Division, and independently commandable subordinates. Use the header's `[DETAIL]` control for the full administrative hierarchy.
+- Click a formation label to select and inspect that formation. This does not alter selected units or issue a command.
+- Use `[SELECT N UNITS]` in the contextual order strip to replace unit selection with deterministic descendant battalions; Shift-click the control adds compatible descendants.
+- Click a formation's `[HQ]` area to select its on-map HQ independently. HQ selection does not change formation selection, and selecting descendants does not implicitly include the HQ.
+- OOB, inspector, order-strip, and clock clicks are consumed by the UI and do not select or order the map beneath them.
 
 Movement orders:
 
@@ -93,7 +107,9 @@ Movement orders:
 - Hover a reachable coordinate to preview the deterministic route in purple and display its travel ticks plus formatted game hours/minutes.
 - Hover an occupied, invalid, or unreachable coordinate to receive an unavailable indication instead of a false route.
 - Right-click a reachable coordinate to issue an authoritative movement order; the selected unit advances hex by hex as the clock ticks, with contact friction added when adjacent to a hostile unit.
+- When multiple units are selected, right-click issues no order and the movement readout reports that group movement is deferred.
 - Press `H` to cancel the selected unit's active movement order.
+- The contextual order strip also offers an enabled single-unit `[HALT]` control and visibly disabled group movement.
 - Left click retains the existing hex/unit-selection behavior and does not itself issue an order.
 
 Simulation clock:
@@ -108,7 +124,7 @@ Simulation clock:
 - Issued and cancelled movement orders queue ahead of the clock advance each frame, so a right-click or `H` press takes effect at the next tick boundary rather than mid-tick.
 - Clicking the clock controls does not select the map beneath the UI.
 
-Picking constructs a Bevy cursor ray, derives a small bounded coordinate corridor through the map's authoritative elevation range, and tests only those raised hexagonal top surfaces. Unit selection then performs one authoritative occupancy lookup for that picked coordinate. Movement queries run in pure Rust over authoritative map and unit state; Bevy only displays their ordered results. These systems use no physics engine, per-tile or per-unit colliders, or picking plugin. Close the window normally, or press `Ctrl+C` in the terminal, to stop the application. A working graphical environment and graphics adapter are required.
+Picking constructs a Bevy cursor ray, derives a small bounded coordinate corridor through the map's authoritative elevation range, and tests only those raised hexagonal top surfaces. Click selection performs one authoritative occupancy lookup for the picked coordinate. Box selection projects on-map unit positions only when a drag completes, so it does not scan units every frame. Movement and OOB queries are read-only; Bevy only displays their ordered results. These systems use no physics engine, per-tile or per-unit colliders, GPU readback, or picking plugin. Close the window normally, or press `Ctrl+C` in the terminal, to stop the application. A working graphical environment and graphics adapter are required.
 
 ### Run the map-generation placeholder
 
@@ -148,8 +164,8 @@ These commands, in order:
 cargo test -p ech_sim
 ```
 
-This tests stable unit identity, placement validation, occupancy, deterministic iteration, the provisional scenario, terrain/elevation travel costs, reachable areas, route outcomes, horizon boundaries, and deterministic path ties without launching Bevy.
+This tests stable unit and formation identity, flat OOB validation and traversal, structural policy, placement validation, occupancy, deterministic iteration, the provisional scenario, terrain/elevation travel costs, reachable areas, route outcomes, horizon boundaries, and deterministic path ties without launching Bevy.
 
 ## Deliberately not implemented
 
-The current slice does not include box selection, group orders, attacking enemy hexes, smooth interpolation, AI, alternating turns, zones of control, roads, railways, weather, combat, objectives, supply, economics, technology, diplomacy, detailed unit attributes, naval or air systems, GIS ingestion, imported terrain, save files, physics, networking, final artwork, or final public branding.
+The current slice does not include group movement, destination spreading, runtime OOB editing, operational-assignment mutation commands, command bonuses, attacking enemy hexes, smooth interpolation, AI, alternating turns, zones of control, roads, railways, weather, combat, objectives, supply, economics, technology, diplomacy, detailed unit attributes, naval or air systems, GIS ingestion, imported terrain, save files, physics, networking, final artwork, or final public branding.

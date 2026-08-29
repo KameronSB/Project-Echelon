@@ -4,9 +4,28 @@ use ech_core::{MicroHexCoord, MicroHexMap};
 
 use crate::{
     CommandResult, ContactFrictionRule, ContactIndex, FactionId, GameCommand,
-    InvalidDestinationReason, MovementOrder, OrderStatus, RoutePlan, SimClock, SimEpoch,
-    TravelTicks, Unit, UnitId, plan_route,
+    InvalidDestinationReason, MovementOrder, OobValidationError, OrderOfBattle,
+    OrderOfBattleDefinition, OrderStatus, RoutePlan, SimClock, SimEpoch, TravelTicks, Unit, UnitId,
+    plan_route,
 };
+
+/// Deterministic transient result from one fixed simulation tick.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct TickOutcome {
+    changed_units: Vec<UnitId>,
+}
+
+impl TickOutcome {
+    #[must_use]
+    pub fn changed_units(&self) -> &[UnitId] {
+        &self.changed_units
+    }
+
+    #[must_use]
+    pub const fn has_unit_changes(&self) -> bool {
+        !self.changed_units.is_empty()
+    }
+}
 
 /// Authoritative unit-placement failure.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -69,6 +88,7 @@ pub struct GameState {
     contact: ContactIndex,
     contact_friction: ContactFrictionRule,
     clock: SimClock,
+    oob: OrderOfBattle,
 }
 
 impl GameState {
@@ -91,6 +111,7 @@ impl GameState {
             contact: ContactIndex::new(),
             contact_friction: ContactFrictionRule::provisional(),
             clock: SimClock::new_at_epoch(epoch),
+            oob: OrderOfBattle::default(),
         }
     }
 
@@ -106,6 +127,22 @@ impl GameState {
         &self.clock
     }
 
+    /// Returns the authoritative flat order of battle.
+    #[must_use]
+    pub const fn oob(&self) -> &OrderOfBattle {
+        &self.oob
+    }
+
+    /// Validates and installs scenario OOB data after its referenced units exist.
+    /// Future runtime structural edits will use sequenced tick-boundary commands.
+    pub fn install_order_of_battle(
+        &mut self,
+        definition: OrderOfBattleDefinition,
+    ) -> Result<(), OobValidationError> {
+        self.oob = OrderOfBattle::new(definition, self.units.values())?;
+        Ok(())
+    }
+
     /// Advances authoritative simulation time by exactly one tick.
     ///
     /// This is the stable per-tick integration point. After the clock advances,
@@ -115,8 +152,15 @@ impl GameState {
     /// Returns `true` when any unit moved or any order changed status, so the
     /// presentation layer can refresh only when authoritative structure changed.
     pub fn advance_one_tick(&mut self) -> bool {
+        self.advance_one_tick_detailed().has_unit_changes()
+    }
+
+    /// Advances one tick and reports the stable IDs whose unit or order state changed.
+    pub fn advance_one_tick_detailed(&mut self) -> TickOutcome {
         self.clock.advance();
-        self.process_movement()
+        TickOutcome {
+            changed_units: self.process_movement(),
+        }
     }
 
     /// Advances authoritative simulation time by `ticks` ticks.
@@ -339,7 +383,7 @@ impl GameState {
         }
     }
 
-    fn process_movement(&mut self) -> bool {
+    fn process_movement(&mut self) -> Vec<UnitId> {
         let active_ids: Vec<UnitId> = self
             .orders
             .iter()
@@ -347,10 +391,10 @@ impl GameState {
             .map(|(id, _)| *id)
             .collect();
 
-        let mut changed = false;
+        let mut changed = Vec::new();
         for id in active_ids {
             if self.step_order(id) {
-                changed = true;
+                changed.push(id);
             }
         }
         changed

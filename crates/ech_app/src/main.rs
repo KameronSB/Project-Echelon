@@ -2,6 +2,8 @@ mod camera;
 mod clock;
 mod map_layout;
 mod movement;
+mod oob_panel;
+mod operational_ui;
 mod picking;
 mod product;
 mod reachability;
@@ -36,6 +38,8 @@ fn main() {
             terrain::TerrainPlugin,
             camera::OperationalCameraPlugin,
             selection::MapSelectionPlugin,
+            operational_ui::OperationalUiPlugin,
+            oob_panel::OobPanelPlugin,
             movement::MovementPresentationPlugin,
             units::UnitPresentationPlugin,
             reachability::ReachabilityPlugin,

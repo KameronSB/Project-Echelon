@@ -10,8 +10,11 @@
 - Extensive core tests, including `i32` extremes, checked-enumeration failures and order, full-range distance, exact line values and reversal, overflow, macro boundary and tie cases, symmetry, unique ownership, and bounded exhaustive gap/duplicate checks.
 - An authoritative `MicroHexMap` in `ech_core`, with unique coordinate ownership, stable iteration, absent-coordinate lookup, minimal terrain classes, traversability, and integer fixed-point elevation.
 - A deterministic `ech_core` synthetic generator for the existing radius-10, 331-tile demonstration map.
-- A pure-Rust `ech_sim` crate containing stable unit IDs, two provisional faction IDs, one small provisional movement profile, validated deterministic unit storage, and authoritative occupancy.
-- A deterministic provisional scenario with three units per faction at unique traversable coordinates.
+- A pure-Rust `ech_sim` crate containing stable unit and formation IDs, two provisional faction IDs, one small provisional movement profile, validated deterministic unit storage, authoritative occupancy, and a flat authoritative OOB.
+- A deterministic provisional scenario with four battalions, two regiments, one division, one Corps, one Army, one Force, and one separate on-map division HQ per faction.
+- Contiguous canonical formation records, private dense parent/child caches, stable-ID lookup, deterministic hierarchy traversal, a UnitId-to-leaf index, and no pointer graph or Bevy types.
+- A central serializable structural policy with provisional regiment, brigade, and division limits; comprehensive ID, parent, cycle, faction, unit, HQ, display-slot, and structure validation.
+- A serializable independent-command capability separate from formation echelon, plus validated operational assignments with inclusive effective/expiry ticks, unique active parentage, deterministic resolution, and preserved administrative membership.
 - Fifteen-minute integer travel ticks, provisional terrain/elevation entry costs, deterministic Dijkstra route planning, and stable reachable-area queries with an explicit 24-game-hour horizon.
 - A Bevy 0.19 application window titled `Project Echelon`, with the development title isolated from crate and format identifiers.
 - A synthetic radius-10 map containing 331 aligned flat-top micro-hex columns.
@@ -19,9 +22,11 @@
 - A reusable column mesh, ambient and directional lighting, and an angled orthographic camera that frames the map.
 - A configurable operational-camera controller with camera-relative keyboard pan, wheel zoom, keyboard yaw, immediate keyboard pitch with a degree readout, middle-mouse drag, reset, bounded spatial settings, and safety clamps, including an effective floor at least 0.5 world units above the maximum synthetic terrain height.
 - Height-aware mouse hover and left-click selection using a Bevy cursor ray, a bounded authoritative-map candidate corridor, and raised hex-top intersection tests.
-- Lightweight blue/red provisional unit markers derived from `GameState`, positioned above authoritative terrain elevation, with a distinct selected highlight.
+- Lightweight blue/red provisional unit markers derived from `GameState`, positioned above authoritative terrain elevation, with distinct division-HQ placeholders and selected highlights. Data-only formations create no entities.
 - Distinct hover and selected material highlights plus development coordinate, synthetic-elevation, and selected-unit overlays.
-- Presentation-only hover and selection state; authoritative unit selection is resolved by occupancy lookup on the existing height-aware picked hex.
+- Presentation-only hover and deterministic sorted multi-unit selection state; click selection uses occupancy, Shift-click toggles compatible units, and drag boxes project unit positions only on release.
+- Cached command and detailed OOB projections with deterministic flattened rows, viewport slicing, separate formation selection, explicit descendant-unit selection, independent HQ selection, `O` visibility control, and pointer-input consumption.
+- A change-driven formation inspector, contextual order strip, and `F3` development overlay; the inspector summarizes organic, attached, detached, idle, moving, and blocked units without making presentation state authoritative.
 - Presentation-only green reachable-area, purple route, red-orange unavailable-hover, formatted travel-duration display, and deterministic highlight precedence using existing terrain entities.
 - A deterministic continuous simulation clock in `ech_sim` with a provisional `1 January 1935, 00:00` epoch, a 15-minute authoritative tick, integer-only Gregorian calendar conversion (including century leap-year rules), and a `GameState::advance_one_tick()` per-tick integration point.
 - Pause/resume, five selectable speeds (1/4/12/32/96 ticks per real second), a fixed-step integer-nanosecond accumulator, a per-frame catch-up cap, retained excess time with a 2-second ceiling, and a compact top-right clock interface with keyboard and click controls.
@@ -38,7 +43,7 @@
 
 ## Deferred and out of scope
 
-- Box selection, group orders, attacking enemy hexes, smooth interpolation, alternating turns, zones of control, roads/rail, weather, combat, objectives, formations, detailed unit attributes, supply, AI, economics, technology, and diplomacy.
+- Group movement, destination spreading, runtime OOB edit commands, operational-assignment mutation, command effects, attacking enemy hexes, smooth interpolation, alternating turns, zones of control, roads/rail, weather, combat, objectives, detailed unit attributes, supply, AI, economics, technology, and diplomacy.
 - Naval and air systems.
 - GIS ingestion, real-world map imports, and map-generation output formats.
 - Physics, a separate UI framework, and third-party picking plugins.
@@ -50,7 +55,8 @@
 - Terrain classes, elevation, and traversability are authoritative synthetic demonstration data. Meshes, materials, lighting, and world-space elevation conversion remain presentation-only.
 - The displayed map is synthetic, finite, and stationary; the core coordinate and macro lattices do not yet define scenario map bounds.
 - Pointer picking tests raised horizontal tile tops but not vertical column sides; a cursor over a visible side face may therefore produce no hit or select a top surface behind it.
-- Units now move via authoritative movement orders, but only one order per unit at a time; there is no box selection, group ordering, or attacking enemy hexes (combat not implemented). Movement hops atomically between hexes each tick with no smooth interpolation.
+- Units now move via authoritative movement orders, but only one order per unit at a time; multi-selection intentionally issues no movement command, and group movement and attacking enemy hexes remain absent. Movement hops atomically between hexes each tick with no smooth interpolation.
+- OOB policy values and the Force/Army/Corps hierarchy are provisional scenario data. Operational assignments are resolved for command presentation but have no mutation interface, movement coupling, bonuses, or gameplay effects.
 - The contact-friction penalty (default 8 ticks) and hostile-adjacency index are provisional first-pass rules; their constants and adjacency semantics may change when combat and zones of control are designed.
 - Reachability-band outlines are presentation-only ring quads; their 12h/24h thresholds are code-owned defaults not yet scenario-configurable.
 - The provisional `1935-01-01 00:00` epoch is a development default; a future scenario definition will supply the starting date and time without replacing the clock architecture.

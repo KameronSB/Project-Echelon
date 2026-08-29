@@ -1,10 +1,12 @@
+use std::collections::BTreeSet;
+
 use bevy::prelude::*;
 use ech_core::{
     Elevation, MicroHexCoord, MicroHexTile, SyntheticMapConfig, generate_synthetic_map,
 };
 use ech_sim::{
     CommandResult, ContactFrictionRule, FactionId, GameCommand, GameState, MovementOrder, SimClock,
-    Unit, UnitId, build_provisional_scenario,
+    TickOutcome, Unit, UnitId, build_provisional_scenario,
 };
 
 /// Cached presentation bounds derived from the authoritative map.
@@ -27,6 +29,10 @@ pub(crate) struct SimulationResource {
     /// changes (units move, orders change status, commands accepted/rejected).
     /// Presentation systems key their rebuilds on this to avoid per-frame work.
     structure_version: u64,
+    /// Changes only when authoritative OOB content changes. Runtime OOB edits
+    /// are deferred, but the separate version keeps panel rebuilds decoupled
+    /// from movement and clock updates.
+    oob_version: u64,
 }
 
 impl SimulationResource {
@@ -44,6 +50,7 @@ impl SimulationResource {
             state,
             map_bounds,
             structure_version: 0,
+            oob_version: 0,
         }
     }
 
@@ -60,11 +67,12 @@ impl SimulationResource {
     /// Advances authoritative simulation time by exactly one tick. Returns
     /// `true` when any unit moved or any order changed status, so presentation
     /// can refresh only when authoritative structure changed.
-    pub(crate) fn advance_one_tick(&mut self) {
-        let changed = self.state.advance_one_tick();
-        if changed {
+    pub(crate) fn advance_one_tick(&mut self) -> TickOutcome {
+        let outcome = self.state.advance_one_tick_detailed();
+        if outcome.has_unit_changes() {
             self.structure_version = self.structure_version.saturating_add(1);
         }
+        outcome
     }
 
     /// Applies an authoritative command and returns its deterministic result.
@@ -107,9 +115,37 @@ impl SimulationResource {
         self.structure_version
     }
 
+    pub(crate) const fn oob_version(&self) -> u64 {
+        self.oob_version
+    }
+
     pub(crate) const fn map_bounds(&self) -> Option<SimulationMapBounds> {
         self.map_bounds
     }
+}
+
+/// Client-local change set used to invalidate presentation caches once per frame.
+#[derive(Resource, Default)]
+pub(crate) struct PresentationInvalidations {
+    changed_units: BTreeSet<UnitId>,
+}
+
+impl PresentationInvalidations {
+    pub(crate) fn mark_unit(&mut self, id: UnitId) {
+        self.changed_units.insert(id);
+    }
+
+    pub(crate) fn mark_units(&mut self, ids: &[UnitId]) {
+        self.changed_units.extend(ids.iter().copied());
+    }
+
+    pub(crate) const fn changed_units(&self) -> &BTreeSet<UnitId> {
+        &self.changed_units
+    }
+}
+
+fn clear_presentation_invalidations(mut invalidations: ResMut<PresentationInvalidations>) {
+    invalidations.changed_units.clear();
 }
 
 /// Ordered queue of authoritative commands awaiting application at the next
@@ -172,6 +208,8 @@ impl Plugin for SimulationPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(SimulationResource::provisional())
             .init_resource::<CommandQueue>()
-            .init_resource::<CommandOutcome>();
+            .init_resource::<CommandOutcome>()
+            .init_resource::<PresentationInvalidations>()
+            .add_systems(First, clear_presentation_invalidations);
     }
 }

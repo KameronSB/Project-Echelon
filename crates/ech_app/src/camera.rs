@@ -5,6 +5,7 @@ use bevy::{
     core_pipeline::tonemapping::Tonemapping,
     input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit},
     prelude::*,
+    window::PrimaryWindow,
 };
 
 use crate::terrain::MAX_SYNTHETIC_TERRAIN_HEIGHT;
@@ -196,14 +197,17 @@ fn spawn_operational_camera(mut commands: Commands, settings: Res<OperationalCam
         TextColor(Color::WHITE),
         Node {
             position_type: PositionType::Absolute,
-            top: px(140),
-            right: px(12),
+            top: px(96),
+            left: px(404),
             ..default()
         },
+        crate::operational_ui::DevelopmentReadout,
+        Visibility::Hidden,
         CameraPitchReadout { displayed_degrees },
     ));
 }
 
+#[allow(clippy::too_many_arguments)]
 fn update_operational_camera(
     settings: Res<OperationalCameraSettings>,
     time: Res<Time>,
@@ -211,6 +215,8 @@ fn update_operational_camera(
     mouse_buttons: Res<ButtonInput<MouseButton>>,
     mouse_motion: Res<AccumulatedMouseMotion>,
     mouse_scroll: Res<AccumulatedMouseScroll>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    oob_panel: Option<Res<crate::oob_panel::OobPanelState>>,
     mut cameras: Query<(&mut OperationalCamera, &mut Transform, &mut Projection), With<Camera3d>>,
 ) {
     let Ok((mut controller, mut transform, mut projection)) = cameras.single_mut() else {
@@ -292,9 +298,23 @@ fn update_operational_camera(
         }
         controller.target = settings.sanitize_target(controller.target);
 
+        let cursor_over_ui = windows.single().ok().is_some_and(|window| {
+            oob_panel.as_ref().is_some_and(|panel| {
+                crate::operational_ui::cursor_over_operational_ui(
+                    window.cursor_position(),
+                    window.width(),
+                    window.height(),
+                    panel,
+                )
+            })
+        });
         orthographic.scale = zoomed_scale(
             orthographic.scale,
-            mouse_scroll.delta.y,
+            if cursor_over_ui {
+                0.0
+            } else {
+                mouse_scroll.delta.y
+            },
             mouse_scroll.unit,
             &settings,
         );

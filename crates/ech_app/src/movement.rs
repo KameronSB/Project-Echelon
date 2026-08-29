@@ -60,6 +60,7 @@ impl Default for MovementPlanningSettings {
 enum RoutePreview {
     #[default]
     NoSelectedUnit,
+    GroupMovementDeferred,
     AwaitingDestination,
     InvalidUnit,
     InvalidDestination(InvalidDestinationReason),
@@ -81,6 +82,7 @@ impl RoutePreview {
 #[derive(Clone, Debug, Default, Resource)]
 struct MovementPreview {
     selected_unit: Option<UnitId>,
+    selection_count: usize,
     hovered: Option<MicroHexCoord>,
     horizon: TravelTicks,
     reachable: Option<ReachableArea>,
@@ -171,10 +173,12 @@ fn setup_movement_presentation(
         TextColor(Color::WHITE),
         Node {
             position_type: PositionType::Absolute,
-            top: px(148),
-            left: px(12),
+            top: px(138),
+            left: px(404),
             ..default()
         },
+        crate::operational_ui::DevelopmentReadout,
+        Visibility::Hidden,
         MovementReadout,
     ));
 
@@ -188,10 +192,12 @@ fn setup_movement_presentation(
         TextColor(Color::WHITE),
         Node {
             position_type: PositionType::Absolute,
-            top: px(186),
-            left: px(12),
+            top: px(180),
+            left: px(404),
             ..default()
         },
+        crate::operational_ui::DevelopmentReadout,
+        Visibility::Hidden,
         OrderStatusReadout,
     ));
 }
@@ -202,10 +208,12 @@ fn update_movement_preview(
     settings: Res<MovementPlanningSettings>,
     mut preview: ResMut<MovementPreview>,
 ) {
-    let selected_unit = selection.selected_unit();
+    let selected_unit = selection.single_selected_unit();
+    let selection_count = selection.units().len();
     let hovered = selection.hovered();
-    let planning_changed =
-        preview.selected_unit != selected_unit || preview.horizon != settings.horizon;
+    let planning_changed = preview.selected_unit != selected_unit
+        || preview.selection_count != selection_count
+        || preview.horizon != settings.horizon;
     let destination_changed = preview.hovered != hovered;
     if !planning_changed && !destination_changed {
         return;
@@ -215,9 +223,13 @@ fn update_movement_preview(
         preview.reachable = selected_unit
             .and_then(|unit_id| reachable_area(simulation.state(), unit_id, settings.horizon).ok());
     }
-    preview.route =
-        query_route_preview(simulation.state(), selected_unit, hovered, settings.horizon);
+    preview.route = if selection_count > 1 {
+        RoutePreview::GroupMovementDeferred
+    } else {
+        query_route_preview(simulation.state(), selected_unit, hovered, settings.horizon)
+    };
     preview.selected_unit = selected_unit;
+    preview.selection_count = selection_count;
     preview.hovered = hovered;
     preview.horizon = settings.horizon;
 }
@@ -266,7 +278,7 @@ fn apply_map_highlighting(
     }
 
     let issued_route: Option<&[MicroHexCoord]> = selection
-        .selected_unit()
+        .single_selected_unit()
         .and_then(|id| simulation.order(id))
         .map(|order| order.remaining_path());
 
@@ -340,6 +352,9 @@ fn movement_readout(
         RoutePreview::NoSelectedUnit => {
             format!("Movement planning: select a unit\nPlanning horizon: {horizon}")
         }
+        RoutePreview::GroupMovementDeferred => {
+            format!("Movement planning: group movement deferred\nPlanning horizon: {horizon}")
+        }
         RoutePreview::AwaitingDestination => {
             format!("Route preview: hover a destination\nPlanning horizon: {horizon}")
         }
@@ -404,7 +419,7 @@ fn update_order_presentation(
     mut markers: Query<&mut Transform, With<DestinationMarker>>,
 ) {
     let version = simulation.structure_version();
-    let selected = selection.selected_unit();
+    let selected = selection.single_selected_unit();
     let needs_update = presentation.structure_version != version
         || presentation.selected_unit != selected
         || selection.is_changed()
@@ -621,6 +636,7 @@ mod tests {
         );
         let preview = MovementPreview {
             selected_unit: Some(UnitId::new(1001)),
+            selection_count: 1,
             hovered: Some(destination),
             horizon: TravelTicks::new(96),
             reachable: Some(area),

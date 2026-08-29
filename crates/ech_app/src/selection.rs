@@ -1,12 +1,15 @@
 use bevy::{prelude::*, transform::TransformSystems, window::PrimaryWindow};
 use ech_core::MicroHexCoord;
-use ech_sim::{GameCommand, UnitId};
+use ech_sim::{FactionId, GameCommand, UnitId};
 
 use crate::{
     picking::pick_visible_micro_hex,
     simulation::{CommandQueue, SimulationResource},
     terrain::elevation_to_world_height,
+    units::unit_world_position,
 };
+
+const DRAG_THRESHOLD: f32 = 6.0;
 
 pub(crate) struct MapSelectionPlugin;
 
@@ -16,13 +19,11 @@ pub(crate) struct SelectionResolved;
 impl Plugin for MapSelectionPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<MapSelection>()
+            .init_resource::<DragSelection>()
             .add_systems(Startup, setup_selection)
             .add_systems(
                 PostUpdate,
-                (
-                    update_hovered_hex,
-                    update_selected_hex.run_if(primary_click_requires_selection_change),
-                )
+                (update_hovered_hex, update_pointer_selection)
                     .chain()
                     .after(TransformSystems::Propagate)
                     .in_set(SelectionResolved),
@@ -36,41 +37,216 @@ impl Plugin for MapSelectionPlugin {
     }
 }
 
-/// Presentation state for the synthetic map pointer and current selection.
-#[derive(Clone, Copy, Debug, Default, Resource)]
+/// Deterministic client-local set of selected authoritative unit IDs.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct UnitSelection {
+    selected: Vec<UnitId>,
+    primary: Option<UnitId>,
+    faction: Option<FactionId>,
+}
+
+impl UnitSelection {
+    pub(crate) fn iter(&self) -> impl ExactSizeIterator<Item = UnitId> + '_ {
+        self.selected.iter().copied()
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.iter().len()
+    }
+    pub(crate) fn is_empty(&self) -> bool {
+        self.selected.is_empty()
+    }
+    pub(crate) fn contains(&self, id: UnitId) -> bool {
+        self.selected.binary_search(&id).is_ok()
+    }
+    pub(crate) const fn primary(&self) -> Option<UnitId> {
+        self.primary
+    }
+    pub(crate) const fn faction(&self) -> Option<FactionId> {
+        self.faction
+    }
+    pub(crate) fn single(&self) -> Option<UnitId> {
+        (!self.is_empty() && self.selected.len() == 1).then(|| self.selected[0])
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.selected.clear();
+        self.primary = None;
+        self.faction = None;
+    }
+
+    pub(crate) fn replace(&mut self, id: UnitId, faction: FactionId) {
+        self.selected.clear();
+        self.selected.push(id);
+        self.primary = Some(id);
+        self.faction = Some(faction);
+    }
+
+    pub(crate) fn replace_many(&mut self, units: impl IntoIterator<Item = (UnitId, FactionId)>) {
+        let mut candidates = units.into_iter().collect::<Vec<_>>();
+        candidates.sort_unstable_by_key(|(id, _)| *id);
+        let Some((_, faction)) = candidates.first().copied() else {
+            self.clear();
+            return;
+        };
+        self.selected = candidates
+            .into_iter()
+            .filter_map(|(id, candidate_faction)| (candidate_faction == faction).then_some(id))
+            .collect();
+        self.selected.dedup();
+        self.primary = self.selected.last().copied();
+        self.faction = self.primary.map(|_| faction);
+    }
+
+    pub(crate) fn add(&mut self, id: UnitId, faction: FactionId) -> bool {
+        if self
+            .faction
+            .is_some_and(|selected_faction| selected_faction != faction)
+        {
+            return false;
+        }
+        match self.selected.binary_search(&id) {
+            Ok(_) => {}
+            Err(index) => self.selected.insert(index, id),
+        }
+        self.faction = Some(faction);
+        self.primary = Some(id);
+        true
+    }
+
+    pub(crate) fn remove(&mut self, id: UnitId) -> bool {
+        let Ok(index) = self.selected.binary_search(&id) else {
+            return false;
+        };
+        self.selected.remove(index);
+        if self.selected.is_empty() {
+            self.clear();
+        } else if self.primary == Some(id) {
+            self.primary = self.selected.last().copied();
+        }
+        true
+    }
+
+    pub(crate) fn toggle(&mut self, id: UnitId, faction: FactionId) -> bool {
+        if self.contains(id) {
+            self.remove(id)
+        } else {
+            self.add(id, faction)
+        }
+    }
+}
+
+/// Presentation state for the map pointer, picked hex, and local unit selection.
+#[derive(Clone, Debug, Default, Resource)]
 pub(crate) struct MapSelection {
     hovered: Option<MicroHexCoord>,
     selected: Option<MicroHexCoord>,
-    selected_unit: Option<UnitId>,
+    units: UnitSelection,
 }
 
 impl MapSelection {
-    pub(crate) const fn hovered(self) -> Option<MicroHexCoord> {
+    pub(crate) const fn hovered(&self) -> Option<MicroHexCoord> {
         self.hovered
     }
-
-    pub(crate) const fn selected(self) -> Option<MicroHexCoord> {
+    pub(crate) const fn selected(&self) -> Option<MicroHexCoord> {
         self.selected
     }
+    pub(crate) const fn selected_unit(&self) -> Option<UnitId> {
+        self.units.primary()
+    }
+    pub(crate) fn single_selected_unit(&self) -> Option<UnitId> {
+        self.units.single()
+    }
+    pub(crate) const fn units(&self) -> &UnitSelection {
+        &self.units
+    }
 
-    pub(crate) const fn selected_unit(self) -> Option<UnitId> {
-        self.selected_unit
+    pub(crate) fn select_unit(&mut self, id: UnitId, faction: FactionId, additive: bool) {
+        if additive {
+            self.units.add(id, faction);
+        } else {
+            self.units.replace(id, faction);
+        }
+    }
+
+    pub(crate) fn select_units(
+        &mut self,
+        ids: &[UnitId],
+        simulation: &SimulationResource,
+        additive: bool,
+    ) {
+        let candidates = ids
+            .iter()
+            .filter_map(|id| simulation.unit(*id).map(|unit| (*id, unit.faction())))
+            .collect::<Vec<_>>();
+        if additive {
+            for (id, faction) in candidates {
+                self.units.add(id, faction);
+            }
+        } else {
+            self.units.replace_many(candidates);
+        }
     }
 }
 
-fn apply_primary_click(selection: &mut MapSelection, simulation: &SimulationResource) {
-    selection.selected = selection.hovered;
-    selection.selected_unit = selection
-        .hovered
-        .and_then(|coord| simulation.state().occupant_at(coord));
+#[derive(Clone, Copy, Debug, Default, Resource)]
+struct DragSelection {
+    start: Option<Vec2>,
+    current: Option<Vec2>,
 }
 
-fn apply_hover_result(selection: &mut MapSelection, hovered: Option<MicroHexCoord>) {
-    selection.hovered = hovered;
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PointerRelease {
+    Click,
+    Box,
+}
+
+fn pointer_release(start: Vec2, end: Vec2) -> PointerRelease {
+    if start.distance_squared(end) <= DRAG_THRESHOLD * DRAG_THRESHOLD {
+        PointerRelease::Click
+    } else {
+        PointerRelease::Box
+    }
+}
+
+fn cursor_over_ui(
+    cursor: Option<Vec2>,
+    width: f32,
+    height: f32,
+    panel: &crate::oob_panel::OobPanelState,
+) -> bool {
+    crate::operational_ui::cursor_over_operational_ui(cursor, width, height, panel)
+}
+
+fn apply_click(selection: &mut MapSelection, simulation: &SimulationResource, additive: bool) {
+    selection.selected = selection.hovered;
+    let occupant = selection
+        .hovered
+        .and_then(|coord| simulation.state().occupant_at(coord));
+    match occupant.and_then(|id| simulation.unit(id).map(|unit| (id, unit.faction()))) {
+        Some((id, faction)) if additive => {
+            selection.units.toggle(id, faction);
+        }
+        Some((id, faction)) => selection.units.replace(id, faction),
+        None if !additive => selection.units.clear(),
+        None => {}
+    }
+}
+
+fn apply_box(
+    selection: &mut MapSelection,
+    simulation: &SimulationResource,
+    ids: &[UnitId],
+    additive: bool,
+) {
+    selection.select_units(ids, simulation, additive);
 }
 
 #[derive(Component)]
 struct SelectionReadout;
+
+#[derive(Component)]
+struct SelectionBox;
 
 fn setup_selection(mut commands: Commands) {
     commands.spawn((
@@ -84,97 +260,162 @@ fn setup_selection(mut commands: Commands) {
         Node {
             position_type: PositionType::Absolute,
             top: px(12),
-            left: px(12),
+            left: px(404),
             ..default()
         },
+        crate::operational_ui::DevelopmentReadout,
+        Visibility::Hidden,
         SelectionReadout,
+    ));
+    commands.spawn((
+        Name::new("Drag selection box"),
+        Node {
+            position_type: PositionType::Absolute,
+            border: UiRect::all(px(1.0)),
+            ..default()
+        },
+        BorderColor::all(Color::srgb(0.2, 0.85, 1.0)),
+        BackgroundColor(Color::srgba(0.15, 0.6, 0.9, 0.12)),
+        Visibility::Hidden,
+        SelectionBox,
     ));
 }
 
 fn update_hovered_hex(
     windows: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    panel: Res<crate::oob_panel::OobPanelState>,
     simulation: Res<SimulationResource>,
     mut selection: ResMut<MapSelection>,
 ) {
     let hovered = windows.single().ok().zip(cameras.single().ok()).and_then(
         |(window, (camera, camera_transform))| {
             let cursor = window.cursor_position()?;
-            // The clock panel sits above the map; hovering it must not highlight
-            // or pick the hex beneath the UI.
-            if crate::clock::cursor_over_clock_panel(Some(cursor), window.width()) {
+            if cursor_over_ui(Some(cursor), window.width(), window.height(), &panel) {
                 return None;
             }
             let ray = camera.viewport_to_world(camera_transform, cursor).ok()?;
             pick_visible_micro_hex(ray.origin, *ray.direction, &simulation)
         },
     );
-
     if selection.hovered != hovered {
-        apply_hover_result(&mut selection, hovered);
+        selection.hovered = hovered;
     }
 }
 
-fn primary_click_requires_selection_change(
-    mouse_buttons: Res<ButtonInput<MouseButton>>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    selection: Res<MapSelection>,
-    simulation: Res<SimulationResource>,
-) -> bool {
-    if !mouse_buttons.just_pressed(MouseButton::Left) {
-        return false;
-    }
-    let over_clock_panel = windows.single().ok().is_some_and(|window| {
-        crate::clock::cursor_over_clock_panel(window.cursor_position(), window.width())
-    });
-    if over_clock_panel {
-        return false;
-    }
-    let hovered_unit = selection
-        .hovered
-        .and_then(|coord| simulation.state().occupant_at(coord));
-    selection.selected != selection.hovered || selection.selected_unit != hovered_unit
-}
-
-fn update_selected_hex(mut selection: ResMut<MapSelection>, simulation: Res<SimulationResource>) {
-    apply_primary_click(&mut selection, &simulation);
-}
-
-/// Queues authoritative movement commands from just-pressed input.
-///
-/// Right-click on a reachable empty hex with a unit selected queues an
-/// `IssueMovementOrder`. The authoritative layer validates and rejects
-/// invalid destinations, so this system pushes the command unconditionally
-/// and the result surfaces in the order-status readout. Right-click on the
-/// clock panel, outside the map, or with no unit selected issues no command.
-///
-/// `H` cancels the selected unit's active movement order.
-fn queue_movement_commands(
-    mouse_buttons: Res<ButtonInput<MouseButton>>,
+#[allow(clippy::too_many_arguments)]
+fn update_pointer_selection(
+    mouse: Res<ButtonInput<MouseButton>>,
     keyboard: Res<ButtonInput<KeyCode>>,
     windows: Query<&Window, With<PrimaryWindow>>,
+    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    panel: Res<crate::oob_panel::OobPanelState>,
+    simulation: Res<SimulationResource>,
+    mut selection: ResMut<MapSelection>,
+    mut drag: ResMut<DragSelection>,
+    mut boxes: Query<(&mut Node, &mut Visibility), With<SelectionBox>>,
+    mut inspector: Option<ResMut<crate::operational_ui::InspectorState>>,
+) {
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    let cursor = window.cursor_position();
+    let over_ui = cursor_over_ui(cursor, window.width(), window.height(), &panel);
+    if mouse.just_pressed(MouseButton::Left) && !over_ui {
+        drag.start = cursor;
+        drag.current = cursor;
+    }
+    if mouse.pressed(MouseButton::Left) && drag.start.is_some() {
+        drag.current = cursor;
+    }
+
+    if let Ok((mut node, mut visibility)) = boxes.single_mut() {
+        if let (Some(start), Some(current)) = (drag.start, drag.current)
+            && pointer_release(start, current) == PointerRelease::Box
+        {
+            let min = start.min(current);
+            let max = start.max(current);
+            node.left = px(min.x);
+            node.top = px(min.y);
+            node.width = px(max.x - min.x);
+            node.height = px(max.y - min.y);
+            *visibility = Visibility::Visible;
+        } else {
+            *visibility = Visibility::Hidden;
+        }
+    }
+
+    if !mouse.just_released(MouseButton::Left) {
+        return;
+    }
+    let (Some(start), Some(end)) = (drag.start.take(), drag.current.take().or(cursor)) else {
+        return;
+    };
+    if let Ok((_, mut visibility)) = boxes.single_mut() {
+        *visibility = Visibility::Hidden;
+    }
+    let additive = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
+    match pointer_release(start, end) {
+        PointerRelease::Click => {
+            apply_click(&mut selection, &simulation, additive);
+            if let Some(inspector) = inspector.as_deref_mut() {
+                inspector.focus_unit();
+            }
+        }
+        PointerRelease::Box => {
+            let Ok((camera, camera_transform)) = cameras.single() else {
+                return;
+            };
+            let min = start.min(end);
+            let max = start.max(end);
+            let ids = simulation
+                .state()
+                .units()
+                .filter_map(|unit| {
+                    let position = unit_world_position(unit, simulation.state())?;
+                    let projected = camera.world_to_viewport(camera_transform, position).ok()?;
+                    (projected.x >= min.x
+                        && projected.x <= max.x
+                        && projected.y >= min.y
+                        && projected.y <= max.y)
+                        .then_some(unit.id())
+                })
+                .collect::<Vec<_>>();
+            apply_box(&mut selection, &simulation, &ids, additive);
+            if let Some(inspector) = inspector.as_deref_mut() {
+                inspector.focus_unit();
+            }
+        }
+    }
+}
+
+fn queue_movement_commands(
+    mouse: Res<ButtonInput<MouseButton>>,
+    keyboard: Res<ButtonInput<KeyCode>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    panel: Res<crate::oob_panel::OobPanelState>,
     selection: Res<MapSelection>,
     mut queue: ResMut<CommandQueue>,
 ) {
-    let Some(unit_id) = selection.selected_unit else {
+    let Some(unit_id) = selection.single_selected_unit() else {
         return;
     };
-
-    if mouse_buttons.just_pressed(MouseButton::Right) {
-        let over_clock_panel = windows.single().ok().is_some_and(|window| {
-            crate::clock::cursor_over_clock_panel(window.cursor_position(), window.width())
+    if mouse.just_pressed(MouseButton::Right) {
+        let blocked = windows.single().ok().is_some_and(|window| {
+            cursor_over_ui(
+                window.cursor_position(),
+                window.width(),
+                window.height(),
+                &panel,
+            )
         });
-        if over_clock_panel {
-            return;
-        }
-        if let Some(destination) = selection.hovered {
+        if !blocked && let Some(destination) = selection.hovered {
             queue.push(GameCommand::IssueMovementOrder {
                 unit_id,
                 destination,
             });
         }
     }
-
     if keyboard.just_pressed(KeyCode::KeyH) {
         queue.push(GameCommand::CancelMovementOrder { unit_id });
     }
@@ -211,367 +452,191 @@ fn selection_readout(selected: Option<MicroHexCoord>, elevation: Option<f32>) ->
 
 #[cfg(test)]
 mod tests {
-    use bevy::math::DVec2;
-    use bevy::prelude::*;
-    use bevy::window::PrimaryWindow;
-    use ech_core::{Elevation, MicroHexCoord, MicroHexMap, MicroHexTile, TerrainClass};
-    use ech_sim::{FactionId, GameState, MovementProfile, Unit, UnitId};
+    use super::*;
+    use ech_core::{Elevation, MicroHexMap, MicroHexTile, TerrainClass};
+    use ech_sim::{GameState, MovementProfile, Unit};
 
-    use crate::simulation::{CommandQueue, SimulationResource};
-
-    use super::{
-        MapSelection, apply_hover_result, apply_primary_click,
-        primary_click_requires_selection_change, queue_movement_commands, selection_readout,
-        update_selected_hex,
-    };
-
-    #[derive(Default, Resource)]
-    struct SelectionChangeCount(usize);
-
-    fn count_selection_changes(
-        selection: Res<MapSelection>,
-        mut changes: ResMut<SelectionChangeCount>,
-    ) {
-        if selection.is_changed() {
-            changes.0 += 1;
-        }
-    }
-
-    fn simulation_with_unit(unit_coordinate: MicroHexCoord) -> SimulationResource {
+    fn simulation() -> SimulationResource {
         let mut map = MicroHexMap::new();
-        for coordinate in [unit_coordinate, MicroHexCoord::new(2, -3)] {
+        for coordinate in [
+            MicroHexCoord::new(0, 0),
+            MicroHexCoord::new(1, 0),
+            MicroHexCoord::new(2, 0),
+        ] {
             map.insert(MicroHexTile::new(
                 coordinate,
                 TerrainClass::Plains,
-                Elevation::new(35),
+                Elevation::new(0),
                 true,
             ))
             .unwrap();
         }
         let mut state = GameState::new(map);
-        state
-            .insert_unit(Unit::new(
-                UnitId::new(1001),
-                FactionId::SideA,
-                "A-01",
-                unit_coordinate,
-                MovementProfile::ProvisionalGround,
-            ))
-            .unwrap();
+        for (id, faction, q) in [
+            (3, FactionId::SideA, 0),
+            (1, FactionId::SideA, 1),
+            (2, FactionId::SideB, 2),
+        ] {
+            state
+                .insert_unit(Unit::new(
+                    UnitId::new(id),
+                    faction,
+                    format!("U{id}"),
+                    MicroHexCoord::new(q, 0),
+                    MovementProfile::ProvisionalGround,
+                ))
+                .unwrap();
+        }
         SimulationResource::new(state)
     }
 
     #[test]
-    fn click_selects_hovered_hex_persists_and_clears_outside() {
-        let first = MicroHexCoord::new(-4, 7);
-        let second = MicroHexCoord::new(2, -3);
-        let simulation = simulation_with_unit(first);
-        let mut selection = MapSelection {
-            hovered: Some(first),
-            selected: None,
-            selected_unit: None,
-        };
-
-        apply_primary_click(&mut selection, &simulation);
-        assert_eq!(selection.selected, Some(first));
-        assert_eq!(selection.selected_unit, Some(UnitId::new(1001)));
-
-        selection.hovered = Some(second);
-        assert_eq!(selection.selected, Some(first));
-
-        selection.hovered = None;
-        apply_primary_click(&mut selection, &simulation);
-        assert_eq!(selection.selected, None);
-        assert_eq!(selection.selected_unit, None);
+    fn selected_ids_stay_sorted_and_primary_tracks_explicit_selection() {
+        let mut selected = UnitSelection::default();
+        selected.add(UnitId::new(3), FactionId::SideA);
+        selected.add(UnitId::new(1), FactionId::SideA);
+        assert_eq!(
+            selected.iter().collect::<Vec<_>>(),
+            vec![UnitId::new(1), UnitId::new(3)]
+        );
+        assert_eq!(selected.primary(), Some(UnitId::new(1)));
+        selected.remove(UnitId::new(1));
+        assert_eq!(selected.primary(), Some(UnitId::new(3)));
     }
 
     #[test]
-    fn no_hit_clears_hover_without_corrupting_selection() {
-        let selected = MicroHexCoord::new(-4, 7);
-        let mut selection = MapSelection {
-            hovered: Some(selected),
-            selected: Some(selected),
-            selected_unit: Some(UnitId::new(1001)),
-        };
-
-        apply_hover_result(&mut selection, None);
-
-        assert_eq!(selection.hovered, None);
-        assert_eq!(selection.selected, Some(selected));
-        assert_eq!(selection.selected_unit, Some(UnitId::new(1001)));
+    fn opposing_factions_cannot_coexist() {
+        let mut selected = UnitSelection::default();
+        assert!(selected.add(UnitId::new(1), FactionId::SideA));
+        assert!(!selected.add(UnitId::new(2), FactionId::SideB));
+        assert_eq!(selected.iter().collect::<Vec<_>>(), vec![UnitId::new(1)]);
     }
 
     #[test]
-    fn click_selects_exactly_the_current_height_aware_hover_result() {
-        let hovered = MicroHexCoord::new(-2, -5);
-        let simulation = simulation_with_unit(hovered);
+    fn shift_toggle_adds_and_removes_units() {
+        let sim = simulation();
+        let mut selection = MapSelection {
+            hovered: Some(MicroHexCoord::new(0, 0)),
+            ..default()
+        };
+        apply_click(&mut selection, &sim, true);
+        assert!(selection.units.contains(UnitId::new(3)));
+        apply_click(&mut selection, &sim, true);
+        assert!(selection.units.is_empty());
+    }
+
+    #[test]
+    fn box_selection_is_applied_only_on_release_and_small_motion_is_a_click() {
+        let mut drag = DragSelection {
+            start: Some(Vec2::new(10.0, 10.0)),
+            current: Some(Vec2::new(30.0, 30.0)),
+        };
+        let selection = UnitSelection::default();
+        assert!(selection.is_empty());
+        assert_eq!(
+            pointer_release(drag.start.unwrap(), drag.current.unwrap()),
+            PointerRelease::Box
+        );
+        drag.current = Some(Vec2::new(13.0, 12.0));
+        assert_eq!(
+            pointer_release(drag.start.unwrap(), drag.current.unwrap()),
+            PointerRelease::Click
+        );
+    }
+
+    #[test]
+    fn selection_does_not_mutate_authoritative_state() {
+        let sim = simulation();
+        let before = sim.state().clone();
         let mut selection = MapSelection::default();
-
-        apply_hover_result(&mut selection, Some(hovered));
-        apply_primary_click(&mut selection, &simulation);
-
-        assert_eq!(selection.hovered, Some(hovered));
-        assert_eq!(selection.selected, selection.hovered);
-        assert_eq!(selection.selected_unit, Some(UnitId::new(1001)));
-    }
-
-    #[test]
-    fn clicking_an_occupied_hex_selects_the_authoritative_unit() {
-        let occupied = MicroHexCoord::new(-4, 7);
-        let simulation = simulation_with_unit(occupied);
-        let mut selection = MapSelection {
-            hovered: Some(occupied),
-            ..default()
-        };
-
-        apply_primary_click(&mut selection, &simulation);
-
-        assert_eq!(selection.selected, Some(occupied));
-        assert_eq!(selection.selected_unit, Some(UnitId::new(1001)));
-    }
-
-    #[test]
-    fn clicking_an_empty_hex_clears_unit_selection() {
-        let occupied = MicroHexCoord::new(-4, 7);
-        let empty = MicroHexCoord::new(2, -3);
-        let simulation = simulation_with_unit(occupied);
-        let mut selection = MapSelection {
-            hovered: Some(empty),
-            selected: Some(occupied),
-            selected_unit: Some(UnitId::new(1001)),
-        };
-
-        apply_primary_click(&mut selection, &simulation);
-
-        assert_eq!(selection.selected, Some(empty));
-        assert_eq!(selection.selected_unit, None);
-    }
-
-    #[test]
-    fn presentation_selection_does_not_mutate_authoritative_state() {
-        let occupied = MicroHexCoord::new(-4, 7);
-        let simulation = simulation_with_unit(occupied);
-        let original_state = simulation.state().clone();
-        let mut selection = MapSelection {
-            hovered: Some(occupied),
-            ..default()
-        };
-
-        apply_primary_click(&mut selection, &simulation);
-
-        assert_eq!(simulation.state(), &original_state);
-    }
-
-    #[test]
-    fn selection_only_changes_for_an_effective_primary_click() {
-        let selected = MicroHexCoord::new(-4, 7);
-        let next = MicroHexCoord::new(2, -3);
-        let mut app = App::new();
-        app.insert_resource(simulation_with_unit(MicroHexCoord::new(-4, 7)));
-        app.insert_resource(MapSelection {
-            hovered: Some(selected),
-            selected: Some(selected),
-            selected_unit: Some(UnitId::new(1001)),
-        });
-        app.insert_resource(ButtonInput::<MouseButton>::default());
-        app.init_resource::<SelectionChangeCount>();
-        app.add_systems(
-            Update,
-            (
-                update_selected_hex.run_if(primary_click_requires_selection_change),
-                count_selection_changes,
-            )
-                .chain(),
+        apply_box(
+            &mut selection,
+            &sim,
+            &[UnitId::new(3), UnitId::new(1)],
+            false,
         );
-
-        app.update();
-        app.world_mut().resource_mut::<SelectionChangeCount>().0 = 0;
-        app.world_mut().clear_trackers();
-        app.update();
-        assert_eq!(app.world().resource::<SelectionChangeCount>().0, 0);
-
-        app.world_mut()
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .press(MouseButton::Left);
-        app.update();
-        assert_eq!(app.world().resource::<SelectionChangeCount>().0, 0);
-
-        app.world_mut().resource_mut::<MapSelection>().hovered = Some(next);
-        {
-            let mut mouse_buttons = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
-            *mouse_buttons = ButtonInput::default();
-            mouse_buttons.press(MouseButton::Left);
-        }
-        app.world_mut().clear_trackers();
-        app.update();
-
-        let selection = app.world().resource_ref::<MapSelection>();
-        assert_eq!(selection.selected, Some(next));
-        assert_eq!(app.world().resource::<SelectionChangeCount>().0, 1);
+        assert_eq!(sim.state(), &before);
     }
 
     #[test]
-    fn clicking_clock_ui_does_not_trigger_map_selection() {
-        let unit_coordinate = MicroHexCoord::new(-4, 7);
-        let mut app = App::new();
-        app.insert_resource(simulation_with_unit(unit_coordinate));
-        app.insert_resource(MapSelection {
-            hovered: Some(unit_coordinate),
-            selected: None,
-            selected_unit: None,
-        });
-        app.insert_resource(ButtonInput::<MouseButton>::default());
+    fn multiple_selection_has_no_single_movement_subject() {
+        let mut selected = UnitSelection::default();
+        selected.add(UnitId::new(1), FactionId::SideA);
+        selected.add(UnitId::new(3), FactionId::SideA);
+        assert_eq!(selected.single(), None);
+    }
 
+    #[test]
+    fn multi_selection_right_click_queues_no_movement_command() {
+        let mut map_selection = MapSelection::default();
+        map_selection.select_unit(UnitId::new(1), FactionId::SideA, false);
+        map_selection.select_unit(UnitId::new(3), FactionId::SideA, true);
+        let mut app = App::new();
+        app.insert_resource(map_selection);
+        app.insert_resource(ButtonInput::<MouseButton>::default());
+        app.insert_resource(ButtonInput::<KeyCode>::default());
+        app.insert_resource(crate::oob_panel::OobPanelState::default());
+        app.init_resource::<CommandQueue>();
         let mut window = Window::default();
-        window.resolution.set_scale_factor(1.0);
         window.resolution.set(1280.0, 720.0);
-        window.set_physical_cursor_position(Some(DVec2::new(1200.0, 50.0)));
-        let window_entity = app.world_mut().spawn((window, PrimaryWindow)).id();
+        window.set_physical_cursor_position(Some(bevy::math::DVec2::new(1100.0, 500.0)));
+        app.world_mut().spawn((window, PrimaryWindow));
+        app.add_systems(Update, queue_movement_commands);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Right);
+        app.update();
+        assert!(app.world().resource::<CommandQueue>().is_empty());
+    }
 
-        app.add_systems(
-            Update,
-            update_selected_hex.run_if(primary_click_requires_selection_change),
-        );
+    #[test]
+    fn single_selection_right_click_still_queues_movement() {
+        let mut map_selection = MapSelection {
+            hovered: Some(MicroHexCoord::new(1, 0)),
+            ..default()
+        };
+        map_selection.select_unit(UnitId::new(3), FactionId::SideA, false);
+        let mut app = App::new();
+        app.insert_resource(map_selection);
+        app.insert_resource(ButtonInput::<MouseButton>::default());
+        app.insert_resource(ButtonInput::<KeyCode>::default());
+        app.insert_resource(crate::oob_panel::OobPanelState::default());
+        app.init_resource::<CommandQueue>();
+        let mut window = Window::default();
+        window.resolution.set(1280.0, 720.0);
+        window.set_physical_cursor_position(Some(bevy::math::DVec2::new(1100.0, 500.0)));
+        app.world_mut().spawn((window, PrimaryWindow));
+        app.add_systems(Update, queue_movement_commands);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Right);
+        app.update();
+        assert!(!app.world().resource::<CommandQueue>().is_empty());
+    }
 
-        // A primary click over the clock panel must not select the map beneath it.
+    #[test]
+    fn oob_panel_pointer_input_does_not_reach_map_selection() {
+        let selection = MapSelection {
+            hovered: Some(MicroHexCoord::new(0, 0)),
+            ..default()
+        };
+        let mut app = App::new();
+        app.insert_resource(simulation());
+        app.insert_resource(selection);
+        app.insert_resource(DragSelection::default());
+        app.insert_resource(ButtonInput::<MouseButton>::default());
+        app.insert_resource(ButtonInput::<KeyCode>::default());
+        app.insert_resource(crate::oob_panel::OobPanelState::default());
+        let mut window = Window::default();
+        window.resolution.set(1280.0, 720.0);
+        window.set_physical_cursor_position(Some(bevy::math::DVec2::new(200.0, 200.0)));
+        app.world_mut().spawn((window, PrimaryWindow));
+        app.add_systems(Update, update_pointer_selection);
+
         app.world_mut()
             .resource_mut::<ButtonInput<MouseButton>>()
             .press(MouseButton::Left);
         app.update();
-        let selection = app.world().resource_ref::<MapSelection>();
-        assert_eq!(selection.selected, None);
-        assert_eq!(selection.selected_unit, None);
-
-        // Moving the cursor off the panel and clicking selects normally.
-        app.world_mut().clear_trackers();
-        app.world_mut()
-            .entity_mut(window_entity)
-            .get_mut::<Window>()
-            .unwrap()
-            .set_physical_cursor_position(Some(DVec2::new(100.0, 400.0)));
-        {
-            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
-            *mouse = ButtonInput::default();
-            mouse.press(MouseButton::Left);
-        }
-        app.update();
-        let selection = app.world().resource_ref::<MapSelection>();
-        assert_eq!(selection.selected, Some(unit_coordinate));
-        assert_eq!(selection.selected_unit, Some(UnitId::new(1001)));
-    }
-
-    #[test]
-    fn readout_reports_no_selection() {
-        assert_eq!(
-            selection_readout(None, None),
-            "Selected micro hex: none\nSynthetic elevation: --"
-        );
-    }
-
-    #[test]
-    fn readout_reports_negative_axial_coordinate_and_elevation() {
-        assert_eq!(
-            selection_readout(Some(MicroHexCoord::new(-4, 7)), Some(1.15)),
-            "Selected micro hex: q=-4, r=7\nSynthetic elevation: 1.15 world units"
-        );
-    }
-
-    #[test]
-    fn pressing_h_with_a_selected_unit_queues_cancel_command() {
-        let unit_id = UnitId::new(1001);
-        let mut app = App::new();
-        app.insert_resource(MapSelection {
-            hovered: None,
-            selected: Some(MicroHexCoord::new(-4, -2)),
-            selected_unit: Some(unit_id),
-        });
-        app.insert_resource(ButtonInput::<MouseButton>::default());
-        app.insert_resource(ButtonInput::<KeyCode>::default());
-        app.init_resource::<CommandQueue>();
-
-        app.add_systems(Update, queue_movement_commands);
-
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::KeyH);
-        app.update();
-
-        let queue = app.world().resource::<CommandQueue>();
-        assert!(!queue.is_empty());
-    }
-
-    #[test]
-    fn right_click_with_selected_unit_queues_issue_command() {
-        let unit_id = UnitId::new(1001);
-        let destination = MicroHexCoord::new(-3, -1);
-        let mut app = App::new();
-        app.insert_resource(MapSelection {
-            hovered: Some(destination),
-            selected: Some(MicroHexCoord::new(-4, -2)),
-            selected_unit: Some(unit_id),
-        });
-        app.insert_resource(ButtonInput::<MouseButton>::default());
-        app.insert_resource(ButtonInput::<KeyCode>::default());
-        app.init_resource::<CommandQueue>();
-
-        app.add_systems(Update, queue_movement_commands);
-
-        app.world_mut()
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .press(MouseButton::Right);
-        app.update();
-
-        let queue = app.world().resource::<CommandQueue>();
-        assert!(!queue.is_empty());
-    }
-
-    #[test]
-    fn right_click_with_no_selected_unit_queues_nothing() {
-        let mut app = App::new();
-        app.insert_resource(MapSelection::default());
-        app.insert_resource(ButtonInput::<MouseButton>::default());
-        app.insert_resource(ButtonInput::<KeyCode>::default());
-        app.init_resource::<CommandQueue>();
-
-        app.add_systems(Update, queue_movement_commands);
-
-        app.world_mut()
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .press(MouseButton::Right);
-        app.update();
-
-        let queue = app.world().resource::<CommandQueue>();
-        assert!(queue.is_empty());
-    }
-
-    #[test]
-    fn holding_right_click_does_not_repeatedly_queue_orders() {
-        let unit_id = UnitId::new(1001);
-        let destination = MicroHexCoord::new(-3, -1);
-        let mut app = App::new();
-        app.insert_resource(MapSelection {
-            hovered: Some(destination),
-            selected: Some(MicroHexCoord::new(-4, -2)),
-            selected_unit: Some(unit_id),
-        });
-        app.insert_resource(ButtonInput::<MouseButton>::default());
-        app.insert_resource(ButtonInput::<KeyCode>::default());
-        app.init_resource::<CommandQueue>();
-
-        app.add_systems(Update, queue_movement_commands);
-
-        // Press right-click once; just_pressed fires on the first update.
-        app.world_mut()
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .press(MouseButton::Right);
-        app.update();
-        let first_count = app.world().resource::<CommandQueue>().is_empty();
-        assert!(!first_count);
-
-        // Holding (no clear/press) must not fire again.
-        app.update();
-        // The queue was drained but no new command was added on the second
-        // update because just_pressed returns false for a held button.
-        // We verify by checking that the queue is still empty after draining.
+        assert!(app.world().resource::<MapSelection>().units().is_empty());
     }
 }

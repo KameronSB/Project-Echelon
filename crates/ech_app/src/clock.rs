@@ -10,7 +10,9 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use ech_sim::SimClock;
 
-use crate::simulation::{CommandOutcome, CommandQueue, SimulationResource};
+use crate::simulation::{
+    CommandOutcome, CommandQueue, PresentationInvalidations, SimulationResource,
+};
 
 /// Nanoseconds per real second.
 const NS_PER_SECOND: u128 = 1_000_000_000;
@@ -552,12 +554,22 @@ fn apply_queued_commands(
     mut queue: ResMut<CommandQueue>,
     mut simulation: ResMut<SimulationResource>,
     mut outcome: ResMut<CommandOutcome>,
+    mut invalidations: Option<ResMut<PresentationInvalidations>>,
 ) {
     if queue.is_empty() {
         return;
     }
     for command in queue.drain() {
         let result = simulation.apply_command(&command);
+        match &result {
+            ech_sim::CommandResult::MovementOrderIssued { unit_id, .. }
+            | ech_sim::CommandResult::MovementOrderCancelled { unit_id, .. } => {
+                if let Some(invalidations) = invalidations.as_deref_mut() {
+                    invalidations.mark_unit(*unit_id);
+                }
+            }
+            _ => {}
+        }
         // Keep the latest result for the readout.
         outcome.result = Some(result);
     }
@@ -567,11 +579,15 @@ fn advance_simulation_clock(
     time: Res<Time>,
     mut control: ResMut<ClockControl>,
     mut simulation: ResMut<SimulationResource>,
+    mut invalidations: Option<ResMut<PresentationInvalidations>>,
 ) {
     let delta_ns = time.delta().as_nanos();
     let (ticks, new_accumulator) = simulation_ticks_for_frame(&control, delta_ns);
     for _ in 0..ticks {
-        simulation.advance_one_tick();
+        let outcome = simulation.advance_one_tick();
+        if let Some(invalidations) = invalidations.as_deref_mut() {
+            invalidations.mark_units(outcome.changed_units());
+        }
     }
     control.accumulator_ns = new_accumulator;
 }

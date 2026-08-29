@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use ech_sim::{FactionId, GameState, Unit, UnitId};
+use ech_sim::{FactionId, GameState, Unit, UnitId, UnitRole};
 
 use crate::{
     map_layout::micro_hex_center_xz,
@@ -41,14 +41,18 @@ struct UnitMarker(UnitId);
 struct UnitMaterials {
     side_a: Handle<StandardMaterial>,
     side_b: Handle<StandardMaterial>,
+    side_a_hq: Handle<StandardMaterial>,
+    side_b_hq: Handle<StandardMaterial>,
     selected: Handle<StandardMaterial>,
 }
 
 impl UnitMaterials {
-    fn for_faction(&self, faction: FactionId) -> Handle<StandardMaterial> {
-        match faction {
-            FactionId::SideA => self.side_a.clone(),
-            FactionId::SideB => self.side_b.clone(),
+    fn for_unit(&self, faction: FactionId, role: UnitRole) -> Handle<StandardMaterial> {
+        match (faction, role) {
+            (FactionId::SideA, UnitRole::Battalion) => self.side_a.clone(),
+            (FactionId::SideB, UnitRole::Battalion) => self.side_b.clone(),
+            (FactionId::SideA, UnitRole::Headquarters) => self.side_a_hq.clone(),
+            (FactionId::SideB, UnitRole::Headquarters) => self.side_b_hq.clone(),
         }
     }
 }
@@ -67,6 +71,7 @@ fn setup_unit_presentation(
         UNIT_MARKER_HEIGHT,
         UNIT_MARKER_DEPTH,
     ));
+    let hq_mesh = meshes.add(Cuboid::new(0.68, 0.34, 0.68));
     let unit_materials = UnitMaterials {
         side_a: materials.add(StandardMaterial {
             base_color: Color::srgb(0.18, 0.4, 0.92),
@@ -75,6 +80,16 @@ fn setup_unit_presentation(
         }),
         side_b: materials.add(StandardMaterial {
             base_color: Color::srgb(0.88, 0.2, 0.16),
+            unlit: true,
+            ..default()
+        }),
+        side_a_hq: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.35, 0.72, 1.0),
+            unlit: true,
+            ..default()
+        }),
+        side_b_hq: materials.add(StandardMaterial {
+            base_color: Color::srgb(1.0, 0.48, 0.35),
             unlit: true,
             ..default()
         }),
@@ -95,8 +110,12 @@ fn setup_unit_presentation(
         };
         commands.spawn((
             Name::new(format!("Provisional unit {}", unit.technical_label())),
-            Mesh3d(marker_mesh.clone()),
-            MeshMaterial3d(unit_materials.for_faction(unit.faction())),
+            Mesh3d(if unit.role() == UnitRole::Headquarters {
+                hq_mesh.clone()
+            } else {
+                marker_mesh.clone()
+            }),
+            MeshMaterial3d(unit_materials.for_unit(unit.faction(), unit.role())),
             Transform::from_translation(position),
             UnitMarker(unit.id()),
         ));
@@ -105,7 +124,7 @@ fn setup_unit_presentation(
     commands.insert_resource(unit_materials);
     commands.spawn((
         Name::new("Selected unit readout"),
-        Text::new(selected_unit_readout(None)),
+        Text::new(selected_unit_readout(None, 0, None)),
         TextFont {
             font_size: FontSize::Px(18.0),
             ..default()
@@ -113,15 +132,17 @@ fn setup_unit_presentation(
         TextColor(Color::WHITE),
         Node {
             position_type: PositionType::Absolute,
-            top: px(76),
-            left: px(12),
+            top: px(54),
+            left: px(404),
             ..default()
         },
+        crate::operational_ui::DevelopmentReadout,
+        Visibility::Hidden,
         SelectedUnitReadout,
     ));
 }
 
-fn unit_world_position(unit: &Unit, state: &GameState) -> Option<Vec3> {
+pub(crate) fn unit_world_position(unit: &Unit, state: &GameState) -> Option<Vec3> {
     let tile = state.map().get(unit.position())?;
     let center = micro_hex_center_xz(unit.position());
     let top = elevation_to_world_height(tile.elevation());
@@ -167,10 +188,10 @@ fn apply_unit_highlighting(
     }
 
     for (marker, mut material) in &mut markers {
-        let desired = if selection.selected_unit() == Some(marker.0) {
+        let desired = if selection.units().contains(marker.0) {
             unit_materials.selected.clone()
         } else if let Some(unit) = simulation.unit(marker.0) {
-            unit_materials.for_faction(unit.faction())
+            unit_materials.for_unit(unit.faction(), unit.role())
         } else {
             continue;
         };
@@ -192,18 +213,26 @@ fn update_selected_unit_readout(
         return;
     };
     let selected = selection.selected_unit().and_then(|id| simulation.unit(id));
-    **text = selected_unit_readout(selected);
+    **text = selected_unit_readout(
+        selected,
+        selection.units().len(),
+        selection.units().faction(),
+    );
 }
 
-fn selected_unit_readout(unit: Option<&Unit>) -> String {
+fn selected_unit_readout(
+    unit: Option<&Unit>,
+    count: usize,
+    selection_faction: Option<FactionId>,
+) -> String {
     let Some(unit) = unit else {
         return "Selected unit: none\nFaction: --\nMicro hex: --".to_owned();
     };
     let position = unit.position();
     format!(
-        "Selected unit: {}\nFaction: {}\nMicro hex: q={}, r={}",
+        "Selected unit: {}\nSelected count: {count}\nFaction: {}\nMicro hex: q={}, r={}",
         unit.technical_label(),
-        unit.faction(),
+        selection_faction.unwrap_or(unit.faction()),
         position.q(),
         position.r()
     )
@@ -211,13 +240,17 @@ fn selected_unit_readout(unit: Option<&Unit>) -> String {
 
 #[cfg(test)]
 mod tests {
+    use bevy::prelude::*;
     use ech_core::{Elevation, MicroHexCoord, MicroHexMap, MicroHexTile, TerrainClass};
-    use ech_sim::{FactionId, GameState, MovementProfile, Unit, UnitId};
+    use ech_sim::{
+        FactionId, GameState, MovementProfile, Unit, UnitId, build_provisional_scenario,
+    };
 
     use super::{
         UNIT_MARKER_CLEARANCE, UNIT_MARKER_HEIGHT, selected_unit_readout, unit_world_position,
     };
     use crate::{map_layout::micro_hex_center_xz, terrain::elevation_to_world_height};
+    use crate::{selection::MapSelection, simulation::SimulationResource};
 
     fn state_and_unit(elevation: Elevation) -> (GameState, Unit) {
         let coordinate = MicroHexCoord::new(-4, 7);
@@ -262,12 +295,78 @@ mod tests {
         let (_, unit) = state_and_unit(Elevation::new(35));
 
         assert_eq!(
-            selected_unit_readout(Some(&unit)),
-            "Selected unit: A-01\nFaction: A\nMicro hex: q=-4, r=7"
+            selected_unit_readout(Some(&unit), 1, Some(FactionId::SideA)),
+            "Selected unit: A-01\nSelected count: 1\nFaction: A\nMicro hex: q=-4, r=7"
         );
         assert_eq!(
-            selected_unit_readout(None),
+            selected_unit_readout(None, 0, None),
             "Selected unit: none\nFaction: --\nMicro hex: --"
         );
+    }
+
+    #[test]
+    fn non_spatial_formations_do_not_create_bevy_entities() {
+        let map = ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration())
+            .unwrap();
+        let state = build_provisional_scenario(map).unwrap();
+        let formation_count = state.oob().formations().count();
+        let unit_count = state.units().len();
+        let mut app = App::new();
+        app.insert_resource(SimulationResource::new(state));
+        app.insert_resource(Assets::<Mesh>::default());
+        app.insert_resource(Assets::<StandardMaterial>::default());
+        app.add_systems(Startup, super::setup_unit_presentation);
+        app.update();
+        let marker_count = app
+            .world_mut()
+            .query::<&super::UnitMarker>()
+            .iter(app.world())
+            .count();
+        assert_eq!(marker_count, unit_count);
+        assert!(formation_count > marker_count);
+    }
+
+    #[test]
+    fn unit_highlighting_is_idle_until_selection_changes() {
+        let map = ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration())
+            .unwrap();
+        let state = build_provisional_scenario(map).unwrap();
+        let mut app = App::new();
+        app.insert_resource(SimulationResource::new(state));
+        app.insert_resource(MapSelection::default());
+        app.insert_resource(Assets::<Mesh>::default());
+        app.insert_resource(Assets::<StandardMaterial>::default());
+        app.add_systems(Startup, super::setup_unit_presentation);
+        app.add_systems(Update, super::apply_unit_highlighting);
+        app.update();
+        app.world_mut().clear_trackers();
+        app.update();
+        let unchanged = app
+            .world_mut()
+            .query_filtered::<Entity, Changed<MeshMaterial3d<StandardMaterial>>>()
+            .iter(app.world())
+            .count();
+        assert_eq!(unchanged, 0);
+
+        app.world_mut().resource_mut::<MapSelection>().select_unit(
+            UnitId::new(1001),
+            FactionId::SideA,
+            false,
+        );
+        app.update();
+        let selected_material = app
+            .world()
+            .resource::<super::UnitMaterials>()
+            .selected
+            .clone();
+        let selected_marker_material = app
+            .world_mut()
+            .query::<(&super::UnitMarker, &MeshMaterial3d<StandardMaterial>)>()
+            .iter(app.world())
+            .find_map(|(marker, material)| {
+                (marker.0 == UnitId::new(1001)).then_some(material.0.clone())
+            })
+            .unwrap();
+        assert_eq!(selected_marker_material, selected_material);
     }
 }
