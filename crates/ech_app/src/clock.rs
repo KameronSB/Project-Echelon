@@ -569,6 +569,13 @@ fn apply_queued_commands(
                     invalidations.mark_unit(*unit_id);
                 }
             }
+            ech_sim::CommandResult::AttackOrder(result) => {
+                if let Some(invalidations) = invalidations.as_deref_mut() {
+                    invalidations.mark_units(&result.accepted_active);
+                    invalidations.mark_units(&result.accepted_reserve);
+                    invalidations.mark_units(&result.defenders);
+                }
+            }
             _ => {}
         }
         // Keep the latest result for the readout.

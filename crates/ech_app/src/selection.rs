@@ -171,6 +171,11 @@ impl MapSelection {
         &self.units
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_hovered(&mut self, coordinate: Option<MicroHexCoord>) {
+        self.hovered = coordinate;
+    }
+
     pub(crate) fn select_unit(&mut self, id: UnitId, faction: FactionId, additive: bool) {
         if additive {
             self.units.add(id, faction);
@@ -281,7 +286,7 @@ fn apply_click(selection: &mut MapSelection, simulation: &SimulationResource, ad
         {
             return Some(occupants[(index + occupants.len() - 1) % occupants.len()]);
         }
-        occupants.last().copied()
+        stack_visible_unit(simulation, occupants, &selection.units)
     });
     selection.selected = coordinate;
     match occupant.and_then(|id| simulation.unit(id).map(|unit| (id, unit.faction()))) {
@@ -292,6 +297,24 @@ fn apply_click(selection: &mut MapSelection, simulation: &SimulationResource, ad
         None if !additive => selection.units.clear(),
         None => {}
     }
+}
+
+fn stack_visible_unit(
+    simulation: &SimulationResource,
+    occupants: &[UnitId],
+    selection: &UnitSelection,
+) -> Option<UnitId> {
+    let mut ids = occupants.to_vec();
+    ids.sort_unstable_by_key(|id| {
+        let unit = simulation.unit(*id);
+        (
+            !selection.contains(*id),
+            selection.primary() != Some(*id),
+            unit.is_some_and(|unit| unit.role() == UnitRole::Headquarters),
+            *id,
+        )
+    });
+    ids.first().copied()
 }
 
 fn apply_box(
@@ -492,12 +515,19 @@ fn update_hovered_hex(
     cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     panel: Res<crate::oob_panel::OobPanelState>,
     stack_tray: Option<Res<StackTrayState>>,
+    combat_capture: Option<Res<crate::combat::CombatPointerCapture>>,
     simulation: Res<SimulationResource>,
     mut selection: ResMut<MapSelection>,
 ) {
     let hovered = windows.single().ok().zip(cameras.single().ok()).and_then(
         |(window, (camera, camera_transform))| {
             let cursor = window.cursor_position()?;
+            if combat_capture
+                .as_deref()
+                .is_some_and(crate::combat::CombatPointerCapture::blocks_map_pointer)
+            {
+                return None;
+            }
             if cursor_over_ui(
                 Some(cursor),
                 window.width(),
@@ -524,6 +554,7 @@ fn update_pointer_selection(
     cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     panel: Res<crate::oob_panel::OobPanelState>,
     stack_tray: Option<Res<StackTrayState>>,
+    combat_capture: Option<Res<crate::combat::CombatPointerCapture>>,
     simulation: Res<SimulationResource>,
     mut selection: ResMut<MapSelection>,
     mut drag: ResMut<DragSelection>,
@@ -534,13 +565,16 @@ fn update_pointer_selection(
         return;
     };
     let cursor = window.cursor_position();
-    let over_ui = cursor_over_ui(
-        cursor,
-        window.width(),
-        window.height(),
-        &panel,
-        stack_tray.as_deref(),
-    );
+    let over_ui = combat_capture
+        .as_deref()
+        .is_some_and(crate::combat::CombatPointerCapture::blocks_map_pointer)
+        || cursor_over_ui(
+            cursor,
+            window.width(),
+            window.height(),
+            &panel,
+            stack_tray.as_deref(),
+        );
     if mouse.just_pressed(MouseButton::Left) && !over_ui {
         drag.start = cursor;
         drag.current = cursor;
@@ -609,46 +643,76 @@ fn update_pointer_selection(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn queue_movement_commands(
     mouse: Res<ButtonInput<MouseButton>>,
     keyboard: Res<ButtonInput<KeyCode>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     panel: Res<crate::oob_panel::OobPanelState>,
     stack_tray: Option<Res<StackTrayState>>,
+    combat_capture: Option<Res<crate::combat::CombatPointerCapture>>,
     selection: Res<MapSelection>,
+    simulation: Option<Res<SimulationResource>>,
     mut queue: ResMut<CommandQueue>,
 ) {
-    let Some(unit_id) = selection.single_selected_unit() else {
-        return;
-    };
     if mouse.just_pressed(MouseButton::Right) {
-        let blocked = windows.single().ok().is_some_and(|window| {
-            cursor_over_ui(
-                window.cursor_position(),
-                window.width(),
-                window.height(),
-                &panel,
-                stack_tray.as_deref(),
-            )
-        });
+        let blocked = combat_capture
+            .as_deref()
+            .is_some_and(crate::combat::CombatPointerCapture::blocks_map_pointer)
+            || windows.single().ok().is_some_and(|window| {
+                cursor_over_ui(
+                    window.cursor_position(),
+                    window.width(),
+                    window.height(),
+                    &panel,
+                    stack_tray.as_deref(),
+                )
+            });
         if !blocked && let Some(destination) = selection.hovered {
+            if selection.units.is_empty() {
+                return;
+            }
             let append =
                 keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
-            queue.push(if append {
-                GameCommand::AppendMovementWaypoint {
-                    unit_id,
-                    destination,
+            let hostile_target = simulation.as_deref().is_some_and(|simulation| {
+                let selected_faction = selection.units.faction();
+                simulation
+                    .state()
+                    .occupants_at(destination)
+                    .first()
+                    .and_then(|id| simulation.unit(*id))
+                    .is_some_and(|unit| Some(unit.faction()) != selected_faction)
+            });
+            queue.push(if hostile_target {
+                GameCommand::IssueAttackOrder {
+                    attacker_ids: selection.units.iter().collect(),
+                    target: destination,
+                }
+            } else if let Some(unit_id) = selection.single_selected_unit() {
+                if append {
+                    GameCommand::AppendMovementWaypoint {
+                        unit_id,
+                        destination,
+                    }
+                } else {
+                    GameCommand::ReplaceMovementPlan {
+                        unit_id,
+                        destination,
+                    }
                 }
             } else {
-                GameCommand::ReplaceMovementPlan {
-                    unit_id,
-                    destination,
+                GameCommand::IssueGroupAreaMove {
+                    unit_ids: selection.units.iter().collect(),
+                    target: destination,
+                    append,
                 }
             });
         }
     }
     if keyboard.just_pressed(KeyCode::KeyH) {
-        queue.push(GameCommand::ClearMovementPlan { unit_id });
+        for unit_id in selection.units.iter() {
+            queue.push(GameCommand::ClearMovementPlan { unit_id });
+        }
     }
 }
 
@@ -757,7 +821,7 @@ mod tests {
     }
 
     #[test]
-    fn repeated_clicks_cycle_a_stack_without_enabling_group_movement() {
+    fn repeated_clicks_start_at_visible_top_and_cycle_a_stack() {
         let coordinate = MicroHexCoord::new(0, 0);
         let mut map = MicroHexMap::new();
         map.insert(MicroHexTile::new(
@@ -786,11 +850,11 @@ mod tests {
         };
 
         apply_click(&mut selection, &simulation, false);
+        assert_eq!(selection.single_selected_unit(), Some(UnitId::new(1)));
+        apply_click(&mut selection, &simulation, false);
         assert_eq!(selection.single_selected_unit(), Some(UnitId::new(3)));
         apply_click(&mut selection, &simulation, false);
         assert_eq!(selection.single_selected_unit(), Some(UnitId::new(2)));
-        apply_click(&mut selection, &simulation, false);
-        assert_eq!(selection.single_selected_unit(), Some(UnitId::new(1)));
         assert_eq!(selection.units().len(), 1);
     }
 
@@ -851,8 +915,11 @@ mod tests {
     }
 
     #[test]
-    fn multi_selection_right_click_queues_no_movement_command() {
-        let mut map_selection = MapSelection::default();
+    fn multi_selection_right_click_queues_group_movement_command() {
+        let mut map_selection = MapSelection {
+            hovered: Some(MicroHexCoord::new(1, 0)),
+            ..default()
+        };
         map_selection.select_unit(UnitId::new(1), FactionId::SideA, false);
         map_selection.select_unit(UnitId::new(3), FactionId::SideA, true);
         let mut app = App::new();
@@ -870,7 +937,10 @@ mod tests {
             .resource_mut::<ButtonInput<MouseButton>>()
             .press(MouseButton::Right);
         app.update();
-        assert!(app.world().resource::<CommandQueue>().is_empty());
+        let queued = app.world_mut().resource_mut::<CommandQueue>().drain();
+        assert!(
+            matches!(queued.as_slice(), [GameCommand::IssueGroupAreaMove { unit_ids, append: false, .. }] if unit_ids == &vec![UnitId::new(1), UnitId::new(3)])
+        );
     }
 
     #[test]
@@ -896,6 +966,36 @@ mod tests {
             .press(MouseButton::Right);
         app.update();
         assert!(!app.world().resource::<CommandQueue>().is_empty());
+    }
+
+    #[test]
+    fn hostile_right_click_queues_attack_instead_of_movement() {
+        let simulation = simulation();
+        let mut map_selection = MapSelection {
+            hovered: Some(MicroHexCoord::new(2, 0)),
+            ..default()
+        };
+        map_selection.select_unit(UnitId::new(1), FactionId::SideA, false);
+        let mut app = App::new();
+        app.insert_resource(map_selection);
+        app.insert_resource(simulation);
+        app.insert_resource(ButtonInput::<MouseButton>::default());
+        app.insert_resource(ButtonInput::<KeyCode>::default());
+        app.insert_resource(crate::oob_panel::OobPanelState::default());
+        app.init_resource::<CommandQueue>();
+        let mut window = Window::default();
+        window.resolution.set(1280.0, 720.0);
+        window.set_physical_cursor_position(Some(bevy::math::DVec2::new(1100.0, 500.0)));
+        app.world_mut().spawn((window, PrimaryWindow));
+        app.add_systems(Update, queue_movement_commands);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Right);
+        app.update();
+        let queued = app.world_mut().resource_mut::<CommandQueue>().drain();
+        assert!(
+            matches!(queued.as_slice(), [GameCommand::IssueAttackOrder { attacker_ids, target }] if attacker_ids == &vec![UnitId::new(1)] && *target == MicroHexCoord::new(2, 0))
+        );
     }
 
     #[test]

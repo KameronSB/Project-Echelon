@@ -116,6 +116,11 @@ struct FormationSummary {
     idle_units: usize,
     moving_units: usize,
     blocked_units: usize,
+    engaged_units: usize,
+    current_strength: u32,
+    maximum_strength: u32,
+    current_organisation: u32,
+    maximum_organisation: u32,
     organic: Vec<String>,
     attached: Vec<String>,
     detached: Vec<String>,
@@ -380,7 +385,26 @@ fn build_formation_summary(
     let mut idle_units = 0;
     let mut moving_units = 0;
     let mut blocked_units = 0;
+    let mut engaged_units = 0;
+    let mut current_strength = 0_u32;
+    let mut maximum_strength = 0_u32;
+    let mut current_organisation = 0_u32;
+    let mut maximum_organisation = 0_u32;
     for unit in &effective_ids {
+        if let Some(record) = simulation.unit(*unit) {
+            current_strength =
+                current_strength.saturating_add(u32::from(record.strength().value()));
+            maximum_strength =
+                maximum_strength.saturating_add(u32::from(record.maximum_strength().value()));
+            current_organisation =
+                current_organisation.saturating_add(u32::from(record.organisation().value()));
+            maximum_organisation = maximum_organisation
+                .saturating_add(u32::from(record.maximum_organisation().value()));
+        }
+        if simulation.state().engagement_for_unit(*unit).is_some() {
+            engaged_units += 1;
+            continue;
+        }
         match simulation.order(*unit).map(|order| order.status()) {
             Some(OrderStatus::Waiting | OrderStatus::Moving) => moving_units += 1,
             Some(OrderStatus::Blocked) => blocked_units += 1,
@@ -424,6 +448,11 @@ fn build_formation_summary(
         idle_units,
         moving_units,
         blocked_units,
+        engaged_units,
+        current_strength,
+        maximum_strength,
+        current_organisation,
+        maximum_organisation,
         organic: oob
             .children(formation)
             .map(|child| child.technical_label().to_owned())
@@ -448,16 +477,37 @@ fn update_inspector(
         )
     } else if let Some(id) = selection.selected_unit() {
         if let Some(unit) = simulation.unit(id) {
-            let status = simulation
-                .order(id)
-                .map_or("Idle", |order| order_status_label(order.status()));
+            let status = simulation.state().engagement_for_unit(id).map_or_else(
+                || {
+                    simulation.order(id).map_or("Idle".to_owned(), |order| {
+                        order_status_label(order.status()).to_owned()
+                    })
+                },
+                |combat_id| {
+                    simulation.state().combat(combat_id).map_or_else(
+                        || "Engaged".to_owned(),
+                        |combat| {
+                            format!(
+                                "Engaged in {combat_id} at ({}, {})",
+                                combat.target().q(),
+                                combat.target().r()
+                            )
+                        },
+                    )
+                },
+            );
             format!(
-                "UNIT INSPECTOR\n\n{} [{}]\nFaction: {:?}\nLocation: ({}, {})\nOrder: {status}\nSelected units: {}",
+                "UNIT INSPECTOR\n\n{} [{}]\nFaction: {:?}\nLocation: ({}, {})\nOrder: {status}\nStrength: {}/{}\nOrganisation: {}/{}\nDisposition: {:?}\nSelected units: {}",
                 unit.technical_label(),
                 id,
                 unit.faction(),
                 unit.position().q(),
                 unit.position().r(),
+                unit.strength().value(),
+                unit.maximum_strength().value(),
+                unit.organisation().value(),
+                unit.maximum_organisation().value(),
+                unit.disposition(),
                 selection.units().len()
             )
         } else {
@@ -492,7 +542,7 @@ fn formation_summary_text(summary: &FormationSummary, selection_count: usize) ->
         },
     );
     format!(
-        "FORMATION INSPECTOR\n\n{} [{}] ({})\nAdmin: {admin}\nOperational: {operational}\nHQ: {hq}\nOrganic {}  Attached {}  Detached {}\nIdle {}  Moving {}  Blocked {}\nSelected units: {}\nOrganic: {}\nAttached: {}\nDetached: {}",
+        "FORMATION INSPECTOR\n\n{} [{}] ({})\nAdmin: {admin}\nOperational: {operational}\nHQ: {hq}\nOrganic {}  Attached {}  Detached {}\nIdle {}  Moving {}  Blocked {}  Engaged {}\nStrength {}/{}  Organisation {}/{}\nSelected units: {}\nOrganic: {}\nAttached: {}\nDetached: {}",
         summary.label,
         summary.formation,
         summary.kind.technical_label(),
@@ -502,6 +552,11 @@ fn formation_summary_text(summary: &FormationSummary, selection_count: usize) ->
         summary.idle_units,
         summary.moving_units,
         summary.blocked_units,
+        summary.engaged_units,
+        summary.current_strength,
+        summary.maximum_strength,
+        summary.current_organisation,
+        summary.maximum_organisation,
         selection_count,
         composition_label(&summary.organic),
         composition_label(&summary.attached),

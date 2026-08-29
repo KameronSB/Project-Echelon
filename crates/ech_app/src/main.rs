@@ -1,5 +1,6 @@
 mod camera;
 mod clock;
+mod combat;
 mod command_lines;
 mod map_layout;
 mod movement;
@@ -42,6 +43,7 @@ fn main() {
             operational_ui::OperationalUiPlugin,
             oob_panel::OobPanelPlugin,
             movement::MovementPresentationPlugin,
+            combat::CombatPresentationPlugin,
             units::UnitPresentationPlugin,
             reachability::ReachabilityPlugin,
             command_lines::CommandLinesPlugin,

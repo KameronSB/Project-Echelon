@@ -3,7 +3,69 @@ use std::fmt;
 use ech_core::MicroHexCoord;
 use serde::{Deserialize, Serialize};
 
-use crate::MovementProfile;
+use crate::{
+    CombatProfile, CombatProfileId, MovementProfile, Organisation, Strength, UnitDisposition,
+};
+
+/// Number of stack points a unit occupies. This is deliberately distinct from
+/// a unit count so later unit classes need not consume one point.
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
+)]
+#[repr(transparent)]
+pub struct StackCost(u16);
+
+impl StackCost {
+    pub const ONE: Self = Self(1);
+    #[must_use]
+    pub const fn new(value: u16) -> Self {
+        Self(value)
+    }
+    #[must_use]
+    pub const fn value(self) -> u16 {
+        self.0
+    }
+}
+
+/// Total stack-point capacity of one micro hex.
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
+)]
+#[repr(transparent)]
+pub struct StackCapacity(u16);
+
+impl StackCapacity {
+    #[must_use]
+    pub const fn new(value: u16) -> Self {
+        Self(value)
+    }
+    #[must_use]
+    pub const fn value(self) -> u16 {
+        self.0
+    }
+}
+
+/// Current consumed stack points of one micro hex.
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
+)]
+#[repr(transparent)]
+pub struct StackLoad(u16);
+
+impl StackLoad {
+    pub const ZERO: Self = Self(0);
+    #[must_use]
+    pub const fn new(value: u16) -> Self {
+        Self(value)
+    }
+    #[must_use]
+    pub const fn value(self) -> u16 {
+        self.0
+    }
+    pub(crate) const fn saturating_add(self, cost: StackCost) -> Self {
+        Self(self.0.saturating_add(cost.0))
+    }
+}
 
 /// Stable authoritative identity for a unit.
 ///
@@ -88,6 +150,12 @@ pub struct Unit {
     position: MicroHexCoord,
     movement_profile: MovementProfile,
     role: UnitRole,
+    combat_profile: CombatProfileId,
+    strength: Strength,
+    maximum_strength: Strength,
+    organisation: Organisation,
+    maximum_organisation: Organisation,
+    disposition: UnitDisposition,
 }
 
 impl Unit {
@@ -120,6 +188,11 @@ impl Unit {
         movement_profile: MovementProfile,
         role: UnitRole,
     ) -> Self {
+        let combat_profile = match role {
+            UnitRole::Battalion => CombatProfileId::InfantryBattalion,
+            UnitRole::Headquarters => CombatProfileId::Headquarters,
+        };
+        let profile = CombatProfile::for_id(combat_profile);
         Self {
             id,
             faction,
@@ -127,6 +200,12 @@ impl Unit {
             position,
             movement_profile,
             role,
+            combat_profile,
+            strength: profile.maximum_strength(),
+            maximum_strength: profile.maximum_strength(),
+            organisation: profile.maximum_organisation(),
+            maximum_organisation: profile.maximum_organisation(),
+            disposition: UnitDisposition::Active,
         }
     }
 
@@ -160,6 +239,53 @@ impl Unit {
         self.role
     }
 
+    #[must_use]
+    pub const fn combat_profile_id(&self) -> CombatProfileId {
+        self.combat_profile
+    }
+    #[must_use]
+    pub const fn strength(&self) -> Strength {
+        self.strength
+    }
+    #[must_use]
+    pub const fn maximum_strength(&self) -> Strength {
+        self.maximum_strength
+    }
+    #[must_use]
+    pub const fn organisation(&self) -> Organisation {
+        self.organisation
+    }
+    #[must_use]
+    pub const fn maximum_organisation(&self) -> Organisation {
+        self.maximum_organisation
+    }
+    #[must_use]
+    pub const fn disposition(&self) -> UnitDisposition {
+        self.disposition
+    }
+    #[must_use]
+    pub const fn is_on_map(&self) -> bool {
+        !matches!(self.disposition, UnitDisposition::Defeated)
+    }
+    #[must_use]
+    pub fn combat_profile(&self) -> CombatProfile {
+        CombatProfile::for_id(self.combat_profile)
+    }
+    #[must_use]
+    pub fn is_organised_combat_unit(&self) -> bool {
+        self.is_on_map()
+            && self.combat_profile().may_initiate()
+            && self.organisation.value() > 0
+            && self.strength.value() > 0
+    }
+
+    /// Provisional stack footprint. Both current roles use one point, while
+    /// the API keeps future variable-footprint units possible.
+    #[must_use]
+    pub const fn stack_cost(&self) -> StackCost {
+        StackCost::ONE
+    }
+
     /// Sets the unit's authoritative position.
     ///
     /// This is crate-private: only [`crate::GameState`] movement execution calls
@@ -168,11 +294,27 @@ impl Unit {
     pub(crate) fn set_position(&mut self, position: MicroHexCoord) {
         self.position = position;
     }
+
+    pub(crate) fn apply_combat_losses(&mut self, organisation: u16, strength: u16) {
+        self.organisation.saturating_loss(organisation);
+        self.strength.saturating_loss(strength);
+        if (self.organisation.value() == 0 || self.strength.value() == 0)
+            && self.disposition == UnitDisposition::Active
+        {
+            self.disposition = UnitDisposition::Routed;
+        }
+    }
+
+    pub(crate) fn mark_defeated(&mut self) {
+        self.disposition = UnitDisposition::Defeated;
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{FactionId, UnitId};
+    use super::{FactionId, Unit, UnitId};
+    use crate::{MovementProfile, UnitDisposition};
+    use ech_core::MicroHexCoord;
 
     #[test]
     fn unit_id_ordering_and_equality_are_deterministic() {
@@ -191,5 +333,20 @@ mod tests {
         assert_eq!(FactionId::SideA.opposite(), FactionId::SideB);
         assert_eq!(FactionId::SideB.opposite(), FactionId::SideA);
         assert_eq!(FactionId::SideA.opposite().opposite(), FactionId::SideA);
+    }
+
+    #[test]
+    fn combat_losses_saturate_without_underflow() {
+        let mut unit = Unit::new(
+            UnitId::new(1),
+            FactionId::SideA,
+            "U1",
+            MicroHexCoord::new(0, 0),
+            MovementProfile::ProvisionalGround,
+        );
+        unit.apply_combat_losses(u16::MAX, u16::MAX);
+        assert_eq!(unit.organisation().value(), 0);
+        assert_eq!(unit.strength().value(), 0);
+        assert_eq!(unit.disposition(), UnitDisposition::Routed);
     }
 }

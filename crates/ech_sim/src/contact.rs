@@ -86,6 +86,15 @@ impl ContactIndex {
             .is_some_and(|count| *count > 0)
     }
 
+    /// Exact number of adjacent hostile units used by deterministic retreat ranking.
+    #[must_use]
+    pub fn hostile_adjacency_count(&self, faction: FactionId, coordinate: MicroHexCoord) -> u32 {
+        self.counts
+            .get(&(coordinate, faction))
+            .copied()
+            .unwrap_or(0)
+    }
+
     /// Adds one unit's hostile-adjacency contribution to its six neighbours.
     ///
     /// For each of `coordinate`'s representable neighbours, the counter for the

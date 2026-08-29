@@ -51,21 +51,21 @@ The first vertical slice includes:
 - A compact flat authoritative Order of Battle with on-map division and independently commanded regiment headquarters.
 - A provisional Force, Army, Corps, Division command hierarchy with independent-command capability and non-destructive operational assignments.
 - Deterministic client-local unit selection, formation selection, cached command-OOB browsing, and formation-summary presentation.
-- Deterministic authoritative queued movement waypoints without a presentation-range order cap, connected terrain-clear batched arrows for both sandbox factions, bounded stable-ID micro-hex stacking, enlarged role/echelon counters, and client-local dotted command relationships.
+- Deterministic authoritative queued and group-area movement commands, one-per-target multi-axis adjacent combats with active reserves, organisation/strength loss, retreat, capacity-safe advance, clickable battle details, typed bounded stable-ID micro-hex stacking, batched route/combat presentation, enlarged role/echelon counters, and client-local dotted command relationships.
 
 The first vertical slice does not include:
 
 - Economics.
 - Technology or research.
 - Diplomacy.
-- Combat.
 - Supply.
 - Naval or air systems.
 - GIS ingestion.
 - Imported terrain models.
 - Detailed graphics.
 - Multiplayer.
-- Group movement and command effects.
+- Command bonuses and formation-derived combat effects.
+- Frontline drawing and battle-plan automation.
 - Final public branding.
 
 Do not implement out-of-scope systems unless explicitly requested.

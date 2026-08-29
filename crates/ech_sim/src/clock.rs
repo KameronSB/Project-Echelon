@@ -202,6 +202,12 @@ impl SimClock {
     pub fn calendar(&self) -> CalendarMoment {
         calendar_moment(self.epoch, self.elapsed_ticks)
     }
+
+    /// Converts an authoritative tick in this scenario epoch to calendar time.
+    #[must_use]
+    pub fn calendar_at(&self, tick: SimTick) -> CalendarMoment {
+        calendar_moment(self.epoch, tick)
+    }
 }
 
 /// Deterministic Gregorian date and 24-hour time derived from a [`SimClock`].

@@ -128,6 +128,9 @@ struct CounterEchelonMark(CounterEchelon);
 #[derive(Component)]
 struct StackCountMark(UnitId);
 
+#[derive(Component)]
+struct StackBadgeBacking(UnitId);
+
 #[derive(Resource)]
 struct CounterSymbolMeshes {
     infantry: Handle<Mesh>,
@@ -135,9 +138,6 @@ struct CounterSymbolMeshes {
     battalion: Handle<Mesh>,
     regiment: Handle<Mesh>,
     division: Handle<Mesh>,
-    stack_two: Handle<Mesh>,
-    stack_three: Handle<Mesh>,
-    stack_four: Handle<Mesh>,
 }
 
 impl CounterSymbolMeshes {
@@ -154,15 +154,6 @@ impl CounterSymbolMeshes {
             CounterEchelon::Regiment => Some(self.regiment.clone()),
             CounterEchelon::Division => Some(self.division.clone()),
             CounterEchelon::Brigade | CounterEchelon::Corps | CounterEchelon::Army => None,
-        }
-    }
-
-    fn stack_count(&self, count: usize) -> Option<Handle<Mesh>> {
-        match count {
-            2 => Some(self.stack_two.clone()),
-            3 => Some(self.stack_three.clone()),
-            4 => Some(self.stack_four.clone()),
-            _ => None,
         }
     }
 }
@@ -231,12 +222,19 @@ fn setup_unit_presentation(
         battalion: meshes.add(echelon_mesh(CounterEchelon::Battalion)),
         regiment: meshes.add(echelon_mesh(CounterEchelon::Regiment)),
         division: meshes.add(echelon_mesh(CounterEchelon::Division)),
-        stack_two: meshes.add(stack_count_mesh(2)),
-        stack_three: meshes.add(stack_count_mesh(3)),
-        stack_four: meshes.add(stack_count_mesh(4)),
     };
     let marking_material = materials.add(StandardMaterial {
         base_color: Color::srgb(0.96, 0.96, 0.9),
+        unlit: true,
+        ..default()
+    });
+    let badge_text_material = materials.add(StandardMaterial {
+        base_color: Color::BLACK,
+        unlit: true,
+        ..default()
+    });
+    let badge_backing_material = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.94, 0.92, 0.82),
         unlit: true,
         ..default()
     });
@@ -321,16 +319,24 @@ fn setup_unit_presentation(
                 ));
             }
             parent.spawn((
-                Name::new("Stack count badge"),
-                Mesh3d(symbol_meshes.stack_two.clone()),
-                MeshMaterial3d(marking_material.clone()),
+                Name::new("Stack load/capacity badge"),
+                Mesh3d(meshes.add(stack_badge_mesh(2, 4))),
+                MeshMaterial3d(badge_text_material.clone()),
                 Transform::from_xyz(
                     0.0,
-                    UNIT_MARKER_HEIGHT * 0.5 + COUNTER_MARKING_RAISE * 2.0,
+                    UNIT_MARKER_HEIGHT * 0.5 + COUNTER_MARKING_RAISE * 3.0,
                     0.0,
                 ),
                 Visibility::Hidden,
                 StackCountMark(unit.id()),
+            ));
+            parent.spawn((
+                Name::new("Stack badge high-contrast backing"),
+                Mesh3d(meshes.add(Cuboid::new(0.28, 0.015, 0.19))),
+                MeshMaterial3d(badge_backing_material.clone()),
+                Transform::from_xyz(0.49, UNIT_MARKER_HEIGHT * 0.5 + COUNTER_MARKING_RAISE, 0.34),
+                Visibility::Hidden,
+                StackBadgeBacking(unit.id()),
             ));
         });
     }
@@ -420,34 +426,61 @@ fn echelon_mesh(echelon: CounterEchelon) -> Mesh {
     stroke_symbol_mesh(&segments)
 }
 
-fn stack_count_mesh(count: usize) -> Mesh {
+fn stack_badge_mesh(load: u16, capacity: u16) -> Mesh {
     let left = STACK_BADGE_REGION.min.x + 0.02;
     let right = STACK_BADGE_REGION.max.x - 0.01;
     let top = STACK_BADGE_REGION.min.y + 0.02;
     let bottom = STACK_BADGE_REGION.max.y - 0.02;
-    let middle = (top + bottom) * 0.5;
-    let segments = match count {
-        2 => vec![
-            (Vec2::new(left, top), Vec2::new(right, top)),
-            (Vec2::new(right, top), Vec2::new(right, middle)),
-            (Vec2::new(right, middle), Vec2::new(left, middle)),
-            (Vec2::new(left, middle), Vec2::new(left, bottom)),
-            (Vec2::new(left, bottom), Vec2::new(right, bottom)),
-        ],
-        3 => vec![
-            (Vec2::new(left, top), Vec2::new(right, top)),
-            (Vec2::new(right, top), Vec2::new(right, bottom)),
-            (Vec2::new(left, middle), Vec2::new(right, middle)),
-            (Vec2::new(left, bottom), Vec2::new(right, bottom)),
-        ],
-        4 => vec![
-            (Vec2::new(left, top), Vec2::new(left, middle)),
-            (Vec2::new(left, middle), Vec2::new(right, middle)),
-            (Vec2::new(right, top), Vec2::new(right, bottom)),
-        ],
-        _ => Vec::new(),
-    };
+    let digit_width = (right - left) * 0.32;
+    let mut segments = seven_segment_digit(load, left, top, digit_width, bottom);
+    segments.push((
+        Vec2::new(left + digit_width * 1.2, bottom),
+        Vec2::new(left + digit_width * 1.65, top),
+    ));
+    segments.extend(seven_segment_digit(
+        capacity,
+        left + digit_width * 1.85,
+        top,
+        digit_width,
+        bottom,
+    ));
     stroke_symbol_mesh(&segments)
+}
+
+fn seven_segment_digit(
+    digit: u16,
+    left: f32,
+    top: f32,
+    width: f32,
+    bottom: f32,
+) -> Vec<(Vec2, Vec2)> {
+    let middle = (top + bottom) * 0.5;
+    let a = (Vec2::new(left, top), Vec2::new(left + width, top));
+    let b = (
+        Vec2::new(left + width, top),
+        Vec2::new(left + width, middle),
+    );
+    let c = (
+        Vec2::new(left + width, middle),
+        Vec2::new(left + width, bottom),
+    );
+    let d = (Vec2::new(left, bottom), Vec2::new(left + width, bottom));
+    let e = (Vec2::new(left, middle), Vec2::new(left, bottom));
+    let f = (Vec2::new(left, top), Vec2::new(left, middle));
+    let g = (Vec2::new(left, middle), Vec2::new(left + width, middle));
+    let all = [a, b, c, d, e, f, g];
+    let enabled: &[usize] = match digit {
+        0 => &[0, 1, 2, 3, 4, 5],
+        1 => &[1, 2],
+        2 => &[0, 1, 6, 4, 3],
+        3 => &[0, 1, 6, 2, 3],
+        4 => &[5, 6, 1, 2],
+        _ => &[],
+    };
+    enabled
+        .iter()
+        .filter_map(|&index| all.get(index).copied())
+        .collect()
 }
 
 fn stroke_symbol_mesh(segments: &[(Vec2, Vec2)]) -> Mesh {
@@ -475,6 +508,9 @@ fn stroke_symbol_mesh(segments: &[(Vec2, Vec2)]) -> Mesh {
 }
 
 pub(crate) fn unit_world_position(unit: &Unit, state: &GameState) -> Option<Vec3> {
+    if !unit.is_on_map() {
+        return None;
+    }
     let tile = state.map().get(unit.position())?;
     let center = micro_hex_center_xz(unit.position());
     let top = elevation_to_world_height(tile.elevation());
@@ -485,8 +521,24 @@ pub(crate) fn unit_world_position(unit: &Unit, state: &GameState) -> Option<Vec3
     ))
 }
 
-fn is_stack_representative(unit: &Unit, state: &GameState) -> bool {
-    state.occupants_at(unit.position()).last().copied() == Some(unit.id())
+fn visible_stack_unit(
+    state: &GameState,
+    selection: &MapSelection,
+    coordinate: ech_core::MicroHexCoord,
+) -> Option<UnitId> {
+    let mut occupants = state.occupants_at(coordinate).to_vec();
+    occupants.sort_unstable_by_key(|id| {
+        let unit = state.unit(*id);
+        let selected = !selection.units().contains(*id);
+        let primary = selection.selected_unit() != Some(*id);
+        let headquarters = unit.is_some_and(|unit| unit.role() == UnitRole::Headquarters);
+        (selected, primary, headquarters, *id)
+    });
+    occupants.first().copied()
+}
+
+fn is_stack_representative(unit: &Unit, state: &GameState, selection: &MapSelection) -> bool {
+    visible_stack_unit(state, selection, unit.position()) == Some(unit.id())
 }
 
 /// Snaps each unit marker's transform to its authoritative position.
@@ -496,21 +548,24 @@ fn is_stack_representative(unit: &Unit, state: &GameState) -> bool {
 /// transform. Snapping (no interpolation) is deliberate for this milestone.
 fn sync_unit_markers(
     simulation: Res<SimulationResource>,
+    selection: Res<MapSelection>,
     mut markers: Query<(&UnitMarker, &mut Transform, &mut Visibility)>,
 ) {
-    if !simulation.is_changed() {
+    if !simulation.is_changed() && !selection.is_changed() {
         return;
     }
     for (marker, mut transform, mut visibility) in &mut markers {
         let Some(unit) = simulation.unit(marker.0) else {
             continue;
         };
-        if let Some(position) = unit_world_position(unit, simulation.state())
-            && transform.translation != position
-        {
+        let Some(position) = unit_world_position(unit, simulation.state()) else {
+            *visibility = Visibility::Hidden;
+            continue;
+        };
+        if transform.translation != position {
             transform.translation = position;
         }
-        *visibility = if is_stack_representative(unit, simulation.state()) {
+        *visibility = if is_stack_representative(unit, simulation.state(), &selection) {
             Visibility::Visible
         } else {
             Visibility::Hidden
@@ -520,10 +575,12 @@ fn sync_unit_markers(
 
 fn sync_stack_badges(
     simulation: Res<SimulationResource>,
-    symbol_meshes: Res<CounterSymbolMeshes>,
+    selection: Res<MapSelection>,
+    mut meshes: ResMut<Assets<Mesh>>,
     mut badges: Query<(&StackCountMark, &mut Mesh3d, &mut Visibility)>,
+    mut backings: Query<(&StackBadgeBacking, &mut Visibility), Without<StackCountMark>>,
 ) {
-    if !simulation.is_changed() {
+    if !simulation.is_changed() && !selection.is_changed() {
         return;
     }
     for (badge, mut mesh, mut visibility) in &mut badges {
@@ -532,18 +589,28 @@ fn sync_stack_badges(
             continue;
         };
         let occupants = simulation.state().occupants_at(unit.position());
-        let is_top = occupants.last().copied() == Some(badge.0);
-        let Some(desired_mesh) = is_top
-            .then(|| symbol_meshes.stack_count(occupants.len()))
-            .flatten()
-        else {
+        let is_top =
+            visible_stack_unit(simulation.state(), &selection, unit.position()) == Some(badge.0);
+        if !is_top || occupants.len() < 2 {
             *visibility = Visibility::Hidden;
             continue;
-        };
-        if mesh.0 != desired_mesh {
-            mesh.0 = desired_mesh;
         }
+        mesh.0 = meshes.add(stack_badge_mesh(
+            simulation.state().stack_load(unit.position()).value(),
+            simulation.state().stack_capacity(unit.position()).value(),
+        ));
         *visibility = Visibility::Visible;
+    }
+    for (backing, mut visibility) in &mut backings {
+        *visibility = if simulation.unit(backing.0).is_some_and(|unit| {
+            simulation.state().occupants_at(unit.position()).len() > 1
+                && visible_stack_unit(simulation.state(), &selection, unit.position())
+                    == Some(backing.0)
+        }) {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
     }
 }
 
@@ -690,8 +757,9 @@ mod tests {
             state.occupants_at(lower.position()),
             [lower.id(), upper.id()]
         );
-        assert!(!super::is_stack_representative(&lower, &state));
-        assert!(super::is_stack_representative(&upper, &state));
+        let selection = MapSelection::default();
+        assert!(super::is_stack_representative(&lower, &state, &selection));
+        assert!(!super::is_stack_representative(&upper, &state, &selection));
     }
 
     #[test]

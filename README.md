@@ -17,7 +17,8 @@ The repository currently contains:
 - Engine-independent micro-hex coordinates with full-range `u64` distance, checked and stably ordered neighbour/ring/radius enumeration, exact integer-rounded lines, and serialization.
 - An exact deterministic partition of micro hexes into 61-cell, radius-4 macro regions, with checked coordinate-producing APIs at `i32` boundaries.
 - An authoritative `ech_core` micro-hex map with ordered unique tiles, minimal terrain classes, fixed-point elevation, traversability, and a deterministic radius-10 synthetic-map generator.
-- A pure-Rust `ech_sim` runtime layer with stable unit and formation identities, deterministic bounded unit-stack and occupancy lookup, a validated flat authoritative Order of Battle, deterministic weighted movement planning, and authoritative replace/append/clear waypoint commands with explicit results.
+- A pure-Rust `ech_sim` runtime layer with stable unit and formation identities, typed deterministic stack capacity/load/cost queries, a validated flat authoritative Order of Battle, deterministic weighted movement planning, and authoritative replace/append/clear/group-area waypoint commands with explicit results.
+- Authoritative adjacent-only attack commands using exact stable-`UnitId` snapshots, monotonically allocated `CombatId` values, direct one-combat-per-target indexing, multi-axis active/reserve participation, one-hour deterministic integer combat pulses, retreat/defeat, and capacity-safe automatic advance.
 - A Bevy 0.19 presentation prototype showing a radius-10 map of 331 raised flat-top hexes.
 - `ech_app` converts authoritative fixed-point elevations into Bevy world heights, then renders deterministic plains, hills, and mountains with shared materials, lighting, and an angled orthographic camera.
 - Operational-map camera controls for panning, zooming, rotating, immediately changing the viewing angle, dragging, and resetting the view, with bounded configuration and an effective camera floor at least 0.5 world units above the highest synthetic terrain.
@@ -69,6 +70,8 @@ Remove-Item Env:WGPU_BACKEND
 
 If Bevy reports `llvmpipe` or warning B0006, it is using CPU software rendering rather than the GPU. This can be especially slow at fullscreen 4K even when a smaller window feels responsive.
 
+Bevy error B0001 reports overlapping mutable ECS queries and is not a Vulkan or graphics-driver failure. Project Echelon's combat presentation uses explicit reciprocal `With`/`Without` filters for its batched-arrow and detail-panel queries; a headless application-update test validates that the system can be initialized without a query conflict.
+
 Camera controls:
 
 - `W`, `A`, `S`, and `D`: pan relative to the current view.
@@ -85,7 +88,7 @@ Selection controls:
 
 - Move the pointer over the map: highlight the nearest in-bounds micro hex in gold.
 - Left click an occupied hex: select both the hex and its authoritative occupant; the counter receives a yellow highlight.
-- Friendly stacks hold up to four units in stable `UnitId` order. Only one representative counter is rendered on the hex and it carries a geometric count badge. Selecting the hex opens a compact stack tray beside the counter; click a tray row to select that exact unit. Repeated map clicks also cycle occupants while keeping exactly one movement subject selected.
+- Friendly stacks hold four provisional stack points in stable `UnitId` order; both Battalions and HQs currently cost one point. Enemy co-occupancy is prohibited. One representative counter is rendered, prioritising selected units, then the primary selection, combat units, HQs, and stable `UnitId`; stacks show a pale high-contrast black `load/capacity` badge. The stack tray retains every occupant for explicit selection.
 - Left click an empty valid hex: select the hex and clear unit selection.
 - Shift-left-click a same-faction unit: add or remove it without disturbing the rest of the selection. Opposing factions never coexist in one selection.
 - Drag with the left button and release: select projected on-map counters inside the box. Shift-drag adds matching same-faction units. Small pointer motion remains a click.
@@ -110,7 +113,9 @@ Movement orders:
 - Hover an occupied, invalid, or unreachable coordinate to receive an unavailable indication instead of a false route.
 - Right-click any reachable valid empty coordinate on the loaded map to replace the remaining plan; Shift-right-click appends another waypoint without a 24-hour distance cap. Later legs are calculated only when needed.
 - The selected unit shows its complete connected waypoint chain: the stored active leg is authoritative, while later display legs are cached advisory paths. Other locally controlled active orders retain subdued active-leg arrows after deselection. Both sides are locally controlled in this sandbox; multiplayer ownership and intelligence filtering remain deferred.
-- When multiple units are selected, right-click issues no order and the movement readout reports that group movement is deferred.
+- With multiple selected units, right-click sends one stable-`UnitId` group-area intent; Shift-right-click appends per-unit waypoints. The authoritative expansion uses bounded target rings, temporary command-local stack slots, deterministic constrained-first assignment, and may return partial success. Selected formation descendants exclude HQs unless the HQ is explicitly selected.
+- Right-clicking a hostile occupied hex submits an adjacent attack order. Eligible selected Infantry Battalions create or join the target's existing combat; HQs are rejected. Six active attackers, four active defenders, and four active attackers per direction are provisional limits, with excess eligible units held in deterministic reserve. One red arrow is batched per active attack axis.
+- Each active engagement has one terrain-anchored `A#/D#` battle marker. Clicking it opens a retained client-local details panel with active/reserve participants, recorded origin directions, Strength, Organisation, formation labels, progress, and completion/advance results. Marker and panel input is consumed before map commands.
 - Press `H` to clear the remaining plan without changing the unit's authoritative hex.
 - The contextual order strip also offers an enabled single-unit `[HALT]` control and visibly disabled group movement.
 - Left click retains the existing hex/unit-selection behavior and does not itself issue an order.
@@ -123,7 +128,7 @@ Simulation clock:
 - The provisional speeds advance `1, 4, 12, 32, and 96` authoritative ticks per real second; with a 15-minute tick this is `15 minutes, 1 hour, 3 hours, 8 hours, and 24 hours` of in-game time per real second.
 - Changing speed while paused does not resume time. Speed does not wrap below Speed 1 or above Speed 5.
 - Authoritative time advances only in whole 15-minute ticks; frame delta is never passed into the simulation. A per-frame cap limits catch-up after a stall, and retained excess time is preserved for later frames (clamped only to prevent a permanent spiral).
-- Advancing the clock also processes active movement orders: each tick advances in-progress edges and atomically enters the next hex when an edge completes, with contact-friction durations fixed once an edge begins. The clock remains the time foundation that later combat and AI systems will use.
+- Advancing the clock processes active movement and only due active combats. Every fourth tick, reserves are validated/promoted and both sides apply simultaneous deterministic integer loss budgets. Two, three, and four-or-more active axes add provisional 10%, 20%, and 30% integer attack pressure. Routed defenders retreat one legal hex using every active attacker origin; afterward organised advance-eligible attackers enter the vacated target by primary axis, Organisation, Strength, then stable ID, never exceeding stack capacity.
 - Replace, append, and clear commands queue ahead of clock advancement. Paused time accepts plan changes but processes no movement progress.
 - Clicking the clock controls does not select the map beneath the UI.
 
@@ -171,4 +176,4 @@ This tests stable unit and formation identity, flat OOB validation and traversal
 
 ## Deliberately not implemented
 
-The current slice does not include group movement, destination spreading, runtime OOB editing, operational-assignment mutation commands, command bonuses, attacking enemy hexes, smooth interpolation, AI, alternating turns, zones of control, roads, railways, weather, combat, objectives, supply, economics, technology, diplomacy, detailed unit attributes, naval or air systems, GIS ingestion, imported terrain, save files, physics, networking, final artwork, or final public branding.
+The current slice does not include runtime OOB editing, operational-assignment mutation commands, command bonuses, attack movement, support attacks, frontline drawing, battle-plan automation, artillery, armour modelling, entrenchment, leaders, territory, fog of war, smooth interpolation, AI, alternating turns, zones of control, roads, railways, weather, objectives, supply, economics, technology, diplomacy, detailed equipment, naval or air systems, GIS ingestion, imported terrain, save files, physics, networking, final artwork, or final public branding.

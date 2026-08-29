@@ -3,10 +3,13 @@ use std::collections::VecDeque;
 use ech_core::MicroHexCoord;
 use serde::{Deserialize, Serialize};
 
-use crate::{InvalidDestinationReason, PlannedRoute, SimTick, TravelTicks, UnitId};
+use crate::{
+    AttackOrderResult, CombatId, InvalidDestinationReason, PlannedRoute, SimTick, TravelTicks,
+    UnitId,
+};
 
 /// Authoritative movement intent shared by human and future AI callers.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum GameCommand {
     ReplaceMovementPlan {
         unit_id: UnitId,
@@ -19,6 +22,53 @@ pub enum GameCommand {
     ClearMovementPlan {
         unit_id: UnitId,
     },
+    /// One stable-ID movement-membership snapshot expanded authoritatively.
+    IssueGroupAreaMove {
+        unit_ids: Vec<UnitId>,
+        target: MicroHexCoord,
+        append: bool,
+    },
+    IssueAttackOrder {
+        attacker_ids: Vec<UnitId>,
+        target: MicroHexCoord,
+    },
+    CancelCombat {
+        combat_id: CombatId,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum GroupUnitFailureReason {
+    UnknownUnit,
+    WrongFaction,
+    AuthorityRejected,
+    NoAvailableStackSlot,
+    NoRoute,
+    OutsidePlanningHorizon,
+    CannotMove,
+    AlreadyEngaged,
+    InvalidTarget,
+    GroupSizeLimitExceeded,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct GroupUnitAssignment {
+    pub unit_id: UnitId,
+    pub destination: MicroHexCoord,
+    pub result: Box<CommandResult>,
+    pub estimated_arrival: Option<TravelTicks>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct GroupUnitFailure {
+    pub unit_id: UnitId,
+    pub reason: GroupUnitFailureReason,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct GroupAreaMoveResult {
+    pub assigned: Vec<GroupUnitAssignment>,
+    pub unassigned: Vec<GroupUnitFailure>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -73,6 +123,17 @@ pub enum CommandResult {
         unit_id: UnitId,
         destination: MicroHexCoord,
     },
+    GroupAreaMove(GroupAreaMoveResult),
+    AttackOrder(AttackOrderResult),
+    CombatCancelled {
+        combat_id: CombatId,
+    },
+    UnknownCombat(CombatId),
+    UnitEngaged {
+        unit_id: UnitId,
+        combat_id: CombatId,
+    },
+    UnitDefeated(UnitId),
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]

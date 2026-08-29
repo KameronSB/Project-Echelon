@@ -82,7 +82,10 @@ impl SimulationResource {
         match &result {
             CommandResult::MovementPlanReplaced { .. }
             | CommandResult::MovementWaypointAppended { .. }
-            | CommandResult::MovementPlanCleared { .. } => {
+            | CommandResult::MovementPlanCleared { .. }
+            | CommandResult::GroupAreaMove(_)
+            | CommandResult::AttackOrder(_)
+            | CommandResult::CombatCancelled { .. } => {
                 self.structure_version = self.structure_version.saturating_add(1);
             }
             _ => {}

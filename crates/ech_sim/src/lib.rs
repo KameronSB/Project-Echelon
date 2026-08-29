@@ -3,6 +3,7 @@
 //! Authoritative runtime simulation state for Project Echelon.
 
 mod clock;
+mod combat;
 mod contact;
 mod movement;
 mod oob;
@@ -13,6 +14,13 @@ mod unit;
 
 pub use clock::{
     CalendarMoment, InvalidEpochError, MINUTES_PER_SIMULATION_TICK, SimClock, SimEpoch, SimTick,
+};
+pub use combat::{
+    ActiveCombat, AdvanceIntent, AttackAxisMask, AttackOrderResult, AttackOrderStatus,
+    AttackUnitFailure, AttackUnitFailureReason, AutomaticAdvancePolicy, BasisPoints,
+    CombatCompletionReason, CombatId, CombatParticipant, CombatProfile, CombatProfileId,
+    CombatRules, CombatStatus, HexDirection, Organisation, ParticipantState, ParticipationCapacity,
+    Strength, UnitDisposition,
 };
 pub use contact::{ContactFrictionRule, ContactIndex, PROVISIONUAL_CONTACT_FRICTION_TICKS};
 pub use movement::{
@@ -26,12 +34,15 @@ pub use oob::{
     OrderOfBattleDefinition, headquarters_requirement,
 };
 pub use orders::{
-    ActiveRouteLeg, CommandResult, GameCommand, InvalidWaypointReason, MovementBlockReason,
+    ActiveRouteLeg, CommandResult, GameCommand, GroupAreaMoveResult, GroupUnitAssignment,
+    GroupUnitFailure, GroupUnitFailureReason, InvalidWaypointReason, MovementBlockReason,
     MovementOrder, MovementPlan, MovementWaypoint, OrderStatus,
 };
 pub use scenario::{ProvisionalScenarioError, build_provisional_scenario};
-pub use state::{GameState, MAX_UNITS_PER_HEX, TickOutcome, UnitPlacementError};
-pub use unit::{FactionId, Unit, UnitId, UnitRole};
+pub use state::{
+    GameState, GroupAreaMoveConfig, MAX_UNITS_PER_HEX, TickOutcome, UnitPlacementError,
+};
+pub use unit::{FactionId, StackCapacity, StackCost, StackLoad, Unit, UnitId, UnitRole};
 
 #[cfg(test)]
 mod tests {
