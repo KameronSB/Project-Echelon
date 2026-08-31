@@ -15,6 +15,7 @@ Use **Project Echelon** in development documentation, diagnostic output, tempora
 Use `ech` for project-owned crate and package names where a short machine-readable identifier is useful:
 
 - `ech_core`
+- `ech_sim`
 - `ech_app`
 - `ech_mapgen`
 
@@ -51,8 +52,8 @@ The first vertical slice includes:
 - A compact flat authoritative Order of Battle with on-map division and independently commanded regiment headquarters.
 - A provisional Force, Army, Corps, Division command hierarchy with independent-command capability and non-destructive operational assignments.
 - Deterministic client-local unit selection, formation selection, cached command-OOB browsing, and formation-summary presentation.
-- Deterministic authoritative queued and group-area movement commands, one-per-target multi-axis adjacent combats with complete engagement cleanup, Organisation recovery/reactivation, explicit attack eligibility, active reserves, organisation/strength loss, retreat, capacity-safe advance, clickable battle details, typed bounded stable-ID micro-hex stacking, batched route/combat presentation, explicit operational contexts and map tools, contextual command buttons, enlarged role/echelon counters, and client-local dotted command relationships.
-- Stable generated-mesh layers, retained/pinnable combat details, derived readiness summaries, unified authoritative territorial capture with batched faction tint and exact derived boundaries, and formation-owned frontline reference sectors with deterministic effective reprojection, client-local drawing/editing/selection, direct Force/Army/Corps/Division owned-frontline focus, deterministic subordinate-battalion assignment and friendly-territory deployment, coverage-density warnings, and unresolved warning presentation.
+- Deterministic authoritative queued and group-area movement commands with retained history and indexed active work, one-per-target multi-axis adjacent combats with complete engagement cleanup, validated Organisation recovery/reactivation, explicit attack eligibility, active reserves, organisation/strength loss, retreat, capacity-safe advance, clickable battle details, typed bounded stable-ID micro-hex stacking, batched route/combat presentation, explicit operational contexts and map tools, contextual command buttons, enlarged role/echelon counters, and client-local dotted command relationships.
+- Stable generated-mesh layers, retained/pinnable combat details, derived readiness summaries, unified authoritative territorial capture with batched faction tint and exact derived boundaries, and formation-owned frontline reference sectors with deterministic effective reprojection, client-local drawing/editing/selection, direct Force/Army/Corps/Division owned-frontline focus, deterministic current-operational-descendant assignment and friendly-territory deployment, focused retry scheduling, coverage-density warnings, and unresolved warning presentation.
 
 The first vertical slice does not include:
 

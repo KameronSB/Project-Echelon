@@ -53,14 +53,16 @@ pub use orders::{
     MovementOrder, MovementPlan, MovementPlanSource, MovementWaypoint, OrderStatus, UnitEntryCause,
 };
 pub use recovery::{
-    OrganisationRecoveryContext, OrganisationRecoveryRules, RecoveryTerritorialModifier,
+    OrganisationRecoveryContext, OrganisationRecoveryRules, OrganisationRecoveryRulesError,
+    RecoveryTerritorialModifier,
 };
 pub use scenario::{
     ProvisionalScenarioError, build_provisional_scenario, install_provisional_front_lines,
 };
 pub use state::{
-    CombatIndexInvariantError, GameState, GroupAreaMoveConfig, MAX_UNITS_PER_HEX, TickOutcome,
-    UnitEntryRejection, UnitEntryResult, UnitPlacementError,
+    CombatIndexInvariantError, GameState, GroupAreaMoveConfig, MAX_UNITS_PER_HEX,
+    MovementOrderIndexInvariantError, TickOutcome, UnitEntryRejection, UnitEntryResult,
+    UnitPlacementError,
 };
 pub use unit::{FactionId, StackCapacity, StackCost, StackLoad, Unit, UnitId, UnitRole};
 

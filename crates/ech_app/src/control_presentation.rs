@@ -22,7 +22,10 @@ impl Plugin for TerritorialControlPresentationPlugin {
             .init_resource::<ControlLayers>()
             .init_resource::<ControlRenderCache>()
             .add_systems(Startup, setup_control_materials)
-            .add_systems(Update, update_control_rendering);
+            .add_systems(
+                Update,
+                update_control_rendering.after(crate::clock::AuthoritativeTick),
+            );
     }
 }
 

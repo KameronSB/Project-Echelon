@@ -175,8 +175,8 @@ impl OrderStatus {
 ///
 /// The cause is retained with queued movement waypoints so fixed-tick
 /// execution can apply the same explicit capture policy that admitted the
-/// original command. Frontline deployment is reserved for a future milestone
-/// and is deliberately non-capturing until that movement policy exists.
+/// original command. Defensive frontline deployment uses friendly-only routes
+/// and remains deliberately non-capturing.
 #[derive(
     Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
 )]

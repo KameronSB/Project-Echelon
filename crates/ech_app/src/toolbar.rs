@@ -13,6 +13,8 @@ const TOOLBAR_LEFT: f32 = 404.0;
 const TOOLBAR_BOTTOM: f32 = 12.0;
 const TOOLBAR_WIDTH: f32 = 820.0;
 const TOOLBAR_HEIGHT: f32 = 92.0;
+const TOOLBAR_TOOLTIP_BOTTOM: f32 = 98.0;
+const TOOLBAR_TOOLTIP_MAX_WIDTH: f32 = 430.0;
 
 pub(crate) struct ContextualToolbarPlugin;
 
@@ -33,7 +35,8 @@ impl Plugin for ContextualToolbarPlugin {
                     update_button_visuals,
                     update_toolbar_pointer_capture,
                 )
-                    .chain(),
+                    .chain()
+                    .in_set(crate::clock::GameplayCommandCollection::Toolbar),
             );
     }
 }
@@ -84,14 +87,23 @@ pub(crate) struct ToolbarPointerCapture {
 struct ToolbarUiStamp {
     context: ToolbarContext,
     units: Vec<ech_sim::UnitId>,
+    unit_commands: Vec<UnitCommandUiState>,
     formation: Option<ech_sim::FormationId>,
+    formation_front_line: Option<ech_sim::FrontLineOrderId>,
     selected_front_line: Option<ech_sim::FrontLineOrderId>,
+    selected_front_line_order_revision: Option<u64>,
     selected_front_line_deployment_revision: Option<u64>,
     selected_front_line_unit_revision: u64,
     proposal_ready: bool,
-    structure_version: u64,
-    front_line_revision: u64,
-    control_revision: u64,
+    control_revision: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct UnitCommandUiState {
+    unit_id: ech_sim::UnitId,
+    has_active_order: bool,
+    attack_readiness: Result<(), ech_sim::AttackUnitFailureReason>,
+    commanded_formation: Option<ech_sim::FormationId>,
 }
 
 #[derive(Default, Resource)]
@@ -113,6 +125,21 @@ impl ToolbarPointerCapture {
     pub(crate) fn activate_for_test(&mut self) {
         self.active = true;
     }
+}
+
+pub(crate) fn cursor_over_toolbar(
+    cursor: Option<Vec2>,
+    ui: crate::ui_theme::UiScaleContext,
+    context: ToolbarContext,
+) -> bool {
+    context != ToolbarContext::Hidden
+        && ui.contains_bottom_left(
+            cursor,
+            TOOLBAR_LEFT,
+            TOOLBAR_BOTTOM,
+            TOOLBAR_WIDTH,
+            TOOLBAR_HEIGHT,
+        )
 }
 
 #[derive(Clone, Copy, Component, Debug, Eq, PartialEq)]
@@ -281,8 +308,8 @@ fn setup_toolbar(mut commands: Commands, theme: Res<crate::ui_theme::Operational
                 Node {
                     position_type: PositionType::Absolute,
                     left: px(0.0),
-                    bottom: px(98.0),
-                    max_width: px(430.0),
+                    bottom: px(TOOLBAR_TOOLTIP_BOTTOM),
+                    max_width: px(TOOLBAR_TOOLTIP_MAX_WIDTH),
                     padding: UiRect::all(px(7.0)),
                     ..default()
                 },
@@ -469,6 +496,28 @@ fn commanded_formation(
         .map(ech_sim::FormationRecord::id)
 }
 
+fn unit_command_ui_states(
+    simulation: &SimulationResource,
+    units: &MapSelection,
+) -> Vec<UnitCommandUiState> {
+    units
+        .units()
+        .iter()
+        .map(|unit_id| UnitCommandUiState {
+            unit_id,
+            has_active_order: simulation
+                .order(unit_id)
+                .is_some_and(|order| order.status().is_active()),
+            attack_readiness: simulation.state().attack_readiness(unit_id),
+            commanded_formation: simulation
+                .unit(unit_id)
+                .filter(|unit| unit.role() == UnitRole::Headquarters)
+                .and_then(|unit| simulation.state().oob().hq_formation_for_unit(unit.id()))
+                .map(ech_sim::FormationRecord::id),
+        })
+        .collect()
+}
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn update_toolbar_nodes(
     toolbar: Res<ToolbarState>,
@@ -492,12 +541,11 @@ fn update_toolbar_nodes(
     mut instructions: Query<&mut Text, With<ToolbarInstruction>>,
     theme: Res<crate::ui_theme::OperationalUiTheme>,
 ) {
-    let selected_front_line_deployment = front_line.selected_order().and_then(|order_id| {
-        simulation
-            .state()
-            .front_line_order(order_id)
-            .map(|order| (order_id, order.deployment().revision()))
-    });
+    let selected_front_line_order = front_line
+        .selected_order()
+        .and_then(|order_id| simulation.state().front_line_order(order_id));
+    let selected_front_line_deployment =
+        selected_front_line_order.map(|order| (order.id(), order.deployment().revision()));
     if toolbar.context == ToolbarContext::FrontLineSelection {
         if cache.selected_front_line_deployment != selected_front_line_deployment {
             cache.selected_front_line_deployment = selected_front_line_deployment;
@@ -522,19 +570,30 @@ fn update_toolbar_nodes(
     let stamp = ToolbarUiStamp {
         context: toolbar.context,
         units: units.units().iter().collect(),
+        unit_commands: if toolbar.context == ToolbarContext::UnitSelection {
+            unit_command_ui_states(&simulation, &units)
+        } else {
+            Vec::new()
+        },
         formation: formations.selected(),
+        formation_front_line: (toolbar.context == ToolbarContext::FormationSelection)
+            .then(|| formations.selected())
+            .flatten()
+            .and_then(|formation| {
+                simulation
+                    .state()
+                    .front_line_order_for_formation(formation)
+                    .map(ech_sim::FrontLineOrder::id)
+            }),
         selected_front_line: front_line.selected_order(),
+        selected_front_line_order_revision: selected_front_line_order
+            .map(ech_sim::FrontLineOrder::revision),
         selected_front_line_deployment_revision: selected_front_line_deployment
             .map(|(_, revision)| revision),
         selected_front_line_unit_revision: cache.selected_front_line_unit_revision,
         proposal_ready: front_line.proposal_ready(),
-        structure_version: if toolbar.context == ToolbarContext::FrontLineSelection {
-            0
-        } else {
-            simulation.structure_version()
-        },
-        front_line_revision: simulation.state().front_line_revision(),
-        control_revision: simulation.state().control_revision(),
+        control_revision: (toolbar.context == ToolbarContext::FrontLineSelection)
+            .then(|| simulation.state().control_revision()),
     };
     if cache.stamp.as_ref() == Some(&stamp) {
         return;
@@ -593,18 +652,18 @@ fn update_toolbar_nodes(
             front_line.selected_order().and_then(|id| {
                 simulation.state().front_line_order(id).map(|order| {
                     let effective = front_line_projections.result(simulation.state(), id);
-                    let effective_status = match effective {
+                    let effective_status = match &effective {
                         ech_sim::EffectiveFrontLineResult::Resolved { edges, .. } => {
                             format!("resolved to {} edges", edges.len())
                         }
                         ech_sim::EffectiveFrontLineResult::Unresolved { reason, .. } => format!(
                             "UNRESOLVED: {}",
-                            crate::frontline::unresolved_reason_text(reason)
+                            crate::frontline::unresolved_reason_text(*reason)
                         ),
                     };
                     let coverage_status = simulation
                         .state()
-                        .front_line_coverage(id)
+                        .front_line_coverage_for_effective(id, &effective)
                         .and_then(|coverage| coverage.level().map(|level| (coverage, level)))
                         .map_or_else(
                             || "coverage unresolved".to_owned(),
@@ -839,17 +898,19 @@ fn update_button_visuals(
 fn update_toolbar_pointer_capture(
     toolbar: Res<ToolbarState>,
     windows: Query<&Window, With<PrimaryWindow>>,
+    ui_scale: Option<Res<bevy::ui::UiScale>>,
     mut capture: ResMut<ToolbarPointerCapture>,
 ) {
-    capture.active = toolbar.context != ToolbarContext::Hidden
-        && windows.single().ok().is_some_and(|window| {
-            window.cursor_position().is_some_and(|cursor| {
-                cursor.x >= TOOLBAR_LEFT
-                    && cursor.x <= TOOLBAR_LEFT + TOOLBAR_WIDTH
-                    && cursor.y >= window.height() - TOOLBAR_BOTTOM - TOOLBAR_HEIGHT
-                    && cursor.y <= window.height() - TOOLBAR_BOTTOM
-            })
-        });
+    capture.active = windows.single().ok().is_some_and(|window| {
+        cursor_over_toolbar(
+            window.cursor_position(),
+            crate::ui_theme::UiScaleContext::from_window(
+                window,
+                ui_scale.as_deref().map_or(1.0, |scale| scale.0),
+            ),
+            toolbar.context,
+        )
+    });
 }
 
 #[cfg(test)]
@@ -873,6 +934,99 @@ mod tests {
     fn hidden_toolbar_has_no_pointer_capture() {
         assert_eq!(ToolbarState::default().context(), ToolbarContext::Hidden);
         assert!(!ToolbarPointerCapture::default().blocks_map_pointer());
+    }
+
+    #[test]
+    fn toolbar_capture_matches_scaled_visual_bounds_at_supported_viewports() {
+        for (viewport, scale) in [
+            (Vec2::new(1280.0, 720.0), 0.75),
+            (Vec2::new(1920.0, 1080.0), 1.0),
+            (Vec2::new(3840.0, 2160.0), 2.0),
+        ] {
+            let ui = crate::ui_theme::UiScaleContext::new(viewport, scale);
+            let logical_size = ui.logical_size();
+            let visual_center = ui
+                .ui_to_screen(Vec2::new(
+                    TOOLBAR_LEFT + TOOLBAR_WIDTH * 0.5,
+                    logical_size.y - TOOLBAR_BOTTOM - TOOLBAR_HEIGHT * 0.5,
+                ))
+                .unwrap();
+            let immediately_above = ui
+                .ui_to_screen(Vec2::new(
+                    TOOLBAR_LEFT + TOOLBAR_WIDTH * 0.5,
+                    logical_size.y - TOOLBAR_BOTTOM - TOOLBAR_HEIGHT - 0.25,
+                ))
+                .unwrap();
+            let immediately_left = ui
+                .ui_to_screen(Vec2::new(
+                    TOOLBAR_LEFT - 0.25,
+                    logical_size.y - TOOLBAR_BOTTOM - TOOLBAR_HEIGHT * 0.5,
+                ))
+                .unwrap();
+
+            assert!(cursor_over_toolbar(
+                Some(visual_center),
+                ui,
+                ToolbarContext::UnitSelection
+            ));
+            assert!(!cursor_over_toolbar(
+                Some(immediately_above),
+                ui,
+                ToolbarContext::UnitSelection
+            ));
+            assert!(!cursor_over_toolbar(
+                Some(immediately_left),
+                ui,
+                ToolbarContext::UnitSelection
+            ));
+            assert!(!cursor_over_toolbar(
+                Some(visual_center),
+                ui,
+                ToolbarContext::Hidden
+            ));
+        }
+    }
+
+    #[test]
+    fn toolbar_tooltip_anchor_stays_inside_supported_viewports() {
+        let mut app = App::new();
+        app.insert_resource(crate::ui_theme::OperationalUiTheme::default());
+        app.add_systems(Startup, setup_toolbar);
+        app.update();
+        let node = app
+            .world_mut()
+            .query_filtered::<&Node, With<ToolbarTooltip>>()
+            .single(app.world())
+            .unwrap();
+        assert_eq!(node.left, px(0.0));
+        assert_eq!(node.bottom, px(TOOLBAR_TOOLTIP_BOTTOM));
+        assert_eq!(node.max_width, px(TOOLBAR_TOOLTIP_MAX_WIDTH));
+
+        for (viewport, scale) in [
+            (Vec2::new(1280.0, 720.0), 0.75),
+            (Vec2::new(1920.0, 1080.0), 1.0),
+            (Vec2::new(3840.0, 2160.0), 2.0),
+        ] {
+            let ui = crate::ui_theme::UiScaleContext::new(viewport, scale);
+            let logical_size = ui.logical_size();
+            let bottom_anchor = ui
+                .ui_to_screen(Vec2::new(
+                    TOOLBAR_LEFT,
+                    logical_size.y - TOOLBAR_BOTTOM - TOOLBAR_TOOLTIP_BOTTOM,
+                ))
+                .unwrap();
+            let maximum_right = ui
+                .ui_to_screen(Vec2::new(
+                    TOOLBAR_LEFT + TOOLBAR_TOOLTIP_MAX_WIDTH,
+                    logical_size.y - TOOLBAR_BOTTOM - TOOLBAR_TOOLTIP_BOTTOM,
+                ))
+                .unwrap();
+
+            assert!(bottom_anchor.cmpge(Vec2::ZERO).all());
+            assert!(bottom_anchor.cmple(viewport).all());
+            assert!(maximum_right.cmpge(Vec2::ZERO).all());
+            assert!(maximum_right.cmple(viewport).all());
+        }
     }
 
     #[test]
@@ -979,6 +1133,33 @@ mod tests {
             )
             .0
         );
+    }
+
+    #[test]
+    fn unrelated_unit_order_does_not_change_selected_unit_command_stamp() {
+        let mut simulation = simulation();
+        let mut units = MapSelection::default();
+        units.select_unit(UnitId::new(1001), ech_sim::FactionId::SideA, false);
+        let before = unit_command_ui_states(&simulation, &units);
+        let other = UnitId::new(1002);
+        let destination = simulation
+            .unit(other)
+            .unwrap()
+            .position()
+            .checked_neighbours()
+            .unwrap()
+            .into_iter()
+            .find(|coordinate| simulation.state().can_enter(other, *coordinate))
+            .unwrap();
+
+        assert!(matches!(
+            simulation.apply_command(&GameCommand::ReplaceMovementPlan {
+                unit_id: other,
+                destination,
+            }),
+            CommandResult::MovementPlanReplaced { .. }
+        ));
+        assert_eq!(unit_command_ui_states(&simulation, &units), before);
     }
 
     #[test]

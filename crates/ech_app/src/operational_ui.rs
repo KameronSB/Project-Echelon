@@ -166,6 +166,7 @@ struct SelectionReadinessCache {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct FrontLineInspectorStamp {
     order_id: ech_sim::FrontLineOrderId,
+    selection_revision: u64,
     order_revision: u64,
     control_revision: u64,
     deployment_revision: u64,
@@ -221,26 +222,27 @@ impl Default for FormationSummaryCache {
     }
 }
 
-pub(crate) fn cursor_over_inspector(cursor: Option<Vec2>, window_height: f32) -> bool {
-    cursor.is_some_and(|cursor| {
-        cursor.is_finite()
-            && cursor.x >= INSPECTOR_LEFT
-            && cursor.x <= INSPECTOR_LEFT + INSPECTOR_WIDTH
-            && cursor.y >= window_height - INSPECTOR_BOTTOM - INSPECTOR_HEIGHT
-            && cursor.y <= window_height - INSPECTOR_BOTTOM
-    })
+pub(crate) fn cursor_over_inspector(
+    cursor: Option<Vec2>,
+    ui: crate::ui_theme::UiScaleContext,
+) -> bool {
+    ui.contains_bottom_left(
+        cursor,
+        INSPECTOR_LEFT,
+        INSPECTOR_BOTTOM,
+        INSPECTOR_WIDTH,
+        INSPECTOR_HEIGHT,
+    )
 }
 
 pub(crate) fn cursor_over_operational_ui(
     cursor: Option<Vec2>,
-    window_width: f32,
-    window_height: f32,
     panel: &OobPanelState,
-    ui_scale: f32,
+    ui: crate::ui_theme::UiScaleContext,
 ) -> bool {
-    crate::clock::cursor_over_clock_panel(cursor, window_width, ui_scale)
-        || crate::oob_panel::cursor_over_oob_panel(cursor, window_width, panel)
-        || cursor_over_inspector(cursor, window_height)
+    crate::clock::cursor_over_clock_panel(cursor, ui)
+        || crate::oob_panel::cursor_over_oob_panel(cursor, panel, ui)
+        || cursor_over_inspector(cursor, ui)
 }
 
 fn setup_operational_ui(mut commands: Commands, theme: Res<crate::ui_theme::OperationalUiTheme>) {
@@ -411,7 +413,10 @@ pub(crate) fn select_descendant_units(
     simulation: &SimulationResource,
     selection: &mut MapSelection,
 ) {
-    let ids = simulation.state().oob().descendant_unit_ids(formation);
+    let ids = simulation
+        .state()
+        .oob()
+        .effective_descendant_unit_ids(formation, simulation.clock().elapsed());
     selection.select_units(&ids, simulation, additive);
 }
 
@@ -493,10 +498,9 @@ fn build_formation_summary(
     attached.sort();
     detached.sort();
 
-    let effective_ids = organic_ids
-        .difference(&detached_ids)
-        .copied()
-        .chain(attached_ids.iter().copied())
+    let effective_ids = oob
+        .effective_descendant_unit_ids(formation, tick)
+        .into_iter()
         .collect::<BTreeSet<_>>();
     let mut idle_units = 0;
     let mut moving_units = 0;
@@ -627,6 +631,7 @@ fn update_inspector(
                         order,
                         front_line_projections.as_deref_mut(),
                         &invalidations,
+                        front_line.as_deref().map_or(0, |tool| tool.revision()),
                         &mut front_line_cache,
                     )
                 },
@@ -710,10 +715,12 @@ fn cached_front_line_inspector_text(
     order: &ech_sim::FrontLineOrder,
     projections: Option<&mut crate::frontline::EffectiveFrontLineCache>,
     invalidations: &PresentationInvalidations,
+    selection_revision: u64,
     cache: &mut FrontLineInspectorCache,
 ) -> String {
     let stamp = FrontLineInspectorStamp {
         order_id: order.id(),
+        selection_revision,
         order_revision: order.revision(),
         control_revision: state.control_revision(),
         deployment_revision: order.deployment().revision(),
@@ -753,7 +760,7 @@ fn front_line_inspector_text(
             crate::frontline::unresolved_reason_text(*reason)
         ),
     };
-    let coverage = state.front_line_coverage(order.id());
+    let coverage = state.front_line_coverage_for_effective(order.id(), effective);
     let coverage_text = coverage.as_ref().map_or_else(
         || "Unresolved".to_owned(),
         |coverage| {
@@ -764,15 +771,14 @@ fn front_line_inspector_text(
         },
     );
     let deployments = state.front_line_deployment_units(order.id());
-    let deployment_status = if order.deployment().unit_ids().is_empty() {
-        "No deployment"
-    } else if order.deployment().is_unresolved()
+    let deployment_status = if order.deployment().is_unresolved()
         || matches!(
             effective,
             ech_sim::EffectiveFrontLineResult::Unresolved { .. }
-        )
-    {
+        ) {
         "Unresolved"
+    } else if order.deployment().unit_ids().is_empty() {
+        "No deployment"
     } else if deployments.iter().all(|deployment| {
         matches!(
             deployment.status(),
@@ -807,7 +813,7 @@ fn front_line_inspector_text(
                 |unit| format!("({}, {})", unit.position().q(), unit.position().r()),
             );
             let target = deployment.assigned_target().map_or_else(
-                || "-- (waiting for capacity)".to_owned(),
+                || "-- (no current target)".to_owned(),
                 |target| format!("({}, {})", target.q(), target.r()),
             );
             format!(
@@ -1090,7 +1096,18 @@ mod tests {
 
     #[test]
     fn inspector_region_consumes_pointer_input() {
-        assert!(cursor_over_inspector(Some(Vec2::new(20.0, 600.0)), 720.0));
+        for (viewport, scale) in [
+            (Vec2::new(1280.0, 720.0), 0.75),
+            (Vec2::new(1920.0, 1080.0), 1.0),
+            (Vec2::new(3840.0, 2160.0), 2.0),
+        ] {
+            let ui = crate::ui_theme::UiScaleContext::new(viewport, scale);
+            let logical = ui.logical_size();
+            let inside = ui.ui_to_screen(Vec2::new(20.0, logical.y - 20.0)).unwrap();
+            let outside = ui.ui_to_screen(Vec2::new(500.0, logical.y - 20.0)).unwrap();
+            assert!(cursor_over_inspector(Some(inside), ui));
+            assert!(!cursor_over_inspector(Some(outside), ui));
+        }
     }
 
     #[test]
@@ -1140,19 +1157,40 @@ mod tests {
         else {
             panic!("valid frontline should be created");
         };
-        let effective = ech_sim::EffectiveFrontLineResult::Unresolved {
-            order_id,
-            reason: ech_sim::EffectiveFrontLineUnresolvedReason::NoConnectedBoundaryPath,
-        };
-        let output = front_line_inspector_text(
-            &state,
-            state.front_line_order(order_id).unwrap(),
-            &effective,
+        assert!(
+            !state
+                .front_line_order(order_id)
+                .unwrap()
+                .deployment()
+                .unit_ids()
+                .is_empty()
         );
+        let coordinates = state
+            .control()
+            .map(|(coordinate, _)| coordinate)
+            .collect::<Vec<_>>();
+        for coordinate in coordinates {
+            state
+                .set_control(
+                    coordinate,
+                    ech_sim::TerritorialControl::Controlled(FactionId::SideA),
+                )
+                .unwrap();
+        }
+        state.advance_one_tick();
+        let effective = state.effective_front_line(order_id);
+        let order = state.front_line_order(order_id).unwrap();
+        assert!(matches!(
+            effective,
+            ech_sim::EffectiveFrontLineResult::Unresolved { .. }
+        ));
+        assert!(order.deployment().is_unresolved());
+        assert!(order.deployment().unit_ids().is_empty());
+        let output = front_line_inspector_text(&state, order, &effective);
 
         assert!(output.contains("Effective geometry: Unresolved"));
-        assert!(output.contains("no connected current-boundary path joins the anchors"));
         assert!(output.contains("Deployment: Unresolved"));
+        assert!(!output.contains("Deployment: No deployment"));
         assert!(output.contains("Coverage:"));
         assert!(output.contains("Assigned units:"));
         assert!(output.contains("Use Edit or Delete"));
@@ -1188,6 +1226,7 @@ mod tests {
             order,
             Some(&mut projections),
             &invalidations,
+            0,
             &mut cache,
         );
         assert_eq!(cache.rebuild_count, 1);
@@ -1198,6 +1237,7 @@ mod tests {
                 order,
                 Some(&mut projections),
                 &invalidations,
+                0,
                 &mut cache,
             ),
             first
@@ -1210,9 +1250,21 @@ mod tests {
             order,
             Some(&mut projections),
             &invalidations,
+            0,
             &mut cache,
         );
         assert_eq!(cache.rebuild_count, 2);
+        assert_eq!(projections.recomputation_count(), 1);
+
+        let _ = cached_front_line_inspector_text(
+            &state,
+            order,
+            Some(&mut projections),
+            &PresentationInvalidations::default(),
+            1,
+            &mut cache,
+        );
+        assert_eq!(cache.rebuild_count, 3);
         assert_eq!(projections.recomputation_count(), 1);
     }
 
@@ -1283,11 +1335,14 @@ mod tests {
     }
 
     #[test]
-    fn descendant_unit_selection_is_explicit_and_excludes_hq() {
+    fn command_selection_uses_effective_operational_descendants_and_excludes_hq() {
         let simulation = simulation();
         let mut selection = MapSelection::default();
         select_descendant_units(FormationId::new(110), false, &simulation, &mut selection);
-        assert_eq!(selection.units().len(), 4);
+        assert_eq!(
+            selection.units().iter().collect::<Vec<_>>(),
+            vec![UnitId::new(1001), UnitId::new(1002)]
+        );
         assert!(!selection.units().contains(UnitId::new(1090)));
     }
 

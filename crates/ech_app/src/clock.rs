@@ -6,6 +6,8 @@
 //! execution-control state (paused/running, selected speed, the real-time
 //! accumulator) and presentation.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use bevy::prelude::*;
 use ech_sim::SimClock;
 
@@ -51,20 +53,50 @@ const DEFAULT_SPEED_COLOR: Color = Color::WHITE;
 
 pub(crate) struct ClockPlugin;
 
+/// The once-per-frame boundary that applies queued gameplay commands before ticks advance.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, SystemSet)]
+pub(crate) struct AuthoritativeFrameBoundary;
+
+/// Clock controls and zero-or-more authoritative ticks have completed for this frame.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, SystemSet)]
+pub(crate) struct AuthoritativeTick;
+
+/// Deterministic producer phases for commands applied at the next frame boundary.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, SystemSet)]
+pub(crate) enum GameplayCommandCollection {
+    Toolbar,
+    FrontLine,
+    Map,
+}
+
 impl Plugin for ClockPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ClockControl>()
+            .configure_sets(
+                Update,
+                (
+                    GameplayCommandCollection::Toolbar,
+                    GameplayCommandCollection::FrontLine,
+                )
+                    .chain(),
+            )
+            .configure_sets(PostUpdate, GameplayCommandCollection::Map)
             .add_systems(Startup, setup_clock_ui)
+            .add_systems(
+                PreUpdate,
+                apply_queued_commands.in_set(AuthoritativeFrameBoundary),
+            )
             .add_systems(
                 Update,
                 (
                     handle_clock_keyboard,
                     handle_clock_click,
-                    apply_queued_commands,
                     advance_simulation_clock,
                     update_clock_ui,
                 )
-                    .chain(),
+                    .chain()
+                    .in_set(AuthoritativeTick)
+                    .before(GameplayCommandCollection::Toolbar),
             );
     }
 }
@@ -232,25 +264,15 @@ pub(crate) fn simulation_ticks_for_frame(control: &ClockControl, delta_ns: u128)
 #[must_use]
 pub(crate) fn cursor_over_clock_panel(
     cursor: Option<Vec2>,
-    window_width: f32,
-    ui_scale: f32,
+    ui: crate::ui_theme::UiScaleContext,
 ) -> bool {
-    let Some(cursor) = cursor else {
-        return false;
-    };
-    if !cursor.is_finite()
-        || !window_width.is_finite()
-        || window_width <= 0.0
-        || !ui_scale.is_finite()
-        || ui_scale <= 0.0
-    {
-        return false;
-    }
-    let left = window_width - (CLOCK_PANEL_RIGHT + CLOCK_PANEL_WIDTH) * ui_scale;
-    let right = window_width - CLOCK_PANEL_RIGHT * ui_scale;
-    let top = CLOCK_PANEL_TOP * ui_scale;
-    let bottom = (CLOCK_PANEL_TOP + CLOCK_PANEL_HEIGHT) * ui_scale;
-    cursor.x >= left && cursor.x <= right && cursor.y >= top && cursor.y <= bottom
+    ui.contains_top_right(
+        cursor,
+        CLOCK_PANEL_RIGHT,
+        CLOCK_PANEL_TOP,
+        CLOCK_PANEL_WIDTH,
+        CLOCK_PANEL_HEIGHT,
+    )
 }
 
 /// Formats the authoritative clock as the date/time readout string.
@@ -517,6 +539,70 @@ fn handle_clock_click(
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct MovementPlanInvalidationStamp {
+    revision: u64,
+    status: ech_sim::OrderStatus,
+    destination: Option<ech_core::MicroHexCoord>,
+}
+
+fn movement_plan_invalidation_stamps(
+    state: &ech_sim::GameState,
+) -> BTreeMap<ech_sim::UnitId, MovementPlanInvalidationStamp> {
+    state
+        .active_movement_order_ids()
+        .filter_map(|unit_id| state.order(unit_id))
+        .map(|plan| {
+            (
+                plan.unit_id(),
+                MovementPlanInvalidationStamp {
+                    revision: plan.revision(),
+                    status: plan.status(),
+                    destination: plan.destination(),
+                },
+            )
+        })
+        .collect()
+}
+
+fn changed_movement_plan_units(
+    before: &BTreeMap<ech_sim::UnitId, MovementPlanInvalidationStamp>,
+    after: &BTreeMap<ech_sim::UnitId, MovementPlanInvalidationStamp>,
+) -> Vec<ech_sim::UnitId> {
+    before
+        .keys()
+        .chain(after.keys())
+        .copied()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter(|unit_id| before.get(unit_id) != after.get(unit_id))
+        .collect()
+}
+
+fn mark_command_result_invalidations(
+    result: &ech_sim::CommandResult,
+    invalidations: &mut PresentationInvalidations,
+) {
+    match result {
+        ech_sim::CommandResult::MovementPlanReplaced { unit_id, .. }
+        | ech_sim::CommandResult::MovementWaypointAppended { unit_id, .. }
+        | ech_sim::CommandResult::MovementPlanCleared { unit_id, .. } => {
+            invalidations.mark_unit(*unit_id);
+        }
+        ech_sim::CommandResult::GroupAreaMove(result) => {
+            for assignment in &result.assigned {
+                invalidations.mark_unit(assignment.unit_id);
+            }
+        }
+        ech_sim::CommandResult::AttackOrder(result) => {
+            invalidations.mark_units(&result.accepted_active);
+            invalidations.mark_units(&result.accepted_reserve);
+            invalidations.mark_units(&result.defenders);
+        }
+        _ => {}
+    }
+}
+
 /// Applies queued authoritative commands in deterministic insertion order
 /// before the simulation clock advances. Commands are collected during
 /// presentation (e.g. right-click input) and applied at this single boundary,
@@ -531,23 +617,39 @@ fn apply_queued_commands(
         return;
     }
     for command in queue.drain() {
+        let front_line_plans_before = matches!(
+            &command,
+            ech_sim::GameCommand::CreateFrontLineOrder { .. }
+                | ech_sim::GameCommand::ReplaceFrontLineGeometry { .. }
+                | ech_sim::GameCommand::DeleteFrontLineOrder { .. }
+        )
+        .then(|| movement_plan_invalidation_stamps(simulation.state()));
+        let cancelled_combat_participants = match &command {
+            ech_sim::GameCommand::CancelCombat { combat_id } => simulation
+                .state()
+                .combat(*combat_id)
+                .filter(|combat| combat.status() == ech_sim::CombatStatus::Active)
+                .map(|combat| {
+                    combat
+                        .participants()
+                        .map(ech_sim::CombatParticipant::unit_id)
+                        .collect::<Vec<_>>()
+                }),
+            _ => None,
+        };
         let result = simulation.apply_command(&command);
-        match &result {
-            ech_sim::CommandResult::MovementPlanReplaced { unit_id, .. }
-            | ech_sim::CommandResult::MovementWaypointAppended { unit_id, .. }
-            | ech_sim::CommandResult::MovementPlanCleared { unit_id, .. } => {
-                if let Some(invalidations) = invalidations.as_deref_mut() {
-                    invalidations.mark_unit(*unit_id);
-                }
+        if let Some(invalidations) = invalidations.as_deref_mut() {
+            mark_command_result_invalidations(&result, invalidations);
+            if matches!(result, ech_sim::CommandResult::CombatCancelled { .. })
+                && let Some(participants) = cancelled_combat_participants
+            {
+                invalidations.mark_units(&participants);
             }
-            ech_sim::CommandResult::AttackOrder(result) => {
-                if let Some(invalidations) = invalidations.as_deref_mut() {
-                    invalidations.mark_units(&result.accepted_active);
-                    invalidations.mark_units(&result.accepted_reserve);
-                    invalidations.mark_units(&result.defenders);
-                }
+            if let Some(before) = front_line_plans_before {
+                let after = movement_plan_invalidation_stamps(simulation.state());
+                let changed = changed_movement_plan_units(&before, &after);
+                invalidations.mark_units(&changed);
             }
-            _ => {}
         }
         // Keep the latest result for the readout.
         outcome.result = Some(result);
@@ -629,9 +731,40 @@ mod tests {
 
     use super::{
         ClockButtonAction, ClockControl, NS_PER_SECOND, SpeedLevel, apply_clock_button,
-        clock_readout_text, clock_status_text, cursor_over_clock_panel, pause_button_label,
-        simulation_ticks_for_frame,
+        changed_movement_plan_units, clock_readout_text, clock_status_text,
+        cursor_over_clock_panel, mark_command_result_invalidations,
+        movement_plan_invalidation_stamps, pause_button_label, simulation_ticks_for_frame,
     };
+
+    fn enqueue_test_command_once(
+        mut queued: ResMut<crate::simulation::CommandQueue>,
+        mut queued_once: Local<bool>,
+    ) {
+        if !*queued_once {
+            queued.push(ech_sim::GameCommand::ClearMovementPlan {
+                unit_id: ech_sim::UnitId::new(1001),
+            });
+            *queued_once = true;
+        }
+    }
+
+    fn enqueue_toolbar_phase(mut queued: ResMut<crate::simulation::CommandQueue>) {
+        queued.push(ech_sim::GameCommand::ClearMovementPlan {
+            unit_id: ech_sim::UnitId::new(1),
+        });
+    }
+
+    fn enqueue_front_line_phase(mut queued: ResMut<crate::simulation::CommandQueue>) {
+        queued.push(ech_sim::GameCommand::ClearMovementPlan {
+            unit_id: ech_sim::UnitId::new(2),
+        });
+    }
+
+    fn enqueue_map_phase(mut queued: ResMut<crate::simulation::CommandQueue>) {
+        queued.push(ech_sim::GameCommand::ClearMovementPlan {
+            unit_id: ech_sim::UnitId::new(3),
+        });
+    }
 
     fn running_control(speed: SpeedLevel) -> ClockControl {
         let mut control = ClockControl::default();
@@ -657,6 +790,231 @@ mod tests {
         assert!(control.is_paused());
         assert_eq!(control.speed(), SpeedLevel::One);
         assert_eq!(control.accumulator_ns, 0);
+    }
+
+    #[test]
+    fn commands_produced_after_the_authoritative_boundary_apply_next_frame() {
+        let mut app = App::new();
+        app.insert_resource(crate::simulation::SimulationResource::provisional())
+            .init_resource::<crate::simulation::CommandQueue>()
+            .init_resource::<crate::simulation::CommandOutcome>()
+            .init_resource::<crate::simulation::PresentationInvalidations>()
+            .add_systems(
+                PreUpdate,
+                super::apply_queued_commands.in_set(super::AuthoritativeFrameBoundary),
+            )
+            .add_systems(Update, enqueue_test_command_once);
+
+        app.update();
+        assert!(
+            !app.world()
+                .resource::<crate::simulation::CommandQueue>()
+                .is_empty()
+        );
+        app.update();
+        assert!(
+            app.world()
+                .resource::<crate::simulation::CommandQueue>()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn gameplay_command_producer_phases_have_stable_cross_source_order() {
+        let mut app = App::new();
+        app.init_resource::<crate::simulation::CommandQueue>()
+            .configure_sets(
+                Update,
+                (
+                    super::GameplayCommandCollection::Toolbar,
+                    super::GameplayCommandCollection::FrontLine,
+                )
+                    .chain(),
+            )
+            .configure_sets(PostUpdate, super::GameplayCommandCollection::Map)
+            .add_systems(
+                Update,
+                enqueue_front_line_phase.in_set(super::GameplayCommandCollection::FrontLine),
+            )
+            .add_systems(
+                Update,
+                enqueue_toolbar_phase.in_set(super::GameplayCommandCollection::Toolbar),
+            )
+            .add_systems(
+                PostUpdate,
+                enqueue_map_phase.in_set(super::GameplayCommandCollection::Map),
+            );
+        app.update();
+        assert_eq!(
+            app.world_mut()
+                .resource_mut::<crate::simulation::CommandQueue>()
+                .drain(),
+            vec![
+                ech_sim::GameCommand::ClearMovementPlan {
+                    unit_id: ech_sim::UnitId::new(1),
+                },
+                ech_sim::GameCommand::ClearMovementPlan {
+                    unit_id: ech_sim::UnitId::new(2),
+                },
+                ech_sim::GameCommand::ClearMovementPlan {
+                    unit_id: ech_sim::UnitId::new(3),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn group_area_move_invalidates_every_assigned_unit_and_no_unassigned_unit() {
+        let result = ech_sim::CommandResult::GroupAreaMove(ech_sim::GroupAreaMoveResult {
+            assigned: vec![
+                ech_sim::GroupUnitAssignment {
+                    unit_id: ech_sim::UnitId::new(9),
+                    destination: ech_core::MicroHexCoord::new(1, 0),
+                    result: Box::new(ech_sim::CommandResult::MovementPlanReplaced {
+                        unit_id: ech_sim::UnitId::new(9),
+                        destination: ech_core::MicroHexCoord::new(1, 0),
+                        issued_at: ech_sim::SimTick::ZERO,
+                        revision: 1,
+                    }),
+                    estimated_arrival: None,
+                },
+                ech_sim::GroupUnitAssignment {
+                    unit_id: ech_sim::UnitId::new(3),
+                    destination: ech_core::MicroHexCoord::new(2, 0),
+                    result: Box::new(ech_sim::CommandResult::MovementPlanReplaced {
+                        unit_id: ech_sim::UnitId::new(3),
+                        destination: ech_core::MicroHexCoord::new(2, 0),
+                        issued_at: ech_sim::SimTick::ZERO,
+                        revision: 1,
+                    }),
+                    estimated_arrival: None,
+                },
+            ],
+            unassigned: vec![ech_sim::GroupUnitFailure {
+                unit_id: ech_sim::UnitId::new(7),
+                reason: ech_sim::GroupUnitFailureReason::NoRoute,
+            }],
+        });
+        let mut invalidations = crate::simulation::PresentationInvalidations::default();
+        mark_command_result_invalidations(&result, &mut invalidations);
+        assert_eq!(
+            invalidations
+                .changed_units()
+                .iter()
+                .copied()
+                .collect::<Vec<_>>(),
+            vec![ech_sim::UnitId::new(3), ech_sim::UnitId::new(9)]
+        );
+    }
+
+    #[test]
+    fn front_line_command_invalidations_follow_exact_active_plan_deltas() {
+        let simulation = crate::simulation::SimulationResource::provisional();
+        let edge = simulation
+            .state()
+            .territorial_boundary(ech_sim::FactionId::SideA)
+            .edges()[0];
+        let command = ech_sim::GameCommand::CreateFrontLineOrder {
+            issuing_faction: ech_sim::FactionId::SideA,
+            commanding_formation: ech_sim::FormationId::new(110),
+            edges: vec![edge],
+        };
+        let mut expected_state = simulation.state().clone();
+        let before = movement_plan_invalidation_stamps(&expected_state);
+        let expected_result = expected_state.apply_command(&command);
+        let order_id = match &expected_result {
+            ech_sim::CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::Created {
+                order_id,
+                ..
+            }) => *order_id,
+            other => panic!("frontline fixture should create an order, got {other:?}"),
+        };
+        let after = movement_plan_invalidation_stamps(&expected_state);
+        let expected_changed = changed_movement_plan_units(&before, &after);
+        assert!(!expected_changed.is_empty());
+
+        let mut queue = crate::simulation::CommandQueue::default();
+        queue.push(command.clone());
+        let mut app = App::new();
+        app.insert_resource(simulation)
+            .insert_resource(queue)
+            .init_resource::<crate::simulation::CommandOutcome>()
+            .init_resource::<crate::simulation::PresentationInvalidations>()
+            .add_systems(PreUpdate, super::apply_queued_commands);
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<crate::simulation::CommandOutcome>()
+                .result
+                .as_ref(),
+            Some(&expected_result)
+        );
+        assert_eq!(
+            app.world()
+                .resource::<crate::simulation::PresentationInvalidations>()
+                .changed_units()
+                .iter()
+                .copied()
+                .collect::<Vec<_>>(),
+            expected_changed
+        );
+
+        app.world_mut()
+            .insert_resource(crate::simulation::PresentationInvalidations::default());
+        app.world_mut()
+            .resource_mut::<crate::simulation::CommandQueue>()
+            .push(command);
+        app.update();
+        assert!(
+            app.world()
+                .resource::<crate::simulation::PresentationInvalidations>()
+                .changed_units()
+                .is_empty()
+        );
+
+        let replacement = *expected_state
+            .territorial_boundary(ech_sim::FactionId::SideA)
+            .edges()
+            .last()
+            .unwrap();
+        for command in [
+            ech_sim::GameCommand::ReplaceFrontLineGeometry {
+                issuing_faction: ech_sim::FactionId::SideA,
+                order_id,
+                edges: vec![replacement],
+            },
+            ech_sim::GameCommand::DeleteFrontLineOrder {
+                issuing_faction: ech_sim::FactionId::SideA,
+                order_id,
+            },
+        ] {
+            let before = movement_plan_invalidation_stamps(&expected_state);
+            let expected_result = expected_state.apply_command(&command);
+            let after = movement_plan_invalidation_stamps(&expected_state);
+            let expected_changed = changed_movement_plan_units(&before, &after);
+            app.world_mut()
+                .insert_resource(crate::simulation::PresentationInvalidations::default());
+            app.world_mut()
+                .resource_mut::<crate::simulation::CommandQueue>()
+                .push(command);
+            app.update();
+            assert_eq!(
+                app.world()
+                    .resource::<crate::simulation::CommandOutcome>()
+                    .result
+                    .as_ref(),
+                Some(&expected_result)
+            );
+            assert_eq!(
+                app.world()
+                    .resource::<crate::simulation::PresentationInvalidations>()
+                    .changed_units()
+                    .iter()
+                    .copied()
+                    .collect::<Vec<_>>(),
+                expected_changed
+            );
+        }
     }
 
     #[test]
@@ -792,46 +1150,38 @@ mod tests {
 
     #[test]
     fn clock_panel_pointer_blocking_tracks_responsive_ui_scale() {
-        let width = 1280.0_f32;
-        for (ui_scale, left, right, top, bottom) in [
-            (0.75_f32, 986.0_f32, 1271.0_f32, 9.0_f32, 99.0_f32),
-            (1.0, 888.0, 1268.0, 12.0, 132.0),
-            (2.0, 496.0, 1256.0, 24.0, 264.0),
+        for (viewport, ui_scale, left, right, top, bottom) in [
+            (
+                Vec2::new(1280.0, 720.0),
+                0.75_f32,
+                986.0_f32,
+                1271.0_f32,
+                9.0_f32,
+                99.0_f32,
+            ),
+            (Vec2::new(1920.0, 1080.0), 1.0, 1528.0, 1908.0, 12.0, 132.0),
+            (Vec2::new(3840.0, 2160.0), 2.0, 3056.0, 3816.0, 24.0, 264.0),
         ] {
+            let ui = crate::ui_theme::UiScaleContext::new(viewport, ui_scale);
             let centre = Vec2::new((left + right) * 0.5, (top + bottom) * 0.5);
 
-            assert!(cursor_over_clock_panel(Some(centre), width, ui_scale));
-            assert!(cursor_over_clock_panel(
-                Some(Vec2::new(left, top)),
-                width,
-                ui_scale
-            ));
-            assert!(cursor_over_clock_panel(
-                Some(Vec2::new(right, bottom)),
-                width,
-                ui_scale
-            ));
+            assert!(cursor_over_clock_panel(Some(centre), ui));
+            assert!(cursor_over_clock_panel(Some(Vec2::new(left, top)), ui));
+            assert!(cursor_over_clock_panel(Some(Vec2::new(right, bottom)), ui));
             assert!(!cursor_over_clock_panel(
                 Some(Vec2::new(left - 1.0, centre.y)),
-                width,
-                ui_scale
+                ui
             ));
             assert!(!cursor_over_clock_panel(
                 Some(Vec2::new(centre.x, top - 1.0)),
-                width,
-                ui_scale
+                ui
             ));
         }
-        assert!(!cursor_over_clock_panel(None, width, 1.0));
+        let ui = crate::ui_theme::UiScaleContext::new(Vec2::new(1280.0, 720.0), 1.0);
+        assert!(!cursor_over_clock_panel(None, ui));
         assert!(!cursor_over_clock_panel(
             Some(Vec2::new(f32::NAN, 50.0)),
-            width,
-            1.0
-        ));
-        assert!(!cursor_over_clock_panel(
-            Some(Vec2::new(1200.0, 50.0)),
-            width,
-            f32::NAN
+            ui
         ));
     }
 

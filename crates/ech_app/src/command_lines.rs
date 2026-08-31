@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use bevy::prelude::*;
 use ech_core::MicroHexCoord;
 use ech_sim::{FormationId, FormationKind, GameState, OrderOfBattle, SimTick, UnitId, UnitRole};
@@ -7,7 +9,7 @@ use crate::{
     map_layout::micro_hex_center_xz,
     operational_ui::{FormationSelection, InspectorFocus, InspectorState},
     selection::{MapSelection, SelectionResolved},
-    simulation::SimulationResource,
+    simulation::{PresentationInvalidations, SimulationResource},
     terrain::elevation_to_world_height,
 };
 
@@ -44,7 +46,6 @@ struct CommandLineLayer {
 struct CommandLineStamp {
     hq: Option<UnitId>,
     formation: Option<FormationId>,
-    operational_revision: u64,
     positions: Vec<(UnitId, MicroHexCoord)>,
 }
 
@@ -54,7 +55,11 @@ struct CommandLineCache {
     target_units: Vec<UnitId>,
     target_formation: Option<FormationId>,
     operational_revision: u64,
+    oob_version: u64,
+    dependency_positions: BTreeMap<UnitId, Option<MicroHexCoord>>,
     rebuild_count: u64,
+    #[cfg(test)]
+    roster_rebuild_count: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -105,54 +110,26 @@ fn update_command_lines(
     formation_selection: Res<FormationSelection>,
     inspector: Res<InspectorState>,
     simulation: Res<SimulationResource>,
+    invalidations: Res<PresentationInvalidations>,
     material: Res<CommandLineMaterial>,
     mut cache: ResMut<CommandLineCache>,
     mut layer: ResMut<CommandLineLayer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut layer_query: Query<&mut Visibility, With<CommandLineOverlay>>,
 ) {
-    if !selection.is_changed()
-        && !formation_selection.is_changed()
-        && !inspector.is_changed()
-        && !simulation.is_changed()
-    {
-        return;
-    }
-
     let state = simulation.state();
     let (hq, formation) =
         command_line_subject(state, &selection, &formation_selection, inspector.focus());
-    let operational_revision = state.oob().operational_revision_at(state.clock().elapsed());
-    if cache.target_formation != formation || cache.operational_revision != operational_revision {
-        cache.target_units = formation.map_or_else(Vec::new, |formation| {
-            reporting_battalion_ids(state.oob(), formation, state.clock().elapsed())
-        });
-        cache.target_formation = formation;
-        cache.operational_revision = operational_revision;
-    }
-
-    let mut positions = Vec::with_capacity(cache.target_units.len() + usize::from(hq.is_some()));
-    if let Some(hq_id) = hq
-        && let Some(unit) = state.unit(hq_id)
-    {
-        positions.push((hq_id, unit.position()));
-    }
-    for &unit_id in &cache.target_units {
-        if let Some(unit) = state.unit(unit_id) {
-            positions.push((unit_id, unit.position()));
-        }
-    }
-    let stamp = CommandLineStamp {
+    if !refresh_command_line_cache(
+        state,
+        simulation.oob_version(),
         hq,
         formation,
-        operational_revision,
-        positions,
-    };
-    if cache.stamp.as_ref() == Some(&stamp) {
+        &invalidations,
+        &mut cache,
+    ) {
         return;
     }
-    cache.stamp = Some(stamp);
-    cache.rebuild_count = cache.rebuild_count.saturating_add(1);
 
     let geometry = build_command_line_geometry(state, hq, &cache.target_units);
     update_command_line_layer(
@@ -163,6 +140,80 @@ fn update_command_lines(
         geometry,
         material.0.clone(),
     );
+}
+
+fn refresh_command_line_cache(
+    state: &GameState,
+    oob_version: u64,
+    hq: Option<UnitId>,
+    formation: Option<FormationId>,
+    invalidations: &PresentationInvalidations,
+    cache: &mut CommandLineCache,
+) -> bool {
+    let operational_revision = state.oob().operational_revision_at(state.clock().elapsed());
+    let roster_changed = cache.target_formation != formation
+        || cache.operational_revision != operational_revision
+        || cache.oob_version != oob_version;
+    if roster_changed {
+        cache.target_units = formation.map_or_else(Vec::new, |formation| {
+            reporting_battalion_ids(state.oob(), formation, state.clock().elapsed())
+        });
+        cache.target_units.sort_unstable();
+        cache.target_units.dedup();
+        cache.target_formation = formation;
+        cache.operational_revision = operational_revision;
+        cache.oob_version = oob_version;
+        #[cfg(test)]
+        {
+            cache.roster_rebuild_count = cache.roster_rebuild_count.saturating_add(1);
+        }
+    }
+
+    let subject_changed = cache
+        .stamp
+        .as_ref()
+        .is_none_or(|stamp| stamp.hq != hq || stamp.formation != formation);
+    let relevant_position_changed = invalidations.changed_units().iter().any(|unit_id| {
+        let relevant = Some(*unit_id) == hq || cache.target_units.binary_search(unit_id).is_ok();
+        relevant
+            && cache.dependency_positions.get(unit_id).copied().flatten()
+                != command_line_unit_position(state, *unit_id)
+    });
+    if !roster_changed && !subject_changed && !relevant_position_changed {
+        return false;
+    }
+
+    let dependency_ids = hq
+        .into_iter()
+        .chain(cache.target_units.iter().copied())
+        .collect::<Vec<_>>();
+    cache.dependency_positions = dependency_ids
+        .iter()
+        .copied()
+        .map(|unit_id| (unit_id, command_line_unit_position(state, unit_id)))
+        .collect();
+    let stamp = CommandLineStamp {
+        hq,
+        formation,
+        positions: cache
+            .dependency_positions
+            .iter()
+            .filter_map(|(unit_id, position)| position.map(|position| (*unit_id, position)))
+            .collect(),
+    };
+    if cache.stamp.as_ref() == Some(&stamp) {
+        return false;
+    }
+    cache.stamp = Some(stamp);
+    cache.rebuild_count = cache.rebuild_count.saturating_add(1);
+    true
+}
+
+fn command_line_unit_position(state: &GameState, unit_id: UnitId) -> Option<MicroHexCoord> {
+    state
+        .unit(unit_id)
+        .filter(|unit| unit.is_on_map())
+        .map(ech_sim::Unit::position)
 }
 
 fn command_line_subject(
@@ -225,11 +276,12 @@ fn build_command_line_geometry(
     target_units: &[UnitId],
 ) -> CommandLineMeshData {
     let mut geometry = CommandLineMeshData::default();
-    let Some(hq) = hq.and_then(|unit_id| state.unit(unit_id)) else {
+    let Some(hq) = hq.and_then(|unit_id| state.unit(unit_id).filter(|unit| unit.is_on_map()))
+    else {
         return geometry;
     };
     for &target_id in target_units {
-        let Some(target) = state.unit(target_id) else {
+        let Some(target) = state.unit(target_id).filter(|unit| unit.is_on_map()) else {
             continue;
         };
         let Some(height) = terrain_clear_height(state, hq.position(), target.position()) else {
@@ -351,9 +403,11 @@ mod tests {
     use ech_sim::{FormationId, UnitId, build_provisional_scenario};
 
     use super::{
-        BATTALION_CLEARANCE, CommandLineMeshData, DASH_LENGTH, HQ_CLEARANCE, append_dashed_line,
-        build_command_line_geometry, reporting_battalion_ids, terrain_clear_height,
+        BATTALION_CLEARANCE, CommandLineCache, CommandLineMeshData, DASH_LENGTH, HQ_CLEARANCE,
+        append_dashed_line, build_command_line_geometry, refresh_command_line_cache,
+        reporting_battalion_ids, terrain_clear_height,
     };
+    use crate::simulation::PresentationInvalidations;
 
     fn scenario() -> ech_sim::GameState {
         build_provisional_scenario(
@@ -417,5 +471,51 @@ mod tests {
             let tile = state.map().get(coordinate).unwrap();
             assert!(height > crate::terrain::elevation_to_world_height(tile.elevation()));
         }
+    }
+
+    #[test]
+    fn tick_only_and_unrelated_changes_do_not_refresh_reporting_roster_or_geometry() {
+        let mut state = scenario();
+        let formation = FormationId::new(112);
+        let hq = Some(UnitId::new(1190));
+        let mut cache = CommandLineCache::default();
+
+        assert!(refresh_command_line_cache(
+            &state,
+            0,
+            hq,
+            Some(formation),
+            &PresentationInvalidations::default(),
+            &mut cache,
+        ));
+        assert_eq!(cache.roster_rebuild_count, 1);
+        assert_eq!(cache.rebuild_count, 1);
+        let initial_stamp = cache.stamp.clone();
+
+        state.advance_one_tick();
+        assert!(!refresh_command_line_cache(
+            &state,
+            0,
+            hq,
+            Some(formation),
+            &PresentationInvalidations::default(),
+            &mut cache,
+        ));
+        assert_eq!(cache.roster_rebuild_count, 1);
+        assert_eq!(cache.rebuild_count, 1);
+
+        let mut invalidations = PresentationInvalidations::default();
+        invalidations.mark_unit(UnitId::new(2001));
+        assert!(!refresh_command_line_cache(
+            &state,
+            0,
+            hq,
+            Some(formation),
+            &invalidations,
+            &mut cache,
+        ));
+        assert_eq!(cache.roster_rebuild_count, 1);
+        assert_eq!(cache.rebuild_count, 1);
+        assert_eq!(cache.stamp, initial_stamp);
     }
 }

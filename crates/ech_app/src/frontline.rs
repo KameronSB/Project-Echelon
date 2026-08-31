@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use bevy::{prelude::*, window::PrimaryWindow};
+use bevy::{ecs::system::SystemParam, prelude::*, window::PrimaryWindow};
 use ech_core::MicroHexCoord;
 use ech_sim::{
     BoundaryEndpoint, EffectiveFrontLineResult, EffectiveFrontLineUnresolvedReason, FactionId,
@@ -13,7 +13,7 @@ use crate::{
     map_layout::{SQRT_3, micro_hex_center_xz},
     oob_panel::OobPanelState,
     operational_ui::cursor_over_operational_ui,
-    selection::{MapSelection, SelectionResolved},
+    selection::{MapHoverResolved, MapSelection, MapToolInputResolved, SelectionResolved},
     simulation::{CommandQueue, PresentationInvalidations, SimulationResource},
     terrain::elevation_to_world_height,
 };
@@ -36,6 +36,13 @@ const ASSIGNED_MARKER_WIDTH: f32 = 0.045;
 
 pub(crate) struct FrontLinePresentationPlugin;
 
+#[derive(SystemParam)]
+struct FrontLinePointerBlockers<'w> {
+    stack_tray: Option<Res<'w, crate::selection::StackTrayState>>,
+    combat: Option<Res<'w, crate::combat::CombatPointerCapture>>,
+    toolbar: Option<Res<'w, crate::toolbar::ToolbarPointerCapture>>,
+}
+
 impl Plugin for FrontLinePresentationPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<FrontLineToolState>()
@@ -47,11 +54,15 @@ impl Plugin for FrontLinePresentationPlugin {
             .add_systems(Startup, setup_front_line_materials)
             .add_systems(
                 Update,
-                handle_front_line_keyboard.after(crate::combat::maintain_combat_panel),
+                handle_front_line_keyboard
+                    .after(crate::combat::maintain_combat_panel)
+                    .in_set(crate::clock::GameplayCommandCollection::FrontLine),
             )
             .add_systems(
                 PostUpdate,
-                handle_front_line_map_input.before(SelectionResolved),
+                handle_front_line_map_input
+                    .after(MapHoverResolved)
+                    .in_set(MapToolInputResolved),
             )
             .add_systems(
                 PostUpdate,
@@ -76,6 +87,7 @@ pub(crate) struct FrontLineToolState {
     preview: Vec<FrontLineEdge>,
     invalid_edge: Option<FrontLineEdge>,
     proposal_ready: bool,
+    stroke_active: bool,
     replace_reference_on_next_stroke: bool,
     selected_order: Option<FrontLineOrderId>,
     revision: u64,
@@ -97,6 +109,10 @@ impl FrontLineToolState {
         self.proposal_ready
     }
 
+    pub(crate) const fn revision(&self) -> u64 {
+        self.revision
+    }
+
     pub(crate) fn select_order(&mut self, order_id: Option<FrontLineOrderId>) {
         if self.selected_order != order_id {
             self.selected_order = order_id;
@@ -111,6 +127,7 @@ impl FrontLineToolState {
         self.preview.clear();
         self.invalid_edge = None;
         self.proposal_ready = false;
+        self.stroke_active = false;
         self.replace_reference_on_next_stroke = false;
         self.revision = self.revision.saturating_add(1);
     }
@@ -126,10 +143,7 @@ impl FrontLineToolState {
         if !formation_is_eligible(record) {
             return false;
         }
-        if state
-            .front_line_orders()
-            .any(|order| order.commanding_formation() == formation)
-        {
+        if state.front_line_order_for_formation(formation).is_some() {
             return false;
         }
         self.mode = ToolMode::Create;
@@ -138,6 +152,7 @@ impl FrontLineToolState {
         self.preview.clear();
         self.invalid_edge = None;
         self.proposal_ready = false;
+        self.stroke_active = false;
         self.replace_reference_on_next_stroke = false;
         self.revision = self.revision.saturating_add(1);
         true
@@ -161,6 +176,7 @@ impl FrontLineToolState {
             order.reference_edges(),
         )
         .is_ok();
+        self.stroke_active = false;
         self.replace_reference_on_next_stroke = true;
         self.revision = self.revision.saturating_add(1);
         true
@@ -172,6 +188,30 @@ impl FrontLineToolState {
             self.invalid_edge = None;
             self.proposal_ready = false;
             self.replace_reference_on_next_stroke = false;
+            self.revision = self.revision.saturating_add(1);
+        }
+    }
+
+    fn begin_boundary_stroke(&mut self) {
+        self.prepare_boundary_stroke();
+        self.stroke_active = true;
+        if self.proposal_ready {
+            self.proposal_ready = false;
+            self.revision = self.revision.saturating_add(1);
+        }
+    }
+
+    fn finish_boundary_stroke(&mut self, state: &ech_sim::GameState, final_sample_valid: bool) {
+        let ready = self.stroke_active
+            && final_sample_valid
+            && self.invalid_edge.is_none()
+            && self.faction.is_some_and(|faction| {
+                ech_sim::validate_front_line_edges(state, faction, &self.preview).is_ok()
+            });
+        let changed = self.stroke_active || self.proposal_ready != ready;
+        self.stroke_active = false;
+        self.proposal_ready = ready;
+        if changed {
             self.revision = self.revision.saturating_add(1);
         }
     }
@@ -307,6 +347,7 @@ struct FrontLineRenderCache {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct EffectiveFrontLineStamp {
     order_revision: Option<u64>,
+    projection_policy_version: Option<ech_sim::FrontLineProjectionPolicyVersion>,
     control_revision: u64,
 }
 
@@ -322,19 +363,32 @@ struct CachedEffectiveFrontLine {
 #[derive(Default, Resource)]
 pub(crate) struct EffectiveFrontLineCache {
     entries: BTreeMap<FrontLineOrderId, CachedEffectiveFrontLine>,
+    observed_order_revision: Option<u64>,
     recomputation_count: u64,
 }
 
 impl EffectiveFrontLineCache {
+    fn prune_deleted_orders(&mut self, state: &ech_sim::GameState) {
+        let revision = state.front_line_revision();
+        if self.observed_order_revision == Some(revision) {
+            return;
+        }
+        self.entries
+            .retain(|order_id, _| state.front_line_order(*order_id).is_some());
+        self.observed_order_revision = Some(revision);
+    }
+
     pub(crate) fn result(
         &mut self,
         state: &ech_sim::GameState,
         order_id: FrontLineOrderId,
     ) -> EffectiveFrontLineResult {
+        self.prune_deleted_orders(state);
+        let order = state.front_line_order(order_id);
         let stamp = EffectiveFrontLineStamp {
-            order_revision: state
-                .front_line_order(order_id)
-                .map(|order| order.revision()),
+            order_revision: order.map(|order| order.revision()),
+            projection_policy_version: order
+                .map(|order| order.sector_intent().projection_policy_version()),
             control_revision: state.control_revision(),
         };
         if let Some(cached) = self.entries.get(&order_id)
@@ -358,6 +412,11 @@ impl EffectiveFrontLineCache {
     pub(crate) const fn recomputation_count(&self) -> u64 {
         self.recomputation_count
     }
+
+    #[cfg(test)]
+    fn entry_count(&self) -> usize {
+        self.entries.len()
+    }
 }
 
 pub(crate) const fn coverage_level_label(level: FrontLineCoverageLevel) -> &'static str {
@@ -379,6 +438,7 @@ pub(crate) const fn deployment_unit_status_label(
         FrontLineUnitDeploymentStatus::Engaged => "Engaged",
         FrontLineUnitDeploymentStatus::Routed => "Routed",
         FrontLineUnitDeploymentStatus::NoCapacity => "No capacity",
+        FrontLineUnitDeploymentStatus::NoRoute => "No route",
         FrontLineUnitDeploymentStatus::Waiting => "Waiting",
         FrontLineUnitDeploymentStatus::Unavailable => "Unavailable",
     }
@@ -548,7 +608,7 @@ fn handle_front_line_map_input(
     cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     ui_scale: Option<Res<bevy::ui::UiScale>>,
     panel: Res<OobPanelState>,
-    toolbar_capture: Option<Res<crate::toolbar::ToolbarPointerCapture>>,
+    blockers: FrontLinePointerBlockers,
     selection: Res<MapSelection>,
     simulation: Res<SimulationResource>,
     mut projections: ResMut<EffectiveFrontLineCache>,
@@ -565,16 +625,28 @@ fn handle_front_line_map_input(
         return;
     };
     let cursor = window.cursor_position();
-    if cursor_over_operational_ui(
-        cursor,
-        window.width(),
-        window.height(),
-        &panel,
+    let ui = crate::ui_theme::UiScaleContext::from_window(
+        window,
         ui_scale.as_deref().map_or(1.0, |scale| scale.0),
-    ) || toolbar_capture
-        .as_deref()
-        .is_some_and(crate::toolbar::ToolbarPointerCapture::blocks_map_pointer)
+    );
+    let hit_tolerance = front_line_hit_tolerance(ui);
+    if cursor_over_operational_ui(cursor, &panel, ui)
+        || blockers
+            .stack_tray
+            .as_deref()
+            .is_some_and(|tray| tray.blocks_map_pointer(cursor, ui))
+        || blockers
+            .combat
+            .as_deref()
+            .is_some_and(crate::combat::CombatPointerCapture::blocks_map_pointer)
+        || blockers
+            .toolbar
+            .as_deref()
+            .is_some_and(crate::toolbar::ToolbarPointerCapture::blocks_map_pointer)
     {
+        if mouse.just_released(MouseButton::Left) && tool.stroke_active {
+            tool.finish_boundary_stroke(simulation.state(), false);
+        }
         return;
     }
     if matches!(tool.mode, ToolMode::Idle) {
@@ -586,7 +658,7 @@ fn handle_front_line_map_input(
                 camera,
                 camera_transform,
                 cursor,
-                12.0,
+                hit_tolerance,
             )
         {
             select_front_line_order(
@@ -601,7 +673,16 @@ fn handle_front_line_map_input(
         }
         return;
     }
-    if (mouse.just_pressed(MouseButton::Left) || mouse.pressed(MouseButton::Left))
+    if mouse.just_pressed(MouseButton::Left) {
+        tool.begin_boundary_stroke();
+    }
+    let sample_stroke = should_sample_boundary_stroke(
+        tool.stroke_active,
+        mouse.pressed(MouseButton::Left),
+        mouse.just_released(MouseButton::Left),
+    );
+    let mut final_sample_valid = false;
+    if sample_stroke
         && let (Some(cursor), Some(coordinate), Some(faction)) =
             (cursor, selection.hovered(), tool.faction)
         && let Ok((camera, camera_transform)) = cameras.single()
@@ -615,32 +696,45 @@ fn handle_front_line_map_input(
         && let Some(edge) =
             boundary_edge_near_point(simulation.state(), coordinate, faction, cursor_xz)
     {
-        if mouse.just_pressed(MouseButton::Left) {
-            tool.prepare_boundary_stroke();
-        }
-        if tool.preview.last() != Some(&edge)
-            && let Some(candidate) = extend_front_line_stroke(
-                simulation.state(),
-                faction,
-                &tool.preview,
-                edge,
-                stroke_boundary.incident_edges(simulation.state(), faction),
-            )
-        {
+        if tool.preview.last() == Some(&edge) {
+            if tool.invalid_edge.take().is_some() {
+                tool.revision = tool.revision.saturating_add(1);
+            }
+            final_sample_valid = true;
+        } else if let Some(candidate) = extend_front_line_stroke(
+            simulation.state(),
+            faction,
+            &tool.preview,
+            edge,
+            stroke_boundary.incident_edges(simulation.state(), faction),
+        ) {
             tool.preview = candidate;
             tool.invalid_edge = None;
             tool.proposal_ready = false;
             tool.revision = tool.revision.saturating_add(1);
-        } else if tool.preview.last() != Some(&edge) {
+            final_sample_valid = true;
+        } else {
             tool.invalid_edge = Some(edge);
             tool.proposal_ready = false;
             tool.revision = tool.revision.saturating_add(1);
         }
     }
-    if mouse.just_released(MouseButton::Left) && !tool.preview.is_empty() {
-        tool.proposal_ready = true;
-        tool.revision = tool.revision.saturating_add(1);
+    if mouse.just_released(MouseButton::Left) && tool.stroke_active {
+        tool.finish_boundary_stroke(simulation.state(), final_sample_valid);
     }
+}
+
+fn front_line_hit_tolerance(ui: crate::ui_theme::UiScaleContext) -> f32 {
+    ui.ui_to_screen(Vec2::splat(12.0))
+        .map_or(12.0, |size| size.x)
+}
+
+const fn should_sample_boundary_stroke(
+    stroke_active: bool,
+    left_pressed: bool,
+    left_just_released: bool,
+) -> bool {
+    stroke_active && (left_pressed || left_just_released)
 }
 
 fn select_front_line_order(
@@ -851,6 +945,7 @@ fn update_front_line_rendering(
     mut meshes: ResMut<Assets<Mesh>>,
     mut query: Query<(&mut MeshMaterial3d<StandardMaterial>, &mut Visibility), With<LayerKind>>,
 ) {
+    projections.prune_deleted_orders(simulation.state());
     let deployment_revisions = simulation
         .state()
         .front_line_orders()
@@ -884,11 +979,12 @@ fn update_front_line_rendering(
             .front_line_orders()
             .filter(|order| order.is_active())
         {
+            let effective = projections.result(simulation.state(), order.id());
             next_levels.insert(
                 order.id(),
                 simulation
                     .state()
-                    .front_line_coverage(order.id())
+                    .front_line_coverage_for_effective(order.id(), &effective)
                     .and_then(|coverage| coverage.level()),
             );
             for &unit_id in order.deployment().unit_ids() {
@@ -905,9 +1001,10 @@ fn update_front_line_rendering(
             .filter_map(|unit_id| cache.coverage_order_by_unit.get(unit_id).copied())
             .collect::<std::collections::BTreeSet<_>>();
         for order_id in affected_orders {
+            let effective = projections.result(simulation.state(), order_id);
             let next = simulation
                 .state()
-                .front_line_coverage(order_id)
+                .front_line_coverage_for_effective(order_id, &effective)
                 .and_then(|coverage| coverage.level());
             if cache.coverage_levels.get(&order_id).copied().flatten() != next {
                 cache.coverage_levels.insert(order_id, next);
@@ -1376,6 +1473,7 @@ const fn assignment_marker_layer(status: FrontLineUnitDeploymentStatus) -> Layer
         }
         FrontLineUnitDeploymentStatus::Moving
         | FrontLineUnitDeploymentStatus::NoCapacity
+        | FrontLineUnitDeploymentStatus::NoRoute
         | FrontLineUnitDeploymentStatus::Waiting => LayerKind::AssignedMoving,
         FrontLineUnitDeploymentStatus::Routed | FrontLineUnitDeploymentStatus::Unavailable => {
             LayerKind::AssignedUnavailable
@@ -1488,14 +1586,121 @@ fn append_triangle(first: Vec2, second: Vec2, third: Vec2, height: f32, data: &m
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::camera::{CameraProjection, ComputedCameraValues, RenderTargetInfo, ScalingMode};
     use ech_core::{SyntheticMapConfig, generate_synthetic_map};
     use ech_sim::{build_provisional_scenario, validate_front_line_edges};
+
+    const TEST_VIEWPORT: UVec2 = UVec2::new(1280, 720);
+
+    #[derive(Resource)]
+    struct CurrentFrameHover(Option<MicroHexCoord>);
+
+    fn publish_current_frame_hover(
+        hover: Res<CurrentFrameHover>,
+        mut selection: ResMut<MapSelection>,
+    ) {
+        selection.set_hovered(hover.0);
+    }
 
     fn state() -> ech_sim::GameState {
         build_provisional_scenario(
             generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap(),
         )
         .unwrap()
+    }
+
+    fn boundary_edge_midpoint(state: &ech_sim::GameState, edge: FrontLineEdge) -> Vec2 {
+        let segment = front_line_world_edge(state, edge, 0.0)
+            .expect("a territorial-boundary edge has presentation geometry");
+        (segment.start + segment.end) * 0.5
+    }
+
+    fn test_camera(center: Vec2) -> (Camera, Transform, GlobalTransform) {
+        let mut projection = OrthographicProjection {
+            near: 0.0,
+            far: 200.0,
+            scaling_mode: ScalingMode::FixedVertical {
+                viewport_height: 80.0,
+            },
+            ..OrthographicProjection::default_3d()
+        };
+        projection.update(TEST_VIEWPORT.x as f32, TEST_VIEWPORT.y as f32);
+        let camera = Camera {
+            computed: ComputedCameraValues {
+                clip_from_view: projection.get_clip_from_view(),
+                target_info: Some(RenderTargetInfo {
+                    physical_size: TEST_VIEWPORT,
+                    scale_factor: 1.0,
+                }),
+                ..default()
+            },
+            ..default()
+        };
+        let transform = Transform::from_translation(Vec3::new(center.x, 100.0, center.y))
+            .looking_at(Vec3::new(center.x, 0.0, center.y), Vec3::Z);
+        let global = GlobalTransform::from(transform);
+        (camera, transform, global)
+    }
+
+    fn input_test_app(
+        state: ech_sim::GameState,
+        camera: Camera,
+        transform: Transform,
+        global: GlobalTransform,
+    ) -> (App, Entity) {
+        let mut app = App::new();
+        app.insert_resource(SimulationResource::new(state));
+        app.insert_resource(MapSelection::default());
+        app.insert_resource(CurrentFrameHover(None));
+        app.insert_resource(ButtonInput::<MouseButton>::default());
+        app.insert_resource(OobPanelState::default());
+        app.insert_resource(FrontLineToolState::default());
+        app.insert_resource(FrontLinePointerCapture::default());
+        app.insert_resource(FrontLineStrokeBoundaryCache::default());
+        app.insert_resource(EffectiveFrontLineCache::default());
+        app.insert_resource(crate::toolbar::ToolbarState::default());
+        app.insert_resource(crate::toolbar::ActiveMapTool::FrontLineDraw);
+        app.insert_resource(crate::combat::CombatPanelState::default());
+        app.insert_resource(crate::operational_ui::FormationSelection::default());
+        let mut window = Window::default();
+        window
+            .resolution
+            .set(TEST_VIEWPORT.x as f32, TEST_VIEWPORT.y as f32);
+        let window_entity = app.world_mut().spawn((window, PrimaryWindow)).id();
+        app.world_mut()
+            .spawn((Camera3d::default(), camera, transform, global));
+        app.configure_sets(PostUpdate, (MapHoverResolved, MapToolInputResolved).chain());
+        app.add_systems(
+            PostUpdate,
+            publish_current_frame_hover.in_set(MapHoverResolved),
+        );
+        app.add_systems(
+            PostUpdate,
+            handle_front_line_map_input
+                .after(MapHoverResolved)
+                .in_set(MapToolInputResolved),
+        );
+        app.world_mut()
+            .resource_mut::<FrontLineToolState>()
+            .activate_for_test(FormationId::new(110), FactionId::SideA);
+        (app, window_entity)
+    }
+
+    fn edge_cursor(camera: &Camera, global: &GlobalTransform, midpoint: Vec2) -> Vec2 {
+        camera
+            .world_to_viewport(global, Vec3::new(midpoint.x, 0.0, midpoint.y))
+            .expect("test boundary is inside the test viewport")
+    }
+
+    fn set_test_cursor(app: &mut App, window: Entity, cursor: Vec2) {
+        app.world_mut()
+            .entity_mut(window)
+            .get_mut::<Window>()
+            .expect("test window exists")
+            .set_physical_cursor_position(Some(bevy::math::DVec2::new(
+                cursor.x.into(),
+                cursor.y.into(),
+            )));
     }
 
     fn create_front_line(
@@ -1642,6 +1847,104 @@ mod tests {
             extend_front_line_stroke(&state, FactionId::SideA, &extended, extended[1], &incident)
                 .expect("dragging backward should shorten the same valid stroke");
         assert_eq!(shortened, extended[..=1]);
+    }
+
+    #[test]
+    fn map_input_consumes_hover_published_in_the_current_frame() {
+        let state = state();
+        let edge = state.territorial_boundary(FactionId::SideA).edges()[0];
+        let midpoint = boundary_edge_midpoint(&state, edge);
+        let (camera, transform, global) = test_camera(midpoint);
+        let cursor = edge_cursor(&camera, &global, midpoint);
+        let (mut app, window) = input_test_app(state, camera, transform, global);
+        set_test_cursor(&mut app, window, cursor);
+        app.world_mut().resource_mut::<CurrentFrameHover>().0 = Some(edge.friendly());
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+
+        app.update();
+
+        let tool = app.world().resource::<FrontLineToolState>();
+        assert_eq!(tool.preview, [edge]);
+        assert!(tool.stroke_active);
+        assert_eq!(
+            app.world().resource::<MapSelection>().hovered(),
+            Some(edge.friendly())
+        );
+    }
+
+    #[test]
+    fn quick_drag_samples_the_release_cursor_and_fills_a_long_stroke() {
+        let state = state();
+        let boundary = state
+            .territorial_boundary(FactionId::SideA)
+            .edges()
+            .to_vec();
+        let incident = boundary_incidence(&state, FactionId::SideA);
+        let (start, target, expected) = boundary
+            .iter()
+            .copied()
+            .find_map(|start| {
+                boundary.iter().copied().find_map(|target| {
+                    let candidate = extend_front_line_stroke(
+                        &state,
+                        FactionId::SideA,
+                        &[start],
+                        target,
+                        &incident,
+                    )?;
+                    (candidate.len() >= 4).then_some((start, target, candidate))
+                })
+            })
+            .expect("the demonstration boundary has a four-edge sector");
+        let start_midpoint = boundary_edge_midpoint(&state, start);
+        let target_midpoint = boundary_edge_midpoint(&state, target);
+        let center = (start_midpoint + target_midpoint) * 0.5;
+        let (camera, transform, global) = test_camera(center);
+        let start_cursor = edge_cursor(&camera, &global, start_midpoint);
+        let target_cursor = edge_cursor(&camera, &global, target_midpoint);
+        let (mut app, window) = input_test_app(state, camera, transform, global);
+
+        set_test_cursor(&mut app, window, start_cursor);
+        app.world_mut().resource_mut::<CurrentFrameHover>().0 = Some(start.friendly());
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.update();
+        assert_eq!(
+            app.world().resource::<FrontLineToolState>().preview,
+            [start]
+        );
+
+        set_test_cursor(&mut app, window, target_cursor);
+        app.world_mut().resource_mut::<CurrentFrameHover>().0 = Some(target.friendly());
+        {
+            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            mouse.clear_just_pressed(MouseButton::Left);
+            mouse.release(MouseButton::Left);
+        }
+        app.update();
+
+        let tool = app.world().resource::<FrontLineToolState>();
+        assert_eq!(tool.preview, expected);
+        assert!(tool.preview.len() > 2);
+        assert_eq!(tool.preview.last(), Some(&target));
+        assert!(tool.proposal_ready());
+        assert!(!tool.stroke_active);
+        assert!(tool.invalid_edge.is_none());
+    }
+
+    #[test]
+    fn frontline_hit_tolerance_tracks_the_shared_responsive_ui_scale() {
+        for (viewport, scale, expected) in [
+            (Vec2::new(1280.0, 720.0), 0.75, 9.0),
+            (Vec2::new(1920.0, 1080.0), 1.0, 12.0),
+            (Vec2::new(3840.0, 2160.0), 2.0, 24.0),
+        ] {
+            let ui = crate::ui_theme::UiScaleContext::new(viewport, scale);
+            assert_eq!(front_line_hit_tolerance(ui), expected);
+        }
     }
 
     #[test]
@@ -2063,15 +2366,38 @@ mod tests {
     }
 
     #[test]
-    fn effective_projection_cache_keys_only_order_and_control_revisions() {
+    fn effective_projection_cache_keys_order_policy_and_control_revisions() {
         let mut state = state();
         let reference = state.territorial_boundary(FactionId::SideA).edges()[0];
         let order_id = create_front_line(&mut state, vec![reference]);
         let mut projections = EffectiveFrontLineCache::default();
 
         let first = projections.result(&state, order_id);
+        assert!(
+            state
+                .front_line_coverage_for_effective(order_id, &first)
+                .is_some()
+        );
         assert_eq!(projections.result(&state, order_id), first);
         assert_eq!(projections.recomputation_count(), 1);
+        let cached_stamp = projections.entries.get(&order_id).unwrap().stamp;
+        assert_eq!(
+            cached_stamp.projection_policy_version,
+            Some(ech_sim::FrontLineProjectionPolicyVersion::CURRENT)
+        );
+        assert_ne!(
+            cached_stamp,
+            EffectiveFrontLineStamp {
+                projection_policy_version: Some(ech_sim::FrontLineProjectionPolicyVersion::new(
+                    cached_stamp
+                        .projection_policy_version
+                        .unwrap()
+                        .value()
+                        .saturating_add(1),
+                )),
+                ..cached_stamp
+            }
+        );
 
         let destination = MicroHexCoord::new(-5, -2);
         assert!(matches!(
@@ -2122,6 +2448,66 @@ mod tests {
     }
 
     #[test]
+    fn effective_projection_cache_prunes_deleted_orders_on_order_revision() {
+        let mut state = state();
+        let reference = state.territorial_boundary(FactionId::SideA).edges()[0];
+        let order_id = create_front_line(&mut state, vec![reference]);
+        let mut projections = EffectiveFrontLineCache::default();
+        projections.result(&state, order_id);
+        assert_eq!(projections.entry_count(), 1);
+
+        assert!(matches!(
+            state.apply_command(&GameCommand::DeleteFrontLineOrder {
+                issuing_faction: FactionId::SideA,
+                order_id,
+            }),
+            ech_sim::CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::Deleted { .. })
+        ));
+        projections.prune_deleted_orders(&state);
+        assert_eq!(projections.entry_count(), 0);
+    }
+
+    #[test]
+    fn stroke_release_requires_a_valid_current_final_sample() {
+        let state = state();
+        let edge = state.territorial_boundary(FactionId::SideA).edges()[0];
+        let mut tool = FrontLineToolState {
+            faction: Some(FactionId::SideA),
+            preview: vec![edge],
+            stroke_active: true,
+            invalid_edge: Some(edge),
+            ..default()
+        };
+        tool.finish_boundary_stroke(&state, true);
+        assert!(!tool.proposal_ready());
+
+        tool.stroke_active = true;
+        tool.invalid_edge = None;
+        tool.finish_boundary_stroke(&state, false);
+        assert!(!tool.proposal_ready());
+
+        tool.stroke_active = true;
+        tool.finish_boundary_stroke(&state, true);
+        assert!(tool.proposal_ready());
+
+        tool.replace_reference_on_next_stroke = true;
+        tool.begin_boundary_stroke();
+        assert!(tool.stroke_active);
+        assert!(tool.preview.is_empty());
+        assert!(!tool.proposal_ready());
+        tool.finish_boundary_stroke(&state, false);
+        assert!(!tool.proposal_ready());
+    }
+
+    #[test]
+    fn a_press_that_started_over_ui_cannot_sample_a_frontline_stroke() {
+        assert!(!should_sample_boundary_stroke(false, true, false));
+        assert!(!should_sample_boundary_stroke(false, false, true));
+        assert!(should_sample_boundary_stroke(true, true, false));
+        assert!(should_sample_boundary_stroke(true, false, true));
+    }
+
+    #[test]
     fn coverage_and_deployment_status_labels_are_explicit() {
         assert!(coverage_level_label(FrontLineCoverageLevel::Blue).starts_with("Blue"));
         assert!(coverage_level_label(FrontLineCoverageLevel::Red).starts_with("Red"));
@@ -2136,6 +2522,10 @@ mod tests {
         assert_eq!(
             deployment_unit_status_label(FrontLineUnitDeploymentStatus::NoCapacity),
             "No capacity"
+        );
+        assert_eq!(
+            deployment_unit_status_label(FrontLineUnitDeploymentStatus::NoRoute),
+            "No route"
         );
     }
 

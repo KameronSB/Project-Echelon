@@ -25,10 +25,6 @@ pub(crate) struct SimulationMapBounds {
 pub(crate) struct SimulationResource {
     state: GameState,
     map_bounds: Option<SimulationMapBounds>,
-    /// Monotonically increasing version bumped whenever authoritative structure
-    /// changes (units move, orders change status, commands accepted/rejected).
-    /// Presentation systems key their rebuilds on this to avoid per-frame work.
-    structure_version: u64,
     /// Changes only when authoritative OOB content changes. Runtime OOB edits
     /// are deferred, but the separate version keeps panel rebuilds decoupled
     /// from movement and clock updates.
@@ -49,7 +45,6 @@ impl SimulationResource {
         Self {
             state,
             map_bounds,
-            structure_version: 0,
             oob_version: 0,
         }
     }
@@ -64,34 +59,15 @@ impl SimulationResource {
         self.state.clock()
     }
 
-    /// Advances authoritative simulation time by exactly one tick. Returns
-    /// `true` when any unit moved or any order changed status, so presentation
-    /// can refresh only when authoritative structure changed.
+    /// Advances authoritative simulation time by exactly one tick and returns
+    /// the focused unit change set consumed by presentation invalidation.
     pub(crate) fn advance_one_tick(&mut self) -> TickOutcome {
-        let outcome = self.state.advance_one_tick_detailed();
-        if outcome.has_unit_changes() {
-            self.structure_version = self.structure_version.saturating_add(1);
-        }
-        outcome
+        self.state.advance_one_tick_detailed()
     }
 
     /// Applies an authoritative command and returns its deterministic result.
-    /// Bumps `structure_version` when the command changes authoritative state.
     pub(crate) fn apply_command(&mut self, command: &GameCommand) -> CommandResult {
-        let result = self.state.apply_command(command);
-        match &result {
-            CommandResult::MovementPlanReplaced { .. }
-            | CommandResult::MovementWaypointAppended { .. }
-            | CommandResult::MovementPlanCleared { .. }
-            | CommandResult::GroupAreaMove(_)
-            | CommandResult::AttackOrder(_)
-            | CommandResult::CombatCancelled { .. }
-            | CommandResult::FrontLineOrder(_) => {
-                self.structure_version = self.structure_version.saturating_add(1);
-            }
-            _ => {}
-        }
-        result
+        self.state.apply_command(command)
     }
 
     pub(crate) fn tile(&self, coordinate: MicroHexCoord) -> Option<&MicroHexTile> {
@@ -114,10 +90,6 @@ impl SimulationResource {
     #[allow(dead_code)]
     pub(crate) const fn contact_friction(&self) -> ContactFrictionRule {
         self.state.contact_friction()
-    }
-
-    pub(crate) const fn structure_version(&self) -> u64 {
-        self.structure_version
     }
 
     pub(crate) const fn oob_version(&self) -> u64 {
@@ -221,6 +193,8 @@ impl Plugin for SimulationPlugin {
 
 #[cfg(test)]
 mod tests {
+    use ech_sim::{CommandResult, GameCommand, UnitId};
+
     use super::SimulationResource;
 
     #[test]
@@ -228,5 +202,36 @@ mod tests {
         let simulation = SimulationResource::provisional();
 
         assert_eq!(simulation.state().front_line_orders().count(), 0);
+    }
+
+    #[test]
+    fn rejected_command_does_not_change_focused_authoritative_revisions() {
+        let mut simulation = SimulationResource::provisional();
+        let before = (
+            simulation.state().occupancy_revision(),
+            simulation.state().control_revision(),
+            simulation.state().movement_rule_revision(),
+            simulation.state().unit_state_revision(),
+            simulation.state().combat_revision(),
+            simulation.state().front_line_revision(),
+        );
+
+        assert_eq!(
+            simulation.apply_command(&GameCommand::ClearMovementPlan {
+                unit_id: UnitId::new(u32::MAX),
+            }),
+            CommandResult::UnknownUnit(UnitId::new(u32::MAX))
+        );
+        assert_eq!(
+            before,
+            (
+                simulation.state().occupancy_revision(),
+                simulation.state().control_revision(),
+                simulation.state().movement_rule_revision(),
+                simulation.state().unit_state_revision(),
+                simulation.state().combat_revision(),
+                simulation.state().front_line_revision(),
+            )
+        );
     }
 }

@@ -1,3 +1,5 @@
+use std::{error::Error, fmt};
+
 use serde::{Deserialize, Serialize};
 
 use crate::BasisPoints;
@@ -39,7 +41,59 @@ impl OrganisationRecoveryRules {
             && self.hostile_adjacency_multiplier.value() <= 10_000
             && self.reactivation_threshold.value() <= 10_000
     }
+
+    /// Validates this code-owned policy before it enters authoritative state.
+    pub const fn validate(self) -> Result<(), OrganisationRecoveryRulesError> {
+        if self.pulse_interval_ticks == 0 {
+            return Err(OrganisationRecoveryRulesError::ZeroPulseInterval);
+        }
+        if self.hostile_adjacency_multiplier.value() > 10_000 {
+            return Err(
+                OrganisationRecoveryRulesError::HostileAdjacencyMultiplierOutOfRange(
+                    self.hostile_adjacency_multiplier,
+                ),
+            );
+        }
+        if self.reactivation_threshold.value() > 10_000 {
+            return Err(
+                OrganisationRecoveryRulesError::ReactivationThresholdOutOfRange(
+                    self.reactivation_threshold,
+                ),
+            );
+        }
+        Ok(())
+    }
 }
+
+/// Deterministic validation failure for an Organisation-recovery policy.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OrganisationRecoveryRulesError {
+    ZeroPulseInterval,
+    HostileAdjacencyMultiplierOutOfRange(BasisPoints),
+    ReactivationThresholdOutOfRange(BasisPoints),
+}
+
+impl fmt::Display for OrganisationRecoveryRulesError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ZeroPulseInterval => {
+                formatter.write_str("recovery pulse interval must be positive")
+            }
+            Self::HostileAdjacencyMultiplierOutOfRange(value) => write!(
+                formatter,
+                "hostile-adjacency recovery multiplier {} exceeds 10000 basis points",
+                value.value()
+            ),
+            Self::ReactivationThresholdOutOfRange(value) => write!(
+                formatter,
+                "reactivation threshold {} exceeds 10000 basis points",
+                value.value()
+            ),
+        }
+    }
+}
+
+impl Error for OrganisationRecoveryRulesError {}
 
 /// Deliberately neutral boundary for later supply, terrain, weather and medical modifiers.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -101,5 +155,42 @@ mod tests {
             2
         );
         assert_eq!(threshold(100, rules.reactivation_threshold), 25);
+    }
+
+    #[test]
+    fn validation_reports_each_invalid_field_deterministically() {
+        let defaults = OrganisationRecoveryRules::default();
+        assert_eq!(
+            OrganisationRecoveryRules {
+                pulse_interval_ticks: 0,
+                ..defaults
+            }
+            .validate(),
+            Err(OrganisationRecoveryRulesError::ZeroPulseInterval)
+        );
+        assert_eq!(
+            OrganisationRecoveryRules {
+                hostile_adjacency_multiplier: BasisPoints::new(10_001),
+                ..defaults
+            }
+            .validate(),
+            Err(
+                OrganisationRecoveryRulesError::HostileAdjacencyMultiplierOutOfRange(
+                    BasisPoints::new(10_001)
+                )
+            )
+        );
+        assert_eq!(
+            OrganisationRecoveryRules {
+                reactivation_threshold: BasisPoints::new(10_001),
+                ..defaults
+            }
+            .validate(),
+            Err(
+                OrganisationRecoveryRulesError::ReactivationThresholdOutOfRange(BasisPoints::new(
+                    10_001
+                ))
+            )
+        );
     }
 }

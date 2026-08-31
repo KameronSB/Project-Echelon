@@ -3,6 +3,7 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 use bevy::{
     camera::ScalingMode,
     core_pipeline::tonemapping::Tonemapping,
+    ecs::system::SystemParam,
     input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit},
     prelude::*,
     window::PrimaryWindow,
@@ -21,13 +22,103 @@ const MIN_ZOOM_SCALE: f32 = 0.01;
 
 pub(crate) struct OperationalCameraPlugin;
 
+#[derive(SystemParam)]
+struct CameraPointerBlockers<'w> {
+    oob_panel: Option<Res<'w, crate::oob_panel::OobPanelState>>,
+    stack_tray: Option<Res<'w, crate::selection::StackTrayState>>,
+    combat: Option<Res<'w, crate::combat::CombatPointerCapture>>,
+    toolbar: Option<Res<'w, crate::toolbar::ToolbarPointerCapture>>,
+    toolbar_state: Option<Res<'w, crate::toolbar::ToolbarState>>,
+    selection: Option<Res<'w, crate::selection::MapSelection>>,
+    simulation: Option<Res<'w, crate::simulation::SimulationResource>>,
+    combat_policy: Option<Res<'w, crate::combat::CombatVisibilityPolicy>>,
+    combat_panel: Option<Res<'w, crate::combat::CombatPanelState>>,
+    map_tool: Option<Res<'w, crate::toolbar::ActiveMapTool>>,
+}
+
+impl CameraPointerBlockers<'_> {
+    fn blocks(
+        &self,
+        cursor: Option<Vec2>,
+        ui: crate::ui_theme::UiScaleContext,
+        camera: &Camera,
+        camera_transform: &GlobalTransform,
+    ) -> bool {
+        let current_stack = self
+            .selection
+            .as_deref()
+            .zip(self.simulation.as_deref())
+            .is_some_and(|(selection, simulation)| {
+                crate::selection::cursor_over_current_stack_tray(
+                    cursor,
+                    camera,
+                    camera_transform,
+                    ui,
+                    selection,
+                    simulation,
+                )
+            });
+        let current_combat = self
+            .simulation
+            .as_deref()
+            .zip(self.combat_policy.as_deref())
+            .zip(self.combat_panel.as_deref())
+            .is_some_and(|((simulation, policy), panel)| {
+                crate::combat::cursor_over_current_combat_ui(
+                    cursor,
+                    ui,
+                    camera,
+                    camera_transform,
+                    simulation,
+                    *policy,
+                    panel,
+                    self.map_tool.as_deref().copied().unwrap_or_default(),
+                )
+            });
+        current_stack
+            || current_combat
+            || camera_pointer_blocked(
+                cursor,
+                ui,
+                self.oob_panel.as_deref(),
+                self.stack_tray.as_deref(),
+                self.combat.as_deref(),
+                self.toolbar.as_deref(),
+                self.toolbar_state.as_deref(),
+            )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn camera_pointer_blocked(
+    cursor: Option<Vec2>,
+    ui: crate::ui_theme::UiScaleContext,
+    oob_panel: Option<&crate::oob_panel::OobPanelState>,
+    stack_tray: Option<&crate::selection::StackTrayState>,
+    combat: Option<&crate::combat::CombatPointerCapture>,
+    toolbar: Option<&crate::toolbar::ToolbarPointerCapture>,
+    toolbar_state: Option<&crate::toolbar::ToolbarState>,
+) -> bool {
+    oob_panel
+        .is_some_and(|panel| crate::operational_ui::cursor_over_operational_ui(cursor, panel, ui))
+        || stack_tray.is_some_and(|tray| tray.blocks_map_pointer(cursor, ui))
+        || combat.is_some_and(crate::combat::CombatPointerCapture::blocks_map_pointer)
+        || toolbar.is_some_and(crate::toolbar::ToolbarPointerCapture::blocks_map_pointer)
+        || toolbar_state.is_some_and(|toolbar| {
+            crate::toolbar::cursor_over_toolbar(cursor, ui, toolbar.context())
+        })
+}
+
 impl Plugin for OperationalCameraPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<OperationalCameraSettings>()
             .add_systems(Startup, spawn_operational_camera)
             .add_systems(
                 Update,
-                (update_operational_camera, update_camera_pitch_readout).chain(),
+                (update_operational_camera, update_camera_pitch_readout)
+                    .chain()
+                    .after(crate::clock::AuthoritativeTick)
+                    .after(crate::clock::GameplayCommandCollection::Toolbar),
             );
     }
 }
@@ -213,11 +304,19 @@ fn update_operational_camera(
     mouse_motion: Res<AccumulatedMouseMotion>,
     mouse_scroll: Res<AccumulatedMouseScroll>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    oob_panel: Option<Res<crate::oob_panel::OobPanelState>>,
+    blockers: CameraPointerBlockers,
     ui_scale: Option<Res<bevy::ui::UiScale>>,
-    mut cameras: Query<(&mut OperationalCamera, &mut Transform, &mut Projection), With<Camera3d>>,
+    mut cameras: Query<
+        (
+            &Camera,
+            &mut OperationalCamera,
+            &mut Transform,
+            &mut Projection,
+        ),
+        With<Camera3d>,
+    >,
 ) {
-    let Ok((mut controller, mut transform, mut projection)) = cameras.single_mut() else {
+    let Ok((camera, mut controller, mut transform, mut projection)) = cameras.single_mut() else {
         return;
     };
     let Projection::Orthographic(orthographic) = &mut *projection else {
@@ -285,7 +384,22 @@ fn update_operational_camera(
         controller.local_pan_velocity = pan_velocity;
         controller.target += keyboard_delta;
 
-        if mouse_buttons.pressed(MouseButton::Middle) {
+        let pointer_input_active =
+            mouse_buttons.pressed(MouseButton::Middle) || mouse_scroll.delta.y != 0.0;
+        let cursor_over_ui = pointer_input_active
+            && windows.single().ok().is_some_and(|window| {
+                blockers.blocks(
+                    window.cursor_position(),
+                    crate::ui_theme::UiScaleContext::from_window(
+                        window,
+                        ui_scale.as_deref().map_or(1.0, |scale| scale.0),
+                    ),
+                    camera,
+                    &GlobalTransform::from(*transform),
+                )
+            });
+
+        if mouse_buttons.pressed(MouseButton::Middle) && !cursor_over_ui {
             let drag_delta = mouse_drag_pan_delta(
                 controller.yaw,
                 mouse_motion.delta,
@@ -296,17 +410,6 @@ fn update_operational_camera(
         }
         controller.target = settings.sanitize_target(controller.target);
 
-        let cursor_over_ui = windows.single().ok().is_some_and(|window| {
-            oob_panel.as_ref().is_some_and(|panel| {
-                crate::operational_ui::cursor_over_operational_ui(
-                    window.cursor_position(),
-                    window.width(),
-                    window.height(),
-                    panel,
-                    ui_scale.as_deref().map_or(1.0, |scale| scale.0),
-                )
-            })
-        });
         orthographic.scale = zoomed_scale(
             orthographic.scale,
             if cursor_over_ui {
@@ -584,9 +687,9 @@ mod tests {
 
     use super::{
         CameraPitchReadout, OperationalCamera, OperationalCameraSettings, camera_basis,
-        camera_pitch_degrees, camera_pitch_readout, camera_transform, keyboard_pan_step,
-        keyboard_pitch_input, keyboard_pitch_step, keyboard_rotation_step, mouse_drag_pan_delta,
-        update_camera_pitch_readout, update_operational_camera, zoomed_scale,
+        camera_pitch_degrees, camera_pitch_readout, camera_pointer_blocked, camera_transform,
+        keyboard_pan_step, keyboard_pitch_input, keyboard_pitch_step, keyboard_rotation_step,
+        mouse_drag_pan_delta, update_camera_pitch_readout, update_operational_camera, zoomed_scale,
     };
 
     const EPSILON: f32 = 0.000_01;
@@ -996,6 +1099,77 @@ mod tests {
     fn middle_drag_uses_screen_relative_axes() {
         let drag = mouse_drag_pan_delta(0.0, Vec2::new(10.0, 5.0), 0.1, 1.0);
         assert_vec3_close(drag, Vec3::new(-1.0, 0.0, -0.5));
+    }
+
+    #[test]
+    fn visible_ui_and_pointer_owners_block_camera_pan_and_zoom_at_supported_scales() {
+        let panel = crate::oob_panel::OobPanelState::default();
+        let mut stack_tray = crate::selection::StackTrayState::default();
+        stack_tray.activate_for_test(Vec2::new(40.0, 50.0), Vec2::new(140.0, 150.0));
+        let mut combat = crate::combat::CombatPointerCapture::default();
+        combat.activate_for_test();
+        let mut toolbar_capture = crate::toolbar::ToolbarPointerCapture::default();
+        toolbar_capture.activate_for_test();
+
+        for (viewport, scale) in [
+            (Vec2::new(1280.0, 720.0), 0.75),
+            (Vec2::new(1920.0, 1080.0), 1.0),
+            (Vec2::new(3840.0, 2160.0), 2.0),
+        ] {
+            let ui = crate::ui_theme::UiScaleContext::new(viewport, scale);
+            let clock_point = ui
+                .ui_to_screen(Vec2::new(ui.logical_size().x - 100.0, 94.0))
+                .unwrap();
+            assert!(camera_pointer_blocked(
+                Some(clock_point),
+                ui,
+                Some(&panel),
+                None,
+                None,
+                None,
+                None,
+            ));
+
+            let stack_point = ui.ui_to_screen(Vec2::new(90.0, 100.0)).unwrap();
+            assert!(camera_pointer_blocked(
+                Some(stack_point),
+                ui,
+                None,
+                Some(&stack_tray),
+                None,
+                None,
+                None,
+            ));
+        }
+
+        let ui = crate::ui_theme::UiScaleContext::new(Vec2::new(1920.0, 1080.0), 1.0);
+        assert!(camera_pointer_blocked(
+            None,
+            ui,
+            None,
+            None,
+            Some(&combat),
+            None,
+            None,
+        ));
+        assert!(camera_pointer_blocked(
+            None,
+            ui,
+            None,
+            None,
+            None,
+            Some(&toolbar_capture),
+            None,
+        ));
+        assert!(!camera_pointer_blocked(
+            Some(Vec2::new(960.0, 540.0)),
+            ui,
+            None,
+            None,
+            None,
+            None,
+            None,
+        ));
     }
 
     #[test]

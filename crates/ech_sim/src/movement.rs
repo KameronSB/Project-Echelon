@@ -19,6 +19,12 @@ pub const DEFAULT_PLANNING_HORIZON: TravelTicks = TravelTicks::new(96);
 /// overlays, but it is not an order-issuance limit.
 pub const UNBOUNDED_ROUTE_HORIZON: TravelTicks = TravelTicks::new(u64::MAX);
 
+// Frontline deployment may detour around nearby temporary occupancy, but its
+// retry dependencies must stay local to the unit and candidate frontage. A
+// coordinate is inside the search region when routing through it adds at most
+// twice this many hex steps to at least one direct start-to-destination route.
+const FRONT_LINE_DEPLOYMENT_ROUTE_DETOUR_STEPS: u64 = 8;
+
 /// Deterministic authoritative travel duration in fixed simulation ticks.
 #[derive(
     Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
@@ -198,6 +204,55 @@ impl ReachableArea {
 struct SearchResult {
     arrivals: BTreeMap<MicroHexCoord, TravelTicks>,
     predecessors: BTreeMap<MicroHexCoord, MicroHexCoord>,
+    blocked_coordinates: BTreeSet<MicroHexCoord>,
+}
+
+/// Integer-only union of local corridors from one unit to its candidate slots.
+///
+/// The representation is derived for one query and never enters authoritative
+/// state. Sorted destinations and exact hex distances make membership stable
+/// for identical inputs, including negative coordinates.
+#[derive(Debug)]
+struct FrontLineDeploymentRouteRegion {
+    start: MicroHexCoord,
+    destinations: Vec<MicroHexCoord>,
+}
+
+impl FrontLineDeploymentRouteRegion {
+    fn new(start: MicroHexCoord, destinations: &BTreeSet<MicroHexCoord>) -> Self {
+        Self {
+            start,
+            destinations: destinations.iter().copied().collect(),
+        }
+    }
+
+    fn contains(&self, coordinate: MicroHexCoord) -> bool {
+        let distance_from_start = self.start.distance_to(coordinate);
+        self.destinations.iter().copied().any(|destination| {
+            let distance_through_coordinate =
+                distance_from_start.saturating_add(coordinate.distance_to(destination));
+            let maximum_corridor_distance = self
+                .start
+                .distance_to(destination)
+                .saturating_add(FRONT_LINE_DEPLOYMENT_ROUTE_DETOUR_STEPS.saturating_mul(2));
+            distance_through_coordinate <= maximum_corridor_distance
+        })
+    }
+}
+
+#[derive(Debug, Default)]
+struct RouteSearchOptions<'a> {
+    required_control: Option<FactionId>,
+    route_region: Option<&'a FrontLineDeploymentRouteRegion>,
+    destinations: Option<&'a BTreeSet<MicroHexCoord>>,
+    collect_blocked_coordinates: bool,
+}
+
+/// Routes and exact occupancy dependencies discovered by one frontline search.
+#[derive(Debug)]
+pub(crate) struct FrontLineDeploymentRouteSearch {
+    pub(crate) routes: BTreeMap<MicroHexCoord, PlannedRoute>,
+    pub(crate) occupancy_dependencies: BTreeSet<MicroHexCoord>,
 }
 
 /// Finds every coordinate reachable by `unit_id` within `horizon`.
@@ -339,39 +394,62 @@ pub(crate) fn plan_front_line_deployment_route(
     }))
 }
 
-/// Plans a bounded set of frontline destinations with one shared
-/// friendly-control search. Missing map keys represent invalid, occupied, or
-/// unreachable destinations; successful routes are keyed canonically.
+/// Plans a bounded set of frontline destinations with one shared, spatially
+/// local friendly-control search. Missing map keys represent invalid,
+/// occupied, or unreachable destinations; successful routes are keyed
+/// canonically.
 pub(crate) fn plan_front_line_deployment_routes(
     state: &GameState,
     unit_id: UnitId,
     destinations: &[MicroHexCoord],
-) -> Result<BTreeMap<MicroHexCoord, PlannedRoute>, MovementQueryError> {
+) -> Result<FrontLineDeploymentRouteSearch, MovementQueryError> {
     let unit = state
         .unit(unit_id)
         .ok_or(MovementQueryError::UnknownUnit(unit_id))?;
-    let destinations = destinations
-        .iter()
-        .copied()
-        .filter(|&destination| {
-            state.control_at(destination) == Some(TerritorialControl::Controlled(unit.faction()))
-                && (destination == unit.position()
-                    || state.blocking_occupant_for(unit_id, destination).is_none())
-        })
-        .collect::<BTreeSet<_>>();
-    if destinations.is_empty() {
-        return Ok(BTreeMap::new());
+    let mut occupancy_dependencies = BTreeSet::new();
+    let mut destinations_to_search = BTreeSet::new();
+    for destination in destinations.iter().copied() {
+        if !state
+            .map()
+            .get(destination)
+            .is_some_and(|tile| tile.is_traversable())
+        {
+            continue;
+        }
+        if state.control_at(destination) != Some(TerritorialControl::Controlled(unit.faction())) {
+            continue;
+        }
+        if destination != unit.position()
+            && state.blocking_occupant_for(unit_id, destination).is_some()
+        {
+            occupancy_dependencies.insert(destination);
+            continue;
+        }
+        destinations_to_search.insert(destination);
     }
+    if destinations_to_search.is_empty() {
+        return Ok(FrontLineDeploymentRouteSearch {
+            routes: BTreeMap::new(),
+            occupancy_dependencies,
+        });
+    }
+    let route_region =
+        FrontLineDeploymentRouteRegion::new(unit.position(), &destinations_to_search);
     let search = dijkstra_from_until(
         state,
         unit,
         unit.position(),
         UNBOUNDED_ROUTE_HORIZON,
-        Some(unit.faction()),
-        Some(&destinations),
+        RouteSearchOptions {
+            required_control: Some(unit.faction()),
+            route_region: Some(&route_region),
+            destinations: Some(&destinations_to_search),
+            collect_blocked_coordinates: true,
+        },
     );
+    occupancy_dependencies.extend(search.blocked_coordinates.iter().copied());
     let mut routes = BTreeMap::new();
-    for destination in destinations {
+    for destination in destinations_to_search {
         let Some(&total_duration) = search.arrivals.get(&destination) else {
             continue;
         };
@@ -387,7 +465,10 @@ pub(crate) fn plan_front_line_deployment_routes(
             },
         );
     }
-    Ok(routes)
+    Ok(FrontLineDeploymentRouteSearch {
+        routes,
+        occupancy_dependencies,
+    })
 }
 
 /// Computes the authoritative duration of one movement edge, including
@@ -446,7 +527,16 @@ fn dijkstra_from(
     horizon: TravelTicks,
     required_control: Option<FactionId>,
 ) -> SearchResult {
-    dijkstra_from_until(state, unit, start, horizon, required_control, None)
+    dijkstra_from_until(
+        state,
+        unit,
+        start,
+        horizon,
+        RouteSearchOptions {
+            required_control,
+            ..RouteSearchOptions::default()
+        },
+    )
 }
 
 /// Runs the same deterministic route search as [`dijkstra_from`], but may
@@ -456,13 +546,13 @@ fn dijkstra_from_until(
     unit: &Unit,
     start: MicroHexCoord,
     horizon: TravelTicks,
-    required_control: Option<FactionId>,
-    destinations: Option<&BTreeSet<MicroHexCoord>>,
+    options: RouteSearchOptions<'_>,
 ) -> SearchResult {
     let mut arrivals = BTreeMap::from([(start, TravelTicks::ZERO)]);
     let mut predecessors = BTreeMap::new();
+    let mut blocked_coordinates = BTreeSet::new();
     let mut frontier = BinaryHeap::from([Reverse((TravelTicks::ZERO, start))]);
-    let mut unsettled_destinations = destinations.cloned();
+    let mut unsettled_destinations = options.destinations.cloned();
 
     while let Some(Reverse((duration, coordinate))) = frontier.pop() {
         if arrivals.get(&coordinate).copied() != Some(duration) {
@@ -480,15 +570,27 @@ fn dijkstra_from_until(
         neighbours.sort();
 
         for neighbour in neighbours {
+            if options
+                .route_region
+                .is_some_and(|region| !region.contains(neighbour))
+            {
+                continue;
+            }
             let Some(destination_tile) = state.map().get(neighbour) else {
                 continue;
             };
-            if !destination_tile.is_traversable()
-                || state.blocking_occupant_for(unit.id(), neighbour).is_some()
-                || required_control.is_some_and(|faction| {
-                    state.control_at(neighbour) != Some(TerritorialControl::Controlled(faction))
-                })
-            {
+            if !destination_tile.is_traversable() {
+                continue;
+            }
+            if options.required_control.is_some_and(|faction| {
+                state.control_at(neighbour) != Some(TerritorialControl::Controlled(faction))
+            }) {
+                continue;
+            }
+            if state.blocking_occupant_for(unit.id(), neighbour).is_some() {
+                if options.collect_blocked_coordinates {
+                    blocked_coordinates.insert(neighbour);
+                }
                 continue;
             }
             let edge_duration = crate::movement::edge_duration(state, unit, coordinate, neighbour);
@@ -526,6 +628,7 @@ fn dijkstra_from_until(
     SearchResult {
         arrivals,
         predecessors,
+        blocked_coordinates,
     }
 }
 

@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, time::Duration};
 
-use bevy::{prelude::*, transform::TransformSystems, window::PrimaryWindow};
+use bevy::{prelude::*, transform::helper::TransformHelper, window::PrimaryWindow};
 use ech_core::MicroHexCoord;
 use ech_sim::{
     ActiveCombat, CombatId, CombatParticipant, CombatStatus, FactionId, HexDirection,
@@ -11,8 +11,11 @@ use crate::{
     generated_mesh::{GeneratedGeometry, ManagedMeshChange, ManagedMeshLayer, MeshData},
     map_layout::micro_hex_center_xz,
     readiness::{ReadinessSummary, derive_readiness},
-    selection::{MapSelection, SelectionResolved, map_tool_owns_attack},
-    simulation::SimulationResource,
+    selection::{
+        MapHoverResolved, MapSelection, PointerUiGeometryResolved, SelectionResolved,
+        map_tool_owns_attack,
+    },
+    simulation::{PresentationInvalidations, SimulationResource},
     terrain::elevation_to_world_height,
 };
 
@@ -21,6 +24,7 @@ const MARKER_HEIGHT: f32 = 42.0;
 const MARKER_WORLD_CLEARANCE: f32 = 1.15;
 const DETAIL_PANEL_WIDTH: f32 = 440.0;
 const DETAIL_PANEL_HEIGHT: f32 = 520.0;
+const DETAIL_PANEL_TOP: f32 = 144.0;
 const MAX_VISIBLE_PARTICIPANT_ROWS: usize = 22;
 
 pub(crate) struct CombatPresentationPlugin;
@@ -34,7 +38,10 @@ impl Plugin for CombatPresentationPlugin {
             .init_resource::<CombatPanelSettings>()
             .init_resource::<CombatPointerCapture>()
             .add_systems(Startup, setup_combat_presentation)
-            .add_systems(Update, maintain_combat_panel)
+            .add_systems(
+                Update,
+                maintain_combat_panel.after(crate::clock::AuthoritativeTick),
+            )
             .add_systems(
                 PostUpdate,
                 (
@@ -42,8 +49,10 @@ impl Plugin for CombatPresentationPlugin {
                     update_combat_marker_positions_and_input,
                 )
                     .chain()
-                    .after(TransformSystems::Propagate)
-                    .before(SelectionResolved),
+                    .after(bevy::camera::CameraUpdateSystems)
+                    .before(bevy::ui::UiSystems::Layout)
+                    .before(MapHoverResolved)
+                    .in_set(PointerUiGeometryResolved),
             )
             .add_systems(
                 PostUpdate,
@@ -53,7 +62,7 @@ impl Plugin for CombatPresentationPlugin {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Resource)]
-struct CombatVisibilityPolicy {
+pub(crate) struct CombatVisibilityPolicy {
     side_a_visible: bool,
     side_b_visible: bool,
 }
@@ -152,15 +161,21 @@ impl CombatPointerCapture {
     pub(crate) const fn blocks_map_pointer(&self) -> bool {
         self.hovered.is_some() || self.panel_hovered
     }
+
+    #[cfg(test)]
+    pub(crate) fn activate_for_test(&mut self) {
+        self.panel_hovered = true;
+    }
 }
 
 #[derive(Default, Resource)]
 struct CombatPresentationCache {
     marker_revision: u64,
     arrow_revision: u64,
-    arrow_structure_version: u64,
-    preview_ids: Vec<UnitId>,
+    preview_units: Vec<(UnitId, MicroHexCoord)>,
     preview_target: Option<MicroHexCoord>,
+    detail_unit_ids: Vec<UnitId>,
+    detail_unit_revision: u64,
     detail_key: Option<CombatDetailCacheKey>,
     marker_rebuild_count: u64,
     arrow_rebuild_count: u64,
@@ -173,7 +188,7 @@ struct CombatDetailCacheKey {
     pinned: bool,
     visible: bool,
     combat_revision: u64,
-    structure_version: u64,
+    unit_revision: u64,
     operational_revision: u64,
     policy: CombatVisibilityPolicy,
 }
@@ -211,6 +226,93 @@ struct MarkerHitRegion {
     id: CombatId,
     minimum: Vec2,
     maximum: Vec2,
+}
+
+impl MarkerHitRegion {
+    fn contains(self, cursor: Vec2) -> bool {
+        cursor.cmpge(self.minimum).all() && cursor.cmple(self.maximum).all()
+    }
+}
+
+fn projected_combat_marker_region(
+    id: CombatId,
+    screen_anchor: Vec2,
+    ui: crate::ui_theme::UiScaleContext,
+) -> MarkerHitRegion {
+    let size = ui
+        .ui_to_screen(Vec2::new(MARKER_WIDTH, MARKER_HEIGHT))
+        .unwrap_or(Vec2::new(MARKER_WIDTH, MARKER_HEIGHT));
+    let gap = ui.ui_to_screen(Vec2::splat(8.0)).map_or(8.0, |gap| gap.y);
+    let minimum = Vec2::new(
+        screen_anchor.x - size.x * 0.5,
+        screen_anchor.y - size.y - gap,
+    );
+    MarkerHitRegion {
+        id,
+        minimum,
+        maximum: minimum + size,
+    }
+}
+
+const fn combat_markers_own_input(tool: crate::toolbar::ActiveMapTool) -> bool {
+    !matches!(
+        tool,
+        crate::toolbar::ActiveMapTool::FrontLineDraw | crate::toolbar::ActiveMapTool::FrontLineEdit
+    )
+}
+
+fn cursor_over_detail_panel(cursor: Option<Vec2>, ui: crate::ui_theme::UiScaleContext) -> bool {
+    ui.contains_top_right(
+        cursor,
+        12.0,
+        DETAIL_PANEL_TOP,
+        DETAIL_PANEL_WIDTH,
+        DETAIL_PANEL_HEIGHT,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn cursor_over_current_combat_ui(
+    cursor: Option<Vec2>,
+    ui: crate::ui_theme::UiScaleContext,
+    camera: &Camera,
+    camera_transform: &GlobalTransform,
+    simulation: &SimulationResource,
+    policy: CombatVisibilityPolicy,
+    selected: &CombatPanelState,
+    map_tool: crate::toolbar::ActiveMapTool,
+) -> bool {
+    let panel_visible = selected.visible
+        && selected
+            .selected()
+            .and_then(|id| simulation.state().combat(id))
+            .is_some_and(|combat| policy.permits(combat.attacking_faction()));
+    if panel_visible && cursor_over_detail_panel(cursor, ui) {
+        return true;
+    }
+    if !combat_markers_own_input(map_tool) {
+        return false;
+    }
+    let Some(cursor) = cursor else {
+        return false;
+    };
+    combat_marker_views(simulation, policy)
+        .into_iter()
+        .any(|view| {
+            let Some(tile) = simulation.tile(view.target) else {
+                return false;
+            };
+            let center = micro_hex_center_xz(view.target);
+            let world = Vec3::new(
+                center.x,
+                elevation_to_world_height(tile.elevation()) + MARKER_WORLD_CLEARANCE,
+                center.y,
+            );
+            let Ok(screen) = camera.world_to_viewport(camera_transform, world) else {
+                return false;
+            };
+            projected_combat_marker_region(view.id, screen, ui).contains(cursor)
+        })
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -321,7 +423,7 @@ fn setup_combat_presentation(
         Node {
             position_type: PositionType::Absolute,
             right: px(12.0),
-            top: px(76.0),
+            top: px(DETAIL_PANEL_TOP),
             width: px(DETAIL_PANEL_WIDTH),
             height: px(DETAIL_PANEL_HEIGHT),
             padding: UiRect::all(px(10.0)),
@@ -380,7 +482,9 @@ fn sync_combat_markers(
 fn update_combat_marker_positions_and_input(
     mouse: Res<ButtonInput<MouseButton>>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    cameras: Query<(Entity, &Camera), With<Camera3d>>,
+    transform_helper: TransformHelper,
+    ui_scale: Option<Res<bevy::ui::UiScale>>,
     simulation: Res<SimulationResource>,
     policy: Res<CombatVisibilityPolicy>,
     mut selected: ResMut<CombatPanelState>,
@@ -396,13 +500,22 @@ fn update_combat_marker_positions_and_input(
         &mut BackgroundColor,
     )>,
 ) {
-    let Some((window, (camera, camera_transform))) =
-        windows.single().ok().zip(cameras.single().ok())
+    let Some((window, (camera_entity, camera))) = windows.single().ok().zip(cameras.single().ok())
     else {
         capture.hovered = None;
         capture.panel_hovered = false;
         return;
     };
+    let ui = crate::ui_theme::UiScaleContext::from_window(
+        window,
+        ui_scale.as_deref().map_or(1.0, |scale| scale.0),
+    );
+    let Ok(camera_transform) = transform_helper.compute_global_transform(camera_entity) else {
+        capture.hovered = None;
+        capture.panel_hovered = false;
+        return;
+    };
+    let marker_input_enabled = combat_markers_own_input(*map_tool);
     let mut regions = Vec::new();
     for (marker, mut node, mut visibility, _) in &mut markers {
         let Some(tile) = simulation.tile(marker.target) else {
@@ -415,53 +528,47 @@ fn update_combat_marker_positions_and_input(
             elevation_to_world_height(tile.elevation()) + MARKER_WORLD_CLEARANCE,
             center.y,
         );
-        let Ok(screen) = camera.world_to_viewport(camera_transform, world) else {
+        let Ok(screen) = camera.world_to_viewport(&camera_transform, world) else {
             *visibility = Visibility::Hidden;
             continue;
         };
-        let minimum = Vec2::new(
-            screen.x - MARKER_WIDTH * 0.5,
-            screen.y - MARKER_HEIGHT - 8.0,
-        );
-        node.left = px(minimum.x);
-        node.top = px(minimum.y);
+        let region = projected_combat_marker_region(marker.id, screen, ui);
+        let Some(minimum_ui) = ui.screen_to_ui(region.minimum) else {
+            *visibility = Visibility::Hidden;
+            continue;
+        };
+        node.left = px(minimum_ui.x);
+        node.top = px(minimum_ui.y);
         *visibility = Visibility::Visible;
-        regions.push(MarkerHitRegion {
-            id: marker.id,
-            minimum,
-            maximum: minimum + Vec2::new(MARKER_WIDTH, MARKER_HEIGHT),
-        });
+        regions.push(region);
     }
     regions.sort_unstable_by_key(|region| region.id);
-    capture.hovered = marker_at_cursor(window.cursor_position(), &regions);
+    capture.hovered = marker_input_enabled
+        .then(|| marker_at_cursor(window.cursor_position(), &regions))
+        .flatten();
     let selected_is_visible = selected.visible
         && selected
             .selected()
             .and_then(|id| simulation.state().combat(id))
             .is_some_and(|combat| policy.permits(combat.attacking_faction()));
-    capture.panel_hovered = selected_is_visible
-        && window.cursor_position().is_some_and(|cursor| {
-            cursor.x >= window.width() - DETAIL_PANEL_WIDTH - 12.0
-                && cursor.x <= window.width() - 12.0
-                && cursor.y >= 76.0
-                && cursor.y <= 76.0 + DETAIL_PANEL_HEIGHT
-        });
-    if mouse.just_pressed(MouseButton::Left) {
-        let cursor = window.cursor_position();
-        let panel_left = window.width() - DETAIL_PANEL_WIDTH - 12.0;
+    capture.panel_hovered =
+        selected_is_visible && cursor_over_detail_panel(window.cursor_position(), ui);
+    if mouse.just_pressed(MouseButton::Left) && marker_input_enabled {
+        let cursor = ui.cursor_to_ui(window.cursor_position());
+        let panel_left = ui.logical_size().x - DETAIL_PANEL_WIDTH - 12.0;
         let close_hovered = selected.visible
             && cursor.is_some_and(|cursor| {
-                cursor.x >= window.width() - 48.0
-                    && cursor.x <= window.width() - 12.0
-                    && cursor.y >= 76.0
-                    && cursor.y <= 112.0
+                cursor.x >= ui.logical_size().x - 48.0
+                    && cursor.x <= ui.logical_size().x - 12.0
+                    && cursor.y >= DETAIL_PANEL_TOP
+                    && cursor.y <= DETAIL_PANEL_TOP + 36.0
             });
         let pin_hovered = selected.visible
             && cursor.is_some_and(|cursor| {
                 cursor.x >= panel_left + DETAIL_PANEL_WIDTH - 104.0
                     && cursor.x < panel_left + DETAIL_PANEL_WIDTH - 48.0
-                    && cursor.y >= 76.0
-                    && cursor.y <= 112.0
+                    && cursor.y >= DETAIL_PANEL_TOP
+                    && cursor.y <= DETAIL_PANEL_TOP + 36.0
             });
         if close_hovered {
             selected.close();
@@ -496,6 +603,7 @@ fn update_combat_presentation(
     map_tool: Res<crate::toolbar::ActiveMapTool>,
     selected_combat: Res<CombatPanelState>,
     policy: Res<CombatVisibilityPolicy>,
+    invalidations: Option<Res<PresentationInvalidations>>,
     mut cache: ResMut<CombatPresentationCache>,
     mut layer: ResMut<CombatBatchLayer>,
     material: Res<CombatArrowMaterial>,
@@ -504,16 +612,22 @@ fn update_combat_presentation(
     mut details: CombatDetailQuery,
 ) {
     let revision = simulation.state().combat_revision();
-    let structure_version = simulation.structure_version();
     let preview_target = map_tool_owns_attack(*map_tool)
         .then(|| selection.hovered())
         .flatten();
     let preview_ids = attack_preview_units(&simulation, &selection, *map_tool);
+    let preview_units = preview_ids
+        .iter()
+        .filter_map(|unit_id| {
+            simulation
+                .unit(*unit_id)
+                .map(|unit| (*unit_id, unit.position()))
+        })
+        .collect::<Vec<_>>();
     if combat_arrows_need_rebuild(
         &cache,
         revision,
-        structure_version,
-        &preview_ids,
+        &preview_units,
         preview_target,
         policy.is_changed(),
     ) {
@@ -527,11 +641,9 @@ fn update_combat_presentation(
                 elevation_to_world_height(tile.elevation()) + 0.74,
                 target_xz.y,
             );
-            for unit_id in &preview_ids {
-                if let Some(unit) = simulation.unit(*unit_id) {
-                    let origin = micro_hex_center_xz(unit.position());
-                    geometry.push((Vec3::new(origin.x, end.y, origin.y), end));
-                }
+            for (_, coordinate) in &preview_units {
+                let origin = micro_hex_center_xz(*coordinate);
+                geometry.push((Vec3::new(origin.x, end.y, origin.y), end));
             }
         }
         let change = layer.0.apply(combat_geometry(&geometry), &mut meshes);
@@ -561,12 +673,23 @@ fn update_combat_presentation(
             }
         }
         cache.arrow_revision = revision;
-        cache.arrow_structure_version = structure_version;
-        cache.preview_ids = preview_ids;
+        cache.preview_units = preview_units;
         cache.preview_target = preview_target;
         cache.arrow_rebuild_count = cache.arrow_rebuild_count.saturating_add(1);
     }
 
+    let detail_unit_ids = combat_detail_unit_ids(&simulation, selected_combat.selected());
+    if cache.detail_unit_ids != detail_unit_ids {
+        cache.detail_unit_ids = detail_unit_ids;
+        cache.detail_unit_revision = cache.detail_unit_revision.saturating_add(1);
+    } else if invalidations.as_deref().is_some_and(|invalidations| {
+        invalidations
+            .changed_units()
+            .iter()
+            .any(|unit_id| cache.detail_unit_ids.binary_search(unit_id).is_ok())
+    }) {
+        cache.detail_unit_revision = cache.detail_unit_revision.saturating_add(1);
+    }
     let operational_revision = simulation
         .state()
         .oob()
@@ -576,7 +699,7 @@ fn update_combat_presentation(
         pinned: selected_combat.pinned,
         visible: selected_combat.visible,
         combat_revision: revision,
-        structure_version: simulation.structure_version(),
+        unit_revision: cache.detail_unit_revision,
         operational_revision,
         policy: *policy,
     };
@@ -641,23 +764,39 @@ fn marker_at_cursor(cursor: Option<Vec2>, regions: &[MarkerHitRegion]) -> Option
     let cursor = cursor?;
     regions
         .iter()
-        .find(|region| cursor.cmpge(region.minimum).all() && cursor.cmple(region.maximum).all())
+        .find(|region| region.contains(cursor))
         .map(|region| region.id)
 }
 
 fn combat_arrows_need_rebuild(
     cache: &CombatPresentationCache,
     revision: u64,
-    structure_version: u64,
-    preview_ids: &[UnitId],
+    preview_units: &[(UnitId, MicroHexCoord)],
     preview_target: Option<MicroHexCoord>,
     policy_changed: bool,
 ) -> bool {
     policy_changed
         || cache.arrow_revision != revision
-        || cache.arrow_structure_version != structure_version
-        || cache.preview_ids != preview_ids
+        || cache.preview_units != preview_units
         || cache.preview_target != preview_target
+}
+
+fn combat_detail_unit_ids(
+    simulation: &SimulationResource,
+    selected: Option<CombatId>,
+) -> Vec<UnitId> {
+    let mut ids = selected
+        .and_then(|id| simulation.state().combat(id))
+        .map_or_else(Vec::new, |combat| {
+            combat
+                .attackers()
+                .chain(combat.defenders())
+                .map(CombatParticipant::unit_id)
+                .collect()
+        });
+    ids.sort_unstable();
+    ids.dedup();
+    ids
 }
 
 fn attack_preview_units(
@@ -1051,32 +1190,28 @@ mod tests {
     fn marker_and_detail_rebuild_keys_are_revision_driven() {
         let cache = CombatPresentationCache {
             arrow_revision: 7,
-            arrow_structure_version: 11,
-            preview_ids: vec![UnitId::new(2)],
+            preview_units: vec![(UnitId::new(2), MicroHexCoord::new(0, 0))],
             preview_target: Some(MicroHexCoord::new(1, 0)),
             ..default()
         };
         assert!(!combat_arrows_need_rebuild(
             &cache,
             7,
-            11,
-            &[UnitId::new(2)],
+            &[(UnitId::new(2), MicroHexCoord::new(0, 0))],
             Some(MicroHexCoord::new(1, 0)),
             false
         ));
         assert!(combat_arrows_need_rebuild(
             &cache,
             8,
-            11,
-            &[UnitId::new(2)],
+            &[(UnitId::new(2), MicroHexCoord::new(0, 0))],
             Some(MicroHexCoord::new(1, 0)),
             false
         ));
         assert!(combat_arrows_need_rebuild(
             &cache,
             7,
-            12,
-            &[UnitId::new(2)],
+            &[(UnitId::new(2), MicroHexCoord::new(0, 1))],
             Some(MicroHexCoord::new(1, 0)),
             false
         ));
@@ -1163,6 +1298,98 @@ mod tests {
             }
             .blocks_map_pointer()
         );
+    }
+
+    #[test]
+    fn projected_marker_hit_region_matches_scaled_visual_at_supported_viewports() {
+        for (viewport, scale) in [
+            (Vec2::new(1280.0, 720.0), 0.75),
+            (Vec2::new(1920.0, 1080.0), 1.0),
+            (Vec2::new(3840.0, 2160.0), 2.0),
+        ] {
+            let ui = crate::ui_theme::UiScaleContext::new(viewport, scale);
+            let anchor = viewport * 0.5;
+            let region = projected_combat_marker_region(CombatId::new(7), anchor, ui);
+            let expected_size = Vec2::new(MARKER_WIDTH, MARKER_HEIGHT) * scale;
+            let expected_gap = 8.0 * scale;
+
+            assert!(((region.maximum - region.minimum) - expected_size).length() < 0.000_1);
+            assert!(
+                (region.minimum
+                    - Vec2::new(
+                        anchor.x - expected_size.x * 0.5,
+                        anchor.y - expected_size.y - expected_gap,
+                    ))
+                .length()
+                    < 0.000_1
+            );
+            let visual_minimum = ui
+                .screen_to_ui(region.minimum)
+                .and_then(|minimum| ui.ui_to_screen(minimum))
+                .expect("a finite marker corner round-trips through authored UI space");
+            assert!((visual_minimum - region.minimum).length() < 0.000_1);
+            assert_eq!(
+                marker_at_cursor(Some((region.minimum + region.maximum) * 0.5), &[region]),
+                Some(CombatId::new(7))
+            );
+            assert_eq!(
+                marker_at_cursor(
+                    Some(Vec2::new(region.maximum.x + 0.01, region.maximum.y)),
+                    &[region],
+                ),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn frontline_tools_exclusively_own_pointer_input_over_combat_markers() {
+        assert!(!combat_markers_own_input(
+            crate::toolbar::ActiveMapTool::FrontLineDraw
+        ));
+        assert!(!combat_markers_own_input(
+            crate::toolbar::ActiveMapTool::FrontLineEdit
+        ));
+        assert!(combat_markers_own_input(
+            crate::toolbar::ActiveMapTool::None
+        ));
+        assert!(combat_markers_own_input(
+            crate::toolbar::ActiveMapTool::Move
+        ));
+        assert!(combat_markers_own_input(
+            crate::toolbar::ActiveMapTool::Attack
+        ));
+    }
+
+    #[test]
+    fn combat_detail_panel_does_not_cover_clock_controls_at_supported_scales() {
+        for (viewport, scale) in [
+            (Vec2::new(1280.0, 720.0), 0.75),
+            (Vec2::new(1920.0, 1080.0), 1.0),
+            (Vec2::new(3840.0, 2160.0), 2.0),
+        ] {
+            let ui = crate::ui_theme::UiScaleContext::new(viewport, scale);
+            let clock_button = ui
+                .ui_to_screen(Vec2::new(ui.logical_size().x - 100.0, 94.0))
+                .unwrap();
+            assert!(crate::clock::cursor_over_clock_panel(
+                Some(clock_button),
+                ui
+            ));
+            assert!(!cursor_over_detail_panel(Some(clock_button), ui));
+
+            let detail_header = ui
+                .ui_to_screen(Vec2::new(
+                    ui.logical_size().x - DETAIL_PANEL_WIDTH * 0.5 - 12.0,
+                    DETAIL_PANEL_TOP + 18.0,
+                ))
+                .unwrap();
+            assert!(cursor_over_detail_panel(Some(detail_header), ui));
+            assert!(!crate::clock::cursor_over_clock_panel(
+                Some(detail_header),
+                ui
+            ));
+        }
     }
 
     #[test]

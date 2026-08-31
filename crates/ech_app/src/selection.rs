@@ -1,5 +1,8 @@
 use bevy::{
-    ecs::system::SystemParam, prelude::*, transform::TransformSystems, window::PrimaryWindow,
+    ecs::system::SystemParam,
+    prelude::*,
+    transform::{TransformSystems, helper::TransformHelper},
+    window::PrimaryWindow,
 };
 use ech_core::MicroHexCoord;
 use ech_sim::{FactionId, FormationKind, GameCommand, Unit, UnitId, UnitRole};
@@ -14,15 +17,27 @@ use crate::{
 
 const DRAG_THRESHOLD: f32 = 6.0;
 const STACK_TRAY_WIDTH: f32 = 390.0;
-const STACK_TRAY_HEADER_HEIGHT: f32 = 26.0;
+const STACK_TRAY_HEADER_HEIGHT: f32 = 25.0;
 const STACK_TRAY_ROW_HEIGHT: f32 = 25.0;
-const STACK_TRAY_READINESS_HEIGHT: f32 = 48.0;
+const STACK_TRAY_READINESS_HEIGHT: f32 = 50.0;
 const STACK_TRAY_OFFSET: Vec2 = Vec2::new(42.0, -24.0);
 
 pub(crate) struct MapSelectionPlugin;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, SystemSet)]
 pub(crate) struct SelectionResolved;
+
+/// The current frame's map hover has been projected and pointer blockers applied.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, SystemSet)]
+pub(crate) struct MapHoverResolved;
+
+/// The active map tool has consumed the current frame's pointer input.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, SystemSet)]
+pub(crate) struct MapToolInputResolved;
+
+/// Screen-space combat markers and stack trays have current-frame positions and hit regions.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, SystemSet)]
+pub(crate) struct PointerUiGeometryResolved;
 
 /// Returns whether the active map tool owns movement preview and right-click input.
 pub(crate) const fn map_tool_owns_movement(tool: crate::toolbar::ActiveMapTool) -> bool {
@@ -39,24 +54,47 @@ impl Plugin for MapSelectionPlugin {
         app.init_resource::<MapSelection>()
             .init_resource::<DragSelection>()
             .init_resource::<StackTrayState>()
+            .configure_sets(
+                PostUpdate,
+                (MapHoverResolved, MapToolInputResolved, SelectionResolved).chain(),
+            )
             .add_systems(Startup, setup_selection)
             .add_systems(
                 PostUpdate,
-                (
-                    select_stack_tray_row,
-                    update_hovered_hex,
-                    update_pointer_selection,
-                    update_stack_tray,
-                )
-                    .chain()
+                update_stack_tray
+                    .after(bevy::camera::CameraUpdateSystems)
+                    .before(bevy::ui::UiSystems::Layout)
+                    .before(select_stack_tray_row)
+                    .in_set(PointerUiGeometryResolved),
+            )
+            .add_systems(
+                PostUpdate,
+                update_drag_selection_box
+                    .after(PointerUiGeometryResolved)
+                    .before(bevy::ui::UiSystems::Layout),
+            )
+            .add_systems(
+                PostUpdate,
+                select_stack_tray_row
+                    .after(update_stack_tray)
+                    .before(MapHoverResolved),
+            )
+            .add_systems(
+                PostUpdate,
+                update_hovered_hex
                     .after(TransformSystems::Propagate)
-                    .in_set(SelectionResolved),
+                    .in_set(MapHoverResolved),
+            )
+            .add_systems(
+                PostUpdate,
+                resolve_pointer_selection.in_set(SelectionResolved),
             )
             .add_systems(
                 PostUpdate,
                 (queue_movement_commands, update_selection_readout)
                     .chain()
-                    .after(SelectionResolved),
+                    .after(SelectionResolved)
+                    .in_set(crate::clock::GameplayCommandCollection::Map),
             );
     }
 }
@@ -282,13 +320,101 @@ impl StackTrayRect {
     }
 }
 
+fn stack_tray_height(row_count: usize) -> f32 {
+    STACK_TRAY_HEADER_HEIGHT
+        + row_count as f32 * STACK_TRAY_ROW_HEIGHT
+        + STACK_TRAY_READINESS_HEIGHT
+}
+
+fn current_stack_tray_rect(
+    camera: &Camera,
+    camera_transform: &GlobalTransform,
+    ui: crate::ui_theme::UiScaleContext,
+    selection: &MapSelection,
+    simulation: &SimulationResource,
+) -> Option<StackTrayRect> {
+    let coordinate = selection.selected?;
+    let occupants = simulation.state().occupants_at(coordinate);
+    if occupants.len() < 2 {
+        return None;
+    }
+    let representative = occupants.last().and_then(|id| simulation.unit(*id))?;
+    let world_position = unit_world_position(representative, simulation.state())?;
+    let projected = camera
+        .world_to_viewport(camera_transform, world_position)
+        .ok()
+        .and_then(|point| ui.screen_to_ui(point))?;
+    let logical_size = ui.logical_size();
+    let height = stack_tray_height(occupants.len());
+    let left = (projected.x + STACK_TRAY_OFFSET.x)
+        .clamp(0.0, (logical_size.x - STACK_TRAY_WIDTH).max(0.0));
+    let top = (projected.y + STACK_TRAY_OFFSET.y).clamp(0.0, (logical_size.y - height).max(0.0));
+    Some(StackTrayRect {
+        min: Vec2::new(left, top),
+        max: Vec2::new(left + STACK_TRAY_WIDTH, top + height),
+    })
+}
+
+pub(crate) fn cursor_over_current_stack_tray(
+    cursor: Option<Vec2>,
+    camera: &Camera,
+    camera_transform: &GlobalTransform,
+    ui: crate::ui_theme::UiScaleContext,
+    selection: &MapSelection,
+    simulation: &SimulationResource,
+) -> bool {
+    ui.cursor_to_ui(cursor).is_some_and(|point| {
+        current_stack_tray_rect(camera, camera_transform, ui, selection, simulation)
+            .is_some_and(|rect| rect.contains(point))
+    })
+}
+
+fn hide_stack_tray(tray: &mut StackTrayState, visibility: &mut Visibility) {
+    tray.rect = None;
+    tray.rows.clear();
+    tray.readiness_coordinate = None;
+    tray.readiness_ids.clear();
+    tray.readiness.clear();
+    *visibility = Visibility::Hidden;
+}
+
+fn stack_readiness_needs_refresh(
+    tray: &StackTrayState,
+    coordinate: MicroHexCoord,
+    occupant_ids: &[UnitId],
+    invalidations: &PresentationInvalidations,
+) -> bool {
+    tray.readiness_coordinate != Some(coordinate)
+        || tray.readiness_ids != occupant_ids
+        || invalidations
+            .changed_units()
+            .iter()
+            .any(|id| tray.readiness_ids.binary_search(id).is_ok())
+}
+
 #[derive(Clone, Debug, Default, Resource)]
-struct StackTrayState {
+pub(crate) struct StackTrayState {
     rect: Option<StackTrayRect>,
     rows: Vec<UnitId>,
     readiness_coordinate: Option<MicroHexCoord>,
     readiness_ids: Vec<UnitId>,
     readiness: String,
+}
+
+impl StackTrayState {
+    pub(crate) fn blocks_map_pointer(
+        &self,
+        cursor: Option<Vec2>,
+        ui: crate::ui_theme::UiScaleContext,
+    ) -> bool {
+        ui.cursor_to_ui(cursor)
+            .is_some_and(|point| self.rect.is_some_and(|rect| rect.contains(point)))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn activate_for_test(&mut self, min: Vec2, max: Vec2) {
+        self.rect = Some(StackTrayRect { min, max });
+    }
 }
 
 #[derive(Component)]
@@ -308,20 +434,24 @@ fn pointer_release(start: Vec2, end: Vec2) -> PointerRelease {
     }
 }
 
+fn scaled_pointer_release(
+    start: Vec2,
+    end: Vec2,
+    ui: crate::ui_theme::UiScaleContext,
+) -> PointerRelease {
+    let start = ui.screen_to_ui(start).unwrap_or(start);
+    let end = ui.screen_to_ui(end).unwrap_or(end);
+    pointer_release(start, end)
+}
+
 fn cursor_over_ui(
     cursor: Option<Vec2>,
-    width: f32,
-    height: f32,
     panel: &crate::oob_panel::OobPanelState,
     stack_tray: Option<&StackTrayState>,
-    ui_scale: f32,
+    ui: crate::ui_theme::UiScaleContext,
 ) -> bool {
-    crate::operational_ui::cursor_over_operational_ui(cursor, width, height, panel, ui_scale)
-        || cursor.is_some_and(|point| {
-            stack_tray
-                .and_then(|tray| tray.rect)
-                .is_some_and(|rect| rect.contains(point))
-        })
+    crate::operational_ui::cursor_over_operational_ui(cursor, panel, ui)
+        || stack_tray.is_some_and(|tray| tray.blocks_map_pointer(cursor, ui))
 }
 
 fn apply_click(selection: &mut MapSelection, simulation: &SimulationResource, additive: bool) {
@@ -422,12 +552,13 @@ fn setup_selection(mut commands: Commands) {
             font_size: FontSize::Px(15.0),
             ..default()
         },
+        bevy::text::LineHeight::Px(STACK_TRAY_ROW_HEIGHT),
         TextColor(Color::WHITE),
         BackgroundColor(Color::srgba(0.025, 0.035, 0.05, 0.94)),
         Node {
             position_type: PositionType::Absolute,
             width: px(STACK_TRAY_WIDTH),
-            padding: UiRect::all(px(6.0)),
+            padding: UiRect::horizontal(px(6.0)),
             ..default()
         },
         Visibility::Hidden,
@@ -435,9 +566,11 @@ fn setup_selection(mut commands: Commands) {
     ));
 }
 
+#[allow(clippy::too_many_arguments)]
 fn select_stack_tray_row(
     mouse: Res<ButtonInput<MouseButton>>,
     windows: Query<&Window, With<PrimaryWindow>>,
+    ui_scale: Option<Res<bevy::ui::UiScale>>,
     tray: Res<StackTrayState>,
     simulation: Res<SimulationResource>,
     mut selection: ResMut<MapSelection>,
@@ -447,7 +580,18 @@ fn select_stack_tray_row(
     if !mouse.just_pressed(MouseButton::Left) {
         return;
     }
-    let Some(cursor) = windows.single().ok().and_then(Window::cursor_position) else {
+    let Some((window, cursor)) = windows
+        .single()
+        .ok()
+        .and_then(|window| window.cursor_position().map(|cursor| (window, cursor)))
+    else {
+        return;
+    };
+    let ui = crate::ui_theme::UiScaleContext::from_window(
+        window,
+        ui_scale.as_deref().map_or(1.0, |scale| scale.0),
+    );
+    let Some(cursor) = ui.screen_to_ui(cursor) else {
         return;
     };
     let Some(row) = tray
@@ -470,12 +614,15 @@ fn select_stack_tray_row(
     context.activate_unit_selection(true);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn update_stack_tray(
     windows: Query<&Window, With<PrimaryWindow>>,
-    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    cameras: Query<(Entity, &Camera), With<Camera3d>>,
+    transform_helper: TransformHelper,
     selection: Res<MapSelection>,
     simulation: Res<SimulationResource>,
     invalidations: Res<PresentationInvalidations>,
+    ui_scale: Option<Res<bevy::ui::UiScale>>,
     mut tray: ResMut<StackTrayState>,
     mut displays: Query<(&mut Text, &mut Node, &mut Visibility), With<StackTray>>,
 ) {
@@ -483,44 +630,36 @@ fn update_stack_tray(
         return;
     };
     let Some(coordinate) = selection.selected else {
-        tray.rect = None;
-        tray.rows.clear();
-        *visibility = Visibility::Hidden;
+        hide_stack_tray(&mut tray, &mut visibility);
         return;
     };
     let occupants = simulation.state().occupants_at(coordinate);
     if occupants.len() < 2 {
-        tray.rect = None;
-        tray.rows.clear();
-        *visibility = Visibility::Hidden;
+        hide_stack_tray(&mut tray, &mut visibility);
         return;
     }
-    let Some((window, (camera, camera_transform))) =
-        windows.single().ok().zip(cameras.single().ok())
+    let Some((window, (camera_entity, camera))) = windows.single().ok().zip(cameras.single().ok())
     else {
+        hide_stack_tray(&mut tray, &mut visibility);
         return;
     };
-    let Some(representative) = occupants.last().and_then(|id| simulation.unit(*id)) else {
+    let Ok(camera_transform) = transform_helper.compute_global_transform(camera_entity) else {
+        hide_stack_tray(&mut tray, &mut visibility);
         return;
     };
-    let Some(world_position) = unit_world_position(representative, simulation.state()) else {
+    let ui = crate::ui_theme::UiScaleContext::from_window(
+        window,
+        ui_scale.as_deref().map_or(1.0, |scale| scale.0),
+    );
+    let Some(rect) =
+        current_stack_tray_rect(camera, &camera_transform, ui, &selection, &simulation)
+    else {
+        hide_stack_tray(&mut tray, &mut visibility);
         return;
     };
-    let Ok(projected) = camera.world_to_viewport(camera_transform, world_position) else {
-        tray.rect = None;
-        *visibility = Visibility::Hidden;
-        return;
-    };
-
-    let height = STACK_TRAY_HEADER_HEIGHT
-        + occupants.len() as f32 * STACK_TRAY_ROW_HEIGHT
-        + STACK_TRAY_READINESS_HEIGHT;
-    let left = (projected.x + STACK_TRAY_OFFSET.x).clamp(0.0, window.width() - STACK_TRAY_WIDTH);
-    let top = (projected.y + STACK_TRAY_OFFSET.y).clamp(0.0, window.height() - height);
-    let rect = StackTrayRect {
-        min: Vec2::new(left, top),
-        max: Vec2::new(left + STACK_TRAY_WIDTH, top + height),
-    };
+    let left = rect.min.x;
+    let top = rect.min.y;
+    let height = rect.max.y - rect.min.y;
     let rows = occupants.iter().rev().copied().collect::<Vec<_>>();
     let mut output = format!("STACK {}\n", rows.len());
     for unit_id in &rows {
@@ -544,12 +683,8 @@ fn update_stack_tray(
         ));
     }
     let readiness_ids = occupants.to_vec();
-    let readiness_changed = tray.readiness_coordinate != Some(coordinate)
-        || tray.readiness_ids != readiness_ids
-        || invalidations
-            .changed_units()
-            .iter()
-            .any(|id| tray.readiness_ids.binary_search(id).is_ok());
+    let readiness_changed =
+        stack_readiness_needs_refresh(&tray, coordinate, &readiness_ids, &invalidations);
     if readiness_changed {
         tray.readiness = readiness_text(derive_readiness(
             simulation.state(),
@@ -617,11 +752,12 @@ fn update_hovered_hex(
             }
             if cursor_over_ui(
                 Some(cursor),
-                window.width(),
-                window.height(),
                 &panel,
                 stack_tray.as_deref(),
-                ui_scale.as_deref().map_or(1.0, |scale| scale.0),
+                crate::ui_theme::UiScaleContext::from_window(
+                    window,
+                    ui_scale.as_deref().map_or(1.0, |scale| scale.0),
+                ),
             ) {
                 return None;
             }
@@ -635,45 +771,40 @@ fn update_hovered_hex(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn update_pointer_selection(
+fn update_drag_selection_box(
     mouse: Res<ButtonInput<MouseButton>>,
-    keyboard: Res<ButtonInput<KeyCode>>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     panel: Res<crate::oob_panel::OobPanelState>,
     stack_tray: Option<Res<StackTrayState>>,
     combat_capture: Option<Res<crate::combat::CombatPointerCapture>>,
     front_line_capture: Option<Res<crate::frontline::FrontLinePointerCapture>>,
+    front_line_tool: Option<Res<crate::frontline::FrontLineToolState>>,
     toolbar_capture: Option<Res<crate::toolbar::ToolbarPointerCapture>>,
     ui_scale: Option<Res<bevy::ui::UiScale>>,
-    simulation: Res<SimulationResource>,
-    mut selection: ResMut<MapSelection>,
     mut drag: ResMut<DragSelection>,
     mut boxes: Query<(&mut Node, &mut Visibility), With<SelectionBox>>,
-    mut inspector: Option<ResMut<crate::operational_ui::InspectorState>>,
-    mut context: SelectionContext,
 ) {
     let Ok(window) = windows.single() else {
         return;
     };
     let cursor = window.cursor_position();
+    let ui = crate::ui_theme::UiScaleContext::from_window(
+        window,
+        ui_scale.as_deref().map_or(1.0, |scale| scale.0),
+    );
     let over_ui = combat_capture
         .as_deref()
         .is_some_and(crate::combat::CombatPointerCapture::blocks_map_pointer)
         || front_line_capture
             .as_deref()
             .is_some_and(|capture| capture.blocks_map_pointer())
+        || front_line_tool
+            .as_deref()
+            .is_some_and(crate::frontline::FrontLineToolState::blocks_map_orders)
         || toolbar_capture
             .as_deref()
             .is_some_and(crate::toolbar::ToolbarPointerCapture::blocks_map_pointer)
-        || cursor_over_ui(
-            cursor,
-            window.width(),
-            window.height(),
-            &panel,
-            stack_tray.as_deref(),
-            ui_scale.as_deref().map_or(1.0, |scale| scale.0),
-        );
+        || cursor_over_ui(cursor, &panel, stack_tray.as_deref(), ui);
     if mouse.just_pressed(MouseButton::Left) && !over_ui {
         drag.start = cursor;
         drag.current = cursor;
@@ -683,11 +814,17 @@ fn update_pointer_selection(
     }
 
     if let Ok((mut node, mut visibility)) = boxes.single_mut() {
+        if mouse.just_released(MouseButton::Left) {
+            *visibility = Visibility::Hidden;
+            return;
+        }
         if let (Some(start), Some(current)) = (drag.start, drag.current)
-            && pointer_release(start, current) == PointerRelease::Box
+            && scaled_pointer_release(start, current, ui) == PointerRelease::Box
         {
             let min = start.min(current);
             let max = start.max(current);
+            let min = ui.screen_to_ui(min).unwrap_or(min);
+            let max = ui.screen_to_ui(max).unwrap_or(max);
             node.left = px(min.x);
             node.top = px(min.y);
             node.width = px(max.x - min.x);
@@ -697,18 +834,48 @@ fn update_pointer_selection(
             *visibility = Visibility::Hidden;
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_pointer_selection(
+    mouse: Res<ButtonInput<MouseButton>>,
+    keyboard: Res<ButtonInput<KeyCode>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    front_line_capture: Option<Res<crate::frontline::FrontLinePointerCapture>>,
+    ui_scale: Option<Res<bevy::ui::UiScale>>,
+    simulation: Res<SimulationResource>,
+    mut selection: ResMut<MapSelection>,
+    mut drag: ResMut<DragSelection>,
+    mut inspector: Option<ResMut<crate::operational_ui::InspectorState>>,
+    mut context: SelectionContext,
+) {
+    if mouse.just_pressed(MouseButton::Left)
+        && front_line_capture
+            .as_deref()
+            .is_some_and(|capture| capture.blocks_map_pointer())
+    {
+        drag.start = None;
+        drag.current = None;
+        return;
+    }
 
     if !mouse.just_released(MouseButton::Left) {
         return;
     }
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    let cursor = window.cursor_position();
+    let ui = crate::ui_theme::UiScaleContext::from_window(
+        window,
+        ui_scale.as_deref().map_or(1.0, |scale| scale.0),
+    );
     let (Some(start), Some(end)) = (drag.start.take(), drag.current.take().or(cursor)) else {
         return;
     };
-    if let Ok((_, mut visibility)) = boxes.single_mut() {
-        *visibility = Visibility::Hidden;
-    }
     let additive = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
-    match pointer_release(start, end) {
+    match scaled_pointer_release(start, end, ui) {
         PointerRelease::Click => {
             apply_click(&mut selection, &simulation, additive);
             if let Some(inspector) = inspector.as_deref_mut() {
@@ -770,11 +937,12 @@ fn queue_movement_commands(
             || windows.single().ok().is_some_and(|window| {
                 cursor_over_ui(
                     window.cursor_position(),
-                    window.width(),
-                    window.height(),
                     &panel,
                     stack_tray.as_deref(),
-                    ui_scale.as_deref().map_or(1.0, |scale| scale.0),
+                    crate::ui_theme::UiScaleContext::from_window(
+                        window,
+                        ui_scale.as_deref().map_or(1.0, |scale| scale.0),
+                    ),
                 )
             });
         if !blocked && let Some(destination) = selection.hovered {
@@ -1071,6 +1239,63 @@ mod tests {
     }
 
     #[test]
+    fn stack_tray_text_metrics_match_manual_hit_regions_at_supported_scales() {
+        let mut app = App::new();
+        app.add_systems(Startup, setup_selection);
+        app.update();
+        let mut query = app
+            .world_mut()
+            .query_filtered::<(&bevy::text::LineHeight, &Node), With<StackTray>>();
+        let (line_height, node) = query.single(app.world()).unwrap();
+        assert_eq!(
+            *line_height,
+            bevy::text::LineHeight::Px(STACK_TRAY_ROW_HEIGHT)
+        );
+        assert_eq!(node.width, px(STACK_TRAY_WIDTH));
+        assert_eq!(node.padding.top, px(0.0));
+        assert_eq!(node.padding.bottom, px(0.0));
+
+        let logical_height = stack_tray_height(3);
+        assert_eq!(logical_height, 150.0);
+        for (viewport, scale) in [
+            (Vec2::new(1280.0, 720.0), 0.75),
+            (Vec2::new(1920.0, 1080.0), 1.0),
+            (Vec2::new(3840.0, 2160.0), 2.0),
+        ] {
+            let ui = crate::ui_theme::UiScaleContext::new(viewport, scale);
+            assert_eq!(
+                ui.ui_to_screen(Vec2::new(STACK_TRAY_WIDTH, logical_height)),
+                Some(Vec2::new(STACK_TRAY_WIDTH * scale, logical_height * scale))
+            );
+        }
+    }
+
+    #[test]
+    fn hidden_stack_tray_refreshes_readiness_when_the_same_stack_reopens() {
+        let coordinate = MicroHexCoord::new(2, -1);
+        let occupants = vec![UnitId::new(3), UnitId::new(9)];
+        let mut tray = StackTrayState {
+            readiness_coordinate: Some(coordinate),
+            readiness_ids: occupants.clone(),
+            readiness: "old readiness".to_owned(),
+            ..default()
+        };
+        let mut visibility = Visibility::Visible;
+        hide_stack_tray(&mut tray, &mut visibility);
+        assert_eq!(visibility, Visibility::Hidden);
+        assert!(tray.readiness.is_empty());
+
+        let mut invalidations = PresentationInvalidations::default();
+        invalidations.mark_unit(UnitId::new(9));
+        assert!(stack_readiness_needs_refresh(
+            &tray,
+            coordinate,
+            &occupants,
+            &invalidations,
+        ));
+    }
+
+    #[test]
     fn box_selection_is_applied_only_on_release_and_small_motion_is_a_click() {
         let mut drag = DragSelection {
             start: Some(Vec2::new(10.0, 10.0)),
@@ -1087,6 +1312,48 @@ mod tests {
             pointer_release(drag.start.unwrap(), drag.current.unwrap()),
             PointerRelease::Click
         );
+
+        let start = Vec2::new(20.0, 20.0);
+        let end = Vec2::new(30.0, 20.0);
+        assert_eq!(
+            scaled_pointer_release(
+                start,
+                end,
+                crate::ui_theme::UiScaleContext::new(Vec2::new(1920.0, 1080.0), 1.0),
+            ),
+            PointerRelease::Box
+        );
+        assert_eq!(
+            scaled_pointer_release(
+                start,
+                end,
+                crate::ui_theme::UiScaleContext::new(Vec2::new(3840.0, 2160.0), 2.0),
+            ),
+            PointerRelease::Click
+        );
+    }
+
+    #[test]
+    fn drag_threshold_uses_authored_ui_distance_at_supported_viewports() {
+        for (viewport, scale) in [
+            (Vec2::new(1280.0, 720.0), 0.75),
+            (Vec2::new(1920.0, 1080.0), 1.0),
+            (Vec2::new(3840.0, 2160.0), 2.0),
+        ] {
+            let ui = crate::ui_theme::UiScaleContext::new(viewport, scale);
+            let start = viewport * 0.25;
+            let threshold_end = start + Vec2::X * DRAG_THRESHOLD * scale;
+            let beyond_threshold = threshold_end + Vec2::X * 0.1;
+
+            assert_eq!(
+                scaled_pointer_release(start, threshold_end, ui),
+                PointerRelease::Click
+            );
+            assert_eq!(
+                scaled_pointer_release(start, beyond_threshold, ui),
+                PointerRelease::Box
+            );
+        }
     }
 
     #[test]
@@ -1374,12 +1641,13 @@ mod tests {
         window.resolution.set(1280.0, 720.0);
         window.set_physical_cursor_position(Some(bevy::math::DVec2::new(200.0, 200.0)));
         app.world_mut().spawn((window, PrimaryWindow));
-        app.add_systems(Update, update_pointer_selection);
+        app.add_systems(Update, update_drag_selection_box);
 
         app.world_mut()
             .resource_mut::<ButtonInput<MouseButton>>()
             .press(MouseButton::Left);
         app.update();
         assert!(app.world().resource::<MapSelection>().units().is_empty());
+        assert!(app.world().resource::<DragSelection>().start.is_none());
     }
 }

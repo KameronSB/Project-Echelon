@@ -6,6 +6,7 @@ use ech_sim::{TravelTicks, reachable_area};
 
 use crate::{
     map_layout::{HEX_SIDE, SQRT_3, micro_hex_center_xz},
+    movement::{MovementQueryStamp, MovementSubjectStamp},
     selection::{SelectionResolved, map_tool_owns_movement},
     simulation::SimulationResource,
     terrain::elevation_to_world_height,
@@ -189,7 +190,8 @@ struct ReachabilityOverlay {
 struct ReachabilityCache {
     movement_tool_active: bool,
     selected_unit: Option<ech_sim::UnitId>,
-    structure_version: u64,
+    query_stamp: MovementQueryStamp,
+    subject_stamp: MovementSubjectStamp,
     band_version: u64,
 }
 
@@ -209,13 +211,15 @@ fn update_reachability_overlay(
     let selected_unit = movement_tool_active
         .then(|| selection.single_selected_unit())
         .flatten();
-    let structure_version = simulation.structure_version();
+    let query_stamp = MovementQueryStamp::from_state(simulation.state());
+    let subject_stamp = MovementSubjectStamp::from_state(simulation.state(), selected_unit);
     let band_version = bands.version();
 
     let needs_rebuild = cache.movement_tool_active != movement_tool_active
         || (movement_tool_active
             && (cache.selected_unit != selected_unit
-                || cache.structure_version != structure_version
+                || cache.query_stamp != query_stamp
+                || cache.subject_stamp != subject_stamp
                 || cache.band_version != band_version
                 || bands.is_changed()));
 
@@ -225,7 +229,8 @@ fn update_reachability_overlay(
 
     cache.movement_tool_active = movement_tool_active;
     cache.selected_unit = selected_unit;
-    cache.structure_version = structure_version;
+    cache.query_stamp = query_stamp;
+    cache.subject_stamp = subject_stamp;
     cache.band_version = band_version;
 
     // Despawn old overlays.

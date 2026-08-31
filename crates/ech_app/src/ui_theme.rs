@@ -11,6 +11,106 @@ impl Plugin for OperationalUiThemePlugin {
     }
 }
 
+/// One conversion boundary between Bevy viewport pixels and authored UI
+/// coordinates. `UiScale` scales every `Val::Px`, while window cursors and
+/// camera projection use unscaled viewport pixels; manual hit testing and
+/// projection-driven UI must therefore pass through this type.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct UiScaleContext {
+    viewport_size: Vec2,
+    scale: f32,
+}
+
+impl UiScaleContext {
+    pub(crate) fn new(viewport_size: Vec2, scale: f32) -> Self {
+        let viewport_size =
+            if viewport_size.is_finite() && viewport_size.x > 0.0 && viewport_size.y > 0.0 {
+                viewport_size
+            } else {
+                Vec2::ONE
+            };
+        let scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
+        Self {
+            viewport_size,
+            scale,
+        }
+    }
+
+    pub(crate) fn from_window(window: &Window, scale: f32) -> Self {
+        Self::new(Vec2::new(window.width(), window.height()), scale)
+    }
+
+    pub(crate) fn logical_size(self) -> Vec2 {
+        self.viewport_size / self.scale
+    }
+
+    pub(crate) fn screen_to_ui(self, point: Vec2) -> Option<Vec2> {
+        point.is_finite().then_some(point / self.scale)
+    }
+
+    pub(crate) fn ui_to_screen(self, point: Vec2) -> Option<Vec2> {
+        point.is_finite().then_some(point * self.scale)
+    }
+
+    pub(crate) fn cursor_to_ui(self, cursor: Option<Vec2>) -> Option<Vec2> {
+        cursor.and_then(|point| self.screen_to_ui(point))
+    }
+
+    pub(crate) fn contains_top_left(
+        self,
+        cursor: Option<Vec2>,
+        left: f32,
+        top: f32,
+        width: f32,
+        height: f32,
+    ) -> bool {
+        self.cursor_to_ui(cursor).is_some_and(|cursor| {
+            cursor.x >= left
+                && cursor.x <= left + width
+                && cursor.y >= top
+                && cursor.y <= top + height
+        })
+    }
+
+    pub(crate) fn contains_bottom_left(
+        self,
+        cursor: Option<Vec2>,
+        left: f32,
+        bottom: f32,
+        width: f32,
+        height: f32,
+    ) -> bool {
+        let size = self.logical_size();
+        self.cursor_to_ui(cursor).is_some_and(|cursor| {
+            cursor.x >= left
+                && cursor.x <= left + width
+                && cursor.y >= size.y - bottom - height
+                && cursor.y <= size.y - bottom
+        })
+    }
+
+    pub(crate) fn contains_top_right(
+        self,
+        cursor: Option<Vec2>,
+        right: f32,
+        top: f32,
+        width: f32,
+        height: f32,
+    ) -> bool {
+        let size = self.logical_size();
+        self.cursor_to_ui(cursor).is_some_and(|cursor| {
+            cursor.x >= size.x - right - width
+                && cursor.x <= size.x - right
+                && cursor.y >= top
+                && cursor.y <= top + height
+        })
+    }
+}
+
 /// Shared client-local sizing and colour vocabulary for operational UI panels.
 #[derive(Clone, Resource)]
 #[allow(dead_code)]
@@ -100,5 +200,44 @@ mod tests {
         assert!(theme.bar_height > 0.0);
         assert!(theme.portrait_size > theme.icon_size);
         assert!(!theme.tooltip_delay.is_zero());
+    }
+
+    #[test]
+    fn ui_scale_context_round_trips_supported_viewports() {
+        for (size, scale) in [
+            (Vec2::new(1280.0, 720.0), 0.75),
+            (Vec2::new(1920.0, 1080.0), 1.0),
+            (Vec2::new(3840.0, 2160.0), 2.0),
+        ] {
+            let context = UiScaleContext::new(size, scale);
+            let logical = Vec2::new(404.0, 92.0);
+            let screen = context.ui_to_screen(logical).unwrap();
+            assert_eq!(context.screen_to_ui(screen), Some(logical));
+            assert_eq!(context.logical_size(), size / scale);
+        }
+    }
+
+    #[test]
+    fn ui_scale_context_resolves_all_supported_anchor_types() {
+        for (size, scale) in [
+            (Vec2::new(1280.0, 720.0), 0.75),
+            (Vec2::new(1920.0, 1080.0), 1.0),
+            (Vec2::new(3840.0, 2160.0), 2.0),
+        ] {
+            let context = UiScaleContext::new(size, scale);
+            let logical_size = context.logical_size();
+            let top_left = context
+                .ui_to_screen(Vec2::new(12.0 + 190.0, 12.0 + 180.0))
+                .unwrap();
+            let bottom_left = context
+                .ui_to_screen(Vec2::new(404.0 + 410.0, logical_size.y - 12.0 - 46.0))
+                .unwrap();
+            let top_right = context
+                .ui_to_screen(Vec2::new(logical_size.x - 12.0 - 190.0, 12.0 + 60.0))
+                .unwrap();
+            assert!(context.contains_top_left(Some(top_left), 12.0, 12.0, 380.0, 360.0));
+            assert!(context.contains_bottom_left(Some(bottom_left), 404.0, 12.0, 820.0, 92.0,));
+            assert!(context.contains_top_right(Some(top_right), 12.0, 12.0, 380.0, 120.0));
+        }
     }
 }

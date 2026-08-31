@@ -13,7 +13,7 @@ use crate::{
     map_layout::micro_hex_center_xz,
     operational_ui::FormationSelection,
     selection::{MapSelection, SelectionResolved, map_tool_owns_movement},
-    simulation::SimulationResource,
+    simulation::{CommandOutcome, PresentationInvalidations, SimulationResource},
     terrain::{TerrainTile, elevation_to_world_height},
 };
 
@@ -97,9 +97,50 @@ struct MovementPreview {
     selection_count: usize,
     hovered: Option<MicroHexCoord>,
     horizon: TravelTicks,
-    structure_version: u64,
+    query_stamp: MovementQueryStamp,
+    subject_stamp: MovementSubjectStamp,
     reachable: Option<ReachableArea>,
     route: RoutePreview,
+}
+
+/// Focused state of the selected movement subject that is not represented by
+/// map-level route-query revisions.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct MovementSubjectStamp {
+    unit_id: Option<UnitId>,
+    coordinate: Option<MicroHexCoord>,
+    disposition: Option<ech_sim::UnitDisposition>,
+    engagement: Option<ech_sim::CombatId>,
+}
+
+impl MovementSubjectStamp {
+    pub(crate) fn from_state(state: &GameState, unit_id: Option<UnitId>) -> Self {
+        let unit = unit_id.and_then(|unit_id| state.unit(unit_id));
+        Self {
+            unit_id,
+            coordinate: unit.map(ech_sim::Unit::position),
+            disposition: unit.map(ech_sim::Unit::disposition),
+            engagement: unit_id.and_then(|unit_id| state.engagement_for_unit(unit_id)),
+        }
+    }
+}
+
+/// Focused authoritative revisions that can change ordinary route queries.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct MovementQueryStamp {
+    occupancy_revision: u64,
+    map_revision: u64,
+    movement_rule_revision: u64,
+}
+
+impl MovementQueryStamp {
+    pub(crate) const fn from_state(state: &GameState) -> Self {
+        Self {
+            occupancy_revision: state.occupancy_revision(),
+            map_revision: state.map_revision(),
+            movement_rule_revision: state.movement_rule_revision(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -449,12 +490,14 @@ fn update_movement_preview(
     let selected_unit = selection.single_selected_unit();
     let selection_count = selection.units().len();
     let hovered = selection.hovered();
-    let structure_version = simulation.structure_version();
+    let query_stamp = MovementQueryStamp::from_state(simulation.state());
+    let subject_stamp = MovementSubjectStamp::from_state(simulation.state(), selected_unit);
     let planning_changed = preview.active != active
         || preview.selected_unit != selected_unit
         || preview.selection_count != selection_count
         || preview.horizon != settings.horizon
-        || preview.structure_version != structure_version;
+        || preview.query_stamp != query_stamp
+        || preview.subject_stamp != subject_stamp;
     let destination_changed = preview.hovered != hovered;
     if !planning_changed && !destination_changed {
         return;
@@ -483,7 +526,8 @@ fn update_movement_preview(
     preview.selection_count = selection_count;
     preview.hovered = hovered;
     preview.horizon = settings.horizon;
-    preview.structure_version = structure_version;
+    preview.query_stamp = query_stamp;
+    preview.subject_stamp = subject_stamp;
 }
 
 fn query_route_preview(
@@ -517,15 +561,10 @@ fn query_route_preview(
 fn apply_map_highlighting(
     selection: Res<MapSelection>,
     preview: Res<MovementPreview>,
-    simulation: Res<SimulationResource>,
     highlight_materials: Res<MapHighlightMaterials>,
     mut tiles: Query<(&TerrainTile, &mut MeshMaterial3d<StandardMaterial>)>,
 ) {
-    if !selection.is_changed()
-        && !preview.is_changed()
-        && !highlight_materials.is_changed()
-        && !simulation.is_changed()
-    {
+    if !selection.is_changed() && !preview.is_changed() && !highlight_materials.is_changed() {
         return;
     }
 
@@ -587,18 +626,33 @@ fn update_route_arrows(
     display_policy: Res<RouteDisplayPolicy>,
     ownership: Res<RouteOwnershipPolicy>,
     route_materials: Res<RouteArrowMaterials>,
+    invalidations: Option<Res<PresentationInvalidations>>,
+    outcome: Option<Res<CommandOutcome>>,
     mut cache: ResMut<RouteArrowCache>,
     mut layers: ResMut<RouteLayerAssets>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut layer_query: Query<(&mut MeshMaterial3d<StandardMaterial>, &mut Visibility)>,
 ) {
+    let state = simulation.state();
+    let query_stamp = MovementQueryStamp::from_state(state);
+    let query_revisions_changed = cache.stamp.as_ref().is_none_or(|stamp| {
+        stamp.occupancy_revision != query_stamp.occupancy_revision
+            || stamp.map_revision != query_stamp.map_revision
+            || stamp.movement_rule_revision != query_stamp.movement_rule_revision
+    });
+    let units_changed = invalidations
+        .as_deref()
+        .is_some_and(|invalidations| !invalidations.changed_units().is_empty());
+    let command_changed = outcome.as_ref().is_some_and(|outcome| outcome.is_changed());
     if !selection.is_changed()
         && !formation_selection.is_changed()
         && !preview.is_changed()
-        && !simulation.is_changed()
         && !config.is_changed()
         && !display_policy.is_changed()
         && !ownership.is_changed()
+        && !query_revisions_changed
+        && !units_changed
+        && !command_changed
     {
         return;
     }
@@ -608,9 +662,9 @@ fn update_route_arrows(
         RoutePreview::Found(route) => route.path().to_vec(),
         _ => Vec::new(),
     };
-    let state = simulation.state();
     let permitted_plans = state
-        .orders()
+        .active_movement_order_ids()
+        .filter_map(|unit_id| state.order(unit_id))
         .filter_map(|plan| {
             let unit = state.unit(plan.unit_id())?;
             (plan.status().is_active() && ownership.permits(unit.faction())).then_some((
@@ -642,7 +696,9 @@ fn update_route_arrows(
     cache.rebuild_count = cache.rebuild_count.saturating_add(1);
 
     let selected_formation_units = formation_selection.selected().map_or_else(Vec::new, |id| {
-        let mut ids = state.oob().descendant_unit_ids(id);
+        let mut ids = state
+            .oob()
+            .effective_descendant_unit_ids(id, state.clock().elapsed());
         if let Some(hq) = state
             .oob()
             .formation(id)
@@ -1194,11 +1250,11 @@ fn format_travel_time(duration: TravelTicks) -> String {
 /// Cached presentation view of the selected unit's active movement order.
 #[derive(Clone, Default, Resource)]
 struct OrderPresentation {
-    structure_version: u64,
     selected_unit: Option<UnitId>,
     status: Option<OrderStatus>,
     destination: Option<MicroHexCoord>,
     remaining: Option<TravelTicks>,
+    paused: bool,
 }
 
 fn update_order_presentation(
@@ -1209,31 +1265,28 @@ fn update_order_presentation(
     mut presentation: ResMut<OrderPresentation>,
     mut readouts: Query<&mut Text, With<OrderStatusReadout>>,
 ) {
-    let version = simulation.structure_version();
     let selected = selection.single_selected_unit();
-    let needs_update = presentation.structure_version != version
-        || presentation.selected_unit != selected
-        || selection.is_changed()
+    let order_view = selected.and_then(|id| simulation.order(id));
+    let status = order_view.map(ech_sim::MovementPlan::status);
+    let destination = order_view.and_then(ech_sim::MovementPlan::destination);
+    let remaining = order_view.map(|order| order.estimated_remaining(simulation.state()));
+    let paused = clock_control.is_paused();
+    let needs_update = presentation.selected_unit != selected
+        || presentation.status != status
+        || presentation.destination != destination
+        || presentation.remaining != remaining
+        || presentation.paused != paused
         || outcome.is_changed();
 
     if !needs_update {
         return;
     }
 
-    presentation.structure_version = version;
     presentation.selected_unit = selected;
-    presentation.status = None;
-    presentation.destination = None;
-    presentation.remaining = None;
-
-    let order_view = selected.and_then(|id| simulation.order(id));
-    if let Some(order) = order_view {
-        presentation.status = Some(order.status());
-        presentation.destination = order.destination();
-        presentation.remaining = Some(order.estimated_remaining(simulation.state()));
-    }
-
-    let paused = clock_control.is_paused();
+    presentation.status = status;
+    presentation.destination = destination;
+    presentation.remaining = remaining;
+    presentation.paused = paused;
 
     let text = order_status_text(
         presentation.status,
@@ -1317,18 +1370,19 @@ mod tests {
     use bevy::prelude::*;
     use ech_core::{Elevation, MicroHexCoord, MicroHexMap, MicroHexTile, TerrainClass};
     use ech_sim::{
-        DEFAULT_PLANNING_HORIZON, FactionId, GameCommand, GameState, MovementProfile, TravelTicks,
-        Unit, UnitId, reachable_area,
+        DEFAULT_PLANNING_HORIZON, FactionId, GameCommand, GameState, MovementProfile,
+        TerritorialControl, TravelTicks, Unit, UnitId, reachable_area,
     };
 
     use super::{
         DisplayRouteLegKind, MapHighlight, MovementPlanningSettings, MovementPreview,
-        RouteArrowCache, RouteArrowConfig, RouteArrowStamp, RouteDisplayPolicy, RouteEmphasis,
-        RouteLayerAssets, RouteLayerKind, RouteMeshData, RouteOwnershipPolicy, RoutePreview,
-        append_route_ribbon, build_display_movement_plan, connected_queued_coordinates,
-        format_travel_time, map_highlight, movement_readout, query_route_preview,
-        route_arrow_needs_rebuild, route_emphasis, setup_movement_presentation,
-        terrain_clear_route_points, update_movement_preview, update_route_layer,
+        MovementQueryStamp, MovementSubjectStamp, RouteArrowCache, RouteArrowConfig,
+        RouteArrowStamp, RouteDisplayPolicy, RouteEmphasis, RouteLayerAssets, RouteLayerKind,
+        RouteMeshData, RouteOwnershipPolicy, RoutePreview, append_route_ribbon,
+        build_display_movement_plan, connected_queued_coordinates, format_travel_time,
+        map_highlight, movement_readout, query_route_preview, route_arrow_needs_rebuild,
+        route_emphasis, setup_movement_presentation, terrain_clear_route_points,
+        update_movement_preview, update_route_layer,
     };
     use crate::{
         generated_mesh::GeneratedGeometry,
@@ -1376,6 +1430,52 @@ mod tests {
             TravelTicks::new(96)
         );
         assert_eq!(format_travel_time(TravelTicks::new(96)), "24h");
+    }
+
+    #[test]
+    fn ordinary_movement_query_stamp_ignores_control_only_changes() {
+        let mut state = state();
+        let before = MovementQueryStamp::from_state(&state);
+
+        assert_eq!(
+            state.set_control(
+                MicroHexCoord::new(-2, 1),
+                TerritorialControl::Controlled(FactionId::SideA),
+            ),
+            Ok(true)
+        );
+        assert_eq!(MovementQueryStamp::from_state(&state), before);
+    }
+
+    #[test]
+    fn movement_subject_stamp_tracks_engagement_without_global_unit_revision() {
+        let mut state = state();
+        let selected = UnitId::new(1001);
+        let target = MicroHexCoord::new(-1, 1);
+        state
+            .insert_unit(Unit::new(
+                UnitId::new(2001),
+                FactionId::SideB,
+                "B-01",
+                target,
+                MovementProfile::ProvisionalGround,
+            ))
+            .unwrap();
+        let query_before = MovementQueryStamp::from_state(&state);
+        let subject_before = MovementSubjectStamp::from_state(&state, Some(selected));
+
+        assert!(matches!(
+            state.apply_command(&GameCommand::IssueAttackOrder {
+                attacker_ids: vec![selected],
+                target,
+            }),
+            ech_sim::CommandResult::AttackOrder(_)
+        ));
+        assert_eq!(MovementQueryStamp::from_state(&state), query_before);
+        assert_ne!(
+            MovementSubjectStamp::from_state(&state, Some(selected)),
+            subject_before
+        );
     }
 
     #[test]
@@ -1562,7 +1662,8 @@ mod tests {
             selection_count: 1,
             hovered: Some(destination),
             horizon: TravelTicks::new(96),
-            structure_version: 0,
+            query_stamp: MovementQueryStamp::from_state(&state),
+            subject_stamp: MovementSubjectStamp::from_state(&state, Some(UnitId::new(1001))),
             reachable: Some(area),
             route,
         };
