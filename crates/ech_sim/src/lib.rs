@@ -5,9 +5,12 @@
 mod clock;
 mod combat;
 mod contact;
+mod control;
+mod frontline;
 mod movement;
 mod oob;
 mod orders;
+mod recovery;
 mod scenario;
 mod state;
 mod unit;
@@ -16,13 +19,24 @@ pub use clock::{
     CalendarMoment, InvalidEpochError, MINUTES_PER_SIMULATION_TICK, SimClock, SimEpoch, SimTick,
 };
 pub use combat::{
-    ActiveCombat, AdvanceIntent, AttackAxisMask, AttackOrderResult, AttackOrderStatus,
-    AttackUnitFailure, AttackUnitFailureReason, AutomaticAdvancePolicy, BasisPoints,
-    CombatCompletionReason, CombatId, CombatParticipant, CombatProfile, CombatProfileId,
-    CombatRules, CombatStatus, HexDirection, Organisation, ParticipantState, ParticipationCapacity,
-    Strength, UnitDisposition,
+    ActiveCombat, AdvanceIntent, AttackAxisMask, AttackEligibility, AttackOrderResult,
+    AttackOrderStatus, AttackParticipation, AttackRejection, AttackUnitFailure,
+    AttackUnitFailureReason, AutomaticAdvancePolicy, BasisPoints, CombatCompletionReason, CombatId,
+    CombatParticipant, CombatProfile, CombatProfileId, CombatRules, CombatStatus, HexDirection,
+    Organisation, ParticipantState, ParticipationCapacity, Strength, UnitDisposition,
 };
 pub use contact::{ContactFrictionRule, ContactIndex, PROVISIONUAL_CONTACT_FRICTION_TICKS};
+pub use control::{AbsentControlCoordinate, TerritorialControl};
+pub use frontline::{
+    BoundaryDeviation, BoundaryDisplacement, BoundaryEndpoint, EffectiveFrontLineResult,
+    EffectiveFrontLineUnresolvedReason, FrontLineCommandResult, FrontLineCoverage,
+    FrontLineCoverageLevel, FrontLineDeployment, FrontLineDeploymentPolicyVersion, FrontLineEdge,
+    FrontLineOrder, FrontLineOrderId, FrontLineProjectionPolicy, FrontLineProjectionPolicyError,
+    FrontLineProjectionPolicyVersion, FrontLineProjectionTieBreak, FrontLineRejection,
+    FrontLineSectorIntent, FrontLineUnitAssignment, FrontLineUnitDeployment,
+    FrontLineUnitDeploymentStatus, PhysicalBoundaryEdge, TerritorialBoundary,
+    validate_front_line_edges,
+};
 pub use movement::{
     DEFAULT_PLANNING_HORIZON, InvalidDestinationReason, MovementProfile, MovementQueryError,
     PlannedRoute, ReachableArea, RoutePlan, TravelTicks, UNBOUNDED_ROUTE_HORIZON, plan_route,
@@ -36,11 +50,17 @@ pub use oob::{
 pub use orders::{
     ActiveRouteLeg, CommandResult, GameCommand, GroupAreaMoveResult, GroupUnitAssignment,
     GroupUnitFailure, GroupUnitFailureReason, InvalidWaypointReason, MovementBlockReason,
-    MovementOrder, MovementPlan, MovementWaypoint, OrderStatus,
+    MovementOrder, MovementPlan, MovementPlanSource, MovementWaypoint, OrderStatus, UnitEntryCause,
 };
-pub use scenario::{ProvisionalScenarioError, build_provisional_scenario};
+pub use recovery::{
+    OrganisationRecoveryContext, OrganisationRecoveryRules, RecoveryTerritorialModifier,
+};
+pub use scenario::{
+    ProvisionalScenarioError, build_provisional_scenario, install_provisional_front_lines,
+};
 pub use state::{
-    GameState, GroupAreaMoveConfig, MAX_UNITS_PER_HEX, TickOutcome, UnitPlacementError,
+    CombatIndexInvariantError, GameState, GroupAreaMoveConfig, MAX_UNITS_PER_HEX, TickOutcome,
+    UnitEntryRejection, UnitEntryResult, UnitPlacementError,
 };
 pub use unit::{FactionId, StackCapacity, StackCost, StackLoad, Unit, UnitId, UnitRole};
 

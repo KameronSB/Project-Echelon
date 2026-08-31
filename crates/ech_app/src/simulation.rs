@@ -85,7 +85,8 @@ impl SimulationResource {
             | CommandResult::MovementPlanCleared { .. }
             | CommandResult::GroupAreaMove(_)
             | CommandResult::AttackOrder(_)
-            | CommandResult::CombatCancelled { .. } => {
+            | CommandResult::CombatCancelled { .. }
+            | CommandResult::FrontLineOrder(_) => {
                 self.structure_version = self.structure_version.saturating_add(1);
             }
             _ => {}
@@ -215,5 +216,17 @@ impl Plugin for SimulationPlugin {
             .init_resource::<CommandOutcome>()
             .init_resource::<PresentationInvalidations>()
             .add_systems(First, clear_presentation_invalidations);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SimulationResource;
+
+    #[test]
+    fn playable_startup_does_not_install_hidden_demonstration_frontlines() {
+        let simulation = SimulationResource::provisional();
+
+        assert_eq!(simulation.state().front_line_orders().count(), 0);
     }
 }

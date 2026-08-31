@@ -6,7 +6,7 @@ use ech_sim::{TravelTicks, reachable_area};
 
 use crate::{
     map_layout::{HEX_SIDE, SQRT_3, micro_hex_center_xz},
-    selection::SelectionResolved,
+    selection::{SelectionResolved, map_tool_owns_movement},
     simulation::SimulationResource,
     terrain::elevation_to_world_height,
 };
@@ -187,6 +187,7 @@ struct ReachabilityOverlay {
 /// Cache key for change-driven overlay rebuilds.
 #[derive(Clone, Default, Resource)]
 struct ReachabilityCache {
+    movement_tool_active: bool,
     selected_unit: Option<ech_sim::UnitId>,
     structure_version: u64,
     band_version: u64,
@@ -198,24 +199,31 @@ fn update_reachability_overlay(
     selection: Res<crate::selection::MapSelection>,
     simulation: Res<SimulationResource>,
     bands: Res<ReachabilityBands>,
+    map_tool: Res<crate::toolbar::ActiveMapTool>,
     mut cache: ResMut<ReachabilityCache>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut overlays: Query<Entity, With<ReachabilityOverlay>>,
 ) {
-    let selected_unit = selection.single_selected_unit();
+    let movement_tool_active = map_tool_owns_movement(*map_tool);
+    let selected_unit = movement_tool_active
+        .then(|| selection.single_selected_unit())
+        .flatten();
     let structure_version = simulation.structure_version();
     let band_version = bands.version();
 
-    let needs_rebuild = cache.selected_unit != selected_unit
-        || cache.structure_version != structure_version
-        || cache.band_version != band_version
-        || bands.is_changed();
+    let needs_rebuild = cache.movement_tool_active != movement_tool_active
+        || (movement_tool_active
+            && (cache.selected_unit != selected_unit
+                || cache.structure_version != structure_version
+                || cache.band_version != band_version
+                || bands.is_changed()));
 
     if !needs_rebuild {
         return;
     }
 
+    cache.movement_tool_active = movement_tool_active;
     cache.selected_unit = selected_unit;
     cache.structure_version = structure_version;
     cache.band_version = band_version;
@@ -223,6 +231,10 @@ fn update_reachability_overlay(
     // Despawn old overlays.
     for entity in &mut overlays {
         commands.entity(entity).despawn();
+    }
+
+    if !movement_tool_active {
+        return;
     }
 
     let Some(unit_id) = selected_unit else {
@@ -340,10 +352,58 @@ fn hex_top_corners(center: Vec2, _height: f32) -> [Vec2; 6] {
 
 #[cfg(test)]
 mod tests {
-    use bevy::prelude::Color;
-    use ech_sim::TravelTicks;
+    use bevy::prelude::*;
+    use ech_core::{Elevation, MicroHexCoord, MicroHexMap, MicroHexTile, TerrainClass};
+    use ech_sim::{FactionId, GameState, MovementProfile, TravelTicks, Unit, UnitId};
 
-    use super::{ReachabilityBand, ReachabilityBands};
+    use super::{
+        ReachabilityBand, ReachabilityBands, ReachabilityCache, ReachabilityOverlay,
+        update_reachability_overlay,
+    };
+    use crate::{selection::MapSelection, simulation::SimulationResource, toolbar::ActiveMapTool};
+
+    fn reachability_app(tool: ActiveMapTool) -> App {
+        let origin = MicroHexCoord::new(0, 0);
+        let mut map = MicroHexMap::new();
+        for coordinate in [origin, MicroHexCoord::new(1, 0), MicroHexCoord::new(2, 0)] {
+            map.insert(MicroHexTile::new(
+                coordinate,
+                TerrainClass::Plains,
+                Elevation::new(0),
+                true,
+            ))
+            .unwrap();
+        }
+        let mut state = GameState::new(map);
+        state
+            .insert_unit(Unit::new(
+                UnitId::new(1),
+                FactionId::SideA,
+                "A-01",
+                origin,
+                MovementProfile::ProvisionalGround,
+            ))
+            .unwrap();
+        let mut selection = MapSelection::default();
+        selection.select_unit(UnitId::new(1), FactionId::SideA, false);
+
+        let mut app = App::new();
+        app.insert_resource(SimulationResource::new(state));
+        app.insert_resource(selection);
+        app.insert_resource(tool);
+        app.init_resource::<ReachabilityBands>();
+        app.init_resource::<ReachabilityCache>();
+        app.init_resource::<Assets<Mesh>>();
+        app.init_resource::<Assets<StandardMaterial>>();
+        app.add_systems(Update, update_reachability_overlay);
+        app
+    }
+
+    fn overlay_count(app: &mut App) -> usize {
+        let world = app.world_mut();
+        let mut query = world.query_filtered::<Entity, With<ReachabilityOverlay>>();
+        query.iter(world).count()
+    }
 
     #[test]
     fn forty_eight_ticks_belongs_to_the_twelve_hour_band() {
@@ -433,5 +493,40 @@ mod tests {
         let thresholds: Vec<u64> = bands.bands().iter().map(|b| b.max_ticks.value()).collect();
         assert_eq!(thresholds, vec![48, 96]);
         assert!(thresholds.windows(2).all(|w| w[0] < w[1]));
+    }
+
+    #[test]
+    fn reachability_overlay_is_owned_only_by_move_tool() {
+        for tool in [
+            ActiveMapTool::None,
+            ActiveMapTool::Move,
+            ActiveMapTool::Attack,
+            ActiveMapTool::FrontLineDraw,
+            ActiveMapTool::FrontLineEdit,
+        ] {
+            let mut app = reachability_app(tool);
+            app.update();
+            if tool == ActiveMapTool::Move {
+                assert!(overlay_count(&mut app) > 0);
+            } else {
+                assert_eq!(overlay_count(&mut app), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn leaving_move_tool_despawns_cached_reachability_overlay() {
+        let mut app = reachability_app(ActiveMapTool::Move);
+        app.update();
+        assert!(overlay_count(&mut app) > 0);
+
+        *app.world_mut().resource_mut::<ActiveMapTool>() = ActiveMapTool::Attack;
+        app.update();
+        assert_eq!(overlay_count(&mut app), 0);
+        assert!(
+            !app.world()
+                .resource::<ReachabilityCache>()
+                .movement_tool_active
+        );
     }
 }

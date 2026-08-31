@@ -5,6 +5,7 @@ use ech_sim::{FormationId, FormationKind, FormationRecord, OrderOfBattle, SimTic
 
 use crate::{
     operational_ui::{FormationSelection, InspectorState},
+    readiness::derive_readiness,
     selection::MapSelection,
     simulation::SimulationResource,
 };
@@ -77,6 +78,8 @@ struct OobRow {
     expanded: bool,
     hq: Option<UnitId>,
     label: String,
+    personnel_bps: u16,
+    organisation_bps: u16,
 }
 
 #[derive(Default, Resource)]
@@ -85,6 +88,7 @@ struct OobPanelCache {
     oob_version: u64,
     operational_revision: u64,
     selection_revision: u64,
+    structure_version: u64,
     rows: Vec<OobRow>,
     visible_rows: Vec<OobRow>,
 }
@@ -115,6 +119,7 @@ fn setup_oob_panel(
     mut commands: Commands,
     simulation: Res<SimulationResource>,
     mut state: ResMut<OobPanelState>,
+    theme: Res<crate::ui_theme::OperationalUiTheme>,
 ) {
     for record in simulation.state().oob().formations().filter(|record| {
         matches!(
@@ -139,14 +144,15 @@ fn setup_oob_panel(
                 padding: UiRect::all(px(10.0)),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.04, 0.05, 0.07, 0.88)),
+            BorderColor::all(Color::srgba(0.34, 0.42, 0.54, 0.9)),
+            BackgroundColor(theme.panel_background),
         ))
         .with_child((
             Name::new("Order of battle rows"),
             OobPanelText,
-            Text::new("COMMAND OOB [O] [DETAIL]"),
+            Text::new("ORDER OF BATTLE   Command | Details"),
             TextFont {
-                font_size: FontSize::Px(16.0),
+                font_size: FontSize::Px(theme.heading_size),
                 ..default()
             },
             TextColor(Color::WHITE),
@@ -200,6 +206,10 @@ fn handle_panel_click(
     mut selection: ResMut<MapSelection>,
     mut formation_selection: ResMut<FormationSelection>,
     mut inspector: ResMut<InspectorState>,
+    mut toolbar: ResMut<crate::toolbar::ToolbarState>,
+    mut map_tool: ResMut<crate::toolbar::ActiveMapTool>,
+    mut front_line: ResMut<crate::frontline::FrontLineToolState>,
+    mut combat: ResMut<crate::combat::CombatPanelState>,
 ) {
     if !mouse.just_pressed(MouseButton::Left) {
         return;
@@ -237,14 +247,19 @@ fn handle_panel_click(
         return;
     }
 
-    select_oob_row(
+    let context = select_oob_row(
         &row,
         local_x >= PANEL_WIDTH - HQ_HIT_WIDTH,
         &simulation,
         &mut selection,
         &mut formation_selection,
         &mut inspector,
+        &mut map_tool,
     );
+    front_line.cancel();
+    front_line.select_order(None);
+    combat.close();
+    toolbar.activate(context);
 }
 
 fn select_oob_row(
@@ -254,17 +269,21 @@ fn select_oob_row(
     selection: &mut MapSelection,
     formation_selection: &mut FormationSelection,
     inspector: &mut InspectorState,
-) {
+    map_tool: &mut crate::toolbar::ActiveMapTool,
+) -> crate::toolbar::ToolbarContext {
+    *map_tool = crate::toolbar::ActiveMapTool::None;
     if select_hq
         && let Some(hq) = row.hq
         && let Some(unit) = simulation.unit(hq)
     {
         selection.select_unit(hq, unit.faction(), false);
         inspector.focus_unit();
-        return;
+        formation_selection.clear();
+        return crate::toolbar::ToolbarContext::UnitSelection;
     }
     formation_selection.select(row.formation);
     inspector.focus_formation();
+    crate::toolbar::ToolbarContext::FormationSelection
 }
 
 fn rebuild_panel(
@@ -281,6 +300,7 @@ fn rebuild_panel(
         && cache.oob_version == simulation.oob_version()
         && cache.operational_revision == operational_revision
         && cache.selection_revision == formation_selection.revision()
+        && cache.structure_version == simulation.structure_version()
     {
         return;
     }
@@ -288,6 +308,7 @@ fn rebuild_panel(
     cache.oob_version = simulation.oob_version();
     cache.operational_revision = operational_revision;
     cache.selection_revision = formation_selection.revision();
+    cache.structure_version = simulation.structure_version();
     if let Ok(mut visibility) = roots.single_mut() {
         *visibility = if state.visible {
             Visibility::Visible
@@ -306,6 +327,15 @@ fn rebuild_panel(
         tick,
         formation_selection.selected(),
     );
+    for row in &mut cache.rows {
+        let mut ids = simulation.state().oob().descendant_unit_ids(row.formation);
+        if let Some(hq) = row.hq {
+            ids.push(hq);
+        }
+        let readiness = derive_readiness(simulation.state(), ids);
+        row.personnel_bps = readiness.personnel_strength_bps;
+        row.organisation_bps = readiness.organisation_bps;
+    }
     let maximum = cache.rows.len().saturating_sub(VIEWPORT_ROWS);
     let start = state.scroll_row.min(maximum);
     cache.visible_rows = cache
@@ -316,17 +346,13 @@ fn rebuild_panel(
         .cloned()
         .collect();
     let mut output = format!(
-        "{} OOB [O] [{}]\n\n",
+        "ORDER OF BATTLE   {} | {}\n\n",
         if state.mode == OobViewMode::Command {
-            "COMMAND"
+            "Command"
         } else {
-            "DETAILED"
+            "Details"
         },
-        if state.mode == OobViewMode::Command {
-            "DETAIL"
-        } else {
-            "COMMAND"
-        }
+        "O: hide",
     );
     for row in &cache.visible_rows {
         let indent = "  ".repeat(row.depth);
@@ -341,7 +367,12 @@ fn rebuild_panel(
         } else {
             " "
         };
-        output.push_str(&format!("{selected}{indent}{marker} {}{hq}\n", row.label));
+        output.push_str(&format!(
+            "{selected}{indent}{marker} {}{hq}  S{} O{}\n",
+            row.label,
+            readiness_meter(row.personnel_bps),
+            readiness_meter(row.organisation_bps),
+        ));
     }
     if let Ok(mut text) = texts.single_mut() {
         **text = output;
@@ -382,12 +413,19 @@ fn flatten_rows(
                 record.technical_label(),
                 record.kind().technical_label()
             ),
+            personnel_bps: 0,
+            organisation_bps: 0,
         });
         if is_expanded {
             stack.extend(children.into_iter().rev().map(|child| (child, depth + 1)));
         }
     }
     rows
+}
+
+fn readiness_meter(basis_points: u16) -> String {
+    let filled = usize::from(basis_points.min(10_000)) / 2_000;
+    format!("[{}{}]", "#".repeat(filled), "-".repeat(5 - filled))
 }
 
 fn visible_children(
@@ -576,6 +614,7 @@ mod tests {
         selection.select_unit(UnitId::new(1001), ech_sim::FactionId::SideA, false);
         let mut formation_selection = FormationSelection::default();
         let mut inspector = InspectorState::default();
+        let mut map_tool = crate::toolbar::ActiveMapTool::Attack;
 
         select_oob_row(
             division,
@@ -584,13 +623,16 @@ mod tests {
             &mut selection,
             &mut formation_selection,
             &mut inspector,
+            &mut map_tool,
         );
         assert_eq!(formation_selection.selected(), Some(FormationId::new(110)));
+        assert_eq!(map_tool, crate::toolbar::ActiveMapTool::None);
         assert_eq!(
             selection.units().iter().collect::<Vec<_>>(),
             vec![UnitId::new(1001)]
         );
 
+        map_tool = crate::toolbar::ActiveMapTool::Move;
         select_oob_row(
             division,
             true,
@@ -598,10 +640,12 @@ mod tests {
             &mut selection,
             &mut formation_selection,
             &mut inspector,
+            &mut map_tool,
         );
         assert_eq!(
             selection.units().iter().collect::<Vec<_>>(),
             vec![UnitId::new(1090)]
         );
+        assert_eq!(map_tool, crate::toolbar::ActiveMapTool::None);
     }
 }

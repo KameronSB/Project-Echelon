@@ -1,0 +1,1172 @@
+use bevy::{prelude::*, window::PrimaryWindow};
+use ech_sim::{CommandResult, FrontLineCommandResult, GameCommand, UnitRole};
+
+use crate::{
+    combat::CombatPanelState,
+    frontline::{FrontLineToolState, formation_is_eligible},
+    operational_ui::{FormationSelection, InspectorFocus, InspectorState, select_descendant_units},
+    selection::MapSelection,
+    simulation::{CommandOutcome, CommandQueue, PresentationInvalidations, SimulationResource},
+};
+
+const TOOLBAR_LEFT: f32 = 404.0;
+const TOOLBAR_BOTTOM: f32 = 12.0;
+const TOOLBAR_WIDTH: f32 = 820.0;
+const TOOLBAR_HEIGHT: f32 = 92.0;
+
+pub(crate) struct ContextualToolbarPlugin;
+
+impl Plugin for ContextualToolbarPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<ToolbarState>()
+            .init_resource::<ToolbarPointerCapture>()
+            .init_resource::<ActiveMapTool>()
+            .init_resource::<ToolbarUiCache>()
+            .init_resource::<ToolbarTooltipDelay>()
+            .add_systems(Startup, setup_toolbar)
+            .add_systems(
+                Update,
+                (
+                    derive_toolbar_state,
+                    update_toolbar_nodes,
+                    handle_toolbar_buttons,
+                    update_button_visuals,
+                    update_toolbar_pointer_capture,
+                )
+                    .chain(),
+            );
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum ToolbarContext {
+    #[default]
+    Hidden,
+    UnitSelection,
+    FormationSelection,
+    FrontLineSelection,
+    FrontLineDrawing,
+    FrontLineEditing,
+    CombatSelection,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Resource)]
+pub(crate) enum ActiveMapTool {
+    #[default]
+    None,
+    Move,
+    Attack,
+    FrontLineDraw,
+    FrontLineEdit,
+}
+
+#[derive(Clone, Copy, Debug, Default, Resource)]
+pub(crate) struct ToolbarState {
+    context: ToolbarContext,
+}
+
+impl ToolbarState {
+    pub(crate) const fn context(&self) -> ToolbarContext {
+        self.context
+    }
+
+    pub(crate) fn activate(&mut self, context: ToolbarContext) {
+        self.context = context;
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Resource)]
+pub(crate) struct ToolbarPointerCapture {
+    active: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct ToolbarUiStamp {
+    context: ToolbarContext,
+    units: Vec<ech_sim::UnitId>,
+    formation: Option<ech_sim::FormationId>,
+    selected_front_line: Option<ech_sim::FrontLineOrderId>,
+    selected_front_line_deployment_revision: Option<u64>,
+    selected_front_line_unit_revision: u64,
+    proposal_ready: bool,
+    structure_version: u64,
+    front_line_revision: u64,
+    control_revision: u64,
+}
+
+#[derive(Default, Resource)]
+struct ToolbarUiCache {
+    stamp: Option<ToolbarUiStamp>,
+    selected_front_line_deployment: Option<(ech_sim::FrontLineOrderId, u64)>,
+    selected_front_line_unit_ids: Vec<ech_sim::UnitId>,
+    selected_front_line_unit_revision: u64,
+    #[cfg(test)]
+    rebuild_count: u64,
+}
+
+impl ToolbarPointerCapture {
+    pub(crate) const fn blocks_map_pointer(&self) -> bool {
+        self.active
+    }
+
+    #[cfg(test)]
+    pub(crate) fn activate_for_test(&mut self) {
+        self.active = true;
+    }
+}
+
+#[derive(Clone, Copy, Component, Debug, Eq, PartialEq)]
+enum ToolbarAction {
+    Move,
+    Attack,
+    Halt,
+    SelectCombatUnits,
+    SelectCommandedFormation,
+    FrontLine,
+    EditFrontLine,
+    DeleteFrontLine,
+    DeselectFrontLine,
+    ConfirmFrontLine,
+    CancelFrontLine,
+    CloseCombat,
+}
+
+const ACTIONS: [ToolbarAction; 12] = [
+    ToolbarAction::Move,
+    ToolbarAction::Attack,
+    ToolbarAction::Halt,
+    ToolbarAction::SelectCombatUnits,
+    ToolbarAction::SelectCommandedFormation,
+    ToolbarAction::FrontLine,
+    ToolbarAction::EditFrontLine,
+    ToolbarAction::DeleteFrontLine,
+    ToolbarAction::DeselectFrontLine,
+    ToolbarAction::ConfirmFrontLine,
+    ToolbarAction::CancelFrontLine,
+    ToolbarAction::CloseCombat,
+];
+
+impl ToolbarAction {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Move => "-> Move",
+            Self::Attack => ">> Attack",
+            Self::Halt => "[] Halt",
+            Self::SelectCombatUnits => "+ Select combat units",
+            Self::SelectCommandedFormation => "^ Select commanded formation",
+            Self::FrontLine => "| Front Line",
+            Self::EditFrontLine => "/ Edit",
+            Self::DeleteFrontLine => "X Delete",
+            Self::DeselectFrontLine => "< Deselect",
+            Self::ConfirmFrontLine => "+ Confirm",
+            Self::CancelFrontLine => "X Cancel",
+            Self::CloseCombat => "X Close combat",
+        }
+    }
+
+    const fn tooltip(self) -> &'static str {
+        match self {
+            Self::Move => "Choose movement input. Right-click a destination.",
+            Self::Attack => "Choose attack input. Right-click a hostile adjacent stack.",
+            Self::Halt => "Clear active movement plans for the selected units.",
+            Self::SelectCombatUnits => "Select the formation's combat-capable descendants.",
+            Self::SelectCommandedFormation => "Open the formation commanded by this HQ unit.",
+            Self::FrontLine => {
+                "Create a defensive boundary, or focus the frontline already owned by the selected command formation."
+            }
+            Self::EditFrontLine => {
+                "Edit the selected frontline without changing it until confirmation."
+            }
+            Self::DeleteFrontLine => "Delete the selected authoritative frontline order.",
+            Self::DeselectFrontLine => "Close the frontline inspector.",
+            Self::ConfirmFrontLine => "Submit the provisional boundary through the command queue.",
+            Self::CancelFrontLine => "Discard the client-local frontline preview.",
+            Self::CloseCombat => "Close the selected combat presentation.",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Component)]
+struct ToolbarButtonState {
+    enabled: bool,
+    disabled_reason: Option<String>,
+}
+
+#[derive(Component)]
+struct ToolbarRoot;
+
+#[derive(Component)]
+struct ToolbarInstruction;
+
+#[derive(Component)]
+struct ToolbarTooltip;
+
+#[derive(Default, Resource)]
+struct ToolbarTooltipDelay {
+    hovered: Option<ToolbarAction>,
+    elapsed: std::time::Duration,
+}
+
+fn setup_toolbar(mut commands: Commands, theme: Res<crate::ui_theme::OperationalUiTheme>) {
+    commands
+        .spawn((
+            Name::new("Contextual command toolbar"),
+            ToolbarRoot,
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(TOOLBAR_LEFT),
+                bottom: px(TOOLBAR_BOTTOM),
+                width: px(TOOLBAR_WIDTH),
+                height: px(TOOLBAR_HEIGHT),
+                padding: UiRect::all(px(8.0)),
+                column_gap: px(7.0),
+                align_items: AlignItems::FlexEnd,
+                ..default()
+            },
+            BackgroundColor(theme.panel_background),
+            Visibility::Hidden,
+        ))
+        .with_children(|root| {
+            root.spawn((
+                ToolbarInstruction,
+                Text::new(""),
+                TextFont {
+                    font_size: FontSize::Px(theme.body_size),
+                    ..default()
+                },
+                TextColor(Color::srgb(0.8, 0.86, 0.94)),
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(9.0),
+                    top: px(5.0),
+                    ..default()
+                },
+            ));
+            for action in ACTIONS {
+                root.spawn((
+                    Name::new(format!("{} toolbar button", action.label())),
+                    Button,
+                    action,
+                    ToolbarButtonState {
+                        enabled: true,
+                        disabled_reason: None,
+                    },
+                    Node {
+                        width: px(112.0),
+                        height: px(42.0),
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::Center,
+                        ..default()
+                    },
+                    BackgroundColor(theme.button_normal),
+                    Visibility::Hidden,
+                ))
+                .with_child((
+                    Text::new(action.label()),
+                    TextFont {
+                        font_size: FontSize::Px(theme.body_size),
+                        ..default()
+                    },
+                    TextColor(Color::WHITE),
+                ));
+            }
+            root.spawn((
+                ToolbarTooltip,
+                Text::new(""),
+                TextFont {
+                    font_size: FontSize::Px(theme.body_size),
+                    ..default()
+                },
+                TextColor(Color::WHITE),
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(0.0),
+                    bottom: px(98.0),
+                    max_width: px(430.0),
+                    padding: UiRect::all(px(7.0)),
+                    ..default()
+                },
+                BackgroundColor(theme.tooltip_background),
+                Visibility::Hidden,
+            ));
+        });
+}
+
+fn derive_toolbar_state(
+    inspector: Res<InspectorState>,
+    units: Res<MapSelection>,
+    formations: Res<FormationSelection>,
+    front_line: Res<FrontLineToolState>,
+    combat: Res<CombatPanelState>,
+    mut toolbar: ResMut<ToolbarState>,
+) {
+    let fallback = toolbar_context(
+        front_line.blocks_map_orders(),
+        front_line.is_editing(),
+        front_line.selected_order().is_some(),
+        combat.selected().is_some(),
+        inspector.focus(),
+        !units.units().is_empty(),
+        formations.selected().is_some(),
+    );
+    if !toolbar_context_is_coherent(toolbar.context, &units, &formations, &front_line, &combat) {
+        toolbar.context = fallback;
+    }
+}
+
+fn toolbar_context_is_coherent(
+    context: ToolbarContext,
+    units: &MapSelection,
+    formations: &FormationSelection,
+    front_line: &FrontLineToolState,
+    combat: &CombatPanelState,
+) -> bool {
+    match context {
+        ToolbarContext::Hidden => {
+            units.units().is_empty()
+                && formations.selected().is_none()
+                && front_line.selected_order().is_none()
+                && combat.selected().is_none()
+        }
+        ToolbarContext::UnitSelection => !units.units().is_empty(),
+        ToolbarContext::FormationSelection => formations.selected().is_some(),
+        ToolbarContext::FrontLineSelection => front_line.selected_order().is_some(),
+        ToolbarContext::FrontLineDrawing => {
+            front_line.blocks_map_orders() && !front_line.is_editing()
+        }
+        ToolbarContext::FrontLineEditing => front_line.is_editing(),
+        ToolbarContext::CombatSelection => combat.selected().is_some(),
+    }
+}
+
+fn toolbar_context(
+    drawing: bool,
+    editing: bool,
+    front_line_selected: bool,
+    combat_selected: bool,
+    inspector_focus: InspectorFocus,
+    units_selected: bool,
+    formation_selected: bool,
+) -> ToolbarContext {
+    if editing {
+        ToolbarContext::FrontLineEditing
+    } else if drawing {
+        ToolbarContext::FrontLineDrawing
+    } else if front_line_selected {
+        ToolbarContext::FrontLineSelection
+    } else if combat_selected {
+        ToolbarContext::CombatSelection
+    } else if inspector_focus == InspectorFocus::Formation && formation_selected {
+        ToolbarContext::FormationSelection
+    } else if inspector_focus == InspectorFocus::Unit && units_selected {
+        ToolbarContext::UnitSelection
+    } else {
+        ToolbarContext::Hidden
+    }
+}
+
+fn action_state(
+    action: ToolbarAction,
+    context: ToolbarContext,
+    simulation: &SimulationResource,
+    units: &MapSelection,
+    formations: &FormationSelection,
+    front_line: &FrontLineToolState,
+) -> (bool, bool, Option<String>) {
+    let visible = matches!(
+        (context, action),
+        (
+            ToolbarContext::UnitSelection,
+            ToolbarAction::Move
+                | ToolbarAction::Attack
+                | ToolbarAction::Halt
+                | ToolbarAction::SelectCommandedFormation
+        ) | (
+            ToolbarContext::FormationSelection,
+            ToolbarAction::SelectCombatUnits | ToolbarAction::FrontLine
+        ) | (
+            ToolbarContext::FrontLineSelection,
+            ToolbarAction::EditFrontLine
+                | ToolbarAction::DeleteFrontLine
+                | ToolbarAction::DeselectFrontLine
+        ) | (
+            ToolbarContext::FrontLineDrawing,
+            ToolbarAction::ConfirmFrontLine | ToolbarAction::CancelFrontLine
+        ) | (
+            ToolbarContext::FrontLineEditing,
+            ToolbarAction::ConfirmFrontLine | ToolbarAction::CancelFrontLine
+        ) | (ToolbarContext::CombatSelection, ToolbarAction::CloseCombat)
+    );
+    if !visible {
+        return (false, false, None);
+    }
+    let disabled = match action {
+        ToolbarAction::Halt => (!units.units().iter().any(|id| {
+            simulation
+                .order(id)
+                .is_some_and(|order| order.status().is_active())
+        }))
+        .then(|| "No selected unit has an active movement plan.".to_owned()),
+        ToolbarAction::Attack => {
+            let ids = units.units().iter().collect::<Vec<_>>();
+            if ids.is_empty() {
+                Some("Select at least one combat unit.".to_owned())
+            } else {
+                let readiness = ids
+                    .into_iter()
+                    .map(|unit_id| simulation.state().attack_readiness(unit_id))
+                    .collect::<Vec<_>>();
+                readiness.iter().all(Result::is_err).then(|| {
+                    readiness
+                        .into_iter()
+                        .find_map(Result::err)
+                        .map(crate::operational_ui::attack_rejection_text)
+                        .unwrap_or_else(|| "No selected unit is ready to attack.".to_owned())
+                })
+            }
+        }
+        ToolbarAction::SelectCommandedFormation => commanded_formation(simulation, units)
+            .is_none()
+            .then(|| "The selected unit does not command a formation.".to_owned()),
+        ToolbarAction::FrontLine => formations.selected().map_or_else(
+            || Some("Select an independently commandable formation.".to_owned()),
+            |formation| {
+                if simulation
+                    .state()
+                    .front_line_order_for_formation(formation)
+                    .is_some()
+                {
+                    return None;
+                }
+                let Some(record) = simulation.state().oob().formation(formation) else {
+                    return Some("The selected formation is unavailable.".to_owned());
+                };
+                if !formation_is_eligible(record) {
+                    return Some(
+                        "Select an independently commandable formation with a valid HQ or command host."
+                            .to_owned(),
+                    );
+                }
+                None
+            },
+        ),
+        ToolbarAction::ConfirmFrontLine => (!front_line.proposal_ready())
+            .then(|| "Draw at least one valid contiguous boundary edge first.".to_owned()),
+        _ => None,
+    };
+    (true, disabled.is_none(), disabled)
+}
+
+fn commanded_formation(
+    simulation: &SimulationResource,
+    units: &MapSelection,
+) -> Option<ech_sim::FormationId> {
+    units
+        .single_selected_unit()
+        .and_then(|id| simulation.unit(id))
+        .filter(|unit| unit.role() == UnitRole::Headquarters)
+        .and_then(|unit| simulation.state().oob().hq_formation_for_unit(unit.id()))
+        .map(ech_sim::FormationRecord::id)
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn update_toolbar_nodes(
+    toolbar: Res<ToolbarState>,
+    simulation: Res<SimulationResource>,
+    units: Res<MapSelection>,
+    formations: Res<FormationSelection>,
+    front_line: Res<FrontLineToolState>,
+    mut front_line_projections: ResMut<crate::frontline::EffectiveFrontLineCache>,
+    invalidations: Option<Res<PresentationInvalidations>>,
+    mut cache: ResMut<ToolbarUiCache>,
+    mut roots: Query<&mut Visibility, (With<ToolbarRoot>, Without<ToolbarAction>)>,
+    mut buttons: Query<
+        (
+            &ToolbarAction,
+            &mut ToolbarButtonState,
+            &mut Visibility,
+            &mut BackgroundColor,
+        ),
+        Without<ToolbarRoot>,
+    >,
+    mut instructions: Query<&mut Text, With<ToolbarInstruction>>,
+    theme: Res<crate::ui_theme::OperationalUiTheme>,
+) {
+    let selected_front_line_deployment = front_line.selected_order().and_then(|order_id| {
+        simulation
+            .state()
+            .front_line_order(order_id)
+            .map(|order| (order_id, order.deployment().revision()))
+    });
+    if toolbar.context == ToolbarContext::FrontLineSelection {
+        if cache.selected_front_line_deployment != selected_front_line_deployment {
+            cache.selected_front_line_deployment = selected_front_line_deployment;
+            cache.selected_front_line_unit_ids = front_line
+                .selected_order()
+                .and_then(|order_id| simulation.state().front_line_order(order_id))
+                .map_or_else(Vec::new, |order| order.deployment().unit_ids().to_vec());
+            cache.selected_front_line_unit_revision =
+                cache.selected_front_line_unit_revision.saturating_add(1);
+        } else if invalidations.as_deref().is_some_and(|invalidations| {
+            invalidations.changed_units().iter().any(|unit_id| {
+                cache
+                    .selected_front_line_unit_ids
+                    .binary_search(unit_id)
+                    .is_ok()
+            })
+        }) {
+            cache.selected_front_line_unit_revision =
+                cache.selected_front_line_unit_revision.saturating_add(1);
+        }
+    }
+    let stamp = ToolbarUiStamp {
+        context: toolbar.context,
+        units: units.units().iter().collect(),
+        formation: formations.selected(),
+        selected_front_line: front_line.selected_order(),
+        selected_front_line_deployment_revision: selected_front_line_deployment
+            .map(|(_, revision)| revision),
+        selected_front_line_unit_revision: cache.selected_front_line_unit_revision,
+        proposal_ready: front_line.proposal_ready(),
+        structure_version: if toolbar.context == ToolbarContext::FrontLineSelection {
+            0
+        } else {
+            simulation.structure_version()
+        },
+        front_line_revision: simulation.state().front_line_revision(),
+        control_revision: simulation.state().control_revision(),
+    };
+    if cache.stamp.as_ref() == Some(&stamp) {
+        return;
+    }
+    cache.stamp = Some(stamp);
+    #[cfg(test)]
+    {
+        cache.rebuild_count = cache.rebuild_count.saturating_add(1);
+    }
+    if let Ok(mut visibility) = roots.single_mut() {
+        *visibility = if toolbar.context == ToolbarContext::Hidden {
+            Visibility::Hidden
+        } else {
+            Visibility::Visible
+        };
+    }
+    for (action, mut state, mut visibility, mut colour) in &mut buttons {
+        let (shown, enabled, reason) = action_state(
+            *action,
+            toolbar.context,
+            &simulation,
+            &units,
+            &formations,
+            &front_line,
+        );
+        *visibility = if shown {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+        state.enabled = enabled;
+        state.disabled_reason = reason;
+        colour.0 = if enabled {
+            theme.button_normal
+        } else {
+            theme.button_disabled
+        };
+    }
+    if let Ok(mut text) = instructions.single_mut() {
+        let instruction = match toolbar.context {
+            ToolbarContext::UnitSelection => {
+                "UNIT COMMANDS - choose a mode, then right-click the map."
+            }
+            ToolbarContext::FormationSelection => "FORMATION COMMANDS",
+            ToolbarContext::FrontLineSelection => "FRONTLINE COMMANDS",
+            ToolbarContext::FrontLineDrawing => {
+                "Draw along a valid territorial boundary. Release to finish. Enter confirms. Escape cancels."
+            }
+            ToolbarContext::FrontLineEditing => {
+                "Redraw the boundary; the first valid stroke replaces the reference preview. Enter confirms. Escape cancels without changing authority."
+            }
+            ToolbarContext::CombatSelection => "COMBAT PRESENTATION",
+            ToolbarContext::Hidden => "",
+        };
+        let output = if toolbar.context == ToolbarContext::FrontLineSelection {
+            front_line.selected_order().and_then(|id| {
+                simulation.state().front_line_order(id).map(|order| {
+                    let effective = front_line_projections.result(simulation.state(), id);
+                    let effective_status = match effective {
+                        ech_sim::EffectiveFrontLineResult::Resolved { edges, .. } => {
+                            format!("resolved to {} edges", edges.len())
+                        }
+                        ech_sim::EffectiveFrontLineResult::Unresolved { reason, .. } => format!(
+                            "UNRESOLVED: {}",
+                            crate::frontline::unresolved_reason_text(reason)
+                        ),
+                    };
+                    let coverage_status = simulation
+                        .state()
+                        .front_line_coverage(id)
+                        .and_then(|coverage| coverage.level().map(|level| (coverage, level)))
+                        .map_or_else(
+                            || "coverage unresolved".to_owned(),
+                            |(coverage, level)| {
+                                format!(
+                                    "{}; {}/{} usable/frontage; {} aligned",
+                                    crate::frontline::coverage_level_label(level),
+                                    coverage.usable_unit_count(),
+                                    coverage.frontage_hex_count(),
+                                    coverage.aligned_unit_count(),
+                                )
+                            },
+                        );
+                    format!(
+                        "FRONTLINE {} - formation {} - faction {} - {} - {} reference edges - {} - {} - {} assigned - deployment revision {} - created tick {}",
+                        order.id(),
+                        order.commanding_formation(),
+                        order.owning_faction(),
+                        if order.is_active() { "Active" } else { "Inactive" },
+                        order.edges().len(),
+                        effective_status,
+                        coverage_status,
+                        order.deployment().unit_ids().len(),
+                        order.deployment().revision(),
+                        order.created_at().value(),
+                    )
+                })
+            }).unwrap_or_else(|| instruction.to_owned())
+        } else {
+            instruction.to_owned()
+        };
+        if text.as_str() != output {
+            **text = output;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn handle_toolbar_buttons(
+    interactions: Query<(&Interaction, &ToolbarAction, &ToolbarButtonState), Changed<Interaction>>,
+    simulation: Res<SimulationResource>,
+    mut inspector: ResMut<InspectorState>,
+    mut units: ResMut<MapSelection>,
+    mut formations: ResMut<FormationSelection>,
+    mut front_line: ResMut<FrontLineToolState>,
+    mut combat: ResMut<CombatPanelState>,
+    mut toolbar: ResMut<ToolbarState>,
+    mut input_mode: ResMut<ActiveMapTool>,
+    mut queue: ResMut<CommandQueue>,
+    outcome: Res<CommandOutcome>,
+) {
+    if outcome.is_changed()
+        && let Some(CommandResult::FrontLineOrder(FrontLineCommandResult::Created {
+            order_id, ..
+        })) = outcome.result.as_ref()
+    {
+        front_line.select_order(Some(*order_id));
+        toolbar.activate(ToolbarContext::FrontLineSelection);
+        *input_mode = ActiveMapTool::None;
+    }
+    for (interaction, action, state) in &interactions {
+        if *interaction != Interaction::Pressed || !state.enabled {
+            continue;
+        }
+        let inspector_unit = units.selected_unit();
+        eprintln!(
+            "Project Echelon toolbar: {} clicked; selected inspector unit={:?}; inspector focus={:?}; formation={:?}",
+            action.label(),
+            inspector_unit,
+            inspector.focus(),
+            formations.selected()
+        );
+        match action {
+            ToolbarAction::Move => *input_mode = ActiveMapTool::Move,
+            ToolbarAction::Attack => *input_mode = ActiveMapTool::Attack,
+            ToolbarAction::Halt => {
+                for unit_id in units.units().iter() {
+                    if simulation
+                        .order(unit_id)
+                        .is_some_and(|order| order.status().is_active())
+                    {
+                        queue.push(GameCommand::ClearMovementPlan { unit_id });
+                    }
+                }
+            }
+            ToolbarAction::SelectCombatUnits => {
+                if let Some(formation) = formations.selected() {
+                    select_descendant_units(formation, false, &simulation, &mut units);
+                    toolbar.activate(ToolbarContext::UnitSelection);
+                    *input_mode = ActiveMapTool::None;
+                }
+            }
+            ToolbarAction::SelectCommandedFormation => {
+                if let Some(formation) = commanded_formation(&simulation, &units) {
+                    formations.select(formation);
+                    inspector.focus_formation();
+                    toolbar.activate(ToolbarContext::FormationSelection);
+                    *input_mode = ActiveMapTool::None;
+                }
+            }
+            ToolbarAction::FrontLine => {
+                if let Some(formation) = formations.selected() {
+                    let _ = activate_formation_front_line(
+                        simulation.state(),
+                        formation,
+                        &mut front_line,
+                        &mut toolbar,
+                        &mut input_mode,
+                    );
+                }
+            }
+            ToolbarAction::EditFrontLine => {
+                if front_line.begin_edit(simulation.state()) {
+                    toolbar.activate(ToolbarContext::FrontLineEditing);
+                    *input_mode = ActiveMapTool::FrontLineEdit;
+                }
+            }
+            ToolbarAction::DeleteFrontLine => {
+                let _ = front_line.delete_selected(simulation.state(), &mut queue);
+            }
+            ToolbarAction::DeselectFrontLine => {
+                front_line.select_order(None);
+                toolbar.activate(context_after_front_line_deselect(&formations));
+                *input_mode = ActiveMapTool::None;
+            }
+            ToolbarAction::ConfirmFrontLine => {
+                let _ = front_line.confirm(&mut queue);
+                *input_mode = ActiveMapTool::None;
+            }
+            ToolbarAction::CancelFrontLine => {
+                front_line.cancel();
+                toolbar.activate(if front_line.selected_order().is_some() {
+                    ToolbarContext::FrontLineSelection
+                } else if formations.selected().is_some() {
+                    ToolbarContext::FormationSelection
+                } else {
+                    ToolbarContext::Hidden
+                });
+                *input_mode = ActiveMapTool::None;
+            }
+            ToolbarAction::CloseCombat => {
+                combat.close();
+                toolbar.activate(ToolbarContext::Hidden);
+                *input_mode = ActiveMapTool::None;
+            }
+        }
+    }
+}
+
+fn activate_formation_front_line(
+    state: &ech_sim::GameState,
+    formation: ech_sim::FormationId,
+    front_line: &mut FrontLineToolState,
+    toolbar: &mut ToolbarState,
+    input_mode: &mut ActiveMapTool,
+) -> bool {
+    front_line.cancel();
+    if let Some(order) = state.front_line_order_for_formation(formation) {
+        front_line.select_order(Some(order.id()));
+        toolbar.activate(ToolbarContext::FrontLineSelection);
+        *input_mode = ActiveMapTool::None;
+        return true;
+    }
+
+    front_line.select_order(None);
+    if !front_line.begin_create(state, formation) {
+        return false;
+    }
+    toolbar.activate(ToolbarContext::FrontLineDrawing);
+    *input_mode = ActiveMapTool::FrontLineDraw;
+    true
+}
+
+fn context_after_front_line_deselect(formations: &FormationSelection) -> ToolbarContext {
+    if formations.selected().is_some() {
+        ToolbarContext::FormationSelection
+    } else {
+        ToolbarContext::Hidden
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn update_button_visuals(
+    mut buttons: Query<
+        (&Interaction, &ToolbarButtonState, &mut BackgroundColor),
+        (With<Button>, Changed<Interaction>),
+    >,
+    hovered: Query<(&Interaction, &ToolbarAction, &ToolbarButtonState), With<Button>>,
+    mut tooltip: Query<(&mut Text, &mut Visibility), With<ToolbarTooltip>>,
+    theme: Res<crate::ui_theme::OperationalUiTheme>,
+    time: Res<Time>,
+    mut delay: ResMut<ToolbarTooltipDelay>,
+) {
+    for (interaction, state, mut colour) in &mut buttons {
+        colour.0 = if !state.enabled {
+            theme.button_disabled
+        } else {
+            match interaction {
+                Interaction::None => theme.button_normal,
+                Interaction::Hovered => theme.button_hovered,
+                Interaction::Pressed => theme.button_pressed,
+            }
+        };
+    }
+    if let Ok((mut text, mut visibility)) = tooltip.single_mut() {
+        let hovered_action = hovered.iter().find_map(|(interaction, action, state)| {
+            (*interaction != Interaction::None).then_some((*action, state))
+        });
+        if delay.hovered != hovered_action.map(|(action, _)| action) {
+            delay.hovered = hovered_action.map(|(action, _)| action);
+            delay.elapsed = std::time::Duration::ZERO;
+        } else if delay.hovered.is_some() {
+            delay.elapsed = delay.elapsed.saturating_add(time.delta());
+        }
+        let message = hovered_action
+            .filter(|_| delay.elapsed >= theme.tooltip_delay)
+            .map(|(action, state)| {
+                state.disabled_reason.as_deref().map_or_else(
+                    || action.tooltip().to_owned(),
+                    |reason| format!("{} unavailable\n{reason}", action.label()),
+                )
+            });
+        if let Some(message) = message {
+            **text = message;
+            *visibility = Visibility::Visible;
+        } else {
+            *visibility = Visibility::Hidden;
+        }
+    }
+}
+
+fn update_toolbar_pointer_capture(
+    toolbar: Res<ToolbarState>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut capture: ResMut<ToolbarPointerCapture>,
+) {
+    capture.active = toolbar.context != ToolbarContext::Hidden
+        && windows.single().ok().is_some_and(|window| {
+            window.cursor_position().is_some_and(|cursor| {
+                cursor.x >= TOOLBAR_LEFT
+                    && cursor.x <= TOOLBAR_LEFT + TOOLBAR_WIDTH
+                    && cursor.y >= window.height() - TOOLBAR_BOTTOM - TOOLBAR_HEIGHT
+                    && cursor.y <= window.height() - TOOLBAR_BOTTOM
+            })
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ech_core::{SyntheticMapConfig, generate_synthetic_map};
+    use ech_sim::{
+        FormationId, UnitId, build_provisional_scenario, install_provisional_front_lines,
+    };
+
+    fn simulation() -> SimulationResource {
+        SimulationResource::new(
+            build_provisional_scenario(
+                generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap(),
+            )
+            .unwrap(),
+        )
+    }
+
+    #[test]
+    fn hidden_toolbar_has_no_pointer_capture() {
+        assert_eq!(ToolbarState::default().context(), ToolbarContext::Hidden);
+        assert!(!ToolbarPointerCapture::default().blocks_map_pointer());
+    }
+
+    #[test]
+    fn button_colours_cover_normal_hover_pressed_and_disabled_states() {
+        let theme = crate::ui_theme::OperationalUiTheme::default();
+        assert_ne!(theme.button_normal, theme.button_hovered);
+        assert_ne!(theme.button_hovered, theme.button_pressed);
+        assert_ne!(theme.button_pressed, theme.button_disabled);
+    }
+
+    #[test]
+    fn every_action_has_a_label_and_tooltip() {
+        for action in ACTIONS {
+            assert!(!action.label().is_empty());
+            assert!(!action.tooltip().is_empty());
+        }
+    }
+
+    #[test]
+    fn contexts_prioritise_tools_then_frontline_combat_and_inspector_focus() {
+        assert_eq!(
+            toolbar_context(
+                false,
+                false,
+                false,
+                false,
+                InspectorFocus::Unit,
+                false,
+                false
+            ),
+            ToolbarContext::Hidden
+        );
+        assert_eq!(
+            toolbar_context(false, false, false, false, InspectorFocus::Unit, true, true),
+            ToolbarContext::UnitSelection
+        );
+        assert_eq!(
+            toolbar_context(
+                false,
+                false,
+                false,
+                false,
+                InspectorFocus::Formation,
+                true,
+                true
+            ),
+            ToolbarContext::FormationSelection
+        );
+        assert_eq!(
+            toolbar_context(false, false, true, false, InspectorFocus::Unit, true, true),
+            ToolbarContext::FrontLineSelection
+        );
+        assert_eq!(
+            toolbar_context(true, false, true, true, InspectorFocus::Unit, true, true),
+            ToolbarContext::FrontLineDrawing
+        );
+    }
+
+    #[test]
+    fn unit_context_shows_only_unit_actions_and_hq_link_is_explicit() {
+        let simulation = simulation();
+        let mut units = MapSelection::default();
+        units.select_unit(UnitId::new(1090), ech_sim::FactionId::SideA, false);
+        let formations = FormationSelection::default();
+        let tool = FrontLineToolState::default();
+        let (shown, enabled, _) = action_state(
+            ToolbarAction::SelectCommandedFormation,
+            ToolbarContext::UnitSelection,
+            &simulation,
+            &units,
+            &formations,
+            &tool,
+        );
+        assert!(shown && enabled);
+        assert_eq!(
+            commanded_formation(&simulation, &units),
+            Some(FormationId::new(110))
+        );
+        for action in [
+            ToolbarAction::Move,
+            ToolbarAction::Attack,
+            ToolbarAction::Halt,
+        ] {
+            assert!(
+                action_state(
+                    action,
+                    ToolbarContext::UnitSelection,
+                    &simulation,
+                    &units,
+                    &formations,
+                    &tool,
+                )
+                .0
+            );
+        }
+        assert!(
+            !action_state(
+                ToolbarAction::FrontLine,
+                ToolbarContext::UnitSelection,
+                &simulation,
+                &units,
+                &formations,
+                &tool,
+            )
+            .0
+        );
+    }
+
+    #[test]
+    fn attack_tool_admission_uses_generic_readiness_not_the_hovered_target() {
+        let simulation = simulation();
+        let mut units = MapSelection::default();
+        units.select_unit(UnitId::new(1001), ech_sim::FactionId::SideA, false);
+        units.set_hovered(Some(ech_core::MicroHexCoord::new(4, 2)));
+        let result = action_state(
+            ToolbarAction::Attack,
+            ToolbarContext::UnitSelection,
+            &simulation,
+            &units,
+            &FormationSelection::default(),
+            &FrontLineToolState::default(),
+        );
+        assert_eq!(result, (true, true, None));
+    }
+
+    #[test]
+    fn eligible_formation_enables_frontline_and_battalion_disables_with_reason() {
+        let simulation = simulation();
+        let units = MapSelection::default();
+        let tool = FrontLineToolState::default();
+        let mut formation = FormationSelection::default();
+        formation.select(FormationId::new(110));
+        assert_eq!(
+            action_state(
+                ToolbarAction::FrontLine,
+                ToolbarContext::FormationSelection,
+                &simulation,
+                &units,
+                &formation,
+                &tool,
+            ),
+            (true, true, None)
+        );
+        formation.select(FormationId::new(10001));
+        let result = action_state(
+            ToolbarAction::FrontLine,
+            ToolbarContext::FormationSelection,
+            &simulation,
+            &units,
+            &formation,
+            &tool,
+        );
+        assert!(result.0 && !result.1 && result.2.is_some());
+    }
+
+    #[test]
+    fn formation_frontline_action_focuses_existing_or_starts_creation() {
+        let mut state = build_provisional_scenario(
+            generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap(),
+        )
+        .unwrap();
+        install_provisional_front_lines(&mut state).unwrap();
+        let simulation = SimulationResource::new(state);
+        let units = MapSelection::default();
+        let mut tool = FrontLineToolState::default();
+        let mut formation = FormationSelection::default();
+        formation.select(FormationId::new(110));
+        let occupied = action_state(
+            ToolbarAction::FrontLine,
+            ToolbarContext::FormationSelection,
+            &simulation,
+            &units,
+            &formation,
+            &tool,
+        );
+        assert_eq!(occupied, (true, true, None));
+        let expected = simulation
+            .state()
+            .front_line_order_for_formation(FormationId::new(110))
+            .unwrap()
+            .id();
+        let mut toolbar = ToolbarState::default();
+        let mut input_mode = ActiveMapTool::Attack;
+        assert!(activate_formation_front_line(
+            simulation.state(),
+            FormationId::new(110),
+            &mut tool,
+            &mut toolbar,
+            &mut input_mode,
+        ));
+        assert_eq!(tool.selected_order(), Some(expected));
+        assert!(!tool.blocks_map_orders());
+        assert_eq!(toolbar.context, ToolbarContext::FrontLineSelection);
+        assert_eq!(input_mode, ActiveMapTool::None);
+        assert_eq!(formation.selected(), Some(FormationId::new(110)));
+        assert_eq!(
+            context_after_front_line_deselect(&formation),
+            ToolbarContext::FormationSelection
+        );
+        assert_eq!(
+            context_after_front_line_deselect(&FormationSelection::default()),
+            ToolbarContext::Hidden
+        );
+
+        formation.select(FormationId::new(102));
+        assert_eq!(
+            action_state(
+                ToolbarAction::FrontLine,
+                ToolbarContext::FormationSelection,
+                &simulation,
+                &units,
+                &formation,
+                &tool,
+            ),
+            (true, true, None)
+        );
+
+        formation.select(FormationId::new(100));
+        assert_eq!(
+            action_state(
+                ToolbarAction::FrontLine,
+                ToolbarContext::FormationSelection,
+                &simulation,
+                &units,
+                &formation,
+                &tool,
+            ),
+            (true, true, None)
+        );
+        assert!(activate_formation_front_line(
+            simulation.state(),
+            FormationId::new(100),
+            &mut tool,
+            &mut toolbar,
+            &mut input_mode,
+        ));
+        assert!(tool.blocks_map_orders());
+        assert_eq!(tool.selected_order(), None);
+        assert_eq!(toolbar.context, ToolbarContext::FrontLineDrawing);
+        assert_eq!(input_mode, ActiveMapTool::FrontLineDraw);
+    }
+
+    #[test]
+    fn drawing_and_selected_frontline_contexts_show_only_their_actions() {
+        let simulation = simulation();
+        let units = MapSelection::default();
+        let formations = FormationSelection::default();
+        let tool = FrontLineToolState::default();
+        for action in [
+            ToolbarAction::ConfirmFrontLine,
+            ToolbarAction::CancelFrontLine,
+        ] {
+            assert!(
+                action_state(
+                    action,
+                    ToolbarContext::FrontLineDrawing,
+                    &simulation,
+                    &units,
+                    &formations,
+                    &tool,
+                )
+                .0
+            );
+        }
+        for action in [
+            ToolbarAction::EditFrontLine,
+            ToolbarAction::DeleteFrontLine,
+            ToolbarAction::DeselectFrontLine,
+        ] {
+            assert!(
+                action_state(
+                    action,
+                    ToolbarContext::FrontLineSelection,
+                    &simulation,
+                    &units,
+                    &formations,
+                    &tool,
+                )
+                .0
+            );
+        }
+    }
+
+    #[test]
+    fn setup_creates_real_reusable_button_entities() {
+        let mut app = App::new();
+        app.insert_resource(crate::ui_theme::OperationalUiTheme::default());
+        app.add_systems(Startup, setup_toolbar);
+        app.update();
+        let count = app
+            .world_mut()
+            .query_filtered::<Entity, (With<Button>, With<ToolbarAction>)>()
+            .iter(app.world())
+            .count();
+        assert_eq!(count, ACTIONS.len());
+    }
+}

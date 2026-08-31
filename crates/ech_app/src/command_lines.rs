@@ -1,10 +1,9 @@
-use bevy::{
-    asset::RenderAssetUsages, mesh::Indices, prelude::*, render::render_resource::PrimitiveTopology,
-};
+use bevy::prelude::*;
 use ech_core::MicroHexCoord;
 use ech_sim::{FormationId, FormationKind, GameState, OrderOfBattle, SimTick, UnitId, UnitRole};
 
 use crate::{
+    generated_mesh::{GeneratedGeometry, ManagedMeshChange, ManagedMeshLayer, MeshData},
     map_layout::micro_hex_center_xz,
     operational_ui::{FormationSelection, InspectorFocus, InspectorState},
     selection::{MapSelection, SelectionResolved},
@@ -38,8 +37,7 @@ struct CommandLineMaterial(Handle<StandardMaterial>);
 
 #[derive(Default, Resource)]
 struct CommandLineLayer {
-    entity: Option<Entity>,
-    mesh: Option<Handle<Mesh>>,
+    managed: ManagedMeshLayer,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -67,6 +65,7 @@ struct CommandLineMeshData {
 }
 
 impl CommandLineMeshData {
+    #[cfg(test)]
     fn is_valid(&self) -> bool {
         !self.positions.is_empty()
             && self.normals.len() == self.positions.len()
@@ -78,15 +77,11 @@ impl CommandLineMeshData {
                 .all(|&index| (index as usize) < self.positions.len())
     }
 
-    fn into_mesh(self) -> Option<Mesh> {
-        self.is_valid().then(|| {
-            Mesh::new(
-                PrimitiveTopology::TriangleList,
-                RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
-            )
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
-            .with_inserted_indices(Indices::U32(self.indices))
+    fn into_geometry(self) -> GeneratedGeometry {
+        GeneratedGeometry::from_mesh_data(MeshData {
+            positions: self.positions,
+            normals: self.normals,
+            indices: self.indices,
         })
     }
 }
@@ -321,25 +316,19 @@ fn update_command_line_layer(
     geometry: CommandLineMeshData,
     material: Handle<StandardMaterial>,
 ) {
-    let Some(mesh) = geometry.into_mesh() else {
-        if let Some(entity) = layer.entity
-            && let Ok(mut visibility) = query.get_mut(entity)
-        {
-            *visibility = Visibility::Hidden;
-        }
-        return;
-    };
-    match (layer.entity, layer.mesh.as_ref()) {
-        (Some(entity), Some(handle)) => {
-            if let Some(mut existing) = meshes.get_mut(handle) {
-                *existing = mesh;
+    match layer.managed.apply(geometry.into_geometry(), meshes) {
+        ManagedMeshChange::None => {}
+        ManagedMeshChange::Hide(entity) => {
+            if let Ok(mut visibility) = query.get_mut(entity) {
+                *visibility = Visibility::Hidden;
             }
+        }
+        ManagedMeshChange::Show(entity) => {
             if let Ok(mut visibility) = query.get_mut(entity) {
                 *visibility = Visibility::Visible;
             }
         }
-        _ => {
-            let handle = meshes.add(mesh);
+        ManagedMeshChange::Spawn(handle) => {
             let entity = commands
                 .spawn((
                     Name::new("Selected command relationships"),
@@ -350,8 +339,7 @@ fn update_command_line_layer(
                     CommandLineOverlay,
                 ))
                 .id();
-            layer.entity = Some(entity);
-            layer.mesh = Some(handle);
+            layer.managed.set_entity(entity);
         }
     }
 }

@@ -583,7 +583,7 @@ fn sync_stack_badges(
     if !simulation.is_changed() && !selection.is_changed() {
         return;
     }
-    for (badge, mut mesh, mut visibility) in &mut badges {
+    for (badge, mesh, mut visibility) in &mut badges {
         let Some(unit) = simulation.unit(badge.0) else {
             *visibility = Visibility::Hidden;
             continue;
@@ -595,10 +595,12 @@ fn sync_stack_badges(
             *visibility = Visibility::Hidden;
             continue;
         }
-        mesh.0 = meshes.add(stack_badge_mesh(
-            simulation.state().stack_load(unit.position()).value(),
-            simulation.state().stack_capacity(unit.position()).value(),
-        ));
+        if let Some(mut existing) = meshes.get_mut(&mesh.0) {
+            *existing = stack_badge_mesh(
+                simulation.state().stack_load(unit.position()).value(),
+                simulation.state().stack_capacity(unit.position()).value(),
+            );
+        }
         *visibility = Visibility::Visible;
     }
     for (backing, mut visibility) in &mut backings {

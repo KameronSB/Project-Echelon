@@ -1,9 +1,6 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
-use bevy::{
-    asset::RenderAssetUsages, mesh::Indices, prelude::*,
-    render::render_resource::PrimitiveTopology, transform::TransformSystems, window::PrimaryWindow,
-};
+use bevy::{prelude::*, transform::TransformSystems, window::PrimaryWindow};
 use ech_core::MicroHexCoord;
 use ech_sim::{
     ActiveCombat, CombatId, CombatParticipant, CombatStatus, FactionId, HexDirection,
@@ -11,8 +8,10 @@ use ech_sim::{
 };
 
 use crate::{
+    generated_mesh::{GeneratedGeometry, ManagedMeshChange, ManagedMeshLayer, MeshData},
     map_layout::micro_hex_center_xz,
-    selection::{MapSelection, SelectionResolved},
+    readiness::{ReadinessSummary, derive_readiness},
+    selection::{MapSelection, SelectionResolved, map_tool_owns_attack},
     simulation::SimulationResource,
     terrain::elevation_to_world_height,
 };
@@ -30,9 +29,12 @@ impl Plugin for CombatPresentationPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CombatVisibilityPolicy>()
             .init_resource::<CombatPresentationCache>()
-            .init_resource::<SelectedCombatId>()
+            .init_resource::<CombatBatchLayer>()
+            .init_resource::<CombatPanelState>()
+            .init_resource::<CombatPanelSettings>()
             .init_resource::<CombatPointerCapture>()
             .add_systems(Startup, setup_combat_presentation)
+            .add_systems(Update, maintain_combat_panel)
             .add_systems(
                 PostUpdate,
                 (
@@ -75,15 +77,68 @@ impl CombatVisibilityPolicy {
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Resource)]
-pub(crate) struct SelectedCombatId(Option<CombatId>);
+pub(crate) struct CombatPanelState {
+    selected: Option<CombatId>,
+    pinned: bool,
+    completed_retention_remaining: Option<Duration>,
+    visible: bool,
+}
 
-impl SelectedCombatId {
+impl CombatPanelState {
     pub(crate) const fn selected(self) -> Option<CombatId> {
-        self.0
+        self.selected
     }
 
     fn select(&mut self, combat_id: CombatId) {
-        self.0 = Some(combat_id);
+        if self.selected != Some(combat_id) {
+            self.pinned = false;
+        }
+        self.selected = Some(combat_id);
+        self.completed_retention_remaining = None;
+        self.visible = true;
+    }
+
+    pub(crate) fn close(&mut self) {
+        self.selected = None;
+        self.completed_retention_remaining = None;
+        self.visible = false;
+    }
+
+    fn toggle_pin(&mut self) {
+        self.pinned = !self.pinned;
+        if self.pinned {
+            self.completed_retention_remaining = None;
+        }
+    }
+
+    fn advance_completed_retention(
+        &mut self,
+        status: CombatStatus,
+        delta: Duration,
+        retention: Duration,
+    ) {
+        if status == CombatStatus::Active || self.pinned {
+            self.completed_retention_remaining = None;
+            return;
+        }
+        let remaining = self.completed_retention_remaining.get_or_insert(retention);
+        *remaining = remaining.saturating_sub(delta);
+        if remaining.is_zero() {
+            self.close();
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Resource)]
+pub(crate) struct CombatPanelSettings {
+    completed_retention: Duration,
+}
+
+impl Default for CombatPanelSettings {
+    fn default() -> Self {
+        Self {
+            completed_retention: Duration::from_secs(3),
+        }
     }
 }
 
@@ -103,6 +158,7 @@ impl CombatPointerCapture {
 struct CombatPresentationCache {
     marker_revision: u64,
     arrow_revision: u64,
+    arrow_structure_version: u64,
     preview_ids: Vec<UnitId>,
     preview_target: Option<MicroHexCoord>,
     detail_key: Option<CombatDetailCacheKey>,
@@ -114,6 +170,8 @@ struct CombatPresentationCache {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct CombatDetailCacheKey {
     selected: Option<CombatId>,
+    pinned: bool,
+    visible: bool,
     combat_revision: u64,
     structure_version: u64,
     operational_revision: u64,
@@ -122,6 +180,12 @@ struct CombatDetailCacheKey {
 
 #[derive(Component)]
 struct CombatBatch;
+
+#[derive(Default, Resource)]
+struct CombatBatchLayer(ManagedMeshLayer);
+
+#[derive(Resource)]
+struct CombatArrowMaterial(Handle<StandardMaterial>);
 
 #[derive(Component)]
 struct CombatDetailPanel;
@@ -132,12 +196,8 @@ struct CombatMarker {
     target: MicroHexCoord,
 }
 
-type CombatBatchQuery<'world, 'state> = Query<
-    'world,
-    'state,
-    (&'static mut Mesh3d, &'static mut Visibility),
-    (With<CombatBatch>, Without<CombatDetailPanel>),
->;
+type CombatBatchQuery<'world, 'state> =
+    Query<'world, 'state, &'static mut Visibility, With<CombatBatch>>;
 
 type CombatDetailQuery<'world, 'state> = Query<
     'world,
@@ -206,27 +266,50 @@ struct CombatDetailView {
     participants: Vec<CombatParticipantView>,
     advanced: Vec<UnitId>,
     remaining: Vec<UnitId>,
+    attacker_readiness: ReadinessSummary,
+    defender_readiness: ReadinessSummary,
+}
+
+pub(crate) fn maintain_combat_panel(
+    time: Res<Time>,
+    keyboard: Res<ButtonInput<KeyCode>>,
+    simulation: Res<SimulationResource>,
+    settings: Res<CombatPanelSettings>,
+    front_line_tool: Option<Res<crate::frontline::FrontLineToolState>>,
+    mut panel: ResMut<CombatPanelState>,
+) {
+    if keyboard.just_pressed(KeyCode::Escape)
+        && panel.visible
+        && !front_line_tool
+            .as_deref()
+            .is_some_and(|tool| tool.blocks_map_orders())
+    {
+        panel.close();
+        return;
+    }
+    let Some(combat) = panel
+        .selected
+        .and_then(|combat_id| simulation.state().combat(combat_id))
+    else {
+        if panel.selected.is_some() {
+            panel.close();
+        }
+        return;
+    };
+    panel.advance_completed_retention(combat.status(), time.delta(), settings.completed_retention);
 }
 
 fn setup_combat_presentation(
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let mesh = meshes.add(combat_mesh(&[]));
     let material = materials.add(StandardMaterial {
         base_color: attack_colour(),
         unlit: true,
         cull_mode: None,
         ..default()
     });
-    commands.spawn((
-        Name::new("Batched active-combat axis arrows"),
-        Mesh3d(mesh),
-        MeshMaterial3d(material),
-        Visibility::Hidden,
-        CombatBatch,
-    ));
+    commands.insert_resource(CombatArrowMaterial(material));
     commands.spawn((
         Name::new("Combat details panel"),
         Text::new(""),
@@ -300,8 +383,12 @@ fn update_combat_marker_positions_and_input(
     cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     simulation: Res<SimulationResource>,
     policy: Res<CombatVisibilityPolicy>,
-    mut selected: ResMut<SelectedCombatId>,
+    mut selected: ResMut<CombatPanelState>,
     mut capture: ResMut<CombatPointerCapture>,
+    mut toolbar: ResMut<crate::toolbar::ToolbarState>,
+    mut map_tool: ResMut<crate::toolbar::ActiveMapTool>,
+    mut front_line: ResMut<crate::frontline::FrontLineToolState>,
+    mut formations: ResMut<crate::operational_ui::FormationSelection>,
     mut markers: Query<(
         &CombatMarker,
         &mut Node,
@@ -347,10 +434,11 @@ fn update_combat_marker_positions_and_input(
     }
     regions.sort_unstable_by_key(|region| region.id);
     capture.hovered = marker_at_cursor(window.cursor_position(), &regions);
-    let selected_is_visible = selected
-        .selected()
-        .and_then(|id| simulation.state().combat(id))
-        .is_some_and(|combat| policy.permits(combat.attacking_faction()));
+    let selected_is_visible = selected.visible
+        && selected
+            .selected()
+            .and_then(|id| simulation.state().combat(id))
+            .is_some_and(|combat| policy.permits(combat.attacking_faction()));
     capture.panel_hovered = selected_is_visible
         && window.cursor_position().is_some_and(|cursor| {
             cursor.x >= window.width() - DETAIL_PANEL_WIDTH - 12.0
@@ -358,10 +446,36 @@ fn update_combat_marker_positions_and_input(
                 && cursor.y >= 76.0
                 && cursor.y <= 76.0 + DETAIL_PANEL_HEIGHT
         });
-    if mouse.just_pressed(MouseButton::Left)
-        && let Some(combat_id) = capture.hovered
-    {
-        selected.select(combat_id);
+    if mouse.just_pressed(MouseButton::Left) {
+        let cursor = window.cursor_position();
+        let panel_left = window.width() - DETAIL_PANEL_WIDTH - 12.0;
+        let close_hovered = selected.visible
+            && cursor.is_some_and(|cursor| {
+                cursor.x >= window.width() - 48.0
+                    && cursor.x <= window.width() - 12.0
+                    && cursor.y >= 76.0
+                    && cursor.y <= 112.0
+            });
+        let pin_hovered = selected.visible
+            && cursor.is_some_and(|cursor| {
+                cursor.x >= panel_left + DETAIL_PANEL_WIDTH - 104.0
+                    && cursor.x < panel_left + DETAIL_PANEL_WIDTH - 48.0
+                    && cursor.y >= 76.0
+                    && cursor.y <= 112.0
+            });
+        if close_hovered {
+            selected.close();
+            toolbar.activate(crate::toolbar::ToolbarContext::Hidden);
+        } else if pin_hovered {
+            selected.toggle_pin();
+        } else if let Some(combat_id) = capture.hovered {
+            selected.select(combat_id);
+            front_line.cancel();
+            front_line.select_order(None);
+            formations.clear();
+            *map_tool = crate::toolbar::ActiveMapTool::None;
+            toolbar.activate(crate::toolbar::ToolbarContext::CombatSelection);
+        }
     }
     for (marker, _, _, mut background) in &mut markers {
         background.0 = if selected.selected() == Some(marker.id) {
@@ -376,21 +490,29 @@ fn update_combat_marker_positions_and_input(
 
 #[allow(clippy::too_many_arguments)]
 fn update_combat_presentation(
+    mut commands: Commands,
     simulation: Res<SimulationResource>,
     selection: Res<MapSelection>,
-    selected_combat: Res<SelectedCombatId>,
+    map_tool: Res<crate::toolbar::ActiveMapTool>,
+    selected_combat: Res<CombatPanelState>,
     policy: Res<CombatVisibilityPolicy>,
     mut cache: ResMut<CombatPresentationCache>,
+    mut layer: ResMut<CombatBatchLayer>,
+    material: Res<CombatArrowMaterial>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut batches: CombatBatchQuery,
     mut details: CombatDetailQuery,
 ) {
     let revision = simulation.state().combat_revision();
-    let preview_target = selection.hovered();
-    let preview_ids = attack_preview_units(&simulation, &selection);
+    let structure_version = simulation.structure_version();
+    let preview_target = map_tool_owns_attack(*map_tool)
+        .then(|| selection.hovered())
+        .flatten();
+    let preview_ids = attack_preview_units(&simulation, &selection, *map_tool);
     if combat_arrows_need_rebuild(
         &cache,
         revision,
+        structure_version,
         &preview_ids,
         preview_target,
         policy.is_changed(),
@@ -412,15 +534,34 @@ fn update_combat_presentation(
                 }
             }
         }
-        if let Ok((mut mesh, mut visibility)) = batches.single_mut() {
-            if geometry.is_empty() {
-                *visibility = Visibility::Hidden;
-            } else {
-                mesh.0 = meshes.add(combat_mesh(&geometry));
-                *visibility = Visibility::Visible;
+        let change = layer.0.apply(combat_geometry(&geometry), &mut meshes);
+        match change {
+            ManagedMeshChange::None => {}
+            ManagedMeshChange::Hide(entity) => {
+                if let Ok(mut visibility) = batches.get_mut(entity) {
+                    *visibility = Visibility::Hidden;
+                }
+            }
+            ManagedMeshChange::Show(entity) => {
+                if let Ok(mut visibility) = batches.get_mut(entity) {
+                    *visibility = Visibility::Visible;
+                }
+            }
+            ManagedMeshChange::Spawn(handle) => {
+                let entity = commands
+                    .spawn((
+                        Name::new("Batched active-combat axis arrows"),
+                        Mesh3d(handle),
+                        MeshMaterial3d(material.0.clone()),
+                        Visibility::Visible,
+                        CombatBatch,
+                    ))
+                    .id();
+                layer.0.set_entity(entity);
             }
         }
         cache.arrow_revision = revision;
+        cache.arrow_structure_version = structure_version;
         cache.preview_ids = preview_ids;
         cache.preview_target = preview_target;
         cache.arrow_rebuild_count = cache.arrow_rebuild_count.saturating_add(1);
@@ -432,6 +573,8 @@ fn update_combat_presentation(
         .operational_revision_at(simulation.clock().elapsed());
     let detail_key = CombatDetailCacheKey {
         selected: selected_combat.selected(),
+        pinned: selected_combat.pinned,
+        visible: selected_combat.visible,
         combat_revision: revision,
         structure_version: simulation.structure_version(),
         operational_revision,
@@ -442,12 +585,14 @@ fn update_combat_presentation(
     }
     if let Ok((mut text, mut visibility)) = details.single_mut() {
         let view = selected_combat
-            .selected()
+            .visible
+            .then(|| selected_combat.selected())
+            .flatten()
             .and_then(|id| simulation.state().combat(id))
             .filter(|combat| policy.permits(combat.attacking_faction()))
             .map(|combat| build_combat_detail_view(&simulation, combat));
         if let Some(view) = view {
-            **text = combat_detail_text(&view);
+            **text = combat_detail_text(&view, selected_combat.pinned);
             *visibility = Visibility::Visible;
         } else {
             **text = String::new();
@@ -503,42 +648,35 @@ fn marker_at_cursor(cursor: Option<Vec2>, regions: &[MarkerHitRegion]) -> Option
 fn combat_arrows_need_rebuild(
     cache: &CombatPresentationCache,
     revision: u64,
+    structure_version: u64,
     preview_ids: &[UnitId],
     preview_target: Option<MicroHexCoord>,
     policy_changed: bool,
 ) -> bool {
     policy_changed
         || cache.arrow_revision != revision
+        || cache.arrow_structure_version != structure_version
         || cache.preview_ids != preview_ids
         || cache.preview_target != preview_target
 }
 
-fn attack_preview_units(simulation: &SimulationResource, selection: &MapSelection) -> Vec<UnitId> {
+fn attack_preview_units(
+    simulation: &SimulationResource,
+    selection: &MapSelection,
+    map_tool: crate::toolbar::ActiveMapTool,
+) -> Vec<UnitId> {
+    if !map_tool_owns_attack(map_tool) {
+        return Vec::new();
+    }
     let Some(target) = selection.hovered() else {
         return Vec::new();
     };
-    let Some(selected_faction) = selection.units().faction() else {
-        return Vec::new();
-    };
-    let hostile = simulation
+    let ids = selection.units().iter().collect::<Vec<_>>();
+    simulation
         .state()
-        .occupants_at(target)
-        .first()
-        .and_then(|id| simulation.unit(*id))
-        .is_some_and(|unit| unit.faction() != selected_faction);
-    if !hostile {
-        return Vec::new();
-    }
-    selection
-        .units()
-        .iter()
-        .filter(|id| {
-            simulation.unit(*id).is_some_and(|unit| {
-                unit.combat_profile().may_initiate()
-                    && unit.position().distance_to(target) == 1
-                    && simulation.state().engagement_for_unit(*id).is_none()
-            })
-        })
+        .attack_eligibilities(&ids, target)
+        .into_iter()
+        .filter_map(|(unit_id, result)| result.is_ok().then_some(unit_id))
         .collect()
 }
 
@@ -640,6 +778,14 @@ fn build_combat_detail_view(
         participants,
         advanced: combat.advanced_attackers().to_vec(),
         remaining: combat.remaining_attackers().to_vec(),
+        attacker_readiness: derive_readiness(
+            simulation.state(),
+            combat.attackers().map(CombatParticipant::unit_id),
+        ),
+        defender_readiness: derive_readiness(
+            simulation.state(),
+            combat.defenders().map(CombatParticipant::unit_id),
+        ),
     }
 }
 
@@ -679,9 +825,10 @@ fn combat_progress_basis_points(simulation: &SimulationResource, combat: &Active
         .min(10_000)
 }
 
-fn combat_detail_text(view: &CombatDetailView) -> String {
+fn combat_detail_text(view: &CombatDetailView, pinned: bool) -> String {
+    let pin_label = if pinned { "UNPIN" } else { "PIN" };
     let mut output = format!(
-        "COMBAT {}\nTarget ({}, {})  Started {}\n{:?} vs {:?}  {:?} {:?}\nActive A{} D{}  Reserve A{} D{}\nAxes {}  Multi-axis +{}%  Progress {}%\nStrength A{} D{}  Organisation A{} D{}\nAdvanced {:?}  Remained {:?}\n",
+        "COMBAT {}                                      [{pin_label}] [X]\nTarget ({}, {})  Started {}\n{:?} vs {:?}  {:?} {:?}\nActive A{} D{}  Reserve A{} D{}\nAxes {}  Multi-axis +{}%  Progress {}%\nStrength A{} D{}  Organisation A{} D{}\nReadiness A S{}% O{}%  D S{}% O{}%  Equipment N/A\nAdvanced {:?}  Remained {:?}\n",
         view.id,
         view.target.q(),
         view.target.r(),
@@ -701,6 +848,10 @@ fn combat_detail_text(view: &CombatDetailView) -> String {
         view.defender_strength,
         view.attacker_organisation,
         view.defender_organisation,
+        view.attacker_readiness.personnel_strength_bps / 100,
+        view.attacker_readiness.organisation_bps / 100,
+        view.defender_readiness.personnel_strength_bps / 100,
+        view.defender_readiness.organisation_bps / 100,
         view.advanced,
         view.remaining,
     );
@@ -732,7 +883,7 @@ fn attack_colour() -> Color {
     Color::srgb(0.95, 0.08, 0.06)
 }
 
-fn combat_mesh(arrows: &[(Vec3, Vec3)]) -> Mesh {
+fn combat_geometry(arrows: &[(Vec3, Vec3)]) -> GeneratedGeometry {
     let mut positions = Vec::new();
     let mut indices = Vec::new();
     for &(start, end) in arrows {
@@ -764,13 +915,11 @@ fn combat_mesh(arrows: &[(Vec3, Vec3)]) -> Mesh {
         ]);
     }
     let normals = vec![[0.0, 1.0, 0.0]; positions.len()];
-    Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD,
-    )
-    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-    .with_inserted_indices(Indices::U32(indices))
+    GeneratedGeometry::from_mesh_data(MeshData {
+        positions,
+        normals,
+        indices,
+    })
 }
 
 #[cfg(test)]
@@ -902,6 +1051,7 @@ mod tests {
     fn marker_and_detail_rebuild_keys_are_revision_driven() {
         let cache = CombatPresentationCache {
             arrow_revision: 7,
+            arrow_structure_version: 11,
             preview_ids: vec![UnitId::new(2)],
             preview_target: Some(MicroHexCoord::new(1, 0)),
             ..default()
@@ -909,6 +1059,7 @@ mod tests {
         assert!(!combat_arrows_need_rebuild(
             &cache,
             7,
+            11,
             &[UnitId::new(2)],
             Some(MicroHexCoord::new(1, 0)),
             false
@@ -916,6 +1067,15 @@ mod tests {
         assert!(combat_arrows_need_rebuild(
             &cache,
             8,
+            11,
+            &[UnitId::new(2)],
+            Some(MicroHexCoord::new(1, 0)),
+            false
+        ));
+        assert!(combat_arrows_need_rebuild(
+            &cache,
+            7,
+            12,
             &[UnitId::new(2)],
             Some(MicroHexCoord::new(1, 0)),
             false
@@ -927,10 +1087,33 @@ mod tests {
         let (simulation, selection) = preview_fixture();
         let before = simulation.state().clone();
         assert_eq!(
-            attack_preview_units(&simulation, &selection),
+            attack_preview_units(
+                &simulation,
+                &selection,
+                crate::toolbar::ActiveMapTool::Attack,
+            ),
             [UnitId::new(1)]
         );
         assert_eq!(simulation.state(), &before);
+    }
+
+    #[test]
+    fn attack_preview_is_owned_only_by_attack_tool() {
+        let (simulation, selection) = preview_fixture();
+        for tool in [
+            crate::toolbar::ActiveMapTool::None,
+            crate::toolbar::ActiveMapTool::Move,
+            crate::toolbar::ActiveMapTool::Attack,
+            crate::toolbar::ActiveMapTool::FrontLineDraw,
+            crate::toolbar::ActiveMapTool::FrontLineEdit,
+        ] {
+            let preview = attack_preview_units(&simulation, &selection, tool);
+            if tool == crate::toolbar::ActiveMapTool::Attack {
+                assert_eq!(preview, [UnitId::new(1)]);
+            } else {
+                assert!(preview.is_empty());
+            }
+        }
     }
 
     #[test]
@@ -973,6 +1156,13 @@ mod tests {
             panel_hovered: false,
         };
         assert!(capture.blocks_map_pointer());
+        assert!(
+            CombatPointerCapture {
+                hovered: None,
+                panel_hovered: true,
+            }
+            .blocks_map_pointer()
+        );
     }
 
     #[test]
@@ -987,7 +1177,7 @@ mod tests {
         assert!(view.participants.iter().any(|participant| {
             participant.unit_id == UnitId::new(7) && participant.state == ParticipantState::Reserve
         }));
-        assert!(combat_detail_text(&view).contains("Active A6 D1  Reserve A1 D0"));
+        assert!(combat_detail_text(&view, false).contains("Active A6 D1  Reserve A1 D0"));
         assert_eq!(simulation.state(), &before);
     }
 
@@ -1001,13 +1191,93 @@ mod tests {
     }
 
     #[test]
+    fn zero_combat_geometry_is_empty_and_never_a_mesh() {
+        assert!(matches!(combat_geometry(&[]), GeneratedGeometry::Empty));
+    }
+
+    #[test]
+    fn no_combat_startup_uploads_no_mesh_and_spawns_no_arrow_entity() {
+        let mut app = App::new();
+        app.insert_resource(Assets::<Mesh>::default());
+        app.insert_resource(Assets::<StandardMaterial>::default());
+        app.add_systems(Startup, setup_combat_presentation);
+        app.update();
+        assert!(app.world().resource::<Assets<Mesh>>().is_empty());
+        assert_eq!(
+            app.world_mut()
+                .query::<&CombatBatch>()
+                .iter(app.world())
+                .count(),
+            0
+        );
+    }
+
+    #[test]
+    fn active_selected_combat_remains_visible() {
+        let mut panel = CombatPanelState::default();
+        panel.select(CombatId::new(1));
+        panel.advance_completed_retention(
+            CombatStatus::Active,
+            Duration::from_secs(30),
+            Duration::from_secs(3),
+        );
+        assert!(panel.visible);
+        assert_eq!(panel.selected(), Some(CombatId::new(1)));
+    }
+
+    #[test]
+    fn close_controls_clear_only_client_panel_state() {
+        let simulation = active_combat_fixture();
+        let authoritative_before = simulation.state().clone();
+        let mut x_closed = CombatPanelState::default();
+        x_closed.select(CombatId::new(1));
+        x_closed.close();
+        let mut escape_closed = CombatPanelState::default();
+        escape_closed.select(CombatId::new(1));
+        escape_closed.close();
+        assert!(!x_closed.visible && !escape_closed.visible);
+        assert_eq!(simulation.state(), &authoritative_before);
+    }
+
+    #[test]
+    fn completed_retention_respects_pin_and_replacement() {
+        let mut panel = CombatPanelState::default();
+        panel.select(CombatId::new(1));
+        panel.toggle_pin();
+        panel.advance_completed_retention(
+            CombatStatus::Completed,
+            Duration::from_secs(30),
+            Duration::from_secs(3),
+        );
+        assert!(panel.visible);
+        panel.select(CombatId::new(2));
+        assert_eq!(panel.selected(), Some(CombatId::new(2)));
+        assert!(!panel.pinned);
+        panel.advance_completed_retention(
+            CombatStatus::Completed,
+            Duration::from_secs(2),
+            Duration::from_secs(3),
+        );
+        assert!(panel.visible);
+        panel.advance_completed_retention(
+            CombatStatus::Completed,
+            Duration::from_secs(1),
+            Duration::from_secs(3),
+        );
+        assert!(!panel.visible);
+    }
+
+    #[test]
     fn combat_presentation_system_has_disjoint_mutable_queries() {
         let mut app = App::new();
         app.insert_resource(active_combat_fixture());
         app.insert_resource(MapSelection::default());
-        app.insert_resource(SelectedCombatId::default());
+        app.insert_resource(crate::toolbar::ActiveMapTool::None);
+        app.insert_resource(CombatPanelState::default());
         app.insert_resource(CombatVisibilityPolicy::default());
         app.insert_resource(CombatPresentationCache::default());
+        app.insert_resource(CombatBatchLayer::default());
+        app.insert_resource(CombatArrowMaterial(Handle::default()));
         app.insert_resource(Assets::<Mesh>::default());
         app.add_systems(Update, update_combat_presentation);
         app.update();

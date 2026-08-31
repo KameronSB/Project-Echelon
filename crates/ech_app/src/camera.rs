@@ -214,6 +214,7 @@ fn update_operational_camera(
     mouse_scroll: Res<AccumulatedMouseScroll>,
     windows: Query<&Window, With<PrimaryWindow>>,
     oob_panel: Option<Res<crate::oob_panel::OobPanelState>>,
+    ui_scale: Option<Res<bevy::ui::UiScale>>,
     mut cameras: Query<(&mut OperationalCamera, &mut Transform, &mut Projection), With<Camera3d>>,
 ) {
     let Ok((mut controller, mut transform, mut projection)) = cameras.single_mut() else {
@@ -302,6 +303,7 @@ fn update_operational_camera(
                     window.width(),
                     window.height(),
                     panel,
+                    ui_scale.as_deref().map_or(1.0, |scale| scale.0),
                 )
             })
         });

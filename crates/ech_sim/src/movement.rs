@@ -1,6 +1,6 @@
 use std::{
     cmp::Reverse,
-    collections::{BTreeMap, BinaryHeap},
+    collections::{BTreeMap, BTreeSet, BinaryHeap},
     error::Error,
     fmt,
 };
@@ -8,7 +8,7 @@ use std::{
 use ech_core::{MicroHexCoord, MicroHexTile, TerrainClass};
 use serde::{Deserialize, Serialize};
 
-use crate::{GameState, Unit, UnitId};
+use crate::{FactionId, GameState, TerritorialControl, Unit, UnitId};
 
 /// Current 24-hour movement-planning horizon: 96 fifteen-minute ticks.
 pub const DEFAULT_PLANNING_HORIZON: TravelTicks = TravelTicks::new(96);
@@ -272,7 +272,7 @@ pub fn plan_route_from(
         });
     }
 
-    let search = dijkstra_from(state, unit, start, horizon);
+    let search = dijkstra_from(state, unit, start, horizon, None);
     let Some(&total_duration) = search.arrivals.get(&destination) else {
         return Ok(RoutePlan::Unreachable { destination });
     };
@@ -283,6 +283,111 @@ pub fn plan_route_from(
         path,
         total_duration,
     }))
+}
+
+/// Plans one frontline-deployment route entirely through friendly-controlled
+/// coordinates. The unit's current coordinate is accepted as the starting
+/// point, but every entered coordinate, including the destination, must remain
+/// controlled by its faction.
+pub(crate) fn plan_front_line_deployment_route(
+    state: &GameState,
+    unit_id: UnitId,
+    destination: MicroHexCoord,
+) -> Result<RoutePlan, MovementQueryError> {
+    let unit = state
+        .unit(unit_id)
+        .ok_or(MovementQueryError::UnknownUnit(unit_id))?;
+    let Some(destination_tile) = state.map().get(destination) else {
+        return Ok(RoutePlan::InvalidDestination {
+            destination,
+            reason: InvalidDestinationReason::AbsentCoordinate,
+        });
+    };
+    if !destination_tile.is_traversable() {
+        return Ok(RoutePlan::InvalidDestination {
+            destination,
+            reason: InvalidDestinationReason::UntraversableTile,
+        });
+    }
+    if state.control_at(destination) != Some(TerritorialControl::Controlled(unit.faction())) {
+        return Ok(RoutePlan::Unreachable { destination });
+    }
+    if destination != unit.position()
+        && let Some(occupant) = state.blocking_occupant_for(unit_id, destination)
+    {
+        return Ok(RoutePlan::BlockedDestination {
+            destination,
+            occupant,
+        });
+    }
+    let search = dijkstra_from(
+        state,
+        unit,
+        unit.position(),
+        UNBOUNDED_ROUTE_HORIZON,
+        Some(unit.faction()),
+    );
+    let Some(&total_duration) = search.arrivals.get(&destination) else {
+        return Ok(RoutePlan::Unreachable { destination });
+    };
+    let Some(path) = reconstruct_path(unit.position(), destination, &search.predecessors) else {
+        return Ok(RoutePlan::Unreachable { destination });
+    };
+    Ok(RoutePlan::Found(PlannedRoute {
+        path,
+        total_duration,
+    }))
+}
+
+/// Plans a bounded set of frontline destinations with one shared
+/// friendly-control search. Missing map keys represent invalid, occupied, or
+/// unreachable destinations; successful routes are keyed canonically.
+pub(crate) fn plan_front_line_deployment_routes(
+    state: &GameState,
+    unit_id: UnitId,
+    destinations: &[MicroHexCoord],
+) -> Result<BTreeMap<MicroHexCoord, PlannedRoute>, MovementQueryError> {
+    let unit = state
+        .unit(unit_id)
+        .ok_or(MovementQueryError::UnknownUnit(unit_id))?;
+    let destinations = destinations
+        .iter()
+        .copied()
+        .filter(|&destination| {
+            state.control_at(destination) == Some(TerritorialControl::Controlled(unit.faction()))
+                && (destination == unit.position()
+                    || state.blocking_occupant_for(unit_id, destination).is_none())
+        })
+        .collect::<BTreeSet<_>>();
+    if destinations.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let search = dijkstra_from_until(
+        state,
+        unit,
+        unit.position(),
+        UNBOUNDED_ROUTE_HORIZON,
+        Some(unit.faction()),
+        Some(&destinations),
+    );
+    let mut routes = BTreeMap::new();
+    for destination in destinations {
+        let Some(&total_duration) = search.arrivals.get(&destination) else {
+            continue;
+        };
+        let Some(path) = reconstruct_path(unit.position(), destination, &search.predecessors)
+        else {
+            continue;
+        };
+        routes.insert(
+            destination,
+            PlannedRoute {
+                path,
+                total_duration,
+            },
+        );
+    }
+    Ok(routes)
 }
 
 /// Computes the authoritative duration of one movement edge, including
@@ -331,7 +436,7 @@ pub(crate) fn edge_duration(
 }
 
 fn dijkstra(state: &GameState, unit: &Unit, horizon: TravelTicks) -> SearchResult {
-    dijkstra_from(state, unit, unit.position(), horizon)
+    dijkstra_from(state, unit, unit.position(), horizon, None)
 }
 
 fn dijkstra_from(
@@ -339,14 +444,35 @@ fn dijkstra_from(
     unit: &Unit,
     start: MicroHexCoord,
     horizon: TravelTicks,
+    required_control: Option<FactionId>,
+) -> SearchResult {
+    dijkstra_from_until(state, unit, start, horizon, required_control, None)
+}
+
+/// Runs the same deterministic route search as [`dijkstra_from`], but may
+/// stop once every requested destination has been settled at minimum cost.
+fn dijkstra_from_until(
+    state: &GameState,
+    unit: &Unit,
+    start: MicroHexCoord,
+    horizon: TravelTicks,
+    required_control: Option<FactionId>,
+    destinations: Option<&BTreeSet<MicroHexCoord>>,
 ) -> SearchResult {
     let mut arrivals = BTreeMap::from([(start, TravelTicks::ZERO)]);
     let mut predecessors = BTreeMap::new();
     let mut frontier = BinaryHeap::from([Reverse((TravelTicks::ZERO, start))]);
+    let mut unsettled_destinations = destinations.cloned();
 
     while let Some(Reverse((duration, coordinate))) = frontier.pop() {
         if arrivals.get(&coordinate).copied() != Some(duration) {
             continue;
+        }
+        if let Some(unsettled) = unsettled_destinations.as_mut() {
+            unsettled.remove(&coordinate);
+            if unsettled.is_empty() {
+                break;
+            }
         }
         let Some(mut neighbours) = coordinate.checked_neighbours() else {
             continue;
@@ -359,6 +485,9 @@ fn dijkstra_from(
             };
             if !destination_tile.is_traversable()
                 || state.blocking_occupant_for(unit.id(), neighbour).is_some()
+                || required_control.is_some_and(|faction| {
+                    state.control_at(neighbour) != Some(TerritorialControl::Controlled(faction))
+                })
             {
                 continue;
             }
@@ -421,9 +550,9 @@ mod tests {
 
     use super::{
         DEFAULT_PLANNING_HORIZON, InvalidDestinationReason, MovementProfile, MovementQueryError,
-        RoutePlan, TravelTicks, plan_route, reachable_area,
+        RoutePlan, TravelTicks, plan_front_line_deployment_route, plan_route, reachable_area,
     };
-    use crate::{FactionId, GameState, Unit, UnitId};
+    use crate::{FactionId, GameState, TerritorialControl, Unit, UnitId};
 
     fn tile(
         coordinate: MicroHexCoord,
@@ -575,6 +704,48 @@ mod tests {
     #[test]
     fn enemy_occupied_coordinates_are_blocked() {
         occupied_destination_is_blocked(FactionId::SideB);
+    }
+
+    #[test]
+    fn frontline_deployment_routes_never_cross_non_friendly_control() {
+        let start = MicroHexCoord::new(0, 0);
+        let middle = MicroHexCoord::new(1, 0);
+        let destination = MicroHexCoord::new(2, 0);
+        let mut state = state_with_unit(
+            [start, middle, destination]
+                .map(|coordinate| tile(coordinate, TerrainClass::Plains, 0, true)),
+            start,
+        );
+        for coordinate in [start, destination] {
+            state
+                .set_control(coordinate, TerritorialControl::Controlled(FactionId::SideA))
+                .unwrap();
+        }
+        state
+            .set_control(middle, TerritorialControl::Controlled(FactionId::SideB))
+            .unwrap();
+
+        assert!(matches!(
+            plan_route(
+                &state,
+                UnitId::new(1),
+                destination,
+                DEFAULT_PLANNING_HORIZON
+            ),
+            Ok(RoutePlan::Found(_))
+        ));
+        assert_eq!(
+            plan_front_line_deployment_route(&state, UnitId::new(1), destination),
+            Ok(RoutePlan::Unreachable { destination })
+        );
+
+        state
+            .set_control(middle, TerritorialControl::Controlled(FactionId::SideA))
+            .unwrap();
+        assert!(matches!(
+            plan_front_line_deployment_route(&state, UnitId::new(1), destination),
+            Ok(RoutePlan::Found(_))
+        ));
     }
 
     fn occupied_destination_is_blocked(occupant_faction: FactionId) {

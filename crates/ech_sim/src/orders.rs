@@ -4,8 +4,8 @@ use ech_core::MicroHexCoord;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AttackOrderResult, CombatId, InvalidDestinationReason, PlannedRoute, SimTick, TravelTicks,
-    UnitId,
+    AttackOrderResult, CombatId, FactionId, FormationId, FrontLineCommandResult, FrontLineEdge,
+    FrontLineOrderId, InvalidDestinationReason, PlannedRoute, SimTick, TravelTicks, UnitId,
 };
 
 /// Authoritative movement intent shared by human and future AI callers.
@@ -34,6 +34,20 @@ pub enum GameCommand {
     },
     CancelCombat {
         combat_id: CombatId,
+    },
+    CreateFrontLineOrder {
+        issuing_faction: FactionId,
+        commanding_formation: FormationId,
+        edges: Vec<FrontLineEdge>,
+    },
+    ReplaceFrontLineGeometry {
+        issuing_faction: FactionId,
+        order_id: FrontLineOrderId,
+        edges: Vec<FrontLineEdge>,
+    },
+    DeleteFrontLineOrder {
+        issuing_faction: FactionId,
+        order_id: FrontLineOrderId,
     },
 }
 
@@ -134,6 +148,7 @@ pub enum CommandResult {
         combat_id: CombatId,
     },
     UnitDefeated(UnitId),
+    FrontLineOrder(FrontLineCommandResult),
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -156,19 +171,80 @@ impl OrderStatus {
     }
 }
 
+/// Authoritative reason a unit is entering an adjacent micro hex.
+///
+/// The cause is retained with queued movement waypoints so fixed-tick
+/// execution can apply the same explicit capture policy that admitted the
+/// original command. Frontline deployment is reserved for a future milestone
+/// and is deliberately non-capturing until that movement policy exists.
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
+)]
+pub enum UnitEntryCause {
+    #[default]
+    OrdinaryMovement,
+    GroupMovement,
+    CombatAdvance,
+    Retreat,
+    FrontlineDeployment,
+}
+
+impl UnitEntryCause {
+    /// Whether this entry cause permits an otherwise capable unit to claim
+    /// neutral or hostile territory.
+    #[must_use]
+    pub const fn permits_territorial_capture(self) -> bool {
+        matches!(
+            self,
+            Self::OrdinaryMovement | Self::GroupMovement | Self::CombatAdvance
+        )
+    }
+}
+
+/// Stable authoritative provenance for one movement plan.
+///
+/// This is distinct from entry cause: provenance identifies which command
+/// responsibility owns a plan, allowing a frontline to cancel or replace only
+/// movement it issued while direct player commands remain explicit overrides.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
+pub enum MovementPlanSource {
+    #[default]
+    Direct,
+    GroupArea,
+    FrontLine {
+        order_id: FrontLineOrderId,
+        deployment_revision: u64,
+    },
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct MovementWaypoint {
     coordinate: MicroHexCoord,
+    #[serde(default)]
+    entry_cause: UnitEntryCause,
 }
 
 impl MovementWaypoint {
     #[must_use]
     pub const fn new(coordinate: MicroHexCoord) -> Self {
-        Self { coordinate }
+        Self::with_entry_cause(coordinate, UnitEntryCause::OrdinaryMovement)
+    }
+    pub(crate) const fn with_entry_cause(
+        coordinate: MicroHexCoord,
+        entry_cause: UnitEntryCause,
+    ) -> Self {
+        Self {
+            coordinate,
+            entry_cause,
+        }
     }
     #[must_use]
     pub const fn coordinate(self) -> MicroHexCoord {
         self.coordinate
+    }
+    #[must_use]
+    pub const fn entry_cause(self) -> UnitEntryCause {
+        self.entry_cause
     }
 }
 
@@ -256,6 +332,8 @@ pub struct MovementPlan {
     revision: u64,
     status: OrderStatus,
     block_reason: Option<MovementBlockReason>,
+    #[serde(default)]
+    source: MovementPlanSource,
 }
 
 impl MovementPlan {
@@ -265,15 +343,21 @@ impl MovementPlan {
         route: PlannedRoute,
         issued_at: SimTick,
         revision: u64,
+        entry_cause: UnitEntryCause,
+        source: MovementPlanSource,
     ) -> Self {
         Self {
             unit_id,
-            waypoints: VecDeque::from([MovementWaypoint::new(destination)]),
+            waypoints: VecDeque::from([MovementWaypoint::with_entry_cause(
+                destination,
+                entry_cause,
+            )]),
             active_route: Some(ActiveRouteLeg::new(route)),
             issued_at,
             revision,
             status: OrderStatus::Waiting,
             block_reason: None,
+            source,
         }
     }
     #[must_use]
@@ -295,6 +379,10 @@ impl MovementPlan {
     #[must_use]
     pub const fn block_reason(&self) -> Option<MovementBlockReason> {
         self.block_reason
+    }
+    #[must_use]
+    pub const fn source(&self) -> MovementPlanSource {
+        self.source
     }
     #[must_use]
     pub const fn active_route(&self) -> Option<&ActiveRouteLeg> {
@@ -340,8 +428,15 @@ impl MovementPlan {
         }
         total
     }
-    pub(crate) fn append(&mut self, destination: MicroHexCoord) {
-        self.waypoints.push_back(MovementWaypoint::new(destination));
+    pub(crate) fn append(
+        &mut self,
+        destination: MicroHexCoord,
+        entry_cause: UnitEntryCause,
+        source: MovementPlanSource,
+    ) {
+        self.waypoints
+            .push_back(MovementWaypoint::with_entry_cause(destination, entry_cause));
+        self.source = source;
         self.bump_revision();
     }
     pub(crate) fn pop_front_waypoint(&mut self) {
@@ -352,6 +447,12 @@ impl MovementPlan {
             .front()
             .copied()
             .map(MovementWaypoint::coordinate)
+    }
+    pub(crate) fn front_entry_cause(&self) -> Option<UnitEntryCause> {
+        self.waypoints
+            .front()
+            .copied()
+            .map(MovementWaypoint::entry_cause)
     }
     pub(crate) fn set_active_route(&mut self, route: Option<PlannedRoute>) {
         self.active_route = route.map(ActiveRouteLeg::new);

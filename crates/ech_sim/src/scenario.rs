@@ -3,9 +3,11 @@ use std::{error::Error, fmt};
 use ech_core::{MicroHexCoord, MicroHexMap};
 
 use crate::{
-    FactionId, FormationCapabilities, FormationId, FormationKind, FormationRecord, GameState,
-    MovementProfile, OobStructuralPolicy, OobValidationError, OperationalAssignment,
-    OrderOfBattleDefinition, SimTick, Unit, UnitId, UnitPlacementError, UnitRole,
+    CommandResult, FactionId, FormationCapabilities, FormationId, FormationKind, FormationRecord,
+    FrontLineCommandResult, FrontLineEdge, FrontLineOrderId, FrontLineRejection, GameCommand,
+    GameState, HexDirection, MovementProfile, OobStructuralPolicy, OobValidationError,
+    OperationalAssignment, OrderOfBattleDefinition, SimTick, TerritorialControl, Unit, UnitId,
+    UnitPlacementError, UnitRole, validate_front_line_edges,
 };
 
 struct ProvisionalUnit {
@@ -157,7 +159,104 @@ pub fn build_provisional_scenario(map: MicroHexMap) -> Result<GameState, Provisi
         ))?;
     }
     state.install_order_of_battle(provisional_oob_definition())?;
+    state.install_provisional_control();
     Ok(state)
+}
+
+/// Installs two optional deterministic Division-owned demonstration frontlines.
+///
+/// This is separate from map/control construction so headless rule tests can
+/// choose whether their fixture begins with scenario-owned orders. Corps remain
+/// unassigned so the demonstration data does not consume their one-order slot.
+pub fn install_provisional_front_lines(
+    state: &mut GameState,
+) -> Result<[FrontLineOrderId; 2], FrontLineRejection> {
+    let a_edges = provisional_front_line_chain(state, FactionId::SideA)
+        .ok_or(FrontLineRejection::EmptyGeometry)?;
+    let mut ids = [FrontLineOrderId::new(0); 2];
+    for (slot, faction, formation, edges) in [
+        (0, FactionId::SideA, FormationId::new(110), a_edges.clone()),
+        (
+            1,
+            FactionId::SideB,
+            FormationId::new(210),
+            reverse_front_line_chain(&a_edges),
+        ),
+    ] {
+        let result = state.apply_command(&GameCommand::CreateFrontLineOrder {
+            issuing_faction: faction,
+            commanding_formation: formation,
+            edges,
+        });
+        match result {
+            CommandResult::FrontLineOrder(FrontLineCommandResult::Created { order_id, .. }) => {
+                ids[slot] = order_id;
+            }
+            CommandResult::FrontLineOrder(FrontLineCommandResult::Rejected(reason)) => {
+                return Err(reason);
+            }
+            _ => return Err(FrontLineRejection::EmptyGeometry),
+        }
+    }
+    Ok(ids)
+}
+
+fn provisional_front_line_chain(
+    state: &GameState,
+    faction: FactionId,
+) -> Option<Vec<FrontLineEdge>> {
+    let mut candidates = state
+        .control()
+        .filter_map(|(friendly, control)| {
+            (control == TerritorialControl::Controlled(faction)).then_some(friendly)
+        })
+        .flat_map(|friendly| {
+            friendly
+                .checked_neighbours()
+                .into_iter()
+                .flatten()
+                .enumerate()
+                .filter(move |(_, opposing)| {
+                    state.control_at(*opposing).is_some()
+                        && state.control_at(*opposing)
+                            != Some(TerritorialControl::Controlled(faction))
+                })
+                .map(move |(index, opposing)| {
+                    FrontLineEdge::new(friendly, opposing, HexDirection::ALL[index])
+                })
+        })
+        .collect::<Vec<_>>();
+    candidates.sort_unstable();
+    for first in &candidates {
+        for second in &candidates {
+            let prefix = [*first, *second];
+            if validate_front_line_edges(state, faction, &prefix).is_err() {
+                continue;
+            }
+            for third in &candidates {
+                if let Ok(chain) =
+                    validate_front_line_edges(state, faction, &[*first, *second, *third])
+                {
+                    return Some(chain);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn reverse_front_line_chain(edges: &[FrontLineEdge]) -> Vec<FrontLineEdge> {
+    edges
+        .iter()
+        .rev()
+        .map(|edge| {
+            FrontLineEdge::new(
+                edge.opposing(),
+                edge.friendly(),
+                HexDirection::ALL[(edge.direction() as usize + 3) % HexDirection::ALL.len()],
+            )
+        })
+        .collect()
 }
 
 fn provisional_oob_definition() -> OrderOfBattleDefinition {
@@ -223,39 +322,51 @@ fn add_side_oob(
     let army_id = FormationId::new(army);
     let corps_id = FormationId::new(corps);
     let division_id = FormationId::new(division);
-    records.push(FormationRecord::new(
-        force_id,
-        FormationKind::Force,
-        faction,
-        format!("{side} Force"),
-        None,
-        0,
-        None,
-        None,
-        true,
-    ));
-    records.push(FormationRecord::new(
-        army_id,
-        FormationKind::Army,
-        faction,
-        format!("{side} Army"),
-        Some(force_id),
-        0,
-        None,
-        None,
-        true,
-    ));
-    records.push(FormationRecord::new(
-        corps_id,
-        FormationKind::ArmyCorps,
-        faction,
-        format!("{side} Corps"),
-        Some(army_id),
-        0,
-        None,
-        None,
-        true,
-    ));
+    records.push(
+        FormationRecord::new(
+            force_id,
+            FormationKind::Force,
+            faction,
+            format!("{side} Force"),
+            None,
+            0,
+            None,
+            None,
+            true,
+        )
+        .with_capabilities(FormationCapabilities::INDEPENDENTLY_COMMANDABLE)
+        .with_command_host(division_id),
+    );
+    records.push(
+        FormationRecord::new(
+            army_id,
+            FormationKind::Army,
+            faction,
+            format!("{side} Army"),
+            Some(force_id),
+            0,
+            None,
+            None,
+            true,
+        )
+        .with_capabilities(FormationCapabilities::INDEPENDENTLY_COMMANDABLE)
+        .with_command_host(division_id),
+    );
+    records.push(
+        FormationRecord::new(
+            corps_id,
+            FormationKind::ArmyCorps,
+            faction,
+            format!("{side} Corps"),
+            Some(army_id),
+            0,
+            None,
+            None,
+            true,
+        )
+        .with_capabilities(FormationCapabilities::INDEPENDENTLY_COMMANDABLE)
+        .with_command_host(division_id),
+    );
     records.push(
         FormationRecord::new(
             division_id,
@@ -315,7 +426,7 @@ fn add_side_oob(
 
 #[cfg(test)]
 mod tests {
-    use super::build_provisional_scenario;
+    use super::{build_provisional_scenario, install_provisional_front_lines};
     use crate::{
         DEFAULT_PLANNING_HORIZON, FactionId, FormationId, FormationKind, SimTick, TravelTicks,
         UnitId, UnitRole, reachable_area,
@@ -439,6 +550,14 @@ mod tests {
         for (force, army, corps, division, independent_regiment) in
             [(100, 101, 102, 110, 112), (200, 201, 202, 210, 212)]
         {
+            for command_formation in [force, army, corps, division] {
+                let record = state
+                    .oob()
+                    .formation(FormationId::new(command_formation))
+                    .unwrap();
+                assert!(record.capabilities().is_independently_commandable());
+                assert!(record.hq_unit().is_some() || record.command_host().is_some());
+            }
             assert_eq!(
                 state
                     .oob()
@@ -482,6 +601,35 @@ mod tests {
                     .map(|parent| parent.id()),
                 Some(FormationId::new(corps))
             );
+        }
+    }
+
+    #[test]
+    fn demonstration_front_lines_use_divisions_and_leave_corps_available() {
+        let mut state = scenario();
+        install_provisional_front_lines(&mut state).unwrap();
+        assert_eq!(
+            state
+                .front_line_orders()
+                .map(|order| order.commanding_formation())
+                .collect::<Vec<_>>(),
+            vec![FormationId::new(110), FormationId::new(210)]
+        );
+        for division in [FormationId::new(110), FormationId::new(210)] {
+            assert_eq!(
+                state
+                    .front_line_order_for_formation(division)
+                    .map(|order| order.commanding_formation()),
+                Some(division)
+            );
+        }
+        for corps in [FormationId::new(102), FormationId::new(202)] {
+            assert!(
+                state
+                    .front_line_orders()
+                    .all(|order| order.commanding_formation() != corps)
+            );
+            assert!(state.front_line_order_for_formation(corps).is_none());
         }
     }
 

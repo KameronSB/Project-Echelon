@@ -61,6 +61,9 @@ impl Organisation {
     pub(crate) fn saturating_loss(&mut self, loss: u16) {
         self.0 = self.0.saturating_sub(loss);
     }
+    pub(crate) fn saturating_recovery(&mut self, amount: u16, maximum: Self) {
+        self.0 = self.0.saturating_add(amount).min(maximum.0);
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
@@ -440,15 +443,43 @@ pub enum AttackUnitFailureReason {
     WrongFaction,
     AuthorityRejected,
     NonCombatUnit,
-    RoutedOrDefeated,
+    Defeated,
+    Routed {
+        disposition: UnitDisposition,
+    },
+    InsufficientOrganisation {
+        current: Organisation,
+        required: Organisation,
+    },
     NotAdjacent,
     InvalidOrigin,
-    AlreadyParticipatingInCombat,
-    ParticipatingInAnotherCombat,
+    AlreadyEngaged {
+        combat_id: CombatId,
+    },
     InvalidTarget,
-    TargetNotHostile,
-    IncompatibleTargetCombat,
-    TotalParticipantLimitReached,
+    EmptyTarget,
+    FriendlyTarget,
+    NoHostileCombatParticipant,
+    IncompatibleTargetCombat {
+        combat_id: CombatId,
+    },
+    ParticipationCapacityUnavailable,
+}
+
+pub type AttackRejection = AttackUnitFailureReason;
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum AttackParticipation {
+    Active,
+    Reserve,
+}
+
+/// Successful result of the shared read-only attack eligibility query.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct AttackEligibility {
+    pub combat_id: Option<CombatId>,
+    pub axis: HexDirection,
+    pub participation: AttackParticipation,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]

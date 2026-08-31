@@ -1,8 +1,6 @@
 use std::collections::BTreeMap;
 
-use bevy::{
-    asset::RenderAssetUsages, mesh::Indices, prelude::*, render::render_resource::PrimitiveTopology,
-};
+use bevy::prelude::*;
 use ech_core::MicroHexCoord;
 use ech_sim::{
     CommandResult, DEFAULT_PLANNING_HORIZON, FactionId, GameState, InvalidDestinationReason,
@@ -11,9 +9,10 @@ use ech_sim::{
 };
 
 use crate::{
+    generated_mesh::{GeneratedGeometry, ManagedMeshChange, ManagedMeshLayer, MeshData},
     map_layout::micro_hex_center_xz,
     operational_ui::FormationSelection,
-    selection::{MapSelection, SelectionResolved},
+    selection::{MapSelection, SelectionResolved, map_tool_owns_movement},
     simulation::SimulationResource,
     terrain::{TerrainTile, elevation_to_world_height},
 };
@@ -70,6 +69,7 @@ impl Default for MovementPlanningSettings {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 enum RoutePreview {
     #[default]
+    Inactive,
     NoSelectedUnit,
     GroupMovementDeferred,
     AwaitingDestination,
@@ -92,10 +92,12 @@ impl RoutePreview {
 /// Cached, presentation-only result for the current selected unit and hover.
 #[derive(Clone, Debug, Default, Resource)]
 struct MovementPreview {
+    active: bool,
     selected_unit: Option<UnitId>,
     selection_count: usize,
     hovered: Option<MicroHexCoord>,
     horizon: TravelTicks,
+    structure_version: u64,
     reachable: Option<ReachableArea>,
     route: RoutePreview,
 }
@@ -326,14 +328,9 @@ struct RouteArrowCache {
     display_plans: BTreeMap<UnitId, DisplayMovementPlan>,
 }
 
-struct RouteLayerAsset {
-    entity: Entity,
-    mesh: Handle<Mesh>,
-}
-
 #[derive(Default, Resource)]
 struct RouteLayerAssets {
-    layers: BTreeMap<RouteLayerKind, RouteLayerAsset>,
+    layers: BTreeMap<RouteLayerKind, ManagedMeshLayer>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -344,6 +341,7 @@ struct RouteMeshData {
 }
 
 impl RouteMeshData {
+    #[cfg(test)]
     fn is_valid(&self) -> bool {
         !self.positions.is_empty()
             && self.positions.len() == self.normals.len()
@@ -355,15 +353,11 @@ impl RouteMeshData {
                 .all(|&index| (index as usize) < self.positions.len())
     }
 
-    fn into_mesh(self) -> Option<Mesh> {
-        self.is_valid().then(|| {
-            Mesh::new(
-                PrimitiveTopology::TriangleList,
-                RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD,
-            )
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
-            .with_inserted_indices(Indices::U32(self.indices))
+    fn into_geometry(self) -> GeneratedGeometry {
+        GeneratedGeometry::from_mesh_data(MeshData {
+            positions: self.positions,
+            normals: self.normals,
+            indices: self.indices,
         })
     }
 }
@@ -448,24 +442,33 @@ fn update_movement_preview(
     selection: Res<MapSelection>,
     simulation: Res<SimulationResource>,
     settings: Res<MovementPlanningSettings>,
+    map_tool: Res<crate::toolbar::ActiveMapTool>,
     mut preview: ResMut<MovementPreview>,
 ) {
+    let active = map_tool_owns_movement(*map_tool);
     let selected_unit = selection.single_selected_unit();
     let selection_count = selection.units().len();
     let hovered = selection.hovered();
-    let planning_changed = preview.selected_unit != selected_unit
+    let structure_version = simulation.structure_version();
+    let planning_changed = preview.active != active
+        || preview.selected_unit != selected_unit
         || preview.selection_count != selection_count
-        || preview.horizon != settings.horizon;
+        || preview.horizon != settings.horizon
+        || preview.structure_version != structure_version;
     let destination_changed = preview.hovered != hovered;
     if !planning_changed && !destination_changed {
         return;
     }
 
-    if planning_changed {
+    if active && planning_changed {
         preview.reachable = selected_unit
             .and_then(|unit_id| reachable_area(simulation.state(), unit_id, settings.horizon).ok());
+    } else if !active {
+        preview.reachable = None;
     }
-    preview.route = if selection_count > 1 {
+    preview.route = if !active {
+        RoutePreview::Inactive
+    } else if selection_count > 1 {
         RoutePreview::GroupMovementDeferred
     } else {
         query_route_preview(
@@ -475,10 +478,12 @@ fn update_movement_preview(
             UNBOUNDED_ROUTE_HORIZON,
         )
     };
+    preview.active = active;
     preview.selected_unit = selected_unit;
     preview.selection_count = selection_count;
     preview.hovered = hovered;
     preview.horizon = settings.horizon;
+    preview.structure_version = structure_version;
 }
 
 fn query_route_preview(
@@ -903,42 +908,39 @@ fn update_route_layer(
     geometry: RouteMeshData,
     material: Handle<StandardMaterial>,
 ) {
-    if !geometry.is_valid() {
-        if let Some(layer) = layers.layers.get(&kind)
-            && let Ok((_, mut visibility)) = query.get_mut(layer.entity)
-        {
-            *visibility = Visibility::Hidden;
+    let change = layers
+        .layers
+        .entry(kind)
+        .or_default()
+        .apply(geometry.into_geometry(), meshes);
+    match change {
+        ManagedMeshChange::None => {}
+        ManagedMeshChange::Hide(entity) => {
+            if let Ok((_, mut visibility)) = query.get_mut(entity) {
+                *visibility = Visibility::Hidden;
+            }
         }
-        return;
-    }
-    let mesh = geometry.into_mesh().expect("validated route geometry");
-    if let Some(layer) = layers.layers.get(&kind) {
-        if let Some(mut existing) = meshes.get_mut(&layer.mesh) {
-            *existing = mesh;
+        ManagedMeshChange::Show(entity) => {
+            if let Ok((mut existing_material, mut visibility)) = query.get_mut(entity) {
+                existing_material.0 = material;
+                *visibility = Visibility::Visible;
+            }
         }
-        if let Ok((mut existing_material, mut visibility)) = query.get_mut(layer.entity) {
-            existing_material.0 = material;
-            *visibility = Visibility::Visible;
+        ManagedMeshChange::Spawn(handle) => {
+            let entity = commands
+                .spawn((
+                    Name::new(format!("Route layer {kind:?}")),
+                    Mesh3d(handle),
+                    MeshMaterial3d(material),
+                    Transform::default(),
+                    Visibility::Visible,
+                    kind,
+                ))
+                .id();
+            if let Some(layer) = layers.layers.get_mut(&kind) {
+                layer.set_entity(entity);
+            }
         }
-    } else {
-        let handle = meshes.add(mesh);
-        let entity = commands
-            .spawn((
-                Name::new(format!("Route layer {kind:?}")),
-                Mesh3d(handle.clone()),
-                MeshMaterial3d(material),
-                Transform::default(),
-                Visibility::Visible,
-                kind,
-            ))
-            .id();
-        layers.layers.insert(
-            kind,
-            RouteLayerAsset {
-                entity,
-                mesh: handle,
-            },
-        );
     }
 }
 
@@ -1146,6 +1148,7 @@ fn update_movement_readout(
 
 fn movement_readout(destination: Option<MicroHexCoord>, route: &RoutePreview) -> String {
     match route {
+        RoutePreview::Inactive => "Movement preview: inactive; choose Move".to_owned(),
         RoutePreview::NoSelectedUnit => "Movement planning: select a unit".to_owned(),
         RoutePreview::GroupMovementDeferred => {
             "Movement planning: group movement deferred".to_owned()
@@ -1325,9 +1328,15 @@ mod tests {
         append_route_ribbon, build_display_movement_plan, connected_queued_coordinates,
         format_travel_time, map_highlight, movement_readout, query_route_preview,
         route_arrow_needs_rebuild, route_emphasis, setup_movement_presentation,
-        terrain_clear_route_points, update_route_layer,
+        terrain_clear_route_points, update_movement_preview, update_route_layer,
     };
-    use crate::map_layout::micro_hex_center_xz;
+    use crate::{
+        generated_mesh::GeneratedGeometry,
+        map_layout::micro_hex_center_xz,
+        selection::{MapSelection, map_tool_owns_movement},
+        simulation::SimulationResource,
+        toolbar::ActiveMapTool,
+    };
 
     fn state() -> GameState {
         let start = MicroHexCoord::new(-2, 1);
@@ -1406,6 +1415,135 @@ mod tests {
         );
     }
 
+    fn resolved_preview_for_tool(tool: ActiveMapTool) -> MovementPreview {
+        let destination = MicroHexCoord::new(-1, 1);
+        let mut selection = MapSelection::default();
+        selection.select_unit(UnitId::new(1001), FactionId::SideA, false);
+        selection.set_hovered(Some(destination));
+        let mut app = App::new();
+        app.insert_resource(SimulationResource::new(state()));
+        app.insert_resource(selection);
+        app.insert_resource(MovementPlanningSettings::default());
+        app.insert_resource(tool);
+        app.init_resource::<MovementPreview>();
+        app.add_systems(Update, update_movement_preview);
+        app.update();
+        app.world().resource::<MovementPreview>().clone()
+    }
+
+    #[test]
+    fn movement_preview_is_owned_only_by_move_tool() {
+        for tool in [
+            ActiveMapTool::None,
+            ActiveMapTool::Move,
+            ActiveMapTool::Attack,
+            ActiveMapTool::FrontLineDraw,
+            ActiveMapTool::FrontLineEdit,
+        ] {
+            let preview = resolved_preview_for_tool(tool);
+            assert_eq!(preview.active, map_tool_owns_movement(tool));
+            if tool == ActiveMapTool::Move {
+                assert!(matches!(preview.route, RoutePreview::Found(_)));
+                assert!(preview.reachable.is_some());
+            } else {
+                assert!(matches!(preview.route, RoutePreview::Inactive));
+                assert!(preview.reachable.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn leaving_move_mode_clears_preview_without_hiding_issued_routes() {
+        let destination = MicroHexCoord::new(-1, 1);
+        let mut state = state();
+        assert!(matches!(
+            state.apply_command(&GameCommand::ReplaceMovementPlan {
+                unit_id: UnitId::new(1001),
+                destination,
+            }),
+            ech_sim::CommandResult::MovementPlanReplaced { .. }
+        ));
+        let mut selection = MapSelection::default();
+        selection.select_unit(UnitId::new(1001), FactionId::SideA, false);
+        selection.set_hovered(Some(destination));
+        let mut app = App::new();
+        app.insert_resource(SimulationResource::new(state));
+        app.insert_resource(selection);
+        app.insert_resource(MovementPlanningSettings::default());
+        app.insert_resource(ActiveMapTool::Move);
+        app.init_resource::<MovementPreview>();
+        app.add_systems(Update, update_movement_preview);
+        app.update();
+        assert!(matches!(
+            app.world().resource::<MovementPreview>().route,
+            RoutePreview::Found(_)
+        ));
+
+        *app.world_mut().resource_mut::<ActiveMapTool>() = ActiveMapTool::Attack;
+        app.update();
+        let preview = app.world().resource::<MovementPreview>();
+        assert!(matches!(preview.route, RoutePreview::Inactive));
+        assert!(
+            app.world()
+                .resource::<SimulationResource>()
+                .state()
+                .order(UnitId::new(1001))
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn authoritative_movement_invalidates_preview_from_the_old_origin() {
+        let first_destination = MicroHexCoord::new(-1, 1);
+        let hovered = MicroHexCoord::new(1, 1);
+        let mut selection = MapSelection::default();
+        selection.select_unit(UnitId::new(1001), FactionId::SideA, false);
+        selection.set_hovered(Some(hovered));
+        let mut app = App::new();
+        app.insert_resource(SimulationResource::new(state()));
+        app.insert_resource(selection);
+        app.insert_resource(MovementPlanningSettings::default());
+        app.insert_resource(ActiveMapTool::Move);
+        app.init_resource::<MovementPreview>();
+        app.add_systems(Update, update_movement_preview);
+        app.update();
+        let RoutePreview::Found(initial) = &app.world().resource::<MovementPreview>().route else {
+            panic!("initial route should resolve");
+        };
+        assert_eq!(initial.path()[0], MicroHexCoord::new(-2, 1));
+
+        {
+            let mut simulation = app.world_mut().resource_mut::<SimulationResource>();
+            assert!(matches!(
+                simulation.apply_command(&GameCommand::ReplaceMovementPlan {
+                    unit_id: UnitId::new(1001),
+                    destination: first_destination,
+                }),
+                ech_sim::CommandResult::MovementPlanReplaced { .. }
+            ));
+            for _ in 0..32 {
+                simulation.advance_one_tick();
+                if simulation
+                    .unit(UnitId::new(1001))
+                    .is_some_and(|unit| unit.position() == first_destination)
+                {
+                    break;
+                }
+            }
+            assert_eq!(
+                simulation.unit(UnitId::new(1001)).unwrap().position(),
+                first_destination
+            );
+        }
+
+        app.update();
+        let RoutePreview::Found(updated) = &app.world().resource::<MovementPreview>().route else {
+            panic!("route should be recalculated after authoritative movement");
+        };
+        assert_eq!(updated.path()[0], first_destination);
+        assert_eq!(updated.path().last().copied(), Some(hovered));
+    }
+
     #[test]
     fn route_paths_do_not_replace_terrain_materials() {
         let state = state();
@@ -1419,10 +1557,12 @@ mod tests {
             TravelTicks::new(96),
         );
         let preview = MovementPreview {
+            active: true,
             selected_unit: Some(UnitId::new(1001)),
             selection_count: 1,
             hovered: Some(destination),
             horizon: TravelTicks::new(96),
+            structure_version: 0,
             reachable: Some(area),
             route,
         };
@@ -1593,13 +1733,16 @@ mod tests {
 
     #[test]
     fn empty_and_invalid_indexed_route_geometry_cannot_be_uploaded() {
-        assert!(RouteMeshData::default().into_mesh().is_none());
+        assert!(matches!(
+            RouteMeshData::default().into_geometry(),
+            GeneratedGeometry::Empty
+        ));
         let invalid = RouteMeshData {
             positions: vec![[0.0, 0.0, 0.0]],
             normals: vec![[0.0, 1.0, 0.0]],
             indices: vec![0, 1, 2],
         };
-        assert!(invalid.into_mesh().is_none());
+        assert!(matches!(invalid.into_geometry(), GeneratedGeometry::Empty));
     }
 
     #[test]
@@ -1749,20 +1892,24 @@ mod tests {
         app.update();
         app.update();
         let first = app.world().resource::<RouteLayerAssets>().layers[&RouteLayerKind::Preview]
-            .mesh
+            .mesh()
+            .unwrap()
             .clone();
         app.world_mut().resource_mut::<TestLayerGeometry>().0 = valid_triangle();
         app.update();
         let second = app.world().resource::<RouteLayerAssets>().layers[&RouteLayerKind::Preview]
-            .mesh
+            .mesh()
+            .unwrap()
             .clone();
         assert_eq!(first, second);
         app.world_mut().resource_mut::<TestLayerGeometry>().0 = RouteMeshData::default();
         app.update();
         let layer = &app.world().resource::<RouteLayerAssets>().layers[&RouteLayerKind::Preview];
-        assert_eq!(layer.mesh, first);
+        assert_eq!(layer.mesh(), Some(&first));
         assert_eq!(
-            *app.world().get::<Visibility>(layer.entity).unwrap(),
+            *app.world()
+                .get::<Visibility>(layer.entity().unwrap())
+                .unwrap(),
             Visibility::Hidden
         );
     }

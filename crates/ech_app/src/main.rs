@@ -2,6 +2,9 @@ mod camera;
 mod clock;
 mod combat;
 mod command_lines;
+mod control_presentation;
+mod frontline;
+mod generated_mesh;
 mod map_layout;
 mod movement;
 mod oob_panel;
@@ -9,9 +12,12 @@ mod operational_ui;
 mod picking;
 mod product;
 mod reachability;
+mod readiness;
 mod selection;
 mod simulation;
 mod terrain;
+mod toolbar;
+mod ui_theme;
 mod units;
 
 use bevy::{
@@ -36,11 +42,14 @@ fn main() {
         }))
         .add_plugins((
             simulation::SimulationPlugin,
+            ui_theme::OperationalUiThemePlugin,
             clock::ClockPlugin,
             terrain::TerrainPlugin,
+            control_presentation::TerritorialControlPresentationPlugin,
             camera::OperationalCameraPlugin,
             selection::MapSelectionPlugin,
             operational_ui::OperationalUiPlugin,
+            toolbar::ContextualToolbarPlugin,
             oob_panel::OobPanelPlugin,
             movement::MovementPresentationPlugin,
             combat::CombatPresentationPlugin,
@@ -48,5 +57,6 @@ fn main() {
             reachability::ReachabilityPlugin,
             command_lines::CommandLinesPlugin,
         ))
+        .add_plugins(frontline::FrontLinePresentationPlugin)
         .run();
 }

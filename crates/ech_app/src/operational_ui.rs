@@ -1,21 +1,19 @@
 use std::collections::BTreeSet;
 
-use bevy::{prelude::*, window::PrimaryWindow};
-use ech_sim::{FormationId, FormationKind, GameCommand, OrderStatus, SimTick, UnitId};
+use bevy::prelude::*;
+use ech_sim::{AttackUnitFailureReason, FormationId, FormationKind, OrderStatus, SimTick, UnitId};
 
 use crate::{
     oob_panel::OobPanelState,
-    selection::MapSelection,
-    simulation::{CommandQueue, PresentationInvalidations, SimulationResource},
+    readiness::{ReadinessSummary, derive_readiness, readiness_text},
+    selection::{MapSelection, map_tool_owns_attack},
+    simulation::{PresentationInvalidations, SimulationResource},
 };
 
 const INSPECTOR_LEFT: f32 = 12.0;
 const INSPECTOR_BOTTOM: f32 = 12.0;
 const INSPECTOR_WIDTH: f32 = 380.0;
-const INSPECTOR_HEIGHT: f32 = 250.0;
-const ORDER_STRIP_BOTTOM: f32 = 12.0;
-const ORDER_STRIP_WIDTH: f32 = 560.0;
-const ORDER_STRIP_HEIGHT: f32 = 82.0;
+const INSPECTOR_HEIGHT: f32 = 330.0;
 
 pub(crate) struct OperationalUiPlugin;
 
@@ -24,15 +22,20 @@ impl Plugin for OperationalUiPlugin {
         app.init_resource::<FormationSelection>()
             .init_resource::<InspectorState>()
             .init_resource::<FormationSummaryCache>()
+            .init_resource::<SelectionReadinessCache>()
+            .init_resource::<FrontLineInspectorCache>()
             .init_resource::<DebugOverlayState>()
             .add_systems(Startup, setup_operational_ui)
-            .add_systems(
-                Update,
-                (toggle_debug_overlay, handle_order_strip_click).chain(),
-            )
+            .add_systems(Update, toggle_debug_overlay)
             .add_systems(
                 PostUpdate,
-                (update_summary_cache, update_inspector, update_order_strip).chain(),
+                (
+                    update_summary_cache,
+                    update_selection_readiness_cache,
+                    update_inspector,
+                    update_inspector_bars,
+                )
+                    .chain(),
             );
     }
 }
@@ -52,6 +55,12 @@ impl FormationSelection {
     pub(crate) fn select(&mut self, id: FormationId) {
         if self.selected != Some(id) {
             self.selected = Some(id);
+            self.revision = self.revision.saturating_add(1);
+        }
+    }
+
+    pub(crate) fn clear(&mut self) {
+        if self.selected.take().is_some() {
             self.revision = self.revision.saturating_add(1);
         }
     }
@@ -91,7 +100,16 @@ impl InspectorState {
 struct InspectorText;
 
 #[derive(Component)]
-struct OrderStripText;
+struct InspectorPanel;
+
+#[derive(Component)]
+struct InspectorStrengthFill;
+
+#[derive(Component)]
+struct InspectorOrganisationFill;
+
+#[derive(Component)]
+struct PortraitPlaceholder;
 
 /// Marks optional development diagnostics controlled by F3.
 #[derive(Component)]
@@ -121,6 +139,7 @@ struct FormationSummary {
     maximum_strength: u32,
     current_organisation: u32,
     maximum_organisation: u32,
+    readiness: ReadinessSummary,
     organic: Vec<String>,
     attached: Vec<String>,
     detached: Vec<String>,
@@ -134,6 +153,60 @@ struct FormationSummaryCache {
     operational_revision: u64,
     summary: Option<FormationSummary>,
     rebuild_count: u64,
+}
+
+#[derive(Default, Resource)]
+struct SelectionReadinessCache {
+    unit_ids: Vec<UnitId>,
+    summary: ReadinessSummary,
+    initialized: bool,
+    rebuild_count: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct FrontLineInspectorStamp {
+    order_id: ech_sim::FrontLineOrderId,
+    order_revision: u64,
+    control_revision: u64,
+    deployment_revision: u64,
+}
+
+#[derive(Default, Resource)]
+struct FrontLineInspectorCache {
+    stamp: Option<FrontLineInspectorStamp>,
+    assigned_ids: Vec<UnitId>,
+    output: String,
+    #[cfg(test)]
+    rebuild_count: u64,
+}
+
+fn update_selection_readiness_cache(
+    simulation: Res<SimulationResource>,
+    selection: Res<MapSelection>,
+    invalidations: Res<PresentationInvalidations>,
+    mut cache: ResMut<SelectionReadinessCache>,
+) {
+    let ids = selection.units().iter().collect::<Vec<_>>();
+    if !selection_readiness_needs_rebuild(&cache, &ids, &invalidations) {
+        return;
+    }
+    cache.summary = derive_readiness(simulation.state(), ids.iter().copied());
+    cache.unit_ids = ids;
+    cache.initialized = true;
+    cache.rebuild_count = cache.rebuild_count.saturating_add(1);
+}
+
+fn selection_readiness_needs_rebuild(
+    cache: &SelectionReadinessCache,
+    ids: &[UnitId],
+    invalidations: &PresentationInvalidations,
+) -> bool {
+    !cache.initialized
+        || cache.unit_ids != ids
+        || invalidations
+            .changed_units()
+            .iter()
+            .any(|id| cache.unit_ids.binary_search(id).is_ok())
 }
 
 impl Default for FormationSummaryCache {
@@ -158,79 +231,160 @@ pub(crate) fn cursor_over_inspector(cursor: Option<Vec2>, window_height: f32) ->
     })
 }
 
-fn order_strip_left(_window_width: f32) -> f32 {
-    404.0
-}
-
-pub(crate) fn cursor_over_order_strip(
-    cursor: Option<Vec2>,
-    window_width: f32,
-    window_height: f32,
-) -> bool {
-    cursor.is_some_and(|cursor| {
-        let left = order_strip_left(window_width);
-        cursor.is_finite()
-            && cursor.x >= left
-            && cursor.x <= left + ORDER_STRIP_WIDTH
-            && cursor.y >= window_height - ORDER_STRIP_BOTTOM - ORDER_STRIP_HEIGHT
-            && cursor.y <= window_height - ORDER_STRIP_BOTTOM
-    })
-}
-
 pub(crate) fn cursor_over_operational_ui(
     cursor: Option<Vec2>,
     window_width: f32,
     window_height: f32,
     panel: &OobPanelState,
+    ui_scale: f32,
 ) -> bool {
-    crate::clock::cursor_over_clock_panel(cursor, window_width)
+    crate::clock::cursor_over_clock_panel(cursor, window_width, ui_scale)
         || crate::oob_panel::cursor_over_oob_panel(cursor, window_width, panel)
         || cursor_over_inspector(cursor, window_height)
-        || cursor_over_order_strip(cursor, window_width, window_height)
 }
 
-fn setup_operational_ui(mut commands: Commands) {
-    commands.spawn((
-        Name::new("Formation and unit inspector"),
-        InspectorText,
-        Text::new("INSPECTOR\n\nSelect a unit or formation"),
-        TextFont {
-            font_size: FontSize::Px(15.0),
-            ..default()
-        },
-        TextColor(Color::WHITE),
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(INSPECTOR_LEFT),
-            bottom: px(INSPECTOR_BOTTOM),
-            width: px(INSPECTOR_WIDTH),
-            height: px(INSPECTOR_HEIGHT),
-            padding: UiRect::all(px(10.0)),
-            ..default()
-        },
-        BackgroundColor(Color::srgba(0.04, 0.05, 0.07, 0.88)),
-    ));
+fn setup_operational_ui(mut commands: Commands, theme: Res<crate::ui_theme::OperationalUiTheme>) {
+    commands
+        .spawn((
+            Name::new("Operational inspector panel"),
+            InspectorPanel,
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(INSPECTOR_LEFT),
+                bottom: px(INSPECTOR_BOTTOM),
+                width: px(INSPECTOR_WIDTH),
+                height: px(INSPECTOR_HEIGHT),
+                padding: UiRect::all(px(theme.spacing)),
+                border: UiRect::all(px(1.0)),
+                ..default()
+            },
+            BorderColor::all(Color::srgba(0.34, 0.42, 0.54, 0.9)),
+            BackgroundColor(theme.panel_background),
+        ))
+        .with_children(|panel| {
+            panel
+                .spawn((
+                    Name::new("Reusable neutral portrait placeholder"),
+                    PortraitPlaceholder,
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: px(10.0),
+                        top: px(12.0),
+                        width: px(theme.portrait_size),
+                        height: px(theme.portrait_size),
+                        border: UiRect::all(px(1.0)),
+                        ..default()
+                    },
+                    BorderColor::all(Color::srgb(0.42, 0.46, 0.52)),
+                    BackgroundColor(Color::srgb(0.12, 0.14, 0.17)),
+                ))
+                .with_children(|portrait| {
+                    portrait.spawn((
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: px(18.0),
+                            top: px(8.0),
+                            width: px(18.0),
+                            height: px(18.0),
+                            border_radius: BorderRadius::MAX,
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgb(0.5, 0.52, 0.56)),
+                    ));
+                    portrait.spawn((
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: px(10.0),
+                            bottom: px(7.0),
+                            width: px(34.0),
+                            height: px(20.0),
+                            border_radius: BorderRadius::top(px(12.0)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgb(0.5, 0.52, 0.56)),
+                    ));
+                });
+            panel.spawn((
+                InspectorText,
+                Text::new("INSPECTOR\n\nSelect a unit, formation, frontline, or combat"),
+                TextFont {
+                    font_size: FontSize::Px(theme.body_size),
+                    ..default()
+                },
+                TextColor(Color::WHITE),
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(76.0),
+                    top: px(9.0),
+                    width: px(312.0),
+                    max_height: px(245.0),
+                    overflow: Overflow::clip(),
+                    ..default()
+                },
+            ));
+            spawn_inspector_bar(
+                panel,
+                "Personnel strength",
+                264.0,
+                Color::srgb(0.25, 0.72, 0.35),
+                InspectorStrengthFill,
+                &theme,
+            );
+            spawn_inspector_bar(
+                panel,
+                "Organisation",
+                284.0,
+                Color::srgb(0.22, 0.58, 0.92),
+                InspectorOrganisationFill,
+                &theme,
+            );
+        });
+}
 
-    commands.spawn((
-        Name::new("Contextual order strip"),
-        OrderStripText,
-        Text::new("ORDERS\n[SELECT UNITS]  [HALT DISABLED]  GROUP MOVE UNAVAILABLE"),
+fn spawn_inspector_bar<M: Component>(
+    panel: &mut ChildSpawnerCommands,
+    label: &'static str,
+    top: f32,
+    colour: Color,
+    marker: M,
+    theme: &crate::ui_theme::OperationalUiTheme,
+) {
+    panel.spawn((
+        Text::new(label),
         TextFont {
-            font_size: FontSize::Px(15.0),
+            font_size: FontSize::Px(11.0),
             ..default()
         },
-        TextColor(Color::WHITE),
+        TextColor(Color::srgb(0.75, 0.79, 0.84)),
         Node {
             position_type: PositionType::Absolute,
-            left: px(404.0),
-            bottom: px(ORDER_STRIP_BOTTOM),
-            width: px(ORDER_STRIP_WIDTH),
-            height: px(ORDER_STRIP_HEIGHT),
-            padding: UiRect::all(px(10.0)),
+            left: px(10.0),
+            top: px(top - 2.0),
             ..default()
         },
-        BackgroundColor(Color::srgba(0.04, 0.05, 0.07, 0.9)),
     ));
+    panel
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(112.0),
+                right: px(10.0),
+                top: px(top),
+                height: px(theme.bar_height),
+                overflow: Overflow::clip(),
+                ..default()
+            },
+            BackgroundColor(Color::srgb(0.08, 0.09, 0.11)),
+        ))
+        .with_child((
+            marker,
+            Node {
+                width: percent(0.0),
+                height: percent(100.0),
+                ..default()
+            },
+            BackgroundColor(colour),
+        ));
 }
 
 fn toggle_debug_overlay(
@@ -251,45 +405,7 @@ fn toggle_debug_overlay(
     }
 }
 
-fn handle_order_strip_click(
-    mouse: Res<ButtonInput<MouseButton>>,
-    keyboard: Res<ButtonInput<KeyCode>>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    formation_selection: Res<FormationSelection>,
-    simulation: Res<SimulationResource>,
-    mut unit_selection: ResMut<MapSelection>,
-    mut queue: ResMut<CommandQueue>,
-) {
-    if !mouse.just_pressed(MouseButton::Left) {
-        return;
-    }
-    let Ok(window) = windows.single() else {
-        return;
-    };
-    let Some(cursor) = window.cursor_position() else {
-        return;
-    };
-    if !cursor_over_order_strip(Some(cursor), window.width(), window.height()) {
-        return;
-    }
-    let local_x = cursor.x - order_strip_left(window.width());
-    if local_x < 180.0 {
-        if let Some(formation) = formation_selection.selected() {
-            let additive =
-                keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
-            select_descendant_units(formation, additive, &simulation, &mut unit_selection);
-        }
-    } else if local_x < 330.0
-        && let Some(unit_id) = unit_selection.single_selected_unit()
-        && simulation
-            .order(unit_id)
-            .is_some_and(|order| order.status().is_active())
-    {
-        queue.push(GameCommand::ClearMovementPlan { unit_id });
-    }
-}
-
-fn select_descendant_units(
+pub(crate) fn select_descendant_units(
     formation: FormationId,
     additive: bool,
     simulation: &SimulationResource,
@@ -429,6 +545,13 @@ fn build_formation_summary(
             )
         })
     });
+    let readiness = derive_readiness(
+        simulation.state(),
+        effective_ids
+            .iter()
+            .copied()
+            .chain(hq.map(|(unit_id, _, _)| unit_id)),
+    );
     let mut dependencies = effective_ids;
     dependencies.extend(organic_ids.iter().copied());
     if let Some((hq, _, _)) = hq {
@@ -453,6 +576,7 @@ fn build_formation_summary(
         maximum_strength,
         current_organisation,
         maximum_organisation,
+        readiness,
         organic: oob
             .children(formation)
             .map(|child| child.technical_label().to_owned())
@@ -463,14 +587,59 @@ fn build_formation_summary(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn update_inspector(
     cache: Res<FormationSummaryCache>,
     focus: Res<InspectorState>,
     selection: Res<MapSelection>,
     simulation: Res<SimulationResource>,
+    invalidations: Res<PresentationInvalidations>,
+    readiness: Res<SelectionReadinessCache>,
+    toolbar: Option<Res<crate::toolbar::ToolbarState>>,
+    map_tool: Option<Res<crate::toolbar::ActiveMapTool>>,
+    front_line: Option<Res<crate::frontline::FrontLineToolState>>,
+    mut front_line_projections: Option<ResMut<crate::frontline::EffectiveFrontLineCache>>,
+    mut front_line_cache: ResMut<FrontLineInspectorCache>,
+    combat: Option<Res<crate::combat::CombatPanelState>>,
     mut text: Query<&mut Text, With<InspectorText>>,
 ) {
-    let output = if focus.focus == InspectorFocus::Formation {
+    let context = toolbar
+        .as_deref()
+        .map_or(crate::toolbar::ToolbarContext::Hidden, |state| {
+            state.context()
+        });
+    let output = if context == crate::toolbar::ToolbarContext::FrontLineSelection {
+        let selected = front_line
+            .as_deref()
+            .and_then(crate::frontline::FrontLineToolState::selected_order);
+        selected
+            .and_then(|id| {
+                simulation
+                    .state()
+                    .front_line_order(id)
+                    .map(|order| (id, order))
+            })
+            .map_or_else(
+                || "FRONTLINE INSPECTOR\n\nNo authoritative order selected".to_owned(),
+                |(_, order)| {
+                    cached_front_line_inspector_text(
+                        simulation.state(),
+                        order,
+                        front_line_projections.as_deref_mut(),
+                        &invalidations,
+                        &mut front_line_cache,
+                    )
+                },
+            )
+    } else if context == crate::toolbar::ToolbarContext::CombatSelection {
+        combat
+            .as_deref()
+            .and_then(|panel| panel.selected())
+            .map_or_else(
+                || "COMBAT INSPECTOR\n\nNo combat selected".to_owned(),
+                |combat_id| format!("COMBAT INSPECTOR\n\nCombat {combat_id}\nDetailed participants and progress are shown in the right-side battle panel."),
+            )
+    } else if focus.focus == InspectorFocus::Formation {
         cache.summary.as_ref().map_or_else(
             || "FORMATION INSPECTOR\n\nSelect a formation".to_owned(),
             |summary| formation_summary_text(summary, selection.units().len()),
@@ -496,8 +665,20 @@ fn update_inspector(
                     )
                 },
             );
+            let commanded_formation = (unit.role() == ech_sim::UnitRole::Headquarters)
+                .then(|| simulation.state().oob().hq_formation_for_unit(id))
+                .flatten()
+                .map_or_else(
+                    || "None".to_owned(),
+                    |formation| format!("{} [{}]", formation.technical_label(), formation.id()),
+                );
+            let attack_readiness = attack_readiness_text(
+                &simulation,
+                &selection,
+                map_tool.as_deref().copied().unwrap_or_default(),
+            );
             format!(
-                "UNIT INSPECTOR\n\n{} [{}]\nFaction: {:?}\nLocation: ({}, {})\nOrder: {status}\nStrength: {}/{}\nOrganisation: {}/{}\nDisposition: {:?}\nSelected units: {}",
+                "UNIT INSPECTOR\n\n{} [{}]\nFaction: {:?}\nLocation: ({}, {})\nOrder: {status}\nStrength: {}/{}\nOrganisation: {}/{}\nDisposition: {:?}\nCommands: {commanded_formation}\nAttack readiness: {attack_readiness}\nSelected units: {}\n{}",
                 unit.technical_label(),
                 id,
                 unit.faction(),
@@ -508,7 +689,8 @@ fn update_inspector(
                 unit.organisation().value(),
                 unit.maximum_organisation().value(),
                 unit.disposition(),
-                selection.units().len()
+                selection.units().len(),
+                readiness_text(readiness.summary),
             )
         } else {
             "UNIT INSPECTOR\n\nSelected unit is unavailable".to_owned()
@@ -520,6 +702,298 @@ fn update_inspector(
         && current.as_str() != output
     {
         **current = output;
+    }
+}
+
+fn cached_front_line_inspector_text(
+    state: &ech_sim::GameState,
+    order: &ech_sim::FrontLineOrder,
+    projections: Option<&mut crate::frontline::EffectiveFrontLineCache>,
+    invalidations: &PresentationInvalidations,
+    cache: &mut FrontLineInspectorCache,
+) -> String {
+    let stamp = FrontLineInspectorStamp {
+        order_id: order.id(),
+        order_revision: order.revision(),
+        control_revision: state.control_revision(),
+        deployment_revision: order.deployment().revision(),
+    };
+    let relevant_unit_changed = invalidations
+        .changed_units()
+        .iter()
+        .any(|id| cache.assigned_ids.binary_search(id).is_ok());
+    if cache.stamp != Some(stamp) || relevant_unit_changed {
+        let effective = projections.map_or_else(
+            || state.effective_front_line(order.id()),
+            |projections| projections.result(state, order.id()),
+        );
+        cache.output = front_line_inspector_text(state, order, &effective);
+        cache.assigned_ids = order.deployment().unit_ids().to_vec();
+        cache.assigned_ids.sort_unstable();
+        cache.stamp = Some(stamp);
+        #[cfg(test)]
+        {
+            cache.rebuild_count = cache.rebuild_count.saturating_add(1);
+        }
+    }
+    cache.output.clone()
+}
+
+fn front_line_inspector_text(
+    state: &ech_sim::GameState,
+    order: &ech_sim::FrontLineOrder,
+    effective: &ech_sim::EffectiveFrontLineResult,
+) -> String {
+    let effective_status = match effective {
+        ech_sim::EffectiveFrontLineResult::Resolved { edges, .. } => {
+            format!("Resolved ({} current boundary edges)", edges.len())
+        }
+        ech_sim::EffectiveFrontLineResult::Unresolved { reason, .. } => format!(
+            "Unresolved ({})",
+            crate::frontline::unresolved_reason_text(*reason)
+        ),
+    };
+    let coverage = state.front_line_coverage(order.id());
+    let coverage_text = coverage.as_ref().map_or_else(
+        || "Unresolved".to_owned(),
+        |coverage| {
+            coverage.level().map_or_else(
+                || "Unresolved".to_owned(),
+                |level| crate::frontline::coverage_level_label(level).to_owned(),
+            )
+        },
+    );
+    let deployments = state.front_line_deployment_units(order.id());
+    let deployment_status = if order.deployment().unit_ids().is_empty() {
+        "No deployment"
+    } else if order.deployment().is_unresolved()
+        || matches!(
+            effective,
+            ech_sim::EffectiveFrontLineResult::Unresolved { .. }
+        )
+    {
+        "Unresolved"
+    } else if deployments.iter().all(|deployment| {
+        matches!(
+            deployment.status(),
+            ech_sim::FrontLineUnitDeploymentStatus::Aligned
+                | ech_sim::FrontLineUnitDeploymentStatus::Engaged
+        )
+    }) {
+        "Current"
+    } else {
+        "Stale"
+    };
+    let coverage_counts = coverage.map_or_else(
+        || "Frontage: -- | Assigned: -- | Usable: -- | Aligned: --".to_owned(),
+        |coverage| {
+            format!(
+                "Frontage: {} hexes | Assigned: {} | Usable: {} | Aligned: {}",
+                coverage.frontage_hex_count(),
+                coverage.assigned_unit_count(),
+                coverage.usable_unit_count(),
+                coverage.aligned_unit_count(),
+            )
+        },
+    );
+    let mut assigned_rows = deployments
+        .iter()
+        .take(10)
+        .map(|deployment| {
+            let unit = state.unit(deployment.unit_id());
+            let label = unit.map_or("unavailable", ech_sim::Unit::technical_label);
+            let location = unit.map_or_else(
+                || "off-map".to_owned(),
+                |unit| format!("({}, {})", unit.position().q(), unit.position().r()),
+            );
+            let target = deployment.assigned_target().map_or_else(
+                || "-- (waiting for capacity)".to_owned(),
+                |target| format!("({}, {})", target.q(), target.r()),
+            );
+            format!(
+                "\n- {} [{}]: {} at {} -> {}",
+                label,
+                deployment.unit_id(),
+                crate::frontline::deployment_unit_status_label(deployment.status()),
+                location,
+                target,
+            )
+        })
+        .collect::<String>();
+    if deployments.len() > 10 {
+        assigned_rows.push_str(&format!("\n- ... and {} more", deployments.len() - 10));
+    }
+    if assigned_rows.is_empty() {
+        assigned_rows.push_str("\n- None");
+    }
+    format!(
+        "FRONTLINE INSPECTOR\n\nOrder {}\nFormation: {}\nFaction: {}\nState: {}\nReference intent: {} edges\nEffective geometry: {effective_status}\nCoverage: {coverage_text}\n{coverage_counts}\nDeployment: {deployment_status} (revision {})\nCreated: tick {}\n\nAssigned units:{assigned_rows}\n\nReference geometry changes only through Edit. Use Edit or Delete in the command bar.",
+        order.technical_label().unwrap_or("unlabelled"),
+        order.commanding_formation(),
+        order.owning_faction(),
+        if order.is_active() {
+            "Active"
+        } else {
+            "Inactive"
+        },
+        order.reference_edges().len(),
+        order.deployment().revision(),
+        order.created_at().value(),
+    )
+}
+
+fn update_inspector_bars(
+    focus: Res<InspectorState>,
+    cache: Res<FormationSummaryCache>,
+    selection: Res<MapSelection>,
+    simulation: Res<SimulationResource>,
+    toolbar: Option<Res<crate::toolbar::ToolbarState>>,
+    mut strength: Query<
+        &mut Node,
+        (
+            With<InspectorStrengthFill>,
+            Without<InspectorOrganisationFill>,
+        ),
+    >,
+    mut organisation: Query<
+        &mut Node,
+        (
+            With<InspectorOrganisationFill>,
+            Without<InspectorStrengthFill>,
+        ),
+    >,
+) {
+    let context = toolbar
+        .as_deref()
+        .map_or(crate::toolbar::ToolbarContext::Hidden, |state| {
+            state.context()
+        });
+    let (strength_bps, organisation_bps) = if matches!(
+        context,
+        crate::toolbar::ToolbarContext::FrontLineSelection
+            | crate::toolbar::ToolbarContext::CombatSelection
+            | crate::toolbar::ToolbarContext::Hidden
+    ) {
+        (0, 0)
+    } else if focus.focus == InspectorFocus::Formation {
+        cache.summary.as_ref().map_or((0, 0), |summary| {
+            (
+                summary.readiness.personnel_strength_bps,
+                summary.readiness.organisation_bps,
+            )
+        })
+    } else {
+        selection
+            .selected_unit()
+            .and_then(|id| simulation.unit(id))
+            .map_or((0, 0), |unit| {
+                (
+                    ratio_basis_points(unit.strength().value(), unit.maximum_strength().value()),
+                    ratio_basis_points(
+                        unit.organisation().value(),
+                        unit.maximum_organisation().value(),
+                    ),
+                )
+            })
+    };
+    if let Ok(mut node) = strength.single_mut() {
+        node.width = percent(f32::from(strength_bps) / 100.0);
+    }
+    if let Ok(mut node) = organisation.single_mut() {
+        node.width = percent(f32::from(organisation_bps) / 100.0);
+    }
+}
+
+fn ratio_basis_points(current: u16, maximum: u16) -> u16 {
+    if maximum == 0 {
+        return 0;
+    }
+    (u32::from(current)
+        .saturating_mul(10_000)
+        .saturating_div(u32::from(maximum))
+        .min(10_000)) as u16
+}
+
+fn attack_readiness_text(
+    simulation: &SimulationResource,
+    selection: &MapSelection,
+    map_tool: crate::toolbar::ActiveMapTool,
+) -> String {
+    let attack_mode = map_tool_owns_attack(map_tool);
+    let target = attack_mode.then(|| selection.hovered()).flatten();
+    let Some(target) = target else {
+        return selection.selected_unit().map_or_else(
+            || "No unit selected".to_owned(),
+            |unit_id| {
+                simulation.state().attack_readiness(unit_id).map_or_else(
+                    attack_rejection_text,
+                    |()| {
+                        if attack_mode {
+                            "Ready; hover a hostile target for validation".to_owned()
+                        } else {
+                            "Ready; choose Attack to validate a target".to_owned()
+                        }
+                    },
+                )
+            },
+        );
+    };
+    let ids = selection.units().iter().collect::<Vec<_>>();
+    let results = simulation.state().attack_eligibilities(&ids, target);
+    let accepted = results.iter().filter(|(_, result)| result.is_ok()).count();
+    if results.len() == 1 {
+        return results[0]
+            .1
+            .map_or_else(attack_rejection_text, |_| "Ready".to_owned());
+    }
+    let mut routed = 0;
+    let mut non_adjacent = 0;
+    let mut other = 0;
+    for (_, result) in &results {
+        match result {
+            Err(AttackUnitFailureReason::Routed { .. }) => routed += 1,
+            Err(AttackUnitFailureReason::NotAdjacent) => non_adjacent += 1,
+            Err(_) => other += 1,
+            Ok(_) => {}
+        }
+    }
+    format!(
+        "{accepted} ready; {routed} routed; {non_adjacent} non-adjacent; {other} other rejected"
+    )
+}
+
+pub(crate) fn attack_rejection_text(reason: AttackUnitFailureReason) -> String {
+    match reason {
+        AttackUnitFailureReason::UnknownUnit => "Cannot attack: Unknown unit".to_owned(),
+        AttackUnitFailureReason::WrongFaction | AttackUnitFailureReason::AuthorityRejected => {
+            "Cannot attack: Wrong faction or authority".to_owned()
+        }
+        AttackUnitFailureReason::NonCombatUnit => "Cannot attack: Non-combat unit".to_owned(),
+        AttackUnitFailureReason::Defeated => "Cannot attack: Defeated".to_owned(),
+        AttackUnitFailureReason::Routed { .. } => "Cannot attack: Routed".to_owned(),
+        AttackUnitFailureReason::InsufficientOrganisation { current, required } => format!(
+            "Cannot attack: Organisation {}/{} required",
+            current.value(),
+            required.value()
+        ),
+        AttackUnitFailureReason::AlreadyEngaged { combat_id } => {
+            format!("Cannot attack: Already engaged in Combat {combat_id}")
+        }
+        AttackUnitFailureReason::IncompatibleTargetCombat { combat_id } => {
+            format!("Cannot attack: Incompatible Combat {combat_id}")
+        }
+        AttackUnitFailureReason::NotAdjacent => "Cannot attack: Not adjacent".to_owned(),
+        AttackUnitFailureReason::InvalidOrigin | AttackUnitFailureReason::InvalidTarget => {
+            "Cannot attack: Invalid target".to_owned()
+        }
+        AttackUnitFailureReason::EmptyTarget => "Cannot attack: Empty target".to_owned(),
+        AttackUnitFailureReason::FriendlyTarget => "Cannot attack: Friendly target".to_owned(),
+        AttackUnitFailureReason::NoHostileCombatParticipant => {
+            "Cannot attack: No hostile combat participant".to_owned()
+        }
+        AttackUnitFailureReason::ParticipationCapacityUnavailable => {
+            "Cannot attack: Participation capacity unavailable".to_owned()
+        }
     }
 }
 
@@ -542,7 +1016,7 @@ fn formation_summary_text(summary: &FormationSummary, selection_count: usize) ->
         },
     );
     format!(
-        "FORMATION INSPECTOR\n\n{} [{}] ({})\nAdmin: {admin}\nOperational: {operational}\nHQ: {hq}\nOrganic {}  Attached {}  Detached {}\nIdle {}  Moving {}  Blocked {}  Engaged {}\nStrength {}/{}  Organisation {}/{}\nSelected units: {}\nOrganic: {}\nAttached: {}\nDetached: {}",
+        "FORMATION INSPECTOR\n\n{} [{}] ({})\nAdmin: {admin}\nOperational: {operational}\nHQ: {hq}\nOrganic {}  Attached {}  Detached {}\nIdle {}  Moving {}  Blocked {}  Engaged {}\nStrength {}/{}  Organisation {}/{}\n{}\nSelected units: {}\nOrganic: {}\nAttached: {}\nDetached: {}",
         summary.label,
         summary.formation,
         summary.kind.technical_label(),
@@ -557,6 +1031,7 @@ fn formation_summary_text(summary: &FormationSummary, selection_count: usize) ->
         summary.maximum_strength,
         summary.current_organisation,
         summary.maximum_organisation,
+        readiness_text(summary.readiness),
         selection_count,
         composition_label(&summary.organic),
         composition_label(&summary.attached),
@@ -579,46 +1054,6 @@ fn order_status_label(status: OrderStatus) -> &'static str {
         OrderStatus::Blocked => "Blocked",
         OrderStatus::Completed => "Completed",
         OrderStatus::Cancelled => "Cancelled",
-    }
-}
-
-fn update_order_strip(
-    formation_selection: Res<FormationSelection>,
-    selection: Res<MapSelection>,
-    simulation: Res<SimulationResource>,
-    mut text: Query<&mut Text, With<OrderStripText>>,
-) {
-    let descendants = formation_selection.selected().map_or(0, |id| {
-        simulation.state().oob().descendant_unit_ids(id).len()
-    });
-    let select_label = if descendants == 0 {
-        "SELECT UNITS DISABLED".to_owned()
-    } else {
-        format!("SELECT {descendants} UNITS")
-    };
-    let (halt, status) = if selection.units().len() > 1 {
-        ("HALT DISABLED", "Group movement unavailable".to_owned())
-    } else if let Some(id) = selection.single_selected_unit() {
-        let status = simulation
-            .order(id)
-            .map_or("Idle", |order| order_status_label(order.status()));
-        let halt = if simulation
-            .order(id)
-            .is_some_and(|order| order.status().is_active())
-        {
-            "HALT"
-        } else {
-            "HALT DISABLED"
-        };
-        (halt, format!("Unit {id}: {status}"))
-    } else {
-        ("HALT DISABLED", "No unit selected".to_owned())
-    };
-    let output = format!("ORDERS\n[{select_label}]  [{halt}]  [GROUP MOVE DISABLED]\n{status}");
-    if let Ok(mut current) = text.single_mut()
-        && current.as_str() != output
-    {
-        **current = output;
     }
 }
 
@@ -654,13 +1089,131 @@ mod tests {
     }
 
     #[test]
-    fn ui_regions_consume_inspector_and_order_strip_input() {
+    fn inspector_region_consumes_pointer_input() {
         assert!(cursor_over_inspector(Some(Vec2::new(20.0, 600.0)), 720.0));
-        assert!(cursor_over_order_strip(
-            Some(Vec2::new(500.0, 680.0)),
-            1280.0,
-            720.0
-        ));
+    }
+
+    #[test]
+    fn inspector_builds_real_bars_and_placeholder_without_a_minimap() {
+        let mut app = App::new();
+        app.insert_resource(crate::ui_theme::OperationalUiTheme::default());
+        app.add_systems(Startup, setup_operational_ui);
+        app.update();
+        assert_eq!(
+            app.world_mut()
+                .query_filtered::<Entity, With<PortraitPlaceholder>>()
+                .iter(app.world())
+                .count(),
+            1
+        );
+        assert_eq!(
+            app.world_mut()
+                .query_filtered::<Entity, With<InspectorStrengthFill>>()
+                .iter(app.world())
+                .count(),
+            1
+        );
+        assert!(
+            app.world_mut()
+                .query::<&Name>()
+                .iter(app.world())
+                .all(|name| !name.as_str().to_ascii_lowercase().contains("minimap"))
+        );
+    }
+
+    #[test]
+    fn frontline_inspector_exposes_the_typed_unresolved_reason() {
+        let mut state = build_provisional_scenario(
+            generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap(),
+        )
+        .unwrap();
+        let edge = state.territorial_boundary(FactionId::SideA).edges()[0];
+        let result = state.apply_command(&GameCommand::CreateFrontLineOrder {
+            issuing_faction: FactionId::SideA,
+            commanding_formation: FormationId::new(110),
+            edges: vec![edge],
+        });
+        let CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::Created {
+            order_id,
+            ..
+        }) = result
+        else {
+            panic!("valid frontline should be created");
+        };
+        let effective = ech_sim::EffectiveFrontLineResult::Unresolved {
+            order_id,
+            reason: ech_sim::EffectiveFrontLineUnresolvedReason::NoConnectedBoundaryPath,
+        };
+        let output = front_line_inspector_text(
+            &state,
+            state.front_line_order(order_id).unwrap(),
+            &effective,
+        );
+
+        assert!(output.contains("Effective geometry: Unresolved"));
+        assert!(output.contains("no connected current-boundary path joins the anchors"));
+        assert!(output.contains("Deployment: Unresolved"));
+        assert!(output.contains("Coverage:"));
+        assert!(output.contains("Assigned units:"));
+        assert!(output.contains("Use Edit or Delete"));
+    }
+
+    #[test]
+    fn frontline_inspector_cache_ignores_unrelated_unit_invalidations() {
+        let mut state = build_provisional_scenario(
+            generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap(),
+        )
+        .unwrap();
+        let edge = state.territorial_boundary(FactionId::SideA).edges()[0];
+        let result = state.apply_command(&GameCommand::CreateFrontLineOrder {
+            issuing_faction: FactionId::SideA,
+            commanding_formation: FormationId::new(110),
+            edges: vec![edge],
+        });
+        let CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::Created {
+            order_id,
+            ..
+        }) = result
+        else {
+            panic!("valid frontline should be created");
+        };
+        let order = state.front_line_order(order_id).unwrap();
+        let assigned = order.deployment().assignments()[0].unit_id();
+        let mut projections = crate::frontline::EffectiveFrontLineCache::default();
+        let mut cache = FrontLineInspectorCache::default();
+        let mut invalidations = PresentationInvalidations::default();
+
+        let first = cached_front_line_inspector_text(
+            &state,
+            order,
+            Some(&mut projections),
+            &invalidations,
+            &mut cache,
+        );
+        assert_eq!(cache.rebuild_count, 1);
+        invalidations.mark_unit(UnitId::new(2001));
+        assert_eq!(
+            cached_front_line_inspector_text(
+                &state,
+                order,
+                Some(&mut projections),
+                &invalidations,
+                &mut cache,
+            ),
+            first
+        );
+        assert_eq!(cache.rebuild_count, 1);
+
+        invalidations.mark_unit(assigned);
+        let _ = cached_front_line_inspector_text(
+            &state,
+            order,
+            Some(&mut projections),
+            &invalidations,
+            &mut cache,
+        );
+        assert_eq!(cache.rebuild_count, 2);
+        assert_eq!(projections.recomputation_count(), 1);
     }
 
     #[test]
@@ -676,12 +1229,94 @@ mod tests {
     }
 
     #[test]
+    fn readiness_cache_changes_only_for_selection_or_dependencies() {
+        let cache = SelectionReadinessCache {
+            unit_ids: vec![UnitId::new(1001)],
+            initialized: true,
+            ..default()
+        };
+        let mut invalidations = PresentationInvalidations::default();
+        assert!(!selection_readiness_needs_rebuild(
+            &cache,
+            &[UnitId::new(1001)],
+            &invalidations,
+        ));
+        invalidations.mark_unit(UnitId::new(2001));
+        assert!(!selection_readiness_needs_rebuild(
+            &cache,
+            &[UnitId::new(1001)],
+            &invalidations,
+        ));
+        invalidations.mark_unit(UnitId::new(1001));
+        assert!(selection_readiness_needs_rebuild(
+            &cache,
+            &[UnitId::new(1001)],
+            &invalidations,
+        ));
+        assert!(selection_readiness_needs_rebuild(
+            &cache,
+            &[UnitId::new(1002)],
+            &PresentationInvalidations::default(),
+        ));
+    }
+
+    #[test]
+    fn stack_selection_and_formation_readiness_agree_for_the_same_ids() {
+        let simulation = simulation();
+        let ids = simulation
+            .state()
+            .oob()
+            .descendant_unit_ids(FormationId::new(111));
+        let stack = derive_readiness(simulation.state(), ids.iter().copied());
+        let selection = derive_readiness(simulation.state(), ids.iter().copied());
+        let formation = derive_readiness(simulation.state(), ids.iter().copied());
+        assert_eq!(stack, selection);
+        assert_eq!(selection, formation);
+        let summary = build_formation_summary(
+            &simulation,
+            FormationId::new(112),
+            simulation.clock().elapsed(),
+        )
+        .unwrap();
+        assert_eq!(summary.readiness.combat_unit_count, 2);
+        assert_eq!(summary.readiness.headquarters_count, 1);
+    }
+
+    #[test]
     fn descendant_unit_selection_is_explicit_and_excludes_hq() {
         let simulation = simulation();
         let mut selection = MapSelection::default();
         select_descendant_units(FormationId::new(110), false, &simulation, &mut selection);
         assert_eq!(selection.units().len(), 4);
         assert!(!selection.units().contains(UnitId::new(1090)));
+    }
+
+    #[test]
+    fn attack_target_rejection_is_exposed_only_in_attack_mode() {
+        let simulation = simulation();
+        let mut selection = MapSelection::default();
+        selection.select_unit(UnitId::new(1001), FactionId::SideA, false);
+        selection.set_hovered(Some(ech_core::MicroHexCoord::new(4, 2)));
+
+        assert_eq!(
+            attack_readiness_text(
+                &simulation,
+                &selection,
+                crate::toolbar::ActiveMapTool::Attack,
+            ),
+            "Cannot attack: Not adjacent"
+        );
+        for tool in [
+            crate::toolbar::ActiveMapTool::None,
+            crate::toolbar::ActiveMapTool::Move,
+            crate::toolbar::ActiveMapTool::FrontLineDraw,
+            crate::toolbar::ActiveMapTool::FrontLineEdit,
+        ] {
+            assert_eq!(
+                attack_readiness_text(&simulation, &selection, tool),
+                "Ready; choose Attack to validate a target"
+            );
+        }
     }
 
     #[test]

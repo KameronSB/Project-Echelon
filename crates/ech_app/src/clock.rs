@@ -7,7 +7,6 @@
 //! accumulator) and presentation.
 
 use bevy::prelude::*;
-use bevy::window::PrimaryWindow;
 use ech_sim::SimClock;
 
 use crate::simulation::{
@@ -184,37 +183,14 @@ impl ClockControl {
     }
 }
 
-/// Clickable clock control action resolved from a pointer position.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Clickable clock control action attached to its rendered UI button.
+#[derive(Clone, Copy, Component, Debug, Eq, PartialEq)]
 pub(crate) enum ClockButtonAction {
     PauseToggle,
     SpeedDown,
     SpeedUp,
     SelectSpeed(SpeedLevel),
 }
-
-const BUTTON_LAYOUT: [(f32, f32, ClockButtonAction); 8] = [
-    (12.0, 96.0, ClockButtonAction::PauseToggle),
-    (116.0, 36.0, ClockButtonAction::SpeedDown),
-    (158.0, 36.0, ClockButtonAction::SpeedUp),
-    (210.0, 30.0, ClockButtonAction::SelectSpeed(SpeedLevel::One)),
-    (244.0, 30.0, ClockButtonAction::SelectSpeed(SpeedLevel::Two)),
-    (
-        278.0,
-        30.0,
-        ClockButtonAction::SelectSpeed(SpeedLevel::Three),
-    ),
-    (
-        312.0,
-        30.0,
-        ClockButtonAction::SelectSpeed(SpeedLevel::Four),
-    ),
-    (
-        346.0,
-        30.0,
-        ClockButtonAction::SelectSpeed(SpeedLevel::Five),
-    ),
-];
 
 /// Applies a clock control action. Used by both keyboard and click handlers.
 pub(crate) fn apply_clock_button(control: &mut ClockControl, action: ClockButtonAction) {
@@ -249,44 +225,32 @@ pub(crate) fn simulation_ticks_for_frame(control: &ClockControl, delta_ns: u128)
     (ticks, new_accumulator)
 }
 
-/// Returns `true` when `cursor` is inside the clock panel region.
+/// Returns `true` when `cursor` is inside the rendered clock panel region.
+///
+/// Bevy applies [`bevy::ui::UiScale`] to every fixed `px` value in the panel,
+/// so pointer blocking must apply the same scale to the authored layout.
 #[must_use]
-pub(crate) fn cursor_over_clock_panel(cursor: Option<Vec2>, window_width: f32) -> bool {
+pub(crate) fn cursor_over_clock_panel(
+    cursor: Option<Vec2>,
+    window_width: f32,
+    ui_scale: f32,
+) -> bool {
     let Some(cursor) = cursor else {
         return false;
     };
-    if !cursor.is_finite() || !window_width.is_finite() || window_width <= 0.0 {
+    if !cursor.is_finite()
+        || !window_width.is_finite()
+        || window_width <= 0.0
+        || !ui_scale.is_finite()
+        || ui_scale <= 0.0
+    {
         return false;
     }
-    let left = window_width - CLOCK_PANEL_RIGHT - CLOCK_PANEL_WIDTH;
-    let right = window_width - CLOCK_PANEL_RIGHT;
-    let top = CLOCK_PANEL_TOP;
-    let bottom = CLOCK_PANEL_TOP + CLOCK_PANEL_HEIGHT;
+    let left = window_width - (CLOCK_PANEL_RIGHT + CLOCK_PANEL_WIDTH) * ui_scale;
+    let right = window_width - CLOCK_PANEL_RIGHT * ui_scale;
+    let top = CLOCK_PANEL_TOP * ui_scale;
+    let bottom = (CLOCK_PANEL_TOP + CLOCK_PANEL_HEIGHT) * ui_scale;
     cursor.x >= left && cursor.x <= right && cursor.y >= top && cursor.y <= bottom
-}
-
-/// Returns the clock control under `cursor`, if any.
-#[must_use]
-pub(crate) fn clock_button_at_cursor(
-    cursor: Option<Vec2>,
-    window_width: f32,
-) -> Option<ClockButtonAction> {
-    let cursor = cursor?;
-    if !cursor.is_finite() || !window_width.is_finite() || window_width <= 0.0 {
-        return None;
-    }
-    let panel_left = window_width - CLOCK_PANEL_RIGHT - CLOCK_PANEL_WIDTH;
-    let row_top = CLOCK_PANEL_TOP + BUTTON_ROW_TOP;
-    if cursor.y < row_top || cursor.y > row_top + BUTTON_HEIGHT {
-        return None;
-    }
-    for (offset, width, action) in BUTTON_LAYOUT {
-        let left = panel_left + offset;
-        if cursor.x >= left && cursor.x <= left + width {
-            return Some(action);
-        }
-    }
-    None
 }
 
 /// Formats the authoritative clock as the date/time readout string.
@@ -409,6 +373,7 @@ fn setup_clock_ui(mut commands: Commands) {
                 initial_pause_color,
                 12.0,
                 96.0,
+                ClockButtonAction::PauseToggle,
                 ClockPauseButton,
             );
             spawn_clock_button(
@@ -417,6 +382,7 @@ fn setup_clock_ui(mut commands: Commands) {
                 DEFAULT_SPEED_COLOR,
                 116.0,
                 36.0,
+                ClockButtonAction::SpeedDown,
                 ClockStaticButton,
             );
             spawn_clock_button(
@@ -425,6 +391,7 @@ fn setup_clock_ui(mut commands: Commands) {
                 DEFAULT_SPEED_COLOR,
                 158.0,
                 36.0,
+                ClockButtonAction::SpeedUp,
                 ClockStaticButton,
             );
             spawn_clock_button(
@@ -433,6 +400,7 @@ fn setup_clock_ui(mut commands: Commands) {
                 SELECTED_SPEED_COLOR,
                 210.0,
                 30.0,
+                ClockButtonAction::SelectSpeed(SpeedLevel::One),
                 ClockSpeedButton(SpeedLevel::One),
             );
             spawn_clock_button(
@@ -441,6 +409,7 @@ fn setup_clock_ui(mut commands: Commands) {
                 DEFAULT_SPEED_COLOR,
                 244.0,
                 30.0,
+                ClockButtonAction::SelectSpeed(SpeedLevel::Two),
                 ClockSpeedButton(SpeedLevel::Two),
             );
             spawn_clock_button(
@@ -449,6 +418,7 @@ fn setup_clock_ui(mut commands: Commands) {
                 DEFAULT_SPEED_COLOR,
                 278.0,
                 30.0,
+                ClockButtonAction::SelectSpeed(SpeedLevel::Three),
                 ClockSpeedButton(SpeedLevel::Three),
             );
             spawn_clock_button(
@@ -457,6 +427,7 @@ fn setup_clock_ui(mut commands: Commands) {
                 DEFAULT_SPEED_COLOR,
                 312.0,
                 30.0,
+                ClockButtonAction::SelectSpeed(SpeedLevel::Four),
                 ClockSpeedButton(SpeedLevel::Four),
             );
             spawn_clock_button(
@@ -465,6 +436,7 @@ fn setup_clock_ui(mut commands: Commands) {
                 DEFAULT_SPEED_COLOR,
                 346.0,
                 30.0,
+                ClockButtonAction::SelectSpeed(SpeedLevel::Five),
                 ClockSpeedButton(SpeedLevel::Five),
             );
         });
@@ -476,11 +448,14 @@ fn spawn_clock_button<M: Component>(
     text_color: Color,
     left: f32,
     width: f32,
+    action: ClockButtonAction,
     marker: M,
 ) {
     parent
         .spawn((
             Name::new("Clock button"),
+            Button,
+            action,
             Node {
                 position_type: PositionType::Absolute,
                 left: px(left),
@@ -530,19 +505,15 @@ fn handle_clock_keyboard(keyboard: Res<ButtonInput<KeyCode>>, mut control: ResMu
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn handle_clock_click(
-    mouse_buttons: Res<ButtonInput<MouseButton>>,
-    windows: Query<&Window, With<PrimaryWindow>>,
+    interactions: Query<(&Interaction, &ClockButtonAction), (Changed<Interaction>, With<Button>)>,
     mut control: ResMut<ClockControl>,
 ) {
-    if !mouse_buttons.just_pressed(MouseButton::Left) {
-        return;
-    }
-    let Ok(window) = windows.single() else {
-        return;
-    };
-    if let Some(action) = clock_button_at_cursor(window.cursor_position(), window.width()) {
-        apply_clock_button(&mut control, action);
+    for (interaction, action) in &interactions {
+        if *interaction == Interaction::Pressed {
+            apply_clock_button(&mut control, *action);
+        }
     }
 }
 
@@ -653,15 +624,13 @@ fn update_clock_ui(
 mod tests {
     use std::time::Duration;
 
-    use bevy::math::DVec2;
     use bevy::prelude::*;
-    use bevy::window::PrimaryWindow;
     use ech_sim::SimClock;
 
     use super::{
         ClockButtonAction, ClockControl, NS_PER_SECOND, SpeedLevel, apply_clock_button,
-        clock_button_at_cursor, clock_readout_text, clock_status_text, cursor_over_clock_panel,
-        pause_button_label, simulation_ticks_for_frame,
+        clock_readout_text, clock_status_text, cursor_over_clock_panel, pause_button_label,
+        simulation_ticks_for_frame,
     };
 
     fn running_control(speed: SpeedLevel) -> ClockControl {
@@ -822,84 +791,91 @@ mod tests {
     }
 
     #[test]
-    fn cursor_over_clock_panel_is_detected_across_the_panel_region() {
+    fn clock_panel_pointer_blocking_tracks_responsive_ui_scale() {
         let width = 1280.0_f32;
-        // Panel occupies x in [888, 1268], y in [12, 132].
-        assert!(cursor_over_clock_panel(
-            Some(Vec2::new(1200.0, 50.0)),
-            width
-        ));
-        assert!(cursor_over_clock_panel(Some(Vec2::new(888.0, 12.0)), width));
-        assert!(cursor_over_clock_panel(
-            Some(Vec2::new(1268.0, 132.0)),
-            width
-        ));
-        assert!(!cursor_over_clock_panel(
-            Some(Vec2::new(887.0, 50.0)),
-            width
-        ));
-        assert!(!cursor_over_clock_panel(
-            Some(Vec2::new(1200.0, 11.0)),
-            width
-        ));
-        assert!(!cursor_over_clock_panel(
-            Some(Vec2::new(100.0, 400.0)),
-            width
-        ));
-        assert!(!cursor_over_clock_panel(None, width));
+        for (ui_scale, left, right, top, bottom) in [
+            (0.75_f32, 986.0_f32, 1271.0_f32, 9.0_f32, 99.0_f32),
+            (1.0, 888.0, 1268.0, 12.0, 132.0),
+            (2.0, 496.0, 1256.0, 24.0, 264.0),
+        ] {
+            let centre = Vec2::new((left + right) * 0.5, (top + bottom) * 0.5);
+
+            assert!(cursor_over_clock_panel(Some(centre), width, ui_scale));
+            assert!(cursor_over_clock_panel(
+                Some(Vec2::new(left, top)),
+                width,
+                ui_scale
+            ));
+            assert!(cursor_over_clock_panel(
+                Some(Vec2::new(right, bottom)),
+                width,
+                ui_scale
+            ));
+            assert!(!cursor_over_clock_panel(
+                Some(Vec2::new(left - 1.0, centre.y)),
+                width,
+                ui_scale
+            ));
+            assert!(!cursor_over_clock_panel(
+                Some(Vec2::new(centre.x, top - 1.0)),
+                width,
+                ui_scale
+            ));
+        }
+        assert!(!cursor_over_clock_panel(None, width, 1.0));
         assert!(!cursor_over_clock_panel(
             Some(Vec2::new(f32::NAN, 50.0)),
-            width
+            width,
+            1.0
+        ));
+        assert!(!cursor_over_clock_panel(
+            Some(Vec2::new(1200.0, 50.0)),
+            width,
+            f32::NAN
         ));
     }
 
     #[test]
-    fn clock_button_at_cursor_resolves_each_control() {
-        let width = 1280.0_f32;
-        let panel_left = width - super::CLOCK_PANEL_RIGHT - super::CLOCK_PANEL_WIDTH;
-        let row_y = super::CLOCK_PANEL_TOP + super::BUTTON_ROW_TOP + super::BUTTON_HEIGHT / 2.0;
+    fn clock_ui_spawns_one_action_bearing_button_for_every_control() {
+        let mut app = App::new();
+        app.add_systems(Startup, super::setup_clock_ui);
+        app.update();
 
-        let pause_x = panel_left + 12.0 + 48.0;
+        let mut buttons = app
+            .world_mut()
+            .query_filtered::<&ClockButtonAction, With<Button>>();
+        let actions = buttons.iter(app.world()).copied().collect::<Vec<_>>();
+        assert_eq!(actions.len(), 8);
         assert_eq!(
-            clock_button_at_cursor(Some(Vec2::new(pause_x, row_y)), width),
-            Some(ClockButtonAction::PauseToggle)
+            actions
+                .iter()
+                .filter(|action| **action == ClockButtonAction::PauseToggle)
+                .count(),
+            1
         );
-        let minus_x = panel_left + 116.0 + 18.0;
         assert_eq!(
-            clock_button_at_cursor(Some(Vec2::new(minus_x, row_y)), width),
-            Some(ClockButtonAction::SpeedDown)
+            actions
+                .iter()
+                .filter(|action| **action == ClockButtonAction::SpeedDown)
+                .count(),
+            1
         );
-        let plus_x = panel_left + 158.0 + 18.0;
         assert_eq!(
-            clock_button_at_cursor(Some(Vec2::new(plus_x, row_y)), width),
-            Some(ClockButtonAction::SpeedUp)
+            actions
+                .iter()
+                .filter(|action| **action == ClockButtonAction::SpeedUp)
+                .count(),
+            1
         );
-        for (level, offset) in [
-            (SpeedLevel::One, 210.0_f32),
-            (SpeedLevel::Two, 244.0),
-            (SpeedLevel::Three, 278.0),
-            (SpeedLevel::Four, 312.0),
-            (SpeedLevel::Five, 346.0),
-        ] {
-            let x = panel_left + offset + 15.0;
+        for level in SpeedLevel::ALL {
             assert_eq!(
-                clock_button_at_cursor(Some(Vec2::new(x, row_y)), width),
-                Some(ClockButtonAction::SelectSpeed(level))
+                actions
+                    .iter()
+                    .filter(|action| { **action == ClockButtonAction::SelectSpeed(level) })
+                    .count(),
+                1
             );
         }
-
-        // In the gap between speed buttons 1 (ends at 240) and 2 (starts at 244).
-        let gap_x = panel_left + 242.0;
-        assert_eq!(
-            clock_button_at_cursor(Some(Vec2::new(gap_x, row_y)), width),
-            None
-        );
-        // Off the button row.
-        assert_eq!(
-            clock_button_at_cursor(Some(Vec2::new(pause_x, 12.0)), width),
-            None
-        );
-        assert_eq!(clock_button_at_cursor(None, width), None);
     }
 
     #[test]
@@ -1087,47 +1063,39 @@ mod tests {
     }
 
     #[test]
-    fn clock_click_resolves_button_action() {
+    fn clock_button_interactions_apply_pause_and_every_speed_action() {
         let mut app = App::new();
         app.insert_resource(ClockControl::default());
-        app.insert_resource(ButtonInput::<MouseButton>::default());
-        let mut window = Window::default();
-        window.resolution.set_scale_factor(1.0);
-        window.resolution.set(1280.0, 720.0);
-        let panel_left = 1280.0 - super::CLOCK_PANEL_RIGHT - super::CLOCK_PANEL_WIDTH;
-        let row_y = super::CLOCK_PANEL_TOP + super::BUTTON_ROW_TOP + super::BUTTON_HEIGHT / 2.0;
-        window.set_physical_cursor_position(Some(DVec2::new(
-            (panel_left + 12.0 + 48.0) as f64,
-            row_y as f64,
-        )));
-        let window_entity = app.world_mut().spawn((window, PrimaryWindow)).id();
         app.add_systems(Update, super::handle_clock_click);
 
-        // Click the pause button.
         app.world_mut()
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .press(MouseButton::Left);
+            .spawn((Button, Interaction::Pressed, ClockButtonAction::PauseToggle));
         app.update();
         assert!(!app.world().resource::<ClockControl>().is_paused());
 
-        // Move the cursor to speed 4 and click again with a fresh press.
-        app.world_mut()
-            .entity_mut(window_entity)
-            .get_mut::<Window>()
-            .unwrap()
-            .set_physical_cursor_position(Some(DVec2::new(
-                (panel_left + 312.0 + 15.0) as f64,
-                row_y as f64,
-            )));
-        {
-            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
-            mouse.reset_all();
-            mouse.press(MouseButton::Left);
+        for level in SpeedLevel::ALL {
+            app.world_mut().spawn((
+                Button,
+                Interaction::Pressed,
+                ClockButtonAction::SelectSpeed(level),
+            ));
+            app.update();
+            assert_eq!(app.world().resource::<ClockControl>().speed(), level);
         }
+
+        app.world_mut()
+            .spawn((Button, Interaction::Pressed, ClockButtonAction::SpeedDown));
         app.update();
         assert_eq!(
             app.world().resource::<ClockControl>().speed(),
             SpeedLevel::Four
+        );
+        app.world_mut()
+            .spawn((Button, Interaction::Pressed, ClockButtonAction::SpeedUp));
+        app.update();
+        assert_eq!(
+            app.world().resource::<ClockControl>().speed(),
+            SpeedLevel::Five
         );
     }
 }

@@ -653,6 +653,52 @@ impl OrderOfBattle {
         result
     }
 
+    /// Returns active battalion-unit descendants through the effective
+    /// operational hierarchy at `tick`, in stable [`UnitId`] order.
+    ///
+    /// Unlike [`Self::descendant_unit_ids`], this query honours active
+    /// operational assignments. It builds one deterministic transient child
+    /// index, so high-command and future ad hoc formations use the same
+    /// membership rule without repeated full-formation scans during traversal.
+    #[must_use]
+    pub fn effective_descendant_unit_ids(&self, id: FormationId, tick: SimTick) -> Vec<UnitId> {
+        let Some(&root) = self.id_to_index.get(&id) else {
+            return Vec::new();
+        };
+        let mut children = vec![Vec::<usize>::new(); self.definition.formations.len()];
+        for (index, record) in self.definition.formations.iter().enumerate() {
+            let Some(parent) = self.effective_parent(record.id, tick) else {
+                continue;
+            };
+            let Some(&parent_index) = self.id_to_index.get(&parent.id) else {
+                continue;
+            };
+            children[parent_index].push(index);
+        }
+        for child_list in &mut children {
+            child_list.sort_by_key(|&index| {
+                let record = &self.definition.formations[index];
+                (record.display_slot, record.id)
+            });
+        }
+
+        let mut result = Vec::new();
+        let mut stack = vec![root];
+        while let Some(index) = stack.pop() {
+            let record = &self.definition.formations[index];
+            if !record.active {
+                continue;
+            }
+            if let Some(unit) = record.unit {
+                result.push(unit);
+            }
+            stack.extend(children[index].iter().rev().copied());
+        }
+        result.sort_unstable();
+        result.dedup();
+        result
+    }
+
     /// Returns the active operational override for `id` at `tick`.
     #[must_use]
     pub fn active_operational_assignment(
@@ -693,7 +739,10 @@ impl OrderOfBattle {
         children
     }
 
-    /// Monotonic presentation key that changes only at assignment boundaries.
+    /// Monotonic authoritative membership-boundary key.
+    ///
+    /// Deployment and presentation caches may both use this value; it changes
+    /// only when the active operational-assignment set can change at `tick`.
     #[must_use]
     pub fn operational_revision_at(&self, tick: SimTick) -> u64 {
         self.operational_boundary_ticks

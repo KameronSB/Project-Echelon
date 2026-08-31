@@ -273,10 +273,21 @@ impl Unit {
     }
     #[must_use]
     pub fn is_organised_combat_unit(&self) -> bool {
-        self.is_on_map()
+        self.disposition == UnitDisposition::Active
             && self.combat_profile().may_initiate()
             && self.organisation.value() > 0
             && self.strength.value() > 0
+    }
+
+    /// Whether this unit has the provisional intrinsic capability to claim
+    /// territory when an entry cause permits capture.
+    ///
+    /// Headquarters, Routed units, and Defeated units never capture. The entry
+    /// policy separately decides which movement causes may exercise this
+    /// capability.
+    #[must_use]
+    pub fn can_capture_territory(&self) -> bool {
+        self.role == UnitRole::Battalion && self.is_organised_combat_unit()
     }
 
     /// Provisional stack footprint. Both current roles use one point, while
@@ -305,15 +316,40 @@ impl Unit {
         }
     }
 
+    pub(crate) fn recover_organisation(&mut self, amount: u16, threshold: u16) -> bool {
+        let before = (self.organisation, self.disposition);
+        self.organisation
+            .saturating_recovery(amount, self.maximum_organisation);
+        if self.disposition == UnitDisposition::Routed
+            && self.organisation.value() >= threshold
+            && self.strength.value() > 0
+        {
+            self.disposition = UnitDisposition::Active;
+        }
+        before != (self.organisation, self.disposition)
+    }
+
     pub(crate) fn mark_defeated(&mut self) {
         self.disposition = UnitDisposition::Defeated;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_combat_state_for_test(
+        &mut self,
+        organisation: Organisation,
+        strength: Strength,
+        disposition: UnitDisposition,
+    ) {
+        self.organisation = organisation;
+        self.strength = strength;
+        self.disposition = disposition;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{FactionId, Unit, UnitId};
-    use crate::{MovementProfile, UnitDisposition};
+    use crate::{MovementProfile, Organisation, Strength, UnitDisposition, UnitRole};
     use ech_core::MicroHexCoord;
 
     #[test]
@@ -348,5 +384,87 @@ mod tests {
         assert_eq!(unit.organisation().value(), 0);
         assert_eq!(unit.strength().value(), 0);
         assert_eq!(unit.disposition(), UnitDisposition::Routed);
+    }
+
+    #[test]
+    fn organised_combat_predicate_requires_active_positive_combat_state() {
+        let mut unit = Unit::new(
+            UnitId::new(1),
+            FactionId::SideA,
+            "Infantry",
+            MicroHexCoord::new(0, 0),
+            MovementProfile::ProvisionalGround,
+        );
+        assert!(unit.is_organised_combat_unit());
+        assert!(unit.can_capture_territory());
+
+        unit.set_combat_state_for_test(
+            Organisation::new(30),
+            Strength::new(80),
+            UnitDisposition::Routed,
+        );
+        assert!(!unit.is_organised_combat_unit());
+        assert!(!unit.can_capture_territory());
+
+        unit.set_combat_state_for_test(
+            Organisation::new(30),
+            Strength::new(80),
+            UnitDisposition::Defeated,
+        );
+        assert!(!unit.is_organised_combat_unit());
+
+        unit.set_combat_state_for_test(
+            Organisation::new(0),
+            Strength::new(80),
+            UnitDisposition::Active,
+        );
+        assert!(!unit.is_organised_combat_unit());
+
+        unit.set_combat_state_for_test(
+            Organisation::new(30),
+            Strength::new(0),
+            UnitDisposition::Active,
+        );
+        assert!(!unit.is_organised_combat_unit());
+    }
+
+    #[test]
+    fn headquarters_never_has_capture_capability() {
+        let headquarters = Unit::new_with_role(
+            UnitId::new(2),
+            FactionId::SideA,
+            "HQ",
+            MicroHexCoord::new(0, 0),
+            MovementProfile::ProvisionalGround,
+            UnitRole::Headquarters,
+        );
+        assert!(!headquarters.is_organised_combat_unit());
+        assert!(!headquarters.can_capture_territory());
+    }
+
+    #[test]
+    fn routed_unit_qualifies_only_after_reactivation_changes_disposition() {
+        let mut unit = Unit::new(
+            UnitId::new(3),
+            FactionId::SideA,
+            "Recovering infantry",
+            MicroHexCoord::new(0, 0),
+            MovementProfile::ProvisionalGround,
+        );
+        unit.set_combat_state_for_test(
+            Organisation::new(20),
+            Strength::new(70),
+            UnitDisposition::Routed,
+        );
+
+        assert!(!unit.is_organised_combat_unit());
+        assert!(unit.recover_organisation(4, 25));
+        assert_eq!(unit.disposition(), UnitDisposition::Routed);
+        assert!(!unit.is_organised_combat_unit());
+
+        assert!(unit.recover_organisation(1, 25));
+        assert_eq!(unit.disposition(), UnitDisposition::Active);
+        assert!(unit.is_organised_combat_unit());
+        assert!(unit.can_capture_territory());
     }
 }
