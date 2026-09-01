@@ -275,6 +275,24 @@ pub fn reachable_area(
     })
 }
 
+/// Finds coordinates reachable without an HQ entering non-friendly control.
+pub(crate) fn reachable_friendly_area(
+    state: &GameState,
+    unit_id: UnitId,
+    horizon: TravelTicks,
+) -> Result<ReachableArea, MovementQueryError> {
+    let unit = state
+        .unit(unit_id)
+        .ok_or(MovementQueryError::UnknownUnit(unit_id))?;
+    let search = dijkstra_from(state, unit, unit.position(), horizon, Some(unit.faction()));
+    Ok(ReachableArea {
+        unit: unit_id,
+        start: unit.position(),
+        horizon,
+        arrivals: search.arrivals,
+    })
+}
+
 /// Plans a deterministic route without moving or reserving the unit.
 ///
 /// Frontier ties are processed by ascending coordinate. Equal-duration arrivals
@@ -340,14 +358,15 @@ pub fn plan_route_from(
     }))
 }
 
-/// Plans one frontline-deployment route entirely through friendly-controlled
-/// coordinates. The unit's current coordinate is accepted as the starting
-/// point, but every entered coordinate, including the destination, must remain
-/// controlled by its faction.
-pub(crate) fn plan_front_line_deployment_route(
+/// Plans a route from an explicit waypoint origin through friendly control.
+/// The start may be a queued waypoint; every entered coordinate must remain
+/// controlled by the moving unit's faction.
+pub(crate) fn plan_friendly_route_from(
     state: &GameState,
     unit_id: UnitId,
+    start: MicroHexCoord,
     destination: MicroHexCoord,
+    horizon: TravelTicks,
 ) -> Result<RoutePlan, MovementQueryError> {
     let unit = state
         .unit(unit_id)
@@ -367,7 +386,7 @@ pub(crate) fn plan_front_line_deployment_route(
     if state.control_at(destination) != Some(TerritorialControl::Controlled(unit.faction())) {
         return Ok(RoutePlan::Unreachable { destination });
     }
-    if destination != unit.position()
+    if destination != start
         && let Some(occupant) = state.blocking_occupant_for(unit_id, destination)
     {
         return Ok(RoutePlan::BlockedDestination {
@@ -375,23 +394,38 @@ pub(crate) fn plan_front_line_deployment_route(
             occupant,
         });
     }
-    let search = dijkstra_from(
-        state,
-        unit,
-        unit.position(),
-        UNBOUNDED_ROUTE_HORIZON,
-        Some(unit.faction()),
-    );
+    let search = dijkstra_from(state, unit, start, horizon, Some(unit.faction()));
     let Some(&total_duration) = search.arrivals.get(&destination) else {
         return Ok(RoutePlan::Unreachable { destination });
     };
-    let Some(path) = reconstruct_path(unit.position(), destination, &search.predecessors) else {
+    let Some(path) = reconstruct_path(start, destination, &search.predecessors) else {
         return Ok(RoutePlan::Unreachable { destination });
     };
     Ok(RoutePlan::Found(PlannedRoute {
         path,
         total_duration,
     }))
+}
+
+/// Plans one frontline-deployment route entirely through friendly-controlled
+/// coordinates. The unit's current coordinate is accepted as the starting
+/// point, but every entered coordinate, including the destination, must remain
+/// controlled by its faction.
+pub(crate) fn plan_front_line_deployment_route(
+    state: &GameState,
+    unit_id: UnitId,
+    destination: MicroHexCoord,
+) -> Result<RoutePlan, MovementQueryError> {
+    let unit = state
+        .unit(unit_id)
+        .ok_or(MovementQueryError::UnknownUnit(unit_id))?;
+    plan_friendly_route_from(
+        state,
+        unit_id,
+        unit.position(),
+        destination,
+        UNBOUNDED_ROUTE_HORIZON,
+    )
 }
 
 /// Plans a bounded set of frontline destinations with one shared, spatially

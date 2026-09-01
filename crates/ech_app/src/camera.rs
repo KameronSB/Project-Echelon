@@ -27,6 +27,7 @@ struct CameraPointerBlockers<'w> {
     oob_panel: Option<Res<'w, crate::oob_panel::OobPanelState>>,
     stack_tray: Option<Res<'w, crate::selection::StackTrayState>>,
     combat: Option<Res<'w, crate::combat::CombatPointerCapture>>,
+    command_cards: Option<Res<'w, crate::command_cards::CorpsCommandCardPointerCapture>>,
     toolbar: Option<Res<'w, crate::toolbar::ToolbarPointerCapture>>,
     toolbar_state: Option<Res<'w, crate::toolbar::ToolbarState>>,
     selection: Option<Res<'w, crate::selection::MapSelection>>,
@@ -83,6 +84,7 @@ impl CameraPointerBlockers<'_> {
                 self.oob_panel.as_deref(),
                 self.stack_tray.as_deref(),
                 self.combat.as_deref(),
+                self.command_cards.as_deref(),
                 self.toolbar.as_deref(),
                 self.toolbar_state.as_deref(),
             )
@@ -96,6 +98,7 @@ fn camera_pointer_blocked(
     oob_panel: Option<&crate::oob_panel::OobPanelState>,
     stack_tray: Option<&crate::selection::StackTrayState>,
     combat: Option<&crate::combat::CombatPointerCapture>,
+    command_cards: Option<&crate::command_cards::CorpsCommandCardPointerCapture>,
     toolbar: Option<&crate::toolbar::ToolbarPointerCapture>,
     toolbar_state: Option<&crate::toolbar::ToolbarState>,
 ) -> bool {
@@ -103,6 +106,8 @@ fn camera_pointer_blocked(
         .is_some_and(|panel| crate::operational_ui::cursor_over_operational_ui(cursor, panel, ui))
         || stack_tray.is_some_and(|tray| tray.blocks_map_pointer(cursor, ui))
         || combat.is_some_and(crate::combat::CombatPointerCapture::blocks_map_pointer)
+        || command_cards
+            .is_some_and(crate::command_cards::CorpsCommandCardPointerCapture::blocks_map_pointer)
         || toolbar.is_some_and(crate::toolbar::ToolbarPointerCapture::blocks_map_pointer)
         || toolbar_state.is_some_and(|toolbar| {
             crate::toolbar::cursor_over_toolbar(cursor, ui, toolbar.context())
@@ -1128,6 +1133,7 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
             ));
 
             let stack_point = ui.ui_to_screen(Vec2::new(90.0, 100.0)).unwrap();
@@ -1136,6 +1142,7 @@ mod tests {
                 ui,
                 None,
                 Some(&stack_tray),
+                None,
                 None,
                 None,
                 None,
@@ -1151,10 +1158,12 @@ mod tests {
             Some(&combat),
             None,
             None,
+            None,
         ));
         assert!(camera_pointer_blocked(
             None,
             ui,
+            None,
             None,
             None,
             None,
@@ -1164,6 +1173,7 @@ mod tests {
         assert!(!camera_pointer_blocked(
             Some(Vec2::new(960.0, 540.0)),
             ui,
+            None,
             None,
             None,
             None,

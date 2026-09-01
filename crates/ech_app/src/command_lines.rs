@@ -150,14 +150,14 @@ fn refresh_command_line_cache(
     invalidations: &PresentationInvalidations,
     cache: &mut CommandLineCache,
 ) -> bool {
-    let operational_revision = state.oob().operational_revision_at(state.clock().elapsed());
+    let operational_revision = state.operational_membership_revision();
     let roster_changed = cache.target_formation != formation
         || cache.operational_revision != operational_revision
         || cache.oob_version != oob_version;
     if roster_changed {
-        cache.target_units = formation.map_or_else(Vec::new, |formation| {
-            reporting_battalion_ids(state.oob(), formation, state.clock().elapsed())
-        });
+        cache.target_units = formation
+            .map(|formation| command_line_target_unit_ids(state, formation))
+            .unwrap_or_default();
         cache.target_units.sort_unstable();
         cache.target_units.dedup();
         cache.target_formation = formation;
@@ -237,7 +237,46 @@ fn command_line_subject(
             .selected()
             .and_then(|formation| oob.formation(formation)),
     };
-    record.map_or((None, None), |record| (record.hq_unit(), Some(record.id())))
+    record.map_or((None, None), |record| {
+        let hq = if record.kind() == FormationKind::ArmyCorps {
+            record.hq_unit()
+        } else {
+            oob.command_node_formation(record.id())
+                .and_then(ech_sim::FormationRecord::hq_unit)
+        };
+        (hq, Some(record.id()))
+    })
+}
+
+fn command_line_target_unit_ids(state: &GameState, command: FormationId) -> Vec<UnitId> {
+    let Some(record) = state.oob().formation(command) else {
+        return Vec::new();
+    };
+    if record.kind() == FormationKind::ArmyCorps {
+        return direct_corps_subordinate_hq_ids(state.oob(), command, state.clock().elapsed());
+    }
+    reporting_battalion_ids(state.oob(), command, state.clock().elapsed())
+}
+
+fn direct_corps_subordinate_hq_ids(
+    oob: &OrderOfBattle,
+    corps: FormationId,
+    tick: SimTick,
+) -> Vec<UnitId> {
+    let mut headquarters = oob
+        .effective_children(corps, tick)
+        .into_iter()
+        .filter(|record| record.is_active())
+        .filter(|record| match record.kind() {
+            FormationKind::Division | FormationKind::Brigade => true,
+            FormationKind::Regiment => record.capabilities().is_independently_commandable(),
+            _ => false,
+        })
+        .filter_map(ech_sim::FormationRecord::hq_unit)
+        .collect::<Vec<_>>();
+    headquarters.sort_unstable();
+    headquarters.dedup();
+    headquarters
 }
 
 fn reporting_battalion_ids(
@@ -293,7 +332,10 @@ fn build_command_line_geometry(
             Vec3::new(start_xz.x, height, start_xz.y),
             Vec3::new(end_xz.x, height, end_xz.y),
             HQ_CLEARANCE,
-            BATTALION_CLEARANCE,
+            match target.role() {
+                UnitRole::Headquarters => HQ_CLEARANCE,
+                UnitRole::Battalion => BATTALION_CLEARANCE,
+            },
             &mut geometry,
         );
     }
@@ -399,14 +441,17 @@ fn update_command_line_layer(
 #[cfg(test)]
 mod tests {
     use bevy::prelude::*;
-    use ech_core::{SyntheticMapConfig, generate_synthetic_map};
+    use ech_core::{MicroHexCoord, SyntheticMapConfig, generate_synthetic_map};
     use ech_sim::{FormationId, UnitId, build_provisional_scenario};
 
     use super::{
         BATTALION_CLEARANCE, CommandLineCache, CommandLineMeshData, DASH_LENGTH, HQ_CLEARANCE,
-        append_dashed_line, build_command_line_geometry, refresh_command_line_cache,
-        reporting_battalion_ids, terrain_clear_height,
+        append_dashed_line, build_command_line_geometry, command_line_subject,
+        command_line_target_unit_ids, refresh_command_line_cache, reporting_battalion_ids,
+        terrain_clear_height,
     };
+    use crate::operational_ui::{FormationSelection, InspectorFocus};
+    use crate::selection::MapSelection;
     use crate::simulation::PresentationInvalidations;
 
     fn scenario() -> ech_sim::GameState {
@@ -417,15 +462,42 @@ mod tests {
     }
 
     #[test]
-    fn independent_regiment_hq_links_only_its_two_reporting_battalions() {
+    fn formation_hq_links_only_its_reporting_manoeuvre_battalions() {
         let state = scenario();
         assert_eq!(
             reporting_battalion_ids(state.oob(), FormationId::new(112), state.clock().elapsed()),
-            vec![UnitId::new(1003), UnitId::new(1004)]
+            vec![UnitId::new(1010), UnitId::new(1011), UnitId::new(1012)]
         );
         assert_eq!(
             reporting_battalion_ids(state.oob(), FormationId::new(110), state.clock().elapsed()),
-            vec![UnitId::new(1001), UnitId::new(1002)]
+            (1001..=1009).map(UnitId::new).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn corps_links_its_own_hq_to_direct_effective_command_headquarters() {
+        let state = scenario();
+        let corps = FormationId::new(102);
+        assert_eq!(
+            command_line_target_unit_ids(&state, corps),
+            vec![
+                UnitId::new(1090),
+                UnitId::new(1190),
+                UnitId::new(1290),
+                UnitId::new(1490),
+            ]
+        );
+
+        let mut formation_selection = FormationSelection::default();
+        formation_selection.select(corps);
+        assert_eq!(
+            command_line_subject(
+                &state,
+                &MapSelection::default(),
+                &formation_selection,
+                InspectorFocus::Formation,
+            ),
+            (Some(UnitId::new(1091)), Some(corps))
         );
     }
 
@@ -517,5 +589,98 @@ mod tests {
         assert_eq!(cache.roster_rebuild_count, 1);
         assert_eq!(cache.rebuild_count, 1);
         assert_eq!(cache.stamp, initial_stamp);
+    }
+
+    #[test]
+    fn corps_cache_ignores_non_endpoint_invalidations_without_rebuilding_its_roster() {
+        let state = scenario();
+        let formation = FormationId::new(102);
+        let hq = Some(UnitId::new(1091));
+        let mut cache = CommandLineCache::default();
+
+        assert!(refresh_command_line_cache(
+            &state,
+            0,
+            hq,
+            Some(formation),
+            &PresentationInvalidations::default(),
+            &mut cache,
+        ));
+        assert_eq!(
+            cache.target_units,
+            vec![
+                UnitId::new(1090),
+                UnitId::new(1190),
+                UnitId::new(1290),
+                UnitId::new(1490),
+            ]
+        );
+        assert_eq!(cache.roster_rebuild_count, 1);
+        assert_eq!(cache.rebuild_count, 1);
+
+        let mut invalidations = PresentationInvalidations::default();
+        invalidations.mark_unit(UnitId::new(1001));
+        assert!(!refresh_command_line_cache(
+            &state,
+            0,
+            hq,
+            Some(formation),
+            &invalidations,
+            &mut cache,
+        ));
+        assert_eq!(cache.roster_rebuild_count, 1);
+        assert_eq!(cache.rebuild_count, 1);
+    }
+
+    #[test]
+    fn moved_corps_endpoint_rebuilds_geometry_without_rebuilding_its_roster() {
+        let state = scenario();
+        let formation = FormationId::new(102);
+        let hq = Some(UnitId::new(1091));
+        let endpoint = UnitId::new(1090);
+        let mut cache = CommandLineCache::default();
+        assert!(refresh_command_line_cache(
+            &state,
+            0,
+            hq,
+            Some(formation),
+            &PresentationInvalidations::default(),
+            &mut cache,
+        ));
+
+        // This is the cache state immediately before presentation receives a
+        // focused invalidation for an authoritative endpoint that has moved.
+        let stale_position = MicroHexCoord::new(99, -99);
+        cache
+            .dependency_positions
+            .insert(endpoint, Some(stale_position));
+        let endpoint_stamp = cache
+            .stamp
+            .as_mut()
+            .and_then(|stamp| {
+                stamp
+                    .positions
+                    .iter_mut()
+                    .find(|(unit_id, _)| *unit_id == endpoint)
+            })
+            .unwrap();
+        endpoint_stamp.1 = stale_position;
+        let mut invalidations = PresentationInvalidations::default();
+        invalidations.mark_unit(endpoint);
+
+        assert!(refresh_command_line_cache(
+            &state,
+            0,
+            hq,
+            Some(formation),
+            &invalidations,
+            &mut cache,
+        ));
+        assert_eq!(cache.roster_rebuild_count, 1);
+        assert_eq!(cache.rebuild_count, 2);
+        assert_eq!(
+            cache.dependency_positions.get(&endpoint).copied().flatten(),
+            state.unit(endpoint).map(ech_sim::Unit::position)
+        );
     }
 }

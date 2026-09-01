@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 use bevy::{
     asset::RenderAssetUsages, mesh::Indices, prelude::*,
@@ -76,7 +76,9 @@ impl Plugin for UnitPresentationPlugin {
             .add_systems(Startup, setup_unit_presentation)
             .add_systems(
                 PostUpdate,
-                sync_unit_marker_positions.before(TransformSystems::Propagate),
+                (reconcile_unit_presentation, sync_unit_marker_positions)
+                    .chain()
+                    .before(TransformSystems::Propagate),
             )
             .add_systems(
                 PostUpdate,
@@ -87,7 +89,8 @@ impl Plugin for UnitPresentationPlugin {
                     update_selected_unit_readout,
                 )
                     .chain()
-                    .after(SelectionResolved),
+                    .after(SelectionResolved)
+                    .after(sync_unit_marker_positions),
             );
     }
 }
@@ -100,8 +103,8 @@ struct UnitPresentationEntities {
 }
 
 /// Client-local stable lookup used to update one counter without scanning all
-/// presentation entities. Runtime unit creation is outside the current scope;
-/// this index is rebuilt with the presentation layer.
+/// presentation entities. Authoritative units added at runtime are reconciled
+/// into this rebuildable index without placing Bevy identity in simulation.
 #[derive(Clone, Debug, Default, Resource)]
 struct UnitPresentationIndex(BTreeMap<UnitId, UnitPresentationEntities>);
 
@@ -113,6 +116,7 @@ struct UnitMarkerSyncCache {
     positions: BTreeMap<UnitId, MicroHexCoord>,
     occupants: BTreeMap<MicroHexCoord, BTreeSet<UnitId>>,
     selected_units: Vec<UnitId>,
+    selected_formation_hqs: Vec<UnitId>,
     affected_units: BTreeSet<UnitId>,
     #[cfg(test)]
     visited_units: Vec<UnitId>,
@@ -177,11 +181,16 @@ struct StackBadgeBacking(UnitId);
 
 #[derive(Resource)]
 struct CounterSymbolMeshes {
+    battalion_marker: Handle<Mesh>,
+    headquarters_marker: Handle<Mesh>,
     infantry: Handle<Mesh>,
     headquarters: Handle<Mesh>,
     battalion: Handle<Mesh>,
     regiment: Handle<Mesh>,
+    brigade: Handle<Mesh>,
     division: Handle<Mesh>,
+    corps: Handle<Mesh>,
+    stack_badge_backing: Handle<Mesh>,
 }
 
 impl CounterSymbolMeshes {
@@ -192,12 +201,21 @@ impl CounterSymbolMeshes {
         }
     }
 
+    fn marker(&self, role: UnitRole) -> Handle<Mesh> {
+        match role {
+            UnitRole::Battalion => self.battalion_marker.clone(),
+            UnitRole::Headquarters => self.headquarters_marker.clone(),
+        }
+    }
+
     fn echelon(&self, echelon: CounterEchelon) -> Option<Handle<Mesh>> {
         match echelon {
             CounterEchelon::Battalion => Some(self.battalion.clone()),
             CounterEchelon::Regiment => Some(self.regiment.clone()),
+            CounterEchelon::Brigade => Some(self.brigade.clone()),
             CounterEchelon::Division => Some(self.division.clone()),
-            CounterEchelon::Brigade | CounterEchelon::Corps | CounterEchelon::Army => None,
+            CounterEchelon::Corps => Some(self.corps.clone()),
+            CounterEchelon::Army => None,
         }
     }
 }
@@ -209,6 +227,9 @@ struct UnitMaterials {
     side_a_hq: Handle<StandardMaterial>,
     side_b_hq: Handle<StandardMaterial>,
     selected: Handle<StandardMaterial>,
+    marking: Handle<StandardMaterial>,
+    badge_text: Handle<StandardMaterial>,
+    badge_backing: Handle<StandardMaterial>,
 }
 
 impl UnitMaterials {
@@ -236,17 +257,17 @@ fn setup_unit_presentation(
     debug_assert!(!INFANTRY_ROLE_REGION.overlaps(STACK_BADGE_REGION));
     debug_assert!(!HEADQUARTERS_ROLE_REGION.overlaps(STACK_BADGE_REGION));
     debug_assert!(!ECHELON_REGION.overlaps(STACK_BADGE_REGION));
-    let battalion_marker_mesh = meshes.add(Cuboid::new(
-        BATTALION_MARKER_WIDTH,
-        UNIT_MARKER_HEIGHT,
-        BATTALION_MARKER_DEPTH,
-    ));
-    let headquarters_marker_mesh = meshes.add(Cuboid::new(
-        HQ_MARKER_WIDTH,
-        UNIT_MARKER_HEIGHT,
-        HQ_MARKER_DEPTH,
-    ));
     let symbol_meshes = CounterSymbolMeshes {
+        battalion_marker: meshes.add(Cuboid::new(
+            BATTALION_MARKER_WIDTH,
+            UNIT_MARKER_HEIGHT,
+            BATTALION_MARKER_DEPTH,
+        )),
+        headquarters_marker: meshes.add(Cuboid::new(
+            HQ_MARKER_WIDTH,
+            UNIT_MARKER_HEIGHT,
+            HQ_MARKER_DEPTH,
+        )),
         infantry: meshes.add(stroke_symbol_mesh(&[
             (Vec2::new(-0.42, -0.34), Vec2::new(0.42, 0.34)),
             (Vec2::new(-0.42, 0.34), Vec2::new(0.42, -0.34)),
@@ -265,23 +286,11 @@ fn setup_unit_presentation(
         ])),
         battalion: meshes.add(echelon_mesh(CounterEchelon::Battalion)),
         regiment: meshes.add(echelon_mesh(CounterEchelon::Regiment)),
+        brigade: meshes.add(echelon_mesh(CounterEchelon::Brigade)),
         division: meshes.add(echelon_mesh(CounterEchelon::Division)),
+        corps: meshes.add(echelon_mesh(CounterEchelon::Corps)),
+        stack_badge_backing: meshes.add(Cuboid::new(0.28, 0.015, 0.19)),
     };
-    let marking_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.96, 0.96, 0.9),
-        unlit: true,
-        ..default()
-    });
-    let badge_text_material = materials.add(StandardMaterial {
-        base_color: Color::BLACK,
-        unlit: true,
-        ..default()
-    });
-    let badge_backing_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.94, 0.92, 0.82),
-        unlit: true,
-        ..default()
-    });
     let unit_materials = UnitMaterials {
         side_a: materials.add(StandardMaterial {
             base_color: Color::srgb(0.18, 0.4, 0.92),
@@ -308,106 +317,34 @@ fn setup_unit_presentation(
             unlit: true,
             ..default()
         }),
+        marking: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.96, 0.96, 0.9),
+            unlit: true,
+            ..default()
+        }),
+        badge_text: materials.add(StandardMaterial {
+            base_color: Color::BLACK,
+            unlit: true,
+            ..default()
+        }),
+        badge_backing: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.94, 0.92, 0.82),
+            unlit: true,
+            ..default()
+        }),
     };
 
     let mut presentation_index = UnitPresentationIndex::default();
     for unit in simulation.state().units() {
-        let Some(position) = unit_world_position(unit, simulation.state()) else {
-            error!(
-                "authoritative unit {} has no matching map tile; marker was not spawned",
-                unit.id()
-            );
-            continue;
-        };
-        let Some((role, echelon)) = counter_symbols(unit, simulation.state()) else {
-            error!(
-                "authoritative unit {} has no represented formation",
-                unit.id()
-            );
-            continue;
-        };
-        let mut marker = commands.spawn((
-            Name::new(format!("Provisional unit {}", unit.technical_label())),
-            Mesh3d(match unit.role() {
-                UnitRole::Battalion => battalion_marker_mesh.clone(),
-                UnitRole::Headquarters => headquarters_marker_mesh.clone(),
-            }),
-            MeshMaterial3d(unit_materials.for_unit(unit.faction(), unit.role())),
-            Transform::from_translation(position),
-            UnitMarker(unit.id()),
-        ));
-        let marker_entity = marker.id();
-        let mut badge_entity = None;
-        let mut backing_entity = None;
-        marker.with_children(|parent| {
-            let symbol_scale = match unit.role() {
-                UnitRole::Battalion => Vec3::ONE,
-                UnitRole::Headquarters => Vec3::splat(0.78),
-            };
-            parent.spawn((
-                Name::new(format!("Counter role {role:?}")),
-                Mesh3d(symbol_meshes.role(role)),
-                MeshMaterial3d(marking_material.clone()),
-                Transform::from_xyz(0.0, UNIT_MARKER_HEIGHT * 0.5 + COUNTER_MARKING_RAISE, 0.0)
-                    .with_scale(symbol_scale),
-                CounterRoleMark(role),
-            ));
-            if let Some(mesh) = symbol_meshes.echelon(echelon) {
-                parent.spawn((
-                    Name::new(format!("Counter echelon {echelon:?}")),
-                    Mesh3d(mesh),
-                    MeshMaterial3d(marking_material.clone()),
-                    Transform::from_xyz(
-                        0.0,
-                        UNIT_MARKER_HEIGHT * 0.5 + COUNTER_MARKING_RAISE * 1.5,
-                        0.0,
-                    )
-                    .with_scale(symbol_scale),
-                    CounterEchelonMark(echelon),
-                ));
-            }
-            badge_entity = Some(
-                parent
-                    .spawn((
-                        Name::new("Stack load/capacity badge"),
-                        Mesh3d(meshes.add(stack_badge_mesh(2, 4))),
-                        MeshMaterial3d(badge_text_material.clone()),
-                        Transform::from_xyz(
-                            0.0,
-                            UNIT_MARKER_HEIGHT * 0.5 + COUNTER_MARKING_RAISE * 3.0,
-                            0.0,
-                        ),
-                        Visibility::Hidden,
-                        StackCountMark(unit.id()),
-                    ))
-                    .id(),
-            );
-            backing_entity = Some(
-                parent
-                    .spawn((
-                        Name::new("Stack badge high-contrast backing"),
-                        Mesh3d(meshes.add(Cuboid::new(0.28, 0.015, 0.19))),
-                        MeshMaterial3d(badge_backing_material.clone()),
-                        Transform::from_xyz(
-                            0.49,
-                            UNIT_MARKER_HEIGHT * 0.5 + COUNTER_MARKING_RAISE,
-                            0.34,
-                        ),
-                        Visibility::Hidden,
-                        StackBadgeBacking(unit.id()),
-                    ))
-                    .id(),
-            );
-        });
-        if let (Some(badge), Some(backing)) = (badge_entity, backing_entity) {
-            presentation_index.0.insert(
-                unit.id(),
-                UnitPresentationEntities {
-                    marker: marker_entity,
-                    badge,
-                    backing,
-                },
-            );
+        if let Some(entities) = spawn_unit_presentation(
+            &mut commands,
+            &mut meshes,
+            simulation.state(),
+            unit,
+            &symbol_meshes,
+            &unit_materials,
+        ) {
+            presentation_index.0.insert(unit.id(), entities);
         }
     }
 
@@ -432,6 +369,142 @@ fn setup_unit_presentation(
         Visibility::Hidden,
         SelectedUnitReadout,
     ));
+}
+
+fn spawn_unit_presentation(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    state: &GameState,
+    unit: &Unit,
+    symbol_meshes: &CounterSymbolMeshes,
+    unit_materials: &UnitMaterials,
+) -> Option<UnitPresentationEntities> {
+    let Some(position) = unit_world_position(unit, state) else {
+        error!(
+            "authoritative unit {} has no matching map tile; marker was not spawned",
+            unit.id()
+        );
+        return None;
+    };
+    let Some((role, echelon)) = counter_symbols(unit, state) else {
+        error!(
+            "authoritative unit {} has no represented formation",
+            unit.id()
+        );
+        return None;
+    };
+    // Badge geometry is mutable because its digits are rewritten when the
+    // authoritative stack load changes, so every marker owns one mesh handle.
+    let badge_mesh = meshes.add(stack_badge_mesh(2, 4));
+    let mut marker = commands.spawn((
+        Name::new(format!("Provisional unit {}", unit.technical_label())),
+        Mesh3d(symbol_meshes.marker(unit.role())),
+        MeshMaterial3d(unit_materials.for_unit(unit.faction(), unit.role())),
+        Transform::from_translation(position),
+        UnitMarker(unit.id()),
+    ));
+    let marker_entity = marker.id();
+    let mut badge_entity = None;
+    let mut backing_entity = None;
+    marker.with_children(|parent| {
+        let symbol_scale = match unit.role() {
+            UnitRole::Battalion => Vec3::ONE,
+            UnitRole::Headquarters => Vec3::splat(0.78),
+        };
+        parent.spawn((
+            Name::new(format!("Counter role {role:?}")),
+            Mesh3d(symbol_meshes.role(role)),
+            MeshMaterial3d(unit_materials.marking.clone()),
+            Transform::from_xyz(0.0, UNIT_MARKER_HEIGHT * 0.5 + COUNTER_MARKING_RAISE, 0.0)
+                .with_scale(symbol_scale),
+            CounterRoleMark(role),
+        ));
+        if let Some(mesh) = symbol_meshes.echelon(echelon) {
+            parent.spawn((
+                Name::new(format!("Counter echelon {echelon:?}")),
+                Mesh3d(mesh),
+                MeshMaterial3d(unit_materials.marking.clone()),
+                Transform::from_xyz(
+                    0.0,
+                    UNIT_MARKER_HEIGHT * 0.5 + COUNTER_MARKING_RAISE * 1.5,
+                    0.0,
+                )
+                .with_scale(symbol_scale),
+                CounterEchelonMark(echelon),
+            ));
+        }
+        badge_entity = Some(
+            parent
+                .spawn((
+                    Name::new("Stack load/capacity badge"),
+                    Mesh3d(badge_mesh),
+                    MeshMaterial3d(unit_materials.badge_text.clone()),
+                    Transform::from_xyz(
+                        0.0,
+                        UNIT_MARKER_HEIGHT * 0.5 + COUNTER_MARKING_RAISE * 3.0,
+                        0.0,
+                    ),
+                    Visibility::Hidden,
+                    StackCountMark(unit.id()),
+                ))
+                .id(),
+        );
+        backing_entity = Some(
+            parent
+                .spawn((
+                    Name::new("Stack badge high-contrast backing"),
+                    Mesh3d(symbol_meshes.stack_badge_backing.clone()),
+                    MeshMaterial3d(unit_materials.badge_backing.clone()),
+                    Transform::from_xyz(
+                        0.49,
+                        UNIT_MARKER_HEIGHT * 0.5 + COUNTER_MARKING_RAISE,
+                        0.34,
+                    ),
+                    Visibility::Hidden,
+                    StackBadgeBacking(unit.id()),
+                ))
+                .id(),
+        );
+    });
+    let (Some(badge), Some(backing)) = (badge_entity, backing_entity) else {
+        return None;
+    };
+    Some(UnitPresentationEntities {
+        marker: marker_entity,
+        badge,
+        backing,
+    })
+}
+
+/// Adds presentation-only counters for authoritative units created after the
+/// startup presentation pass. Unit identity and placement remain authoritative
+/// in `ech_sim`; this cache only owns the Bevy entities that display them.
+fn reconcile_unit_presentation(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    simulation: Res<SimulationResource>,
+    symbol_meshes: Res<CounterSymbolMeshes>,
+    unit_materials: Res<UnitMaterials>,
+    mut presentation_index: ResMut<UnitPresentationIndex>,
+) {
+    if presentation_index.0.len() == simulation.state().units().len() {
+        return;
+    }
+    for unit in simulation.state().units() {
+        let Entry::Vacant(entry) = presentation_index.0.entry(unit.id()) else {
+            continue;
+        };
+        if let Some(entities) = spawn_unit_presentation(
+            &mut commands,
+            &mut meshes,
+            simulation.state(),
+            unit,
+            &symbol_meshes,
+            &unit_materials,
+        ) {
+            entry.insert(entities);
+        }
+    }
 }
 
 fn counter_symbols(unit: &Unit, state: &GameState) -> Option<(CounterRoleSymbol, CounterEchelon)> {
@@ -595,21 +668,43 @@ pub(crate) fn unit_world_position(unit: &Unit, state: &GameState) -> Option<Vec3
 fn visible_stack_unit(
     state: &GameState,
     selection: &MapSelection,
+    selected_formation_hqs: &BTreeSet<UnitId>,
     coordinate: ech_core::MicroHexCoord,
 ) -> Option<UnitId> {
     let mut occupants = state.occupants_at(coordinate).to_vec();
     occupants.sort_unstable_by_key(|id| {
         let unit = state.unit(*id);
+        let selected_formation_hq = !selected_formation_hqs.contains(id);
         let selected = !selection.units().contains(*id);
         let primary = selection.selected_unit() != Some(*id);
         let headquarters = unit.is_some_and(|unit| unit.role() == UnitRole::Headquarters);
-        (selected, primary, headquarters, *id)
+        (selected_formation_hq, selected, primary, headquarters, *id)
     });
     occupants.first().copied()
 }
 
-fn is_stack_representative(unit: &Unit, state: &GameState, selection: &MapSelection) -> bool {
-    visible_stack_unit(state, selection, unit.position()) == Some(unit.id())
+fn is_stack_representative(
+    unit: &Unit,
+    state: &GameState,
+    selection: &MapSelection,
+    selected_formation_hqs: &BTreeSet<UnitId>,
+) -> bool {
+    visible_stack_unit(state, selection, selected_formation_hqs, unit.position()) == Some(unit.id())
+}
+
+fn selected_formation_hq_ids(
+    state: &GameState,
+    formation_selection: &crate::operational_ui::FormationSelection,
+) -> BTreeSet<UnitId> {
+    formation_selection
+        .iter()
+        .filter_map(|formation| {
+            state
+                .oob()
+                .command_node_formation(formation)
+                .and_then(ech_sim::FormationRecord::hq_unit)
+        })
+        .collect()
 }
 
 fn rebuild_position_index(cache: &mut UnitMarkerSyncCache, state: &GameState) {
@@ -671,13 +766,18 @@ fn add_affected_coordinate(
 fn affected_marker_units(
     state: &GameState,
     selection: &MapSelection,
+    formation_selection: &crate::operational_ui::FormationSelection,
     invalidations: &PresentationInvalidations,
     cache: &mut UnitMarkerSyncCache,
 ) -> BTreeSet<UnitId> {
     let occupancy_revision = state.occupancy_revision();
     let map_revision = state.map_revision();
     let selected_units = selection.units().iter().collect::<Vec<_>>();
-    let selection_changed = cache.selected_units != selected_units;
+    let selected_formation_hqs = selected_formation_hq_ids(state, formation_selection)
+        .into_iter()
+        .collect::<Vec<_>>();
+    let selection_changed = cache.selected_units != selected_units
+        || cache.selected_formation_hqs != selected_formation_hqs;
     let position_changes = invalidations
         .changed_units()
         .iter()
@@ -700,6 +800,7 @@ fn affected_marker_units(
         cache.occupancy_revision = occupancy_revision;
         cache.map_revision = map_revision;
         cache.selected_units = selected_units;
+        cache.selected_formation_hqs = selected_formation_hqs;
         return state.units().map(Unit::id).collect();
     }
 
@@ -714,6 +815,8 @@ fn affected_marker_units(
     if selection_changed {
         seeds.extend(cache.selected_units.iter().copied());
         seeds.extend(selected_units.iter().copied());
+        seeds.extend(cache.selected_formation_hqs.iter().copied());
+        seeds.extend(selected_formation_hqs.iter().copied());
     }
     let mut affected = seeds.clone();
     for unit_id in seeds {
@@ -734,6 +837,7 @@ fn affected_marker_units(
     cache.occupancy_revision = occupancy_revision;
     cache.map_revision = map_revision;
     cache.selected_units = selected_units;
+    cache.selected_formation_hqs = selected_formation_hqs;
     affected
 }
 
@@ -745,13 +849,19 @@ fn affected_marker_units(
 fn sync_unit_marker_positions(
     simulation: Res<SimulationResource>,
     selection: Res<MapSelection>,
+    formation_selection: Res<crate::operational_ui::FormationSelection>,
     invalidations: Res<PresentationInvalidations>,
     index: Res<UnitPresentationIndex>,
     mut cache: ResMut<UnitMarkerSyncCache>,
     mut markers: Query<(&UnitMarker, &mut Transform)>,
 ) {
-    let affected =
-        affected_marker_units(simulation.state(), &selection, &invalidations, &mut cache);
+    let affected = affected_marker_units(
+        simulation.state(),
+        &selection,
+        &formation_selection,
+        &invalidations,
+        &mut cache,
+    );
     cache.affected_units = affected.clone();
     #[cfg(test)]
     cache.visited_units.clear();
@@ -780,13 +890,21 @@ fn sync_unit_marker_positions(
 fn sync_unit_marker_visibility(
     simulation: Res<SimulationResource>,
     selection: Res<MapSelection>,
+    formation_selection: Res<crate::operational_ui::FormationSelection>,
     invalidations: Res<PresentationInvalidations>,
     index: Res<UnitPresentationIndex>,
     mut cache: ResMut<UnitMarkerSyncCache>,
     mut markers: Query<(&UnitMarker, &mut Visibility)>,
 ) {
-    let affected =
-        affected_marker_units(simulation.state(), &selection, &invalidations, &mut cache);
+    let selected_formation_hqs =
+        selected_formation_hq_ids(simulation.state(), &formation_selection);
+    let affected = affected_marker_units(
+        simulation.state(),
+        &selection,
+        &formation_selection,
+        &invalidations,
+        &mut cache,
+    );
     cache.affected_units.extend(affected);
     let affected = cache.affected_units.iter().copied().collect::<Vec<_>>();
     for unit_id in affected {
@@ -803,7 +921,12 @@ fn sync_unit_marker_visibility(
             }
             continue;
         };
-        let desired_visibility = if is_stack_representative(unit, simulation.state(), &selection) {
+        let desired_visibility = if is_stack_representative(
+            unit,
+            simulation.state(),
+            &selection,
+            &selected_formation_hqs,
+        ) {
             Visibility::Visible
         } else {
             Visibility::Hidden
@@ -818,6 +941,7 @@ fn sync_unit_marker_visibility(
 fn sync_stack_badges(
     simulation: Res<SimulationResource>,
     selection: Res<MapSelection>,
+    formation_selection: Res<crate::operational_ui::FormationSelection>,
     marker_cache: Res<UnitMarkerSyncCache>,
     index: Res<UnitPresentationIndex>,
     mut cache: ResMut<StackBadgeSyncCache>,
@@ -825,6 +949,8 @@ fn sync_stack_badges(
     mut badges: Query<(&StackCountMark, &mut Mesh3d, &mut Visibility)>,
     mut backings: Query<(&StackBadgeBacking, &mut Visibility), Without<StackCountMark>>,
 ) {
+    let selected_formation_hqs =
+        selected_formation_hq_ids(simulation.state(), &formation_selection);
     #[cfg(test)]
     cache.visited_units.clear();
     for unit_id in marker_cache.affected_units.iter().copied() {
@@ -851,8 +977,12 @@ fn sync_stack_badges(
             continue;
         };
         let occupants = simulation.state().occupants_at(unit.position());
-        let is_top =
-            visible_stack_unit(simulation.state(), &selection, unit.position()) == Some(badge.0);
+        let is_top = visible_stack_unit(
+            simulation.state(),
+            &selection,
+            &selected_formation_hqs,
+            unit.position(),
+        ) == Some(badge.0);
         if !is_top || occupants.len() < 2 {
             if *visibility != Visibility::Hidden {
                 *visibility = Visibility::Hidden;
@@ -883,6 +1013,7 @@ fn sync_stack_badges(
 
 fn apply_unit_highlighting(
     selection: Res<MapSelection>,
+    formation_selection: Res<crate::operational_ui::FormationSelection>,
     simulation: Res<SimulationResource>,
     unit_materials: Res<UnitMaterials>,
     marker_cache: Res<UnitMarkerSyncCache>,
@@ -897,6 +1028,8 @@ fn apply_unit_highlighting(
     if affected.is_empty() {
         return;
     }
+    let selected_formation_hqs =
+        selected_formation_hq_ids(simulation.state(), &formation_selection);
 
     for unit_id in affected {
         let Some(entities) = index.0.get(&unit_id) else {
@@ -906,13 +1039,15 @@ fn apply_unit_highlighting(
             continue;
         };
         debug_assert_eq!(marker.0, unit_id);
-        let stack_selected = simulation.unit(unit_id).is_some_and(|unit| {
-            simulation
-                .state()
-                .occupants_at(unit.position())
-                .iter()
-                .any(|id| selection.units().contains(*id))
-        });
+        let formation_hq_selected = selected_formation_hqs.contains(&unit_id);
+        let stack_selected = formation_hq_selected
+            || simulation.unit(unit_id).is_some_and(|unit| {
+                simulation
+                    .state()
+                    .occupants_at(unit.position())
+                    .iter()
+                    .any(|id| selection.units().contains(*id))
+            });
         let desired = if stack_selected {
             unit_materials.selected.clone()
         } else if let Some(unit) = simulation.unit(unit_id) {
@@ -970,10 +1105,13 @@ fn selected_unit_readout(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use bevy::prelude::*;
     use ech_core::{Elevation, MicroHexCoord, MicroHexMap, MicroHexTile, TerrainClass};
     use ech_sim::{
-        FactionId, GameState, MovementProfile, Unit, UnitId, build_provisional_scenario,
+        CommandResult, CorpsCreationResult, FactionId, FormationId, GameCommand, GameState,
+        MovementProfile, Unit, UnitId, UnitRole, build_provisional_scenario,
     };
 
     use super::{
@@ -1048,8 +1186,49 @@ mod tests {
             [lower.id(), upper.id()]
         );
         let selection = MapSelection::default();
-        assert!(super::is_stack_representative(&lower, &state, &selection));
-        assert!(!super::is_stack_representative(&upper, &state, &selection));
+        let selected_formation_hqs = BTreeSet::new();
+        assert!(super::is_stack_representative(
+            &lower,
+            &state,
+            &selection,
+            &selected_formation_hqs,
+        ));
+        assert!(!super::is_stack_representative(
+            &upper,
+            &state,
+            &selection,
+            &selected_formation_hqs,
+        ));
+    }
+
+    #[test]
+    fn selected_formation_hq_remains_the_visible_stack_representative() {
+        let elevation = Elevation::new(40);
+        let (mut state, battalion) = state_and_unit(elevation);
+        let headquarters = Unit::new_with_role(
+            UnitId::new(1090),
+            FactionId::SideA,
+            "A-DIV-HQ",
+            battalion.position(),
+            MovementProfile::ProvisionalGround,
+            UnitRole::Headquarters,
+        );
+        state.insert_unit(headquarters.clone()).unwrap();
+
+        let selection = MapSelection::default();
+        let selected_formation_hqs = BTreeSet::from([headquarters.id()]);
+        assert!(!super::is_stack_representative(
+            &battalion,
+            &state,
+            &selection,
+            &selected_formation_hqs,
+        ));
+        assert!(super::is_stack_representative(
+            &headquarters,
+            &state,
+            &selection,
+            &selected_formation_hqs,
+        ));
     }
 
     #[test]
@@ -1085,10 +1264,17 @@ mod tests {
         before.insert_unit(make_unit(3, distant)).unwrap();
 
         let selection = MapSelection::default();
+        let formation_selection = crate::operational_ui::FormationSelection::default();
         let mut cache = UnitMarkerSyncCache::default();
         let mut invalidations = PresentationInvalidations::default();
         assert_eq!(
-            affected_marker_units(&before, &selection, &invalidations, &mut cache),
+            affected_marker_units(
+                &before,
+                &selection,
+                &formation_selection,
+                &invalidations,
+                &mut cache,
+            ),
             [UnitId::new(1), UnitId::new(2), UnitId::new(3)]
                 .into_iter()
                 .collect()
@@ -1100,14 +1286,27 @@ mod tests {
         after.insert_unit(make_unit(3, distant)).unwrap();
         invalidations.mark_unit(UnitId::new(1));
         assert_eq!(
-            affected_marker_units(&after, &selection, &invalidations, &mut cache),
+            affected_marker_units(
+                &after,
+                &selection,
+                &formation_selection,
+                &invalidations,
+                &mut cache,
+            ),
             [UnitId::new(1), UnitId::new(2)].into_iter().collect()
         );
 
         let mut progress_only = PresentationInvalidations::default();
         progress_only.mark_unit(UnitId::new(1));
         assert!(
-            affected_marker_units(&after, &selection, &progress_only, &mut cache).is_empty(),
+            affected_marker_units(
+                &after,
+                &selection,
+                &formation_selection,
+                &progress_only,
+                &mut cache,
+            )
+            .is_empty(),
             "movement progress without coordinate entry must not revisit counters",
         );
     }
@@ -1213,6 +1412,20 @@ mod tests {
                 .iter()
                 .filter(|&&echelon| echelon == super::CounterEchelon::Division)
                 .count(),
+            4
+        );
+        assert_eq!(
+            echelon_marks
+                .iter()
+                .filter(|&&echelon| echelon == super::CounterEchelon::Brigade)
+                .count(),
+            2
+        );
+        assert_eq!(
+            echelon_marks
+                .iter()
+                .filter(|&&echelon| echelon == super::CounterEchelon::Corps)
+                .count(),
             2
         );
 
@@ -1267,6 +1480,78 @@ mod tests {
     }
 
     #[test]
+    fn brigade_and_corps_echelon_meshes_encode_x_and_xxx() {
+        assert_eq!(
+            super::echelon_mesh(CounterEchelon::Brigade).count_vertices(),
+            8
+        );
+        assert_eq!(
+            super::echelon_mesh(CounterEchelon::Corps).count_vertices(),
+            24
+        );
+    }
+
+    #[test]
+    fn runtime_created_corps_headquarters_gains_a_presentation_counter() {
+        let map = ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration())
+            .unwrap();
+        let state = build_provisional_scenario(map).unwrap();
+        let initial_units = state.units().len();
+        let mut app = App::new();
+        app.insert_resource(SimulationResource::new(state));
+        app.insert_resource(Assets::<Mesh>::default());
+        app.insert_resource(Assets::<StandardMaterial>::default());
+        app.add_systems(Startup, super::setup_unit_presentation);
+        app.add_systems(Update, super::reconcile_unit_presentation);
+        app.update();
+
+        let initial_corps_marks = app
+            .world_mut()
+            .query::<&super::CounterEchelonMark>()
+            .iter(app.world())
+            .filter(|mark| mark.0 == CounterEchelon::Corps)
+            .count();
+        let result = app
+            .world_mut()
+            .resource_mut::<SimulationResource>()
+            .apply_command(&GameCommand::CreateCorps {
+                issuing_faction: FactionId::SideA,
+                subordinate_formations: vec![FormationId::new(110), FormationId::new(112)],
+            });
+        let headquarters_unit = match result {
+            CommandResult::CorpsCreation(CorpsCreationResult::Created {
+                headquarters_unit,
+                ..
+            }) => headquarters_unit,
+            unexpected => panic!("expected runtime Corps creation, got {unexpected:?}"),
+        };
+
+        app.update();
+
+        let marker_ids = app
+            .world_mut()
+            .query::<&super::UnitMarker>()
+            .iter(app.world())
+            .map(|marker| marker.0)
+            .collect::<BTreeSet<_>>();
+        assert_eq!(marker_ids.len(), initial_units + 1);
+        assert!(marker_ids.contains(&headquarters_unit));
+        assert!(
+            app.world()
+                .resource::<super::UnitPresentationIndex>()
+                .0
+                .contains_key(&headquarters_unit)
+        );
+        let corps_marks = app
+            .world_mut()
+            .query::<&super::CounterEchelonMark>()
+            .iter(app.world())
+            .filter(|mark| mark.0 == CounterEchelon::Corps)
+            .count();
+        assert_eq!(corps_marks, initial_corps_marks + 1);
+    }
+
+    #[test]
     fn battalion_echelon_fits_inside_infantry_x_and_avoids_stack_badge() {
         assert!(INFANTRY_ROLE_REGION.contains(BATTALION_ECHELON_REGION));
         assert!(INFANTRY_ROLE_REGION.overlaps(BATTALION_ECHELON_REGION));
@@ -1286,6 +1571,7 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(SimulationResource::new(state));
         app.insert_resource(MapSelection::default());
+        app.insert_resource(crate::operational_ui::FormationSelection::default());
         app.init_resource::<super::UnitMarkerSyncCache>();
         app.init_resource::<PresentationInvalidations>();
         app.insert_resource(Assets::<Mesh>::default());

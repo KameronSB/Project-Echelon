@@ -267,9 +267,25 @@ impl Unit {
     pub const fn is_on_map(&self) -> bool {
         !matches!(self.disposition, UnitDisposition::Defeated)
     }
+    /// Whether this unit may receive an ordinary manoeuvre order.
+    ///
+    /// This is deliberately separate from combat initiation: Headquarters are
+    /// movable map units, while defeated units of every role remain off-map.
+    #[must_use]
+    pub const fn may_manoeuvre(&self) -> bool {
+        self.is_on_map()
+    }
     #[must_use]
     pub fn combat_profile(&self) -> CombatProfile {
         CombatProfile::for_id(self.combat_profile)
+    }
+    /// Intrinsic capability to initiate ordinary combat.
+    ///
+    /// Readiness, adjacency, target, and engagement validation remain the
+    /// responsibility of [`crate::GameState::attack_eligibility`].
+    #[must_use]
+    pub fn may_initiate_combat(&self) -> bool {
+        self.combat_profile().may_initiate()
     }
     #[must_use]
     pub fn is_organised_combat_unit(&self) -> bool {
@@ -438,6 +454,8 @@ mod tests {
             MovementProfile::ProvisionalGround,
             UnitRole::Headquarters,
         );
+        assert!(headquarters.may_manoeuvre());
+        assert!(!headquarters.may_initiate_combat());
         assert!(!headquarters.is_organised_combat_unit());
         assert!(!headquarters.can_capture_territory());
     }

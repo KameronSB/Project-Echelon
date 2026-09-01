@@ -25,10 +25,6 @@ pub(crate) struct SimulationMapBounds {
 pub(crate) struct SimulationResource {
     state: GameState,
     map_bounds: Option<SimulationMapBounds>,
-    /// Changes only when authoritative OOB content changes. Runtime OOB edits
-    /// are deferred, but the separate version keeps panel rebuilds decoupled
-    /// from movement and clock updates.
-    oob_version: u64,
 }
 
 impl SimulationResource {
@@ -42,11 +38,7 @@ impl SimulationResource {
 
     pub(crate) fn new(state: GameState) -> Self {
         let map_bounds = simulation_map_bounds(&state);
-        Self {
-            state,
-            map_bounds,
-            oob_version: 0,
-        }
+        Self { state, map_bounds }
     }
 
     pub(crate) const fn state(&self) -> &GameState {
@@ -93,7 +85,7 @@ impl SimulationResource {
     }
 
     pub(crate) const fn oob_version(&self) -> u64 {
-        self.oob_version
+        self.state.oob_structure_revision()
     }
 
     pub(crate) const fn map_bounds(&self) -> Option<SimulationMapBounds> {

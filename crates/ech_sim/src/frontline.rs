@@ -380,6 +380,12 @@ pub struct FrontLineOrder {
     created_at: SimTick,
     active: bool,
     revision: u64,
+    /// Stable, explicit Corps-child membership. Geometry edits never mutate
+    /// this list or its independent revision.
+    #[serde(default)]
+    participating_formations: Vec<FormationId>,
+    #[serde(default)]
+    participation_revision: u64,
     technical_label: Option<String>,
     #[serde(default)]
     deployment: FrontLineDeployment,
@@ -401,6 +407,8 @@ impl FrontLineOrder {
             created_at,
             active: true,
             revision: 1,
+            participating_formations: Vec::new(),
+            participation_revision: 1,
             technical_label: None,
             deployment: FrontLineDeployment::default(),
         }
@@ -445,6 +453,16 @@ impl FrontLineOrder {
     pub const fn revision(&self) -> u64 {
         self.revision
     }
+    /// Direct operational subordinates explicitly assigned to this Corps line.
+    #[must_use]
+    pub fn participating_formations(&self) -> &[FormationId] {
+        &self.participating_formations
+    }
+    /// Revision of participation only; independent from reference geometry.
+    #[must_use]
+    pub const fn participation_revision(&self) -> u64 {
+        self.participation_revision
+    }
     #[must_use]
     pub fn technical_label(&self) -> Option<&str> {
         self.technical_label.as_deref()
@@ -461,6 +479,29 @@ impl FrontLineOrder {
         self.sector_intent = sector_intent;
         self.revision = self.revision.saturating_add(1);
         true
+    }
+
+    pub(crate) fn replace_participation(
+        &mut self,
+        mut participating_formations: Vec<FormationId>,
+    ) -> bool {
+        participating_formations.sort_unstable();
+        participating_formations.dedup();
+        if self.participating_formations == participating_formations {
+            return false;
+        }
+        self.participating_formations = participating_formations;
+        self.participation_revision = self.participation_revision.saturating_add(1);
+        true
+    }
+
+    pub(crate) fn set_initial_participation(
+        &mut self,
+        mut participating_formations: Vec<FormationId>,
+    ) {
+        participating_formations.sort_unstable();
+        participating_formations.dedup();
+        self.participating_formations = participating_formations;
     }
 
     pub(crate) fn replace_deployment(
@@ -665,6 +706,10 @@ pub enum FrontLineRejection {
     FormationNotIndependentlyCommandable,
     MissingCommandNode,
     FormationAlreadyHasOrder,
+    ParticipationRequiresCorps,
+    FormationNotDirectOperationalSubordinate,
+    UnsupportedParticipantKind,
+    ParticipantHasNoManoeuvreUnits,
     UnknownOrder,
     EmptyGeometry,
     AbsentCoordinate,
@@ -689,6 +734,12 @@ pub enum FrontLineCommandResult {
     },
     Deleted {
         order_id: FrontLineOrderId,
+    },
+    ParticipationSet {
+        order_id: FrontLineOrderId,
+        formation: FormationId,
+        participating: bool,
+        participation_revision: u64,
     },
     Rejected(FrontLineRejection),
 }
@@ -784,6 +835,389 @@ impl EffectiveFrontLineResult {
             Self::Unresolved { reason, .. } => Some(*reason),
         }
     }
+}
+
+/// Stable selector for the code-owned direct-subordinate frontage-partition
+/// policy.
+///
+/// Sector partitions are rebuildable derived data. The version is retained in
+/// their cache key rather than serialized into [`FrontLineOrder`].
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[repr(transparent)]
+pub struct FrontLineSectorPartitionPolicyVersion(u16);
+
+impl FrontLineSectorPartitionPolicyVersion {
+    /// Current code-owned partition semantics.
+    pub const CURRENT: Self = Self(1);
+
+    #[must_use]
+    pub const fn new(value: u16) -> Self {
+        Self(value)
+    }
+
+    #[must_use]
+    pub const fn value(self) -> u16 {
+        self.0
+    }
+}
+
+impl Default for FrontLineSectorPartitionPolicyVersion {
+    fn default() -> Self {
+        Self::CURRENT
+    }
+}
+
+/// Stable final tie breaker for equal proportional-allocation remainders.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FrontLineSectorPartitionTieBreak {
+    OperationalOrderThenFormationId,
+}
+
+/// Code-owned policy for deterministic direct-subordinate frontage sectors.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FrontLineSectorPartitionPolicy {
+    version: FrontLineSectorPartitionPolicyVersion,
+    tie_break: FrontLineSectorPartitionTieBreak,
+}
+
+impl FrontLineSectorPartitionPolicy {
+    pub const PROVISIONAL: Self = Self {
+        version: FrontLineSectorPartitionPolicyVersion::CURRENT,
+        tie_break: FrontLineSectorPartitionTieBreak::OperationalOrderThenFormationId,
+    };
+
+    #[must_use]
+    pub const fn new(
+        version: FrontLineSectorPartitionPolicyVersion,
+        tie_break: FrontLineSectorPartitionTieBreak,
+    ) -> Self {
+        Self { version, tie_break }
+    }
+
+    #[must_use]
+    pub const fn version(self) -> FrontLineSectorPartitionPolicyVersion {
+        self.version
+    }
+
+    #[must_use]
+    pub const fn tie_break(self) -> FrontLineSectorPartitionTieBreak {
+        self.tie_break
+    }
+}
+
+/// One direct operational subordinate's represented manoeuvre strength.
+///
+/// `operational_order` is supplied by the effective operational-child query.
+/// Equal order values are permitted and resolve through stable [`FormationId`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FrontLineSubordinateStrength {
+    direct_subordinate: FormationId,
+    operational_order: usize,
+    manoeuvre_battalion_count: usize,
+}
+
+impl FrontLineSubordinateStrength {
+    #[must_use]
+    pub const fn new(
+        direct_subordinate: FormationId,
+        operational_order: usize,
+        manoeuvre_battalion_count: usize,
+    ) -> Self {
+        Self {
+            direct_subordinate,
+            operational_order,
+            manoeuvre_battalion_count,
+        }
+    }
+
+    #[must_use]
+    pub const fn direct_subordinate(self) -> FormationId {
+        self.direct_subordinate
+    }
+
+    #[must_use]
+    pub const fn operational_order(self) -> usize {
+        self.operational_order
+    }
+
+    #[must_use]
+    pub const fn manoeuvre_battalion_count(self) -> usize {
+        self.manoeuvre_battalion_count
+    }
+}
+
+/// One contiguous derived slice of a parent frontline's canonical frontage.
+///
+/// A zero-length slice is retained explicitly: that subordinate is reserve for
+/// the current partition and owns no frontage position.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FrontLineSubordinateSector {
+    direct_subordinate: FormationId,
+    operational_order: usize,
+    manoeuvre_battalion_count: usize,
+    frontage_start: usize,
+    frontage_len: usize,
+}
+
+impl FrontLineSubordinateSector {
+    #[must_use]
+    pub const fn direct_subordinate(self) -> FormationId {
+        self.direct_subordinate
+    }
+
+    #[must_use]
+    pub const fn operational_order(self) -> usize {
+        self.operational_order
+    }
+
+    #[must_use]
+    pub const fn manoeuvre_battalion_count(self) -> usize {
+        self.manoeuvre_battalion_count
+    }
+
+    #[must_use]
+    pub const fn frontage_start(self) -> usize {
+        self.frontage_start
+    }
+
+    #[must_use]
+    pub const fn frontage_len(self) -> usize {
+        self.frontage_len
+    }
+
+    #[must_use]
+    pub const fn frontage_end(self) -> usize {
+        self.frontage_start.saturating_add(self.frontage_len)
+    }
+
+    #[must_use]
+    pub const fn is_reserve(self) -> bool {
+        self.frontage_len == 0
+    }
+}
+
+/// Rebuildable direct-subordinate partition of an ordered parent frontage.
+///
+/// The stored positions retain their supplied authoritative map-space order.
+/// Sector ranges are adjacent, non-overlapping slices of this vector.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FrontLineSectorPartition {
+    policy_version: FrontLineSectorPartitionPolicyVersion,
+    frontage_positions: Vec<MicroHexCoord>,
+    sectors: Vec<FrontLineSubordinateSector>,
+}
+
+impl FrontLineSectorPartition {
+    #[must_use]
+    pub const fn policy_version(&self) -> FrontLineSectorPartitionPolicyVersion {
+        self.policy_version
+    }
+
+    #[must_use]
+    pub fn frontage_positions(&self) -> &[MicroHexCoord] {
+        &self.frontage_positions
+    }
+
+    #[must_use]
+    pub fn sectors(&self) -> &[FrontLineSubordinateSector] {
+        &self.sectors
+    }
+
+    /// Resolves one sector's range against this partition without panicking.
+    #[must_use]
+    pub fn positions_for_sector(
+        &self,
+        sector: FrontLineSubordinateSector,
+    ) -> Option<&[MicroHexCoord]> {
+        self.frontage_positions
+            .get(sector.frontage_start()..sector.frontage_end())
+    }
+}
+
+/// Deterministic failure to derive a direct-subordinate frontage partition.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FrontLineSectorPartitionError {
+    UnsupportedPolicyVersion(FrontLineSectorPartitionPolicyVersion),
+    DuplicateFrontagePosition(MicroHexCoord),
+    DuplicateSubordinateFormation(FormationId),
+    ZeroTotalManoeuvreStrength,
+    WeightTotalOverflow,
+    WeightedFrontageOverflow(FormationId),
+    AllocationOverflow,
+    CoverageInvariant,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct FrontLineSectorAllocation {
+    strength: FrontLineSubordinateStrength,
+    frontage_len: usize,
+    remainder: u128,
+}
+
+/// Partitions an ordered, distinct frontage among ordered direct operational
+/// subordinates using integer largest remainder.
+///
+/// Successful non-empty partitions cover the supplied frontage exactly. Base
+/// shares use `frontage * weight / total_weight`; remaining positions go to the
+/// greatest remainders, then lower supplied operational order, then lower
+/// stable [`FormationId`]. Sector output itself is ordered by that same
+/// operational-order/ID tuple, making every sector a contiguous range.
+///
+/// A non-empty frontage with zero total represented manoeuvre strength is
+/// rejected. An empty frontage succeeds and retains every subordinate as an
+/// explicit zero-length reserve sector.
+pub fn partition_front_line_frontage(
+    frontage_positions: &[MicroHexCoord],
+    subordinate_strengths: &[FrontLineSubordinateStrength],
+    policy: FrontLineSectorPartitionPolicy,
+) -> Result<FrontLineSectorPartition, FrontLineSectorPartitionError> {
+    if policy.version() != FrontLineSectorPartitionPolicyVersion::CURRENT {
+        return Err(FrontLineSectorPartitionError::UnsupportedPolicyVersion(
+            policy.version(),
+        ));
+    }
+
+    let mut seen_positions = BTreeSet::new();
+    for position in frontage_positions {
+        if !seen_positions.insert(*position) {
+            return Err(FrontLineSectorPartitionError::DuplicateFrontagePosition(
+                *position,
+            ));
+        }
+    }
+
+    let mut ordered = subordinate_strengths.to_vec();
+    let mut seen_formations = BTreeSet::new();
+    for strength in &ordered {
+        if !seen_formations.insert(strength.direct_subordinate()) {
+            return Err(
+                FrontLineSectorPartitionError::DuplicateSubordinateFormation(
+                    strength.direct_subordinate(),
+                ),
+            );
+        }
+    }
+    ordered.sort_unstable_by_key(|strength| {
+        (strength.operational_order(), strength.direct_subordinate())
+    });
+
+    let total_weight = ordered.iter().try_fold(0_u128, |total, strength| {
+        total
+            .checked_add(strength.manoeuvre_battalion_count() as u128)
+            .ok_or(FrontLineSectorPartitionError::WeightTotalOverflow)
+    })?;
+    if frontage_positions.is_empty() {
+        let sectors = ordered
+            .into_iter()
+            .map(|strength| FrontLineSubordinateSector {
+                direct_subordinate: strength.direct_subordinate(),
+                operational_order: strength.operational_order(),
+                manoeuvre_battalion_count: strength.manoeuvre_battalion_count(),
+                frontage_start: 0,
+                frontage_len: 0,
+            })
+            .collect();
+        return Ok(FrontLineSectorPartition {
+            policy_version: policy.version(),
+            frontage_positions: Vec::new(),
+            sectors,
+        });
+    }
+    if total_weight == 0 {
+        return Err(FrontLineSectorPartitionError::ZeroTotalManoeuvreStrength);
+    }
+
+    let frontage_count = frontage_positions.len() as u128;
+    let mut allocated = 0usize;
+    let mut allocations = ordered
+        .into_iter()
+        .map(|strength| {
+            let weighted_frontage = frontage_count
+                .checked_mul(strength.manoeuvre_battalion_count() as u128)
+                .ok_or(FrontLineSectorPartitionError::WeightedFrontageOverflow(
+                    strength.direct_subordinate(),
+                ))?;
+            let quotient = weighted_frontage
+                .checked_div(total_weight)
+                .ok_or(FrontLineSectorPartitionError::ZeroTotalManoeuvreStrength)?;
+            let remainder = weighted_frontage
+                .checked_rem(total_weight)
+                .ok_or(FrontLineSectorPartitionError::ZeroTotalManoeuvreStrength)?;
+            let frontage_len = usize::try_from(quotient)
+                .map_err(|_| FrontLineSectorPartitionError::AllocationOverflow)?;
+            allocated = allocated
+                .checked_add(frontage_len)
+                .ok_or(FrontLineSectorPartitionError::AllocationOverflow)?;
+            Ok(FrontLineSectorAllocation {
+                strength,
+                frontage_len,
+                remainder,
+            })
+        })
+        .collect::<Result<Vec<_>, FrontLineSectorPartitionError>>()?;
+
+    let remaining = frontage_positions
+        .len()
+        .checked_sub(allocated)
+        .ok_or(FrontLineSectorPartitionError::CoverageInvariant)?;
+    let mut remainder_order = (0..allocations.len())
+        .filter(|index| allocations[*index].strength.manoeuvre_battalion_count() > 0)
+        .collect::<Vec<_>>();
+    remainder_order.sort_unstable_by(|first, second| {
+        let first = &allocations[*first];
+        let second = &allocations[*second];
+        second
+            .remainder
+            .cmp(&first.remainder)
+            .then_with(|| match policy.tie_break() {
+                FrontLineSectorPartitionTieBreak::OperationalOrderThenFormationId => first
+                    .strength
+                    .operational_order()
+                    .cmp(&second.strength.operational_order())
+                    .then_with(|| {
+                        first
+                            .strength
+                            .direct_subordinate()
+                            .cmp(&second.strength.direct_subordinate())
+                    }),
+            })
+    });
+    if remaining > remainder_order.len() {
+        return Err(FrontLineSectorPartitionError::CoverageInvariant);
+    }
+    for index in remainder_order.into_iter().take(remaining) {
+        allocations[index].frontage_len = allocations[index]
+            .frontage_len
+            .checked_add(1)
+            .ok_or(FrontLineSectorPartitionError::AllocationOverflow)?;
+    }
+
+    let mut cursor = 0usize;
+    let sectors = allocations
+        .into_iter()
+        .map(|allocation| {
+            let sector = FrontLineSubordinateSector {
+                direct_subordinate: allocation.strength.direct_subordinate(),
+                operational_order: allocation.strength.operational_order(),
+                manoeuvre_battalion_count: allocation.strength.manoeuvre_battalion_count(),
+                frontage_start: cursor,
+                frontage_len: allocation.frontage_len,
+            };
+            cursor = cursor
+                .checked_add(allocation.frontage_len)
+                .ok_or(FrontLineSectorPartitionError::AllocationOverflow)?;
+            Ok(sector)
+        })
+        .collect::<Result<Vec<_>, FrontLineSectorPartitionError>>()?;
+    if cursor != frontage_positions.len() {
+        return Err(FrontLineSectorPartitionError::CoverageInvariant);
+    }
+
+    Ok(FrontLineSectorPartition {
+        policy_version: policy.version(),
+        frontage_positions: frontage_positions.to_vec(),
+        sectors,
+    })
 }
 
 /// Semantic coverage warning mapped to colour only by presentation.
@@ -1703,10 +2137,10 @@ mod tests {
 
     use super::*;
     use crate::{
-        CommandResult, FormationCapabilities, FormationKind, FormationRecord,
+        CommandResult, CorpsCreationResult, FormationCapabilities, FormationKind, FormationRecord,
         FrontLineCommandResult, GameCommand, MovementProfile, OobStructuralPolicy,
         OrderOfBattleDefinition, Organisation, OrganisationRecoveryRules, RoutePlan, Strength,
-        Unit, UnitDisposition, UnitId, UnitRole, build_provisional_scenario,
+        Unit, UnitDisposition, UnitEntryCause, UnitId, UnitRole, build_provisional_scenario,
     };
 
     fn state() -> GameState {
@@ -1714,6 +2148,250 @@ mod tests {
             generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap(),
         )
         .unwrap()
+    }
+
+    fn partition_frontage(length: usize) -> Vec<MicroHexCoord> {
+        (0..length)
+            .map(|index| MicroHexCoord::new(i32::try_from(index).unwrap(), 0))
+            .collect()
+    }
+
+    fn subordinate(
+        formation: u32,
+        operational_order: usize,
+        manoeuvre_battalion_count: usize,
+    ) -> FrontLineSubordinateStrength {
+        FrontLineSubordinateStrength::new(
+            FormationId::new(formation),
+            operational_order,
+            manoeuvre_battalion_count,
+        )
+    }
+
+    fn sector_lengths(partition: &FrontLineSectorPartition) -> Vec<usize> {
+        partition
+            .sectors()
+            .iter()
+            .map(|sector| sector.frontage_len())
+            .collect()
+    }
+
+    #[test]
+    fn sector_partition_allocates_9_9_3_manoeuvre_strength_proportionally() {
+        let frontage = partition_frontage(21);
+        let partition = partition_front_line_frontage(
+            &frontage,
+            &[
+                subordinate(30, 2, 3),
+                subordinate(10, 0, 9),
+                subordinate(20, 1, 9),
+            ],
+            FrontLineSectorPartitionPolicy::PROVISIONAL,
+        )
+        .unwrap();
+
+        assert_eq!(sector_lengths(&partition), [9, 9, 3]);
+        assert_eq!(
+            partition
+                .sectors()
+                .iter()
+                .map(|sector| sector.direct_subordinate())
+                .collect::<Vec<_>>(),
+            [
+                FormationId::new(10),
+                FormationId::new(20),
+                FormationId::new(30),
+            ]
+        );
+    }
+
+    #[test]
+    fn sector_partition_integrates_9_9_4_3_and_recalculates_after_division_removal() {
+        let frontage = partition_frontage(25);
+        let strengths = [
+            subordinate(40, 3, 3),
+            subordinate(30, 2, 4),
+            subordinate(20, 1, 9),
+            subordinate(10, 0, 9),
+        ];
+        let partition = partition_front_line_frontage(
+            &frontage,
+            &strengths,
+            FrontLineSectorPartitionPolicy::PROVISIONAL,
+        )
+        .unwrap();
+
+        assert_eq!(sector_lengths(&partition), [9, 9, 4, 3]);
+        assert_eq!(partition.sectors().first().unwrap().frontage_start(), 0);
+        assert_eq!(partition.sectors().last().unwrap().frontage_end(), 25);
+        assert!(
+            partition
+                .sectors()
+                .windows(2)
+                .all(|sectors| sectors[0].frontage_end() == sectors[1].frontage_start())
+        );
+
+        let remaining_strengths = strengths
+            .into_iter()
+            .filter(|strength| strength.direct_subordinate() != FormationId::new(10))
+            .collect::<Vec<_>>();
+        let remaining = partition_front_line_frontage(
+            &frontage,
+            &remaining_strengths,
+            FrontLineSectorPartitionPolicy::PROVISIONAL,
+        )
+        .unwrap();
+        assert_eq!(sector_lengths(&remaining), [14, 6, 5]);
+        assert_eq!(
+            remaining
+                .sectors()
+                .iter()
+                .map(|sector| (
+                    sector.direct_subordinate(),
+                    sector.manoeuvre_battalion_count()
+                ))
+                .collect::<Vec<_>>(),
+            [
+                (FormationId::new(20), 9),
+                (FormationId::new(30), 4),
+                (FormationId::new(40), 3),
+            ]
+        );
+        assert!(
+            remaining
+                .sectors()
+                .iter()
+                .all(|sector| sector.direct_subordinate() != FormationId::new(10))
+        );
+    }
+
+    #[test]
+    fn equal_strength_sector_partition_allocates_equal_frontage() {
+        let partition = partition_front_line_frontage(
+            &partition_frontage(12),
+            &[
+                subordinate(10, 0, 9),
+                subordinate(20, 1, 9),
+                subordinate(30, 2, 9),
+            ],
+            FrontLineSectorPartitionPolicy::PROVISIONAL,
+        )
+        .unwrap();
+
+        assert_eq!(sector_lengths(&partition), [4, 4, 4]);
+    }
+
+    #[test]
+    fn short_sector_partition_keeps_zero_length_subordinate_as_reserve() {
+        let partition = partition_front_line_frontage(
+            &partition_frontage(2),
+            &[
+                subordinate(10, 0, 9),
+                subordinate(20, 1, 9),
+                subordinate(30, 2, 3),
+            ],
+            FrontLineSectorPartitionPolicy::PROVISIONAL,
+        )
+        .unwrap();
+
+        assert_eq!(sector_lengths(&partition), [1, 1, 0]);
+        assert!(partition.sectors()[2].is_reserve());
+        assert_eq!(partition.sectors()[2].frontage_start(), 2);
+    }
+
+    #[test]
+    fn zero_weight_subordinate_is_retained_and_zero_total_is_explicit() {
+        let partition = partition_front_line_frontage(
+            &partition_frontage(4),
+            &[
+                subordinate(10, 0, 3),
+                subordinate(20, 1, 0),
+                subordinate(30, 2, 1),
+            ],
+            FrontLineSectorPartitionPolicy::PROVISIONAL,
+        )
+        .unwrap();
+        assert_eq!(sector_lengths(&partition), [3, 0, 1]);
+        assert!(partition.sectors()[1].is_reserve());
+
+        assert_eq!(
+            partition_front_line_frontage(
+                &partition_frontage(1),
+                &[subordinate(10, 0, 0), subordinate(20, 1, 0)],
+                FrontLineSectorPartitionPolicy::PROVISIONAL,
+            ),
+            Err(FrontLineSectorPartitionError::ZeroTotalManoeuvreStrength)
+        );
+
+        let empty = partition_front_line_frontage(
+            &[],
+            &[subordinate(10, 0, 0), subordinate(20, 1, 0)],
+            FrontLineSectorPartitionPolicy::PROVISIONAL,
+        )
+        .unwrap();
+        assert_eq!(sector_lengths(&empty), [0, 0]);
+        assert!(empty.sectors().iter().all(|sector| sector.is_reserve()));
+    }
+
+    #[test]
+    fn equal_remainders_use_operational_order_then_formation_id() {
+        let partition = partition_front_line_frontage(
+            &partition_frontage(1),
+            &[
+                subordinate(30, 2, 1),
+                subordinate(20, 1, 1),
+                subordinate(10, 1, 1),
+            ],
+            FrontLineSectorPartitionPolicy::PROVISIONAL,
+        )
+        .unwrap();
+
+        assert_eq!(
+            partition
+                .sectors()
+                .iter()
+                .map(|sector| (sector.direct_subordinate(), sector.frontage_len()))
+                .collect::<Vec<_>>(),
+            [
+                (FormationId::new(10), 1),
+                (FormationId::new(20), 0),
+                (FormationId::new(30), 0),
+            ]
+        );
+    }
+
+    #[test]
+    fn sector_ranges_preserve_frontage_order_cover_exactly_and_do_not_overlap() {
+        let frontage = partition_frontage(17);
+        let partition = partition_front_line_frontage(
+            &frontage,
+            &[
+                subordinate(30, 30, 2),
+                subordinate(10, 10, 5),
+                subordinate(20, 20, 3),
+            ],
+            FrontLineSectorPartitionPolicy::PROVISIONAL,
+        )
+        .unwrap();
+
+        assert_eq!(sector_lengths(&partition), [9, 5, 3]);
+        assert_eq!(partition.frontage_positions(), frontage);
+        let mut cursor = 0;
+        for sector in partition.sectors() {
+            assert_eq!(sector.frontage_start(), cursor);
+            assert_eq!(
+                partition.positions_for_sector(*sector).unwrap(),
+                &frontage[sector.frontage_start()..sector.frontage_end()]
+            );
+            cursor = sector.frontage_end();
+        }
+        assert_eq!(cursor, frontage.len());
+        assert!(
+            partition
+                .sectors()
+                .windows(2)
+                .all(|pair| { pair[0].frontage_end() == pair[1].frontage_start() })
+        );
     }
 
     fn boundary_edges(state: &GameState, faction: FactionId) -> Vec<FrontLineEdge> {
@@ -1790,6 +2468,109 @@ mod tests {
         order_id
     }
 
+    fn create_runtime_corps(state: &mut GameState) -> FormationId {
+        match state.apply_command(&GameCommand::CreateCorps {
+            issuing_faction: FactionId::SideA,
+            subordinate_formations: vec![FormationId::new(110), FormationId::new(112)],
+        }) {
+            CommandResult::CorpsCreation(CorpsCreationResult::Created { corps_id, .. }) => corps_id,
+            result => panic!("valid runtime Corps expected, got {result:?}"),
+        }
+    }
+
+    fn add_second_side_a_division(state: &mut GameState) -> FormationId {
+        let division = FormationId::new(120);
+        let boundary_positions = state
+            .territorial_boundary(FactionId::SideA)
+            .edges()
+            .iter()
+            .map(|edge| edge.friendly())
+            .collect::<BTreeSet<_>>();
+        let positions = state
+            .control()
+            .filter(|(coordinate, control)| {
+                *control == TerritorialControl::Controlled(FactionId::SideA)
+                    && !boundary_positions.contains(coordinate)
+                    && state.occupants_at(*coordinate).is_empty()
+                    && state
+                        .map()
+                        .get(*coordinate)
+                        .is_some_and(|tile| tile.is_traversable())
+            })
+            .map(|(coordinate, _)| coordinate)
+            .take(10)
+            .collect::<Vec<_>>();
+        assert_eq!(positions.len(), 10);
+        for (offset, position) in positions.iter().copied().take(9).enumerate() {
+            let id = UnitId::new(1201 + u32::try_from(offset).unwrap());
+            state
+                .insert_unit(Unit::new(
+                    id,
+                    FactionId::SideA,
+                    format!("A-2D-{:02}", offset + 1),
+                    position,
+                    MovementProfile::ProvisionalGround,
+                ))
+                .unwrap();
+        }
+        state
+            .insert_unit(Unit::new_with_role(
+                UnitId::new(1390),
+                FactionId::SideA,
+                "A-2D-HQ",
+                positions[9],
+                MovementProfile::ProvisionalGround,
+                UnitRole::Headquarters,
+            ))
+            .unwrap();
+
+        let mut definition = state.oob().definition().clone();
+        definition.formations.push(
+            FormationRecord::new(
+                division,
+                FormationKind::Division,
+                FactionId::SideA,
+                "A Second Infantry Division",
+                Some(FormationId::new(102)),
+                4,
+                None,
+                Some(UnitId::new(1390)),
+                true,
+            )
+            .with_capabilities(FormationCapabilities::INDEPENDENTLY_COMMANDABLE),
+        );
+        for regiment_offset in 0..3_u32 {
+            let regiment = FormationId::new(121 + regiment_offset);
+            definition.formations.push(FormationRecord::new(
+                regiment,
+                FormationKind::Regiment,
+                FactionId::SideA,
+                format!("A Second Division Regiment {}", regiment_offset + 1),
+                Some(division),
+                u16::try_from(regiment_offset).unwrap(),
+                None,
+                None,
+                true,
+            ));
+            for battalion_offset in 0..3_u32 {
+                let index = regiment_offset * 3 + battalion_offset;
+                definition.formations.push(FormationRecord::new(
+                    FormationId::new(12_001 + index),
+                    FormationKind::BattalionFormation,
+                    FactionId::SideA,
+                    format!("A Second Division Battalion {}", index + 1),
+                    Some(regiment),
+                    u16::try_from(battalion_offset).unwrap(),
+                    Some(UnitId::new(1201 + index)),
+                    None,
+                    true,
+                ));
+            }
+        }
+        state.install_order_of_battle(definition).unwrap();
+        division
+    }
+
     fn fill_friendly_coordinate_with_headquarters(
         state: &mut GameState,
         coordinate: MicroHexCoord,
@@ -1837,6 +2618,481 @@ mod tests {
             }
         }
         panic!("frontline deployment did not reach a stable idle state");
+    }
+
+    #[test]
+    fn runtime_corps_frontage_scopes_each_subordinates_deployment() {
+        let mut state = state();
+        let corps = create_runtime_corps(&mut state);
+        let edges = connected_boundary_chain_matching(&state, FactionId::SideA, 4, &|edges| {
+            edges
+                .iter()
+                .map(|edge| edge.friendly())
+                .collect::<BTreeSet<_>>()
+                .len()
+                >= 3
+        });
+        let order_id = create_front_line(&mut state, FactionId::SideA, corps, edges);
+        let effective = state.effective_front_line(order_id);
+        let partition = state
+            .front_line_subordinate_sector_partition_for_effective(order_id, &effective)
+            .expect("a Corps frontline has a subordinate partition")
+            .expect("the represented manoeuvre strength is valid");
+
+        assert!(partition.frontage_positions().len() >= 3);
+        assert_eq!(partition.sectors().len(), 2);
+        assert_eq!(
+            partition.sectors()[0].direct_subordinate(),
+            FormationId::new(110)
+        );
+        assert_eq!(partition.sectors()[0].manoeuvre_battalion_count(), 9);
+        assert_eq!(
+            partition.sectors()[1].direct_subordinate(),
+            FormationId::new(112)
+        );
+        assert_eq!(partition.sectors()[1].manoeuvre_battalion_count(), 3);
+        assert!(partition.sectors()[0].frontage_len() > partition.sectors()[1].frontage_len());
+        assert!(partition.sectors()[1].frontage_len() > 0);
+
+        let subordinate_units = partition
+            .sectors()
+            .iter()
+            .map(|sector| {
+                (
+                    sector.direct_subordinate(),
+                    state
+                        .effective_operational_manoeuvre_battalion_ids(sector.direct_subordinate())
+                        .into_iter()
+                        .collect::<BTreeSet<_>>(),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        let frontage_indices = partition
+            .frontage_positions()
+            .iter()
+            .enumerate()
+            .map(|(index, position)| (*position, index))
+            .collect::<BTreeMap<_, _>>();
+        let deployment = state.front_line_order(order_id).unwrap().deployment();
+        assert_eq!(deployment.unit_ids().len(), 12);
+        for assignment in deployment.assignments() {
+            let sector = partition
+                .sectors()
+                .iter()
+                .copied()
+                .find(|sector| {
+                    subordinate_units[&sector.direct_subordinate()].contains(&assignment.unit_id())
+                })
+                .expect("every assigned unit belongs to one direct subordinate");
+            let position_index = frontage_indices[&assignment.target()];
+            assert!(
+                position_index >= sector.frontage_start() && position_index < sector.frontage_end(),
+                "unit {} crossed from formation {} into another subordinate sector",
+                assignment.unit_id(),
+                sector.direct_subordinate()
+            );
+        }
+    }
+
+    #[test]
+    fn two_divisions_and_independent_regiment_deploy_only_inside_weighted_sectors() {
+        let mut state = state();
+        let second_division = add_second_side_a_division(&mut state);
+        let corps = match state.apply_command(&GameCommand::CreateCorps {
+            issuing_faction: FactionId::SideA,
+            subordinate_formations: vec![
+                FormationId::new(112),
+                second_division,
+                FormationId::new(110),
+            ],
+        }) {
+            CommandResult::CorpsCreation(CorpsCreationResult::Created { corps_id, .. }) => corps_id,
+            result => panic!("valid three-subordinate Corps expected, got {result:?}"),
+        };
+        let edges = connected_boundary_chain_matching(&state, FactionId::SideA, 3, &|edges| {
+            let positions = edges
+                .iter()
+                .map(|edge| edge.friendly())
+                .collect::<BTreeSet<_>>();
+            positions.len() == 3
+                && positions.iter().all(|position| {
+                    state
+                        .remaining_capacity(*position, FactionId::SideA)
+                        .is_some_and(|capacity| capacity.value() == 4)
+                })
+        });
+        let order_id = create_front_line(&mut state, FactionId::SideA, corps, edges);
+        let effective = state.effective_front_line(order_id);
+        let partition = state
+            .front_line_subordinate_sector_partition_for_effective(order_id, &effective)
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(sector_lengths(&partition), [1, 1, 1]);
+        assert_eq!(
+            partition
+                .sectors()
+                .iter()
+                .map(|sector| (
+                    sector.direct_subordinate(),
+                    sector.manoeuvre_battalion_count()
+                ))
+                .collect::<Vec<_>>(),
+            [
+                (FormationId::new(110), 9),
+                (FormationId::new(112), 3),
+                (second_division, 9),
+            ]
+        );
+
+        let deployment = state.front_line_order(order_id).unwrap().deployment();
+        let frontage_indices = partition
+            .frontage_positions()
+            .iter()
+            .enumerate()
+            .map(|(index, position)| (*position, index))
+            .collect::<BTreeMap<_, _>>();
+        for sector in partition.sectors().iter().copied() {
+            let child_units = state
+                .effective_operational_manoeuvre_battalion_ids(sector.direct_subordinate())
+                .into_iter()
+                .collect::<BTreeSet<_>>();
+            let assignments = deployment
+                .assignments()
+                .iter()
+                .filter(|assignment| child_units.contains(&assignment.unit_id()))
+                .collect::<Vec<_>>();
+            assert!(
+                !assignments.is_empty(),
+                "each represented direct subordinate receives deployment responsibility"
+            );
+            assert!(assignments.iter().all(|assignment| {
+                frontage_indices
+                    .get(&assignment.target())
+                    .is_some_and(|index| {
+                        *index >= sector.frontage_start() && *index < sector.frontage_end()
+                    })
+            }));
+        }
+    }
+
+    #[test]
+    fn runtime_corps_short_front_keeps_zero_sector_subordinate_in_reserve() {
+        let mut state = state();
+        let corps = create_runtime_corps(&mut state);
+        let edge = boundary_edges(&state, FactionId::SideA)
+            .into_iter()
+            .find(|edge| {
+                state
+                    .map()
+                    .get(edge.friendly())
+                    .is_some_and(|tile| tile.is_traversable())
+                    && state
+                        .remaining_capacity(edge.friendly(), FactionId::SideA)
+                        .is_some_and(|capacity| capacity.value() > 0)
+            })
+            .expect("the demonstration boundary has a usable short-front slot");
+        let order_id = create_front_line(&mut state, FactionId::SideA, corps, vec![edge]);
+        let effective = state.effective_front_line(order_id);
+        let partition = state
+            .front_line_subordinate_sector_partition_for_effective(order_id, &effective)
+            .expect("a Corps frontline has a subordinate partition")
+            .expect("the represented manoeuvre strength is valid");
+
+        assert_eq!(partition.frontage_positions(), [edge.friendly()]);
+        assert_eq!(sector_lengths(&partition), [1, 0]);
+        assert!(partition.sectors()[1].is_reserve());
+
+        let division_units = state
+            .effective_operational_manoeuvre_battalion_ids(FormationId::new(110))
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+        let reserve_units = state
+            .effective_operational_manoeuvre_battalion_ids(FormationId::new(112))
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+        let deployment = state.front_line_order(order_id).unwrap().deployment();
+        assert_eq!(deployment.unit_ids().len(), 12);
+        assert!(!deployment.assignments().is_empty());
+        assert!(deployment.assignments().iter().all(|assignment| {
+            division_units.contains(&assignment.unit_id()) && assignment.target() == edge.friendly()
+        }));
+        assert!(
+            deployment
+                .assignments()
+                .iter()
+                .all(|assignment| !reserve_units.contains(&assignment.unit_id()))
+        );
+        assert!(reserve_units.iter().all(|unit_id| {
+            !state.order(*unit_id).is_some_and(|plan| {
+                plan.status().is_active()
+                    && matches!(
+                        plan.source(),
+                        MovementPlanSource::FrontLine { order_id: source, .. }
+                            if source == order_id
+                    )
+            })
+        }));
+    }
+
+    #[test]
+    fn runtime_corps_sector_cache_uses_only_focused_partition_inputs() {
+        let mut state = state();
+        let corps = create_runtime_corps(&mut state);
+        let edges = connected_boundary_chain_matching(&state, FactionId::SideA, 4, &|edges| {
+            edges
+                .iter()
+                .map(|edge| edge.friendly())
+                .collect::<BTreeSet<_>>()
+                .len()
+                >= 3
+        });
+        let order_id = create_front_line(&mut state, FactionId::SideA, corps, edges.clone());
+        settle_front_line_deployment(&mut state, order_id);
+        let effective = state.effective_front_line(order_id);
+        let expected_partition = state
+            .front_line_subordinate_sector_partition_for_effective(order_id, &effective)
+            .unwrap()
+            .unwrap();
+        let expected_signature = state
+            .front_line_subordinate_roster_signature(order_id)
+            .unwrap();
+        let recomputations = state.front_line_sector_partition_recomputation_count();
+        let assignments = state
+            .front_line_order(order_id)
+            .unwrap()
+            .deployment()
+            .assignments()
+            .to_vec();
+        let searches = state.front_line_route_search_count();
+
+        let mover = UnitId::new(2090);
+        let destination = state
+            .unit(mover)
+            .unwrap()
+            .position()
+            .checked_neighbours()
+            .unwrap()
+            .into_iter()
+            .find(|coordinate| {
+                state.control_at(*coordinate)
+                    == Some(TerritorialControl::Controlled(FactionId::SideB))
+                    && state.occupants_at(*coordinate).is_empty()
+                    && matches!(
+                        crate::plan_route(
+                            &state,
+                            mover,
+                            *coordinate,
+                            crate::UNBOUNDED_ROUTE_HORIZON
+                        ),
+                        Ok(RoutePlan::Found(_))
+                    )
+            })
+            .unwrap();
+        assert!(matches!(
+            state.apply_command(&GameCommand::ReplaceMovementPlan {
+                unit_id: mover,
+                destination,
+            }),
+            CommandResult::MovementPlanReplaced { .. }
+        ));
+        for _ in 0..64 {
+            state.advance_one_tick();
+            if state.unit(mover).unwrap().position() == destination {
+                break;
+            }
+        }
+        assert_eq!(state.unit(mover).unwrap().position(), destination);
+        assert_eq!(
+            state.front_line_sector_partition_recomputation_count(),
+            recomputations
+        );
+        assert_eq!(
+            state
+                .front_line_order(order_id)
+                .unwrap()
+                .deployment()
+                .assignments(),
+            assignments
+        );
+        assert_eq!(state.front_line_route_search_count(), searches);
+        assert_eq!(
+            state
+                .front_line_subordinate_sector_partition_for_effective(order_id, &effective)
+                .unwrap()
+                .unwrap(),
+            expected_partition
+        );
+
+        let unrelated_position = state
+            .control()
+            .filter(|(coordinate, control)| {
+                *control == TerritorialControl::Controlled(FactionId::SideB)
+                    && state
+                        .map()
+                        .get(*coordinate)
+                        .is_some_and(|tile| tile.is_traversable())
+                    && state
+                        .remaining_capacity(*coordinate, FactionId::SideB)
+                        .is_some_and(|capacity| capacity.value() > 0)
+            })
+            .map(|(coordinate, _)| coordinate)
+            .next()
+            .unwrap();
+        let manoeuvre_revision = state.manoeuvre_roster_revision();
+        state
+            .insert_unit(Unit::new(
+                UnitId::new(99_003),
+                FactionId::SideB,
+                "Unrelated reserve battalion",
+                unrelated_position,
+                MovementProfile::ProvisionalGround,
+            ))
+            .unwrap();
+        assert_eq!(state.manoeuvre_roster_revision(), manoeuvre_revision + 1);
+        assert!(matches!(
+            state.apply_command(&GameCommand::CreateCorps {
+                issuing_faction: FactionId::SideB,
+                subordinate_formations: vec![FormationId::new(210), FormationId::new(212)],
+            }),
+            CommandResult::CorpsCreation(CorpsCreationResult::Created { .. })
+        ));
+        state.advance_one_tick();
+        assert_eq!(
+            state.front_line_subordinate_roster_signature(order_id),
+            Some(expected_signature)
+        );
+        assert_eq!(
+            state.front_line_sector_partition_recomputation_count(),
+            recomputations
+        );
+
+        let reference_coordinates = edges
+            .iter()
+            .flat_map(|edge| [edge.friendly(), edge.opposing()])
+            .collect::<BTreeSet<_>>();
+        let changed_control = state
+            .control()
+            .filter(|(coordinate, control)| {
+                *control == TerritorialControl::Controlled(FactionId::SideB)
+                    && !reference_coordinates.contains(coordinate)
+                    && state.occupants_at(*coordinate).is_empty()
+            })
+            .map(|(coordinate, _)| coordinate)
+            .next()
+            .unwrap();
+        state
+            .set_control(changed_control, TerritorialControl::Neutral)
+            .unwrap();
+        state.advance_one_tick();
+        assert_eq!(
+            state.front_line_sector_partition_recomputation_count(),
+            recomputations + 1
+        );
+
+        let mut definition = state.oob().definition().clone();
+        definition.operational_assignments.retain(|assignment| {
+            assignment.assignee != FormationId::new(112) || assignment.operational_parent != corps
+        });
+        state.install_order_of_battle(definition).unwrap();
+        assert_eq!(
+            state.front_line_sector_partition_recomputation_count(),
+            recomputations + 2
+        );
+        let effective = state.effective_front_line(order_id);
+        let repartitioned = state
+            .front_line_subordinate_sector_partition_for_effective(order_id, &effective)
+            .unwrap()
+            .unwrap();
+        assert_eq!(repartitioned.sectors().len(), 1);
+        assert_eq!(
+            repartitioned.sectors()[0].direct_subordinate(),
+            FormationId::new(110)
+        );
+        assert_eq!(
+            repartitioned.sectors()[0].frontage_len(),
+            repartitioned.frontage_positions().len()
+        );
+    }
+
+    #[test]
+    fn runtime_corps_control_reprojection_repartitions_changed_effective_frontage() {
+        let mut initial = state();
+        let corps = create_runtime_corps(&mut initial);
+        let mut observed = None;
+
+        for edge in boundary_edges(&initial, FactionId::SideA) {
+            let mut candidate = initial.clone();
+            let order_id = create_front_line(&mut candidate, FactionId::SideA, corps, vec![edge]);
+            let reference = candidate
+                .front_line_order(order_id)
+                .unwrap()
+                .reference_edges()
+                .to_vec();
+            let before_effective = candidate.effective_front_line(order_id);
+            let Some(Ok(before_partition)) = candidate
+                .front_line_subordinate_sector_partition_for_effective(order_id, &before_effective)
+            else {
+                continue;
+            };
+            let recomputations = candidate.front_line_sector_partition_recomputation_count();
+            candidate
+                .set_control(
+                    edge.opposing(),
+                    TerritorialControl::Controlled(FactionId::SideA),
+                )
+                .unwrap();
+            assert_eq!(
+                candidate.front_line_sector_partition_recomputation_count(),
+                recomputations
+            );
+            candidate.advance_one_tick();
+            let after_effective = candidate.effective_front_line(order_id);
+            let Some(Ok(after_partition)) = candidate
+                .front_line_subordinate_sector_partition_for_effective(order_id, &after_effective)
+            else {
+                continue;
+            };
+            if before_partition.frontage_positions() != after_partition.frontage_positions() {
+                observed = Some((
+                    candidate,
+                    order_id,
+                    reference,
+                    before_partition,
+                    after_partition,
+                    recomputations,
+                ));
+                break;
+            }
+        }
+
+        let Some((candidate, order_id, reference, before, after, recomputations)) = observed else {
+            panic!("the demonstration boundary should provide a local Corps reprojection");
+        };
+        assert_ne!(before, after);
+        assert_eq!(
+            before
+                .sectors()
+                .iter()
+                .map(|sector| sector.direct_subordinate())
+                .collect::<Vec<_>>(),
+            after
+                .sectors()
+                .iter()
+                .map(|sector| sector.direct_subordinate())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            candidate.front_line_sector_partition_recomputation_count(),
+            recomputations + 1
+        );
+        assert_eq!(
+            candidate
+                .front_line_order(order_id)
+                .unwrap()
+                .reference_edges(),
+            reference
+        );
     }
 
     fn captured_single_edge_fixture() -> (GameState, FrontLineOrderId, FrontLineEdge) {
@@ -2079,7 +3335,7 @@ mod tests {
         let order_id = create_front_line(
             &mut state,
             FactionId::SideA,
-            FormationId::new(110),
+            FormationId::new(112),
             reference.clone(),
         );
         let order_revision = state.front_line_order(order_id).unwrap().revision();
@@ -2618,7 +3874,7 @@ mod tests {
         let order_id = create_front_line(
             &mut state,
             FactionId::SideA,
-            FormationId::new(110),
+            FormationId::new(112),
             reference.clone(),
         );
         let order = state.front_line_order(order_id).unwrap();
@@ -2644,9 +3900,12 @@ mod tests {
             assigned,
             state
                 .oob()
-                .effective_descendant_unit_ids(FormationId::new(110), state.clock().elapsed())
+                .effective_descendant_unit_ids(FormationId::new(112), state.clock().elapsed())
         );
-        assert_eq!(assigned, vec![UnitId::new(1001), UnitId::new(1002)]);
+        assert_eq!(
+            assigned,
+            vec![UnitId::new(1010), UnitId::new(1011), UnitId::new(1012)]
+        );
         assert!(order.reference_edges().len() > assigned.len());
         assert_eq!(targets.len(), assigned.len());
         assert!(
@@ -2846,7 +4105,7 @@ mod tests {
         );
         let deployment = state.front_line_order(order_id).unwrap().deployment();
 
-        assert_eq!(deployment.unit_ids().len(), 4);
+        assert_eq!(deployment.unit_ids().len(), 25);
         assert_eq!(deployment.assignments().len(), 3);
         assert_eq!(
             deployment
@@ -2861,14 +4120,18 @@ mod tests {
             .into_iter()
             .filter(|deployment| deployment.status() == FrontLineUnitDeploymentStatus::NoCapacity)
             .collect::<Vec<_>>();
-        assert_eq!(no_capacity.len(), 1);
-        assert_eq!(no_capacity[0].assigned_target(), None);
+        assert_eq!(no_capacity.len(), 22);
+        assert!(
+            no_capacity
+                .iter()
+                .all(|deployment| deployment.assigned_target().is_none())
+        );
         assert_eq!(
             state
                 .front_line_coverage(order_id)
                 .unwrap()
                 .assigned_unit_count(),
-            4
+            25
         );
     }
 
@@ -2905,7 +4168,7 @@ mod tests {
                     deployment.status() == FrontLineUnitDeploymentStatus::NoCapacity
                 })
                 .count(),
-            1
+            22
         );
 
         let destination = origin
@@ -3017,42 +4280,55 @@ mod tests {
     #[test]
     fn released_inbound_reservation_wakes_a_lower_priority_overlapping_order() {
         let mut state = state();
-        let edge = boundary_edges(&state, FactionId::SideA)
-            .into_iter()
-            .find(|edge| state.occupants_at(edge.friendly()).is_empty())
-            .unwrap();
+        let edges = connected_boundary_chain_matching(&state, FactionId::SideA, 3, &|edges| {
+            let positions = edges
+                .iter()
+                .map(|edge| edge.friendly())
+                .collect::<BTreeSet<_>>();
+            positions.len() == 3
+                && positions
+                    .iter()
+                    .all(|position| state.occupants_at(*position).is_empty())
+        });
+        let frontage_positions = edges
+            .iter()
+            .map(|edge| edge.friendly())
+            .collect::<BTreeSet<_>>();
         state
             .insert_unit(Unit::new_with_role(
                 UnitId::new(90_002),
                 FactionId::SideA,
                 "Frontage blocker",
-                edge.friendly(),
+                edges[0].friendly(),
                 MovementProfile::ProvisionalGround,
                 UnitRole::Headquarters,
             ))
             .unwrap();
-        let corps_id = create_front_line(
+        let parent_id = create_front_line(
             &mut state,
             FactionId::SideA,
-            FormationId::new(102),
-            vec![edge],
+            FormationId::new(101),
+            edges.clone(),
         );
-        let division_id = create_front_line(
-            &mut state,
-            FactionId::SideA,
-            FormationId::new(110),
-            vec![edge],
-        );
+        let division_id =
+            create_front_line(&mut state, FactionId::SideA, FormationId::new(110), edges);
         state.advance_one_tick();
 
+        let parent_assignments_before = state
+            .front_line_order(parent_id)
+            .unwrap()
+            .deployment()
+            .assignments()
+            .len();
+        assert_eq!(parent_assignments_before, 2);
         assert_eq!(
             state
-                .front_line_order(corps_id)
+                .front_line_order(division_id)
                 .unwrap()
                 .deployment()
                 .assignments()
                 .len(),
-            1
+            9
         );
         let manual_unit = state
             .front_line_order(division_id)
@@ -3065,7 +4341,7 @@ mod tests {
             .control()
             .filter(|(coordinate, control)| {
                 *coordinate != origin
-                    && *coordinate != edge.friendly()
+                    && !frontage_positions.contains(coordinate)
                     && *control == TerritorialControl::Controlled(FactionId::SideA)
             })
             .map(|(coordinate, _)| coordinate)
@@ -3097,18 +4373,18 @@ mod tests {
                 .deployment()
                 .assignments()
                 .len(),
-            1
+            8
         );
         state.advance_one_tick();
 
         assert_eq!(
             state
-                .front_line_order(corps_id)
+                .front_line_order(parent_id)
                 .unwrap()
                 .deployment()
                 .assignments()
                 .len(),
-            2
+            parent_assignments_before + 1
         );
     }
 
@@ -3173,8 +4449,8 @@ mod tests {
     #[test]
     fn newly_ready_lower_id_cannot_steal_a_later_valid_assignment_slot() {
         let mut state = state();
-        let newly_ready = UnitId::new(1001);
-        let already_assigned = UnitId::new(1002);
+        let newly_ready = UnitId::new(1010);
+        let already_assigned = UnitId::new(1011);
         state
             .unit_mut_for_test(newly_ready)
             .unwrap()
@@ -3204,7 +4480,7 @@ mod tests {
         let order_id = create_front_line(
             &mut state,
             FactionId::SideA,
-            FormationId::new(110),
+            FormationId::new(112),
             vec![edge],
         );
         let assignment_before = state
@@ -3262,10 +4538,20 @@ mod tests {
             create_front_line(&mut state, FactionId::SideA, FormationId::new(110), edges);
         settle_front_line_deployment(&mut state, order_id);
         let work_before = state.front_line_reconciliation_work_count();
+        let headquarters_work_before = state.headquarters_positioning_work_count();
+        let headquarters_routes_before = state.headquarters_positioning_route_search_count();
 
         state.advance_ticks(12);
 
         assert_eq!(state.front_line_reconciliation_work_count(), work_before);
+        assert_eq!(
+            state.headquarters_positioning_work_count(),
+            headquarters_work_before
+        );
+        assert_eq!(
+            state.headquarters_positioning_route_search_count(),
+            headquarters_routes_before
+        );
     }
 
     #[test]
@@ -3276,7 +4562,7 @@ mod tests {
             create_front_line(&mut state, FactionId::SideA, FormationId::new(110), edges);
         settle_front_line_deployment(&mut state, order_id);
 
-        let mover = UnitId::new(2090);
+        let mover = UnitId::new(2001);
         let origin = state.unit(mover).unwrap().position();
         let destination = origin
             .checked_neighbours()
@@ -3298,6 +4584,8 @@ mod tests {
             })
             .unwrap();
         let work_before = state.front_line_reconciliation_work_count();
+        let headquarters_work_before = state.headquarters_positioning_work_count();
+        let headquarters_routes_before = state.headquarters_positioning_route_search_count();
         let control_before = state.control_revision();
         assert!(matches!(
             state.apply_command(&GameCommand::ReplaceMovementPlan {
@@ -3317,6 +4605,14 @@ mod tests {
         assert_eq!(state.unit(mover).unwrap().position(), destination);
         assert_eq!(state.control_revision(), control_before);
         assert_eq!(state.front_line_reconciliation_work_count(), work_before);
+        assert_eq!(
+            state.headquarters_positioning_work_count(),
+            headquarters_work_before
+        );
+        assert_eq!(
+            state.headquarters_positioning_route_search_count(),
+            headquarters_routes_before
+        );
     }
 
     #[test]
@@ -3383,7 +4679,7 @@ mod tests {
     #[test]
     fn occupied_route_frontier_reports_no_route_and_retries_when_the_blocker_moves() {
         let mut state = state();
-        let isolated = UnitId::new(1001);
+        let isolated = UnitId::new(1010);
         let isolated_position = state.unit(isolated).unwrap().position();
         let edges = connected_boundary_chain_matching(&state, FactionId::SideA, 3, &|edges| {
             edges
@@ -3418,7 +4714,7 @@ mod tests {
         }
         let (blocker, blocker_origin) = movable_blocker.unwrap();
         let order_id =
-            create_front_line(&mut state, FactionId::SideA, FormationId::new(110), edges);
+            create_front_line(&mut state, FactionId::SideA, FormationId::new(112), edges);
         let deployment = state
             .front_line_deployment_units(order_id)
             .into_iter()
@@ -3667,9 +4963,8 @@ mod tests {
                 .front_line_order(corps_id)
                 .unwrap()
                 .deployment()
-                .assignments()
-                .len(),
-            4
+                .unit_ids(),
+            state.effective_operational_manoeuvre_battalion_ids(FormationId::new(102))
         );
         let division_edges = connected_boundary_chain(&state, FactionId::SideA, 3);
         let division_id = create_front_line(
@@ -3678,25 +4973,30 @@ mod tests {
             FormationId::new(110),
             division_edges,
         );
-        let division_units = state
+        let division_roster = state
             .front_line_order(division_id)
             .unwrap()
             .deployment()
-            .assignments()
-            .iter()
-            .map(|assignment| assignment.unit_id())
-            .collect::<Vec<_>>();
-        let corps_units = state
+            .unit_ids()
+            .to_vec();
+        let corps_roster = state
             .front_line_order(corps_id)
             .unwrap()
             .deployment()
-            .assignments()
-            .iter()
-            .map(|assignment| assignment.unit_id())
-            .collect::<Vec<_>>();
+            .unit_ids()
+            .to_vec();
 
-        assert_eq!(division_units, vec![UnitId::new(1001), UnitId::new(1002)]);
-        assert_eq!(corps_units, vec![UnitId::new(1003), UnitId::new(1004)]);
+        assert_eq!(
+            division_roster,
+            (1001..=1009).map(UnitId::new).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            corps_roster,
+            (1010..=1016)
+                .chain(1020..=1028)
+                .map(UnitId::new)
+                .collect::<Vec<_>>()
+        );
     }
 
     #[test]
@@ -3965,7 +5265,7 @@ mod tests {
         let mut state = state();
         let edges = connected_boundary_chain(&state, FactionId::SideA, 3);
         let order_id =
-            create_front_line(&mut state, FactionId::SideA, FormationId::new(110), edges);
+            create_front_line(&mut state, FactionId::SideA, FormationId::new(112), edges);
         let unit_id = state
             .front_line_order(order_id)
             .unwrap()
@@ -4108,7 +5408,7 @@ mod tests {
     #[test]
     fn routed_battalion_retains_assignment_without_receiving_deployment_movement() {
         let mut state = state();
-        let routed = UnitId::new(1001);
+        let routed = UnitId::new(1010);
         state
             .unit_mut_for_test(routed)
             .unwrap()
@@ -4119,7 +5419,7 @@ mod tests {
             );
         let edges = connected_boundary_chain(&state, FactionId::SideA, 3);
         let order_id =
-            create_front_line(&mut state, FactionId::SideA, FormationId::new(110), edges);
+            create_front_line(&mut state, FactionId::SideA, FormationId::new(112), edges);
 
         assert!(
             state
@@ -4148,14 +5448,14 @@ mod tests {
                 .front_line_coverage(order_id)
                 .unwrap()
                 .usable_unit_count(),
-            1
+            2
         );
     }
 
     #[test]
     fn routed_battalion_retries_deployment_after_recovery_reactivates_it() {
         let mut state = state();
-        let routed = UnitId::new(1001);
+        let routed = UnitId::new(1010);
         state
             .unit_mut_for_test(routed)
             .unwrap()
@@ -4173,7 +5473,7 @@ mod tests {
             .unwrap();
         let edges = connected_boundary_chain(&state, FactionId::SideA, 3);
         let order_id =
-            create_front_line(&mut state, FactionId::SideA, FormationId::new(110), edges);
+            create_front_line(&mut state, FactionId::SideA, FormationId::new(112), edges);
 
         let before = state
             .front_line_deployment_units(order_id)
@@ -4272,7 +5572,7 @@ mod tests {
                 .unwrap()
                 .deployment()
                 .unit_ids(),
-            [UnitId::new(1001), UnitId::new(1002)]
+            (1001..=1009).map(UnitId::new).collect::<Vec<_>>()
         );
 
         let mut definition = state.oob().definition().clone();
@@ -4305,14 +5605,19 @@ mod tests {
         assert!(division.is_unresolved());
         assert!(division.unit_ids().is_empty());
         assert!(!corps.is_unresolved());
+        assert!(
+            !state
+                .front_line_order(corps_id)
+                .unwrap()
+                .participating_formations()
+                .contains(&FormationId::new(110))
+        );
         assert_eq!(
             corps.unit_ids(),
-            [
-                UnitId::new(1001),
-                UnitId::new(1002),
-                UnitId::new(1003),
-                UnitId::new(1004),
-            ]
+            (1010..=1016)
+                .chain(1020..=1028)
+                .map(UnitId::new)
+                .collect::<Vec<_>>()
         );
     }
 
@@ -4359,14 +5664,452 @@ mod tests {
             FormationId::new(102),
             corps_edges,
         );
+        let corps = state.front_line_order(corps_id).unwrap().deployment();
         assert_eq!(
-            state
-                .front_line_order(corps_id)
-                .unwrap()
-                .deployment()
-                .assignments()
-                .len(),
-            4
+            corps.unit_ids(),
+            state.effective_operational_manoeuvre_battalion_ids(FormationId::new(102))
         );
+        assert!(!corps.assignments().is_empty());
+    }
+
+    #[test]
+    fn corps_front_line_participation_is_explicit_and_geometry_independent() {
+        let mut state = state();
+        let edges = connected_boundary_chain(&state, FactionId::SideA, 4);
+        let order_id =
+            create_front_line(&mut state, FactionId::SideA, FormationId::new(102), edges);
+        let order = state.front_line_order(order_id).unwrap();
+        assert_eq!(
+            order.participating_formations(),
+            [
+                FormationId::new(110),
+                FormationId::new(112),
+                FormationId::new(115),
+                FormationId::new(130),
+            ]
+        );
+        assert_eq!(
+            state.front_line_eligible_subordinates(order_id),
+            [
+                FormationId::new(110),
+                FormationId::new(130),
+                FormationId::new(112),
+                FormationId::new(115),
+            ]
+        );
+        let geometry_revision = order.revision();
+        let participation_revision = order.participation_revision();
+
+        assert_eq!(
+            state.apply_command(&GameCommand::SetFrontLineParticipation {
+                issuing_faction: FactionId::SideA,
+                order_id,
+                formation: FormationId::new(115),
+                participating: false,
+            }),
+            CommandResult::FrontLineOrder(FrontLineCommandResult::ParticipationSet {
+                order_id,
+                formation: FormationId::new(115),
+                participating: false,
+                participation_revision: participation_revision + 1,
+            })
+        );
+        let order = state.front_line_order(order_id).unwrap();
+        assert_eq!(order.revision(), geometry_revision);
+        assert_eq!(
+            order.participating_formations(),
+            [
+                FormationId::new(110),
+                FormationId::new(112),
+                FormationId::new(130),
+            ]
+        );
+        assert_eq!(order.deployment().unit_ids().len(), 21);
+        assert!(
+            order
+                .deployment()
+                .unit_ids()
+                .iter()
+                .all(|unit_id| !(1013..=1016).contains(&unit_id.value()))
+        );
+    }
+
+    #[test]
+    fn later_corps_attachments_are_eligible_but_remain_unassigned() {
+        let mut state = state();
+        let edges = connected_boundary_chain(&state, FactionId::SideA, 4);
+        let order_id =
+            create_front_line(&mut state, FactionId::SideA, FormationId::new(102), edges);
+        let initial = state
+            .front_line_order(order_id)
+            .unwrap()
+            .participating_formations()
+            .to_vec();
+        let attached = add_second_side_a_division(&mut state);
+
+        assert!(
+            state
+                .front_line_eligible_subordinates(order_id)
+                .contains(&attached)
+        );
+        let order = state.front_line_order(order_id).unwrap();
+        assert_eq!(order.participating_formations(), initial);
+        assert!(
+            order
+                .deployment()
+                .unit_ids()
+                .iter()
+                .all(|unit_id| !(1201..=1209).contains(&unit_id.value()))
+        );
+    }
+
+    #[test]
+    fn headquarters_positioning_is_event_driven_friendly_and_line_scoped() {
+        let mut state = state();
+        let a_edges = connected_boundary_chain(&state, FactionId::SideA, 4);
+        let a_order =
+            create_front_line(&mut state, FactionId::SideA, FormationId::new(102), a_edges);
+        let b_edges = connected_boundary_chain(&state, FactionId::SideB, 4);
+        let b_order =
+            create_front_line(&mut state, FactionId::SideB, FormationId::new(202), b_edges);
+
+        state.advance_one_tick();
+        let automatic = state
+            .orders()
+            .filter(|order| {
+                matches!(
+                    order.source(),
+                    MovementPlanSource::HeadquartersPositioning { .. }
+                ) && order.status().is_active()
+            })
+            .collect::<Vec<_>>();
+        assert!(!automatic.is_empty());
+        let mut automatic_factions = BTreeSet::new();
+        for order in automatic {
+            assert!(order.waypoints().all(|waypoint| {
+                waypoint.entry_cause() == UnitEntryCause::HeadquartersPositioning
+            }));
+            let faction = state.unit(order.unit_id()).unwrap().faction();
+            automatic_factions.insert(faction);
+            assert!(order.remaining_path().iter().all(|coordinate| {
+                state.control_at(*coordinate) == Some(TerritorialControl::Controlled(faction))
+            }));
+            let MovementPlanSource::HeadquartersPositioning { formation_id, .. } = order.source()
+            else {
+                unreachable!("automatic filter admits only HQ positioning plans");
+            };
+            assert!(
+                state.headquarters_position_is_acceptable_for_test(
+                    formation_id,
+                    order.destination().unwrap(),
+                ),
+                "every chosen automatic HQ destination satisfies its echelon policy"
+            );
+        }
+        assert_eq!(
+            automatic_factions,
+            BTreeSet::from([FactionId::SideA, FactionId::SideB]),
+            "automatic positioning is valid for both opposing line orientations"
+        );
+
+        let work_before = state.headquarters_positioning_work_count();
+        let routes_before = state.headquarters_positioning_route_search_count();
+        state.advance_ticks(3);
+        assert_eq!(state.headquarters_positioning_work_count(), work_before);
+        assert_eq!(
+            state.headquarters_positioning_route_search_count(),
+            routes_before
+        );
+
+        let a_effective = state.effective_front_line(a_order);
+        let b_effective = state.effective_front_line(b_order);
+        let line_coordinates = a_effective
+            .edges()
+            .into_iter()
+            .flatten()
+            .chain(b_effective.edges().into_iter().flatten())
+            .flat_map(|edge| [edge.friendly(), edge.opposing()])
+            .collect::<BTreeSet<_>>();
+        let mut headquarters_dependencies = BTreeSet::new();
+        for formation in state.oob().formations() {
+            let Some(unit_id) = formation.hq_unit() else {
+                continue;
+            };
+            if let Some(unit) = state.unit(unit_id) {
+                headquarters_dependencies.insert(unit.position());
+            }
+            if let Some(destination) = state.headquarters_manual_preference(formation.id()) {
+                headquarters_dependencies.insert(destination);
+            }
+            if let Some(order) = state
+                .order(unit_id)
+                .filter(|order| order.status().is_active())
+            {
+                headquarters_dependencies.extend(order.remaining_path().iter().copied());
+            }
+        }
+        let (distant_coordinate, changed_control) = state
+            .control()
+            .filter(|(coordinate, _)| !headquarters_dependencies.contains(coordinate))
+            .filter(|(coordinate, _)| {
+                line_coordinates
+                    .iter()
+                    .all(|line_coordinate| coordinate.distance_to(*line_coordinate) >= 4)
+            })
+            .find_map(|(coordinate, current)| {
+                let changed = match current {
+                    TerritorialControl::Neutral => TerritorialControl::Controlled(FactionId::SideA),
+                    TerritorialControl::Controlled(_) => TerritorialControl::Neutral,
+                };
+                let mut probe = state.clone();
+                probe.set_control(coordinate, changed).unwrap();
+                (probe.effective_front_line(a_order) == a_effective
+                    && probe.effective_front_line(b_order) == b_effective)
+                    .then_some((coordinate, changed))
+            })
+            .expect("the demonstration map has distant control irrelevant to both lines");
+        let settled_work = state.headquarters_positioning_work_count();
+        let settled_routes = state.headquarters_positioning_route_search_count();
+        let projection_work = state.front_line_reconciliation_work_count();
+        state
+            .set_control(distant_coordinate, changed_control)
+            .unwrap();
+        state.advance_one_tick();
+        assert_eq!(state.effective_front_line(a_order), a_effective);
+        assert_eq!(state.effective_front_line(b_order), b_effective);
+        assert_eq!(
+            state.front_line_reconciliation_work_count(),
+            projection_work + 2,
+            "both lines compare their projection after a control revision"
+        );
+        assert_eq!(state.headquarters_positioning_work_count(), settled_work);
+        assert_eq!(
+            state.headquarters_positioning_route_search_count(),
+            settled_routes,
+            "an unchanged distant projection must not rescore or pathfind any HQ"
+        );
+
+        let reconciliation_before = state.front_line_reconciliation_work_count();
+        let b_deployment_revision = state
+            .front_line_order(b_order)
+            .unwrap()
+            .deployment()
+            .revision();
+        let b_participation_revision = state
+            .front_line_order(b_order)
+            .unwrap()
+            .participation_revision();
+        assert!(matches!(
+            state.apply_command(&GameCommand::SetFrontLineParticipation {
+                issuing_faction: FactionId::SideA,
+                order_id: a_order,
+                formation: FormationId::new(115),
+                participating: false,
+            }),
+            CommandResult::FrontLineOrder(FrontLineCommandResult::ParticipationSet { .. })
+        ));
+        assert_eq!(
+            state.front_line_reconciliation_work_count(),
+            reconciliation_before + 1
+        );
+        let before_affected_tick = state.headquarters_positioning_work_count();
+        state.advance_one_tick();
+        assert_eq!(
+            state.headquarters_positioning_work_count() - before_affected_tick,
+            5,
+            "only the changed Corps, its retained children, and the released Brigade are rescored"
+        );
+        let b_order = state.front_line_order(b_order).unwrap();
+        assert_eq!(b_order.deployment().revision(), b_deployment_revision);
+        assert_eq!(b_order.participation_revision(), b_participation_revision);
+    }
+
+    #[test]
+    fn acceptable_manual_headquarters_destination_survives_rescoring() {
+        let mut state = state();
+        let edges = connected_boundary_chain(&state, FactionId::SideA, 4);
+        let order_id =
+            create_front_line(&mut state, FactionId::SideA, FormationId::new(102), edges);
+        state.advance_one_tick();
+        let (unit_id, formation, destination) = state
+            .orders()
+            .find_map(|order| match order.source() {
+                MovementPlanSource::HeadquartersPositioning { formation_id, .. }
+                    if state.unit(order.unit_id()).is_some_and(|unit| {
+                        unit.faction() == FactionId::SideA && order.status().is_active()
+                    }) =>
+                {
+                    Some((order.unit_id(), formation_id, order.destination().unwrap()))
+                }
+                _ => None,
+            })
+            .expect("at least one Side A HQ begins outside its acceptable band");
+        assert!(matches!(
+            state.apply_command(&GameCommand::ReplaceMovementPlan {
+                unit_id,
+                destination,
+            }),
+            CommandResult::MovementPlanReplaced { .. }
+        ));
+
+        assert!(matches!(
+            state.apply_command(&GameCommand::SetFrontLineParticipation {
+                issuing_faction: FactionId::SideA,
+                order_id,
+                formation,
+                participating: false,
+            }),
+            CommandResult::FrontLineOrder(FrontLineCommandResult::ParticipationSet { .. })
+        ));
+        assert!(matches!(
+            state.apply_command(&GameCommand::SetFrontLineParticipation {
+                issuing_faction: FactionId::SideA,
+                order_id,
+                formation,
+                participating: true,
+            }),
+            CommandResult::FrontLineOrder(FrontLineCommandResult::ParticipationSet { .. })
+        ));
+        state.advance_one_tick();
+        let plan = state.order(unit_id).unwrap();
+        assert_eq!(plan.source(), MovementPlanSource::Direct);
+        assert_eq!(plan.destination(), Some(destination));
+    }
+
+    #[test]
+    fn group_area_headquarters_destination_is_retained_then_invalidated_by_control() {
+        let mut state = state();
+        let edges = connected_boundary_chain(&state, FactionId::SideA, 4);
+        let order_id =
+            create_front_line(&mut state, FactionId::SideA, FormationId::new(102), edges);
+        state.advance_one_tick();
+        let participants = state
+            .front_line_order(order_id)
+            .unwrap()
+            .participating_formations()
+            .to_vec();
+        let (unit_id, formation, destination) = state
+            .orders()
+            .find_map(|order| match order.source() {
+                MovementPlanSource::HeadquartersPositioning { formation_id, .. }
+                    if participants.binary_search(&formation_id).is_ok()
+                        && order.status().is_active() =>
+                {
+                    Some((order.unit_id(), formation_id, order.destination().unwrap()))
+                }
+                _ => None,
+            })
+            .expect("one participating HQ requires an automatic destination");
+
+        let CommandResult::GroupAreaMove(group) =
+            state.apply_command(&GameCommand::IssueGroupAreaMove {
+                unit_ids: vec![unit_id],
+                target: destination,
+                append: false,
+            })
+        else {
+            panic!("group movement must return its structured result");
+        };
+        assert_eq!(group.assigned.len(), 1, "{group:?}");
+        let group_destination = group.assigned[0].destination;
+        assert!(
+            state
+                .order(unit_id)
+                .unwrap()
+                .remaining_path()
+                .iter()
+                .all(|coordinate| {
+                    state.control_at(*coordinate)
+                        == Some(TerritorialControl::Controlled(FactionId::SideA))
+                }),
+            "group-area HQ routes must remain in friendly control"
+        );
+        assert_eq!(
+            state.headquarters_manual_preference(formation),
+            Some(group_destination)
+        );
+
+        for participating in [false, true] {
+            assert!(matches!(
+                state.apply_command(&GameCommand::SetFrontLineParticipation {
+                    issuing_faction: FactionId::SideA,
+                    order_id,
+                    formation,
+                    participating,
+                }),
+                CommandResult::FrontLineOrder(FrontLineCommandResult::ParticipationSet { .. })
+            ));
+        }
+        state.advance_one_tick();
+        let retained = state.order(unit_id).unwrap();
+        assert_eq!(retained.source(), MovementPlanSource::GroupArea);
+        assert_eq!(retained.destination(), Some(group_destination));
+        assert_eq!(
+            state.headquarters_manual_preference(formation),
+            Some(group_destination)
+        );
+
+        state
+            .set_control(
+                group_destination,
+                TerritorialControl::Controlled(FactionId::SideB),
+            )
+            .unwrap();
+        state.advance_one_tick();
+        assert_eq!(state.headquarters_manual_preference(formation), None);
+        assert!(!state.order(unit_id).is_some_and(|plan| {
+            plan.status().is_active()
+                && plan.source() == MovementPlanSource::GroupArea
+                && plan.destination() == Some(group_destination)
+        }));
+    }
+
+    #[test]
+    fn automatic_headquarters_plan_clears_and_reschedules_on_new_hostile_step() {
+        let mut state = state();
+        let edges = connected_boundary_chain(&state, FactionId::SideA, 4);
+        let _order_id =
+            create_front_line(&mut state, FactionId::SideA, FormationId::new(102), edges);
+        state.advance_one_tick();
+        let (unit_id, formation, hostile_step) = state
+            .orders()
+            .find_map(|order| match order.source() {
+                MovementPlanSource::HeadquartersPositioning { formation_id, .. }
+                    if order.status().is_active() && order.remaining_path().len() > 2 =>
+                {
+                    Some((order.unit_id(), formation_id, order.remaining_path()[1]))
+                }
+                _ => None,
+            })
+            .expect("one automatic HQ route has an intermediate step");
+        let origin = state.unit(unit_id).unwrap().position();
+        state
+            .set_control(
+                hostile_step,
+                TerritorialControl::Controlled(FactionId::SideB),
+            )
+            .unwrap();
+
+        let mut rejected_at_entry = false;
+        for _ in 0..32 {
+            state.advance_one_tick();
+            if state
+                .order(unit_id)
+                .is_some_and(|order| order.status() == OrderStatus::Cancelled)
+            {
+                rejected_at_entry = true;
+                break;
+            }
+        }
+        assert!(
+            rejected_at_entry,
+            "the stale automatic route must be cleared"
+        );
+        assert_eq!(state.unit(unit_id).unwrap().position(), origin);
+        assert_eq!(
+            state.control_at(hostile_step),
+            Some(TerritorialControl::Controlled(FactionId::SideB))
+        );
+        assert!(state.headquarters_positioning_is_pending(formation));
     }
 }

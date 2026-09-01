@@ -261,6 +261,20 @@ const fn combat_markers_own_input(tool: crate::toolbar::ActiveMapTool) -> bool {
     )
 }
 
+fn corps_front_line_assignment_gesture(
+    keyboard: &ButtonInput<KeyCode>,
+    state: &ech_sim::GameState,
+    front_line: &crate::frontline::FrontLineToolState,
+) -> bool {
+    let control = keyboard.pressed(KeyCode::ControlLeft) || keyboard.pressed(KeyCode::ControlRight);
+    control
+        && front_line
+            .selected_order()
+            .and_then(|order_id| state.front_line_order(order_id))
+            .and_then(|order| state.oob().formation(order.commanding_formation()))
+            .is_some_and(|formation| formation.kind() == ech_sim::FormationKind::ArmyCorps)
+}
+
 fn cursor_over_detail_panel(cursor: Option<Vec2>, ui: crate::ui_theme::UiScaleContext) -> bool {
     ui.contains_top_right(
         cursor,
@@ -481,10 +495,12 @@ fn sync_combat_markers(
 #[allow(clippy::too_many_arguments)]
 fn update_combat_marker_positions_and_input(
     mouse: Res<ButtonInput<MouseButton>>,
+    keyboard: Res<ButtonInput<KeyCode>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(Entity, &Camera), With<Camera3d>>,
     transform_helper: TransformHelper,
     ui_scale: Option<Res<bevy::ui::UiScale>>,
+    command_cards: Option<Res<crate::command_cards::CorpsCommandCardPointerCapture>>,
     simulation: Res<SimulationResource>,
     policy: Res<CombatVisibilityPolicy>,
     mut selected: ResMut<CombatPanelState>,
@@ -515,7 +531,11 @@ fn update_combat_marker_positions_and_input(
         capture.panel_hovered = false;
         return;
     };
-    let marker_input_enabled = combat_markers_own_input(*map_tool);
+    let marker_input_enabled = combat_markers_own_input(*map_tool)
+        && !corps_front_line_assignment_gesture(&keyboard, simulation.state(), &front_line)
+        && !command_cards
+            .as_deref()
+            .is_some_and(crate::command_cards::CorpsCommandCardPointerCapture::blocks_map_pointer);
     let mut regions = Vec::new();
     for (marker, mut node, mut visibility, _) in &mut markers {
         let Some(tile) = simulation.tile(marker.target) else {
@@ -690,10 +710,7 @@ fn update_combat_presentation(
     }) {
         cache.detail_unit_revision = cache.detail_unit_revision.saturating_add(1);
     }
-    let operational_revision = simulation
-        .state()
-        .oob()
-        .operational_revision_at(simulation.clock().elapsed());
+    let operational_revision = simulation.state().operational_membership_revision();
     let detail_key = CombatDetailCacheKey {
         selected: selected_combat.selected(),
         pinned: selected_combat.pinned,
@@ -1358,6 +1375,43 @@ mod tests {
         ));
         assert!(combat_markers_own_input(
             crate::toolbar::ActiveMapTool::Attack
+        ));
+    }
+
+    #[test]
+    fn corps_frontline_ctrl_assignment_takes_precedence_over_combat_markers() {
+        let mut state = ech_sim::build_provisional_scenario(
+            ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration())
+                .unwrap(),
+        )
+        .unwrap();
+        let edge = state.territorial_boundary(FactionId::SideA).edges()[0];
+        let order_id = match state.apply_command(&GameCommand::CreateFrontLineOrder {
+            issuing_faction: FactionId::SideA,
+            commanding_formation: ech_sim::FormationId::new(102),
+            edges: vec![edge],
+        }) {
+            ech_sim::CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::Created {
+                order_id,
+                ..
+            }) => order_id,
+            result => panic!("valid Corps frontline expected, got {result:?}"),
+        };
+        let mut front_line = crate::frontline::FrontLineToolState::default();
+        front_line.select_order(Some(order_id));
+        let mut keyboard = ButtonInput::<KeyCode>::default();
+        keyboard.press(KeyCode::ControlLeft);
+
+        assert!(corps_front_line_assignment_gesture(
+            &keyboard,
+            &state,
+            &front_line
+        ));
+        keyboard.release(KeyCode::ControlLeft);
+        assert!(!corps_front_line_assignment_gesture(
+            &keyboard,
+            &state,
+            &front_line
         ));
     }
 

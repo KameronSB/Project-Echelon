@@ -599,6 +599,10 @@ fn mark_command_result_invalidations(
             invalidations.mark_units(&result.accepted_reserve);
             invalidations.mark_units(&result.defenders);
         }
+        ech_sim::CommandResult::CorpsCreation(ech_sim::CorpsCreationResult::Created {
+            headquarters_unit,
+            ..
+        }) => invalidations.mark_unit(*headquarters_unit),
         _ => {}
     }
 }
@@ -620,6 +624,7 @@ fn apply_queued_commands(
         let front_line_plans_before = matches!(
             &command,
             ech_sim::GameCommand::CreateFrontLineOrder { .. }
+                | ech_sim::GameCommand::SetFrontLineParticipation { .. }
                 | ech_sim::GameCommand::ReplaceFrontLineGeometry { .. }
                 | ech_sim::GameCommand::DeleteFrontLineOrder { .. }
         )
@@ -908,6 +913,32 @@ mod tests {
     }
 
     #[test]
+    fn successful_corps_creation_invalidates_its_new_headquarters_unit() {
+        let result = ech_sim::CommandResult::CorpsCreation(ech_sim::CorpsCreationResult::Created {
+            corps_id: ech_sim::FormationId::new(900),
+            headquarters_unit: ech_sim::UnitId::new(9_000),
+            command_host: ech_sim::FormationId::new(900),
+            direct_subordinates: vec![
+                ech_sim::FormationId::new(110),
+                ech_sim::FormationId::new(112),
+            ],
+            structure_revision: 4,
+            operational_revision: 7,
+        });
+        let mut invalidations = crate::simulation::PresentationInvalidations::default();
+        mark_command_result_invalidations(&result, &mut invalidations);
+
+        assert_eq!(
+            invalidations
+                .changed_units()
+                .iter()
+                .copied()
+                .collect::<Vec<_>>(),
+            [ech_sim::UnitId::new(9_000)]
+        );
+    }
+
+    #[test]
     fn front_line_command_invalidations_follow_exact_active_plan_deltas() {
         let simulation = crate::simulation::SimulationResource::provisional();
         let edge = simulation
@@ -1015,6 +1046,66 @@ mod tests {
                 expected_changed
             );
         }
+    }
+
+    #[test]
+    fn front_line_participation_invalidations_follow_exact_active_plan_deltas() {
+        let mut state = crate::simulation::SimulationResource::provisional()
+            .state()
+            .clone();
+        let edge = state
+            .territorial_boundary(ech_sim::FactionId::SideA)
+            .edges()[0];
+        let order_id = match state.apply_command(&ech_sim::GameCommand::CreateFrontLineOrder {
+            issuing_faction: ech_sim::FactionId::SideA,
+            commanding_formation: ech_sim::FormationId::new(102),
+            edges: vec![edge],
+        }) {
+            ech_sim::CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::Created {
+                order_id,
+                ..
+            }) => order_id,
+            result => panic!("valid Corps frontline expected, got {result:?}"),
+        };
+        let command = ech_sim::GameCommand::SetFrontLineParticipation {
+            issuing_faction: ech_sim::FactionId::SideA,
+            order_id,
+            formation: ech_sim::FormationId::new(110),
+            participating: false,
+        };
+        let simulation = crate::simulation::SimulationResource::new(state.clone());
+        let before = movement_plan_invalidation_stamps(&state);
+        let expected_result = state.apply_command(&command);
+        let after = movement_plan_invalidation_stamps(&state);
+        let expected_changed = changed_movement_plan_units(&before, &after);
+        assert!(!expected_changed.is_empty());
+
+        let mut queue = crate::simulation::CommandQueue::default();
+        queue.push(command);
+        let mut app = App::new();
+        app.insert_resource(simulation)
+            .insert_resource(queue)
+            .init_resource::<crate::simulation::CommandOutcome>()
+            .init_resource::<crate::simulation::PresentationInvalidations>()
+            .add_systems(PreUpdate, super::apply_queued_commands);
+        app.update();
+
+        assert_eq!(
+            app.world()
+                .resource::<crate::simulation::CommandOutcome>()
+                .result
+                .as_ref(),
+            Some(&expected_result)
+        );
+        assert_eq!(
+            app.world()
+                .resource::<crate::simulation::PresentationInvalidations>()
+                .changed_units()
+                .iter()
+                .copied()
+                .collect::<Vec<_>>(),
+            expected_changed
+        );
     }
 
     #[test]

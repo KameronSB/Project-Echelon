@@ -4,8 +4,9 @@ use ech_core::MicroHexCoord;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AttackOrderResult, CombatId, FactionId, FormationId, FrontLineCommandResult, FrontLineEdge,
-    FrontLineOrderId, InvalidDestinationReason, PlannedRoute, SimTick, TravelTicks, UnitId,
+    AttackOrderResult, CombatId, CorpsCreationResult, FactionId, FormationId,
+    FrontLineCommandResult, FrontLineEdge, FrontLineOrderId, InvalidDestinationReason,
+    PlannedRoute, SimTick, TravelTicks, UnitId,
 };
 
 /// Authoritative movement intent shared by human and future AI callers.
@@ -35,10 +36,23 @@ pub enum GameCommand {
     CancelCombat {
         combat_id: CombatId,
     },
+    /// Creates one narrow runtime Corps over a stable formation-ID snapshot.
+    CreateCorps {
+        issuing_faction: FactionId,
+        subordinate_formations: Vec<FormationId>,
+    },
     CreateFrontLineOrder {
         issuing_faction: FactionId,
         commanding_formation: FormationId,
         edges: Vec<FrontLineEdge>,
+    },
+    /// Sets one direct operational subordinate's participation in a
+    /// Corps-owned frontline without changing either hierarchy.
+    SetFrontLineParticipation {
+        issuing_faction: FactionId,
+        order_id: FrontLineOrderId,
+        formation: FormationId,
+        participating: bool,
     },
     ReplaceFrontLineGeometry {
         issuing_faction: FactionId,
@@ -148,6 +162,7 @@ pub enum CommandResult {
         combat_id: CombatId,
     },
     UnitDefeated(UnitId),
+    CorpsCreation(CorpsCreationResult),
     FrontLineOrder(FrontLineCommandResult),
 }
 
@@ -187,6 +202,7 @@ pub enum UnitEntryCause {
     CombatAdvance,
     Retreat,
     FrontlineDeployment,
+    HeadquartersPositioning,
 }
 
 impl UnitEntryCause {
@@ -214,6 +230,11 @@ pub enum MovementPlanSource {
     FrontLine {
         order_id: FrontLineOrderId,
         deployment_revision: u64,
+    },
+    /// Deterministic automatic movement of a physical formation HQ.
+    HeadquartersPositioning {
+        formation_id: FormationId,
+        responsibility_revision: u64,
     },
 }
 

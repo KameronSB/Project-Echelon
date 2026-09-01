@@ -89,13 +89,16 @@ struct ToolbarUiStamp {
     units: Vec<ech_sim::UnitId>,
     unit_commands: Vec<UnitCommandUiState>,
     formation: Option<ech_sim::FormationId>,
+    formation_group: Vec<ech_sim::FormationId>,
     formation_front_line: Option<ech_sim::FrontLineOrderId>,
     selected_front_line: Option<ech_sim::FrontLineOrderId>,
     selected_front_line_order_revision: Option<u64>,
+    selected_front_line_participation_revision: Option<u64>,
     selected_front_line_deployment_revision: Option<u64>,
     selected_front_line_unit_revision: u64,
     proposal_ready: bool,
     control_revision: Option<u64>,
+    contextual_feedback_revision: u64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -149,25 +152,31 @@ enum ToolbarAction {
     Halt,
     SelectCombatUnits,
     SelectCommandedFormation,
+    CreateCorps,
     FrontLine,
     EditFrontLine,
     DeleteFrontLine,
     DeselectFrontLine,
+    AssignToFront,
+    RemoveFromFront,
     ConfirmFrontLine,
     CancelFrontLine,
     CloseCombat,
 }
 
-const ACTIONS: [ToolbarAction; 12] = [
+const ACTIONS: [ToolbarAction; 15] = [
     ToolbarAction::Move,
     ToolbarAction::Attack,
     ToolbarAction::Halt,
     ToolbarAction::SelectCombatUnits,
     ToolbarAction::SelectCommandedFormation,
+    ToolbarAction::CreateCorps,
     ToolbarAction::FrontLine,
     ToolbarAction::EditFrontLine,
     ToolbarAction::DeleteFrontLine,
     ToolbarAction::DeselectFrontLine,
+    ToolbarAction::AssignToFront,
+    ToolbarAction::RemoveFromFront,
     ToolbarAction::ConfirmFrontLine,
     ToolbarAction::CancelFrontLine,
     ToolbarAction::CloseCombat,
@@ -181,10 +190,13 @@ impl ToolbarAction {
             Self::Halt => "[] Halt",
             Self::SelectCombatUnits => "+ Select combat units",
             Self::SelectCommandedFormation => "^ Select commanded formation",
+            Self::CreateCorps => "+ Create Corps",
             Self::FrontLine => "| Front Line",
             Self::EditFrontLine => "/ Edit",
             Self::DeleteFrontLine => "X Delete",
             Self::DeselectFrontLine => "< Deselect",
+            Self::AssignToFront => "+ Assign to Front",
+            Self::RemoveFromFront => "- Remove from Front",
             Self::ConfirmFrontLine => "+ Confirm",
             Self::CancelFrontLine => "X Cancel",
             Self::CloseCombat => "X Close combat",
@@ -193,11 +205,14 @@ impl ToolbarAction {
 
     const fn tooltip(self) -> &'static str {
         match self {
-            Self::Move => "Choose movement input. Right-click a destination.",
-            Self::Attack => "Choose attack input. Right-click a hostile adjacent stack.",
+            Self::Move => "Use explicit movement preview and move-only right-click orders.",
+            Self::Attack => "Use explicit attack preview and attack-only right-click orders.",
             Self::Halt => "Clear active movement plans for the selected units.",
             Self::SelectCombatUnits => "Select the formation's combat-capable descendants.",
             Self::SelectCommandedFormation => "Open the formation commanded by this HQ unit.",
+            Self::CreateCorps => {
+                "Create one Corps from the canonical selected Division and independent Regiment/Brigade commands."
+            }
             Self::FrontLine => {
                 "Create a defensive boundary, or focus the frontline already owned by the selected command formation."
             }
@@ -206,6 +221,12 @@ impl ToolbarAction {
             }
             Self::DeleteFrontLine => "Delete the selected authoritative frontline order.",
             Self::DeselectFrontLine => "Close the frontline inspector.",
+            Self::AssignToFront => {
+                "Assign the selected direct subordinate formation to this Corps frontline."
+            }
+            Self::RemoveFromFront => {
+                "Remove the selected formation from this Corps frontline without detaching it."
+            }
             Self::ConfirmFrontLine => "Submit the provisional boundary through the command queue.",
             Self::CancelFrontLine => "Discard the client-local frontline preview.",
             Self::CloseCombat => "Close the selected combat presentation.",
@@ -279,7 +300,7 @@ fn setup_toolbar(mut commands: Commands, theme: Res<crate::ui_theme::Operational
                         disabled_reason: None,
                     },
                     Node {
-                        width: px(112.0),
+                        width: px(136.0),
                         height: px(42.0),
                         align_items: AlignItems::Center,
                         justify_content: JustifyContent::Center,
@@ -400,6 +421,8 @@ fn action_state(
     formations: &FormationSelection,
     front_line: &FrontLineToolState,
 ) -> (bool, bool, Option<String>) {
+    let participation =
+        selected_front_line_participation_command(simulation, units, formations, front_line);
     let visible = matches!(
         (context, action),
         (
@@ -410,7 +433,9 @@ fn action_state(
                 | ToolbarAction::SelectCommandedFormation
         ) | (
             ToolbarContext::FormationSelection,
-            ToolbarAction::SelectCombatUnits | ToolbarAction::FrontLine
+            ToolbarAction::SelectCombatUnits
+                | ToolbarAction::CreateCorps
+                | ToolbarAction::FrontLine
         ) | (
             ToolbarContext::FrontLineSelection,
             ToolbarAction::EditFrontLine
@@ -423,6 +448,23 @@ fn action_state(
             ToolbarContext::FrontLineEditing,
             ToolbarAction::ConfirmFrontLine | ToolbarAction::CancelFrontLine
         ) | (ToolbarContext::CombatSelection, ToolbarAction::CloseCombat)
+    ) || matches!(
+        (context, action, participation.as_ref()),
+        (
+            ToolbarContext::FrontLineSelection,
+            ToolbarAction::AssignToFront,
+            Some(GameCommand::SetFrontLineParticipation {
+                participating: true,
+                ..
+            })
+        ) | (
+            ToolbarContext::FrontLineSelection,
+            ToolbarAction::RemoveFromFront,
+            Some(GameCommand::SetFrontLineParticipation {
+                participating: false,
+                ..
+            })
+        )
     );
     if !visible {
         return (false, false, None);
@@ -455,6 +497,16 @@ fn action_state(
         ToolbarAction::SelectCommandedFormation => commanded_formation(simulation, units)
             .is_none()
             .then(|| "The selected unit does not command a formation.".to_owned()),
+        ToolbarAction::CreateCorps => {
+            let candidates = formations.corps_candidates(
+                simulation.state().oob(),
+                simulation.clock().elapsed(),
+            );
+            (candidates.len() < 2).then(|| {
+                "Ctrl-select at least two eligible Division or independent Regiment/Brigade formations."
+                    .to_owned()
+            })
+        }
         ToolbarAction::FrontLine => formations.selected().map_or_else(
             || Some("Select an independently commandable formation.".to_owned()),
             |formation| {
@@ -496,6 +548,44 @@ fn commanded_formation(
         .map(ech_sim::FormationRecord::id)
 }
 
+fn selected_front_line_participation_command(
+    simulation: &SimulationResource,
+    units: &MapSelection,
+    formations: &FormationSelection,
+    front_line: &FrontLineToolState,
+) -> Option<GameCommand> {
+    let formation = formations
+        .selected()
+        .or_else(|| commanded_formation(simulation, units))?;
+    crate::frontline::front_line_participation_command(
+        simulation.state(),
+        front_line.selected_order()?,
+        formation,
+    )
+}
+
+fn queue_create_corps(
+    simulation: &SimulationResource,
+    formations: &FormationSelection,
+    queue: &mut CommandQueue,
+) -> bool {
+    let subordinate_formations =
+        formations.corps_candidates(simulation.state().oob(), simulation.clock().elapsed());
+    let Some(issuing_faction) = (subordinate_formations.len() >= 2)
+        .then(|| subordinate_formations.first())
+        .flatten()
+        .and_then(|formation| simulation.state().oob().formation(*formation))
+        .map(ech_sim::FormationRecord::faction)
+    else {
+        return false;
+    };
+    queue.push(GameCommand::CreateCorps {
+        issuing_faction,
+        subordinate_formations,
+    });
+    true
+}
+
 fn unit_command_ui_states(
     simulation: &SimulationResource,
     units: &MapSelection,
@@ -525,6 +615,7 @@ fn update_toolbar_nodes(
     units: Res<MapSelection>,
     formations: Res<FormationSelection>,
     front_line: Res<FrontLineToolState>,
+    contextual_feedback: Res<crate::selection::ContextualOrderFeedback>,
     mut front_line_projections: ResMut<crate::frontline::EffectiveFrontLineCache>,
     invalidations: Option<Res<PresentationInvalidations>>,
     mut cache: ResMut<ToolbarUiCache>,
@@ -576,6 +667,7 @@ fn update_toolbar_nodes(
             Vec::new()
         },
         formation: formations.selected(),
+        formation_group: formations.iter().collect(),
         formation_front_line: (toolbar.context == ToolbarContext::FormationSelection)
             .then(|| formations.selected())
             .flatten()
@@ -588,12 +680,15 @@ fn update_toolbar_nodes(
         selected_front_line: front_line.selected_order(),
         selected_front_line_order_revision: selected_front_line_order
             .map(ech_sim::FrontLineOrder::revision),
+        selected_front_line_participation_revision: selected_front_line_order
+            .map(ech_sim::FrontLineOrder::participation_revision),
         selected_front_line_deployment_revision: selected_front_line_deployment
             .map(|(_, revision)| revision),
         selected_front_line_unit_revision: cache.selected_front_line_unit_revision,
         proposal_ready: front_line.proposal_ready(),
         control_revision: (toolbar.context == ToolbarContext::FrontLineSelection)
             .then(|| simulation.state().control_revision()),
+        contextual_feedback_revision: contextual_feedback.revision(),
     };
     if cache.stamp.as_ref() == Some(&stamp) {
         return;
@@ -635,9 +730,11 @@ fn update_toolbar_nodes(
     if let Ok(mut text) = instructions.single_mut() {
         let instruction = match toolbar.context {
             ToolbarContext::UnitSelection => {
-                "UNIT COMMANDS - choose a mode, then right-click the map."
+                "UNIT COMMANDS - right-click contextually, or choose an explicit Move/Attack mode."
             }
-            ToolbarContext::FormationSelection => "FORMATION COMMANDS",
+            ToolbarContext::FormationSelection => {
+                "FORMATION COMMANDS - right-click repositions the selected physical HQ; double-click selects combat descendants."
+            }
             ToolbarContext::FrontLineSelection => "FRONTLINE COMMANDS",
             ToolbarContext::FrontLineDrawing => {
                 "Draw along a valid territorial boundary. Release to finish. Enter confirms. Escape cancels."
@@ -648,7 +745,7 @@ fn update_toolbar_nodes(
             ToolbarContext::CombatSelection => "COMBAT PRESENTATION",
             ToolbarContext::Hidden => "",
         };
-        let output = if toolbar.context == ToolbarContext::FrontLineSelection {
+        let mut output = if toolbar.context == ToolbarContext::FrontLineSelection {
             front_line.selected_order().and_then(|id| {
                 simulation.state().front_line_order(id).map(|order| {
                     let effective = front_line_projections.result(simulation.state(), id);
@@ -677,8 +774,33 @@ fn update_toolbar_nodes(
                                 )
                             },
                         );
+                    let eligible = simulation.state().front_line_eligible_subordinates(id);
+                    let participation_roster = eligible
+                        .iter()
+                        .map(|formation| {
+                            let label = simulation
+                                .state()
+                                .oob()
+                                .formation(*formation)
+                                .map_or("unavailable", ech_sim::FormationRecord::technical_label);
+                            let status = if order.participating_formations().contains(formation) {
+                                "assigned"
+                            } else {
+                                "unassigned"
+                            };
+                            format!("{label} [{formation}] {status}")
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let assignment_hint = if participation_roster.is_empty() {
+                        String::new()
+                    } else {
+                        format!(
+                            "\nCtrl-click a direct subordinate HQ to toggle participation. Roster: {participation_roster}"
+                        )
+                    };
                     format!(
-                        "FRONTLINE {} - formation {} - faction {} - {} - {} reference edges - {} - {} - {} assigned - deployment revision {} - created tick {}",
+                        "FRONTLINE {} - formation {} - faction {} - {} - {} reference edges - {} - {} - {} assigned - deployment revision {} - created tick {}{}",
                         order.id(),
                         order.commanding_formation(),
                         order.owning_faction(),
@@ -689,12 +811,24 @@ fn update_toolbar_nodes(
                         order.deployment().unit_ids().len(),
                         order.deployment().revision(),
                         order.created_at().value(),
+                        assignment_hint,
                     )
                 })
             }).unwrap_or_else(|| instruction.to_owned())
         } else {
             instruction.to_owned()
         };
+        let feedback_visible = match toolbar.context {
+            ToolbarContext::FrontLineSelection => contextual_feedback.is_front_line(),
+            ToolbarContext::UnitSelection | ToolbarContext::FormationSelection => {
+                !contextual_feedback.is_front_line()
+            }
+            _ => false,
+        };
+        if !contextual_feedback.message().is_empty() && feedback_visible {
+            output.push('\n');
+            output.push_str(contextual_feedback.message());
+        }
         if text.as_str() != output {
             **text = output;
         }
@@ -713,6 +847,7 @@ fn handle_toolbar_buttons(
     mut toolbar: ResMut<ToolbarState>,
     mut input_mode: ResMut<ActiveMapTool>,
     mut queue: ResMut<CommandQueue>,
+    mut feedback: ResMut<crate::selection::ContextualOrderFeedback>,
     outcome: Res<CommandOutcome>,
 ) {
     if outcome.is_changed()
@@ -722,6 +857,20 @@ fn handle_toolbar_buttons(
     {
         front_line.select_order(Some(*order_id));
         toolbar.activate(ToolbarContext::FrontLineSelection);
+        *input_mode = ActiveMapTool::None;
+    }
+    if outcome.is_changed()
+        && let Some(CommandResult::CorpsCreation(ech_sim::CorpsCreationResult::Created {
+            corps_id,
+            ..
+        })) = outcome.result.as_ref()
+    {
+        formations.select(*corps_id);
+        inspector.focus_formation();
+        front_line.cancel();
+        front_line.select_order(None);
+        combat.close();
+        toolbar.activate(ToolbarContext::FormationSelection);
         *input_mode = ActiveMapTool::None;
     }
     for (interaction, action, state) in &interactions {
@@ -764,6 +913,9 @@ fn handle_toolbar_buttons(
                     *input_mode = ActiveMapTool::None;
                 }
             }
+            ToolbarAction::CreateCorps => {
+                let _ = queue_create_corps(&simulation, &formations, &mut queue);
+            }
             ToolbarAction::FrontLine => {
                 if let Some(formation) = formations.selected() {
                     let _ = activate_formation_front_line(
@@ -788,6 +940,29 @@ fn handle_toolbar_buttons(
                 front_line.select_order(None);
                 toolbar.activate(context_after_front_line_deselect(&formations));
                 *input_mode = ActiveMapTool::None;
+            }
+            ToolbarAction::AssignToFront | ToolbarAction::RemoveFromFront => {
+                if let Some(command) = selected_front_line_participation_command(
+                    &simulation,
+                    &units,
+                    &formations,
+                    &front_line,
+                ) {
+                    let GameCommand::SetFrontLineParticipation {
+                        formation,
+                        participating,
+                        ..
+                    } = command
+                    else {
+                        continue;
+                    };
+                    queue.push(command);
+                    feedback.set_front_line(if participating {
+                        format!("Queued frontline assignment for formation {formation}.")
+                    } else {
+                        format!("Queued frontline removal for formation {formation}.")
+                    });
+                }
             }
             ToolbarAction::ConfirmFrontLine => {
                 let _ = front_line.confirm(&mut queue);
@@ -1207,6 +1382,220 @@ mod tests {
             &tool,
         );
         assert!(result.0 && !result.1 && result.2.is_some());
+    }
+
+    #[test]
+    fn create_corps_requires_two_canonical_candidates_and_queues_stable_ids() {
+        let simulation = simulation();
+        let units = MapSelection::default();
+        let tool = FrontLineToolState::default();
+        let mut formations = FormationSelection::default();
+        formations.select(FormationId::new(110));
+        let disabled = action_state(
+            ToolbarAction::CreateCorps,
+            ToolbarContext::FormationSelection,
+            &simulation,
+            &units,
+            &formations,
+            &tool,
+        );
+        assert!(disabled.0 && !disabled.1 && disabled.2.is_some());
+
+        assert!(formations.toggle_corps_candidate(
+            FormationId::new(112),
+            simulation.state().oob(),
+            simulation.clock().elapsed(),
+        ));
+        assert_eq!(
+            action_state(
+                ToolbarAction::CreateCorps,
+                ToolbarContext::FormationSelection,
+                &simulation,
+                &units,
+                &formations,
+                &tool,
+            ),
+            (true, true, None)
+        );
+
+        let mut queue = CommandQueue::default();
+        assert!(queue_create_corps(&simulation, &formations, &mut queue));
+        assert_eq!(
+            queue.drain(),
+            vec![GameCommand::CreateCorps {
+                issuing_faction: ech_sim::FactionId::SideA,
+                subordinate_formations: vec![FormationId::new(110), FormationId::new(112),],
+            }]
+        );
+    }
+
+    #[test]
+    fn corps_frontline_button_tracks_and_applies_the_one_authoritative_participation_command() {
+        let mut simulation = simulation();
+        let edge = simulation
+            .state()
+            .territorial_boundary(ech_sim::FactionId::SideA)
+            .edges()[0];
+        let result = simulation.apply_command(&GameCommand::CreateFrontLineOrder {
+            issuing_faction: ech_sim::FactionId::SideA,
+            commanding_formation: FormationId::new(102),
+            edges: vec![edge],
+        });
+        let CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::Created {
+            order_id,
+            ..
+        }) = result
+        else {
+            panic!("valid Corps frontline expected");
+        };
+        let mut tool = FrontLineToolState::default();
+        tool.select_order(Some(order_id));
+        let units = MapSelection::default();
+        let mut formations = FormationSelection::default();
+        formations.select(FormationId::new(110));
+
+        assert_eq!(
+            action_state(
+                ToolbarAction::RemoveFromFront,
+                ToolbarContext::FrontLineSelection,
+                &simulation,
+                &units,
+                &formations,
+                &tool,
+            ),
+            (true, true, None)
+        );
+        assert!(
+            !action_state(
+                ToolbarAction::AssignToFront,
+                ToolbarContext::FrontLineSelection,
+                &simulation,
+                &units,
+                &formations,
+                &tool,
+            )
+            .0
+        );
+        let command =
+            selected_front_line_participation_command(&simulation, &units, &formations, &tool)
+                .unwrap();
+        assert_eq!(
+            command,
+            crate::frontline::front_line_participation_command(
+                simulation.state(),
+                order_id,
+                FormationId::new(110)
+            )
+            .unwrap()
+        );
+        assert!(matches!(
+            command,
+            GameCommand::SetFrontLineParticipation {
+                formation,
+                participating: false,
+                ..
+            } if formation == FormationId::new(110)
+        ));
+
+        let administrative_parent = simulation
+            .state()
+            .oob()
+            .administrative_parent(FormationId::new(110))
+            .map(ech_sim::FormationRecord::id);
+        let operational_parent = simulation
+            .state()
+            .oob()
+            .effective_parent(FormationId::new(110), simulation.clock().elapsed())
+            .map(ech_sim::FormationRecord::id);
+        let original_participants = simulation
+            .state()
+            .front_line_order(order_id)
+            .unwrap()
+            .participating_formations()
+            .to_vec();
+        assert!(matches!(
+            simulation.apply_command(&command),
+            CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::ParticipationSet { .. })
+        ));
+        assert_eq!(
+            simulation
+                .state()
+                .oob()
+                .administrative_parent(FormationId::new(110))
+                .map(ech_sim::FormationRecord::id),
+            administrative_parent
+        );
+        assert_eq!(
+            simulation
+                .state()
+                .oob()
+                .effective_parent(FormationId::new(110), simulation.clock().elapsed())
+                .map(ech_sim::FormationRecord::id),
+            operational_parent
+        );
+        assert!(
+            simulation
+                .state()
+                .front_line_order(order_id)
+                .unwrap()
+                .deployment()
+                .unit_ids()
+                .iter()
+                .all(|unit| !(1001..=1009).contains(&unit.value()))
+        );
+        assert_eq!(
+            action_state(
+                ToolbarAction::AssignToFront,
+                ToolbarContext::FrontLineSelection,
+                &simulation,
+                &units,
+                &formations,
+                &tool,
+            ),
+            (true, true, None)
+        );
+        let add =
+            selected_front_line_participation_command(&simulation, &units, &formations, &tool)
+                .unwrap();
+        assert!(matches!(
+            simulation.apply_command(&add),
+            CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::ParticipationSet { .. })
+        ));
+        assert_eq!(
+            simulation
+                .state()
+                .front_line_order(order_id)
+                .unwrap()
+                .participating_formations(),
+            original_participants
+        );
+
+        for eligible in [FormationId::new(112), FormationId::new(115)] {
+            formations.select(eligible);
+            assert!(matches!(
+                selected_front_line_participation_command(
+                    &simulation,
+                    &units,
+                    &formations,
+                    &tool,
+                ),
+                Some(GameCommand::SetFrontLineParticipation {
+                    formation,
+                    participating: false,
+                    ..
+                }) if formation == eligible
+            ));
+        }
+        formations.select(FormationId::new(102));
+        let structure_revision = simulation.state().oob_structure_revision();
+        assert!(
+            selected_front_line_participation_command(&simulation, &units, &formations, &tool,)
+                .is_none()
+        );
+        assert_eq!(
+            simulation.state().oob_structure_revision(),
+            structure_revision
+        );
     }
 
     #[test]

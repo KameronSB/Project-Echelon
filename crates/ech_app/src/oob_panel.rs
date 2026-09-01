@@ -258,6 +258,7 @@ fn scroll_panel(
 #[allow(clippy::too_many_arguments)]
 fn handle_panel_click(
     mouse: Res<ButtonInput<MouseButton>>,
+    keyboard: Res<ButtonInput<KeyCode>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     ui_scale: Option<Res<bevy::ui::UiScale>>,
     simulation: Res<SimulationResource>,
@@ -314,43 +315,74 @@ fn handle_panel_click(
         return;
     }
 
+    let preserve_front_line = crate::frontline::selected_front_line_accepts_formation(
+        &front_line,
+        simulation.state(),
+        row.formation,
+    );
     let context = select_oob_row(
         &row,
         local_x >= PANEL_WIDTH - HQ_HIT_WIDTH,
+        keyboard.pressed(KeyCode::ControlLeft) || keyboard.pressed(KeyCode::ControlRight),
         &simulation,
-        &mut selection,
-        &mut formation_selection,
-        &mut inspector,
-        &mut map_tool,
+        OobRowSelection {
+            units: &mut selection,
+            formations: &mut formation_selection,
+            inspector: &mut inspector,
+            map_tool: &mut map_tool,
+        },
     );
-    front_line.cancel();
-    front_line.select_order(None);
+    if !preserve_front_line {
+        front_line.cancel();
+        front_line.select_order(None);
+    }
     combat.close();
-    toolbar.activate(context);
+    toolbar.activate(if preserve_front_line {
+        crate::toolbar::ToolbarContext::FrontLineSelection
+    } else {
+        context
+    });
+}
+
+struct OobRowSelection<'a> {
+    units: &'a mut MapSelection,
+    formations: &'a mut FormationSelection,
+    inspector: &'a mut InspectorState,
+    map_tool: &'a mut crate::toolbar::ActiveMapTool,
 }
 
 fn select_oob_row(
     row: &OobRow,
     select_hq: bool,
+    toggle: bool,
     simulation: &SimulationResource,
-    selection: &mut MapSelection,
-    formation_selection: &mut FormationSelection,
-    inspector: &mut InspectorState,
-    map_tool: &mut crate::toolbar::ActiveMapTool,
+    selection: OobRowSelection<'_>,
 ) -> crate::toolbar::ToolbarContext {
-    *map_tool = crate::toolbar::ActiveMapTool::None;
+    *selection.map_tool = crate::toolbar::ActiveMapTool::None;
     if select_hq
         && let Some(hq) = row.hq
         && let Some(unit) = simulation.unit(hq)
     {
-        selection.select_unit(hq, unit.faction(), false);
-        inspector.focus_unit();
-        formation_selection.clear();
+        selection.units.select_unit(hq, unit.faction(), false);
+        selection.inspector.focus_unit();
+        selection.formations.clear();
         return crate::toolbar::ToolbarContext::UnitSelection;
     }
-    formation_selection.select(row.formation);
-    inspector.focus_formation();
-    crate::toolbar::ToolbarContext::FormationSelection
+    if toggle {
+        selection.formations.toggle_corps_candidate(
+            row.formation,
+            simulation.state().oob(),
+            simulation.clock().elapsed(),
+        );
+    } else {
+        selection.formations.select(row.formation);
+    }
+    selection.inspector.focus_formation();
+    if selection.formations.is_empty() {
+        crate::toolbar::ToolbarContext::Hidden
+    } else {
+        crate::toolbar::ToolbarContext::FormationSelection
+    }
 }
 
 #[allow(clippy::type_complexity)]
@@ -367,7 +399,7 @@ fn rebuild_panel(
     )>,
 ) {
     let tick = simulation.clock().elapsed();
-    let operational_revision = simulation.state().oob().operational_revision_at(tick);
+    let operational_revision = simulation.state().operational_membership_revision();
     let hierarchy_stamp = OobHierarchyStamp {
         oob_version: simulation.oob_version(),
         operational_revision,
@@ -477,6 +509,8 @@ fn rebuild_panel(
         let hq = if row.hq.is_some() { "  [HQ]" } else { "" };
         let selected = if formation_selection.selected() == Some(row.formation) {
             "*"
+        } else if formation_selection.contains(row.formation) {
+            "+"
         } else {
             " "
         };
@@ -675,9 +709,10 @@ mod tests {
     use bevy::prelude::{App, Vec2};
 
     use super::{
-        OobHierarchyStamp, OobPanelCache, OobPanelState, OobViewMode, flatten_rows,
-        hierarchy_needs_rebuild, readiness_unit_ids, readiness_unit_ids_for_rows, rebuild_panel,
-        row_index_at_ui_point, select_oob_row, setup_oob_panel, status_dependencies_changed,
+        OobHierarchyStamp, OobPanelCache, OobPanelState, OobRowSelection, OobViewMode,
+        flatten_rows, hierarchy_needs_rebuild, readiness_unit_ids, readiness_unit_ids_for_rows,
+        rebuild_panel, row_index_at_ui_point, select_oob_row, setup_oob_panel,
+        status_dependencies_changed,
     };
     use crate::{
         operational_ui::{FormationSelection, InspectorState},
@@ -817,18 +852,15 @@ mod tests {
                 FormationId::new(101),
                 FormationId::new(102),
                 FormationId::new(110),
+                FormationId::new(130),
                 FormationId::new(112),
+                FormationId::new(115),
                 FormationId::new(200)
             ]
         );
         assert_eq!(
             state.oob().descendant_unit_ids(FormationId::new(110)),
-            vec![
-                UnitId::new(1001),
-                UnitId::new(1002),
-                UnitId::new(1003),
-                UnitId::new(1004)
-            ]
+            (1001..=1009).map(UnitId::new).collect::<Vec<_>>()
         );
     }
 
@@ -870,7 +902,10 @@ mod tests {
                 OobViewMode::Command,
                 ech_sim::SimTick::ZERO,
             ),
-            vec![UnitId::new(1001), UnitId::new(1002), UnitId::new(1090)]
+            (1001..=1009)
+                .map(UnitId::new)
+                .chain([UnitId::new(1090)])
+                .collect::<Vec<_>>()
         );
         assert_eq!(
             readiness_unit_ids(
@@ -880,13 +915,10 @@ mod tests {
                 OobViewMode::Detailed,
                 ech_sim::SimTick::ZERO,
             ),
-            vec![
-                UnitId::new(1001),
-                UnitId::new(1002),
-                UnitId::new(1003),
-                UnitId::new(1004),
-                UnitId::new(1090)
-            ]
+            (1001..=1009)
+                .map(UnitId::new)
+                .chain([UnitId::new(1090)])
+                .collect::<Vec<_>>()
         );
     }
 
@@ -950,7 +982,11 @@ mod tests {
                 FormationId::new(102),
                 FormationId::new(110),
                 FormationId::new(111),
+                FormationId::new(113),
+                FormationId::new(114),
+                FormationId::new(130),
                 FormationId::new(112),
+                FormationId::new(115),
                 FormationId::new(200),
             ]
         );
@@ -978,6 +1014,10 @@ mod tests {
             .iter()
             .find(|row| row.formation == FormationId::new(110))
             .unwrap();
+        let independent_regiment = rows
+            .iter()
+            .find(|row| row.formation == FormationId::new(112))
+            .unwrap();
         let mut selection = MapSelection::default();
         selection.select_unit(UnitId::new(1001), ech_sim::FactionId::SideA, false);
         let mut formation_selection = FormationSelection::default();
@@ -987,11 +1027,14 @@ mod tests {
         select_oob_row(
             division,
             false,
+            false,
             &simulation,
-            &mut selection,
-            &mut formation_selection,
-            &mut inspector,
-            &mut map_tool,
+            OobRowSelection {
+                units: &mut selection,
+                formations: &mut formation_selection,
+                inspector: &mut inspector,
+                map_tool: &mut map_tool,
+            },
         );
         assert_eq!(formation_selection.selected(), Some(FormationId::new(110)));
         assert_eq!(map_tool, crate::toolbar::ActiveMapTool::None);
@@ -1000,15 +1043,51 @@ mod tests {
             vec![UnitId::new(1001)]
         );
 
+        select_oob_row(
+            independent_regiment,
+            false,
+            true,
+            &simulation,
+            OobRowSelection {
+                units: &mut selection,
+                formations: &mut formation_selection,
+                inspector: &mut inspector,
+                map_tool: &mut map_tool,
+            },
+        );
+        assert_eq!(
+            formation_selection.iter().collect::<Vec<_>>(),
+            vec![FormationId::new(110), FormationId::new(112)]
+        );
+        select_oob_row(
+            independent_regiment,
+            false,
+            true,
+            &simulation,
+            OobRowSelection {
+                units: &mut selection,
+                formations: &mut formation_selection,
+                inspector: &mut inspector,
+                map_tool: &mut map_tool,
+            },
+        );
+        assert_eq!(
+            formation_selection.iter().collect::<Vec<_>>(),
+            vec![FormationId::new(110)]
+        );
+
         map_tool = crate::toolbar::ActiveMapTool::Move;
         select_oob_row(
             division,
             true,
+            false,
             &simulation,
-            &mut selection,
-            &mut formation_selection,
-            &mut inspector,
-            &mut map_tool,
+            OobRowSelection {
+                units: &mut selection,
+                formations: &mut formation_selection,
+                inspector: &mut inspector,
+                map_tool: &mut map_tool,
+            },
         );
         assert_eq!(
             selection.units().iter().collect::<Vec<_>>(),

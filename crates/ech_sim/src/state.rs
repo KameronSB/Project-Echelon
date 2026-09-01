@@ -8,22 +8,28 @@ use std::{
 
 use ech_core::{MicroHexCoord, MicroHexMap};
 
-use crate::frontline::FrontLineDeploymentStamps;
+use crate::frontline::{
+    FrontLineDeploymentStamps, FrontLineSectorPartition, FrontLineSectorPartitionError,
+    FrontLineSectorPartitionPolicy, FrontLineSectorPartitionPolicyVersion,
+    FrontLineSubordinateStrength, partition_front_line_frontage,
+};
 use crate::orders::UnitEntryCause;
 use crate::{
     ActiveCombat, AdvanceIntent, AttackEligibility, AttackOrderResult, AttackOrderStatus,
     AttackParticipation, AttackUnitFailure, AttackUnitFailureReason, AutomaticAdvancePolicy,
     CombatCompletionReason, CombatId, CombatParticipant, CombatRules, CombatStatus, CommandResult,
-    ContactFrictionRule, ContactIndex, EffectiveFrontLineResult,
-    EffectiveFrontLineUnresolvedReason, FactionId, FrontLineCommandResult, FrontLineOrder,
-    FrontLineOrderId, FrontLineProjectionPolicyVersion, FrontLineRejection,
+    ContactFrictionRule, ContactIndex, CorpsCreationRejection, CorpsCreationResult,
+    EffectiveFrontLineResult, EffectiveFrontLineUnresolvedReason, FactionId, FormationCapabilities,
+    FormationId, FormationKind, FormationProvenance, FormationRecord, FrontLineCommandResult,
+    FrontLineOrder, FrontLineOrderId, FrontLineProjectionPolicyVersion, FrontLineRejection,
     FrontLineUnitAssignment, GameCommand, GroupAreaMoveResult, GroupUnitAssignment,
-    GroupUnitFailure, GroupUnitFailureReason, HexDirection, InvalidDestinationReason,
-    MovementBlockReason, MovementOrder, MovementPlanSource, OobValidationError, OrderOfBattle,
+    GroupUnitFailure, GroupUnitFailureReason, HeadquartersPositioningPolicy, HexDirection,
+    InvalidDestinationReason, MovementBlockReason, MovementOrder, MovementPlanSource,
+    MovementProfile, OobValidationError, OperationalAssignment, OrderOfBattle,
     OrderOfBattleDefinition, OrderStatus, OrganisationRecoveryContext, OrganisationRecoveryRules,
     OrganisationRecoveryRulesError, ParticipantState, PlannedRoute, RoutePlan, SimClock, SimEpoch,
     SimTick, StackCapacity, StackCost, StackLoad, TerritorialControl, TravelTicks, Unit,
-    UnitDisposition, UnitId, plan_route, plan_route_from, reachable_area,
+    UnitDisposition, UnitId, UnitRole, plan_route, plan_route_from, reachable_area,
 };
 
 /// Provisional authoritative capacity of one micro hex.
@@ -124,6 +130,10 @@ pub enum UnitEntryRejection {
         control: TerritorialControl,
     },
     FrontLineDeploymentDestinationNotFriendly {
+        coordinate: MicroHexCoord,
+        control: TerritorialControl,
+    },
+    HeadquartersDestinationNotFriendly {
         coordinate: MicroHexCoord,
         control: TerritorialControl,
     },
@@ -233,6 +243,19 @@ struct CachedEffectiveFrontLine {
     result: EffectiveFrontLineResult,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct FrontLineSectorPartitionCacheKey {
+    projection: EffectiveFrontLineCacheKey,
+    subordinate_roster_signature: Vec<(FormationId, Vec<UnitId>)>,
+    policy_version: FrontLineSectorPartitionPolicyVersion,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct CachedFrontLineSectorPartition {
+    key: FrontLineSectorPartitionCacheKey,
+    result: Result<FrontLineSectorPartition, FrontLineSectorPartitionError>,
+}
+
 /// Rebuildable runtime data that deliberately does not participate in
 /// authoritative [`GameState`] equality.
 #[derive(Clone, Debug, Default)]
@@ -263,17 +286,24 @@ impl<T> Eq for NonAuthoritative<T> {}
 fn bounded_front_line_slot_candidates(
     slots: &BTreeMap<(u16, usize), FrontLineDestinationSlot>,
     ideal_position: usize,
+    minimum_position: usize,
+    maximum_position_exclusive: usize,
     maximum_capacity: u16,
     limit: usize,
 ) -> Vec<((u16, usize), FrontLineDestinationSlot)> {
     use std::ops::Bound::{Excluded, Included};
 
+    if minimum_position >= maximum_position_exclusive {
+        return Vec::new();
+    }
+    let maximum_position = maximum_position_exclusive.saturating_sub(1);
+    let ideal_position = ideal_position.clamp(minimum_position, maximum_position);
     let mut by_depth = Vec::with_capacity(usize::from(maximum_capacity));
     for stack_slot in 0..maximum_capacity {
         let mut nearest = Vec::with_capacity(limit);
         let mut before = slots
             .range((
-                Included((stack_slot, 0)),
+                Included((stack_slot, minimum_position)),
                 Included((stack_slot, ideal_position)),
             ))
             .rev()
@@ -281,7 +311,7 @@ fn bounded_front_line_slot_candidates(
         let mut after = slots
             .range((
                 Excluded((stack_slot, ideal_position)),
-                Included((stack_slot, usize::MAX)),
+                Included((stack_slot, maximum_position)),
             ))
             .peekable();
         while nearest.len() < limit {
@@ -457,6 +487,7 @@ pub struct GameState {
     control: BTreeMap<MicroHexCoord, TerritorialControl>,
     control_revision: u64,
     units: BTreeMap<UnitId, Unit>,
+    next_unit_id: Option<UnitId>,
     occupancy: BTreeMap<MicroHexCoord, Vec<UnitId>>,
     occupancy_revision: u64,
     orders: BTreeMap<UnitId, MovementOrder>,
@@ -476,11 +507,22 @@ pub struct GameState {
     front_line_by_formation: BTreeMap<crate::FormationId, FrontLineOrderId>,
     front_line_assignment_by_unit: BTreeMap<UnitId, FrontLineOrderId>,
     pending_front_line_reconciliation: BTreeMap<FrontLineOrderId, FrontLineReconcileRequest>,
+    pending_headquarters_positioning: BTreeSet<FormationId>,
+    headquarters_manual_preferences: BTreeMap<FormationId, MicroHexCoord>,
+    headquarters_positioning_policy: HeadquartersPositioningPolicy,
     front_line_occupancy_dependencies: BTreeMap<MicroHexCoord, BTreeSet<FrontLineOrderId>>,
     front_line_dependency_coordinates: BTreeMap<FrontLineOrderId, BTreeSet<MicroHexCoord>>,
     effective_front_line_cache:
         NonAuthoritative<BTreeMap<FrontLineOrderId, CachedEffectiveFrontLine>>,
-    front_line_operational_revision: u64,
+    front_line_sector_partition_cache:
+        NonAuthoritative<BTreeMap<FrontLineOrderId, CachedFrontLineSectorPartition>>,
+    oob_structure_revision: u64,
+    operational_membership_revision: u64,
+    manoeuvre_roster_revision: u64,
+    observed_oob_operational_boundary_revision: u64,
+    next_formation_id: Option<FormationId>,
+    next_operational_assignment_id: Option<u32>,
+    next_operational_assignment_sequence: Option<u64>,
     next_front_line_order_id: u64,
     front_line_revision: u64,
     contact: ContactIndex,
@@ -493,7 +535,13 @@ pub struct GameState {
     #[cfg(test)]
     effective_front_line_recomputation_count: NonAuthoritative<u64>,
     #[cfg(test)]
+    front_line_sector_partition_recomputation_count: NonAuthoritative<u64>,
+    #[cfg(test)]
     front_line_reconciliation_work_count: NonAuthoritative<u64>,
+    #[cfg(test)]
+    headquarters_positioning_work_count: NonAuthoritative<u64>,
+    #[cfg(test)]
+    headquarters_positioning_route_search_count: NonAuthoritative<u64>,
 }
 
 impl GameState {
@@ -514,6 +562,7 @@ impl GameState {
             control,
             control_revision: 0,
             units: BTreeMap::new(),
+            next_unit_id: Some(UnitId::new(1)),
             occupancy: BTreeMap::new(),
             occupancy_revision: 0,
             orders: BTreeMap::new(),
@@ -533,10 +582,20 @@ impl GameState {
             front_line_by_formation: BTreeMap::new(),
             front_line_assignment_by_unit: BTreeMap::new(),
             pending_front_line_reconciliation: BTreeMap::new(),
+            pending_headquarters_positioning: BTreeSet::new(),
+            headquarters_manual_preferences: BTreeMap::new(),
+            headquarters_positioning_policy: HeadquartersPositioningPolicy::default(),
             front_line_occupancy_dependencies: BTreeMap::new(),
             front_line_dependency_coordinates: BTreeMap::new(),
             effective_front_line_cache: NonAuthoritative::default(),
-            front_line_operational_revision: 0,
+            front_line_sector_partition_cache: NonAuthoritative::default(),
+            oob_structure_revision: 0,
+            operational_membership_revision: 0,
+            manoeuvre_roster_revision: 0,
+            observed_oob_operational_boundary_revision: 0,
+            next_formation_id: Some(FormationId::new(1)),
+            next_operational_assignment_id: Some(1),
+            next_operational_assignment_sequence: Some(1),
             next_front_line_order_id: 1,
             front_line_revision: 0,
             contact: ContactIndex::new(),
@@ -549,7 +608,13 @@ impl GameState {
             #[cfg(test)]
             effective_front_line_recomputation_count: NonAuthoritative::default(),
             #[cfg(test)]
+            front_line_sector_partition_recomputation_count: NonAuthoritative::default(),
+            #[cfg(test)]
             front_line_reconciliation_work_count: NonAuthoritative::default(),
+            #[cfg(test)]
+            headquarters_positioning_work_count: NonAuthoritative::default(),
+            #[cfg(test)]
+            headquarters_positioning_route_search_count: NonAuthoritative::default(),
         }
     }
 
@@ -585,6 +650,7 @@ impl GameState {
         }
         *current = control;
         self.control_revision = self.control_revision.saturating_add(1);
+        self.schedule_headquarters_affected_by_control_coordinate(coordinate);
         self.mark_all_front_lines_pending(FrontLineReconcileRequest::projection());
         Ok(true)
     }
@@ -644,6 +710,50 @@ impl GameState {
         &self.oob
     }
 
+    /// Focused revision for formation-record structure and administrative
+    /// placement. Status/readiness and unit movement do not change it.
+    #[must_use]
+    pub const fn oob_structure_revision(&self) -> u64 {
+        self.oob_structure_revision
+    }
+
+    /// Focused monotonic revision for effective operational membership.
+    #[must_use]
+    pub const fn operational_membership_revision(&self) -> u64 {
+        self.operational_membership_revision
+    }
+
+    /// Focused revision for the represented manoeuvre roster used by shared
+    /// Corps-frontage weighting. Movement, Organisation, and Active/Routed
+    /// transitions do not change it.
+    #[must_use]
+    pub const fn manoeuvre_roster_revision(&self) -> u64 {
+        self.manoeuvre_roster_revision
+    }
+
+    /// Returns stable represented manoeuvre-Battalion IDs under current
+    /// effective operational command.
+    ///
+    /// This structural-strength query excludes HQ/non-combat units, defeated
+    /// units, and zero-Strength units. It deliberately ignores Organisation
+    /// and the Active/Routed distinction so recovery alone cannot repartition
+    /// command frontage.
+    #[must_use]
+    pub fn effective_operational_manoeuvre_battalion_ids(
+        &self,
+        formation: FormationId,
+    ) -> Vec<UnitId> {
+        self.oob
+            .effective_descendant_unit_ids(formation, self.clock.elapsed())
+            .into_iter()
+            .filter(|unit_id| {
+                self.units
+                    .get(unit_id)
+                    .is_some_and(unit_represents_manoeuvre_strength)
+            })
+            .collect()
+    }
+
     /// Validates and installs scenario OOB data after its referenced units exist.
     /// Future runtime structural edits will use sequenced tick-boundary commands.
     pub fn install_order_of_battle(
@@ -651,13 +761,47 @@ impl GameState {
         definition: OrderOfBattleDefinition,
     ) -> Result<(), OobValidationError> {
         let oob = OrderOfBattle::new(definition, self.units.values())?;
+        let structure_changed = self.oob.definition().formations != oob.definition().formations;
+        let assignments_changed = self.oob.definition().operational_assignments
+            != oob.definition().operational_assignments;
         self.oob = oob;
-        self.front_line_operational_revision =
+        self.reset_oob_allocators();
+        self.observed_oob_operational_boundary_revision =
             self.oob.operational_revision_at(self.clock.elapsed());
-        self.effective_front_line_cache.clear();
-        self.mark_all_front_lines_pending(FrontLineReconcileRequest::full());
-        let _ = self.reconcile_pending_front_lines();
+        if structure_changed {
+            self.oob_structure_revision = self.oob_structure_revision.saturating_add(1);
+        }
+        if structure_changed || assignments_changed {
+            self.operational_membership_revision =
+                self.operational_membership_revision.saturating_add(1);
+            self.effective_front_line_cache.clear();
+            self.mark_all_front_lines_pending(FrontLineReconcileRequest::full());
+            let _ = self.reconcile_pending_front_lines();
+        }
         Ok(())
+    }
+
+    fn reset_oob_allocators(&mut self) {
+        self.next_formation_id = next_u32_after(
+            self.oob
+                .formations()
+                .map(|formation| formation.id().value()),
+        )
+        .map(FormationId::new);
+        self.next_operational_assignment_id = next_u32_after(
+            self.oob
+                .definition()
+                .operational_assignments
+                .iter()
+                .map(|assignment| assignment.assignment_id),
+        );
+        self.next_operational_assignment_sequence = next_u64_after(
+            self.oob
+                .definition()
+                .operational_assignments
+                .iter()
+                .map(|assignment| assignment.sequence),
+        );
     }
 
     /// Advances authoritative simulation time by exactly one tick.
@@ -677,6 +821,7 @@ impl GameState {
         self.clock.advance();
         self.refresh_front_line_operational_revision();
         let mut changed_units = self.reconcile_pending_front_lines();
+        changed_units.extend(self.process_pending_headquarters_positioning());
         changed_units.extend(self.process_movement());
         changed_units.extend(self.process_combats());
         for unit_id in changed_units.iter().copied() {
@@ -701,6 +846,12 @@ impl GameState {
 
     /// Inserts a unit after validating ID and coordinate uniqueness and terrain.
     pub fn insert_unit(&mut self, unit: Unit) -> Result<(), UnitPlacementError> {
+        self.validate_unit_placement(&unit)?;
+        self.insert_validated_unit(unit);
+        Ok(())
+    }
+
+    fn validate_unit_placement(&self, unit: &Unit) -> Result<(), UnitPlacementError> {
         let id = unit.id();
         let coordinate = unit.position();
         if self.units.contains_key(&id) {
@@ -736,14 +887,26 @@ impl GameState {
             }
         }
 
+        Ok(())
+    }
+
+    fn insert_validated_unit(&mut self, unit: Unit) {
+        let id = unit.id();
+        let coordinate = unit.position();
+        let represents_manoeuvre_strength = unit_represents_manoeuvre_strength(&unit);
         let occupants = self.occupancy.entry(coordinate).or_default();
         let index = occupants.binary_search(&id).unwrap_or_else(|index| index);
         occupants.insert(index, id);
         self.occupancy_revision = self.occupancy_revision.saturating_add(1);
         self.contact.add_influence(coordinate, unit.faction());
         self.units.insert(id, unit);
+        if self.next_unit_id.is_some_and(|next| id >= next) {
+            self.next_unit_id = id.value().checked_add(1).map(UnitId::new);
+        }
+        if represents_manoeuvre_strength {
+            self.note_manoeuvre_roster_change(id);
+        }
         self.wake_front_lines_waiting_on_occupancy(&[coordinate]);
-        Ok(())
     }
 
     /// Looks up one unit by its stable authoritative ID.
@@ -827,7 +990,7 @@ impl GameState {
         let Some(unit) = self.units.get(&unit_id) else {
             return false;
         };
-        unit.is_on_map()
+        unit.may_manoeuvre()
             && self
                 .map
                 .get(coordinate)
@@ -999,7 +1162,7 @@ impl GameState {
             .units
             .get(&unit_id)
             .ok_or(AttackUnitFailureReason::UnknownUnit)?;
-        if !unit.combat_profile().may_initiate() {
+        if !unit.may_initiate_combat() {
             return Err(AttackUnitFailureReason::NonCombatUnit);
         }
         match unit.disposition() {
@@ -1212,21 +1375,33 @@ impl GameState {
             GameCommand::ReplaceMovementPlan {
                 unit_id,
                 destination,
-            } => self.replace_movement_plan(
-                *unit_id,
-                *destination,
-                UnitEntryCause::OrdinaryMovement,
-                MovementPlanSource::Direct,
-            ),
+            } => {
+                let result = self.replace_movement_plan(
+                    *unit_id,
+                    *destination,
+                    UnitEntryCause::OrdinaryMovement,
+                    MovementPlanSource::Direct,
+                );
+                if matches!(result, CommandResult::MovementPlanReplaced { .. }) {
+                    self.note_manual_headquarters_destination(*unit_id, *destination);
+                }
+                result
+            }
             GameCommand::AppendMovementWaypoint {
                 unit_id,
                 destination,
-            } => self.append_movement_waypoint(
-                *unit_id,
-                *destination,
-                UnitEntryCause::OrdinaryMovement,
-                MovementPlanSource::Direct,
-            ),
+            } => {
+                let result = self.append_movement_waypoint(
+                    *unit_id,
+                    *destination,
+                    UnitEntryCause::OrdinaryMovement,
+                    MovementPlanSource::Direct,
+                );
+                if matches!(result, CommandResult::MovementWaypointAppended { .. }) {
+                    self.note_manual_headquarters_destination(*unit_id, *destination);
+                }
+                result
+            }
             GameCommand::ClearMovementPlan { unit_id } => self.clear_movement_plan(*unit_id),
             GameCommand::IssueGroupAreaMove {
                 unit_ids,
@@ -1240,6 +1415,12 @@ impl GameState {
                 target,
             } => CommandResult::AttackOrder(self.issue_attack_order(attacker_ids, *target)),
             GameCommand::CancelCombat { combat_id } => self.cancel_combat(*combat_id),
+            GameCommand::CreateCorps {
+                issuing_faction,
+                subordinate_formations,
+            } => CommandResult::CorpsCreation(
+                self.create_corps(*issuing_faction, subordinate_formations),
+            ),
             GameCommand::CreateFrontLineOrder {
                 issuing_faction,
                 commanding_formation,
@@ -1258,12 +1439,338 @@ impl GameState {
                 *order_id,
                 edges,
             )),
+            GameCommand::SetFrontLineParticipation {
+                issuing_faction,
+                order_id,
+                formation,
+                participating,
+            } => CommandResult::FrontLineOrder(self.set_front_line_participation(
+                *issuing_faction,
+                *order_id,
+                *formation,
+                *participating,
+            )),
             GameCommand::DeleteFrontLineOrder {
                 issuing_faction,
                 order_id,
             } => CommandResult::FrontLineOrder(
                 self.delete_front_line_order(*issuing_faction, *order_id),
             ),
+        }
+    }
+
+    fn create_corps(
+        &mut self,
+        issuing_faction: FactionId,
+        submitted: &[FormationId],
+    ) -> CorpsCreationResult {
+        let mut submitted = submitted.to_vec();
+        submitted.sort_unstable();
+        submitted.dedup();
+        let current_tick = self.clock.elapsed();
+        for formation in submitted.iter().copied() {
+            let Some(record) = self.oob.formation(formation) else {
+                return CorpsCreationResult::Rejected(CorpsCreationRejection::UnknownFormation(
+                    formation,
+                ));
+            };
+            if record.faction() != issuing_faction {
+                return CorpsCreationResult::Rejected(CorpsCreationRejection::WrongFaction {
+                    formation,
+                    issuing_faction,
+                });
+            }
+            if !record.is_active() {
+                return CorpsCreationResult::Rejected(CorpsCreationRejection::InactiveFormation(
+                    formation,
+                ));
+            }
+            if !record.capabilities().is_independently_commandable() {
+                return CorpsCreationResult::Rejected(
+                    CorpsCreationRejection::FormationNotIndependentlyCommandable(formation),
+                );
+            }
+            if !matches!(
+                record.kind(),
+                FormationKind::Division | FormationKind::Brigade | FormationKind::Regiment
+            ) {
+                return CorpsCreationResult::Rejected(
+                    CorpsCreationRejection::UnsupportedFormationKind {
+                        formation,
+                        kind: record.kind(),
+                    },
+                );
+            }
+            if let Some(parent) = self.oob.effective_parent(formation, current_tick)
+                && parent.kind() == FormationKind::ArmyCorps
+                && parent.is_runtime_created()
+            {
+                return CorpsCreationResult::Rejected(
+                    CorpsCreationRejection::AlreadyDirectlyCommandedByRuntimeCorps {
+                        formation,
+                        corps: parent.id(),
+                    },
+                );
+            }
+        }
+
+        let direct_subordinates = self
+            .oob
+            .canonicalise_formation_selection(&submitted, self.clock.elapsed());
+        if direct_subordinates.len() < 2 {
+            return CorpsCreationResult::Rejected(CorpsCreationRejection::TooFewFormations {
+                minimum: 2,
+                actual: direct_subordinates.len(),
+            });
+        }
+
+        let mut administrative_armies = direct_subordinates.iter().copied().map(|formation| {
+            self.oob
+                .nearest_administrative_ancestor_of_kind(formation, FormationKind::Army)
+                .map(FormationRecord::id)
+        });
+        let Some(Some(administrative_army)) = administrative_armies.next() else {
+            return CorpsCreationResult::Rejected(
+                CorpsCreationRejection::NoCommonAdministrativeArmy,
+            );
+        };
+        if administrative_armies.any(|candidate| candidate != Some(administrative_army)) {
+            return CorpsCreationResult::Rejected(
+                CorpsCreationRejection::NoCommonAdministrativeArmy,
+            );
+        }
+
+        let subordinate_headquarters = direct_subordinates
+            .iter()
+            .filter_map(|formation| self.oob.command_node_formation(*formation))
+            .filter_map(|record| record.hq_unit())
+            .filter_map(|unit_id| self.unit(unit_id))
+            .map(Unit::position)
+            .collect::<Vec<_>>();
+        if subordinate_headquarters.is_empty() {
+            return CorpsCreationResult::Rejected(CorpsCreationRejection::MissingCommandHost);
+        }
+
+        let Some(headquarters_unit) = self.next_unit_id else {
+            return CorpsCreationResult::Rejected(CorpsCreationRejection::UnitIdExhausted);
+        };
+        let boundary = self.territorial_boundary(issuing_faction);
+        let headquarters_position = self
+            .control()
+            .filter_map(|(coordinate, control)| {
+                if control != TerritorialControl::Controlled(issuing_faction)
+                    || !self
+                        .map
+                        .get(coordinate)
+                        .is_some_and(|tile| tile.is_traversable())
+                    || self
+                        .remaining_capacity(coordinate, issuing_faction)
+                        .is_none_or(|capacity| capacity.value() < StackCost::ONE.value())
+                {
+                    return None;
+                }
+                let front_distance = boundary
+                    .edges()
+                    .iter()
+                    .map(|edge| coordinate.distance_to(edge.friendly()))
+                    .min()
+                    .unwrap_or(0);
+                let opposing_distance = boundary
+                    .edges()
+                    .iter()
+                    .map(|edge| coordinate.distance_to(edge.opposing()))
+                    .min()
+                    .unwrap_or(0);
+                let subordinate_distance = subordinate_headquarters
+                    .iter()
+                    .map(|position| coordinate.distance_to(*position))
+                    .sum::<u64>();
+                let preferred_rear_band = !boundary.edges().is_empty()
+                    && front_distance < opposing_distance
+                    && (4..=8).contains(&front_distance);
+                Some((
+                    (
+                        u8::from(!preferred_rear_band),
+                        subordinate_distance,
+                        coordinate,
+                    ),
+                    coordinate,
+                ))
+            })
+            .min_by_key(|(score, _)| *score)
+            .map(|(_, coordinate)| coordinate);
+        let Some(headquarters_position) = headquarters_position else {
+            return CorpsCreationResult::Rejected(CorpsCreationRejection::NoHeadquartersPlacement);
+        };
+
+        let Some(corps_id) = self.next_formation_id else {
+            return CorpsCreationResult::Rejected(CorpsCreationRejection::FormationIdExhausted);
+        };
+        let occupied_display_slots = self
+            .oob
+            .children(administrative_army)
+            .map(FormationRecord::display_slot)
+            .collect::<BTreeSet<_>>();
+        let display_slot =
+            (u16::MIN..=u16::MAX).find(|slot| !occupied_display_slots.contains(slot));
+        let Some(display_slot) = display_slot else {
+            return CorpsCreationResult::Rejected(
+                CorpsCreationRejection::AdministrativeDisplaySlotExhausted {
+                    parent: administrative_army,
+                },
+            );
+        };
+
+        let assignment_count = direct_subordinates.len();
+        let Some((assignment_ids, next_assignment_id)) =
+            allocate_u32_ids(self.next_operational_assignment_id, assignment_count)
+        else {
+            return CorpsCreationResult::Rejected(
+                CorpsCreationRejection::OperationalAssignmentIdExhausted,
+            );
+        };
+        let Some((assignment_sequences, next_assignment_sequence)) =
+            allocate_u64_ids(self.next_operational_assignment_sequence, assignment_count)
+        else {
+            return CorpsCreationResult::Rejected(
+                CorpsCreationRejection::OperationalSequenceExhausted,
+            );
+        };
+
+        let selected = direct_subordinates.iter().copied().collect::<BTreeSet<_>>();
+        if self
+            .oob
+            .definition()
+            .operational_assignments
+            .iter()
+            .any(|assignment| {
+                selected.contains(&assignment.assignee) && assignment.effective_tick > current_tick
+            })
+        {
+            let formation = self
+                .oob
+                .definition()
+                .operational_assignments
+                .iter()
+                .filter(|assignment| {
+                    selected.contains(&assignment.assignee)
+                        && assignment.effective_tick > current_tick
+                })
+                .map(|assignment| assignment.assignee)
+                .min()
+                .unwrap_or(direct_subordinates[0]);
+            return CorpsCreationResult::Rejected(
+                CorpsCreationRejection::FutureOperationalAssignment(formation),
+            );
+        }
+
+        let mut definition = self.oob.definition().clone();
+        let mut retained_assignments = Vec::with_capacity(
+            definition
+                .operational_assignments
+                .len()
+                .saturating_add(assignment_count),
+        );
+        for mut assignment in definition.operational_assignments {
+            let active = assignment.effective_tick <= current_tick
+                && assignment
+                    .expiry_tick
+                    .is_none_or(|expiry| current_tick <= expiry);
+            if selected.contains(&assignment.assignee) && active {
+                if assignment.effective_tick == current_tick {
+                    continue;
+                }
+                assignment.expiry_tick = Some(SimTick::new(current_tick.value().saturating_sub(1)));
+            }
+            retained_assignments.push(assignment);
+        }
+        for ((assignee, assignment_id), sequence) in direct_subordinates
+            .iter()
+            .copied()
+            .zip(assignment_ids)
+            .zip(assignment_sequences)
+        {
+            retained_assignments.push(OperationalAssignment {
+                assignment_id,
+                assignee,
+                operational_parent: corps_id,
+                effective_tick: current_tick,
+                expiry_tick: None,
+                sequence,
+            });
+        }
+        definition.operational_assignments = retained_assignments;
+        let runtime_corps_ordinal = self
+            .oob
+            .formations()
+            .filter(|formation| {
+                formation.faction() == issuing_faction
+                    && formation.kind() == FormationKind::ArmyCorps
+                    && formation.is_runtime_created()
+            })
+            .count()
+            .saturating_add(1);
+        definition.formations.push(
+            FormationRecord::new(
+                corps_id,
+                FormationKind::ArmyCorps,
+                issuing_faction,
+                format!(
+                    "{} Corps {runtime_corps_ordinal}",
+                    issuing_faction.technical_label()
+                ),
+                Some(administrative_army),
+                display_slot,
+                None,
+                Some(headquarters_unit),
+                true,
+            )
+            .with_capabilities(FormationCapabilities::INDEPENDENTLY_COMMANDABLE)
+            .with_provenance(FormationProvenance::RuntimeCreated),
+        );
+
+        let headquarters = Unit::new_with_role(
+            headquarters_unit,
+            issuing_faction,
+            format!(
+                "{} Corps {runtime_corps_ordinal} HQ",
+                issuing_faction.technical_label()
+            ),
+            headquarters_position,
+            MovementProfile::ProvisionalGround,
+            UnitRole::Headquarters,
+        );
+        if self.validate_unit_placement(&headquarters).is_err() {
+            return CorpsCreationResult::Rejected(CorpsCreationRejection::NoHeadquartersPlacement);
+        }
+        let Ok(oob) = OrderOfBattle::new(
+            definition,
+            self.units.values().chain(std::iter::once(&headquarters)),
+        ) else {
+            return CorpsCreationResult::Rejected(
+                CorpsCreationRejection::InvalidResultingOrderOfBattle,
+            );
+        };
+
+        self.insert_validated_unit(headquarters);
+        self.oob = oob;
+        self.next_formation_id = corps_id.value().checked_add(1).map(FormationId::new);
+        self.next_operational_assignment_id = next_assignment_id;
+        self.next_operational_assignment_sequence = next_assignment_sequence;
+        self.oob_structure_revision = self.oob_structure_revision.saturating_add(1);
+        self.operational_membership_revision =
+            self.operational_membership_revision.saturating_add(1);
+        self.observed_oob_operational_boundary_revision =
+            self.oob.operational_revision_at(current_tick);
+        self.mark_all_front_lines_pending(FrontLineReconcileRequest::membership());
+
+        CorpsCreationResult::Created {
+            corps_id,
+            headquarters_unit,
+            command_host: corps_id,
+            direct_subordinates,
+            structure_revision: self.oob_structure_revision,
+            operational_revision: self.operational_membership_revision,
         }
     }
 
@@ -1285,7 +1792,9 @@ impl GameState {
         };
         let id = FrontLineOrderId::new(self.next_front_line_order_id);
         self.next_front_line_order_id = self.next_front_line_order_id.saturating_add(1);
-        let order = FrontLineOrder::new(id, faction, formation, edges, self.clock.elapsed());
+        let initial_participation = self.front_line_eligible_subordinates_for_formation(formation);
+        let mut order = FrontLineOrder::new(id, faction, formation, edges, self.clock.elapsed());
+        order.set_initial_participation(initial_participation);
         let revision = order.revision();
         self.front_line_orders.insert(id, order);
         self.front_line_by_formation.insert(formation, id);
@@ -1333,6 +1842,97 @@ impl GameState {
         }
     }
 
+    fn set_front_line_participation(
+        &mut self,
+        faction: FactionId,
+        id: FrontLineOrderId,
+        formation: FormationId,
+        participating: bool,
+    ) -> FrontLineCommandResult {
+        let Some(order) = self.front_line_orders.get(&id) else {
+            return FrontLineCommandResult::Rejected(FrontLineRejection::UnknownOrder);
+        };
+        if order.owning_faction() != faction {
+            return FrontLineCommandResult::Rejected(FrontLineRejection::WrongFaction);
+        }
+        let owner = order.commanding_formation();
+        if self.oob.formation(owner).map(FormationRecord::kind) != Some(FormationKind::ArmyCorps) {
+            return FrontLineCommandResult::Rejected(
+                FrontLineRejection::ParticipationRequiresCorps,
+            );
+        }
+        let Some(candidate) = self.oob.formation(formation) else {
+            return FrontLineCommandResult::Rejected(FrontLineRejection::UnknownFormation);
+        };
+        if candidate.faction() != faction {
+            return FrontLineCommandResult::Rejected(FrontLineRejection::WrongFaction);
+        }
+        if self
+            .oob
+            .effective_parent(formation, self.clock.elapsed())
+            .map(FormationRecord::id)
+            != Some(owner)
+        {
+            return FrontLineCommandResult::Rejected(
+                FrontLineRejection::FormationNotDirectOperationalSubordinate,
+            );
+        }
+        if !matches!(
+            candidate.kind(),
+            FormationKind::Division | FormationKind::Brigade | FormationKind::Regiment
+        ) {
+            return FrontLineCommandResult::Rejected(
+                FrontLineRejection::UnsupportedParticipantKind,
+            );
+        }
+        if !candidate.is_active() {
+            return FrontLineCommandResult::Rejected(FrontLineRejection::InactiveFormation);
+        }
+        if !candidate.capabilities().is_independently_commandable() {
+            return FrontLineCommandResult::Rejected(
+                FrontLineRejection::FormationNotIndependentlyCommandable,
+            );
+        }
+        if self.oob.command_node_formation(formation).is_none() {
+            return FrontLineCommandResult::Rejected(FrontLineRejection::MissingCommandNode);
+        }
+        if self
+            .effective_operational_manoeuvre_battalion_ids(formation)
+            .is_empty()
+        {
+            return FrontLineCommandResult::Rejected(
+                FrontLineRejection::ParticipantHasNoManoeuvreUnits,
+            );
+        }
+
+        let mut participants = order.participating_formations().to_vec();
+        match participants.binary_search(&formation) {
+            Ok(index) if !participating => {
+                participants.remove(index);
+            }
+            Err(index) if participating => participants.insert(index, formation),
+            _ => {}
+        }
+        let order = self
+            .front_line_orders
+            .get_mut(&id)
+            .expect("validated order exists");
+        let changed = order.replace_participation(participants);
+        let participation_revision = order.participation_revision();
+        if changed {
+            self.front_line_revision = self.front_line_revision.saturating_add(1);
+            self.pending_headquarters_positioning.insert(formation);
+            let _ =
+                self.reconcile_front_line_deployment(id, FrontLineReconcileRequest::membership());
+        }
+        FrontLineCommandResult::ParticipationSet {
+            order_id: id,
+            formation,
+            participating,
+            participation_revision,
+        }
+    }
+
     fn delete_front_line_order(
         &mut self,
         faction: FactionId,
@@ -1345,9 +1945,18 @@ impl GameState {
             return FrontLineCommandResult::Rejected(FrontLineRejection::WrongFaction);
         }
         let formation = order.commanding_formation();
+        let affected_headquarters = order
+            .participating_formations()
+            .iter()
+            .copied()
+            .chain(std::iter::once(formation))
+            .collect::<Vec<_>>();
+        self.pending_headquarters_positioning
+            .extend(affected_headquarters);
         self.release_front_line_deployment(id, true);
         self.clear_front_line_occupancy_dependencies(id);
         self.effective_front_line_cache.remove(&id);
+        self.front_line_sector_partition_cache.remove(&id);
         self.front_line_orders.remove(&id);
         self.front_line_by_formation.remove(&formation);
         self.front_line_revision = self.front_line_revision.saturating_add(1);
@@ -1371,6 +1980,25 @@ impl GameState {
         let order_ids = self.front_line_orders.keys().copied().collect::<Vec<_>>();
         for order_id in order_ids {
             self.mark_front_line_pending(order_id, request);
+        }
+    }
+
+    fn note_manoeuvre_roster_change(&mut self, unit_id: UnitId) {
+        self.manoeuvre_roster_revision = self.manoeuvre_roster_revision.saturating_add(1);
+        let tick = self.clock.elapsed();
+        let affected = self
+            .front_line_orders
+            .values()
+            .filter(|order| {
+                self.oob
+                    .effective_descendant_unit_ids(order.commanding_formation(), tick)
+                    .binary_search(&unit_id)
+                    .is_ok()
+            })
+            .map(FrontLineOrder::id)
+            .collect::<Vec<_>>();
+        for order_id in affected {
+            self.mark_front_line_pending(order_id, FrontLineReconcileRequest::membership());
         }
     }
 
@@ -1516,6 +2144,211 @@ impl GameState {
         result
     }
 
+    fn friendly_front_line_positions(
+        &self,
+        order_id: FrontLineOrderId,
+        effective: &EffectiveFrontLineResult,
+    ) -> Option<Vec<MicroHexCoord>> {
+        let order = self.front_line_order(order_id)?;
+        if effective.order_id() != order_id {
+            return None;
+        }
+        let mut seen = BTreeSet::new();
+        Some(
+            effective
+                .edges()?
+                .iter()
+                .map(|edge| edge.friendly())
+                .filter(|coordinate| {
+                    seen.insert(*coordinate)
+                        && self.map.get(*coordinate).is_some()
+                        && self.control_at(*coordinate)
+                            == Some(TerritorialControl::Controlled(order.owning_faction()))
+                })
+                .collect(),
+        )
+    }
+
+    fn usable_front_line_positions(
+        &self,
+        order_id: FrontLineOrderId,
+        effective: &EffectiveFrontLineResult,
+    ) -> Option<Vec<MicroHexCoord>> {
+        Some(
+            self.friendly_front_line_positions(order_id, effective)?
+                .into_iter()
+                .filter(|coordinate| {
+                    self.map
+                        .get(*coordinate)
+                        .is_some_and(|tile| tile.is_traversable())
+                })
+                .collect(),
+        )
+    }
+
+    /// Returns the exact direct-child/member input used to partition a
+    /// Corps-owned frontline. Vector order is effective operational child
+    /// order; member vectors retain stable `UnitId` order.
+    #[must_use]
+    pub fn front_line_eligible_subordinates(&self, order_id: FrontLineOrderId) -> Vec<FormationId> {
+        self.front_line_order(order_id)
+            .map_or_else(Vec::new, |order| {
+                self.front_line_eligible_subordinates_for_formation(order.commanding_formation())
+            })
+    }
+
+    fn front_line_eligible_subordinates_for_formation(
+        &self,
+        commanding_formation: FormationId,
+    ) -> Vec<FormationId> {
+        if self
+            .oob
+            .formation(commanding_formation)
+            .is_none_or(|formation| formation.kind() != FormationKind::ArmyCorps)
+        {
+            return Vec::new();
+        }
+        self.oob
+            .effective_children(commanding_formation, self.clock.elapsed())
+            .into_iter()
+            .filter(|child| {
+                child.is_active()
+                    && matches!(
+                        child.kind(),
+                        FormationKind::Division | FormationKind::Brigade | FormationKind::Regiment
+                    )
+                    && child.capabilities().is_independently_commandable()
+                    && self.oob.command_node_formation(child.id()).is_some()
+                    && !self
+                        .effective_operational_manoeuvre_battalion_ids(child.id())
+                        .is_empty()
+            })
+            .map(FormationRecord::id)
+            .collect()
+    }
+
+    #[must_use]
+    pub fn front_line_subordinate_roster_signature(
+        &self,
+        order_id: FrontLineOrderId,
+    ) -> Option<Vec<(FormationId, Vec<UnitId>)>> {
+        let order = self.front_line_order(order_id)?;
+        let formation = self.oob.formation(order.commanding_formation())?;
+        if formation.kind() != FormationKind::ArmyCorps {
+            return None;
+        }
+        let participants = order
+            .participating_formations()
+            .iter()
+            .copied()
+            .collect::<BTreeSet<_>>();
+        Some(
+            self.oob
+                .effective_children(order.commanding_formation(), self.clock.elapsed())
+                .into_iter()
+                .filter(|child| child.is_active() && participants.contains(&child.id()))
+                .map(|child| {
+                    (
+                        child.id(),
+                        self.effective_operational_manoeuvre_battalion_ids(child.id()),
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    fn partition_front_line_subordinate_rosters(
+        frontage_positions: &[MicroHexCoord],
+        subordinate_roster_signature: &[(FormationId, Vec<UnitId>)],
+    ) -> Result<FrontLineSectorPartition, FrontLineSectorPartitionError> {
+        let strengths = subordinate_roster_signature
+            .iter()
+            .enumerate()
+            .map(|(operational_order, (formation, unit_ids))| {
+                FrontLineSubordinateStrength::new(*formation, operational_order, unit_ids.len())
+            })
+            .collect::<Vec<_>>();
+        partition_front_line_frontage(
+            frontage_positions,
+            &strengths,
+            FrontLineSectorPartitionPolicy::PROVISIONAL,
+        )
+    }
+
+    /// Derives the deterministic direct-subordinate sectors for a Corps-owned
+    /// effective frontline. Non-Corps orders and unresolved/mismatched
+    /// effective results return `None` because they have no shared frontage to
+    /// partition.
+    ///
+    /// This is a pure rebuildable query. The authored parent order remains the
+    /// only frontline order; returned sectors are not serialized identity.
+    #[must_use]
+    pub fn front_line_subordinate_sector_partition_for_effective(
+        &self,
+        order_id: FrontLineOrderId,
+        effective: &EffectiveFrontLineResult,
+    ) -> Option<Result<FrontLineSectorPartition, FrontLineSectorPartitionError>> {
+        let order = self.front_line_order(order_id)?;
+        let formation = self.oob.formation(order.commanding_formation())?;
+        if formation.kind() != FormationKind::ArmyCorps || effective.order_id() != order_id {
+            return None;
+        }
+        let frontage_positions = self.usable_front_line_positions(order_id, effective)?;
+        let subordinate_roster_signature =
+            self.front_line_subordinate_roster_signature(order_id)?;
+        Some(Self::partition_front_line_subordinate_rosters(
+            &frontage_positions,
+            &subordinate_roster_signature,
+        ))
+    }
+
+    fn front_line_sector_partition_cache_key(
+        &self,
+        order_id: FrontLineOrderId,
+        subordinate_roster_signature: &[(FormationId, Vec<UnitId>)],
+    ) -> Option<FrontLineSectorPartitionCacheKey> {
+        Some(FrontLineSectorPartitionCacheKey {
+            projection: self.effective_front_line_cache_key(order_id)?,
+            subordinate_roster_signature: subordinate_roster_signature.to_vec(),
+            policy_version: FrontLineSectorPartitionPolicyVersion::CURRENT,
+        })
+    }
+
+    fn rebuildable_front_line_sector_partition(
+        &mut self,
+        order_id: FrontLineOrderId,
+        frontage_positions: &[MicroHexCoord],
+        subordinate_roster_signature: &[(FormationId, Vec<UnitId>)],
+    ) -> Option<Result<FrontLineSectorPartition, FrontLineSectorPartitionError>> {
+        let key =
+            self.front_line_sector_partition_cache_key(order_id, subordinate_roster_signature)?;
+        if let Some(cached) = self
+            .front_line_sector_partition_cache
+            .get(&order_id)
+            .filter(|cached| cached.key == key)
+        {
+            return Some(cached.result.clone());
+        }
+        let result = Self::partition_front_line_subordinate_rosters(
+            frontage_positions,
+            subordinate_roster_signature,
+        );
+        self.front_line_sector_partition_cache.insert(
+            order_id,
+            CachedFrontLineSectorPartition {
+                key,
+                result: result.clone(),
+            },
+        );
+        #[cfg(test)]
+        {
+            *self.front_line_sector_partition_recomputation_count = self
+                .front_line_sector_partition_recomputation_count
+                .saturating_add(1);
+        }
+        Some(result)
+    }
+
     #[cfg(test)]
     pub(crate) const fn front_line_route_search_count(&self) -> u64 {
         self.front_line_route_search_count.0
@@ -1527,8 +2360,488 @@ impl GameState {
     }
 
     #[cfg(test)]
+    pub(crate) const fn front_line_sector_partition_recomputation_count(&self) -> u64 {
+        self.front_line_sector_partition_recomputation_count.0
+    }
+
+    #[cfg(test)]
     pub(crate) const fn front_line_reconciliation_work_count(&self) -> u64 {
         self.front_line_reconciliation_work_count.0
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn headquarters_positioning_work_count(&self) -> u64 {
+        self.headquarters_positioning_work_count.0
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn headquarters_positioning_route_search_count(&self) -> u64 {
+        self.headquarters_positioning_route_search_count.0
+    }
+
+    fn schedule_headquarters_for_order(&mut self, order_id: FrontLineOrderId) {
+        let Some(order) = self.front_line_order(order_id) else {
+            return;
+        };
+        let mut formations = order.participating_formations().to_vec();
+        formations.push(order.commanding_formation());
+        self.pending_headquarters_positioning.extend(formations);
+    }
+
+    fn schedule_headquarters_affected_by_control_coordinate(&mut self, coordinate: MicroHexCoord) {
+        let affected = self
+            .oob
+            .formations()
+            .filter_map(|formation| {
+                let unit_id = formation.hq_unit()?;
+                let current_matches = self
+                    .units
+                    .get(&unit_id)
+                    .is_some_and(|unit| unit.position() == coordinate);
+                let manual_matches = self
+                    .headquarters_manual_preferences
+                    .get(&formation.id())
+                    .is_some_and(|destination| *destination == coordinate);
+                let route_matches = self.orders.get(&unit_id).is_some_and(|order| {
+                    order.status().is_active() && order.remaining_path().contains(&coordinate)
+                });
+                (current_matches || manual_matches || route_matches).then_some(formation.id())
+            })
+            .collect::<Vec<_>>();
+        self.pending_headquarters_positioning.extend(affected);
+    }
+
+    fn note_manual_headquarters_destination(
+        &mut self,
+        unit_id: UnitId,
+        destination: MicroHexCoord,
+    ) {
+        let Some(formation_id) = self
+            .oob
+            .hq_formation_for_unit(unit_id)
+            .map(FormationRecord::id)
+        else {
+            return;
+        };
+        self.headquarters_manual_preferences
+            .insert(formation_id, destination);
+        self.pending_headquarters_positioning.insert(formation_id);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn headquarters_manual_preference(
+        &self,
+        formation_id: FormationId,
+    ) -> Option<MicroHexCoord> {
+        self.headquarters_manual_preferences
+            .get(&formation_id)
+            .copied()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn headquarters_positioning_is_pending(&self, formation_id: FormationId) -> bool {
+        self.pending_headquarters_positioning
+            .contains(&formation_id)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn headquarters_position_is_acceptable_for_test(
+        &self,
+        formation_id: FormationId,
+        coordinate: MicroHexCoord,
+    ) -> bool {
+        let Some(record) = self.oob.formation(formation_id) else {
+            return false;
+        };
+        let Some(unit) = record
+            .hq_unit()
+            .and_then(|unit_id| self.units.get(&unit_id))
+        else {
+            return false;
+        };
+        let Some(band) = self
+            .headquarters_positioning_policy
+            .acceptable(record.kind())
+        else {
+            return false;
+        };
+        let Some((_, edges)) = self.headquarters_responsibility(formation_id) else {
+            return false;
+        };
+        self.headquarters_position_is_acceptable(unit, coordinate, &edges, band)
+    }
+
+    fn clear_owned_headquarters_movement_plan(
+        &mut self,
+        unit_id: UnitId,
+        formation_id: FormationId,
+    ) -> bool {
+        let should_clear = self.orders.get(&unit_id).is_some_and(|plan| {
+            plan.status().is_active()
+                && matches!(
+                    plan.source(),
+                    MovementPlanSource::HeadquartersPositioning {
+                        formation_id: source,
+                        ..
+                    } if source == formation_id
+                )
+        });
+        if !should_clear {
+            return false;
+        }
+        if let Some(plan) = self.orders.get_mut(&unit_id) {
+            plan.clear();
+        }
+        self.active_movement_order_ids.remove(&unit_id);
+        self.refresh_recovery_candidate(unit_id);
+        true
+    }
+
+    fn clear_invalid_headquarters_movement_plan(&mut self, unit_id: UnitId) -> bool {
+        let should_clear = self.orders.get(&unit_id).is_some_and(|plan| {
+            plan.status().is_active()
+                && !matches!(plan.source(), MovementPlanSource::FrontLine { .. })
+        });
+        if !should_clear {
+            return false;
+        }
+        if let Some(plan) = self.orders.get_mut(&unit_id) {
+            plan.clear();
+        }
+        self.active_movement_order_ids.remove(&unit_id);
+        self.refresh_recovery_candidate(unit_id);
+        true
+    }
+
+    fn headquarters_responsibility(
+        &self,
+        formation_id: FormationId,
+    ) -> Option<(u64, Vec<crate::FrontLineEdge>)> {
+        let (order_id, subordinate_sector) =
+            if let Some(order_id) = self.front_line_by_formation.get(&formation_id).copied() {
+                (order_id, false)
+            } else {
+                let order = self.front_line_orders.values().find(|order| {
+                    self.oob
+                        .formation(order.commanding_formation())
+                        .is_some_and(|owner| owner.kind() == FormationKind::ArmyCorps)
+                        && order
+                            .participating_formations()
+                            .binary_search(&formation_id)
+                            .is_ok()
+                })?;
+                (order.id(), true)
+            };
+        let order = self.front_line_order(order_id)?;
+        let responsibility_revision = order
+            .revision()
+            .wrapping_mul(1_000_003)
+            .wrapping_add(order.participation_revision())
+            .wrapping_add(self.control_revision)
+            .wrapping_add(self.operational_membership_revision.wrapping_mul(97))
+            .wrapping_add(self.manoeuvre_roster_revision.wrapping_mul(193));
+        let effective = self.effective_front_line(order_id);
+        let edges = effective.edges()?;
+        if !subordinate_sector {
+            return Some((responsibility_revision, edges.to_vec()));
+        }
+        let partition = self
+            .front_line_subordinate_sector_partition_for_effective(order_id, &effective)?
+            .ok()?;
+        let sector = partition
+            .sectors()
+            .iter()
+            .copied()
+            .find(|sector| sector.direct_subordinate() == formation_id)?;
+        let positions = partition
+            .positions_for_sector(sector)?
+            .iter()
+            .copied()
+            .collect::<BTreeSet<_>>();
+        if positions.is_empty() {
+            return None;
+        }
+        Some((
+            responsibility_revision,
+            edges
+                .iter()
+                .copied()
+                .filter(|edge| positions.contains(&edge.friendly()))
+                .collect(),
+        ))
+    }
+
+    fn headquarters_position_is_acceptable(
+        &self,
+        unit: &Unit,
+        coordinate: MicroHexCoord,
+        edges: &[crate::FrontLineEdge],
+        band: crate::HeadquartersDistanceBand,
+    ) -> bool {
+        if edges.is_empty()
+            || self.control_at(coordinate) != Some(TerritorialControl::Controlled(unit.faction()))
+            || !self
+                .map
+                .get(coordinate)
+                .is_some_and(|tile| tile.is_traversable())
+            || (coordinate != unit.position()
+                && self
+                    .remaining_capacity(coordinate, unit.faction())
+                    .is_none_or(|capacity| capacity.value() < unit.stack_cost().value()))
+        {
+            return false;
+        }
+        let friendly_distance = edges
+            .iter()
+            .map(|edge| coordinate.distance_to(edge.friendly()))
+            .min()
+            .unwrap_or(u64::MAX);
+        let opposing_distance = edges
+            .iter()
+            .map(|edge| coordinate.distance_to(edge.opposing()))
+            .min()
+            .unwrap_or(0);
+        band.contains(friendly_distance) && friendly_distance < opposing_distance
+    }
+
+    fn headquarters_destination_has_reserved_capacity(
+        &self,
+        unit: &Unit,
+        coordinate: MicroHexCoord,
+        reservations: &BTreeMap<MicroHexCoord, u16>,
+    ) -> bool {
+        coordinate == unit.position()
+            || self
+                .remaining_capacity(coordinate, unit.faction())
+                .is_some_and(|capacity| {
+                    capacity.value()
+                        >= unit
+                            .stack_cost()
+                            .value()
+                            .saturating_add(reservations.get(&coordinate).copied().unwrap_or(0))
+                })
+    }
+
+    fn process_pending_headquarters_positioning(&mut self) -> Vec<UnitId> {
+        let pending = std::mem::take(&mut self.pending_headquarters_positioning);
+        let pending_units = pending
+            .iter()
+            .filter_map(|formation_id| self.oob.formation(*formation_id))
+            .filter_map(FormationRecord::hq_unit)
+            .collect::<BTreeSet<_>>();
+        let mut reservations = BTreeMap::<MicroHexCoord, u16>::new();
+        for order in self
+            .orders
+            .values()
+            .filter(|order| order.status().is_active())
+        {
+            let Some(unit) = self.units.get(&order.unit_id()) else {
+                continue;
+            };
+            let Some(destination) = order.destination() else {
+                continue;
+            };
+            if unit.role() == UnitRole::Headquarters
+                && !pending_units.contains(&unit.id())
+                && destination != unit.position()
+            {
+                let reserved = reservations.entry(destination).or_default();
+                *reserved = reserved.saturating_add(unit.stack_cost().value());
+            }
+        }
+        let mut changed = Vec::new();
+        for formation_id in pending {
+            #[cfg(test)]
+            {
+                *self.headquarters_positioning_work_count =
+                    self.headquarters_positioning_work_count.saturating_add(1);
+            }
+            let Some(record) = self.oob.formation(formation_id) else {
+                continue;
+            };
+            let Some(unit_id) = record.hq_unit() else {
+                continue;
+            };
+            let Some(desired_band) = self.headquarters_positioning_policy.desired(record.kind())
+            else {
+                continue;
+            };
+            let Some(acceptable_band) = self
+                .headquarters_positioning_policy
+                .acceptable(record.kind())
+            else {
+                continue;
+            };
+            let Some((responsibility_revision, edges)) =
+                self.headquarters_responsibility(formation_id)
+            else {
+                if self.clear_owned_headquarters_movement_plan(unit_id, formation_id) {
+                    changed.push(unit_id);
+                } else if let Some((destination, cost)) = self
+                    .orders
+                    .get(&unit_id)
+                    .filter(|plan| plan.status().is_active())
+                    .and_then(|plan| plan.destination())
+                    .zip(
+                        self.units
+                            .get(&unit_id)
+                            .map(|unit| unit.stack_cost().value()),
+                    )
+                {
+                    let reserved = reservations.entry(destination).or_default();
+                    *reserved = reserved.saturating_add(cost);
+                }
+                continue;
+            };
+            let Some(unit) = self.units.get(&unit_id).cloned() else {
+                continue;
+            };
+            let manual = self
+                .headquarters_manual_preferences
+                .get(&formation_id)
+                .copied()
+                .filter(|coordinate| {
+                    self.headquarters_position_is_acceptable(
+                        &unit,
+                        *coordinate,
+                        &edges,
+                        acceptable_band,
+                    ) && self.headquarters_destination_has_reserved_capacity(
+                        &unit,
+                        *coordinate,
+                        &reservations,
+                    )
+                });
+            if manual.is_none() {
+                self.headquarters_manual_preferences.remove(&formation_id);
+            }
+
+            let preserved_destination = self
+                .orders
+                .get(&unit_id)
+                .filter(|plan| plan.status().is_active())
+                .and_then(|plan| {
+                    let destination = plan.destination()?;
+                    (self.headquarters_position_is_acceptable(
+                        &unit,
+                        destination,
+                        &edges,
+                        acceptable_band,
+                    ) && self.headquarters_destination_has_reserved_capacity(
+                        &unit,
+                        destination,
+                        &reservations,
+                    ) && match plan.source() {
+                        MovementPlanSource::Direct | MovementPlanSource::GroupArea => true,
+                        MovementPlanSource::HeadquartersPositioning {
+                            formation_id: source,
+                            ..
+                        } => source == formation_id,
+                        MovementPlanSource::FrontLine { .. } => false,
+                    })
+                    .then_some(destination)
+                });
+            if let Some(destination) = preserved_destination {
+                let reserved = reservations.entry(destination).or_default();
+                *reserved = reserved.saturating_add(unit.stack_cost().value());
+                continue;
+            }
+            if self.clear_invalid_headquarters_movement_plan(unit_id) {
+                changed.push(unit_id);
+            }
+            if self.headquarters_position_is_acceptable(
+                &unit,
+                unit.position(),
+                &edges,
+                acceptable_band,
+            ) {
+                continue;
+            }
+            let mut candidates = self
+                .control()
+                .filter_map(|(coordinate, control)| {
+                    if control != TerritorialControl::Controlled(unit.faction())
+                        || !self.headquarters_position_is_acceptable(
+                            &unit,
+                            coordinate,
+                            &edges,
+                            acceptable_band,
+                        )
+                        || !self.headquarters_destination_has_reserved_capacity(
+                            &unit,
+                            coordinate,
+                            &reservations,
+                        )
+                    {
+                        return None;
+                    }
+                    let front_distance = edges
+                        .iter()
+                        .map(|edge| coordinate.distance_to(edge.friendly()))
+                        .min()
+                        .unwrap_or(u64::MAX);
+                    let centrality = edges
+                        .iter()
+                        .map(|edge| coordinate.distance_to(edge.friendly()))
+                        .sum::<u64>();
+                    Some((
+                        (desired_band.penalty(front_distance), centrality, coordinate),
+                        coordinate,
+                    ))
+                })
+                .collect::<Vec<_>>();
+            candidates.sort_unstable_by_key(|(score, _)| *score);
+            let candidates = manual
+                .into_iter()
+                .chain(candidates.into_iter().map(|(_, coordinate)| coordinate))
+                .filter(|coordinate| *coordinate != unit.position())
+                .collect::<Vec<_>>();
+            let mut selected = None;
+            for destination in candidates {
+                #[cfg(test)]
+                {
+                    *self.headquarters_positioning_route_search_count = self
+                        .headquarters_positioning_route_search_count
+                        .saturating_add(1);
+                }
+                if let Ok(RoutePlan::Found(route)) =
+                    crate::movement::plan_front_line_deployment_route(self, unit_id, destination)
+                {
+                    selected = Some((destination, route));
+                    break;
+                }
+            }
+            let Some((destination, route)) = selected else {
+                continue;
+            };
+            let revision = self
+                .orders
+                .get(&unit_id)
+                .map_or(1, |order| order.revision().saturating_add(1));
+            self.orders.insert(
+                unit_id,
+                MovementOrder::new(
+                    unit_id,
+                    destination,
+                    route,
+                    self.clock.elapsed(),
+                    revision,
+                    UnitEntryCause::HeadquartersPositioning,
+                    MovementPlanSource::HeadquartersPositioning {
+                        formation_id,
+                        responsibility_revision,
+                    },
+                ),
+            );
+            self.active_movement_order_ids.insert(unit_id);
+            self.recovery_candidates.remove(&unit_id);
+            let reserved = reservations.entry(destination).or_default();
+            *reserved = reserved.saturating_add(unit.stack_cost().value());
+            changed.push(unit_id);
+        }
+        changed.sort_unstable();
+        changed.dedup();
+        changed
     }
 
     #[cfg(test)]
@@ -1543,9 +2856,11 @@ impl GameState {
     }
 
     fn refresh_front_line_operational_revision(&mut self) {
-        let revision = self.oob.operational_revision_at(self.clock.elapsed());
-        if revision != self.front_line_operational_revision {
-            self.front_line_operational_revision = revision;
+        let boundary_revision = self.oob.operational_revision_at(self.clock.elapsed());
+        if boundary_revision != self.observed_oob_operational_boundary_revision {
+            self.observed_oob_operational_boundary_revision = boundary_revision;
+            self.operational_membership_revision =
+                self.operational_membership_revision.saturating_add(1);
             self.mark_all_front_lines_pending(FrontLineReconcileRequest::membership());
         }
     }
@@ -1804,7 +3119,7 @@ impl GameState {
                             && self.units.get(&unit_id).is_some_and(|unit| {
                                 unit.faction() == order.owning_faction()
                                     && unit.role() == crate::UnitRole::Battalion
-                                    && unit.is_on_map()
+                                    && unit.may_manoeuvre()
                             })
                     })
             })
@@ -1818,21 +3133,74 @@ impl GameState {
     fn reconcile_front_line_deployment(
         &mut self,
         order_id: FrontLineOrderId,
-        _request: FrontLineReconcileRequest,
+        request: FrontLineReconcileRequest,
     ) -> Vec<UnitId> {
         #[cfg(test)]
         {
             *self.front_line_reconciliation_work_count =
                 self.front_line_reconciliation_work_count.saturating_add(1);
         }
-        let Some(order) = self.front_line_order(order_id) else {
+        let Some(commanding_formation) = self
+            .front_line_order(order_id)
+            .map(FrontLineOrder::commanding_formation)
+        else {
             return Vec::new();
         };
+        let prior_participants = self
+            .front_line_order(order_id)
+            .expect("validated order exists")
+            .participating_formations()
+            .to_vec();
+        let previous_effective = request
+            .projection
+            .then(|| {
+                self.effective_front_line_cache
+                    .get(&order_id)
+                    .map(|cached| cached.result.clone())
+            })
+            .flatten();
+        let mut participation_changed = false;
+        if self
+            .oob
+            .formation(commanding_formation)
+            .is_some_and(|formation| formation.kind() == FormationKind::ArmyCorps)
+        {
+            let eligible = self
+                .front_line_eligible_subordinates_for_formation(commanding_formation)
+                .into_iter()
+                .collect::<BTreeSet<_>>();
+            let retained = self
+                .front_line_order(order_id)
+                .expect("validated order exists")
+                .participating_formations()
+                .iter()
+                .copied()
+                .filter(|formation| eligible.contains(formation))
+                .collect::<Vec<_>>();
+            if self
+                .front_line_orders
+                .get_mut(&order_id)
+                .expect("validated order exists")
+                .replace_participation(retained)
+            {
+                participation_changed = true;
+                self.front_line_revision = self.front_line_revision.saturating_add(1);
+                self.front_line_sector_partition_cache.remove(&order_id);
+            }
+        }
+        if request.membership || participation_changed {
+            self.pending_headquarters_positioning
+                .extend(prior_participants.iter().copied());
+            self.schedule_headquarters_for_order(order_id);
+        }
+        let order = self
+            .front_line_order(order_id)
+            .expect("validated order remains present");
         let faction = order.owning_faction();
         let formation = order.commanding_formation();
         let order_revision = order.revision();
         let control_revision = self.control_revision;
-        let operational_revision = self.oob.operational_revision_at(self.clock.elapsed());
+        let operational_revision = self.operational_membership_revision;
         let old_unit_ids = order.deployment().unit_ids().to_vec();
         let old_assignments = order.deployment().assignments().to_vec();
         let policy_version = order.deployment().policy_version();
@@ -1844,37 +3212,86 @@ impl GameState {
             }
         }
 
-        let mut roster = self
+        let is_shared_corps_front = self
             .oob
-            .effective_descendant_unit_ids(formation, self.clock.elapsed())
-            .into_iter()
-            .filter(|unit_id| {
-                self.units.get(unit_id).is_some_and(|unit| {
-                    unit.faction() == faction
-                        && unit.role() == crate::UnitRole::Battalion
-                        && unit.is_on_map()
-                })
-            })
-            .collect::<Vec<_>>();
-        roster.sort_unstable();
+            .formation(formation)
+            .is_some_and(|record| record.kind() == FormationKind::ArmyCorps);
+        let mut roster = if is_shared_corps_front {
+            Vec::new()
+        } else {
+            self.effective_operational_manoeuvre_battalion_ids(formation)
+        };
+        let mut unit_sector_ranges = BTreeMap::<UnitId, (usize, usize)>::new();
+        let effective = self.rebuildable_effective_front_line(order_id);
+        if request.projection
+            && previous_effective
+                .as_ref()
+                .is_none_or(|previous| previous != &effective)
+        {
+            self.pending_headquarters_positioning
+                .extend(prior_participants.iter().copied());
+            self.schedule_headquarters_for_order(order_id);
+        }
         let positions_result = if policy_version != crate::FrontLineDeploymentPolicyVersion::CURRENT
         {
             Err(EffectiveFrontLineUnresolvedReason::UnsupportedDeploymentPolicy(policy_version))
         } else {
-            match self.rebuildable_effective_front_line(order_id) {
-                EffectiveFrontLineResult::Resolved { edges, .. } => {
-                    let mut seen = BTreeSet::new();
-                    let positions = edges
-                        .into_iter()
-                        .filter_map(|edge| seen.insert(edge.friendly()).then_some(edge.friendly()))
-                        .collect::<Vec<_>>();
-                    if positions.is_empty() {
+            match &effective {
+                EffectiveFrontLineResult::Resolved { .. } => {
+                    let friendly_positions = self
+                        .friendly_front_line_positions(order_id, &effective)
+                        .unwrap_or_default();
+                    if friendly_positions.is_empty() {
                         Err(EffectiveFrontLineUnresolvedReason::NoConnectedBoundaryPath)
                     } else {
+                        let positions = if is_shared_corps_front {
+                            friendly_positions
+                                .into_iter()
+                                .filter(|coordinate| {
+                                    self.map
+                                        .get(*coordinate)
+                                        .is_some_and(|tile| tile.is_traversable())
+                                })
+                                .collect::<Vec<_>>()
+                        } else {
+                            friendly_positions
+                        };
+                        if is_shared_corps_front
+                            && let Some(subordinate_rosters) =
+                                self.front_line_subordinate_roster_signature(order_id)
+                        {
+                            if let Some(Ok(partition)) = self
+                                .rebuildable_front_line_sector_partition(
+                                    order_id,
+                                    &positions,
+                                    &subordinate_rosters,
+                                )
+                            {
+                                let subordinate_units =
+                                    subordinate_rosters.into_iter().collect::<BTreeMap<_, _>>();
+                                for sector in partition.sectors().iter().copied() {
+                                    let range = (sector.frontage_start(), sector.frontage_end());
+                                    if let Some(unit_ids) =
+                                        subordinate_units.get(&sector.direct_subordinate())
+                                    {
+                                        for unit_id in unit_ids.iter().copied() {
+                                            unit_sector_ranges.insert(unit_id, range);
+                                            roster.push(unit_id);
+                                        }
+                                    }
+                                }
+                                roster.sort_unstable();
+                                roster.dedup();
+                            }
+                        } else if !is_shared_corps_front {
+                            for unit_id in &roster {
+                                unit_sector_ranges.insert(*unit_id, (0, positions.len()));
+                            }
+                        }
                         Ok(positions)
                     }
                 }
-                EffectiveFrontLineResult::Unresolved { reason, .. } => Err(reason),
+                EffectiveFrontLineResult::Unresolved { reason, .. } => Err(*reason),
             }
         };
         let positions = match positions_result {
@@ -2019,6 +3436,12 @@ impl GameState {
             })
             .collect::<Vec<_>>();
         let ready_ids = ready.iter().copied().collect::<BTreeSet<_>>();
+        let mut ready_counts_by_sector = BTreeMap::<(usize, usize), usize>::new();
+        for unit_id in &ready {
+            if let Some(range) = unit_sector_ranges.get(unit_id).copied() {
+                *ready_counts_by_sector.entry(range).or_default() += 1;
+            }
+        }
 
         // Units that cannot currently redeploy retain only a slot they already
         // physically occupy. Rear-area routed, engaged, and manually directed
@@ -2028,10 +3451,16 @@ impl GameState {
             .copied()
             .filter(|unit_id| !ready_ids.contains(unit_id))
         {
+            let Some((sector_start, sector_end)) = unit_sector_ranges.get(&unit_id).copied() else {
+                continue;
+            };
             let Some(position_index) = self
                 .units
                 .get(&unit_id)
                 .and_then(|unit| position_indices.get(&unit.position()).copied())
+                .filter(|position_index| {
+                    *position_index >= sector_start && *position_index < sector_end
+                })
             else {
                 continue;
             };
@@ -2055,12 +3484,27 @@ impl GameState {
         // choose a destination. Without this first pass, a lower UnitId that
         // needs reassignment could consume a later unit's valid slot and cause
         // needless assignment churn and route searches.
-        let ready_count = ready.len();
+        let mut ready_seen_by_sector = BTreeMap::<(usize, usize), usize>::new();
         let mut units_requiring_assignment = Vec::new();
-        for (unit_index, unit_id) in ready.into_iter().enumerate() {
+        for unit_id in ready {
+            let Some((sector_start, sector_end)) = unit_sector_ranges.get(&unit_id).copied() else {
+                continue;
+            };
+            let unit_index = ready_seen_by_sector
+                .entry((sector_start, sector_end))
+                .and_modify(|count| *count = count.saturating_add(1))
+                .or_insert(1)
+                .saturating_sub(1);
+            let ready_count = ready_counts_by_sector
+                .get(&(sector_start, sector_end))
+                .copied()
+                .unwrap_or(1);
             let old_position_index = old_assignments_by_unit
                 .get(&unit_id)
-                .and_then(|assignment| position_indices.get(&assignment.target()).copied());
+                .and_then(|assignment| position_indices.get(&assignment.target()).copied())
+                .filter(|position_index| {
+                    *position_index >= sector_start && *position_index < sector_end
+                });
             let mut preserved = false;
             if let Some(old_position_index) = old_position_index
                 && let Some(old_assignment) = old_assignments_by_unit.get(&unit_id).copied()
@@ -2109,30 +3553,50 @@ impl GameState {
                 }
             }
             if !preserved {
-                units_requiring_assignment.push((unit_index, unit_id, old_position_index));
+                units_requiring_assignment.push((
+                    unit_index,
+                    ready_count,
+                    unit_id,
+                    old_position_index,
+                    sector_start,
+                    sector_end,
+                ));
             }
         }
 
-        for (unit_index, unit_id, old_position_index) in units_requiring_assignment {
-            if slots.is_empty() {
-                occupancy_dependencies.extend(positions.iter().copied());
+        for (unit_index, ready_count, unit_id, old_position_index, sector_start, sector_end) in
+            units_requiring_assignment
+        {
+            if sector_start >= sector_end {
                 continue;
             }
-            let ideal = (unit_index
-                .saturating_mul(2)
-                .saturating_add(1)
-                .saturating_mul(positions.len()))
-                / ready_count.saturating_mul(2).max(1);
+            let sector_len = sector_end.saturating_sub(sector_start);
+            let ideal = sector_start.saturating_add(
+                (unit_index
+                    .saturating_mul(2)
+                    .saturating_add(1)
+                    .saturating_mul(sector_len))
+                    / ready_count.saturating_mul(2).max(1),
+            );
             let mut candidates = bounded_front_line_slot_candidates(
                 &slots,
                 ideal,
+                sector_start,
+                sector_end,
                 maximum_capacity,
                 FRONT_LINE_ROUTE_CANDIDATE_LIMIT,
             );
+            if candidates.is_empty() {
+                occupancy_dependencies.extend(positions[sector_start..sector_end].iter().copied());
+                continue;
+            }
             if let Some(current_position_index) = self
                 .units
                 .get(&unit_id)
                 .and_then(|unit| position_indices.get(&unit.position()).copied())
+                .filter(|position_index| {
+                    *position_index >= sector_start && *position_index < sector_end
+                })
                 && !candidates
                     .iter()
                     .any(|(_, slot)| slot.position_index == current_position_index)
@@ -2264,7 +3728,9 @@ impl GameState {
                 && plan.status().is_active()
             {
                 match plan.source() {
-                    MovementPlanSource::Direct | MovementPlanSource::GroupArea => continue,
+                    MovementPlanSource::Direct
+                    | MovementPlanSource::GroupArea
+                    | MovementPlanSource::HeadquartersPositioning { .. } => continue,
                     MovementPlanSource::FrontLine {
                         order_id: source, ..
                     } if source == order_id
@@ -2618,7 +4084,7 @@ impl GameState {
                         reason: GroupUnitFailureReason::AlreadyEngaged,
                     })
                 }
-                Some(unit) if !unit.is_on_map() => result.unassigned.push(GroupUnitFailure {
+                Some(unit) if !unit.may_manoeuvre() => result.unassigned.push(GroupUnitFailure {
                     unit_id,
                     reason: GroupUnitFailureReason::CannotMove,
                 }),
@@ -2660,7 +4126,20 @@ impl GameState {
         }
         let mut feasible = Vec::new();
         for (unit_id, _, _) in known {
-            let Ok(area) = reachable_area(self, unit_id, config.maximum_planning_horizon) else {
+            let area = if self
+                .units
+                .get(&unit_id)
+                .is_some_and(|unit| unit.role() == UnitRole::Headquarters)
+            {
+                crate::movement::reachable_friendly_area(
+                    self,
+                    unit_id,
+                    config.maximum_planning_horizon,
+                )
+            } else {
+                reachable_area(self, unit_id, config.maximum_planning_horizon)
+            };
+            let Ok(area) = area else {
                 result.unassigned.push(GroupUnitFailure {
                     unit_id,
                     reason: GroupUnitFailureReason::CannotMove,
@@ -2735,6 +4214,7 @@ impl GameState {
             match command_result {
                 accepted @ (CommandResult::MovementPlanReplaced { .. }
                 | CommandResult::MovementWaypointAppended { .. }) => {
+                    self.note_manual_headquarters_destination(unit_id, destination);
                     result.assigned.push(GroupUnitAssignment {
                         unit_id,
                         destination,
@@ -2817,11 +4297,12 @@ impl GameState {
         let Some(unit) = self.units.get(&unit_id) else {
             return CommandResult::UnknownUnit(unit_id);
         };
-        if !unit.is_on_map() {
+        if !unit.may_manoeuvre() {
             return CommandResult::UnitDefeated(unit_id);
         }
         let origin = unit.position();
         let moving_faction = unit.faction();
+        let is_headquarters = unit.role() == UnitRole::Headquarters;
 
         if destination == origin {
             return CommandResult::InvalidWaypoint {
@@ -2873,7 +4354,17 @@ impl GameState {
             }
         }
 
-        let plan = plan_route(self, unit_id, destination, crate::UNBOUNDED_ROUTE_HORIZON);
+        let plan = if is_headquarters {
+            crate::movement::plan_friendly_route_from(
+                self,
+                unit_id,
+                origin,
+                destination,
+                crate::UNBOUNDED_ROUTE_HORIZON,
+            )
+        } else {
+            plan_route(self, unit_id, destination, crate::UNBOUNDED_ROUTE_HORIZON)
+        };
         match plan {
             Err(_) => CommandResult::UnknownUnit(unit_id),
             Ok(RoutePlan::InvalidDestination { reason, .. }) => CommandResult::InvalidDestination {
@@ -2934,9 +4425,10 @@ impl GameState {
         let Some(unit) = self.units.get(&unit_id) else {
             return CommandResult::UnknownUnit(unit_id);
         };
-        if !unit.is_on_map() {
+        if !unit.may_manoeuvre() {
             return CommandResult::UnitDefeated(unit_id);
         }
+        let is_headquarters = unit.role() == UnitRole::Headquarters;
         let origin = self
             .orders
             .get(&unit_id)
@@ -2957,13 +4449,24 @@ impl GameState {
         if let Some(result) = self.destination_rejection(unit_id, destination) {
             return result;
         }
-        match plan_route_from(
-            self,
-            unit_id,
-            origin,
-            destination,
-            crate::UNBOUNDED_ROUTE_HORIZON,
-        ) {
+        let route = if is_headquarters {
+            crate::movement::plan_friendly_route_from(
+                self,
+                unit_id,
+                origin,
+                destination,
+                crate::UNBOUNDED_ROUTE_HORIZON,
+            )
+        } else {
+            plan_route_from(
+                self,
+                unit_id,
+                origin,
+                destination,
+                crate::UNBOUNDED_ROUTE_HORIZON,
+            )
+        };
+        match route {
             Err(_) => CommandResult::UnknownUnit(unit_id),
             Ok(RoutePlan::InvalidDestination { reason, .. }) => CommandResult::InvalidDestination {
                 unit_id,
@@ -3255,7 +4758,7 @@ impl GameState {
                 }
                 Some(unit)
                     if unit.faction() != attacking_faction
-                        || !unit.combat_profile().may_initiate()
+                        || !unit.may_initiate_combat()
                         || unit.position() != participant.origin()
                         || HexDirection::from_origin(target, participant.origin())
                             != participant.axis()
@@ -3291,7 +4794,7 @@ impl GameState {
                 }
                 Some(unit)
                     if unit.faction() != defending_faction
-                        || !unit.combat_profile().may_initiate()
+                        || !unit.may_initiate_combat()
                         || unit.position() != target
                         || self.engagements.get(&participant.unit_id()) != Some(&combat_id) =>
                 {
@@ -3393,16 +4896,24 @@ impl GameState {
             let index = u32::try_from(index).unwrap_or(u32::MAX);
             let org_loss = organisation / count + u32::from(index < organisation % count);
             let strength_loss = strength / count + u32::from(index < strength % count);
-            let materially_changed = self.units.get_mut(&unit_id).is_some_and(|unit| {
-                let before = (unit.organisation(), unit.strength(), unit.disposition());
-                unit.apply_combat_losses(
-                    org_loss.min(u32::from(u16::MAX)) as u16,
-                    strength_loss.min(u32::from(u16::MAX)) as u16,
-                );
-                before != (unit.organisation(), unit.strength(), unit.disposition())
-            });
+            let (materially_changed, manoeuvre_roster_changed) =
+                self.units.get_mut(&unit_id).map_or((false, false), |unit| {
+                    let before = (unit.organisation(), unit.strength(), unit.disposition());
+                    let represented_before = unit_represents_manoeuvre_strength(unit);
+                    unit.apply_combat_losses(
+                        org_loss.min(u32::from(u16::MAX)) as u16,
+                        strength_loss.min(u32::from(u16::MAX)) as u16,
+                    );
+                    (
+                        before != (unit.organisation(), unit.strength(), unit.disposition()),
+                        represented_before != unit_represents_manoeuvre_strength(unit),
+                    )
+                });
             if materially_changed {
                 self.unit_state_revision = self.unit_state_revision.saturating_add(1);
+            }
+            if manoeuvre_roster_changed {
+                self.note_manoeuvre_roster_change(unit_id);
             }
             self.refresh_recovery_candidate(unit_id);
         }
@@ -3592,10 +5103,14 @@ impl GameState {
     }
 
     fn defeat_unit(&mut self, unit_id: UnitId) {
-        let Some((coordinate, faction)) = self
-            .units
-            .get(&unit_id)
-            .map(|unit| (unit.position(), unit.faction()))
+        let Some((coordinate, faction, represented_before)) =
+            self.units.get(&unit_id).map(|unit| {
+                (
+                    unit.position(),
+                    unit.faction(),
+                    unit_represents_manoeuvre_strength(unit),
+                )
+            })
         else {
             return;
         };
@@ -3613,6 +5128,9 @@ impl GameState {
         self.clear_order_for_engagement(unit_id);
         if let Some(unit) = self.units.get_mut(&unit_id) {
             unit.mark_defeated();
+        }
+        if represented_before {
+            self.note_manoeuvre_roster_change(unit_id);
         }
         self.recovery_candidates.remove(&unit_id);
         self.unit_state_revision = self.unit_state_revision.saturating_add(1);
@@ -3892,10 +5410,34 @@ impl GameState {
             return true;
         }
 
-        if self
-            .enter_unit_coordinate(unit_id, current, next, entry_cause)
-            .is_err()
-        {
+        if let Err(rejection) = self.enter_unit_coordinate(unit_id, current, next, entry_cause) {
+            if matches!(
+                rejection,
+                UnitEntryRejection::HeadquartersDestinationNotFriendly { .. }
+            ) {
+                let source = self
+                    .orders
+                    .get(&unit_id)
+                    .map_or(MovementPlanSource::Direct, MovementOrder::source);
+                if let Some(order) = self.orders.get_mut(&unit_id) {
+                    order.clear();
+                }
+                self.active_movement_order_ids.remove(&unit_id);
+                self.refresh_recovery_candidate(unit_id);
+                let formation_id = match source {
+                    MovementPlanSource::HeadquartersPositioning { formation_id, .. } => {
+                        Some(formation_id)
+                    }
+                    _ => self
+                        .oob
+                        .hq_formation_for_unit(unit_id)
+                        .map(FormationRecord::id),
+                };
+                if let Some(formation_id) = formation_id {
+                    self.pending_headquarters_positioning.insert(formation_id);
+                }
+                return true;
+            }
             if entry_cause == UnitEntryCause::FrontlineDeployment {
                 if let Some(order) = self.orders.get_mut(&unit_id) {
                     order.clear();
@@ -3959,12 +5501,21 @@ impl GameState {
             }
             return;
         };
-        let plan = match source {
-            MovementPlanSource::FrontLine { .. } => {
-                crate::movement::plan_front_line_deployment_route(self, unit_id, destination)
-            }
-            MovementPlanSource::Direct | MovementPlanSource::GroupArea => {
-                plan_route(self, unit_id, destination, crate::UNBOUNDED_ROUTE_HORIZON)
+        let is_headquarters = self
+            .units
+            .get(&unit_id)
+            .is_some_and(|unit| unit.role() == UnitRole::Headquarters);
+        let plan = if is_headquarters {
+            crate::movement::plan_front_line_deployment_route(self, unit_id, destination)
+        } else {
+            match source {
+                MovementPlanSource::FrontLine { .. }
+                | MovementPlanSource::HeadquartersPositioning { .. } => {
+                    crate::movement::plan_front_line_deployment_route(self, unit_id, destination)
+                }
+                MovementPlanSource::Direct | MovementPlanSource::GroupArea => {
+                    plan_route(self, unit_id, destination, crate::UNBOUNDED_ROUTE_HORIZON)
+                }
             }
         };
         match plan {
@@ -4037,7 +5588,7 @@ impl GameState {
         let Some(unit) = self.units.get(&unit_id) else {
             return Err(UnitEntryRejection::UnknownUnit(unit_id));
         };
-        if !unit.is_on_map() {
+        if !unit.may_manoeuvre() {
             return Err(UnitEntryRejection::UnitDefeated(unit_id));
         }
         let actual_origin = unit.position();
@@ -4069,6 +5620,14 @@ impl GameState {
         let faction = unit.faction();
         let stack_cost = unit.stack_cost();
         let can_capture = unit.can_capture_territory();
+        if unit.role() == UnitRole::Headquarters
+            && control_before != TerritorialControl::Controlled(faction)
+        {
+            return Err(UnitEntryRejection::HeadquartersDestinationNotFriendly {
+                coordinate: destination,
+                control: control_before,
+            });
+        }
         if cause == UnitEntryCause::Retreat
             && control_before != TerritorialControl::Controlled(faction)
         {
@@ -4163,6 +5722,7 @@ impl GameState {
         if control_changed {
             self.control.insert(destination, control_after);
             self.control_revision = self.control_revision.saturating_add(1);
+            self.schedule_headquarters_affected_by_control_coordinate(destination);
             self.mark_all_front_lines_pending(FrontLineReconcileRequest::projection());
         }
 
@@ -4178,6 +5738,49 @@ impl GameState {
             control_revision: self.control_revision,
         })
     }
+}
+
+fn unit_represents_manoeuvre_strength(unit: &Unit) -> bool {
+    unit.role() == crate::UnitRole::Battalion
+        && unit.may_initiate_combat()
+        && unit.disposition() != UnitDisposition::Defeated
+        && unit.strength().value() > 0
+}
+
+fn next_u32_after(values: impl IntoIterator<Item = u32>) -> Option<u32> {
+    values
+        .into_iter()
+        .max()
+        .map_or(Some(1), |value| value.checked_add(1))
+}
+
+fn next_u64_after(values: impl IntoIterator<Item = u64>) -> Option<u64> {
+    values
+        .into_iter()
+        .max()
+        .map_or(Some(1), |value| value.checked_add(1))
+}
+
+fn allocate_u32_ids(start: Option<u32>, count: usize) -> Option<(Vec<u32>, Option<u32>)> {
+    let mut next = start;
+    let mut allocated = Vec::with_capacity(count);
+    for _ in 0..count {
+        let value = next?;
+        allocated.push(value);
+        next = value.checked_add(1);
+    }
+    Some((allocated, next))
+}
+
+fn allocate_u64_ids(start: Option<u64>, count: usize) -> Option<(Vec<u64>, Option<u64>)> {
+    let mut next = start;
+    let mut allocated = Vec::with_capacity(count);
+    for _ in 0..count {
+        let value = next?;
+        allocated.push(value);
+        next = value.checked_add(1);
+    }
+    Some((allocated, next))
 }
 
 fn aggregate_combat_value(
@@ -5913,6 +7516,8 @@ mod combat_tests {
         state
             .insert_unit(hq(3, FactionId::SideA, MicroHexCoord::new(-1, 0)))
             .unwrap();
+        assert!(state.unit(UnitId::new(3)).unwrap().may_manoeuvre());
+        assert!(!state.unit(UnitId::new(3)).unwrap().may_initiate_combat());
         state
             .insert_unit(unit(4, FactionId::SideA, MicroHexCoord::new(2, -1)))
             .unwrap();
@@ -7054,19 +8659,75 @@ mod unit_entry_policy_tests {
     }
 
     #[test]
-    fn headquarters_movement_does_not_capture_hostile_territory() {
+    fn headquarters_direct_movement_and_entry_reject_non_friendly_territory() {
         let mut state = movement_state(
             headquarters(1, FactionId::SideA, ORIGIN),
             TerritorialControl::Controlled(FactionId::SideB),
         );
-        let revision = state.control_revision();
-        issue_single_move(&mut state);
-        assert_eq!(state.unit(UnitId::new(1)).unwrap().position(), DESTINATION);
+        assert!(state.unit(UnitId::new(1)).unwrap().may_manoeuvre());
+        assert!(!state.unit(UnitId::new(1)).unwrap().may_initiate_combat());
         assert_eq!(
-            state.control_at(DESTINATION),
-            Some(TerritorialControl::Controlled(FactionId::SideB))
+            state.apply_command(&GameCommand::ReplaceMovementPlan {
+                unit_id: UnitId::new(1),
+                destination: DESTINATION,
+            }),
+            CommandResult::UnreachableDestination {
+                unit_id: UnitId::new(1),
+                destination: DESTINATION,
+            }
         );
-        assert_eq!(state.control_revision(), revision);
+        let before = state.clone();
+        assert_eq!(
+            state.enter_unit_coordinate(
+                UnitId::new(1),
+                ORIGIN,
+                DESTINATION,
+                UnitEntryCause::OrdinaryMovement,
+            ),
+            Err(UnitEntryRejection::HeadquartersDestinationNotFriendly {
+                coordinate: DESTINATION,
+                control: TerritorialControl::Controlled(FactionId::SideB),
+            })
+        );
+        assert_eq!(state, before);
+    }
+
+    #[test]
+    fn headquarters_direct_route_uses_a_friendly_detour() {
+        let target = MicroHexCoord::new(2, 0);
+        let hostile_shortcut = MicroHexCoord::new(1, 0);
+        let detour = [MicroHexCoord::new(0, 1), MicroHexCoord::new(1, 1)];
+        let mut state = GameState::new(map([ORIGIN, hostile_shortcut, target]
+            .into_iter()
+            .chain(detour)));
+        state
+            .insert_unit(headquarters(1, FactionId::SideA, ORIGIN))
+            .unwrap();
+        for coordinate in [ORIGIN, target].into_iter().chain(detour) {
+            state
+                .set_control(coordinate, TerritorialControl::Controlled(FactionId::SideA))
+                .unwrap();
+        }
+        state
+            .set_control(
+                hostile_shortcut,
+                TerritorialControl::Controlled(FactionId::SideB),
+            )
+            .unwrap();
+
+        assert!(matches!(
+            state.apply_command(&GameCommand::ReplaceMovementPlan {
+                unit_id: UnitId::new(1),
+                destination: target,
+            }),
+            CommandResult::MovementPlanReplaced { .. }
+        ));
+        let route = state.order(UnitId::new(1)).unwrap().remaining_path();
+        assert_eq!(route, [ORIGIN, detour[0], detour[1], target]);
+        assert!(!route.contains(&hostile_shortcut));
+        assert!(route.iter().all(|coordinate| {
+            state.control_at(*coordinate) == Some(TerritorialControl::Controlled(FactionId::SideA))
+        }));
     }
 
     #[test]

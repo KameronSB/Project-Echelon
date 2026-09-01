@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use bevy::{
     ecs::system::SystemParam,
     prelude::*,
@@ -21,6 +23,8 @@ const STACK_TRAY_HEADER_HEIGHT: f32 = 25.0;
 const STACK_TRAY_ROW_HEIGHT: f32 = 25.0;
 const STACK_TRAY_READINESS_HEIGHT: f32 = 50.0;
 const STACK_TRAY_OFFSET: Vec2 = Vec2::new(42.0, -24.0);
+const DOUBLE_CLICK_INTERVAL: Duration = Duration::from_millis(350);
+const DOUBLE_CLICK_DISTANCE: f32 = 8.0;
 
 pub(crate) struct MapSelectionPlugin;
 
@@ -35,16 +39,24 @@ pub(crate) struct MapHoverResolved;
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, SystemSet)]
 pub(crate) struct MapToolInputResolved;
 
+/// A selected Corps frontline has had first refusal on Ctrl-click assignment input.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, SystemSet)]
+pub(crate) struct FrontLineAssignmentResolved;
+
+/// Contextual direct map orders have been collected for the current frame.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, SystemSet)]
+pub(crate) struct ContextualOrderResolved;
+
 /// Screen-space combat markers and stack trays have current-frame positions and hit regions.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, SystemSet)]
 pub(crate) struct PointerUiGeometryResolved;
 
-/// Returns whether the active map tool owns movement preview and right-click input.
+/// Returns whether the active map tool owns the explicit movement preview.
 pub(crate) const fn map_tool_owns_movement(tool: crate::toolbar::ActiveMapTool) -> bool {
     matches!(tool, crate::toolbar::ActiveMapTool::Move)
 }
 
-/// Returns whether the active map tool owns attack preview and right-click input.
+/// Returns whether the active map tool owns the explicit attack preview.
 pub(crate) const fn map_tool_owns_attack(tool: crate::toolbar::ActiveMapTool) -> bool {
     matches!(tool, crate::toolbar::ActiveMapTool::Attack)
 }
@@ -54,9 +66,19 @@ impl Plugin for MapSelectionPlugin {
         app.init_resource::<MapSelection>()
             .init_resource::<DragSelection>()
             .init_resource::<StackTrayState>()
+            .init_resource::<HqDoubleClickState>()
+            .init_resource::<ContextualOrderFeedback>()
             .configure_sets(
                 PostUpdate,
-                (MapHoverResolved, MapToolInputResolved, SelectionResolved).chain(),
+                (
+                    PointerUiGeometryResolved,
+                    MapHoverResolved,
+                    FrontLineAssignmentResolved,
+                    MapToolInputResolved,
+                    SelectionResolved,
+                    ContextualOrderResolved,
+                )
+                    .chain(),
             )
             .add_systems(Startup, setup_selection)
             .add_systems(
@@ -71,13 +93,15 @@ impl Plugin for MapSelectionPlugin {
                 PostUpdate,
                 update_drag_selection_box
                     .after(PointerUiGeometryResolved)
+                    .before(MapHoverResolved)
                     .before(bevy::ui::UiSystems::Layout),
             )
             .add_systems(
                 PostUpdate,
                 select_stack_tray_row
                     .after(update_stack_tray)
-                    .before(MapHoverResolved),
+                    .before(MapHoverResolved)
+                    .in_set(PointerUiGeometryResolved),
             )
             .add_systems(
                 PostUpdate,
@@ -94,6 +118,7 @@ impl Plugin for MapSelectionPlugin {
                 (queue_movement_commands, update_selection_readout)
                     .chain()
                     .after(SelectionResolved)
+                    .in_set(ContextualOrderResolved)
                     .in_set(crate::clock::GameplayCommandCollection::Map),
             );
     }
@@ -223,6 +248,14 @@ impl MapSelection {
         &self.units
     }
 
+    pub(crate) fn clear_units(&mut self) {
+        self.units.clear();
+    }
+
+    pub(crate) fn set_selected(&mut self, coordinate: Option<MicroHexCoord>) {
+        self.selected = coordinate;
+    }
+
     #[cfg(test)]
     pub(crate) fn set_hovered(&mut self, coordinate: Option<MicroHexCoord>) {
         self.hovered = coordinate;
@@ -262,6 +295,94 @@ struct DragSelection {
     current: Option<Vec2>,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct HqClick {
+    unit: UnitId,
+    formation: ech_sim::FormationId,
+    coordinate: MicroHexCoord,
+    logical_pointer: Vec2,
+    elapsed: Duration,
+}
+
+/// Client-local click cadence. No pointer or wall-clock data crosses into simulation state.
+#[derive(Clone, Copy, Debug, Default, Resource)]
+struct HqDoubleClickState {
+    previous: Option<HqClick>,
+}
+
+impl HqDoubleClickState {
+    fn matching_click(
+        self,
+        coordinate: MicroHexCoord,
+        logical_pointer: Vec2,
+        elapsed: Duration,
+    ) -> Option<HqClick> {
+        let previous = self.previous?;
+        let within_time = elapsed
+            .checked_sub(previous.elapsed)
+            .is_some_and(|delta| delta <= DOUBLE_CLICK_INTERVAL);
+        let within_distance = previous.logical_pointer.distance_squared(logical_pointer)
+            <= DOUBLE_CLICK_DISTANCE * DOUBLE_CLICK_DISTANCE;
+        (previous.coordinate == coordinate && within_time && within_distance).then_some(previous)
+    }
+
+    fn remember(&mut self, click: HqClick) {
+        self.previous = Some(click);
+    }
+
+    fn clear(&mut self) {
+        self.previous = None;
+    }
+}
+
+/// Latest direct-map order collection result shown by the contextual command UI.
+#[derive(Clone, Debug, Default, Resource)]
+pub(crate) struct ContextualOrderFeedback {
+    message: String,
+    front_line: bool,
+    revision: u64,
+}
+
+impl ContextualOrderFeedback {
+    pub(crate) fn message(&self) -> &str {
+        &self.message
+    }
+
+    pub(crate) const fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub(crate) fn set(&mut self, message: impl Into<String>) {
+        let message = message.into();
+        if self.message != message || self.front_line {
+            self.message = message;
+            self.front_line = false;
+            self.revision = self.revision.saturating_add(1);
+        }
+    }
+
+    pub(crate) fn set_front_line(&mut self, message: impl Into<String>) {
+        let message = message.into();
+        if self.message != message || !self.front_line {
+            self.message = message;
+            self.front_line = true;
+            self.revision = self.revision.saturating_add(1);
+        }
+    }
+
+    pub(crate) const fn is_front_line(&self) -> bool {
+        self.front_line
+    }
+
+    fn clear(&mut self) {
+        if !self.message.is_empty() {
+            self.message.clear();
+            self.front_line = false;
+            self.revision = self.revision.saturating_add(1);
+        }
+    }
+}
+
 #[derive(SystemParam)]
 struct SelectionContext<'w> {
     formations: Option<ResMut<'w, crate::operational_ui::FormationSelection>>,
@@ -291,6 +412,46 @@ impl SelectionContext<'_> {
                 crate::toolbar::ToolbarContext::UnitSelection
             } else {
                 crate::toolbar::ToolbarContext::Hidden
+            });
+        }
+    }
+
+    fn activate_hq_selection(&mut self, preserve_front_line: bool) {
+        if !preserve_front_line && let Some(front_line) = self.front_line.as_deref_mut() {
+            front_line.cancel();
+            front_line.select_order(None);
+        }
+        if let Some(combat) = self.combat.as_deref_mut() {
+            combat.close();
+        }
+        if let Some(map_tool) = self.map_tool.as_deref_mut() {
+            *map_tool = crate::toolbar::ActiveMapTool::None;
+        }
+        if let Some(toolbar) = self.toolbar.as_deref_mut() {
+            toolbar.activate(if preserve_front_line {
+                crate::toolbar::ToolbarContext::FrontLineSelection
+            } else {
+                crate::toolbar::ToolbarContext::FormationSelection
+            });
+        }
+    }
+
+    fn activate_descendant_selection(&mut self, has_units: bool) {
+        if let Some(front_line) = self.front_line.as_deref_mut() {
+            front_line.cancel();
+            front_line.select_order(None);
+        }
+        if let Some(combat) = self.combat.as_deref_mut() {
+            combat.close();
+        }
+        if let Some(map_tool) = self.map_tool.as_deref_mut() {
+            *map_tool = crate::toolbar::ActiveMapTool::None;
+        }
+        if let Some(toolbar) = self.toolbar.as_deref_mut() {
+            toolbar.activate(if has_units {
+                crate::toolbar::ToolbarContext::UnitSelection
+            } else {
+                crate::toolbar::ToolbarContext::FormationSelection
             });
         }
     }
@@ -448,15 +609,22 @@ fn cursor_over_ui(
     cursor: Option<Vec2>,
     panel: &crate::oob_panel::OobPanelState,
     stack_tray: Option<&StackTrayState>,
+    command_cards: Option<&crate::command_cards::CorpsCommandCardPointerCapture>,
     ui: crate::ui_theme::UiScaleContext,
 ) -> bool {
     crate::operational_ui::cursor_over_operational_ui(cursor, panel, ui)
         || stack_tray.is_some_and(|tray| tray.blocks_map_pointer(cursor, ui))
+        || command_cards
+            .is_some_and(crate::command_cards::CorpsCommandCardPointerCapture::blocks_map_pointer)
 }
 
-fn apply_click(selection: &mut MapSelection, simulation: &SimulationResource, additive: bool) {
+fn click_occupant(
+    selection: &MapSelection,
+    simulation: &SimulationResource,
+    additive: bool,
+) -> Option<UnitId> {
     let coordinate = selection.hovered;
-    let occupant = coordinate.and_then(|coordinate| {
+    coordinate.and_then(|coordinate| {
         let occupants = simulation.state().occupants_at(coordinate);
         if occupants.is_empty() {
             return None;
@@ -469,7 +637,16 @@ fn apply_click(selection: &mut MapSelection, simulation: &SimulationResource, ad
             return Some(occupants[(index + occupants.len() - 1) % occupants.len()]);
         }
         stack_visible_unit(simulation, occupants, &selection.units)
-    });
+    })
+}
+
+fn apply_click(
+    selection: &mut MapSelection,
+    simulation: &SimulationResource,
+    additive: bool,
+) -> Option<UnitId> {
+    let coordinate = selection.hovered;
+    let occupant = click_occupant(selection, simulation, additive);
     selection.selected = coordinate;
     match occupant.and_then(|id| simulation.unit(id).map(|unit| (id, unit.faction()))) {
         Some((id, faction)) if additive => {
@@ -479,6 +656,49 @@ fn apply_click(selection: &mut MapSelection, simulation: &SimulationResource, ad
         None if !additive => selection.units.clear(),
         None => {}
     }
+    occupant
+}
+
+fn formation_for_hq(
+    simulation: &SimulationResource,
+    unit_id: UnitId,
+) -> Option<ech_sim::FormationId> {
+    simulation
+        .unit(unit_id)
+        .filter(|unit| unit.role() == UnitRole::Headquarters)
+        .and_then(|unit| simulation.state().oob().hq_formation_for_unit(unit.id()))
+        .filter(|formation| formation.is_active())
+        .map(ech_sim::FormationRecord::id)
+}
+
+fn select_physical_hq(
+    selection: &mut MapSelection,
+    simulation: &SimulationResource,
+    unit_id: UnitId,
+) -> Option<ech_sim::FormationId> {
+    let formation = formation_for_hq(simulation, unit_id)?;
+    let unit = simulation.unit(unit_id)?;
+    selection.set_selected(Some(unit.position()));
+    selection.units.replace(unit_id, unit.faction());
+    Some(formation)
+}
+
+/// Returns every represented Formation HQ on the hovered hex in stable unit-ID order.
+pub(crate) fn hovered_formation_hqs(
+    selection: &MapSelection,
+    simulation: &SimulationResource,
+) -> Vec<(UnitId, ech_sim::FormationId)> {
+    selection.hovered.map_or_else(Vec::new, |coordinate| {
+        simulation
+            .state()
+            .occupants_at(coordinate)
+            .iter()
+            .copied()
+            .filter_map(|unit_id| {
+                formation_for_hq(simulation, unit_id).map(|formation| (unit_id, formation))
+            })
+            .collect()
+    })
 }
 
 fn stack_visible_unit(
@@ -730,6 +950,7 @@ fn update_hovered_hex(
     panel: Res<crate::oob_panel::OobPanelState>,
     stack_tray: Option<Res<StackTrayState>>,
     combat_capture: Option<Res<crate::combat::CombatPointerCapture>>,
+    command_cards: Option<Res<crate::command_cards::CorpsCommandCardPointerCapture>>,
     toolbar_capture: Option<Res<crate::toolbar::ToolbarPointerCapture>>,
     ui_scale: Option<Res<bevy::ui::UiScale>>,
     simulation: Res<SimulationResource>,
@@ -754,6 +975,7 @@ fn update_hovered_hex(
                 Some(cursor),
                 &panel,
                 stack_tray.as_deref(),
+                command_cards.as_deref(),
                 crate::ui_theme::UiScaleContext::from_window(
                     window,
                     ui_scale.as_deref().map_or(1.0, |scale| scale.0),
@@ -777,6 +999,7 @@ fn update_drag_selection_box(
     panel: Res<crate::oob_panel::OobPanelState>,
     stack_tray: Option<Res<StackTrayState>>,
     combat_capture: Option<Res<crate::combat::CombatPointerCapture>>,
+    command_cards: Option<Res<crate::command_cards::CorpsCommandCardPointerCapture>>,
     front_line_capture: Option<Res<crate::frontline::FrontLinePointerCapture>>,
     front_line_tool: Option<Res<crate::frontline::FrontLineToolState>>,
     toolbar_capture: Option<Res<crate::toolbar::ToolbarPointerCapture>>,
@@ -795,6 +1018,9 @@ fn update_drag_selection_box(
     let over_ui = combat_capture
         .as_deref()
         .is_some_and(crate::combat::CombatPointerCapture::blocks_map_pointer)
+        || command_cards
+            .as_deref()
+            .is_some_and(crate::command_cards::CorpsCommandCardPointerCapture::blocks_map_pointer)
         || front_line_capture
             .as_deref()
             .is_some_and(|capture| capture.blocks_map_pointer())
@@ -804,7 +1030,13 @@ fn update_drag_selection_box(
         || toolbar_capture
             .as_deref()
             .is_some_and(crate::toolbar::ToolbarPointerCapture::blocks_map_pointer)
-        || cursor_over_ui(cursor, &panel, stack_tray.as_deref(), ui);
+        || cursor_over_ui(
+            cursor,
+            &panel,
+            stack_tray.as_deref(),
+            command_cards.as_deref(),
+            ui,
+        );
     if mouse.just_pressed(MouseButton::Left) && !over_ui {
         drag.start = cursor;
         drag.current = cursor;
@@ -840,6 +1072,7 @@ fn update_drag_selection_box(
 fn resolve_pointer_selection(
     mouse: Res<ButtonInput<MouseButton>>,
     keyboard: Res<ButtonInput<KeyCode>>,
+    time: Option<Res<Time<Real>>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     front_line_capture: Option<Res<crate::frontline::FrontLinePointerCapture>>,
@@ -847,10 +1080,12 @@ fn resolve_pointer_selection(
     simulation: Res<SimulationResource>,
     mut selection: ResMut<MapSelection>,
     mut drag: ResMut<DragSelection>,
+    mut double_click: ResMut<HqDoubleClickState>,
+    mut order_feedback: ResMut<ContextualOrderFeedback>,
     mut inspector: Option<ResMut<crate::operational_ui::InspectorState>>,
     mut context: SelectionContext,
 ) {
-    if mouse.just_pressed(MouseButton::Left)
+    if (mouse.just_pressed(MouseButton::Left) || mouse.just_released(MouseButton::Left))
         && front_line_capture
             .as_deref()
             .is_some_and(|capture| capture.blocks_map_pointer())
@@ -875,15 +1110,94 @@ fn resolve_pointer_selection(
         return;
     };
     let additive = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
+    let toggle_formation =
+        keyboard.pressed(KeyCode::ControlLeft) || keyboard.pressed(KeyCode::ControlRight);
     match scaled_pointer_release(start, end, ui) {
         PointerRelease::Click => {
-            apply_click(&mut selection, &simulation, additive);
-            if let Some(inspector) = inspector.as_deref_mut() {
-                inspector.focus_unit();
+            order_feedback.clear();
+            let elapsed = time.as_deref().map_or(Duration::ZERO, Time::elapsed);
+            let logical_pointer = ui.screen_to_ui(end).unwrap_or(end);
+            let remembered = selection.hovered.and_then(|coordinate| {
+                double_click
+                    .matching_click(coordinate, logical_pointer, elapsed)
+                    .filter(|click| {
+                        simulation
+                            .unit(click.unit)
+                            .is_some_and(|unit| unit.position() == coordinate)
+                            && formation_for_hq(&simulation, click.unit) == Some(click.formation)
+                    })
+            });
+            let occupant = remembered
+                .map(|click| click.unit)
+                .or_else(|| click_occupant(&selection, &simulation, additive));
+            let commanded_formation = occupant.and_then(|unit_id| {
+                select_physical_hq(&mut selection, &simulation, unit_id)
+                    .map(|formation| (unit_id, formation))
+            });
+            if let Some((hq_unit, formation)) = commanded_formation
+                && let Some(formations) = context.formations.as_deref_mut()
+            {
+                let Some(unit) = simulation.unit(hq_unit) else {
+                    return;
+                };
+                if remembered.is_some() {
+                    formations.select(formation);
+                    crate::operational_ui::select_descendant_units(
+                        formation,
+                        false,
+                        &simulation,
+                        &mut selection,
+                    );
+                    double_click.clear();
+                    if let Some(inspector) = inspector.as_deref_mut() {
+                        inspector.focus_unit();
+                    }
+                    context.activate_descendant_selection(!selection.units.is_empty());
+                    return;
+                }
+                let candidate =
+                    simulation.state().oob().formation(formation).is_some_and(
+                        crate::operational_ui::formation_is_corps_subordinate_candidate,
+                    );
+                if toggle_formation && candidate {
+                    formations.toggle_corps_candidate(
+                        formation,
+                        simulation.state().oob(),
+                        simulation.clock().elapsed(),
+                    );
+                } else {
+                    formations.select(formation);
+                }
+                double_click.remember(HqClick {
+                    unit: hq_unit,
+                    formation,
+                    coordinate: unit.position(),
+                    logical_pointer,
+                    elapsed,
+                });
+                if let Some(inspector) = inspector.as_deref_mut() {
+                    inspector.focus_formation();
+                }
+                let preserve_front_line = context.front_line.as_deref().is_some_and(|tool| {
+                    crate::frontline::selected_front_line_accepts_formation(
+                        tool,
+                        simulation.state(),
+                        formation,
+                    )
+                });
+                context.activate_hq_selection(preserve_front_line);
+            } else {
+                double_click.clear();
+                apply_click(&mut selection, &simulation, additive);
+                if let Some(inspector) = inspector.as_deref_mut() {
+                    inspector.focus_unit();
+                }
+                context.activate_unit_selection(!selection.units.is_empty());
             }
-            context.activate_unit_selection(!selection.units.is_empty());
         }
         PointerRelease::Box => {
+            double_click.clear();
+            order_feedback.clear();
             let Ok((camera, camera_transform)) = cameras.single() else {
                 return;
             };
@@ -911,6 +1225,124 @@ fn resolve_pointer_selection(
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct ContextualOrderResolution {
+    command: Option<GameCommand>,
+    feedback: String,
+}
+
+fn target_has_hostile_occupant(
+    simulation: &SimulationResource,
+    faction: FactionId,
+    target: MicroHexCoord,
+) -> bool {
+    simulation
+        .state()
+        .occupants_at(target)
+        .iter()
+        .any(|unit_id| {
+            simulation
+                .unit(*unit_id)
+                .is_none_or(|unit| unit.faction() != faction)
+        })
+}
+
+fn contextual_order_resolution(
+    selection: &MapSelection,
+    simulation: &SimulationResource,
+    target: MicroHexCoord,
+    append: bool,
+) -> ContextualOrderResolution {
+    let Some(faction) = selection.units.faction() else {
+        return ContextualOrderResolution {
+            command: None,
+            feedback: "Select a unit before issuing a direct map order.".to_owned(),
+        };
+    };
+
+    if target_has_hostile_occupant(simulation, faction, target) {
+        return attack_order_resolution(selection, simulation, target, "Contextual Attack");
+    }
+
+    movement_order_resolution(selection, target, append, "Contextual Move")
+}
+
+fn movement_order_resolution(
+    selection: &MapSelection,
+    target: MicroHexCoord,
+    append: bool,
+    label: &str,
+) -> ContextualOrderResolution {
+    let ids = selection.units.iter().collect::<Vec<_>>();
+    let command = if let Some(unit_id) = selection.single_selected_unit() {
+        if append {
+            GameCommand::AppendMovementWaypoint {
+                unit_id,
+                destination: target,
+            }
+        } else {
+            GameCommand::ReplaceMovementPlan {
+                unit_id,
+                destination: target,
+            }
+        }
+    } else {
+        GameCommand::IssueGroupAreaMove {
+            unit_ids: ids,
+            target,
+            append,
+        }
+    };
+    ContextualOrderResolution {
+        command: Some(command),
+        feedback: format!(
+            "{label} queued for target ({}, {}).",
+            target.q(),
+            target.r()
+        ),
+    }
+}
+
+fn attack_order_resolution(
+    selection: &MapSelection,
+    simulation: &SimulationResource,
+    target: MicroHexCoord,
+    label: &str,
+) -> ContextualOrderResolution {
+    let ids = selection.units.iter().collect::<Vec<_>>();
+    if simulation
+        .state()
+        .attack_eligibilities(&ids, target)
+        .iter()
+        .any(|(_, result)| result.is_ok())
+    {
+        return ContextualOrderResolution {
+            command: Some(GameCommand::IssueAttackOrder {
+                attacker_ids: ids,
+                target,
+            }),
+            feedback: format!(
+                "{label} queued for target ({}, {}).",
+                target.q(),
+                target.r()
+            ),
+        };
+    }
+    let headquarters_only = ids.iter().all(|unit_id| {
+        simulation
+            .unit(*unit_id)
+            .is_some_and(|unit| unit.role() == UnitRole::Headquarters)
+    });
+    ContextualOrderResolution {
+        command: None,
+        feedback: if headquarters_only {
+            "Headquarters may move, but cannot initiate combat against a hostile stack.".to_owned()
+        } else {
+            "No selected combat unit is eligible to attack that target.".to_owned()
+        },
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn queue_movement_commands(
     mouse: Res<ButtonInput<MouseButton>>,
@@ -919,6 +1351,7 @@ fn queue_movement_commands(
     panel: Res<crate::oob_panel::OobPanelState>,
     stack_tray: Option<Res<StackTrayState>>,
     combat_capture: Option<Res<crate::combat::CombatPointerCapture>>,
+    command_cards: Option<Res<crate::command_cards::CorpsCommandCardPointerCapture>>,
     front_line_tool: Option<Res<crate::frontline::FrontLineToolState>>,
     toolbar_capture: Option<Res<crate::toolbar::ToolbarPointerCapture>>,
     order_mode: Option<Res<crate::toolbar::ActiveMapTool>>,
@@ -926,11 +1359,15 @@ fn queue_movement_commands(
     selection: Res<MapSelection>,
     simulation: Option<Res<SimulationResource>>,
     mut queue: ResMut<CommandQueue>,
+    mut feedback: ResMut<ContextualOrderFeedback>,
 ) {
     if mouse.just_pressed(MouseButton::Right) {
         let blocked = combat_capture
             .as_deref()
             .is_some_and(crate::combat::CombatPointerCapture::blocks_map_pointer)
+            || command_cards.as_deref().is_some_and(
+                crate::command_cards::CorpsCommandCardPointerCapture::blocks_map_pointer,
+            )
             || toolbar_capture
                 .as_deref()
                 .is_some_and(crate::toolbar::ToolbarPointerCapture::blocks_map_pointer)
@@ -939,6 +1376,7 @@ fn queue_movement_commands(
                     window.cursor_position(),
                     &panel,
                     stack_tray.as_deref(),
+                    command_cards.as_deref(),
                     crate::ui_theme::UiScaleContext::from_window(
                         window,
                         ui_scale.as_deref().map_or(1.0, |scale| scale.0),
@@ -947,50 +1385,44 @@ fn queue_movement_commands(
             });
         if !blocked && let Some(destination) = selection.hovered {
             if selection.units.is_empty() {
+                feedback.set("Select a unit before issuing a direct map order.");
                 return;
             }
             let append =
                 keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
             let mode = order_mode.as_deref().copied().unwrap_or_default();
             match mode {
-                crate::toolbar::ActiveMapTool::None
-                | crate::toolbar::ActiveMapTool::FrontLineDraw
+                crate::toolbar::ActiveMapTool::FrontLineDraw
                 | crate::toolbar::ActiveMapTool::FrontLineEdit => {}
-                crate::toolbar::ActiveMapTool::Attack => {
-                    let ids = selection.units.iter().collect::<Vec<_>>();
-                    if let Some(simulation) = simulation.as_deref()
-                        && simulation
-                            .state()
-                            .attack_eligibilities(&ids, destination)
-                            .iter()
-                            .any(|(_, result)| result.is_ok())
-                    {
-                        queue.push(GameCommand::IssueAttackOrder {
-                            attacker_ids: ids,
-                            target: destination,
-                        });
+                crate::toolbar::ActiveMapTool::None => {
+                    let Some(simulation) = simulation.as_deref() else {
+                        return;
+                    };
+                    let resolution =
+                        contextual_order_resolution(&selection, simulation, destination, append);
+                    feedback.set(resolution.feedback);
+                    if let Some(command) = resolution.command {
+                        queue.push(command);
                     }
                 }
                 crate::toolbar::ActiveMapTool::Move => {
-                    queue.push(if let Some(unit_id) = selection.single_selected_unit() {
-                        if append {
-                            GameCommand::AppendMovementWaypoint {
-                                unit_id,
-                                destination,
-                            }
-                        } else {
-                            GameCommand::ReplaceMovementPlan {
-                                unit_id,
-                                destination,
-                            }
-                        }
-                    } else {
-                        GameCommand::IssueGroupAreaMove {
-                            unit_ids: selection.units.iter().collect(),
-                            target: destination,
-                            append,
-                        }
-                    });
+                    let resolution =
+                        movement_order_resolution(&selection, destination, append, "Move");
+                    feedback.set(resolution.feedback);
+                    if let Some(command) = resolution.command {
+                        queue.push(command);
+                    }
+                }
+                crate::toolbar::ActiveMapTool::Attack => {
+                    let Some(simulation) = simulation.as_deref() else {
+                        return;
+                    };
+                    let resolution =
+                        attack_order_resolution(&selection, simulation, destination, "Attack");
+                    feedback.set(resolution.feedback);
+                    if let Some(command) = resolution.command {
+                        queue.push(command);
+                    }
                 }
             }
         }
@@ -1003,6 +1435,7 @@ fn queue_movement_commands(
         for unit_id in selection.units.iter() {
             queue.push(GameCommand::ClearMovementPlan { unit_id });
         }
+        feedback.set("Halt queued for the selected units.");
     }
 }
 
@@ -1038,6 +1471,10 @@ fn selection_readout(selected: Option<MicroHexCoord>, elevation: Option<f32>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn preserve_frontline_for_hq(mut context: SelectionContext) {
+        context.activate_hq_selection(true);
+    }
     use ech_core::{Elevation, MicroHexMap, MicroHexTile, TerrainClass};
     use ech_sim::{GameState, MovementProfile, Unit};
 
@@ -1075,6 +1512,224 @@ mod tests {
         SimulationResource::new(state)
     }
 
+    #[test]
+    fn hq_target_resolution_finds_every_represented_formation() {
+        let simulation = SimulationResource::provisional();
+        assert_eq!(
+            formation_for_hq(&simulation, UnitId::new(1090)),
+            Some(ech_sim::FormationId::new(110))
+        );
+        assert_eq!(
+            formation_for_hq(&simulation, UnitId::new(1190)),
+            Some(ech_sim::FormationId::new(112))
+        );
+        assert_eq!(formation_for_hq(&simulation, UnitId::new(1001)), None);
+    }
+
+    #[test]
+    fn single_hq_selection_keeps_exact_physical_unit_then_descendants_are_explicit() {
+        let simulation = SimulationResource::provisional();
+        let mut selection = MapSelection::default();
+        selection.select_unit(UnitId::new(1001), FactionId::SideA, false);
+        selection.select_unit(UnitId::new(1002), FactionId::SideA, true);
+
+        assert_eq!(
+            select_physical_hq(&mut selection, &simulation, UnitId::new(1090)),
+            Some(ech_sim::FormationId::new(110))
+        );
+        assert_eq!(
+            selection.units().iter().collect::<Vec<_>>(),
+            vec![UnitId::new(1090)]
+        );
+
+        crate::operational_ui::select_descendant_units(
+            ech_sim::FormationId::new(110),
+            false,
+            &simulation,
+            &mut selection,
+        );
+        assert!(!selection.units().contains(UnitId::new(1090)));
+        assert_eq!(selection.units().len(), 9);
+    }
+
+    #[test]
+    fn physical_hq_selection_and_descendant_expansion_cover_every_prototype_echelon() {
+        let simulation = SimulationResource::provisional();
+        for (headquarters, formation, expected_manoeuvre_units) in [
+            (UnitId::new(1190), ech_sim::FormationId::new(112), 3),
+            (UnitId::new(1290), ech_sim::FormationId::new(115), 4),
+            (UnitId::new(1090), ech_sim::FormationId::new(110), 9),
+            (UnitId::new(1091), ech_sim::FormationId::new(102), 25),
+        ] {
+            let mut selection = MapSelection::default();
+            assert_eq!(
+                select_physical_hq(&mut selection, &simulation, headquarters),
+                Some(formation)
+            );
+            assert_eq!(
+                selection.units().iter().collect::<Vec<_>>(),
+                vec![headquarters]
+            );
+
+            crate::operational_ui::select_descendant_units(
+                formation,
+                false,
+                &simulation,
+                &mut selection,
+            );
+            assert!(!selection.units().contains(headquarters));
+            assert_eq!(selection.units().len(), expected_manoeuvre_units);
+        }
+    }
+
+    #[test]
+    fn subordinate_hq_selection_preserves_the_explicit_frontline_context() {
+        let order_id = ech_sim::FrontLineOrderId::new(7);
+        let mut app = App::new();
+        let mut front_line = crate::frontline::FrontLineToolState::default();
+        front_line.select_order(Some(order_id));
+        app.insert_resource(front_line);
+        app.insert_resource(crate::operational_ui::FormationSelection::default());
+        app.insert_resource(crate::combat::CombatPanelState::default());
+        app.insert_resource(crate::toolbar::ToolbarState::default());
+        app.insert_resource(crate::toolbar::ActiveMapTool::Attack);
+        app.add_systems(Update, preserve_frontline_for_hq);
+
+        app.update();
+
+        assert_eq!(
+            app.world()
+                .resource::<crate::frontline::FrontLineToolState>()
+                .selected_order(),
+            Some(order_id)
+        );
+        assert_eq!(
+            app.world()
+                .resource::<crate::toolbar::ToolbarState>()
+                .context(),
+            crate::toolbar::ToolbarContext::FrontLineSelection
+        );
+        assert_eq!(
+            *app.world().resource::<crate::toolbar::ActiveMapTool>(),
+            crate::toolbar::ActiveMapTool::None
+        );
+    }
+
+    #[test]
+    fn runtime_corps_hq_expands_current_operational_attachments() {
+        let map = ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration())
+            .expect("the provisional map is valid");
+        let mut state =
+            ech_sim::build_provisional_scenario(map).expect("the provisional scenario is valid");
+        let result = state.apply_command(&GameCommand::CreateCorps {
+            issuing_faction: FactionId::SideA,
+            subordinate_formations: vec![
+                ech_sim::FormationId::new(110),
+                ech_sim::FormationId::new(115),
+            ],
+        });
+        let ech_sim::CommandResult::CorpsCreation(ech_sim::CorpsCreationResult::Created {
+            corps_id,
+            headquarters_unit,
+            ..
+        }) = result
+        else {
+            panic!("two valid formations must create a runtime Corps");
+        };
+        let simulation = SimulationResource::new(state);
+        let mut selection = MapSelection::default();
+
+        assert_eq!(
+            select_physical_hq(&mut selection, &simulation, headquarters_unit),
+            Some(corps_id)
+        );
+        crate::operational_ui::select_descendant_units(
+            corps_id,
+            false,
+            &simulation,
+            &mut selection,
+        );
+
+        assert!(!selection.units().contains(headquarters_unit));
+        assert_eq!(selection.units().len(), 13);
+    }
+
+    #[test]
+    fn double_click_uses_fixed_logical_distance_time_and_remembered_first_hq() {
+        let coordinate = MicroHexCoord::new(-5, -1);
+        let click = HqClick {
+            unit: UnitId::new(1090),
+            formation: ech_sim::FormationId::new(110),
+            coordinate,
+            logical_pointer: Vec2::new(10.0, 10.0),
+            elapsed: Duration::from_secs(1),
+        };
+        let state = HqDoubleClickState {
+            previous: Some(click),
+        };
+
+        let matched = state
+            .matching_click(
+                coordinate,
+                Vec2::new(18.0, 10.0),
+                Duration::from_millis(1_350),
+            )
+            .expect("the inclusive fixed thresholds form one double-click");
+        assert_eq!(matched.unit, UnitId::new(1090));
+        assert!(
+            state
+                .matching_click(
+                    coordinate,
+                    Vec2::new(18.1, 10.0),
+                    Duration::from_millis(1_350),
+                )
+                .is_none()
+        );
+        assert!(
+            state
+                .matching_click(
+                    coordinate,
+                    Vec2::new(10.0, 10.0),
+                    Duration::from_millis(1_351),
+                )
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn explicit_and_contextual_right_click_resolvers_are_unambiguous() {
+        let simulation = simulation();
+        let target = MicroHexCoord::new(1, 0);
+        let mut selection = MapSelection::default();
+        selection.select_unit(UnitId::new(3), FactionId::SideA, false);
+
+        let contextual = contextual_order_resolution(&selection, &simulation, target, false);
+        let explicit_move = movement_order_resolution(&selection, target, false, "Move");
+        let explicit_attack = attack_order_resolution(&selection, &simulation, target, "Attack");
+        assert!(matches!(
+            contextual.command,
+            Some(GameCommand::ReplaceMovementPlan { unit_id, destination })
+                if unit_id == UnitId::new(3) && destination == target
+        ));
+        assert_eq!(contextual.command, explicit_move.command);
+        assert!(explicit_attack.command.is_none());
+    }
+
+    #[test]
+    fn headquarters_contextual_hostile_target_reports_no_attack() {
+        let simulation = SimulationResource::provisional();
+        let target = simulation
+            .unit(UnitId::new(2001))
+            .expect("provisional opposing battalion exists")
+            .position();
+        let mut selection = MapSelection::default();
+        selection.select_unit(UnitId::new(1090), FactionId::SideA, false);
+
+        let resolution = contextual_order_resolution(&selection, &simulation, target, false);
+        assert!(resolution.command.is_none());
+        assert!(resolution.feedback.contains("Headquarters"));
+    }
+
     fn right_click_commands_for_tool(tool: crate::toolbar::ActiveMapTool) -> Vec<GameCommand> {
         let destination = MicroHexCoord::new(2, 0);
         let mut selection = MapSelection {
@@ -1090,6 +1745,7 @@ mod tests {
         app.insert_resource(ButtonInput::<KeyCode>::default());
         app.insert_resource(crate::oob_panel::OobPanelState::default());
         app.init_resource::<CommandQueue>();
+        app.init_resource::<ContextualOrderFeedback>();
         let mut window = Window::default();
         window.resolution.set(1280.0, 720.0);
         window.set_physical_cursor_position(Some(bevy::math::DVec2::new(1100.0, 500.0)));
@@ -1379,7 +2035,7 @@ mod tests {
     }
 
     #[test]
-    fn active_tool_exclusively_owns_preview_and_right_click_command_kind() {
+    fn none_is_contextual_while_explicit_tools_keep_their_command_kind() {
         for tool in [
             crate::toolbar::ActiveMapTool::None,
             crate::toolbar::ActiveMapTool::Move,
@@ -1397,20 +2053,21 @@ mod tests {
             );
             let commands = right_click_commands_for_tool(tool);
             match tool {
-                crate::toolbar::ActiveMapTool::None
-                | crate::toolbar::ActiveMapTool::FrontLineDraw
+                crate::toolbar::ActiveMapTool::FrontLineDraw
                 | crate::toolbar::ActiveMapTool::FrontLineEdit => assert!(commands.is_empty()),
+                crate::toolbar::ActiveMapTool::None | crate::toolbar::ActiveMapTool::Attack => {
+                    assert!(matches!(
+                        commands.as_slice(),
+                        [GameCommand::IssueAttackOrder { attacker_ids, target }]
+                            if attacker_ids == &vec![UnitId::new(1)]
+                                && *target == MicroHexCoord::new(2, 0)
+                    ))
+                }
                 crate::toolbar::ActiveMapTool::Move => assert!(matches!(
                     commands.as_slice(),
                     [GameCommand::ReplaceMovementPlan { unit_id, destination }]
                         if *unit_id == UnitId::new(1)
                             && *destination == MicroHexCoord::new(2, 0)
-                )),
-                crate::toolbar::ActiveMapTool::Attack => assert!(matches!(
-                    commands.as_slice(),
-                    [GameCommand::IssueAttackOrder { attacker_ids, target }]
-                        if attacker_ids == &vec![UnitId::new(1)]
-                            && *target == MicroHexCoord::new(2, 0)
                 )),
             }
         }
@@ -1431,6 +2088,7 @@ mod tests {
         app.insert_resource(crate::oob_panel::OobPanelState::default());
         app.insert_resource(crate::toolbar::ActiveMapTool::Move);
         app.init_resource::<CommandQueue>();
+        app.init_resource::<ContextualOrderFeedback>();
         let mut window = Window::default();
         window.resolution.set(1280.0, 720.0);
         window.set_physical_cursor_position(Some(bevy::math::DVec2::new(1100.0, 500.0)));
@@ -1460,6 +2118,7 @@ mod tests {
         app.insert_resource(crate::oob_panel::OobPanelState::default());
         app.insert_resource(crate::toolbar::ActiveMapTool::Move);
         app.init_resource::<CommandQueue>();
+        app.init_resource::<ContextualOrderFeedback>();
         let mut window = Window::default();
         window.resolution.set(1280.0, 720.0);
         window.set_physical_cursor_position(Some(bevy::math::DVec2::new(1100.0, 500.0)));
@@ -1489,6 +2148,7 @@ mod tests {
         app.insert_resource(crate::oob_panel::OobPanelState::default());
         app.insert_resource(crate::toolbar::ActiveMapTool::FrontLineDraw);
         app.init_resource::<CommandQueue>();
+        app.init_resource::<ContextualOrderFeedback>();
         let mut window = Window::default();
         window.resolution.set(1280.0, 720.0);
         window.set_physical_cursor_position(Some(bevy::math::DVec2::new(1100.0, 500.0)));
@@ -1518,6 +2178,7 @@ mod tests {
         app.insert_resource(crate::oob_panel::OobPanelState::default());
         app.insert_resource(crate::toolbar::ActiveMapTool::Move);
         app.init_resource::<CommandQueue>();
+        app.init_resource::<ContextualOrderFeedback>();
         let mut window = Window::default();
         window.resolution.set(1280.0, 720.0);
         window.set_physical_cursor_position(Some(bevy::math::DVec2::new(600.0, 680.0)));
@@ -1546,6 +2207,7 @@ mod tests {
         app.insert_resource(crate::oob_panel::OobPanelState::default());
         app.insert_resource(crate::toolbar::ActiveMapTool::Attack);
         app.init_resource::<CommandQueue>();
+        app.init_resource::<ContextualOrderFeedback>();
         let mut window = Window::default();
         window.resolution.set(1280.0, 720.0);
         window.set_physical_cursor_position(Some(bevy::math::DVec2::new(1100.0, 500.0)));
@@ -1577,6 +2239,7 @@ mod tests {
         app.insert_resource(ButtonInput::<KeyCode>::default());
         app.insert_resource(crate::oob_panel::OobPanelState::default());
         app.init_resource::<CommandQueue>();
+        app.init_resource::<ContextualOrderFeedback>();
         let mut window = Window::default();
         window.resolution.set(1280.0, 720.0);
         window.set_physical_cursor_position(Some(bevy::math::DVec2::new(1100.0, 500.0)));
@@ -1603,6 +2266,7 @@ mod tests {
         app.insert_resource(crate::oob_panel::OobPanelState::default());
         app.insert_resource(crate::toolbar::ActiveMapTool::Move);
         app.init_resource::<CommandQueue>();
+        app.init_resource::<ContextualOrderFeedback>();
         let mut window = Window::default();
         window.resolution.set(1280.0, 720.0);
         window.set_physical_cursor_position(Some(bevy::math::DVec2::new(1100.0, 500.0)));

@@ -1,7 +1,10 @@
 use std::collections::BTreeSet;
 
 use bevy::prelude::*;
-use ech_sim::{AttackUnitFailureReason, FormationId, FormationKind, OrderStatus, SimTick, UnitId};
+use ech_sim::{
+    AttackUnitFailureReason, FormationId, FormationKind, OrderOfBattle, OrderStatus, SimTick,
+    UnitId,
+};
 
 use crate::{
     oob_panel::OobPanelState,
@@ -41,26 +44,102 @@ impl Plugin for OperationalUiPlugin {
 }
 
 /// Client-local formation selection, separate from authoritative and unit selection state.
-#[derive(Clone, Copy, Debug, Default, Resource)]
+///
+/// The stable-ID set supports command-group selection while `primary` preserves
+/// the existing single-formation focus used by inspectors and command tools.
+#[derive(Clone, Debug, Default, Resource)]
 pub(crate) struct FormationSelection {
-    selected: Option<FormationId>,
+    selected: BTreeSet<FormationId>,
+    primary: Option<FormationId>,
     revision: u64,
 }
 
 impl FormationSelection {
     pub(crate) const fn selected(&self) -> Option<FormationId> {
-        self.selected
+        self.primary
+    }
+
+    pub(crate) fn iter(&self) -> impl ExactSizeIterator<Item = FormationId> + '_ {
+        self.selected.iter().copied()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.selected.is_empty()
+    }
+
+    pub(crate) fn contains(&self, id: FormationId) -> bool {
+        self.selected.contains(&id)
     }
 
     pub(crate) fn select(&mut self, id: FormationId) {
-        if self.selected != Some(id) {
-            self.selected = Some(id);
+        if self.primary != Some(id) || self.selected.len() != 1 || !self.selected.contains(&id) {
+            self.selected.clear();
+            self.selected.insert(id);
+            self.primary = Some(id);
             self.revision = self.revision.saturating_add(1);
         }
     }
 
+    /// Toggles one eligible direct Corps subordinate and canonicalises the
+    /// whole client-local command selection. Ancestors take precedence over
+    /// descendants, so the same manoeuvre roster cannot be represented twice.
+    pub(crate) fn toggle_corps_candidate(
+        &mut self,
+        id: FormationId,
+        oob: &OrderOfBattle,
+        tick: SimTick,
+    ) -> bool {
+        if self.selected.remove(&id) {
+            if self.primary == Some(id) {
+                self.primary = self.selected.last().copied();
+            }
+            if self.selected.is_empty() {
+                self.primary = None;
+            }
+            self.revision = self.revision.saturating_add(1);
+            return true;
+        }
+
+        let Some(candidate) = oob.formation(id) else {
+            return false;
+        };
+        if !formation_is_corps_subordinate_candidate(candidate) {
+            return false;
+        }
+        let selected_faction = self.selected.iter().find_map(|selected| {
+            oob.formation(*selected)
+                .filter(|record| formation_is_corps_subordinate_candidate(record))
+                .map(ech_sim::FormationRecord::faction)
+        });
+        if selected_faction.is_some_and(|faction| faction != candidate.faction()) {
+            return false;
+        }
+
+        let mut candidates = self.selected.iter().copied().collect::<Vec<_>>();
+        candidates.push(id);
+        let canonical = canonical_corps_selection(oob, tick, candidates);
+        let next = canonical.iter().copied().collect::<BTreeSet<_>>();
+        let next_primary = next
+            .contains(&id)
+            .then_some(id)
+            .or_else(|| next.last().copied());
+        if self.selected == next && self.primary == next_primary {
+            return false;
+        }
+        self.selected = next;
+        self.primary = next_primary;
+        self.revision = self.revision.saturating_add(1);
+        true
+    }
+
+    pub(crate) fn corps_candidates(&self, oob: &OrderOfBattle, tick: SimTick) -> Vec<FormationId> {
+        canonical_corps_selection(oob, tick, self.iter())
+    }
+
     pub(crate) fn clear(&mut self) {
-        if self.selected.take().is_some() {
+        if !self.selected.is_empty() {
+            self.selected.clear();
+            self.primary = None;
             self.revision = self.revision.saturating_add(1);
         }
     }
@@ -68,6 +147,43 @@ impl FormationSelection {
     pub(crate) const fn revision(&self) -> u64 {
         self.revision
     }
+}
+
+pub(crate) fn formation_is_corps_subordinate_candidate(record: &ech_sim::FormationRecord) -> bool {
+    record.is_active()
+        && record.capabilities().is_independently_commandable()
+        && matches!(
+            record.kind(),
+            FormationKind::Division | FormationKind::Brigade | FormationKind::Regiment
+        )
+}
+
+/// Returns stable, same-faction Corps candidates without redundant
+/// administrative or current-operational descendants.
+pub(crate) fn canonical_corps_selection(
+    oob: &OrderOfBattle,
+    tick: SimTick,
+    candidates: impl IntoIterator<Item = FormationId>,
+) -> Vec<FormationId> {
+    let mut candidates = candidates
+        .into_iter()
+        .filter(|id| {
+            oob.formation(*id)
+                .is_some_and(formation_is_corps_subordinate_candidate)
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let faction = candidates
+        .first()
+        .and_then(|id| oob.formation(*id))
+        .map(ech_sim::FormationRecord::faction);
+    candidates.retain(|id| {
+        oob.formation(*id)
+            .is_some_and(|record| Some(record.faction()) == faction)
+    });
+
+    oob.canonicalise_formation_selection(&candidates, tick)
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -168,8 +284,21 @@ struct FrontLineInspectorStamp {
     order_id: ech_sim::FrontLineOrderId,
     selection_revision: u64,
     order_revision: u64,
+    participation_revision: u64,
     control_revision: u64,
     deployment_revision: u64,
+    operational_membership_revision: u64,
+    manoeuvre_roster_revision: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct FrontLineSectorInspectorStamp {
+    order_id: ech_sim::FrontLineOrderId,
+    order_revision: u64,
+    participation_revision: u64,
+    control_revision: u64,
+    projection_policy_version: ech_sim::FrontLineProjectionPolicyVersion,
+    roster_signature: Option<Vec<(FormationId, Vec<UnitId>)>>,
 }
 
 #[derive(Default, Resource)]
@@ -177,8 +306,12 @@ struct FrontLineInspectorCache {
     stamp: Option<FrontLineInspectorStamp>,
     assigned_ids: Vec<UnitId>,
     output: String,
+    sector_stamp: Option<FrontLineSectorInspectorStamp>,
+    sector_text: Option<String>,
     #[cfg(test)]
     rebuild_count: u64,
+    #[cfg(test)]
+    sector_rebuild_count: u64,
 }
 
 fn update_selection_readiness_cache(
@@ -427,7 +560,7 @@ fn update_summary_cache(
     mut cache: ResMut<FormationSummaryCache>,
 ) {
     let tick = simulation.clock().elapsed();
-    let operational_revision = simulation.state().oob().operational_revision_at(tick);
+    let operational_revision = simulation.state().operational_membership_revision();
     let dependencies_changed = cache
         .summary
         .as_ref()
@@ -540,15 +673,18 @@ fn build_formation_summary(
         .filter(|assignment| record.administrative_parent() != Some(assignment.operational_parent))
         .and_then(|assignment| oob.formation(assignment.operational_parent))
         .map(|parent| parent.technical_label().to_owned());
-    let hq = record.hq_unit().and_then(|id| {
-        simulation.unit(id).map(|unit| {
-            (
-                id,
-                unit.position(),
-                simulation.order(id).map(|order| order.status()),
-            )
-        })
-    });
+    let hq = oob
+        .command_node_formation(formation)
+        .and_then(ech_sim::FormationRecord::hq_unit)
+        .and_then(|id| {
+            simulation.unit(id).map(|unit| {
+                (
+                    id,
+                    unit.position(),
+                    simulation.order(id).map(|order| order.status()),
+                )
+            })
+        });
     let readiness = derive_readiness(
         simulation.state(),
         effective_ids
@@ -722,8 +858,11 @@ fn cached_front_line_inspector_text(
         order_id: order.id(),
         selection_revision,
         order_revision: order.revision(),
+        participation_revision: order.participation_revision(),
         control_revision: state.control_revision(),
         deployment_revision: order.deployment().revision(),
+        operational_membership_revision: state.operational_membership_revision(),
+        manoeuvre_roster_revision: state.manoeuvre_roster_revision(),
     };
     let relevant_unit_changed = invalidations
         .changed_units()
@@ -734,7 +873,13 @@ fn cached_front_line_inspector_text(
             || state.effective_front_line(order.id()),
             |projections| projections.result(state, order.id()),
         );
-        cache.output = front_line_inspector_text(state, order, &effective);
+        let sector_text = cached_front_line_sector_text(state, order, &effective, cache);
+        cache.output = front_line_inspector_text_with_sector_text(
+            state,
+            order,
+            &effective,
+            sector_text.as_deref(),
+        );
         cache.assigned_ids = order.deployment().unit_ids().to_vec();
         cache.assigned_ids.sort_unstable();
         cache.stamp = Some(stamp);
@@ -746,10 +891,125 @@ fn cached_front_line_inspector_text(
     cache.output.clone()
 }
 
+#[cfg(test)]
 fn front_line_inspector_text(
     state: &ech_sim::GameState,
     order: &ech_sim::FrontLineOrder,
     effective: &ech_sim::EffectiveFrontLineResult,
+) -> String {
+    let sector_text = derive_front_line_sector_text(state, order.id(), effective);
+    front_line_inspector_text_with_sector_text(state, order, effective, sector_text.as_deref())
+}
+
+fn cached_front_line_sector_text(
+    state: &ech_sim::GameState,
+    order: &ech_sim::FrontLineOrder,
+    effective: &ech_sim::EffectiveFrontLineResult,
+    cache: &mut FrontLineInspectorCache,
+) -> Option<String> {
+    let stamp = FrontLineSectorInspectorStamp {
+        order_id: order.id(),
+        order_revision: order.revision(),
+        participation_revision: order.participation_revision(),
+        control_revision: state.control_revision(),
+        projection_policy_version: order.sector_intent().projection_policy_version(),
+        roster_signature: state.front_line_subordinate_roster_signature(order.id()),
+    };
+    if cache.sector_stamp.as_ref() != Some(&stamp) {
+        cache.sector_text = derive_front_line_sector_text(state, order.id(), effective);
+        cache.sector_stamp = Some(stamp);
+        #[cfg(test)]
+        {
+            cache.sector_rebuild_count = cache.sector_rebuild_count.saturating_add(1);
+        }
+    }
+    cache.sector_text.clone()
+}
+
+fn derive_front_line_sector_text(
+    state: &ech_sim::GameState,
+    order_id: ech_sim::FrontLineOrderId,
+    effective: &ech_sim::EffectiveFrontLineResult,
+) -> Option<String> {
+    let order = state.front_line_order(order_id)?;
+    let eligible = state.front_line_eligible_subordinates(order_id);
+    let partition =
+        state.front_line_subordinate_sector_partition_for_effective(order_id, effective);
+
+    if eligible.is_empty() {
+        return match partition {
+            Some(Ok(partition)) => Some(
+                partition
+                    .sectors()
+                    .iter()
+                    .copied()
+                    .map(|sector| sector_inspector_row(state, sector, "assigned"))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
+            Some(Err(reason)) => Some(format!("Unavailable ({reason:?})")),
+            None => None,
+        };
+    }
+
+    let resolved_partition = partition.as_ref().and_then(|result| result.as_ref().ok());
+    let mut rows = eligible
+        .into_iter()
+        .map(|formation| {
+            let label = state
+                .oob()
+                .formation(formation)
+                .map_or("unavailable", ech_sim::FormationRecord::technical_label);
+            if !order.participating_formations().contains(&formation) {
+                return format!("- {label} [{formation}]: unassigned");
+            }
+            resolved_partition
+                .and_then(|partition| {
+                    partition
+                        .sectors()
+                        .iter()
+                        .copied()
+                        .find(|sector| sector.direct_subordinate() == formation)
+                })
+                .map_or_else(
+                    || format!("- {label} [{formation}]: assigned, sector unavailable"),
+                    |sector| sector_inspector_row(state, sector, "assigned"),
+                )
+        })
+        .collect::<Vec<_>>();
+    if let Some(Err(reason)) = partition {
+        rows.insert(0, format!("Sector partition unavailable ({reason:?})"));
+    }
+    Some(rows.join("\n"))
+}
+
+fn sector_inspector_row(
+    state: &ech_sim::GameState,
+    sector: ech_sim::FrontLineSubordinateSector,
+    participation: &str,
+) -> String {
+    let label = state
+        .oob()
+        .formation(sector.direct_subordinate())
+        .map_or("unavailable", ech_sim::FormationRecord::technical_label);
+    let responsibility = if sector.is_reserve() {
+        "reserve".to_owned()
+    } else {
+        format!("{} frontage hexes", sector.frontage_len())
+    };
+    format!(
+        "- {} [{}]: {participation}, {} manoeuvre, {responsibility}",
+        label,
+        sector.direct_subordinate(),
+        sector.manoeuvre_battalion_count(),
+    )
+}
+
+fn front_line_inspector_text_with_sector_text(
+    state: &ech_sim::GameState,
+    order: &ech_sim::FrontLineOrder,
+    effective: &ech_sim::EffectiveFrontLineResult,
+    sector_text: Option<&str>,
 ) -> String {
     let effective_status = match effective {
         ech_sim::EffectiveFrontLineResult::Resolved { edges, .. } => {
@@ -802,6 +1062,39 @@ fn front_line_inspector_text(
             )
         },
     );
+    let active_status = if order.is_active() {
+        "Active"
+    } else {
+        "Inactive"
+    };
+    let owner = state.oob().formation(order.commanding_formation());
+    let owner_label = owner.map_or("Unavailable", ech_sim::FormationRecord::technical_label);
+    let owner_kind = owner.map_or("Unknown", |record| {
+        crate::frontline::formation_kind_label(record.kind())
+    });
+    if let Some(sector_text) = sector_text {
+        let mut assigned_summary = deployments
+            .iter()
+            .take(6)
+            .map(|deployment| deployment.unit_id().to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        if deployments.len() > 6 {
+            assigned_summary.push_str(&format!(", +{} more", deployments.len() - 6));
+        }
+        if assigned_summary.is_empty() {
+            assigned_summary.push_str("None");
+        }
+        return format!(
+            "FRONTLINE INSPECTOR\nOrder {} | Owner: {owner_label} [{}] | {owner_kind} | {}\nState: {active_status} | Reference intent: {} edges\nEffective geometry: {effective_status}\nCoverage: {coverage_text} | {coverage_counts}\nDeployment: {deployment_status} (revision {}) | Created tick {}\nCorps participation / derived sectors:\n{sector_text}\nAssigned units: {assigned_summary}\nReference changes only through Edit. Use Edit or Delete.",
+            order.technical_label().unwrap_or("unlabelled"),
+            order.commanding_formation(),
+            order.owning_faction(),
+            order.reference_edges().len(),
+            order.deployment().revision(),
+            order.created_at().value(),
+        );
+    }
     let mut assigned_rows = deployments
         .iter()
         .take(10)
@@ -833,15 +1126,10 @@ fn front_line_inspector_text(
         assigned_rows.push_str("\n- None");
     }
     format!(
-        "FRONTLINE INSPECTOR\n\nOrder {}\nFormation: {}\nFaction: {}\nState: {}\nReference intent: {} edges\nEffective geometry: {effective_status}\nCoverage: {coverage_text}\n{coverage_counts}\nDeployment: {deployment_status} (revision {})\nCreated: tick {}\n\nAssigned units:{assigned_rows}\n\nReference geometry changes only through Edit. Use Edit or Delete in the command bar.",
+        "FRONTLINE INSPECTOR\n\nOrder {}\nFormation: {}\nFaction: {}\nState: {active_status}\nReference intent: {} edges\nEffective geometry: {effective_status}\nCoverage: {coverage_text}\n{coverage_counts}\nDeployment: {deployment_status} (revision {})\nCreated: tick {}\n\nAssigned units:{assigned_rows}\n\nReference geometry changes only through Edit. Use Edit or Delete in the command bar.",
         order.technical_label().unwrap_or("unlabelled"),
         order.commanding_formation(),
         order.owning_faction(),
-        if order.is_active() {
-            "Active"
-        } else {
-            "Inactive"
-        },
         order.reference_edges().len(),
         order.deployment().revision(),
         order.created_at().value(),
@@ -1083,15 +1371,76 @@ mod tests {
     }
 
     #[test]
-    fn formation_summary_reflects_detached_operational_regiment() {
+    fn formation_selection_replaces_and_ctrl_toggle_builds_a_stable_command_group() {
+        let simulation = simulation();
+        let oob = simulation.state().oob();
+        let tick = simulation.clock().elapsed();
+        let mut selection = FormationSelection::default();
+
+        selection.select(FormationId::new(110));
+        assert_eq!(
+            selection.iter().collect::<Vec<_>>(),
+            vec![FormationId::new(110)]
+        );
+        assert!(selection.toggle_corps_candidate(FormationId::new(112), oob, tick));
+        assert_eq!(
+            selection.iter().collect::<Vec<_>>(),
+            vec![FormationId::new(110), FormationId::new(112)]
+        );
+        assert_eq!(selection.selected(), Some(FormationId::new(112)));
+
+        assert!(selection.toggle_corps_candidate(FormationId::new(112), oob, tick));
+        assert_eq!(
+            selection.iter().collect::<Vec<_>>(),
+            vec![FormationId::new(110)]
+        );
+        assert_eq!(selection.selected(), Some(FormationId::new(110)));
+
+        selection.select(FormationId::new(210));
+        assert_eq!(
+            selection.iter().collect::<Vec<_>>(),
+            vec![FormationId::new(210)]
+        );
+    }
+
+    #[test]
+    fn formation_group_rejects_wrong_faction_and_non_commandable_candidates() {
+        let simulation = simulation();
+        let oob = simulation.state().oob();
+        let tick = simulation.clock().elapsed();
+        let mut selection = FormationSelection::default();
+        selection.select(FormationId::new(110));
+
+        assert!(!selection.toggle_corps_candidate(FormationId::new(212), oob, tick));
+        assert!(!selection.toggle_corps_candidate(FormationId::new(111), oob, tick));
+        assert_eq!(
+            selection.iter().collect::<Vec<_>>(),
+            vec![FormationId::new(110)]
+        );
+    }
+
+    #[test]
+    fn canonical_selection_keeps_an_ancestor_instead_of_double_representing_descendants() {
+        let simulation = simulation();
+        assert_eq!(
+            simulation.state().oob().canonicalise_formation_selection(
+                &[FormationId::new(111), FormationId::new(110)],
+                simulation.clock().elapsed(),
+            ),
+            vec![FormationId::new(110)]
+        );
+    }
+
+    #[test]
+    fn formation_summary_reflects_the_standard_division_roster() {
         let simulation = simulation();
         let summary =
             build_formation_summary(&simulation, FormationId::new(110), SimTick::ZERO).unwrap();
-        assert_eq!(summary.organic_units, 4);
-        assert_eq!(summary.detached_units, 2);
+        assert_eq!(summary.organic_units, 9);
+        assert_eq!(summary.detached_units, 0);
         assert_eq!(summary.attached_units, 0);
-        assert_eq!(summary.idle_units, 2);
-        assert_eq!(summary.detached, vec!["A Regiment 2"]);
+        assert_eq!(summary.idle_units, 9);
+        assert!(summary.detached.is_empty());
     }
 
     #[test]
@@ -1194,6 +1543,127 @@ mod tests {
         assert!(output.contains("Coverage:"));
         assert!(output.contains("Assigned units:"));
         assert!(output.contains("Use Edit or Delete"));
+    }
+
+    fn state_with_corps_frontline() -> (ech_sim::GameState, ech_sim::FrontLineOrderId) {
+        let mut state = build_provisional_scenario(
+            generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap(),
+        )
+        .unwrap();
+        let corps_id = match state.apply_command(&GameCommand::CreateCorps {
+            issuing_faction: FactionId::SideA,
+            subordinate_formations: vec![FormationId::new(110), FormationId::new(112)],
+        }) {
+            CommandResult::CorpsCreation(ech_sim::CorpsCreationResult::Created {
+                corps_id,
+                ..
+            }) => corps_id,
+            result => panic!("valid Corps creation expected, got {result:?}"),
+        };
+        let edge = state.territorial_boundary(FactionId::SideA).edges()[0];
+        let order_id = match state.apply_command(&GameCommand::CreateFrontLineOrder {
+            issuing_faction: FactionId::SideA,
+            commanding_formation: corps_id,
+            edges: vec![edge],
+        }) {
+            CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::Created {
+                order_id,
+                ..
+            }) => order_id,
+            result => panic!("valid Corps frontline expected, got {result:?}"),
+        };
+        (state, order_id)
+    }
+
+    #[test]
+    fn corps_frontline_inspector_compacts_all_sector_rows_inside_the_text_budget() {
+        let (state, order_id) = state_with_corps_frontline();
+        let effective = state.effective_front_line(order_id);
+        let order = state.front_line_order(order_id).unwrap();
+        let output = front_line_inspector_text(&state, order, &effective);
+
+        assert!(output.contains("Corps participation / derived sectors:"));
+        assert!(output.contains("[110]"));
+        assert!(output.contains("[112]"));
+        assert!(output.contains("reserve"));
+        assert!(output.contains("Assigned units:"));
+        assert!(output.contains("Use Edit or Delete"));
+        assert!(
+            output.lines().count() <= 12,
+            "compact Corps inspector should not consume the fixed panel with detailed deployment rows: {output}",
+        );
+    }
+
+    #[test]
+    fn corps_frontline_inspector_lists_assigned_and_unassigned_direct_subordinates() {
+        let (mut state, order_id) = state_with_corps_frontline();
+        assert!(matches!(
+            state.apply_command(&GameCommand::SetFrontLineParticipation {
+                issuing_faction: FactionId::SideA,
+                order_id,
+                formation: FormationId::new(110),
+                participating: false,
+            }),
+            CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::ParticipationSet { .. })
+        ));
+        let effective = state.effective_front_line(order_id);
+        let order = state.front_line_order(order_id).unwrap();
+        let output = front_line_inspector_text(&state, order, &effective);
+
+        assert!(output.contains("[110]: unassigned"), "{output}");
+        assert!(output.contains("[112]: assigned"), "{output}");
+    }
+
+    #[test]
+    fn deployment_only_inspector_refresh_reuses_the_exact_corps_sector_text() {
+        let (mut state, order_id) = state_with_corps_frontline();
+        let order = state.front_line_order(order_id).unwrap();
+        let assigned = order.deployment().unit_ids()[0];
+        let mut projections = crate::frontline::EffectiveFrontLineCache::default();
+        let mut cache = FrontLineInspectorCache::default();
+
+        let _ = cached_front_line_inspector_text(
+            &state,
+            order,
+            Some(&mut projections),
+            &PresentationInvalidations::default(),
+            0,
+            &mut cache,
+        );
+        assert_eq!(cache.rebuild_count, 1);
+        assert_eq!(cache.sector_rebuild_count, 1);
+
+        let mut invalidations = PresentationInvalidations::default();
+        invalidations.mark_unit(assigned);
+        let _ = cached_front_line_inspector_text(
+            &state,
+            order,
+            Some(&mut projections),
+            &invalidations,
+            0,
+            &mut cache,
+        );
+        assert_eq!(cache.rebuild_count, 2);
+        assert_eq!(cache.sector_rebuild_count, 1);
+
+        assert!(matches!(
+            state.apply_command(&GameCommand::CreateCorps {
+                issuing_faction: FactionId::SideB,
+                subordinate_formations: vec![FormationId::new(210), FormationId::new(212)],
+            }),
+            CommandResult::CorpsCreation(ech_sim::CorpsCreationResult::Created { .. })
+        ));
+        let order = state.front_line_order(order_id).unwrap();
+        let _ = cached_front_line_inspector_text(
+            &state,
+            order,
+            Some(&mut projections),
+            &PresentationInvalidations::default(),
+            0,
+            &mut cache,
+        );
+        assert_eq!(cache.rebuild_count, 3);
+        assert_eq!(cache.sector_rebuild_count, 1);
     }
 
     #[test]
@@ -1330,7 +1800,7 @@ mod tests {
             simulation.clock().elapsed(),
         )
         .unwrap();
-        assert_eq!(summary.readiness.combat_unit_count, 2);
+        assert_eq!(summary.readiness.combat_unit_count, 3);
         assert_eq!(summary.readiness.headquarters_count, 1);
     }
 
@@ -1341,7 +1811,7 @@ mod tests {
         select_descendant_units(FormationId::new(110), false, &simulation, &mut selection);
         assert_eq!(
             selection.units().iter().collect::<Vec<_>>(),
-            vec![UnitId::new(1001), UnitId::new(1002)]
+            (1001..=1009).map(UnitId::new).collect::<Vec<_>>()
         );
         assert!(!selection.units().contains(UnitId::new(1090)));
     }

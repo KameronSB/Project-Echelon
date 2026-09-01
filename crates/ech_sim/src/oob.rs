@@ -6,7 +6,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{FactionId, SimTick, Unit, UnitId};
+use crate::{FactionId, SimTick, Unit, UnitId, UnitRole};
 
 /// Stable authoritative identity for an organisational formation.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
@@ -43,6 +43,20 @@ pub enum FormationKind {
     Regiment,
     BattalionFormation,
     AdHocGroup,
+}
+
+/// Stable origin of one authoritative formation record.
+///
+/// Runtime-created formations use the same IDs, hierarchy queries, command
+/// capabilities, and frontline ownership rules as scenario formations. This
+/// marker records provenance only; it does not grant gameplay behaviour.
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
+)]
+pub enum FormationProvenance {
+    #[default]
+    Scenario,
+    RuntimeCreated,
 }
 
 /// Provisional command-node requirement derived from responsibility, not echelon alone.
@@ -108,6 +122,8 @@ pub struct FormationRecord {
     #[serde(default)]
     command_host: Option<FormationId>,
     capabilities: FormationCapabilities,
+    #[serde(default)]
+    provenance: FormationProvenance,
     active: bool,
 }
 
@@ -136,6 +152,7 @@ impl FormationRecord {
             hq_unit,
             command_host: None,
             capabilities: FormationCapabilities::ORGANIC,
+            provenance: FormationProvenance::Scenario,
             active,
         }
     }
@@ -150,6 +167,13 @@ impl FormationRecord {
     #[must_use]
     pub const fn with_command_host(mut self, command_host: FormationId) -> Self {
         self.command_host = Some(command_host);
+        self
+    }
+
+    /// Marks how this formation entered authoritative state.
+    #[must_use]
+    pub const fn with_provenance(mut self, provenance: FormationProvenance) -> Self {
+        self.provenance = provenance;
         self
     }
 
@@ -192,6 +216,14 @@ impl FormationRecord {
     #[must_use]
     pub const fn capabilities(&self) -> FormationCapabilities {
         self.capabilities
+    }
+    #[must_use]
+    pub const fn provenance(&self) -> FormationProvenance {
+        self.provenance
+    }
+    #[must_use]
+    pub const fn is_runtime_created(&self) -> bool {
+        matches!(self.provenance, FormationProvenance::RuntimeCreated)
     }
     #[must_use]
     pub const fn is_active(&self) -> bool {
@@ -253,10 +285,11 @@ impl Default for OobStructuralPolicy {
     }
 }
 
-/// Stable relationship reserved for future temporary operational command.
+/// Stable relationship for temporary operational command.
 ///
-/// It does not replace administrative parentage and currently has no simulated
-/// effect. Future tick-boundary commands may add, expire, or remove these.
+/// It does not replace administrative parentage. Authoritative commands may
+/// add or replace assignments at deterministic tick boundaries, while expiry
+/// preserves the prior relationship as history.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct OperationalAssignment {
     pub assignment_id: u32,
@@ -265,6 +298,66 @@ pub struct OperationalAssignment {
     pub effective_tick: SimTick,
     pub expiry_tick: Option<SimTick>,
     pub sequence: u64,
+}
+
+/// Typed deterministic rejection from narrow runtime Corps creation.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum CorpsCreationRejection {
+    TooFewFormations {
+        minimum: usize,
+        actual: usize,
+    },
+    UnknownFormation(FormationId),
+    WrongFaction {
+        formation: FormationId,
+        issuing_faction: FactionId,
+    },
+    InactiveFormation(FormationId),
+    FormationNotIndependentlyCommandable(FormationId),
+    AlreadyDirectlyCommandedByRuntimeCorps {
+        formation: FormationId,
+        corps: FormationId,
+    },
+    UnsupportedFormationKind {
+        formation: FormationId,
+        kind: FormationKind,
+    },
+    NoCommonAdministrativeArmy,
+    MissingCommandHost,
+    UnitIdExhausted,
+    NoHeadquartersPlacement,
+    FutureOperationalAssignment(FormationId),
+    FormationIdExhausted,
+    OperationalAssignmentIdExhausted,
+    OperationalSequenceExhausted,
+    AdministrativeDisplaySlotExhausted {
+        parent: FormationId,
+    },
+    InvalidResultingOrderOfBattle,
+}
+
+/// Result of one authoritative Corps-creation command.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum CorpsCreationResult {
+    Created {
+        corps_id: FormationId,
+        headquarters_unit: UnitId,
+        command_host: FormationId,
+        direct_subordinates: Vec<FormationId>,
+        structure_revision: u64,
+        operational_revision: u64,
+    },
+    Rejected(CorpsCreationRejection),
+}
+
+impl CorpsCreationResult {
+    #[must_use]
+    pub const fn created_corps(&self) -> Option<FormationId> {
+        match self {
+            Self::Created { corps_id, .. } => Some(*corps_id),
+            Self::Rejected(_) => None,
+        }
+    }
 }
 
 /// Serializable OOB snapshot boundary. Dense caches are rebuilt from this data.
@@ -313,6 +406,11 @@ pub enum OobValidationError {
     CrossFactionHq {
         formation: FormationId,
         unit: UnitId,
+    },
+    InvalidHqRole {
+        formation: FormationId,
+        unit: UnitId,
+        role: UnitRole,
     },
     UnknownCommandHost {
         formation: FormationId,
@@ -430,7 +528,7 @@ impl OrderOfBattle {
             .collect::<BTreeMap<_, _>>();
         let units = units
             .into_iter()
-            .map(|unit| (unit.id(), unit.faction()))
+            .map(|unit| (unit.id(), (unit.faction(), unit.role())))
             .collect::<BTreeMap<_, _>>();
         let mut parent_indices = Vec::with_capacity(definition.formations.len());
         let mut unit_to_formation_index = BTreeMap::new();
@@ -465,7 +563,7 @@ impl OrderOfBattle {
                     return Err(OobValidationError::MissingBattalionUnit(record.id));
                 }
                 (FormationKind::BattalionFormation, Some(unit)) => {
-                    let Some(&faction) = units.get(&unit) else {
+                    let Some(&(faction, _)) = units.get(&unit) else {
                         return Err(OobValidationError::UnknownUnit {
                             formation: record.id,
                             unit,
@@ -485,7 +583,7 @@ impl OrderOfBattle {
                 (_, None) => {}
             }
             if let Some(hq) = record.hq_unit {
-                let Some(&faction) = units.get(&hq) else {
+                let Some(&(faction, role)) = units.get(&hq) else {
                     return Err(OobValidationError::InvalidHqUnit {
                         formation: record.id,
                         unit: hq,
@@ -495,6 +593,13 @@ impl OrderOfBattle {
                     return Err(OobValidationError::CrossFactionHq {
                         formation: record.id,
                         unit: hq,
+                    });
+                }
+                if role != UnitRole::Headquarters {
+                    return Err(OobValidationError::InvalidHqRole {
+                        formation: record.id,
+                        unit: hq,
+                        role,
                     });
                 }
                 if hq_unit_to_formation_index.insert(hq, index).is_some() {
@@ -633,6 +738,20 @@ impl OrderOfBattle {
             .get(&unit)
             .map(|&index| &self.definition.formations[index])
     }
+    /// Resolves the formation that supplies an independently commandable
+    /// formation's physical command node.
+    ///
+    /// An owned HQ takes precedence. Otherwise the validated same-faction
+    /// command host is returned. No physical HQ unit is duplicated.
+    #[must_use]
+    pub fn command_node_formation(&self, id: FormationId) -> Option<&FormationRecord> {
+        let record = self.formation(id)?;
+        if record.hq_unit.is_some() {
+            return Some(record);
+        }
+        let host = self.formation(record.command_host?)?;
+        host.hq_unit.is_some().then_some(host)
+    }
     /// Returns descendant battalion unit IDs in stable ID order. HQs are selected separately.
     #[must_use]
     pub fn descendant_unit_ids(&self, id: FormationId) -> Vec<UnitId> {
@@ -737,6 +856,102 @@ impl OrderOfBattle {
             .collect::<Vec<_>>();
         children.sort_by_key(|record| (record.display_slot, record.id));
         children
+    }
+
+    /// Returns whether `ancestor` strictly contains `descendant` in the
+    /// permanent administrative hierarchy.
+    #[must_use]
+    pub fn is_administrative_ancestor_of(
+        &self,
+        ancestor: FormationId,
+        descendant: FormationId,
+    ) -> bool {
+        if ancestor == descendant || self.formation(ancestor).is_none() {
+            return false;
+        }
+        let mut cursor = descendant;
+        for _ in 0..self.definition.formations.len() {
+            let Some(parent) = self.administrative_parent(cursor) else {
+                return false;
+            };
+            if parent.id == ancestor {
+                return true;
+            }
+            cursor = parent.id;
+        }
+        false
+    }
+
+    /// Returns the nearest strict administrative ancestor of `id` with `kind`.
+    #[must_use]
+    pub fn nearest_administrative_ancestor_of_kind(
+        &self,
+        id: FormationId,
+        kind: FormationKind,
+    ) -> Option<&FormationRecord> {
+        let mut cursor = id;
+        for _ in 0..self.definition.formations.len() {
+            let parent = self.administrative_parent(cursor)?;
+            if parent.kind == kind {
+                return Some(parent);
+            }
+            cursor = parent.id;
+        }
+        None
+    }
+
+    /// Returns whether `ancestor` strictly contains `descendant` in the
+    /// effective operational hierarchy at `tick`.
+    #[must_use]
+    pub fn is_effective_ancestor_of(
+        &self,
+        ancestor: FormationId,
+        descendant: FormationId,
+        tick: SimTick,
+    ) -> bool {
+        if ancestor == descendant || self.formation(ancestor).is_none() {
+            return false;
+        }
+        let mut cursor = descendant;
+        for _ in 0..self.definition.formations.len() {
+            let Some(parent) = self.effective_parent(cursor, tick) else {
+                return false;
+            };
+            if parent.id == ancestor {
+                return true;
+            }
+            cursor = parent.id;
+        }
+        false
+    }
+
+    /// Canonicalises a formation selection in stable ID order.
+    ///
+    /// Duplicate IDs are removed. When a selected formation is an
+    /// administrative or current operational ancestor of another selected
+    /// formation, the ancestor is retained and the redundant descendant is
+    /// removed. This prevents the same manoeuvre roster from being represented
+    /// twice in a command regardless of click or command-vector ordering.
+    #[must_use]
+    pub fn canonicalise_formation_selection(
+        &self,
+        selected: &[FormationId],
+        tick: SimTick,
+    ) -> Vec<FormationId> {
+        let mut selected = selected.to_vec();
+        selected.sort_unstable();
+        selected.dedup();
+        selected
+            .iter()
+            .copied()
+            .filter(|candidate| {
+                !selected.iter().copied().any(|other| {
+                    other != *candidate
+                        && (self.is_administrative_ancestor_of(other, *candidate)
+                            || self.is_effective_ancestor_of(other, *candidate, tick))
+                })
+            })
+            .collect()
     }
 
     /// Monotonic authoritative membership-boundary key.
@@ -1193,6 +1408,17 @@ mod tests {
         )
     }
 
+    fn headquarters(id: u32, faction: FactionId) -> Unit {
+        Unit::new_with_role(
+            UnitId::new(id),
+            faction,
+            format!("HQ-{id}"),
+            MicroHexCoord::new(id as i32, 0),
+            MovementProfile::ProvisionalGround,
+            UnitRole::Headquarters,
+        )
+    }
+
     fn record(
         id: u32,
         kind: FormationKind,
@@ -1277,7 +1503,7 @@ mod tests {
         vec![
             unit(1, FactionId::SideA),
             unit(2, FactionId::SideA),
-            unit(9, FactionId::SideA),
+            headquarters(9, FactionId::SideA),
         ]
     }
 
@@ -1878,7 +2104,7 @@ mod tests {
     #[test]
     fn independently_commanded_regiment_requires_its_own_hq() {
         let mut units = valid_units();
-        units.push(unit(10, FactionId::SideA));
+        units.push(headquarters(10, FactionId::SideA));
         let mut records = valid_records();
         records[2] = records[2]
             .clone()
@@ -2094,6 +2320,67 @@ mod tests {
                 "operational assignment cycle"
             ))
         ));
+    }
+
+    #[test]
+    fn formation_provenance_defaults_to_scenario_and_marks_runtime_records() {
+        let scenario = valid_records().remove(0);
+        assert_eq!(scenario.provenance(), FormationProvenance::Scenario);
+        assert!(!scenario.is_runtime_created());
+        let runtime = scenario.with_provenance(FormationProvenance::RuntimeCreated);
+        assert_eq!(runtime.provenance(), FormationProvenance::RuntimeCreated);
+        assert!(runtime.is_runtime_created());
+    }
+
+    #[test]
+    fn canonical_selection_removes_administrative_and_operational_descendants() {
+        let mut records = valid_records();
+        records.push(record(
+            6,
+            FormationKind::Division,
+            FactionId::SideA,
+            Some(1),
+            1,
+            None,
+            Some(10),
+        ));
+        let mut definition = definition(records);
+        definition
+            .operational_assignments
+            .push(OperationalAssignment {
+                assignment_id: 1,
+                assignee: FormationId::new(3),
+                operational_parent: FormationId::new(6),
+                effective_tick: SimTick::ZERO,
+                expiry_tick: None,
+                sequence: 1,
+            });
+        let mut units = valid_units();
+        units.push(headquarters(10, FactionId::SideA));
+        let oob = OrderOfBattle::new(definition, &units).unwrap();
+
+        assert!(oob.is_administrative_ancestor_of(FormationId::new(2), FormationId::new(3)));
+        assert!(!oob.is_effective_ancestor_of(
+            FormationId::new(2),
+            FormationId::new(3),
+            SimTick::ZERO
+        ));
+        assert!(oob.is_effective_ancestor_of(
+            FormationId::new(6),
+            FormationId::new(3),
+            SimTick::ZERO
+        ));
+        assert_eq!(
+            oob.canonicalise_formation_selection(
+                &[
+                    FormationId::new(3),
+                    FormationId::new(6),
+                    FormationId::new(3),
+                ],
+                SimTick::ZERO,
+            ),
+            vec![FormationId::new(6)]
+        );
     }
 
     #[test]

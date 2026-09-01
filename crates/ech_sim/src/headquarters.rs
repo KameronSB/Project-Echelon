@@ -1,0 +1,138 @@
+use serde::{Deserialize, Serialize};
+
+use crate::FormationKind;
+
+/// Inclusive distance band, in micro hexes, behind a formation's frontage.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct HeadquartersDistanceBand {
+    minimum: u64,
+    maximum: u64,
+}
+
+impl HeadquartersDistanceBand {
+    #[must_use]
+    pub const fn new(minimum: u64, maximum: u64) -> Self {
+        Self { minimum, maximum }
+    }
+
+    #[must_use]
+    pub const fn minimum(self) -> u64 {
+        self.minimum
+    }
+
+    #[must_use]
+    pub const fn maximum(self) -> u64 {
+        self.maximum
+    }
+
+    #[must_use]
+    pub const fn contains(self, distance: u64) -> bool {
+        distance >= self.minimum && distance <= self.maximum
+    }
+
+    pub(crate) const fn penalty(self, distance: u64) -> u64 {
+        if distance < self.minimum {
+            self.minimum - distance
+        } else {
+            distance.saturating_sub(self.maximum)
+        }
+    }
+}
+
+/// Code-owned deterministic HQ-positioning distances and hysteresis.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct HeadquartersPositioningPolicy {
+    regiment_and_brigade_desired: HeadquartersDistanceBand,
+    regiment_and_brigade_acceptable: HeadquartersDistanceBand,
+    division_desired: HeadquartersDistanceBand,
+    division_acceptable: HeadquartersDistanceBand,
+    corps_desired: HeadquartersDistanceBand,
+    corps_acceptable: HeadquartersDistanceBand,
+}
+
+impl HeadquartersPositioningPolicy {
+    pub const PROVISIONAL: Self = Self {
+        regiment_and_brigade_desired: HeadquartersDistanceBand::new(1, 2),
+        regiment_and_brigade_acceptable: HeadquartersDistanceBand::new(1, 3),
+        division_desired: HeadquartersDistanceBand::new(2, 4),
+        division_acceptable: HeadquartersDistanceBand::new(1, 6),
+        corps_desired: HeadquartersDistanceBand::new(4, 8),
+        corps_acceptable: HeadquartersDistanceBand::new(2, 12),
+    };
+
+    #[must_use]
+    pub const fn desired(self, kind: FormationKind) -> Option<HeadquartersDistanceBand> {
+        match kind {
+            FormationKind::Regiment | FormationKind::Brigade => {
+                Some(self.regiment_and_brigade_desired)
+            }
+            FormationKind::Division => Some(self.division_desired),
+            FormationKind::ArmyCorps => Some(self.corps_desired),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn acceptable(self, kind: FormationKind) -> Option<HeadquartersDistanceBand> {
+        match kind {
+            FormationKind::Regiment | FormationKind::Brigade => {
+                Some(self.regiment_and_brigade_acceptable)
+            }
+            FormationKind::Division => Some(self.division_acceptable),
+            FormationKind::ArmyCorps => Some(self.corps_acceptable),
+            _ => None,
+        }
+    }
+}
+
+impl Default for HeadquartersPositioningPolicy {
+    fn default() -> Self {
+        Self::PROVISIONAL
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HeadquartersDistanceBand, HeadquartersPositioningPolicy};
+    use crate::FormationKind;
+
+    #[test]
+    fn provisional_policy_has_explicit_per_echelon_bands() {
+        let policy = HeadquartersPositioningPolicy::PROVISIONAL;
+        for (kind, desired, acceptable) in [
+            (
+                FormationKind::Regiment,
+                HeadquartersDistanceBand::new(1, 2),
+                HeadquartersDistanceBand::new(1, 3),
+            ),
+            (
+                FormationKind::Brigade,
+                HeadquartersDistanceBand::new(1, 2),
+                HeadquartersDistanceBand::new(1, 3),
+            ),
+            (
+                FormationKind::Division,
+                HeadquartersDistanceBand::new(2, 4),
+                HeadquartersDistanceBand::new(1, 6),
+            ),
+            (
+                FormationKind::ArmyCorps,
+                HeadquartersDistanceBand::new(4, 8),
+                HeadquartersDistanceBand::new(2, 12),
+            ),
+        ] {
+            assert_eq!(policy.desired(kind), Some(desired));
+            assert_eq!(policy.acceptable(kind), Some(acceptable));
+            assert!(acceptable.contains(desired.minimum()));
+            assert!(acceptable.contains(desired.maximum()));
+        }
+        for kind in [
+            FormationKind::Force,
+            FormationKind::Army,
+            FormationKind::BattalionFormation,
+        ] {
+            assert_eq!(policy.desired(kind), None);
+            assert_eq!(policy.acceptable(kind), None);
+        }
+    }
+}

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::prelude::*;
 use ech_core::MicroHexCoord;
@@ -354,7 +354,7 @@ struct RouteArrowStamp {
     policy: RouteDisplayPolicy,
     locally_controlled_factions: (bool, bool),
     selected: Option<UnitId>,
-    selected_formation: Option<ech_sim::FormationId>,
+    selected_formations: Vec<ech_sim::FormationId>,
     preview_path: Vec<MicroHexCoord>,
     permitted_plans: Vec<(UnitId, u64, MicroHexCoord, OrderStatus)>,
     occupancy_revision: u64,
@@ -682,7 +682,7 @@ fn update_route_arrows(
             ownership.side_b_locally_controlled,
         ),
         selected,
-        selected_formation: formation_selection.selected(),
+        selected_formations: formation_selection.iter().collect(),
         preview_path: preview_path.clone(),
         permitted_plans,
         occupancy_revision: state.occupancy_revision(),
@@ -695,21 +695,24 @@ fn update_route_arrows(
     cache.stamp = Some(stamp);
     cache.rebuild_count = cache.rebuild_count.saturating_add(1);
 
-    let selected_formation_units = formation_selection.selected().map_or_else(Vec::new, |id| {
-        let mut ids = state
-            .oob()
-            .effective_descendant_unit_ids(id, state.clock().elapsed());
-        if let Some(hq) = state
-            .oob()
-            .formation(id)
-            .and_then(|record| record.hq_unit())
-        {
-            ids.push(hq);
-            ids.sort_unstable();
-            ids.dedup();
-        }
-        ids
-    });
+    let selected_formation_units = formation_selection
+        .iter()
+        .flat_map(|id| {
+            let mut ids = state
+                .oob()
+                .effective_descendant_unit_ids(id, state.clock().elapsed());
+            if let Some(hq) = state
+                .oob()
+                .command_node_formation(id)
+                .and_then(|record| record.hq_unit())
+            {
+                ids.push(hq);
+            }
+            ids
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
 
     let mut preview_geometry = RouteMeshData::default();
     append_route_ribbon(
@@ -1795,7 +1798,7 @@ mod tests {
             policy: RouteDisplayPolicy::AllLocallyControlledActiveOrders,
             locally_controlled_factions: (true, true),
             selected: Some(UnitId::new(1)),
-            selected_formation: None,
+            selected_formations: Vec::new(),
             preview_path: vec![MicroHexCoord::new(0, 0)],
             permitted_plans: vec![(
                 UnitId::new(1),

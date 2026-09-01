@@ -4,8 +4,9 @@ use bevy::{ecs::system::SystemParam, prelude::*, window::PrimaryWindow};
 use ech_core::MicroHexCoord;
 use ech_sim::{
     BoundaryEndpoint, EffectiveFrontLineResult, EffectiveFrontLineUnresolvedReason, FactionId,
-    FormationId, FrontLineCoverageLevel, FrontLineEdge, FrontLineOrderId, FrontLineUnitDeployment,
-    FrontLineUnitDeploymentStatus, GameCommand, HexDirection, TerritorialControl,
+    FormationId, FormationKind, FrontLineCoverageLevel, FrontLineEdge, FrontLineOrderId,
+    FrontLineUnitDeployment, FrontLineUnitDeploymentStatus, GameCommand, HexDirection,
+    TerritorialControl,
 };
 
 use crate::{
@@ -13,7 +14,10 @@ use crate::{
     map_layout::{SQRT_3, micro_hex_center_xz},
     oob_panel::OobPanelState,
     operational_ui::cursor_over_operational_ui,
-    selection::{MapHoverResolved, MapSelection, MapToolInputResolved, SelectionResolved},
+    selection::{
+        FrontLineAssignmentResolved, MapHoverResolved, MapSelection, MapToolInputResolved,
+        SelectionResolved,
+    },
     simulation::{CommandQueue, PresentationInvalidations, SimulationResource},
     terrain::elevation_to_world_height,
 };
@@ -21,10 +25,12 @@ use crate::{
 const SELECTED_OUTLINE_CLEARANCE: f32 = 0.154;
 const OWNERSHIP_RAIL_CLEARANCE: f32 = 0.16;
 const COVERAGE_RAIL_CLEARANCE: f32 = 0.168;
+const CORPS_SECTOR_RAIL_CLEARANCE: f32 = 0.173;
 const PREVIEW_CLEARANCE: f32 = 0.176;
 const FRIENDLY_SIDE_OFFSET: f32 = 0.065;
 const OWNERSHIP_RAIL_WIDTH: f32 = 0.22;
 const COVERAGE_RAIL_WIDTH: f32 = 0.12;
+const CORPS_SECTOR_RAIL_WIDTH: f32 = 0.055;
 const SELECTED_OUTLINE_WIDTH: f32 = 0.30;
 const PREVIEW_RAIL_WIDTH: f32 = 0.11;
 const WARNING_LINE_WIDTH: f32 = 0.09;
@@ -33,6 +39,9 @@ const TOOTH_LENGTH: f32 = 0.24;
 const ASSIGNED_MARKER_CLEARANCE: f32 = 0.18;
 const ASSIGNED_MARKER_RADIUS: f32 = 0.68;
 const ASSIGNED_MARKER_WIDTH: f32 = 0.045;
+const FRONT_LINE_TOOLTIP_WIDTH: f32 = 330.0;
+const FRONT_LINE_TOOLTIP_MAX_HEIGHT: f32 = 94.0;
+const FRONT_LINE_TOOLTIP_OFFSET: f32 = 14.0;
 
 pub(crate) struct FrontLinePresentationPlugin;
 
@@ -40,23 +49,70 @@ pub(crate) struct FrontLinePresentationPlugin;
 struct FrontLinePointerBlockers<'w> {
     stack_tray: Option<Res<'w, crate::selection::StackTrayState>>,
     combat: Option<Res<'w, crate::combat::CombatPointerCapture>>,
+    command_cards: Option<Res<'w, crate::command_cards::CorpsCommandCardPointerCapture>>,
     toolbar: Option<Res<'w, crate::toolbar::ToolbarPointerCapture>>,
+}
+
+#[derive(SystemParam)]
+struct FrontLineSelectionContext<'w> {
+    toolbar: ResMut<'w, crate::toolbar::ToolbarState>,
+    map_tool: ResMut<'w, crate::toolbar::ActiveMapTool>,
+    combat: ResMut<'w, crate::combat::CombatPanelState>,
+    formations: ResMut<'w, crate::operational_ui::FormationSelection>,
+    inspector: ResMut<'w, crate::operational_ui::InspectorState>,
+}
+
+struct FrontLineSelectionTargets<'a> {
+    combat: &'a mut crate::combat::CombatPanelState,
+    formations: &'a mut crate::operational_ui::FormationSelection,
+    selection: &'a mut MapSelection,
+    inspector: &'a mut crate::operational_ui::InspectorState,
+    map_tool: &'a mut crate::toolbar::ActiveMapTool,
+    toolbar: &'a mut crate::toolbar::ToolbarState,
+}
+
+fn focus_front_line_context(owner: FormationId, targets: FrontLineSelectionTargets<'_>) {
+    targets.combat.close();
+    targets.formations.select(owner);
+    targets.selection.clear_units();
+    targets.inspector.focus_formation();
+    *targets.map_tool = crate::toolbar::ActiveMapTool::None;
+    targets
+        .toolbar
+        .activate(crate::toolbar::ToolbarContext::FrontLineSelection);
 }
 
 impl Plugin for FrontLinePresentationPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<FrontLineToolState>()
             .init_resource::<FrontLinePointerCapture>()
+            .init_resource::<FrontLineAssignmentCycle>()
+            .init_resource::<FrontLineHoverState>()
             .init_resource::<FrontLineStrokeBoundaryCache>()
             .init_resource::<FrontLineLayers>()
             .init_resource::<EffectiveFrontLineCache>()
             .init_resource::<FrontLineRenderCache>()
-            .add_systems(Startup, setup_front_line_materials)
+            .add_systems(
+                Startup,
+                (setup_front_line_materials, setup_front_line_hover_tooltip),
+            )
             .add_systems(
                 Update,
                 handle_front_line_keyboard
                     .after(crate::combat::maintain_combat_panel)
                     .in_set(crate::clock::GameplayCommandCollection::FrontLine),
+            )
+            .add_systems(
+                PostUpdate,
+                handle_front_line_assignment_input
+                    .after(MapHoverResolved)
+                    .in_set(FrontLineAssignmentResolved),
+            )
+            .add_systems(
+                PostUpdate,
+                update_front_line_hover
+                    .after(MapHoverResolved)
+                    .before(FrontLineAssignmentResolved),
             )
             .add_systems(
                 PostUpdate,
@@ -254,11 +310,70 @@ impl FrontLineToolState {
 #[derive(Clone, Copy, Debug, Default, Resource)]
 pub(crate) struct FrontLinePointerCapture {
     active: bool,
+    assignment_consumed: bool,
 }
 
 impl FrontLinePointerCapture {
     pub(crate) const fn blocks_map_pointer(self) -> bool {
         self.active
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct FrontLineHoverTarget {
+    order_id: FrontLineOrderId,
+    edge: Option<FrontLineEdge>,
+    responsible_formation: Option<FormationId>,
+}
+
+/// Client-local hover state. It contains only stable references into derived
+/// presentation data and is never written back into the simulation.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Resource)]
+struct FrontLineHoverState {
+    target: Option<FrontLineHoverTarget>,
+}
+
+#[derive(Component)]
+struct FrontLineHoverTooltip;
+
+/// Client-local cycling state for assigning one HQ from a physical stack.
+#[derive(Clone, Copy, Debug, Default, Resource)]
+struct FrontLineAssignmentCycle {
+    order_id: Option<FrontLineOrderId>,
+    coordinate: Option<MicroHexCoord>,
+    last_unit: Option<ech_sim::UnitId>,
+}
+
+impl FrontLineAssignmentCycle {
+    fn next(
+        &mut self,
+        order_id: FrontLineOrderId,
+        coordinate: MicroHexCoord,
+        candidates: &[(ech_sim::UnitId, FormationId)],
+    ) -> Option<(ech_sim::UnitId, FormationId)> {
+        let mut candidates = candidates.to_vec();
+        candidates.sort_unstable();
+        candidates.dedup_by_key(|(unit, _)| *unit);
+        if candidates.is_empty() {
+            self.clear();
+            return None;
+        }
+        let next_index = if self.order_id == Some(order_id) && self.coordinate == Some(coordinate) {
+            self.last_unit
+                .and_then(|last| candidates.iter().position(|(unit, _)| *unit == last))
+                .map_or(0, |index| (index + 1) % candidates.len())
+        } else {
+            0
+        };
+        let selected = candidates[next_index];
+        self.order_id = Some(order_id);
+        self.coordinate = Some(coordinate);
+        self.last_unit = Some(selected.0);
+        Some(selected)
+    }
+
+    fn clear(&mut self) {
+        *self = Self::default();
     }
 }
 
@@ -293,6 +408,8 @@ enum LayerKind {
     CoverageYellow,
     CoverageOrange,
     CoverageRed,
+    CorpsSectorEven,
+    CorpsSectorOdd,
     SelectedOutline,
     AssignedAligned,
     AssignedMoving,
@@ -313,9 +430,18 @@ struct FrontLineMaterials(BTreeMap<LayerKind, Handle<StandardMaterial>>);
 struct LineRenderStamp {
     order_revision: u64,
     control_revision: u64,
+    owner_inputs: Vec<FrontLineOwnerRenderInput>,
+    selected_sector_roster: Option<Vec<(FormationId, Vec<ech_sim::UnitId>)>>,
     selected: Option<FrontLineOrderId>,
     preview_revision: u64,
     deployment_revisions: Vec<(FrontLineOrderId, u64)>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct FrontLineOwnerRenderInput {
+    order_id: FrontLineOrderId,
+    formation: FormationId,
+    record: Option<(FactionId, ech_sim::FormationKind, bool, bool, bool)>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -520,6 +646,8 @@ fn setup_front_line_materials(
         (LayerKind::CoverageYellow, Color::srgb(1.0, 0.78, 0.08)),
         (LayerKind::CoverageOrange, Color::srgb(1.0, 0.36, 0.035)),
         (LayerKind::CoverageRed, Color::srgb(0.88, 0.045, 0.045)),
+        (LayerKind::CorpsSectorEven, Color::srgb(0.20, 0.95, 0.95)),
+        (LayerKind::CorpsSectorOdd, Color::srgb(0.82, 0.55, 1.0)),
         (LayerKind::SelectedOutline, Color::srgb(1.0, 0.90, 0.16)),
         (LayerKind::AssignedAligned, Color::srgb(0.76, 1.0, 0.82)),
         (LayerKind::AssignedMoving, Color::srgb(1.0, 0.70, 0.10)),
@@ -548,6 +676,203 @@ fn setup_front_line_materials(
             })
             .collect(),
     ));
+}
+
+fn setup_front_line_hover_tooltip(
+    mut commands: Commands,
+    theme: Res<crate::ui_theme::OperationalUiTheme>,
+) {
+    commands.spawn((
+        Name::new("Frontline hover tooltip"),
+        FrontLineHoverTooltip,
+        Text::new(""),
+        TextFont {
+            font_size: FontSize::Px(theme.body_size),
+            ..default()
+        },
+        TextColor(Color::WHITE),
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(0.0),
+            top: px(0.0),
+            width: px(FRONT_LINE_TOOLTIP_WIDTH),
+            padding: UiRect::all(px(7.0)),
+            ..default()
+        },
+        BackgroundColor(theme.tooltip_background),
+        GlobalZIndex(30),
+        Visibility::Hidden,
+    ));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_front_line_hover(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    cameras: Query<(&Camera, &GlobalTransform)>,
+    ui_scale: Option<Res<bevy::ui::UiScale>>,
+    panel: Res<OobPanelState>,
+    blockers: FrontLinePointerBlockers,
+    simulation: Res<SimulationResource>,
+    tool: Res<FrontLineToolState>,
+    mut projections: ResMut<EffectiveFrontLineCache>,
+    mut hover: ResMut<FrontLineHoverState>,
+    mut tooltip: Query<(&mut Text, &mut Node, &mut Visibility), With<FrontLineHoverTooltip>>,
+) {
+    let Ok((mut text, mut node, mut visibility)) = tooltip.single_mut() else {
+        return;
+    };
+    let Ok(window) = windows.single() else {
+        hover.target = None;
+        *visibility = Visibility::Hidden;
+        return;
+    };
+    let cursor = window.cursor_position();
+    let ui = front_line_ui_context(window, ui_scale.as_deref());
+    let target = if tool.blocks_map_orders()
+        || front_line_pointer_is_blocked(cursor, &panel, &blockers, ui)
+    {
+        None
+    } else {
+        cursor.and_then(|cursor| {
+            let (camera, camera_transform) = cameras.single().ok()?;
+            let hit = front_line_hover_at_cursor(
+                simulation.state(),
+                &mut projections,
+                camera,
+                camera_transform,
+                cursor,
+                front_line_hit_tolerance(ui),
+            )?;
+            let responsible_formation = hit.edge.and_then(|edge| {
+                front_line_responsible_formation(
+                    simulation.state(),
+                    &mut projections,
+                    hit.order_id,
+                    edge,
+                )
+            });
+            Some(FrontLineHoverTarget {
+                order_id: hit.order_id,
+                edge: hit.edge,
+                responsible_formation,
+            })
+        })
+    };
+    hover.target = target;
+    let Some(target) = target else {
+        *visibility = Visibility::Hidden;
+        return;
+    };
+    let Some(output) = front_line_hover_text(simulation.state(), target) else {
+        *visibility = Visibility::Hidden;
+        return;
+    };
+    let Some(anchor) = front_line_tooltip_anchor(cursor, ui) else {
+        *visibility = Visibility::Hidden;
+        return;
+    };
+    if text.as_str() != output {
+        **text = output;
+    }
+    node.left = px(anchor.x);
+    node.top = px(anchor.y);
+    *visibility = Visibility::Visible;
+}
+
+fn front_line_tooltip_anchor(
+    cursor: Option<Vec2>,
+    ui: crate::ui_theme::UiScaleContext,
+) -> Option<Vec2> {
+    let cursor = ui.cursor_to_ui(cursor)?;
+    let bounds = ui.logical_size();
+    Some(Vec2::new(
+        (cursor.x + FRONT_LINE_TOOLTIP_OFFSET)
+            .clamp(0.0, (bounds.x - FRONT_LINE_TOOLTIP_WIDTH).max(0.0)),
+        (cursor.y + FRONT_LINE_TOOLTIP_OFFSET)
+            .clamp(0.0, (bounds.y - FRONT_LINE_TOOLTIP_MAX_HEIGHT).max(0.0)),
+    ))
+}
+
+pub(crate) fn formation_kind_label(kind: FormationKind) -> &'static str {
+    match kind {
+        FormationKind::Force => "Force",
+        FormationKind::ArmyGroup => "Army Group",
+        FormationKind::Army => "Army",
+        FormationKind::ArmyCorps => "Corps",
+        FormationKind::Division => "Division",
+        FormationKind::Brigade => "Brigade",
+        FormationKind::Regiment => "Regiment",
+        FormationKind::BattalionFormation => "Battalion",
+        FormationKind::AdHocGroup => "Ad hoc group",
+    }
+}
+
+fn formation_hover_label(state: &ech_sim::GameState, formation: FormationId) -> String {
+    state.oob().formation(formation).map_or_else(
+        || formation.to_string(),
+        |record| record.technical_label().to_owned(),
+    )
+}
+
+fn front_line_hover_text(
+    state: &ech_sim::GameState,
+    target: FrontLineHoverTarget,
+) -> Option<String> {
+    let order = state.front_line_order(target.order_id)?;
+    let owner = state.oob().formation(order.commanding_formation())?;
+    let mut rows = vec![format!(
+        "{} Front ({})",
+        owner.technical_label(),
+        formation_kind_label(owner.kind())
+    )];
+    if let Some(responsible) = target.responsible_formation {
+        rows.push(format!(
+            "Sector: {}",
+            formation_hover_label(state, responsible)
+        ));
+        if state
+            .oob()
+            .effective_parent(responsible, state.clock().elapsed())
+            .is_some_and(|parent| parent.id() == owner.id())
+        {
+            rows.push(format!(
+                "Command: {} → {}",
+                owner.technical_label(),
+                formation_hover_label(state, responsible)
+            ));
+        }
+    } else if let Some(parent) = state
+        .oob()
+        .effective_parent(owner.id(), state.clock().elapsed())
+    {
+        rows.push(format!(
+            "Command: {} → {}",
+            parent.technical_label(),
+            owner.technical_label()
+        ));
+    }
+    Some(rows.join("\n"))
+}
+
+fn front_line_responsible_formation(
+    state: &ech_sim::GameState,
+    projections: &mut EffectiveFrontLineCache,
+    order_id: FrontLineOrderId,
+    edge: FrontLineEdge,
+) -> Option<FormationId> {
+    let effective = projections.result(state, order_id);
+    let partition = state
+        .front_line_subordinate_sector_partition_for_effective(order_id, &effective)?
+        .ok()?;
+    let position = partition
+        .frontage_positions()
+        .iter()
+        .position(|coordinate| *coordinate == edge.friendly())?;
+    partition
+        .sectors()
+        .iter()
+        .find(|sector| sector.frontage_start() <= position && position < sector.frontage_end())
+        .map(|sector| sector.direct_subordinate())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -601,36 +926,20 @@ fn confirm_front_line(tool: &mut FrontLineToolState, queue: &mut CommandQueue) {
     tool.cancel();
 }
 
-#[allow(clippy::too_many_arguments)]
-fn handle_front_line_map_input(
-    mouse: Res<ButtonInput<MouseButton>>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
-    ui_scale: Option<Res<bevy::ui::UiScale>>,
-    panel: Res<OobPanelState>,
-    blockers: FrontLinePointerBlockers,
-    selection: Res<MapSelection>,
-    simulation: Res<SimulationResource>,
-    mut projections: ResMut<EffectiveFrontLineCache>,
-    mut stroke_boundary: ResMut<FrontLineStrokeBoundaryCache>,
-    mut tool: ResMut<FrontLineToolState>,
-    mut capture: ResMut<FrontLinePointerCapture>,
-    mut toolbar: ResMut<crate::toolbar::ToolbarState>,
-    mut map_tool: ResMut<crate::toolbar::ActiveMapTool>,
-    mut combat: ResMut<crate::combat::CombatPanelState>,
-    mut formations: ResMut<crate::operational_ui::FormationSelection>,
-) {
-    capture.active = tool.blocks_map_orders();
-    let Some(window) = windows.single().ok() else {
-        return;
-    };
-    let cursor = window.cursor_position();
-    let ui = crate::ui_theme::UiScaleContext::from_window(
-        window,
-        ui_scale.as_deref().map_or(1.0, |scale| scale.0),
-    );
-    let hit_tolerance = front_line_hit_tolerance(ui);
-    if cursor_over_operational_ui(cursor, &panel, ui)
+fn front_line_ui_context(
+    window: &Window,
+    ui_scale: Option<&bevy::ui::UiScale>,
+) -> crate::ui_theme::UiScaleContext {
+    crate::ui_theme::UiScaleContext::from_window(window, ui_scale.map_or(1.0, |scale| scale.0))
+}
+
+fn front_line_pointer_is_blocked(
+    cursor: Option<Vec2>,
+    panel: &OobPanelState,
+    blockers: &FrontLinePointerBlockers,
+    ui: crate::ui_theme::UiScaleContext,
+) -> bool {
+    cursor_over_operational_ui(cursor, panel, ui)
         || blockers
             .stack_tray
             .as_deref()
@@ -640,10 +949,207 @@ fn handle_front_line_map_input(
             .as_deref()
             .is_some_and(crate::combat::CombatPointerCapture::blocks_map_pointer)
         || blockers
+            .command_cards
+            .as_deref()
+            .is_some_and(crate::command_cards::CorpsCommandCardPointerCapture::blocks_map_pointer)
+        || blockers
             .toolbar
             .as_deref()
             .is_some_and(crate::toolbar::ToolbarPointerCapture::blocks_map_pointer)
+}
+
+fn control_pressed(keyboard: &ButtonInput<KeyCode>) -> bool {
+    keyboard.pressed(KeyCode::ControlLeft) || keyboard.pressed(KeyCode::ControlRight)
+}
+
+/// Resolves the one authoritative participation command exposed by both the
+/// toolbar and the optional Ctrl-click shortcut.
+pub(crate) fn front_line_participation_command(
+    state: &ech_sim::GameState,
+    order_id: FrontLineOrderId,
+    formation: FormationId,
+) -> Option<GameCommand> {
+    let order = state.front_line_order(order_id)?;
+    if state
+        .oob()
+        .formation(order.commanding_formation())
+        .is_none_or(|owner| owner.kind() != FormationKind::ArmyCorps)
+        || state
+            .front_line_eligible_subordinates(order_id)
+            .binary_search(&formation)
+            .is_err()
     {
+        return None;
+    }
+    Some(GameCommand::SetFrontLineParticipation {
+        issuing_faction: order.owning_faction(),
+        order_id,
+        formation,
+        participating: !order.participating_formations().contains(&formation),
+    })
+}
+
+pub(crate) fn selected_front_line_accepts_formation(
+    tool: &FrontLineToolState,
+    state: &ech_sim::GameState,
+    formation: FormationId,
+) -> bool {
+    tool.selected_order().is_some_and(|order_id| {
+        front_line_participation_command(state, order_id, formation).is_some()
+    })
+}
+
+fn eligible_front_line_assignment(
+    state: &ech_sim::GameState,
+    order_id: FrontLineOrderId,
+    coordinate: MicroHexCoord,
+    hovered_hqs: &[(ech_sim::UnitId, FormationId)],
+    cycle: &mut FrontLineAssignmentCycle,
+) -> Option<GameCommand> {
+    let eligible = state.front_line_eligible_subordinates(order_id);
+    let candidates = hovered_hqs
+        .iter()
+        .copied()
+        .filter(|(_, formation)| eligible.contains(formation))
+        .collect::<Vec<_>>();
+    let (_, formation) = cycle.next(order_id, coordinate, &candidates)?;
+    front_line_participation_command(state, order_id, formation)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_front_line_assignment_input(
+    mouse: Res<ButtonInput<MouseButton>>,
+    keyboard: Res<ButtonInput<KeyCode>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    ui_scale: Option<Res<bevy::ui::UiScale>>,
+    panel: Res<OobPanelState>,
+    blockers: FrontLinePointerBlockers,
+    simulation: Res<SimulationResource>,
+    mut selection: ResMut<MapSelection>,
+    mut tool: ResMut<FrontLineToolState>,
+    mut capture: ResMut<FrontLinePointerCapture>,
+    mut assignment_cycle: ResMut<FrontLineAssignmentCycle>,
+    mut queue: ResMut<CommandQueue>,
+    mut context: FrontLineSelectionContext,
+    mut feedback: ResMut<crate::selection::ContextualOrderFeedback>,
+) {
+    if capture.assignment_consumed {
+        capture.active = true;
+        if !mouse.pressed(MouseButton::Left) && !mouse.just_released(MouseButton::Left) {
+            capture.assignment_consumed = false;
+            capture.active = false;
+        }
+        return;
+    }
+    if !mouse.just_pressed(MouseButton::Left) || !control_pressed(&keyboard) {
+        return;
+    }
+    let Some(order_id) = tool.selected_order() else {
+        return;
+    };
+    let Some(order) = simulation.state().front_line_order(order_id) else {
+        return;
+    };
+    let owner = order.commanding_formation();
+    if simulation
+        .state()
+        .oob()
+        .formation(owner)
+        .is_none_or(|formation| formation.kind() != FormationKind::ArmyCorps)
+    {
+        return;
+    }
+    let Some(window) = windows.single().ok() else {
+        return;
+    };
+    let cursor = window.cursor_position();
+    let ui = front_line_ui_context(window, ui_scale.as_deref());
+    if front_line_pointer_is_blocked(cursor, &panel, &blockers, ui) {
+        return;
+    }
+    let hovered_hqs = crate::selection::hovered_formation_hqs(&selection, &simulation);
+    if hovered_hqs.is_empty() {
+        assignment_cycle.clear();
+        return;
+    }
+    let Some(coordinate) = selection.hovered() else {
+        assignment_cycle.clear();
+        return;
+    };
+
+    // A Corps-line Ctrl-click on an HQ is assignment input, never ordinary
+    // multi-selection, line selection, or combat-marker input.
+    capture.active = true;
+    capture.assignment_consumed = true;
+    if tool.blocks_map_orders() {
+        tool.cancel();
+    }
+    focus_front_line_context(
+        owner,
+        FrontLineSelectionTargets {
+            combat: &mut context.combat,
+            formations: &mut context.formations,
+            selection: &mut selection,
+            inspector: &mut context.inspector,
+            map_tool: &mut context.map_tool,
+            toolbar: &mut context.toolbar,
+        },
+    );
+
+    let Some(command) = eligible_front_line_assignment(
+        simulation.state(),
+        order_id,
+        coordinate,
+        &hovered_hqs,
+        &mut assignment_cycle,
+    ) else {
+        feedback
+            .set_front_line("That HQ is not an eligible direct subordinate of the selected Corps.");
+        return;
+    };
+    let GameCommand::SetFrontLineParticipation {
+        formation,
+        participating,
+        ..
+    } = command
+    else {
+        return;
+    };
+    queue.push(command);
+    feedback.set_front_line(if participating {
+        format!("Queued frontline assignment for formation {formation}.")
+    } else {
+        format!("Queued frontline removal for formation {formation}.")
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_front_line_map_input(
+    mouse: Res<ButtonInput<MouseButton>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    ui_scale: Option<Res<bevy::ui::UiScale>>,
+    panel: Res<OobPanelState>,
+    blockers: FrontLinePointerBlockers,
+    simulation: Res<SimulationResource>,
+    mut projections: ResMut<EffectiveFrontLineCache>,
+    mut stroke_boundary: ResMut<FrontLineStrokeBoundaryCache>,
+    mut tool: ResMut<FrontLineToolState>,
+    mut capture: ResMut<FrontLinePointerCapture>,
+    mut map_selection: ResMut<MapSelection>,
+    mut context: FrontLineSelectionContext,
+) {
+    if capture.assignment_consumed {
+        return;
+    }
+    capture.active = tool.blocks_map_orders();
+    let Some(window) = windows.single().ok() else {
+        return;
+    };
+    let cursor = window.cursor_position();
+    let ui = front_line_ui_context(window, ui_scale.as_deref());
+    let hit_tolerance = front_line_hit_tolerance(ui);
+    if front_line_pointer_is_blocked(cursor, &panel, &blockers, ui) {
         if mouse.just_released(MouseButton::Left) && tool.stroke_active {
             tool.finish_boundary_stroke(simulation.state(), false);
         }
@@ -664,10 +1170,15 @@ fn handle_front_line_map_input(
             select_front_line_order(
                 order_id,
                 &mut tool,
-                &mut combat,
-                &mut formations,
-                &mut map_tool,
-                &mut toolbar,
+                simulation.state(),
+                FrontLineSelectionTargets {
+                    combat: &mut context.combat,
+                    formations: &mut context.formations,
+                    selection: &mut map_selection,
+                    inspector: &mut context.inspector,
+                    map_tool: &mut context.map_tool,
+                    toolbar: &mut context.toolbar,
+                },
             );
             capture.active = true;
         }
@@ -684,7 +1195,7 @@ fn handle_front_line_map_input(
     let mut final_sample_valid = false;
     if sample_stroke
         && let (Some(cursor), Some(coordinate), Some(faction)) =
-            (cursor, selection.hovered(), tool.faction)
+            (cursor, map_selection.hovered(), tool.faction)
         && let Ok((camera, camera_transform)) = cameras.single()
         && let Some(cursor_xz) = cursor_world_xz(
             simulation.state(),
@@ -740,16 +1251,20 @@ const fn should_sample_boundary_stroke(
 fn select_front_line_order(
     order_id: FrontLineOrderId,
     tool: &mut FrontLineToolState,
-    combat: &mut crate::combat::CombatPanelState,
-    formations: &mut crate::operational_ui::FormationSelection,
-    map_tool: &mut crate::toolbar::ActiveMapTool,
-    toolbar: &mut crate::toolbar::ToolbarState,
+    state: &ech_sim::GameState,
+    targets: FrontLineSelectionTargets<'_>,
 ) {
     tool.select_order(Some(order_id));
-    combat.close();
-    formations.clear();
-    *map_tool = crate::toolbar::ActiveMapTool::None;
-    toolbar.activate(crate::toolbar::ToolbarContext::FrontLineSelection);
+    if let Some(order) = state.front_line_order(order_id) {
+        focus_front_line_context(order.commanding_formation(), targets);
+    } else {
+        targets.formations.clear();
+        targets.selection.clear_units();
+        *targets.map_tool = crate::toolbar::ActiveMapTool::None;
+        targets
+            .toolbar
+            .activate(crate::toolbar::ToolbarContext::FrontLineSelection);
+    }
 }
 
 #[cfg(test)]
@@ -952,9 +1467,38 @@ fn update_front_line_rendering(
         .filter(|order| order.is_active())
         .map(|order| (order.id(), order.deployment().revision()))
         .collect::<Vec<_>>();
+    let owner_inputs = simulation
+        .state()
+        .front_line_orders()
+        .filter(|order| order.is_active())
+        .map(|order| {
+            let formation = order.commanding_formation();
+            let record = simulation.state().oob().formation(formation).map(|record| {
+                (
+                    record.faction(),
+                    record.kind(),
+                    record.is_active(),
+                    record.capabilities().is_independently_commandable(),
+                    record.hq_unit().is_some() || record.command_host().is_some(),
+                )
+            });
+            FrontLineOwnerRenderInput {
+                order_id: order.id(),
+                formation,
+                record,
+            }
+        })
+        .collect();
+    let selected_sector_roster = tool.selected_order.and_then(|order_id| {
+        simulation
+            .state()
+            .front_line_subordinate_roster_signature(order_id)
+    });
     let line_stamp = LineRenderStamp {
         order_revision: simulation.state().front_line_revision(),
         control_revision: simulation.state().control_revision(),
+        owner_inputs,
+        selected_sector_roster,
         selected: tool.selected_order,
         preview_revision: tool.revision,
         deployment_revisions,
@@ -967,6 +1511,8 @@ fn update_front_line_rendering(
     let line_geometry_inputs_changed = cache.line_stamp.as_ref().is_none_or(|previous| {
         previous.order_revision != line_stamp.order_revision
             || previous.control_revision != line_stamp.control_revision
+            || previous.owner_inputs != line_stamp.owner_inputs
+            || previous.selected_sector_roster != line_stamp.selected_sector_roster
             || previous.selected != line_stamp.selected
             || previous.preview_revision != line_stamp.preview_revision
     });
@@ -1042,6 +1588,38 @@ fn update_front_line_rendering(
                         .or_default()
                         .extend(edges.iter().copied());
                     if tool.selected_order == Some(order.id()) {
+                        if let Some(Ok(partition)) = simulation
+                            .state()
+                            .front_line_subordinate_sector_partition_for_effective(
+                                order.id(),
+                                &EffectiveFrontLineResult::Resolved {
+                                    order_id: order.id(),
+                                    edges: edges.clone(),
+                                },
+                            )
+                        {
+                            for (sector_index, sector) in
+                                partition.sectors().iter().copied().enumerate()
+                            {
+                                let positions = partition
+                                    .positions_for_sector(sector)
+                                    .unwrap_or_default()
+                                    .iter()
+                                    .copied()
+                                    .collect::<BTreeSet<_>>();
+                                let layer = if sector_index % 2 == 0 {
+                                    LayerKind::CorpsSectorEven
+                                } else {
+                                    LayerKind::CorpsSectorOdd
+                                };
+                                grouped.entry(layer).or_default().extend(
+                                    edges
+                                        .iter()
+                                        .copied()
+                                        .filter(|edge| positions.contains(&edge.friendly())),
+                                );
+                            }
+                        }
                         grouped
                             .entry(LayerKind::SelectedOutline)
                             .or_default()
@@ -1073,6 +1651,8 @@ fn update_front_line_rendering(
             LayerKind::CoverageYellow,
             LayerKind::CoverageOrange,
             LayerKind::CoverageRed,
+            LayerKind::CorpsSectorEven,
+            LayerKind::CorpsSectorOdd,
             LayerKind::SelectedOutline,
             LayerKind::UnresolvedWarning,
             LayerKind::SelectedUnresolvedWarning,
@@ -1098,6 +1678,13 @@ fn update_front_line_rendering(
                     COVERAGE_RAIL_WIDTH,
                     COVERAGE_RAIL_CLEARANCE,
                     true,
+                ),
+                LayerKind::CorpsSectorEven | LayerKind::CorpsSectorOdd => front_line_rail_geometry(
+                    simulation.state(),
+                    edges,
+                    CORPS_SECTOR_RAIL_WIDTH,
+                    CORPS_SECTOR_RAIL_CLEARANCE,
+                    false,
                 ),
                 LayerKind::SelectedOutline => front_line_rail_geometry(
                     simulation.state(),
@@ -1254,17 +1841,40 @@ fn apply_front_line_layer(
     }
 }
 
-fn front_line_at_cursor(
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct FrontLineHoverHit {
+    order_id: FrontLineOrderId,
+    edge: Option<FrontLineEdge>,
+}
+
+fn front_line_hover_at_cursor(
     state: &ech_sim::GameState,
     projections: &mut EffectiveFrontLineCache,
     camera: &Camera,
     camera_transform: &GlobalTransform,
     cursor: Vec2,
     threshold: f32,
-) -> Option<FrontLineOrderId> {
+) -> Option<FrontLineHoverHit> {
     let mut candidates = Vec::new();
     for order in state.front_line_orders() {
-        for (start, end) in front_line_hit_world_segments(state, projections, order) {
+        let segments = match projections.result(state, order.id()) {
+            EffectiveFrontLineResult::Resolved { edges, .. } => edges
+                .into_iter()
+                .filter_map(|edge| {
+                    front_line_world_segment(state, edge)
+                        .map(|(start, end)| (Some(edge), start, end))
+                })
+                .collect::<Vec<_>>(),
+            EffectiveFrontLineResult::Unresolved { .. } => order
+                .reference_edges()
+                .first()
+                .and_then(|edge| front_line_warning_world_segments(state, *edge))
+                .into_iter()
+                .flatten()
+                .map(|(start, end)| (None, start, end))
+                .collect(),
+        };
+        for (edge, start, end) in segments {
             let Ok(start) = camera.world_to_viewport(camera_transform, start) else {
                 continue;
             };
@@ -1275,12 +1885,53 @@ fn front_line_at_cursor(
             if distance > threshold {
                 continue;
             }
-            candidates.push((distance, order.id()));
+            candidates.push((
+                distance,
+                FrontLineHoverHit {
+                    order_id: order.id(),
+                    edge,
+                },
+            ));
         }
     }
-    nearest_line(candidates)
+    candidates
+        .into_iter()
+        .filter(|(distance, _)| distance.is_finite())
+        .fold(None, |nearest, candidate| match nearest {
+            None => Some(candidate),
+            Some(best)
+                if candidate.0 < best.0
+                    || (candidate.0 == best.0
+                        && (candidate.1.order_id, candidate.1.edge)
+                            < (best.1.order_id, best.1.edge)) =>
+            {
+                Some(candidate)
+            }
+            Some(best) => Some(best),
+        })
+        .map(|(_, hit)| hit)
 }
 
+fn front_line_at_cursor(
+    state: &ech_sim::GameState,
+    projections: &mut EffectiveFrontLineCache,
+    camera: &Camera,
+    camera_transform: &GlobalTransform,
+    cursor: Vec2,
+    threshold: f32,
+) -> Option<FrontLineOrderId> {
+    front_line_hover_at_cursor(
+        state,
+        projections,
+        camera,
+        camera_transform,
+        cursor,
+        threshold,
+    )
+    .map(|hit| hit.order_id)
+}
+
+#[cfg(test)]
 fn front_line_hit_world_segments(
     state: &ech_sim::GameState,
     projections: &mut EffectiveFrontLineCache,
@@ -1301,6 +1952,7 @@ fn front_line_hit_world_segments(
     }
 }
 
+#[cfg(test)]
 fn nearest_line(
     candidates: impl IntoIterator<Item = (f32, FrontLineOrderId)>,
 ) -> Option<FrontLineOrderId> {
@@ -1588,7 +2240,10 @@ mod tests {
     use super::*;
     use bevy::camera::{CameraProjection, ComputedCameraValues, RenderTargetInfo, ScalingMode};
     use ech_core::{SyntheticMapConfig, generate_synthetic_map};
-    use ech_sim::{build_provisional_scenario, validate_front_line_edges};
+    use ech_sim::{
+        CorpsCreationResult, build_provisional_scenario, install_provisional_front_lines,
+        validate_front_line_edges,
+    };
 
     const TEST_VIEWPORT: UVec2 = UVec2::new(1280, 720);
 
@@ -1662,6 +2317,7 @@ mod tests {
         app.insert_resource(crate::toolbar::ActiveMapTool::FrontLineDraw);
         app.insert_resource(crate::combat::CombatPanelState::default());
         app.insert_resource(crate::operational_ui::FormationSelection::default());
+        app.insert_resource(crate::operational_ui::InspectorState::default());
         let mut window = Window::default();
         window
             .resolution
@@ -1722,6 +2378,45 @@ mod tests {
         order_id
     }
 
+    fn four_edge_boundary_chain(state: &ech_sim::GameState) -> Vec<FrontLineEdge> {
+        let boundary = state
+            .territorial_boundary(FactionId::SideA)
+            .edges()
+            .to_vec();
+        let incident = boundary_incidence(state, FactionId::SideA);
+        boundary
+            .iter()
+            .copied()
+            .find_map(|start| {
+                boundary.iter().copied().find_map(|target| {
+                    let candidate = extend_front_line_stroke(
+                        state,
+                        FactionId::SideA,
+                        &[start],
+                        target,
+                        &incident,
+                    )?;
+                    (candidate.len() >= 4).then(|| candidate[..4].to_vec())
+                })
+            })
+            .expect("the demonstration boundary has a four-edge sector")
+    }
+
+    fn create_corps_front_line(state: &mut ech_sim::GameState) -> FrontLineOrderId {
+        let edges = four_edge_boundary_chain(state);
+        match state.apply_command(&GameCommand::CreateFrontLineOrder {
+            issuing_faction: FactionId::SideA,
+            commanding_formation: FormationId::new(102),
+            edges,
+        }) {
+            ech_sim::CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::Created {
+                order_id,
+                ..
+            }) => order_id,
+            result => panic!("valid Corps frontline expected, got {result:?}"),
+        }
+    }
+
     fn captured_single_edge_fixture() -> (ech_sim::GameState, FrontLineOrderId, FrontLineEdge) {
         let initial = state();
         let boundary = initial
@@ -1766,6 +2461,8 @@ mod tests {
                 LayerKind::CoverageYellow,
                 LayerKind::CoverageOrange,
                 LayerKind::CoverageRed,
+                LayerKind::CorpsSectorEven,
+                LayerKind::CorpsSectorOdd,
                 LayerKind::SelectedOutline,
                 LayerKind::AssignedAligned,
                 LayerKind::AssignedMoving,
@@ -2232,7 +2929,8 @@ mod tests {
     }
 
     #[test]
-    fn explicit_frontline_selection_clears_incompatible_tools() {
+    fn explicit_frontline_selection_restores_owner_and_clears_unit_selection() {
+        let (state, order_id, _) = captured_single_edge_fixture();
         for active in [
             crate::toolbar::ActiveMapTool::Move,
             crate::toolbar::ActiveMapTool::Attack,
@@ -2245,24 +2943,211 @@ mod tests {
             formations.select(FormationId::new(110));
             let mut map_tool = active;
             let mut toolbar = crate::toolbar::ToolbarState::default();
+            let mut selection = MapSelection::default();
+            selection.select_unit(ech_sim::UnitId::new(1001), FactionId::SideA, false);
+            let mut inspector = crate::operational_ui::InspectorState::default();
 
             select_front_line_order(
-                FrontLineOrderId::new(7),
+                order_id,
                 &mut tool,
-                &mut combat,
-                &mut formations,
-                &mut map_tool,
-                &mut toolbar,
+                &state,
+                FrontLineSelectionTargets {
+                    combat: &mut combat,
+                    formations: &mut formations,
+                    selection: &mut selection,
+                    inspector: &mut inspector,
+                    map_tool: &mut map_tool,
+                    toolbar: &mut toolbar,
+                },
             );
 
-            assert_eq!(tool.selected_order(), Some(FrontLineOrderId::new(7)));
+            assert_eq!(tool.selected_order(), Some(order_id));
             assert_eq!(map_tool, crate::toolbar::ActiveMapTool::None);
-            assert!(formations.selected().is_none());
+            assert_eq!(formations.selected(), Some(FormationId::new(110)));
+            assert!(selection.units().is_empty());
             assert_eq!(
                 toolbar.context(),
                 crate::toolbar::ToolbarContext::FrontLineSelection
             );
         }
+    }
+
+    #[test]
+    fn corps_frontline_assignment_inverts_only_eligible_direct_subordinate() {
+        let mut state = state();
+        let edge = state.territorial_boundary(FactionId::SideA).edges()[0];
+        let order_id = match state.apply_command(&GameCommand::CreateFrontLineOrder {
+            issuing_faction: FactionId::SideA,
+            commanding_formation: FormationId::new(102),
+            edges: vec![edge],
+        }) {
+            ech_sim::CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::Created {
+                order_id,
+                ..
+            }) => order_id,
+            result => panic!("valid Corps frontline expected, got {result:?}"),
+        };
+        let coordinate = state
+            .unit(ech_sim::UnitId::new(1090))
+            .expect("Division HQ exists")
+            .position();
+        let mut cycle = FrontLineAssignmentCycle::default();
+
+        assert_eq!(
+            eligible_front_line_assignment(
+                &state,
+                order_id,
+                coordinate,
+                &[(ech_sim::UnitId::new(1090), FormationId::new(110))],
+                &mut cycle,
+            ),
+            Some(GameCommand::SetFrontLineParticipation {
+                issuing_faction: FactionId::SideA,
+                order_id,
+                formation: FormationId::new(110),
+                participating: false,
+            }),
+            "new Corps lines initially include each eligible direct subordinate",
+        );
+        assert_eq!(
+            eligible_front_line_assignment(
+                &state,
+                order_id,
+                coordinate,
+                &[(ech_sim::UnitId::new(1091), FormationId::new(102))],
+                &mut cycle,
+            ),
+            None,
+            "the owning Corps HQ is not assignable to its own line",
+        );
+        assert!(matches!(
+            state.apply_command(&GameCommand::SetFrontLineParticipation {
+                issuing_faction: FactionId::SideA,
+                order_id,
+                formation: FormationId::new(110),
+                participating: false,
+            }),
+            ech_sim::CommandResult::FrontLineOrder(
+                ech_sim::FrontLineCommandResult::ParticipationSet {
+                    formation,
+                    participating: false,
+                    ..
+                }
+            ) if formation == FormationId::new(110)
+        ));
+        assert_eq!(
+            eligible_front_line_assignment(
+                &state,
+                order_id,
+                coordinate,
+                &[(ech_sim::UnitId::new(1090), FormationId::new(110))],
+                &mut cycle,
+            ),
+            Some(GameCommand::SetFrontLineParticipation {
+                issuing_faction: FactionId::SideA,
+                order_id,
+                formation: FormationId::new(110),
+                participating: true,
+            }),
+        );
+    }
+
+    #[test]
+    fn stacked_assignment_hqs_cycle_in_stable_order_and_wrap() {
+        let mut state = state();
+        let edge = state.territorial_boundary(FactionId::SideA).edges()[0];
+        let order_id = match state.apply_command(&GameCommand::CreateFrontLineOrder {
+            issuing_faction: FactionId::SideA,
+            commanding_formation: FormationId::new(102),
+            edges: vec![edge],
+        }) {
+            ech_sim::CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::Created {
+                order_id,
+                ..
+            }) => order_id,
+            result => panic!("valid Corps frontline expected, got {result:?}"),
+        };
+        let coordinate = MicroHexCoord::new(4, -2);
+        let reverse_stable_input = [
+            (ech_sim::UnitId::new(1190), FormationId::new(112)),
+            (ech_sim::UnitId::new(1090), FormationId::new(110)),
+        ];
+        let mut cycle = FrontLineAssignmentCycle::default();
+        let mut reached = Vec::new();
+
+        for _ in 0..3 {
+            let command = eligible_front_line_assignment(
+                &state,
+                order_id,
+                coordinate,
+                &reverse_stable_input,
+                &mut cycle,
+            )
+            .expect("both stacked HQs are eligible");
+            let GameCommand::SetFrontLineParticipation { formation, .. } = command else {
+                panic!("assignment must use the authoritative participation command");
+            };
+            reached.push(formation);
+        }
+
+        assert_eq!(
+            reached,
+            [
+                FormationId::new(110),
+                FormationId::new(112),
+                FormationId::new(110),
+            ],
+            "stable UnitId order reaches both stacked HQs and then wraps",
+        );
+        assert_eq!(
+            eligible_front_line_assignment(
+                &state,
+                order_id,
+                MicroHexCoord::new(5, -2),
+                &reverse_stable_input,
+                &mut cycle,
+            ),
+            Some(GameCommand::SetFrontLineParticipation {
+                issuing_faction: FactionId::SideA,
+                order_id,
+                formation: FormationId::new(110),
+                participating: false,
+            }),
+            "moving to another stack coordinate resets cycling to the stable first HQ",
+        );
+    }
+
+    #[test]
+    fn assignment_context_keeps_line_owner_and_never_mass_selects_units() {
+        let mut combat = crate::combat::CombatPanelState::default();
+        let mut formations = crate::operational_ui::FormationSelection::default();
+        formations.select(FormationId::new(110));
+        let mut selection = MapSelection::default();
+        selection.select_unit(ech_sim::UnitId::new(1001), FactionId::SideA, false);
+        selection.select_unit(ech_sim::UnitId::new(1002), FactionId::SideA, true);
+        let mut inspector = crate::operational_ui::InspectorState::default();
+        let mut map_tool = crate::toolbar::ActiveMapTool::Attack;
+        let mut toolbar = crate::toolbar::ToolbarState::default();
+
+        focus_front_line_context(
+            FormationId::new(102),
+            FrontLineSelectionTargets {
+                combat: &mut combat,
+                formations: &mut formations,
+                selection: &mut selection,
+                inspector: &mut inspector,
+                map_tool: &mut map_tool,
+                toolbar: &mut toolbar,
+            },
+        );
+
+        assert_eq!(formations.selected(), Some(FormationId::new(102)));
+        assert!(selection.units().is_empty());
+        assert_eq!(map_tool, crate::toolbar::ActiveMapTool::None);
+        assert_eq!(
+            toolbar.context(),
+            crate::toolbar::ToolbarContext::FrontLineSelection
+        );
     }
 
     #[test]
@@ -2330,6 +3215,135 @@ mod tests {
             .map(coverage_layer)
             .expect("a resolved line has one coverage colour");
         assert!(layer_vertex_count(&app, coverage_kind).is_some());
+    }
+
+    #[test]
+    fn selected_corps_frontline_renders_derived_subordinate_sectors() {
+        let mut state = state();
+        let demonstration = install_provisional_front_lines(&mut state).unwrap();
+        let boundary = state
+            .territorial_boundary(FactionId::SideA)
+            .edges()
+            .to_vec();
+        let incident = boundary_incidence(&state, FactionId::SideA);
+        let reference = boundary
+            .iter()
+            .copied()
+            .find_map(|start| {
+                boundary.iter().copied().find_map(|target| {
+                    let candidate = extend_front_line_stroke(
+                        &state,
+                        FactionId::SideA,
+                        &[start],
+                        target,
+                        &incident,
+                    )?;
+                    (candidate.len() >= 4
+                        && candidate
+                            .iter()
+                            .map(|edge| edge.friendly())
+                            .collect::<BTreeSet<_>>()
+                            .len()
+                            >= 3)
+                        .then_some(candidate)
+                })
+            })
+            .expect("the demonstration boundary has two visible Corps sectors");
+        assert!(matches!(
+            state.apply_command(&GameCommand::DeleteFrontLineOrder {
+                issuing_faction: FactionId::SideA,
+                order_id: demonstration[0],
+            }),
+            ech_sim::CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::Deleted { .. })
+        ));
+        let corps_id = match state.apply_command(&GameCommand::CreateCorps {
+            issuing_faction: FactionId::SideA,
+            subordinate_formations: vec![FormationId::new(110), FormationId::new(112)],
+        }) {
+            ech_sim::CommandResult::CorpsCreation(CorpsCreationResult::Created {
+                corps_id,
+                ..
+            }) => corps_id,
+            result => panic!("valid Corps creation expected, got {result:?}"),
+        };
+        let order_id = match state.apply_command(&GameCommand::CreateFrontLineOrder {
+            issuing_faction: FactionId::SideA,
+            commanding_formation: corps_id,
+            edges: reference,
+        }) {
+            ech_sim::CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::Created {
+                order_id,
+                ..
+            }) => order_id,
+            result => panic!("valid Corps frontline expected, got {result:?}"),
+        };
+
+        let mut app = render_test_app(state);
+        app.world_mut()
+            .resource_mut::<FrontLineToolState>()
+            .select_order(Some(order_id));
+        app.update();
+
+        assert!(
+            layer_vertex_count(&app, LayerKind::CorpsSectorEven).is_some_and(|count| count > 0)
+        );
+        assert!(layer_vertex_count(&app, LayerKind::CorpsSectorOdd).is_some_and(|count| count > 0));
+    }
+
+    #[test]
+    fn unrelated_operational_change_reuses_selected_corps_sector_geometry() {
+        let mut state = state();
+        let corps_id = match state.apply_command(&GameCommand::CreateCorps {
+            issuing_faction: FactionId::SideA,
+            subordinate_formations: vec![FormationId::new(110), FormationId::new(112)],
+        }) {
+            ech_sim::CommandResult::CorpsCreation(CorpsCreationResult::Created {
+                corps_id,
+                ..
+            }) => corps_id,
+            result => panic!("valid Corps creation expected, got {result:?}"),
+        };
+        let edge = state.territorial_boundary(FactionId::SideA).edges()[0];
+        let order_id = match state.apply_command(&GameCommand::CreateFrontLineOrder {
+            issuing_faction: FactionId::SideA,
+            commanding_formation: corps_id,
+            edges: vec![edge],
+        }) {
+            ech_sim::CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::Created {
+                order_id,
+                ..
+            }) => order_id,
+            result => panic!("valid Corps frontline expected, got {result:?}"),
+        };
+
+        let mut app = render_test_app(state);
+        app.world_mut()
+            .resource_mut::<FrontLineToolState>()
+            .select_order(Some(order_id));
+        app.update();
+        let rebuilds = app
+            .world()
+            .resource::<FrontLineRenderCache>()
+            .line_rebuild_count;
+
+        assert!(matches!(
+            app.world_mut()
+                .resource_mut::<SimulationResource>()
+                .apply_command(&GameCommand::CreateCorps {
+                    issuing_faction: FactionId::SideB,
+                    subordinate_formations: vec![FormationId::new(210), FormationId::new(212)],
+                }),
+            ech_sim::CommandResult::CorpsCreation(CorpsCreationResult::Created { .. })
+        ));
+        app.update();
+
+        assert_eq!(
+            app.world()
+                .resource::<FrontLineRenderCache>()
+                .line_rebuild_count,
+            rebuilds,
+            "unrelated operational membership must not rebuild selected Corps sectors",
+        );
     }
 
     #[test]
@@ -2599,5 +3613,126 @@ mod tests {
         assert!(!tool.begin_create(&state, FormationId::new(10001)));
         assert!(!tool.begin_create(&state, FormationId::new(110)));
         assert!(tool.begin_create(&state, FormationId::new(102)));
+    }
+
+    #[test]
+    fn corps_hover_reports_owner_and_each_derived_direct_subordinate_sector() {
+        let mut state = state();
+        let order_id = create_corps_front_line(&mut state);
+        let before = state.clone();
+        let effective = state.effective_front_line(order_id);
+        let edges = effective
+            .edges()
+            .expect("the demonstration Corps line resolves")
+            .to_vec();
+        let mut projections = EffectiveFrontLineCache::default();
+        let responsibilities = edges
+            .iter()
+            .copied()
+            .filter_map(|edge| {
+                front_line_responsible_formation(&state, &mut projections, order_id, edge)
+                    .map(|formation| (edge, formation))
+            })
+            .collect::<Vec<_>>();
+        let distinct = responsibilities
+            .iter()
+            .map(|(_, formation)| *formation)
+            .collect::<BTreeSet<_>>();
+        assert!(
+            distinct.len() >= 2,
+            "four frontage positions expose multiple sectors"
+        );
+
+        let (first_edge, first_formation) = responsibilities[0];
+        let (_, second_formation) = responsibilities
+            .iter()
+            .copied()
+            .find(|(_, formation)| *formation != first_formation)
+            .expect("another hovered sector has its own subordinate");
+        let output = front_line_hover_text(
+            &state,
+            FrontLineHoverTarget {
+                order_id,
+                edge: Some(first_edge),
+                responsible_formation: Some(first_formation),
+            },
+        )
+        .unwrap();
+        assert!(output.contains("A Corps Front (Corps)"));
+        assert!(output.contains("Sector:"));
+        assert!(output.contains("Command: A Corps →"));
+        assert_ne!(first_formation, second_formation);
+        assert_eq!(state, before, "hover derivation is presentation-only");
+
+        assert!(matches!(
+            state.apply_command(&GameCommand::SetFrontLineParticipation {
+                issuing_faction: FactionId::SideA,
+                order_id,
+                formation: first_formation,
+                participating: false,
+            }),
+            ech_sim::CommandResult::FrontLineOrder(
+                ech_sim::FrontLineCommandResult::ParticipationSet { .. }
+            )
+        ));
+        let effective = state.effective_front_line(order_id);
+        let mut projections = EffectiveFrontLineCache::default();
+        let remaining = effective
+            .edges()
+            .unwrap()
+            .iter()
+            .copied()
+            .filter_map(|edge| {
+                front_line_responsible_formation(&state, &mut projections, order_id, edge)
+            })
+            .collect::<BTreeSet<_>>();
+        assert!(!remaining.contains(&first_formation));
+    }
+
+    #[test]
+    fn independently_authored_division_hover_uses_current_operational_command_chain() {
+        let mut state = state();
+        let result = state.apply_command(&GameCommand::CreateCorps {
+            issuing_faction: FactionId::SideA,
+            subordinate_formations: vec![FormationId::new(110), FormationId::new(112)],
+        });
+        let ech_sim::CommandResult::CorpsCreation(CorpsCreationResult::Created {
+            corps_id, ..
+        }) = result
+        else {
+            panic!("runtime Corps creation should succeed");
+        };
+        let edge = state.territorial_boundary(FactionId::SideA).edges()[0];
+        let order_id = create_front_line(&mut state, vec![edge]);
+        let output = front_line_hover_text(
+            &state,
+            FrontLineHoverTarget {
+                order_id,
+                edge: Some(edge),
+                responsible_formation: None,
+            },
+        )
+        .unwrap();
+        let runtime_label = state.oob().formation(corps_id).unwrap().technical_label();
+        assert!(output.contains("A 1st Infantry Division Front (Division)"));
+        assert!(output.contains(&format!(
+            "Command: {runtime_label} → A 1st Infantry Division"
+        )));
+        assert!(!output.contains("Command: A Corps →"));
+    }
+
+    #[test]
+    fn frontline_tooltip_anchor_respects_ui_scale_and_viewport_edges() {
+        for (viewport, scale) in [
+            (Vec2::new(1280.0, 720.0), 0.75),
+            (Vec2::new(1920.0, 1080.0), 1.0),
+        ] {
+            let ui = crate::ui_theme::UiScaleContext::new(viewport, scale);
+            let anchor = front_line_tooltip_anchor(Some(viewport - Vec2::splat(1.0)), ui).unwrap();
+            let bounds = ui.logical_size();
+            assert!(anchor.x >= 0.0 && anchor.y >= 0.0);
+            assert!(anchor.x + FRONT_LINE_TOOLTIP_WIDTH <= bounds.x + f32::EPSILON);
+            assert!(anchor.y + FRONT_LINE_TOOLTIP_MAX_HEIGHT <= bounds.y + f32::EPSILON);
+        }
     }
 }

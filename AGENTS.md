@@ -49,11 +49,11 @@ The first vertical slice includes:
 - A synthetic raised 3D hex map.
 - Operational-map camera controls.
 - Mouse hover and click selection.
-- A compact flat authoritative Order of Battle with on-map division and independently commanded regiment headquarters.
-- A provisional Force, Army, Corps, Division command hierarchy with independent-command capability and non-destructive operational assignments.
-- Deterministic client-local unit selection, formation selection, cached command-OOB browsing, and formation-summary presentation.
+- A compact flat authoritative Order of Battle whose standard prototype Infantry Division contains three manoeuvre Regiments of three manoeuvre Battalions each, alongside a separate independently commanded three-Battalion Regiment; the nine divisional Battalions are available manoeuvre strength, not a rule that all nine remain permanently forward.
+- A provisional Force, Army, Corps, Division command hierarchy with independent-command capability, non-destructive operational assignments, and one narrow transactional runtime command for creating a Corps from selected Division/Regiment-level formations without changing their administrative parentage.
+- Deterministic client-local unit selection, Ctrl-based independently commandable formation multi-selection, cached command-OOB browsing, formation-summary presentation, and bottom command cards for runtime-created Corps formations.
 - Deterministic authoritative queued and group-area movement commands with retained history and indexed active work, one-per-target multi-axis adjacent combats with complete engagement cleanup, validated Organisation recovery/reactivation, explicit attack eligibility, active reserves, organisation/strength loss, retreat, capacity-safe advance, clickable battle details, typed bounded stable-ID micro-hex stacking, batched route/combat presentation, explicit operational contexts and map tools, contextual command buttons, enlarged role/echelon counters, and client-local dotted command relationships.
-- Stable generated-mesh layers, retained/pinnable combat details, derived readiness summaries, unified authoritative territorial capture with batched faction tint and exact derived boundaries, and formation-owned frontline reference sectors with deterministic effective reprojection, client-local drawing/editing/selection, direct Force/Army/Corps/Division owned-frontline focus, deterministic current-operational-descendant assignment and friendly-territory deployment, focused retry scheduling, coverage-density warnings, and unresolved warning presentation.
+- Stable generated-mesh layers, retained/pinnable combat details, derived readiness summaries, unified authoritative territorial capture with batched faction tint and exact derived boundaries, and formation-owned frontline reference sectors with deterministic effective reprojection, client-local drawing/editing/selection, direct Force/Army/Corps/Division owned-frontline focus, deterministic current-operational-descendant assignment and friendly-territory deployment, focused retry scheduling, coverage-density warnings, unresolved warning presentation, and integer-weighted contiguous direct-subordinate sectors derived from one Corps-authored line.
 
 The first vertical slice does not include:
 
@@ -66,6 +66,7 @@ The first vertical slice does not include:
 - Imported terrain models.
 - Detailed graphics.
 - Multiplayer.
+- Network transport, save files, runtime Army/Army Group creation, and arbitrary ad hoc command-group creation.
 - Command bonuses and formation-derived combat effects.
 - Offensive-line execution, attack automation, and battle-plan automation beyond defensive frontline deployment/redeployment.
 - Final public branding.

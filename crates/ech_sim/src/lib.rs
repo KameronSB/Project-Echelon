@@ -7,6 +7,7 @@ mod combat;
 mod contact;
 mod control;
 mod frontline;
+mod headquarters;
 mod movement;
 mod oob;
 mod orders;
@@ -33,19 +34,24 @@ pub use frontline::{
     FrontLineCoverageLevel, FrontLineDeployment, FrontLineDeploymentPolicyVersion, FrontLineEdge,
     FrontLineOrder, FrontLineOrderId, FrontLineProjectionPolicy, FrontLineProjectionPolicyError,
     FrontLineProjectionPolicyVersion, FrontLineProjectionTieBreak, FrontLineRejection,
-    FrontLineSectorIntent, FrontLineUnitAssignment, FrontLineUnitDeployment,
-    FrontLineUnitDeploymentStatus, PhysicalBoundaryEdge, TerritorialBoundary,
+    FrontLineSectorIntent, FrontLineSectorPartition, FrontLineSectorPartitionError,
+    FrontLineSectorPartitionPolicy, FrontLineSectorPartitionPolicyVersion,
+    FrontLineSectorPartitionTieBreak, FrontLineSubordinateSector, FrontLineSubordinateStrength,
+    FrontLineUnitAssignment, FrontLineUnitDeployment, FrontLineUnitDeploymentStatus,
+    PhysicalBoundaryEdge, TerritorialBoundary, partition_front_line_frontage,
     validate_front_line_edges,
 };
+pub use headquarters::{HeadquartersDistanceBand, HeadquartersPositioningPolicy};
 pub use movement::{
     DEFAULT_PLANNING_HORIZON, InvalidDestinationReason, MovementProfile, MovementQueryError,
     PlannedRoute, ReachableArea, RoutePlan, TravelTicks, UNBOUNDED_ROUTE_HORIZON, plan_route,
     plan_route_from, reachable_area,
 };
 pub use oob::{
-    FormationCapabilities, FormationId, FormationKind, FormationRecord, HeadquartersRequirement,
-    OobStructuralPolicy, OobValidationError, OperationalAssignment, OrderOfBattle,
-    OrderOfBattleDefinition, headquarters_requirement,
+    CorpsCreationRejection, CorpsCreationResult, FormationCapabilities, FormationId, FormationKind,
+    FormationProvenance, FormationRecord, HeadquartersRequirement, OobStructuralPolicy,
+    OobValidationError, OperationalAssignment, OrderOfBattle, OrderOfBattleDefinition,
+    headquarters_requirement,
 };
 pub use orders::{
     ActiveRouteLeg, CommandResult, GameCommand, GroupAreaMoveResult, GroupUnitAssignment,
