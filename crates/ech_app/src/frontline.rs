@@ -324,6 +324,7 @@ struct FrontLineHoverTarget {
     order_id: FrontLineOrderId,
     edge: Option<FrontLineEdge>,
     responsible_formation: Option<FormationId>,
+    unresolved_reason: Option<EffectiveFrontLineUnresolvedReason>,
 }
 
 /// Client-local hover state. It contains only stable references into derived
@@ -429,7 +430,8 @@ struct FrontLineMaterials(BTreeMap<LayerKind, Handle<StandardMaterial>>);
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 struct LineRenderStamp {
     order_revision: u64,
-    control_revision: u64,
+    projection_revisions: Vec<(FrontLineOrderId, Option<u64>)>,
+    effective_generations: Vec<(FrontLineOrderId, Option<u64>)>,
     owner_inputs: Vec<FrontLineOwnerRenderInput>,
     selected_sector_roster: Option<Vec<(FormationId, Vec<ech_sim::UnitId>)>>,
     selected: Option<FrontLineOrderId>,
@@ -455,6 +457,8 @@ struct AssignedUnitMarkerStamp {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 struct MarkerRenderStamp {
     selected: Option<FrontLineOrderId>,
+    projection_revision: Option<u64>,
+    effective_generation: Option<u64>,
     deployment_revision: Option<u64>,
     units: Vec<AssignedUnitMarkerStamp>,
 }
@@ -474,7 +478,8 @@ struct FrontLineRenderCache {
 struct EffectiveFrontLineStamp {
     order_revision: Option<u64>,
     projection_policy_version: Option<ech_sim::FrontLineProjectionPolicyVersion>,
-    control_revision: u64,
+    projection_revision: Option<u64>,
+    effective_generation: Option<u64>,
 }
 
 #[derive(Clone, Debug)]
@@ -515,7 +520,8 @@ impl EffectiveFrontLineCache {
             order_revision: order.map(|order| order.revision()),
             projection_policy_version: order
                 .map(|order| order.sector_intent().projection_policy_version()),
-            control_revision: state.control_revision(),
+            projection_revision: state.front_line_projection_revision(order_id),
+            effective_generation: state.front_line_effective_generation(order_id),
         };
         if let Some(cached) = self.entries.get(&order_id)
             && cached.stamp == stamp
@@ -594,6 +600,9 @@ pub(crate) fn unresolved_reason_text(reason: EffectiveFrontLineUnresolvedReason)
         EffectiveFrontLineUnresolvedReason::InvalidReferenceTopology => {
             "reference geometry has invalid exact topology".to_owned()
         }
+        EffectiveFrontLineUnresolvedReason::InvalidEffectiveSeedTopology => {
+            "last resolved effective geometry has invalid exact topology".to_owned()
+        }
         EffectiveFrontLineUnresolvedReason::NonManifoldCurrentBoundary => {
             "current territorial boundary is non-manifold".to_owned()
         }
@@ -602,6 +611,12 @@ pub(crate) fn unresolved_reason_text(reason: EffectiveFrontLineUnresolvedReason)
         }
         EffectiveFrontLineUnresolvedReason::NoCurrentBoundaryNearEndAnchor => {
             "no current boundary lies near the end anchor".to_owned()
+        }
+        EffectiveFrontLineUnresolvedReason::NoCurrentBoundaryNearSeedStart => {
+            "no current boundary lies near the last resolved start".to_owned()
+        }
+        EffectiveFrontLineUnresolvedReason::NoCurrentBoundaryNearSeedEnd => {
+            "no current boundary lies near the last resolved end".to_owned()
         }
         EffectiveFrontLineUnresolvedReason::StartAnchorDisplacementExceeded {
             nearest,
@@ -620,6 +635,25 @@ pub(crate) fn unresolved_reason_text(reason: EffectiveFrontLineUnresolvedReason)
                 maximum.value()
             )
         }
+        EffectiveFrontLineUnresolvedReason::SeedStartDisplacementExceeded { nearest, maximum } => {
+            format!(
+                "last-resolved start displacement {} exceeds limit {}",
+                nearest.value(),
+                maximum.value()
+            )
+        }
+        EffectiveFrontLineUnresolvedReason::SeedEndDisplacementExceeded { nearest, maximum } => {
+            format!(
+                "last-resolved end displacement {} exceeds limit {}",
+                nearest.value(),
+                maximum.value()
+            )
+        }
+        EffectiveFrontLineUnresolvedReason::SeedContinuityExceeded { minimum, maximum } => format!(
+            "minimum deviation from the last resolved geometry {} exceeds limit {}",
+            minimum.value(),
+            maximum.value()
+        ),
         EffectiveFrontLineUnresolvedReason::NoConnectedBoundaryPath => {
             "no connected current-boundary path joins the anchors".to_owned()
         }
@@ -628,6 +662,9 @@ pub(crate) fn unresolved_reason_text(reason: EffectiveFrontLineUnresolvedReason)
             minimum.value(),
             maximum.value()
         ),
+        EffectiveFrontLineUnresolvedReason::AuthoredSectorDriftExceeded => {
+            "effective endpoints exceeded the authored operational sector".to_owned()
+        }
         EffectiveFrontLineUnresolvedReason::ImplausibleEffectiveLength { shortest, maximum } => {
             format!("shortest effective length {shortest} exceeds limit {maximum}")
         }
@@ -755,6 +792,7 @@ fn update_front_line_hover(
                 order_id: hit.order_id,
                 edge: hit.edge,
                 responsible_formation,
+                unresolved_reason: hit.unresolved_reason,
             })
         })
     };
@@ -825,6 +863,9 @@ fn front_line_hover_text(
         owner.technical_label(),
         formation_kind_label(owner.kind())
     )];
+    if let Some(reason) = target.unresolved_reason {
+        rows.push(format!("UNRESOLVED: {}", unresolved_reason_text(reason)));
+    }
     if let Some(responsible) = target.responsible_formation {
         rows.push(format!(
             "Sector: {}",
@@ -1467,6 +1508,32 @@ fn update_front_line_rendering(
         .filter(|order| order.is_active())
         .map(|order| (order.id(), order.deployment().revision()))
         .collect::<Vec<_>>();
+    let projection_revisions = simulation
+        .state()
+        .front_line_orders()
+        .filter(|order| order.is_active())
+        .map(|order| {
+            (
+                order.id(),
+                simulation
+                    .state()
+                    .front_line_projection_revision(order.id()),
+            )
+        })
+        .collect::<Vec<_>>();
+    let effective_generations = simulation
+        .state()
+        .front_line_orders()
+        .filter(|order| order.is_active())
+        .map(|order| {
+            (
+                order.id(),
+                simulation
+                    .state()
+                    .front_line_effective_generation(order.id()),
+            )
+        })
+        .collect::<Vec<_>>();
     let owner_inputs = simulation
         .state()
         .front_line_orders()
@@ -1496,7 +1563,8 @@ fn update_front_line_rendering(
     });
     let line_stamp = LineRenderStamp {
         order_revision: simulation.state().front_line_revision(),
-        control_revision: simulation.state().control_revision(),
+        projection_revisions,
+        effective_generations,
         owner_inputs,
         selected_sector_roster,
         selected: tool.selected_order,
@@ -1505,12 +1573,14 @@ fn update_front_line_rendering(
     };
     let coverage_inputs_changed = cache.line_stamp.as_ref().is_none_or(|previous| {
         previous.order_revision != line_stamp.order_revision
-            || previous.control_revision != line_stamp.control_revision
+            || previous.projection_revisions != line_stamp.projection_revisions
+            || previous.effective_generations != line_stamp.effective_generations
             || previous.deployment_revisions != line_stamp.deployment_revisions
     });
     let line_geometry_inputs_changed = cache.line_stamp.as_ref().is_none_or(|previous| {
         previous.order_revision != line_stamp.order_revision
-            || previous.control_revision != line_stamp.control_revision
+            || previous.projection_revisions != line_stamp.projection_revisions
+            || previous.effective_generations != line_stamp.effective_generations
             || previous.owner_inputs != line_stamp.owner_inputs
             || previous.selected_sector_roster != line_stamp.selected_sector_roster
             || previous.selected != line_stamp.selected
@@ -1632,9 +1702,10 @@ fn update_front_line_rendering(
                     } else {
                         LayerKind::UnresolvedWarning
                     };
-                    if let Some(reference) = order.reference_edges().first().copied() {
-                        warnings.entry(kind).or_default().push(reference);
-                    }
+                    warnings
+                        .entry(kind)
+                        .or_default()
+                        .extend(order.reference_edges().iter().copied());
                 }
             }
         }
@@ -1724,6 +1795,12 @@ fn update_front_line_rendering(
     }
     cache.line_stamp = Some(line_stamp);
 
+    let selected_projection_revision = tool
+        .selected_order
+        .and_then(|order_id| simulation.state().front_line_projection_revision(order_id));
+    let selected_effective_generation = tool
+        .selected_order
+        .and_then(|order_id| simulation.state().front_line_effective_generation(order_id));
     let selected_deployment_revision = tool.selected_order.and_then(|order_id| {
         simulation
             .state()
@@ -1732,6 +1809,8 @@ fn update_front_line_rendering(
     });
     let marker_identity_changed = cache.marker_stamp.as_ref().is_none_or(|stamp| {
         stamp.selected != tool.selected_order
+            || stamp.projection_revision != selected_projection_revision
+            || stamp.effective_generation != selected_effective_generation
             || stamp.deployment_revision != selected_deployment_revision
     });
     let relevant_assigned_unit_changed = invalidations
@@ -1739,11 +1818,23 @@ fn update_front_line_rendering(
         .iter()
         .any(|unit_id| cache.selected_unit_ids.binary_search(unit_id).is_ok());
     if marker_identity_changed || relevant_assigned_unit_changed {
-        let deployments = tool.selected_order.map_or_else(Vec::new, |order_id| {
-            simulation.state().front_line_deployment_units(order_id)
+        let selected_effective_resolved = tool.selected_order.is_some_and(|order_id| {
+            matches!(
+                projections.result(simulation.state(), order_id),
+                EffectiveFrontLineResult::Resolved { .. }
+            )
         });
+        let deployments = if selected_effective_resolved {
+            tool.selected_order.map_or_else(Vec::new, |order_id| {
+                simulation.state().front_line_deployment_units(order_id)
+            })
+        } else {
+            Vec::new()
+        };
         let marker_stamp = MarkerRenderStamp {
             selected: tool.selected_order,
+            projection_revision: selected_projection_revision,
+            effective_generation: selected_effective_generation,
             deployment_revision: selected_deployment_revision,
             units: deployments
                 .iter()
@@ -1845,6 +1936,7 @@ fn apply_front_line_layer(
 struct FrontLineHoverHit {
     order_id: FrontLineOrderId,
     edge: Option<FrontLineEdge>,
+    unresolved_reason: Option<EffectiveFrontLineUnresolvedReason>,
 }
 
 fn front_line_hover_at_cursor(
@@ -1857,22 +1949,29 @@ fn front_line_hover_at_cursor(
 ) -> Option<FrontLineHoverHit> {
     let mut candidates = Vec::new();
     for order in state.front_line_orders() {
-        let segments = match projections.result(state, order.id()) {
-            EffectiveFrontLineResult::Resolved { edges, .. } => edges
-                .into_iter()
-                .filter_map(|edge| {
-                    front_line_world_segment(state, edge)
-                        .map(|(start, end)| (Some(edge), start, end))
-                })
-                .collect::<Vec<_>>(),
-            EffectiveFrontLineResult::Unresolved { .. } => order
-                .reference_edges()
-                .first()
-                .and_then(|edge| front_line_warning_world_segments(state, *edge))
-                .into_iter()
-                .flatten()
-                .map(|(start, end)| (None, start, end))
-                .collect(),
+        let (segments, unresolved_reason) = match projections.result(state, order.id()) {
+            EffectiveFrontLineResult::Resolved { edges, .. } => (
+                edges
+                    .into_iter()
+                    .filter_map(|edge| {
+                        front_line_world_segment(state, edge)
+                            .map(|(start, end)| (Some(edge), start, end))
+                    })
+                    .collect::<Vec<_>>(),
+                None,
+            ),
+            EffectiveFrontLineResult::Unresolved { reason, .. } => (
+                order
+                    .reference_edges()
+                    .iter()
+                    .copied()
+                    .filter_map(|edge| {
+                        front_line_world_segment(state, edge)
+                            .map(|(start, end)| (Some(edge), start, end))
+                    })
+                    .collect(),
+                Some(reason),
+            ),
         };
         for (edge, start, end) in segments {
             let Ok(start) = camera.world_to_viewport(camera_transform, start) else {
@@ -1890,6 +1989,7 @@ fn front_line_hover_at_cursor(
                 FrontLineHoverHit {
                     order_id: order.id(),
                     edge,
+                    unresolved_reason,
                 },
             ));
         }
@@ -1944,10 +2044,9 @@ fn front_line_hit_world_segments(
             .collect(),
         EffectiveFrontLineResult::Unresolved { .. } => order
             .reference_edges()
-            .first()
-            .and_then(|edge| front_line_warning_world_segments(state, *edge))
-            .into_iter()
-            .flatten()
+            .iter()
+            .copied()
+            .filter_map(|edge| front_line_world_segment(state, edge))
             .collect(),
     }
 }
@@ -2163,9 +2262,20 @@ fn front_line_warning_geometry(
 ) -> GeneratedGeometry {
     let mut data = MeshData::default();
     for reference in references {
-        let Some(segments) = front_line_warning_world_segments(state, *reference) else {
+        let Some((start, end)) = front_line_world_segment(state, *reference) else {
             continue;
         };
+        append_segment(
+            Vec2::new(start.x, start.z),
+            Vec2::new(end.x, end.z),
+            start.y.max(end.y),
+            WARNING_LINE_WIDTH,
+            &mut data,
+        );
+    }
+    if let Some(reference) = references.first()
+        && let Some(segments) = front_line_warning_world_segments(state, *reference)
+    {
         for (start, end) in segments {
             append_segment(
                 Vec2::new(start.x, start.z),
@@ -2443,6 +2553,32 @@ mod tests {
         panic!("the demonstration boundary should contain a local wrap fixture");
     }
 
+    fn unresolved_front_line_fixture() -> (
+        ech_sim::GameState,
+        FrontLineOrderId,
+        Vec<FrontLineEdge>,
+        EffectiveFrontLineUnresolvedReason,
+    ) {
+        let mut state = state();
+        let reference = four_edge_boundary_chain(&state);
+        let order_id = create_front_line(&mut state, reference.clone());
+        let coordinates = state
+            .control()
+            .map(|(coordinate, _)| coordinate)
+            .collect::<Vec<_>>();
+        for coordinate in coordinates {
+            state
+                .set_control(coordinate, TerritorialControl::Controlled(FactionId::SideA))
+                .unwrap();
+        }
+        let EffectiveFrontLineResult::Unresolved { reason, .. } =
+            state.effective_front_line(order_id)
+        else {
+            panic!("a map with no Side A boundary must leave the authored line unresolved");
+        };
+        (state, order_id, reference, reason)
+    }
+
     fn render_test_app(state: ech_sim::GameState) -> App {
         let mut app = App::new();
         app.insert_resource(SimulationResource::new(state));
@@ -2492,6 +2628,21 @@ mod tests {
             .resource::<Assets<Mesh>>()
             .get(&handle)
             .map(Mesh::count_vertices)
+    }
+
+    fn layer_is_visible(app: &App, kind: LayerKind) -> bool {
+        let Some(entity) = app
+            .world()
+            .resource::<FrontLineLayers>()
+            .0
+            .get(&kind)
+            .and_then(ManagedMeshLayer::entity)
+        else {
+            return false;
+        };
+        app.world()
+            .get::<Visibility>(entity)
+            .is_some_and(|visibility| *visibility == Visibility::Visible)
     }
 
     #[test]
@@ -2917,6 +3068,88 @@ mod tests {
     }
 
     #[test]
+    fn render_cache_uses_the_focused_projection_revision() {
+        let mut state = state();
+        let reference = state.territorial_boundary(FactionId::SideA).edges()[0];
+        let order_id = create_front_line(&mut state, vec![reference]);
+        let mut app = render_test_app(state.clone());
+        app.update();
+        let initial_line_rebuilds = app
+            .world()
+            .resource::<FrontLineRenderCache>()
+            .line_rebuild_count;
+        let initial_projection_count = app
+            .world()
+            .resource::<EffectiveFrontLineCache>()
+            .recomputation_count();
+
+        let focused_revision = state.front_line_projection_revision(order_id);
+        let global_control_revision = state.control_revision();
+        let (distant, changed_control) = state
+            .control()
+            .filter(|(coordinate, _)| {
+                coordinate.distance_to(reference.friendly()) >= 4
+                    && coordinate.distance_to(reference.opposing()) >= 4
+            })
+            .find_map(|(coordinate, current)| {
+                let changed = match current {
+                    TerritorialControl::Neutral => TerritorialControl::Controlled(FactionId::SideA),
+                    TerritorialControl::Controlled(_) => TerritorialControl::Neutral,
+                };
+                let mut probe = state.clone();
+                probe.set_control(coordinate, changed).unwrap();
+                (probe.front_line_projection_revision(order_id) == focused_revision)
+                    .then_some((coordinate, changed))
+            })
+            .expect("the demonstration map has control outside this line's projection corridor");
+        state.set_control(distant, changed_control).unwrap();
+        assert_eq!(state.control_revision(), global_control_revision + 1);
+        assert_eq!(
+            state.front_line_projection_revision(order_id),
+            focused_revision
+        );
+        app.insert_resource(SimulationResource::new(state.clone()));
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<FrontLineRenderCache>()
+                .line_rebuild_count,
+            initial_line_rebuilds
+        );
+        assert_eq!(
+            app.world()
+                .resource::<EffectiveFrontLineCache>()
+                .recomputation_count(),
+            initial_projection_count
+        );
+
+        state
+            .set_control(
+                reference.opposing(),
+                TerritorialControl::Controlled(FactionId::SideA),
+            )
+            .unwrap();
+        assert_ne!(
+            state.front_line_projection_revision(order_id),
+            focused_revision
+        );
+        app.insert_resource(SimulationResource::new(state));
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<FrontLineRenderCache>()
+                .line_rebuild_count,
+            initial_line_rebuilds + 1
+        );
+        assert_eq!(
+            app.world()
+                .resource::<EffectiveFrontLineCache>()
+                .recomputation_count(),
+            initial_projection_count + 1
+        );
+    }
+
+    #[test]
     fn nearest_line_selection_uses_stable_order_id_as_equal_distance_tie_breaker() {
         assert_eq!(
             nearest_line([
@@ -3218,6 +3451,208 @@ mod tests {
     }
 
     #[test]
+    fn migrated_corps_frontline_updates_render_hit_hover_without_reselection() {
+        let (_, _, reference) = captured_single_edge_fixture();
+        let mut initial = state();
+        let order_id = match initial.apply_command(&GameCommand::CreateFrontLineOrder {
+            issuing_faction: FactionId::SideA,
+            commanding_formation: FormationId::new(102),
+            edges: vec![reference],
+        }) {
+            ech_sim::CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::Created {
+                order_id,
+                ..
+            }) => order_id,
+            result => panic!("valid Corps frontline expected, got {result:?}"),
+        };
+        let initial_effective = initial
+            .effective_front_line(order_id)
+            .edges()
+            .unwrap()
+            .to_vec();
+        let initial_projection_revision = initial.front_line_projection_revision(order_id);
+
+        let mut migrated = initial.clone();
+        migrated
+            .set_control(
+                reference.opposing(),
+                TerritorialControl::Controlled(FactionId::SideA),
+            )
+            .unwrap();
+        assert_ne!(
+            migrated.front_line_projection_revision(order_id),
+            initial_projection_revision
+        );
+        let migrated_effective_result = migrated.effective_front_line(order_id);
+        let migrated_effective = migrated_effective_result.edges().unwrap().to_vec();
+        assert_ne!(migrated_effective, initial_effective);
+        let migrated_only_edge = migrated_effective
+            .iter()
+            .copied()
+            .find(|edge| !initial_effective.contains(edge))
+            .expect("a migrated line exposes at least one new effective edge");
+
+        let mut app = render_test_app(initial);
+        app.world_mut()
+            .resource_mut::<FrontLineToolState>()
+            .select_order(Some(order_id));
+        app.update();
+        let line_rebuilds = app
+            .world()
+            .resource::<FrontLineRenderCache>()
+            .line_rebuild_count;
+        let projection_recomputations = app
+            .world()
+            .resource::<EffectiveFrontLineCache>()
+            .recomputation_count();
+        let initial_vertices = layer_vertex_count(&app, LayerKind::SideAOwnership);
+
+        app.insert_resource(SimulationResource::new(migrated.clone()));
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<FrontLineToolState>()
+                .selected_order(),
+            Some(order_id)
+        );
+        assert_eq!(
+            app.world()
+                .resource::<FrontLineRenderCache>()
+                .line_rebuild_count,
+            line_rebuilds + 1
+        );
+        assert_eq!(
+            app.world()
+                .resource::<EffectiveFrontLineCache>()
+                .recomputation_count(),
+            projection_recomputations + 1
+        );
+        assert_ne!(
+            layer_vertex_count(&app, LayerKind::SideAOwnership),
+            initial_vertices
+        );
+        assert!(layer_is_visible(&app, LayerKind::SelectedOutline));
+        assert!(!layer_is_visible(&app, LayerKind::UnresolvedWarning));
+        assert!(!layer_is_visible(
+            &app,
+            LayerKind::SelectedUnresolvedWarning
+        ));
+
+        let (start, end) = front_line_world_segment(&migrated, migrated_only_edge).unwrap();
+        let centre = (start + end) * 0.5;
+        let (camera, _, global) = test_camera(Vec2::new(centre.x, centre.z));
+        let cursor = camera.world_to_viewport(&global, centre).unwrap();
+        let mut projections = EffectiveFrontLineCache::default();
+        let hit =
+            front_line_hover_at_cursor(&migrated, &mut projections, &camera, &global, cursor, 12.0)
+                .expect("the migrated effective edge remains hit-testable");
+        assert_eq!(hit.order_id, order_id);
+        assert_eq!(hit.edge, Some(migrated_only_edge));
+        assert_eq!(hit.unresolved_reason, None);
+
+        let responsible = front_line_responsible_formation(
+            &migrated,
+            &mut projections,
+            order_id,
+            migrated_only_edge,
+        )
+        .expect("the migrated Corps frontage retains subordinate responsibility");
+        let partition = migrated
+            .front_line_subordinate_sector_partition_for_effective(
+                order_id,
+                &migrated_effective_result,
+            )
+            .expect("the migrated Corps owns a subordinate partition")
+            .expect("the migrated Corps has valid represented manoeuvre strength");
+        let frontage_index = partition
+            .frontage_positions()
+            .iter()
+            .position(|coordinate| *coordinate == migrated_only_edge.friendly())
+            .expect("the migrated edge contributes one friendly frontage position");
+        let expected_responsible = partition
+            .sectors()
+            .iter()
+            .find(|sector| {
+                sector.frontage_start() <= frontage_index && frontage_index < sector.frontage_end()
+            })
+            .expect("the migrated frontage position belongs to exactly one Corps sector")
+            .direct_subordinate();
+        assert_eq!(responsible, expected_responsible);
+        let tooltip = front_line_hover_text(
+            &migrated,
+            FrontLineHoverTarget {
+                order_id,
+                edge: Some(migrated_only_edge),
+                responsible_formation: Some(responsible),
+                unresolved_reason: None,
+            },
+        )
+        .unwrap();
+        assert!(tooltip.contains("Sector:"));
+        assert!(tooltip.contains("Command:"));
+    }
+
+    #[test]
+    fn repeated_hover_and_selection_reuse_the_effective_projection_cache() {
+        let mut state = state();
+        let reference = state.territorial_boundary(FactionId::SideA).edges()[0];
+        let order_id = create_front_line(&mut state, vec![reference]);
+        let (start, end) = front_line_world_segment(&state, reference).unwrap();
+        let centre = (start + end) * 0.5;
+        let (camera, _, global) = test_camera(Vec2::new(centre.x, centre.z));
+        let cursor = camera.world_to_viewport(&global, centre).unwrap();
+        let mut projections = EffectiveFrontLineCache::default();
+
+        for _ in 0..3 {
+            let hover = front_line_hover_at_cursor(
+                &state,
+                &mut projections,
+                &camera,
+                &global,
+                cursor,
+                12.0,
+            )
+            .expect("the unchanged effective frontline remains hoverable");
+            assert_eq!(hover.order_id, order_id);
+        }
+        assert_eq!(projections.recomputation_count(), 1);
+        assert_eq!(
+            front_line_at_cursor(&state, &mut projections, &camera, &global, cursor, 12.0),
+            Some(order_id)
+        );
+        assert_eq!(projections.recomputation_count(), 1);
+
+        let mut tool = FrontLineToolState::default();
+        let mut combat = crate::combat::CombatPanelState::default();
+        let mut formations = crate::operational_ui::FormationSelection::default();
+        let mut selection = MapSelection::default();
+        let mut inspector = crate::operational_ui::InspectorState::default();
+        let mut map_tool = crate::toolbar::ActiveMapTool::Attack;
+        let mut toolbar = crate::toolbar::ToolbarState::default();
+        select_front_line_order(
+            order_id,
+            &mut tool,
+            &state,
+            FrontLineSelectionTargets {
+                combat: &mut combat,
+                formations: &mut formations,
+                selection: &mut selection,
+                inspector: &mut inspector,
+                map_tool: &mut map_tool,
+                toolbar: &mut toolbar,
+            },
+        );
+
+        assert_eq!(tool.selected_order(), Some(order_id));
+        assert_eq!(projections.recomputation_count(), 1);
+        assert!(
+            front_line_hover_at_cursor(&state, &mut projections, &camera, &global, cursor, 12.0,)
+                .is_some()
+        );
+        assert_eq!(projections.recomputation_count(), 1);
+    }
+
+    #[test]
     fn selected_corps_frontline_renders_derived_subordinate_sectors() {
         let mut state = state();
         let demonstration = install_provisional_front_lines(&mut state).unwrap();
@@ -3347,40 +3782,228 @@ mod tests {
     }
 
     #[test]
-    fn unresolved_order_shows_a_warning_without_presenting_the_reference_as_active() {
-        let mut state = state();
-        let reference = state.territorial_boundary(FactionId::SideA).edges()[0];
-        let order_id = create_front_line(&mut state, vec![reference]);
-        let coordinates = state
-            .control()
-            .map(|(coordinate, _)| coordinate)
-            .collect::<Vec<_>>();
-        for coordinate in coordinates {
-            state
-                .set_control(coordinate, TerritorialControl::Controlled(FactionId::SideA))
-                .unwrap();
-        }
-        let effective = state.effective_front_line(order_id);
+    fn unresolved_order_renders_and_hit_tests_the_full_authored_chain() {
+        let (state, order_id, reference, reason) = unresolved_front_line_fixture();
         assert!(matches!(
-            effective,
-            EffectiveFrontLineResult::Unresolved { .. }
-        ));
-        assert!(matches!(
-            front_line_warning_geometry(&state, &[reference]),
+            front_line_warning_geometry(&state, &reference),
             GeneratedGeometry::NonEmpty(_)
         ));
+        let expected_segments = reference
+            .iter()
+            .copied()
+            .filter_map(|edge| front_line_world_segment(&state, edge))
+            .collect::<Vec<_>>();
+        let mut projections = EffectiveFrontLineCache::default();
+        assert_eq!(
+            front_line_hit_world_segments(
+                &state,
+                &mut projections,
+                state.front_line_order(order_id).unwrap(),
+            ),
+            expected_segments,
+        );
+        assert_eq!(expected_segments.len(), reference.len());
+        let hit_edge = *reference
+            .last()
+            .expect("the unresolved fixture has authored geometry");
+        let (start, end) = front_line_world_segment(&state, hit_edge).unwrap();
+        let centre = (start + end) * 0.5;
+        let (camera, _, global) = test_camera(Vec2::new(centre.x, centre.z));
+        let cursor = camera.world_to_viewport(&global, centre).unwrap();
+        let hit =
+            front_line_hover_at_cursor(&state, &mut projections, &camera, &global, cursor, 12.0)
+                .expect("every authored unresolved segment remains hit-testable");
+        assert_eq!(hit.order_id, order_id);
+        assert_eq!(hit.edge, Some(hit_edge));
+        assert_eq!(hit.unresolved_reason, Some(reason));
 
         let mut app = render_test_app(state);
         app.update();
         assert_eq!(layer_vertex_count(&app, LayerKind::SideAOwnership), None);
         assert_eq!(
             layer_vertex_count(&app, LayerKind::UnresolvedWarning),
-            Some(8)
+            Some(reference.len() * 4 + 8),
         );
     }
 
     #[test]
-    fn effective_projection_cache_keys_order_policy_and_control_revisions() {
+    fn selected_unresolved_transition_hides_stale_markers_and_recovers_in_place() {
+        let mut resolved = state();
+        let reference = four_edge_boundary_chain(&resolved);
+        let order_id = create_front_line(&mut resolved, reference);
+        assert!(matches!(
+            resolved.effective_front_line(order_id),
+            EffectiveFrontLineResult::Resolved { .. }
+        ));
+        assert!(
+            !resolved
+                .front_line_order(order_id)
+                .unwrap()
+                .deployment()
+                .unit_ids()
+                .is_empty()
+        );
+
+        let mut unresolved = resolved.clone();
+        let coordinates = unresolved
+            .control()
+            .map(|(coordinate, _)| coordinate)
+            .collect::<Vec<_>>();
+        for coordinate in coordinates {
+            unresolved
+                .set_control(coordinate, TerritorialControl::Controlled(FactionId::SideA))
+                .unwrap();
+        }
+        assert!(matches!(
+            unresolved.effective_front_line(order_id),
+            EffectiveFrontLineResult::Unresolved { .. }
+        ));
+        assert!(
+            !unresolved
+                .front_line_order(order_id)
+                .unwrap()
+                .deployment()
+                .unit_ids()
+                .is_empty(),
+            "the fixture deliberately preserves stale deployment until reconciliation"
+        );
+
+        let mut app = render_test_app(resolved.clone());
+        app.world_mut()
+            .resource_mut::<FrontLineToolState>()
+            .select_order(Some(order_id));
+        app.update();
+        assert!(layer_is_visible(&app, LayerKind::SelectedOutline));
+        assert!(
+            [
+                LayerKind::AssignedAligned,
+                LayerKind::AssignedMoving,
+                LayerKind::AssignedUnavailable,
+            ]
+            .into_iter()
+            .any(|kind| layer_is_visible(&app, kind))
+        );
+        let line_rebuilds = app
+            .world()
+            .resource::<FrontLineRenderCache>()
+            .line_rebuild_count;
+        let marker_rebuilds = app
+            .world()
+            .resource::<FrontLineRenderCache>()
+            .marker_rebuild_count;
+
+        app.insert_resource(SimulationResource::new(unresolved));
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<FrontLineToolState>()
+                .selected_order(),
+            Some(order_id)
+        );
+        assert!(layer_is_visible(&app, LayerKind::SelectedUnresolvedWarning));
+        assert!(!layer_is_visible(&app, LayerKind::SideAOwnership));
+        assert!(!layer_is_visible(&app, LayerKind::SelectedOutline));
+        for kind in [
+            LayerKind::AssignedAligned,
+            LayerKind::AssignedMoving,
+            LayerKind::AssignedUnavailable,
+        ] {
+            assert!(!layer_is_visible(&app, kind));
+        }
+        let cache = app.world().resource::<FrontLineRenderCache>();
+        assert_eq!(cache.line_rebuild_count, line_rebuilds + 1);
+        assert_eq!(cache.marker_rebuild_count, marker_rebuilds + 1);
+        assert!(cache.marker_stamp.as_ref().unwrap().units.is_empty());
+
+        app.insert_resource(SimulationResource::new(resolved));
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<FrontLineToolState>()
+                .selected_order(),
+            Some(order_id)
+        );
+        assert!(!layer_is_visible(
+            &app,
+            LayerKind::SelectedUnresolvedWarning
+        ));
+        assert!(layer_is_visible(&app, LayerKind::SideAOwnership));
+        assert!(layer_is_visible(&app, LayerKind::SelectedOutline));
+        assert!(
+            [
+                LayerKind::AssignedAligned,
+                LayerKind::AssignedMoving,
+                LayerKind::AssignedUnavailable,
+            ]
+            .into_iter()
+            .any(|kind| layer_is_visible(&app, kind))
+        );
+    }
+
+    #[test]
+    fn unresolved_hover_reports_the_typed_projection_reason() {
+        let (state, order_id, reference, reason) = unresolved_front_line_fixture();
+        let before = state.clone();
+        let output = front_line_hover_text(
+            &state,
+            FrontLineHoverTarget {
+                order_id,
+                edge: reference.get(1).copied(),
+                responsible_formation: None,
+                unresolved_reason: Some(reason),
+            },
+        )
+        .expect("the authoritative unresolved order still has hover text");
+
+        assert!(output.contains("UNRESOLVED:"));
+        assert!(output.contains(&unresolved_reason_text(reason)));
+        assert_eq!(state, before, "unresolved hover remains presentation-only");
+    }
+
+    #[test]
+    fn unresolved_order_remains_selectable_editable_and_deletable() {
+        let (state, order_id, reference, _) = unresolved_front_line_fixture();
+        let mut tool = FrontLineToolState::default();
+        let mut combat = crate::combat::CombatPanelState::default();
+        let mut formations = crate::operational_ui::FormationSelection::default();
+        let mut selection = MapSelection::default();
+        let mut inspector = crate::operational_ui::InspectorState::default();
+        let mut map_tool = crate::toolbar::ActiveMapTool::Attack;
+        let mut toolbar = crate::toolbar::ToolbarState::default();
+
+        select_front_line_order(
+            order_id,
+            &mut tool,
+            &state,
+            FrontLineSelectionTargets {
+                combat: &mut combat,
+                formations: &mut formations,
+                selection: &mut selection,
+                inspector: &mut inspector,
+                map_tool: &mut map_tool,
+                toolbar: &mut toolbar,
+            },
+        );
+
+        assert_eq!(tool.selected_order(), Some(order_id));
+        assert_eq!(formations.selected(), Some(FormationId::new(110)));
+        assert_eq!(map_tool, crate::toolbar::ActiveMapTool::None);
+        assert!(!tool.begin_create(&state, FormationId::new(110)));
+        assert!(tool.begin_edit(&state));
+        assert_eq!(tool.preview, reference);
+        tool.cancel();
+
+        let mut queue = CommandQueue::default();
+        assert!(tool.delete_selected(&state, &mut queue));
+        assert!(matches!(
+            queue.drain().as_slice(),
+            [GameCommand::DeleteFrontLineOrder { order_id: queued, .. }] if *queued == order_id
+        ));
+        assert!(state.front_line_order(order_id).is_some());
+    }
+
+    #[test]
+    fn effective_projection_cache_keys_order_policy_and_focused_projection_revisions() {
         let mut state = state();
         let reference = state.territorial_boundary(FactionId::SideA).edges()[0];
         let order_id = create_front_line(&mut state, vec![reference]);
@@ -3437,12 +4060,45 @@ mod tests {
         projections.result(&state, order_id);
         assert_eq!(projections.recomputation_count(), 1);
 
+        let focused_revision = state.front_line_projection_revision(order_id);
+        let global_control_revision = state.control_revision();
+        let (distant, distant_control) = state
+            .control()
+            .filter(|(coordinate, _)| {
+                coordinate.distance_to(reference.friendly()) >= 4
+                    && coordinate.distance_to(reference.opposing()) >= 4
+            })
+            .find_map(|(coordinate, current)| {
+                let changed = match current {
+                    TerritorialControl::Neutral => TerritorialControl::Controlled(FactionId::SideA),
+                    TerritorialControl::Controlled(_) => TerritorialControl::Neutral,
+                };
+                let mut probe = state.clone();
+                probe.set_control(coordinate, changed).unwrap();
+                (probe.front_line_projection_revision(order_id) == focused_revision)
+                    .then_some((coordinate, changed))
+            })
+            .expect("the demonstration map has control outside this line's projection corridor");
+        state.set_control(distant, distant_control).unwrap();
+        assert_eq!(state.control_revision(), global_control_revision + 1);
+        assert_eq!(
+            state.front_line_projection_revision(order_id),
+            focused_revision
+        );
+        projections.result(&state, order_id);
+        assert_eq!(projections.recomputation_count(), 1);
+
+        let focused_revision = state.front_line_projection_revision(order_id);
         state
             .set_control(
                 reference.opposing(),
                 TerritorialControl::Controlled(FactionId::SideA),
             )
             .unwrap();
+        assert_ne!(
+            state.front_line_projection_revision(order_id),
+            focused_revision
+        );
         projections.result(&state, order_id);
         assert_eq!(projections.recomputation_count(), 2);
 
@@ -3655,6 +4311,7 @@ mod tests {
                 order_id,
                 edge: Some(first_edge),
                 responsible_formation: Some(first_formation),
+                unresolved_reason: None,
             },
         )
         .unwrap();
@@ -3710,6 +4367,7 @@ mod tests {
                 order_id,
                 edge: Some(edge),
                 responsible_formation: None,
+                unresolved_reason: None,
             },
         )
         .unwrap();

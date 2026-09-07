@@ -215,7 +215,7 @@ impl BoundaryDeviation {
 pub struct FrontLineProjectionPolicyVersion(u16);
 
 impl FrontLineProjectionPolicyVersion {
-    pub const CURRENT: Self = Self(1);
+    pub const CURRENT: Self = Self(2);
 
     #[must_use]
     pub const fn new(value: u16) -> Self {
@@ -227,6 +227,30 @@ impl FrontLineProjectionPolicyVersion {
         self.0
     }
 }
+
+/// Maximum local displacement, in micro hexes, that the prototype elastic
+/// projection may follow from its last resolved geometry in one update.
+pub const PROTOTYPE_FRONT_LINE_LOCAL_DISPLACEMENT_MICRO_HEXES: u16 = 4;
+
+/// Maximum along-front displacement, in micro hexes, of either effective
+/// endpoint from its corresponding authored endpoint. Perpendicular advance
+/// and retreat remain unconstrained by this sector-association leash.
+pub const PROTOTYPE_FRONT_LINE_AUTHORED_TANGENTIAL_DISPLACEMENT_MICRO_HEXES: u16 = 8;
+
+const PROTOTYPE_FRONT_LINE_LOCAL_ENDPOINT_DISPLACEMENT: BoundaryDisplacement =
+    BoundaryDisplacement::new(
+        12 * (PROTOTYPE_FRONT_LINE_LOCAL_DISPLACEMENT_MICRO_HEXES as u128)
+            * (PROTOTYPE_FRONT_LINE_LOCAL_DISPLACEMENT_MICRO_HEXES as u128),
+    );
+const PROTOTYPE_FRONT_LINE_AUTHORED_TANGENTIAL_DISPLACEMENT: BoundaryDisplacement =
+    BoundaryDisplacement::new(
+        12 * (PROTOTYPE_FRONT_LINE_AUTHORED_TANGENTIAL_DISPLACEMENT_MICRO_HEXES as u128)
+            * (PROTOTYPE_FRONT_LINE_AUTHORED_TANGENTIAL_DISPLACEMENT_MICRO_HEXES as u128),
+    );
+const PROTOTYPE_FRONT_LINE_LOCAL_DEVIATION: BoundaryDeviation = BoundaryDeviation::new(
+    48 * (PROTOTYPE_FRONT_LINE_LOCAL_DISPLACEMENT_MICRO_HEXES as u128)
+        * (PROTOTYPE_FRONT_LINE_LOCAL_DISPLACEMENT_MICRO_HEXES as u128),
+);
 
 /// Stable final tie breaker after all integer projection costs compare equal.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -241,6 +265,9 @@ pub struct FrontLineProjectionPolicy {
     maximum_start_anchor_displacement: BoundaryDisplacement,
     maximum_end_anchor_displacement: BoundaryDisplacement,
     maximum_reference_deviation: BoundaryDeviation,
+    maximum_local_endpoint_displacement: BoundaryDisplacement,
+    maximum_local_deviation: BoundaryDeviation,
+    maximum_authored_tangential_displacement: BoundaryDisplacement,
     maximum_effective_length_multiplier: u16,
     tie_break: FrontLineProjectionTieBreak,
 }
@@ -253,6 +280,10 @@ impl FrontLineProjectionPolicy {
         maximum_start_anchor_displacement: BoundaryDisplacement::new(64),
         maximum_end_anchor_displacement: BoundaryDisplacement::new(64),
         maximum_reference_deviation: BoundaryDeviation::new(256),
+        maximum_local_endpoint_displacement: PROTOTYPE_FRONT_LINE_LOCAL_ENDPOINT_DISPLACEMENT,
+        maximum_local_deviation: PROTOTYPE_FRONT_LINE_LOCAL_DEVIATION,
+        maximum_authored_tangential_displacement:
+            PROTOTYPE_FRONT_LINE_AUTHORED_TANGENTIAL_DISPLACEMENT,
         maximum_effective_length_multiplier: 6,
         tie_break: FrontLineProjectionTieBreak::LexicographicEdgeSequence,
     };
@@ -271,6 +302,10 @@ impl FrontLineProjectionPolicy {
             maximum_start_anchor_displacement,
             maximum_end_anchor_displacement,
             maximum_reference_deviation,
+            maximum_local_endpoint_displacement: PROTOTYPE_FRONT_LINE_LOCAL_ENDPOINT_DISPLACEMENT,
+            maximum_local_deviation: PROTOTYPE_FRONT_LINE_LOCAL_DEVIATION,
+            maximum_authored_tangential_displacement:
+                PROTOTYPE_FRONT_LINE_AUTHORED_TANGENTIAL_DISPLACEMENT,
             maximum_effective_length_multiplier,
             tie_break,
         }
@@ -294,6 +329,28 @@ impl FrontLineProjectionPolicy {
     #[must_use]
     pub const fn maximum_reference_deviation(self) -> BoundaryDeviation {
         self.maximum_reference_deviation
+    }
+
+    /// Maximum exact-lattice displacement of either effective endpoint from
+    /// the corresponding endpoint of the last resolved chain.
+    #[must_use]
+    pub const fn maximum_local_endpoint_displacement(self) -> BoundaryDisplacement {
+        self.maximum_local_endpoint_displacement
+    }
+
+    /// Maximum symmetric doubled-midpoint deviation from the last resolved
+    /// chain during one elastic projection update.
+    #[must_use]
+    pub const fn maximum_local_deviation(self) -> BoundaryDeviation {
+        self.maximum_local_deviation
+    }
+
+    /// Maximum weighted along-front endpoint displacement from the authored
+    /// sector. This does not limit movement perpendicular to the authored
+    /// frontage, so coherent advances and retreats may accumulate.
+    #[must_use]
+    pub const fn maximum_authored_tangential_displacement(self) -> BoundaryDisplacement {
+        self.maximum_authored_tangential_displacement
     }
 
     #[must_use]
@@ -777,6 +834,7 @@ pub enum EffectiveFrontLineUnresolvedReason {
     UnsupportedDeploymentPolicy(FrontLineDeploymentPolicyVersion),
     InvalidProjectionPolicy(FrontLineProjectionPolicyError),
     InvalidReferenceTopology,
+    InvalidEffectiveSeedTopology,
     NonManifoldCurrentBoundary,
     NoCurrentBoundaryNearStartAnchor,
     NoCurrentBoundaryNearEndAnchor,
@@ -788,11 +846,26 @@ pub enum EffectiveFrontLineUnresolvedReason {
         nearest: BoundaryDisplacement,
         maximum: BoundaryDisplacement,
     },
+    NoCurrentBoundaryNearSeedStart,
+    NoCurrentBoundaryNearSeedEnd,
+    SeedStartDisplacementExceeded {
+        nearest: BoundaryDisplacement,
+        maximum: BoundaryDisplacement,
+    },
+    SeedEndDisplacementExceeded {
+        nearest: BoundaryDisplacement,
+        maximum: BoundaryDisplacement,
+    },
     NoConnectedBoundaryPath,
     DeviationExceeded {
         minimum: BoundaryDeviation,
         maximum: BoundaryDeviation,
     },
+    SeedContinuityExceeded {
+        minimum: BoundaryDeviation,
+        maximum: BoundaryDeviation,
+    },
+    AuthoredSectorDriftExceeded,
     ImplausibleEffectiveLength {
         shortest: usize,
         maximum: usize,
@@ -1500,6 +1573,84 @@ fn exact_chain_anchors(
     Ok((start, end))
 }
 
+fn validated_effective_seed(
+    reference: &[FrontLineEdge],
+    seed: &[FrontLineEdge],
+) -> Result<
+    (
+        BoundaryEndpoint,
+        BoundaryEndpoint,
+        Vec<PhysicalBoundaryEdge>,
+    ),
+    (),
+> {
+    let (reference_start, reference_end) = exact_chain_anchors(reference).map_err(|_| ())?;
+    let (seed_start, seed_end) = exact_chain_anchors(seed).map_err(|_| ())?;
+    let direct = reference_start
+        .distance_squared(seed_start)
+        .saturating_add(reference_end.distance_squared(seed_end));
+    let reversed = reference_start
+        .distance_squared(seed_end)
+        .saturating_add(reference_end.distance_squared(seed_start));
+    if direct > reversed {
+        return Err(());
+    }
+    let physical = seed
+        .iter()
+        .map(|edge| edge.physical_edge())
+        .collect::<Option<Vec<_>>>()
+        .ok_or(())?;
+    Ok((seed_start, seed_end, physical))
+}
+
+fn weighted_lattice_dot(first_u: i128, first_v: i128, second_u: i128, second_v: i128) -> i128 {
+    first_u
+        .saturating_mul(second_u)
+        .saturating_add(3_i128.saturating_mul(first_v.saturating_mul(second_v)))
+}
+
+/// Keeps effective endpoints associated with the authored along-front sector
+/// while leaving perpendicular advance and retreat free to accumulate.
+fn remains_in_authored_sector(
+    authored_start: BoundaryEndpoint,
+    authored_end: BoundaryEndpoint,
+    effective_start: BoundaryEndpoint,
+    effective_end: BoundaryEndpoint,
+    maximum_tangential_displacement: BoundaryDisplacement,
+) -> bool {
+    let tangent_u = i128::from(authored_end.u) - i128::from(authored_start.u);
+    let tangent_v = i128::from(authored_end.v) - i128::from(authored_start.v);
+    let tangent_norm = weighted_lattice_dot(tangent_u, tangent_v, tangent_u, tangent_v);
+    let Ok(tangent_norm) = u128::try_from(tangent_norm) else {
+        return false;
+    };
+    if tangent_norm == 0 {
+        return false;
+    }
+
+    let effective_u = i128::from(effective_end.u) - i128::from(effective_start.u);
+    let effective_v = i128::from(effective_end.v) - i128::from(effective_start.v);
+    if weighted_lattice_dot(effective_u, effective_v, tangent_u, tangent_v) <= 0 {
+        return false;
+    }
+
+    [
+        (authored_start, effective_start),
+        (authored_end, effective_end),
+    ]
+    .into_iter()
+    .all(|(authored, effective)| {
+        let displacement_u = i128::from(effective.u) - i128::from(authored.u);
+        let displacement_v = i128::from(effective.v) - i128::from(authored.v);
+        let tangential = weighted_lattice_dot(displacement_u, displacement_v, tangent_u, tangent_v)
+            .unsigned_abs();
+        tangential.saturating_mul(tangential)
+            <= maximum_tangential_displacement
+                .value()
+                .saturating_mul(tangent_norm)
+    })
+}
+
 impl GameState {
     /// Derives one faction's exact current present-map boundary.
     ///
@@ -1535,6 +1686,59 @@ impl GameState {
         }
     }
 
+    /// Whether changing one control coordinate can affect the policy-bounded
+    /// projection corridor of a frontline.
+    ///
+    /// Every boundary edge added or removed by a control flip is incident to
+    /// that coordinate. The current projection rejects any effective edge
+    /// whose doubled midpoint lies beyond both its authored cold-start and
+    /// last-resolved local corridors, so an incident edge outside their union
+    /// cannot participate in a valid result. Unsupported/invalid intent or
+    /// seed geometry is conservatively treated as affected.
+    pub(crate) fn front_line_projection_affected_by_control_coordinate(
+        &self,
+        order_id: FrontLineOrderId,
+        coordinate: MicroHexCoord,
+    ) -> bool {
+        let Some(order) = self.front_line_order(order_id) else {
+            return false;
+        };
+        if order.sector_intent().projection_policy_version()
+            != FrontLineProjectionPolicyVersion::CURRENT
+        {
+            return true;
+        }
+        let policy = FrontLineProjectionPolicy::PROVISIONAL;
+        if policy.validate().is_err() {
+            return true;
+        }
+        let references = order
+            .reference_edges()
+            .iter()
+            .map(|edge| edge.physical_edge())
+            .collect::<Option<Vec<_>>>();
+        let Some(references) = references else {
+            return true;
+        };
+        let mut corridors = vec![(references, policy.maximum_reference_deviation())];
+        if let Some(seed) = self.effective_front_line_seed_edges(order_id) {
+            let Ok((_, _, physical)) = validated_effective_seed(order.reference_edges(), seed)
+            else {
+                return true;
+            };
+            corridors.push((physical, policy.maximum_local_deviation()));
+        }
+        HexDirection::ALL.into_iter().any(|direction| {
+            let incident = physical_edge_for(coordinate, direction);
+            corridors.iter().any(|(corridor, maximum)| {
+                corridor
+                    .iter()
+                    .copied()
+                    .any(|reference| incident.midpoint_distance_squared(reference) <= *maximum)
+            })
+        })
+    }
+
     /// Reprojects a stored frontline through its recorded code-owned policy.
     #[must_use]
     pub fn effective_front_line(&self, order_id: FrontLineOrderId) -> EffectiveFrontLineResult {
@@ -1548,7 +1752,11 @@ impl GameState {
                 EffectiveFrontLineUnresolvedReason::UnsupportedProjectionPolicy(version),
             );
         }
-        self.effective_front_line_with_policy(order_id, FrontLineProjectionPolicy::PROVISIONAL)
+        self.effective_front_line_with_seed(
+            order_id,
+            FrontLineProjectionPolicy::PROVISIONAL,
+            self.effective_front_line_seed_edges(order_id),
+        )
     }
 
     /// Reprojects using explicit code-owned limits. This is useful for scenario
@@ -1558,6 +1766,17 @@ impl GameState {
         &self,
         order_id: FrontLineOrderId,
         policy: FrontLineProjectionPolicy,
+    ) -> EffectiveFrontLineResult {
+        self.effective_front_line_with_seed(order_id, policy, None)
+    }
+
+    /// Reprojects from a valid last-resolved chain when one is available.
+    /// The authored reference remains the immutable identity and length leash.
+    pub(crate) fn effective_front_line_with_seed(
+        &self,
+        order_id: FrontLineOrderId,
+        policy: FrontLineProjectionPolicy,
+        seed: Option<&[FrontLineEdge]>,
     ) -> EffectiveFrontLineResult {
         let Some(order) = self.front_line_order(order_id) else {
             return unresolved(order_id, EffectiveFrontLineUnresolvedReason::OrderNotFound);
@@ -1600,60 +1819,6 @@ impl GameState {
             );
         }
 
-        let boundary = self.territorial_boundary(order.owning_faction());
-        let Ok(graph) = BoundaryGraph::new(boundary) else {
-            return unresolved(
-                order_id,
-                EffectiveFrontLineUnresolvedReason::NonManifoldCurrentBoundary,
-            );
-        };
-        let start_candidates = match graph
-            .anchor_candidates(start_anchor, policy.maximum_start_anchor_displacement())
-        {
-            AnchorCandidates::Absent => {
-                return unresolved(
-                    order_id,
-                    EffectiveFrontLineUnresolvedReason::NoCurrentBoundaryNearStartAnchor,
-                );
-            }
-            AnchorCandidates::BeyondLimit(nearest) => {
-                return unresolved(
-                    order_id,
-                    EffectiveFrontLineUnresolvedReason::StartAnchorDisplacementExceeded {
-                        nearest,
-                        maximum: policy.maximum_start_anchor_displacement(),
-                    },
-                );
-            }
-            AnchorCandidates::Within(candidates) => candidates,
-        };
-        let end_candidates =
-            match graph.anchor_candidates(end_anchor, policy.maximum_end_anchor_displacement()) {
-                AnchorCandidates::Absent => {
-                    return unresolved(
-                        order_id,
-                        EffectiveFrontLineUnresolvedReason::NoCurrentBoundaryNearEndAnchor,
-                    );
-                }
-                AnchorCandidates::BeyondLimit(nearest) => {
-                    return unresolved(
-                        order_id,
-                        EffectiveFrontLineUnresolvedReason::EndAnchorDisplacementExceeded {
-                            nearest,
-                            maximum: policy.maximum_end_anchor_displacement(),
-                        },
-                    );
-                }
-                AnchorCandidates::Within(candidates) => candidates,
-            };
-
-        let mut paths = graph.candidate_paths(&start_candidates, &end_candidates);
-        if paths.is_empty() {
-            return unresolved(
-                order_id,
-                EffectiveFrontLineUnresolvedReason::NoConnectedBoundaryPath,
-            );
-        }
         let Some(reference_physical) = reference_edges
             .iter()
             .map(|edge| edge.physical_edge())
@@ -1664,8 +1829,118 @@ impl GameState {
                 EffectiveFrontLineUnresolvedReason::InvalidReferenceTopology,
             );
         };
+
+        let seeded = seed.is_some();
+        let (projection_start, projection_end, projection_physical) = match seed {
+            Some(seed) => match validated_effective_seed(reference_edges, seed) {
+                Ok(seed) => seed,
+                Err(()) => {
+                    return unresolved(
+                        order_id,
+                        EffectiveFrontLineUnresolvedReason::InvalidEffectiveSeedTopology,
+                    );
+                }
+            },
+            None => (start_anchor, end_anchor, reference_physical.clone()),
+        };
+        let start_limit = if seeded {
+            policy.maximum_local_endpoint_displacement()
+        } else {
+            policy.maximum_start_anchor_displacement()
+        };
+        let end_limit = if seeded {
+            policy.maximum_local_endpoint_displacement()
+        } else {
+            policy.maximum_end_anchor_displacement()
+        };
+        let corridor_limit = if seeded {
+            policy.maximum_local_deviation()
+        } else {
+            policy.maximum_reference_deviation()
+        };
+
+        let mut boundary = self.territorial_boundary(order.owning_faction());
+        boundary.edges.retain(|edge| {
+            edge.physical_edge().is_some_and(|candidate| {
+                projection_physical.iter().copied().any(|reference| {
+                    candidate.midpoint_distance_squared(reference) <= corridor_limit
+                })
+            })
+        });
+        let Ok(graph) = BoundaryGraph::new(boundary) else {
+            return unresolved(
+                order_id,
+                EffectiveFrontLineUnresolvedReason::NonManifoldCurrentBoundary,
+            );
+        };
+        let start_candidates = match graph.anchor_candidates(projection_start, start_limit) {
+            AnchorCandidates::Absent => {
+                return unresolved(
+                    order_id,
+                    if seeded {
+                        EffectiveFrontLineUnresolvedReason::NoCurrentBoundaryNearSeedStart
+                    } else {
+                        EffectiveFrontLineUnresolvedReason::NoCurrentBoundaryNearStartAnchor
+                    },
+                );
+            }
+            AnchorCandidates::BeyondLimit(nearest) => {
+                return unresolved(
+                    order_id,
+                    if seeded {
+                        EffectiveFrontLineUnresolvedReason::SeedStartDisplacementExceeded {
+                            nearest,
+                            maximum: start_limit,
+                        }
+                    } else {
+                        EffectiveFrontLineUnresolvedReason::StartAnchorDisplacementExceeded {
+                            nearest,
+                            maximum: start_limit,
+                        }
+                    },
+                );
+            }
+            AnchorCandidates::Within(candidates) => candidates,
+        };
+        let end_candidates = match graph.anchor_candidates(projection_end, end_limit) {
+            AnchorCandidates::Absent => {
+                return unresolved(
+                    order_id,
+                    if seeded {
+                        EffectiveFrontLineUnresolvedReason::NoCurrentBoundaryNearSeedEnd
+                    } else {
+                        EffectiveFrontLineUnresolvedReason::NoCurrentBoundaryNearEndAnchor
+                    },
+                );
+            }
+            AnchorCandidates::BeyondLimit(nearest) => {
+                return unresolved(
+                    order_id,
+                    if seeded {
+                        EffectiveFrontLineUnresolvedReason::SeedEndDisplacementExceeded {
+                            nearest,
+                            maximum: end_limit,
+                        }
+                    } else {
+                        EffectiveFrontLineUnresolvedReason::EndAnchorDisplacementExceeded {
+                            nearest,
+                            maximum: end_limit,
+                        }
+                    },
+                );
+            }
+            AnchorCandidates::Within(candidates) => candidates,
+        };
+
+        let mut paths = graph.candidate_paths(&start_candidates, &end_candidates);
+        if paths.is_empty() {
+            return unresolved(
+                order_id,
+                EffectiveFrontLineUnresolvedReason::NoConnectedBoundaryPath,
+            );
+        }
         for path in &mut paths {
-            let Some((total, maximum)) =
+            let Some((reference_total, reference_maximum)) =
                 projection_deviation(&path.identities, &reference_physical)
             else {
                 return unresolved(
@@ -1673,24 +1948,69 @@ impl GameState {
                     EffectiveFrontLineUnresolvedReason::InvalidReferenceTopology,
                 );
             };
-            path.reference_deviation = total;
-            path.maximum_reference_deviation = maximum;
+            let Some((seed_total, seed_maximum)) =
+                projection_deviation(&path.identities, &projection_physical)
+            else {
+                return unresolved(
+                    order_id,
+                    EffectiveFrontLineUnresolvedReason::InvalidEffectiveSeedTopology,
+                );
+            };
+            path.reference_endpoint_displacement = start_anchor
+                .distance_squared(path.start_endpoint)
+                .saturating_add(end_anchor.distance_squared(path.end_endpoint));
+            path.reference_deviation = reference_total;
+            path.maximum_reference_deviation = reference_maximum;
+            path.seed_deviation = seed_total;
+            path.maximum_seed_deviation = seed_maximum;
         }
         let minimum_deviation = paths
             .iter()
-            .map(|path| path.maximum_reference_deviation)
+            .map(|path| {
+                if seeded {
+                    path.maximum_seed_deviation
+                } else {
+                    path.maximum_reference_deviation
+                }
+            })
             .min()
             .unwrap_or(BoundaryDeviation::new(u128::MAX));
         paths.retain(|path| {
-            path.maximum_reference_deviation <= policy.maximum_reference_deviation()
+            if seeded {
+                path.maximum_seed_deviation <= policy.maximum_local_deviation()
+            } else {
+                path.maximum_reference_deviation <= policy.maximum_reference_deviation()
+            }
         });
         if paths.is_empty() {
             return unresolved(
                 order_id,
-                EffectiveFrontLineUnresolvedReason::DeviationExceeded {
-                    minimum: minimum_deviation,
-                    maximum: policy.maximum_reference_deviation(),
+                if seeded {
+                    EffectiveFrontLineUnresolvedReason::SeedContinuityExceeded {
+                        minimum: minimum_deviation,
+                        maximum: policy.maximum_local_deviation(),
+                    }
+                } else {
+                    EffectiveFrontLineUnresolvedReason::DeviationExceeded {
+                        minimum: minimum_deviation,
+                        maximum: policy.maximum_reference_deviation(),
+                    }
                 },
+            );
+        }
+        paths.retain(|path| {
+            remains_in_authored_sector(
+                start_anchor,
+                end_anchor,
+                path.start_endpoint,
+                path.end_endpoint,
+                policy.maximum_authored_tangential_displacement(),
+            )
+        });
+        if paths.is_empty() {
+            return unresolved(
+                order_id,
+                EffectiveFrontLineUnresolvedReason::AuthoredSectorDriftExceeded,
             );
         }
         let maximum_length = reference_edges
@@ -1711,7 +2031,9 @@ impl GameState {
                 },
             );
         }
-        paths.sort_by(|first, second| compare_paths(first, second, reference_edges.len(), policy));
+        paths.sort_by(|first, second| {
+            compare_paths(first, second, reference_edges.len(), policy, seeded)
+        });
         let Some(best) = paths.into_iter().next() else {
             return unresolved(
                 order_id,
@@ -1840,13 +2162,17 @@ impl GameState {
                     }
                     Some(_)
                         if assignment.is_none()
-                            && self.order(unit_id).is_some_and(|plan| {
-                                plan.status().is_active()
-                                    && matches!(
-                                        plan.source(),
-                                        MovementPlanSource::Direct | MovementPlanSource::GroupArea
-                                    )
-                            }) =>
+                            && (self
+                                .destination_intent(unit_id)
+                                .is_some_and(|intent| intent.status().is_active())
+                                || self.order(unit_id).is_some_and(|plan| {
+                                    plan.status().is_active()
+                                        && matches!(
+                                            plan.source(),
+                                            MovementPlanSource::Direct
+                                                | MovementPlanSource::GroupArea
+                                        )
+                                })) =>
                     {
                         FrontLineUnitDeploymentStatus::Waiting
                     }
@@ -2019,6 +2345,8 @@ impl BoundaryGraph {
                     let key = (start.endpoint, end.endpoint, identities.clone());
                     if seen.insert(key) {
                         paths.push(CandidatePath {
+                            start_endpoint: start.endpoint,
+                            end_endpoint: end.endpoint,
                             identities,
                             edges,
                             endpoint_displacement: start
@@ -2026,6 +2354,9 @@ impl BoundaryGraph {
                                 .saturating_add(end.displacement),
                             reference_deviation: BoundaryDeviation::new(0),
                             maximum_reference_deviation: BoundaryDeviation::new(0),
+                            reference_endpoint_displacement: BoundaryDisplacement::new(0),
+                            seed_deviation: BoundaryDeviation::new(0),
+                            maximum_seed_deviation: BoundaryDeviation::new(0),
                         });
                     }
                 }
@@ -2069,11 +2400,16 @@ impl BoundaryGraph {
 }
 
 struct CandidatePath {
+    start_endpoint: BoundaryEndpoint,
+    end_endpoint: BoundaryEndpoint,
     identities: Vec<PhysicalBoundaryEdge>,
     edges: Vec<FrontLineEdge>,
     endpoint_displacement: BoundaryDisplacement,
+    reference_endpoint_displacement: BoundaryDisplacement,
     reference_deviation: BoundaryDeviation,
     maximum_reference_deviation: BoundaryDeviation,
+    seed_deviation: BoundaryDeviation,
+    maximum_seed_deviation: BoundaryDeviation,
 }
 
 fn projection_deviation(
@@ -2108,24 +2444,32 @@ fn compare_paths(
     second: &CandidatePath,
     reference_length: usize,
     policy: FrontLineProjectionPolicy,
+    seeded: bool,
 ) -> Ordering {
-    first
+    let continuity = first
         .endpoint_displacement
         .cmp(&second.endpoint_displacement)
-        .then_with(|| first.reference_deviation.cmp(&second.reference_deviation))
-        .then_with(|| {
-            first
-                .edges
-                .len()
-                .abs_diff(reference_length)
-                .cmp(&second.edges.len().abs_diff(reference_length))
-        })
-        .then_with(|| first.edges.len().cmp(&second.edges.len()))
-        .then_with(|| match policy.tie_break() {
-            FrontLineProjectionTieBreak::LexicographicEdgeSequence => {
-                first.edges.cmp(&second.edges)
-            }
-        })
+        .then_with(|| first.seed_deviation.cmp(&second.seed_deviation));
+    let authored = first
+        .reference_endpoint_displacement
+        .cmp(&second.reference_endpoint_displacement)
+        .then_with(|| first.reference_deviation.cmp(&second.reference_deviation));
+    (if seeded {
+        continuity.then(authored)
+    } else {
+        authored
+    })
+    .then_with(|| {
+        first
+            .edges
+            .len()
+            .abs_diff(reference_length)
+            .cmp(&second.edges.len().abs_diff(reference_length))
+    })
+    .then_with(|| first.edges.len().cmp(&second.edges.len()))
+    .then_with(|| match policy.tie_break() {
+        FrontLineProjectionTieBreak::LexicographicEdgeSequence => first.edges.cmp(&second.edges),
+    })
 }
 
 #[cfg(test)]
@@ -2137,8 +2481,8 @@ mod tests {
 
     use super::*;
     use crate::{
-        CommandResult, CorpsCreationResult, FormationCapabilities, FormationKind, FormationRecord,
-        FrontLineCommandResult, GameCommand, MovementProfile, OobStructuralPolicy,
+        CombatStatus, CommandResult, CorpsCreationResult, FormationCapabilities, FormationKind,
+        FormationRecord, FrontLineCommandResult, GameCommand, MovementProfile, OobStructuralPolicy,
         OrderOfBattleDefinition, Organisation, OrganisationRecoveryRules, RoutePlan, Strength,
         Unit, UnitDisposition, UnitEntryCause, UnitId, UnitRole, build_provisional_scenario,
     };
@@ -2620,6 +2964,38 @@ mod tests {
         panic!("frontline deployment did not reach a stable idle state");
     }
 
+    fn assert_partition_integrity(
+        partition: &FrontLineSectorPartition,
+        expected_subordinates: &[FormationId],
+    ) {
+        assert_eq!(
+            partition
+                .sectors()
+                .iter()
+                .map(|sector| sector.direct_subordinate())
+                .collect::<Vec<_>>(),
+            expected_subordinates
+        );
+        let mut cursor = 0;
+        let mut covered = Vec::new();
+        for sector in partition.sectors().iter().copied() {
+            assert_eq!(sector.frontage_start(), cursor);
+            let positions = partition
+                .positions_for_sector(sector)
+                .expect("every sector range belongs to its partition");
+            assert_eq!(positions.len(), sector.frontage_len());
+            covered.extend_from_slice(positions);
+            cursor = sector.frontage_end();
+        }
+        assert_eq!(cursor, partition.frontage_positions().len());
+        assert_eq!(covered, partition.frontage_positions());
+        assert_eq!(
+            covered.iter().copied().collect::<BTreeSet<_>>().len(),
+            covered.len(),
+            "the contiguous sector ranges must cover each frontage position once"
+        );
+    }
+
     #[test]
     fn runtime_corps_frontage_scopes_each_subordinates_deployment() {
         let mut state = state();
@@ -2866,6 +3242,42 @@ mod tests {
             .to_vec();
         let searches = state.front_line_route_search_count();
 
+        let recovering = state
+            .front_line_order(order_id)
+            .unwrap()
+            .deployment()
+            .unit_ids()[0];
+        let recovering_strength = state.unit(recovering).unwrap().strength();
+        state
+            .unit_mut_for_test(recovering)
+            .unwrap()
+            .set_combat_state_for_test(
+                Organisation::new(80),
+                recovering_strength,
+                UnitDisposition::Active,
+            );
+        state
+            .set_organisation_recovery_rules(OrganisationRecoveryRules {
+                pulse_interval_ticks: 1,
+                active_stationary_per_pulse: 4,
+                moving_units_recover: true,
+                ..OrganisationRecoveryRules::default()
+            })
+            .unwrap();
+        let projection_recomputations = state.effective_front_line_recomputation_count();
+        state.advance_one_tick();
+        assert!(state.unit(recovering).unwrap().organisation() > Organisation::new(80));
+        assert_eq!(
+            state.front_line_sector_partition_recomputation_count(),
+            recomputations,
+            "Organisation-only recovery must not repartition structural Corps strength"
+        );
+        assert_eq!(
+            state.effective_front_line_recomputation_count(),
+            projection_recomputations,
+            "a settled resolved line must retain its focused projection cache"
+        );
+
         let mover = UnitId::new(2090);
         let destination = state
             .unit(mover)
@@ -2987,7 +3399,8 @@ mod tests {
         state.advance_one_tick();
         assert_eq!(
             state.front_line_sector_partition_recomputation_count(),
-            recomputations + 1
+            recomputations,
+            "a projection generation with unchanged effective geometry reuses the partition"
         );
 
         let mut definition = state.oob().definition().clone();
@@ -2997,7 +3410,7 @@ mod tests {
         state.install_order_of_battle(definition).unwrap();
         assert_eq!(
             state.front_line_sector_partition_recomputation_count(),
-            recomputations + 2
+            recomputations + 1
         );
         let effective = state.effective_front_line(order_id);
         let repartitioned = state
@@ -3092,6 +3505,209 @@ mod tests {
                 .unwrap()
                 .reference_edges(),
             reference
+        );
+    }
+
+    #[test]
+    fn runtime_corps_migration_preserves_weighted_sector_order_and_participation() {
+        let mut state = state();
+        let corps = match state.apply_command(&GameCommand::CreateCorps {
+            issuing_faction: FactionId::SideA,
+            subordinate_formations: vec![
+                FormationId::new(115),
+                FormationId::new(112),
+                FormationId::new(130),
+                FormationId::new(110),
+            ],
+        }) {
+            CommandResult::CorpsCreation(CorpsCreationResult::Created { corps_id, .. }) => corps_id,
+            result => panic!("valid four-subordinate runtime Corps expected, got {result:?}"),
+        };
+        let reference = connected_boundary_chain_matching(&state, FactionId::SideA, 8, &|edges| {
+            edges
+                .iter()
+                .map(|edge| edge.friendly())
+                .collect::<BTreeSet<_>>()
+                .len()
+                >= 4
+        });
+        let order_id = create_front_line(&mut state, FactionId::SideA, corps, reference.clone());
+        let before_effective = state.effective_front_line(order_id);
+        let before_partition = state
+            .front_line_subordinate_sector_partition_for_effective(order_id, &before_effective)
+            .expect("a runtime Corps exposes a sector partition")
+            .expect("9+9+4+3 is a valid positive manoeuvre roster");
+        let sector_order = before_partition
+            .sectors()
+            .iter()
+            .map(|sector| sector.direct_subordinate())
+            .collect::<Vec<_>>();
+        let expected_strengths = BTreeMap::from([
+            (FormationId::new(110), 9),
+            (FormationId::new(130), 9),
+            (FormationId::new(115), 4),
+            (FormationId::new(112), 3),
+        ]);
+        assert_eq!(
+            before_partition
+                .sectors()
+                .iter()
+                .map(|sector| (
+                    sector.direct_subordinate(),
+                    sector.manoeuvre_battalion_count()
+                ))
+                .collect::<BTreeMap<_, _>>(),
+            expected_strengths
+        );
+        assert_partition_integrity(&before_partition, &sector_order);
+        let participants = state
+            .front_line_order(order_id)
+            .unwrap()
+            .participating_formations()
+            .to_vec();
+        let generation = state.front_line_effective_generation(order_id).unwrap();
+
+        let mut migrated = None;
+        for coordinate in before_effective
+            .edges()
+            .into_iter()
+            .flatten()
+            .map(|edge| edge.opposing())
+            .collect::<BTreeSet<_>>()
+        {
+            let mut candidate = state.clone();
+            candidate
+                .set_control(coordinate, TerritorialControl::Controlled(FactionId::SideA))
+                .unwrap();
+            candidate.advance_one_tick();
+            let after_effective = candidate.effective_front_line(order_id);
+            if after_effective.edges().is_some()
+                && after_effective.edges() != before_effective.edges()
+            {
+                migrated = Some((candidate, after_effective));
+                break;
+            }
+        }
+        let Some((mut state, after_effective)) = migrated else {
+            panic!("the demonstration boundary should provide a local runtime-Corps migration");
+        };
+        let after_partition = state
+            .front_line_subordinate_sector_partition_for_effective(order_id, &after_effective)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            state
+                .front_line_order(order_id)
+                .unwrap()
+                .participating_formations(),
+            participants
+        );
+        assert_eq!(
+            after_partition
+                .sectors()
+                .iter()
+                .map(|sector| (
+                    sector.direct_subordinate(),
+                    sector.manoeuvre_battalion_count()
+                ))
+                .collect::<BTreeMap<_, _>>(),
+            expected_strengths
+        );
+        assert_partition_integrity(&after_partition, &sector_order);
+        assert!(state.front_line_effective_generation(order_id).unwrap() > generation);
+        assert_eq!(
+            state.front_line_order(order_id).unwrap().reference_edges(),
+            reference
+        );
+
+        let removed = FormationId::new(115);
+        assert!(matches!(
+            state.apply_command(&GameCommand::SetFrontLineParticipation {
+                issuing_faction: FactionId::SideA,
+                order_id,
+                formation: removed,
+                participating: false,
+            }),
+            CommandResult::FrontLineOrder(FrontLineCommandResult::ParticipationSet {
+                participating: false,
+                ..
+            })
+        ));
+        let without_removed = state
+            .front_line_subordinate_sector_partition_for_effective(order_id, &after_effective)
+            .unwrap()
+            .unwrap();
+        let remaining_sector_order = sector_order
+            .iter()
+            .copied()
+            .filter(|formation| *formation != removed)
+            .collect::<Vec<_>>();
+        assert_partition_integrity(&without_removed, &remaining_sector_order);
+        assert!(
+            without_removed
+                .sectors()
+                .iter()
+                .all(|sector| sector.direct_subordinate() != removed)
+        );
+        let removed_units = state
+            .effective_operational_manoeuvre_battalion_ids(removed)
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+        assert!(
+            state
+                .front_line_order(order_id)
+                .unwrap()
+                .deployment()
+                .unit_ids()
+                .iter()
+                .all(|unit_id| !removed_units.contains(unit_id))
+        );
+
+        assert!(matches!(
+            state.apply_command(&GameCommand::SetFrontLineParticipation {
+                issuing_faction: FactionId::SideA,
+                order_id,
+                formation: removed,
+                participating: true,
+            }),
+            CommandResult::FrontLineOrder(FrontLineCommandResult::ParticipationSet {
+                participating: true,
+                ..
+            })
+        ));
+        let restored = state
+            .front_line_subordinate_sector_partition_for_effective(order_id, &after_effective)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            state
+                .front_line_order(order_id)
+                .unwrap()
+                .participating_formations(),
+            participants
+        );
+        assert_partition_integrity(&restored, &sector_order);
+        assert_eq!(
+            restored
+                .sectors()
+                .iter()
+                .map(|sector| (
+                    sector.direct_subordinate(),
+                    sector.manoeuvre_battalion_count()
+                ))
+                .collect::<BTreeMap<_, _>>(),
+            expected_strengths
+        );
+        let deployment = state.front_line_order(order_id).unwrap().deployment();
+        assert_eq!(
+            deployment
+                .unit_ids()
+                .iter()
+                .copied()
+                .collect::<BTreeSet<_>>()
+                .len(),
+            deployment.unit_ids().len(),
+            "participation re-addition must not duplicate any claimed Battalion"
         );
     }
 
@@ -3367,6 +3983,578 @@ mod tests {
     }
 
     #[test]
+    fn local_retreat_follows_the_retained_seed_without_rewriting_authored_intent() {
+        let mut state = state();
+        let reference = connected_boundary_chain(&state, FactionId::SideA, 3);
+        let order_id = create_front_line(
+            &mut state,
+            FactionId::SideA,
+            FormationId::new(110),
+            reference.clone(),
+        );
+        let authored_revision = state.front_line_order(order_id).unwrap().revision();
+        let captured = reference[reference.len() / 2].opposing();
+        let prior_control = state.control_at(captured).unwrap();
+
+        state
+            .set_control(captured, TerritorialControl::Controlled(FactionId::SideA))
+            .unwrap();
+        state.advance_one_tick();
+        let advanced = state
+            .cached_effective_front_line_result(order_id)
+            .and_then(EffectiveFrontLineResult::edges)
+            .expect("the local advance should commit a last-valid effective seed")
+            .to_vec();
+        assert_ne!(advanced, reference);
+
+        state.set_control(captured, prior_control).unwrap();
+        state.advance_one_tick();
+        let retreated = state
+            .cached_effective_front_line_result(order_id)
+            .and_then(EffectiveFrontLineResult::edges)
+            .expect("restoring the coherent local boundary should remain resolved");
+        assert_ne!(retreated, advanced);
+        assert!(
+            retreated
+                .windows(2)
+                .all(|pair| edges_continue(pair[0], pair[1]))
+        );
+        assert!(retreated.iter().all(|edge| {
+            state.control_at(edge.friendly())
+                == Some(TerritorialControl::Controlled(FactionId::SideA))
+                && state.control_at(edge.opposing())
+                    != Some(TerritorialControl::Controlled(FactionId::SideA))
+        }));
+        let order = state.front_line_order(order_id).unwrap();
+        assert_eq!(order.reference_edges(), reference);
+        assert_eq!(order.revision(), authored_revision);
+        assert!(!order.deployment().is_unresolved());
+        assert!(order.deployment().assignments().iter().all(|assignment| {
+            state.control_at(assignment.target())
+                == Some(TerritorialControl::Controlled(FactionId::SideA))
+        }));
+        assert!(
+            state
+                .orders()
+                .filter(|plan| {
+                    matches!(
+                        plan.source(),
+                        MovementPlanSource::FrontLine { order_id: source, .. } if source == order_id
+                    )
+                })
+                .all(|plan| {
+                    plan.remaining_path().iter().all(|coordinate| {
+                        state.control_at(*coordinate)
+                            == Some(TerritorialControl::Controlled(FactionId::SideA))
+                    })
+                })
+        );
+        assert!(state.destination_intents().count() == 0);
+        assert!(
+            state
+                .combats()
+                .all(|combat| combat.status() != CombatStatus::Active)
+        );
+    }
+
+    #[test]
+    fn a_local_control_change_can_move_only_one_endpoint_without_a_distant_jump() {
+        let initial = state();
+        let reference = connected_boundary_chain(&initial, FactionId::SideA, 4);
+        let reference_anchors = exact_chain_anchors(&reference).unwrap();
+        let mut authored = initial.clone();
+        let order_id = create_front_line(
+            &mut authored,
+            FactionId::SideA,
+            FormationId::new(110),
+            reference.clone(),
+        );
+        let authored_revision = authored.front_line_order(order_id).unwrap().revision();
+        let nearby_coordinates = authored
+            .map()
+            .iter()
+            .map(|tile| tile.coordinate())
+            .filter(|coordinate| {
+                reference.iter().any(|edge| {
+                    coordinate.distance_to(edge.friendly()) <= 2
+                        || coordinate.distance_to(edge.opposing()) <= 2
+                })
+            })
+            .collect::<Vec<_>>();
+        let mut observed = None;
+
+        for coordinate in nearby_coordinates {
+            let Some(prior_control) = authored.control_at(coordinate) else {
+                continue;
+            };
+            let changed_control =
+                if prior_control == TerritorialControl::Controlled(FactionId::SideA) {
+                    TerritorialControl::Controlled(FactionId::SideB)
+                } else {
+                    TerritorialControl::Controlled(FactionId::SideA)
+                };
+            let mut candidate = authored.clone();
+            candidate.set_control(coordinate, changed_control).unwrap();
+            let result = candidate.effective_front_line(order_id);
+            let Some(effective) = result.edges() else {
+                continue;
+            };
+            let Ok(effective_anchors) = exact_chain_anchors(effective) else {
+                continue;
+            };
+            let start_changed = effective_anchors.0 != reference_anchors.0;
+            let end_changed = effective_anchors.1 != reference_anchors.1;
+            if start_changed ^ end_changed {
+                observed = Some((candidate, effective.to_vec(), effective_anchors));
+                break;
+            }
+        }
+
+        let Some((candidate, effective, effective_anchors)) = observed else {
+            panic!("the demonstration boundary should expose a one-endpoint local reprojection");
+        };
+        assert_ne!(effective, reference);
+        let changed_displacement = if effective_anchors.0 != reference_anchors.0 {
+            reference_anchors.0.distance_squared(effective_anchors.0)
+        } else {
+            reference_anchors.1.distance_squared(effective_anchors.1)
+        };
+        assert!(
+            changed_displacement
+                <= FrontLineProjectionPolicy::PROVISIONAL.maximum_local_endpoint_displacement()
+        );
+        let reference_physical = reference
+            .iter()
+            .map(|edge| edge.physical_edge().unwrap())
+            .collect::<Vec<_>>();
+        assert!(effective.iter().all(|edge| {
+            let physical = edge.physical_edge().unwrap();
+            reference_physical.iter().any(|reference| {
+                physical.midpoint_distance_squared(*reference)
+                    <= FrontLineProjectionPolicy::PROVISIONAL.maximum_local_deviation()
+            })
+        }));
+        assert!(
+            effective
+                .windows(2)
+                .all(|pair| edges_continue(pair[0], pair[1]))
+        );
+        assert_eq!(
+            candidate
+                .front_line_order(order_id)
+                .unwrap()
+                .reference_edges(),
+            reference
+        );
+        assert_eq!(
+            candidate.front_line_order(order_id).unwrap().revision(),
+            authored_revision
+        );
+    }
+
+    #[test]
+    fn seeded_projection_follows_an_accumulated_salient_without_rewriting_authored_intent() {
+        let mut state = state();
+        let reference = connected_boundary_chain(&state, FactionId::SideA, 5);
+        let order_id = create_front_line(
+            &mut state,
+            FactionId::SideA,
+            FormationId::new(110),
+            reference.clone(),
+        );
+        let reference_physical = reference
+            .iter()
+            .map(|edge| edge.physical_edge().unwrap())
+            .collect::<Vec<_>>();
+        let mut seed = reference.clone();
+
+        for _ in 0..6 {
+            let captured = seed
+                .iter()
+                .copied()
+                .filter(|edge| {
+                    state.control_at(edge.opposing())
+                        != Some(TerritorialControl::Controlled(FactionId::SideA))
+                })
+                .max_by_key(|edge| {
+                    let physical = edge.physical_edge().unwrap();
+                    reference_physical
+                        .iter()
+                        .map(|reference| physical.midpoint_distance_squared(*reference))
+                        .min()
+                        .unwrap()
+                })
+                .expect("the advancing salient retains an opposing boundary cell")
+                .opposing();
+            state
+                .set_control(captured, TerritorialControl::Controlled(FactionId::SideA))
+                .unwrap();
+            seed = state
+                .effective_front_line_with_seed(
+                    order_id,
+                    FrontLineProjectionPolicy::PROVISIONAL,
+                    Some(&seed),
+                )
+                .edges()
+                .expect("each one-cell advance remains inside the local elastic bound")
+                .to_vec();
+        }
+
+        let seed_physical = seed
+            .iter()
+            .map(|edge| edge.physical_edge().unwrap())
+            .collect::<Vec<_>>();
+        let (_, maximum_authored_deviation) =
+            projection_deviation(&seed_physical, &reference_physical).unwrap();
+        assert!(
+            maximum_authored_deviation > BoundaryDeviation::new(256),
+            "the accumulated salient remained at authored deviation {}",
+            maximum_authored_deviation.value()
+        );
+        assert_eq!(
+            state.front_line_order(order_id).unwrap().reference_edges(),
+            reference
+        );
+    }
+
+    #[test]
+    fn seeded_projection_rejects_a_reversed_seed_orientation() {
+        let mut state = state();
+        let reference = connected_boundary_chain(&state, FactionId::SideA, 3);
+        let order_id = create_front_line(
+            &mut state,
+            FactionId::SideA,
+            FormationId::new(110),
+            reference.clone(),
+        );
+        let reversed = reference.iter().rev().copied().collect::<Vec<_>>();
+
+        assert_eq!(
+            state
+                .effective_front_line_with_seed(
+                    order_id,
+                    FrontLineProjectionPolicy::PROVISIONAL,
+                    Some(&reversed),
+                )
+                .unresolved_reason(),
+            Some(EffectiveFrontLineUnresolvedReason::InvalidEffectiveSeedTopology)
+        );
+    }
+
+    #[test]
+    fn focused_control_invalidation_reprojects_both_opposing_lines_only() {
+        let mut state = state();
+        let side_a_edges =
+            connected_boundary_chain_matching(&state, FactionId::SideA, 3, &|edges| {
+                edges.iter().all(|edge| {
+                    state.control_at(edge.opposing())
+                        == Some(TerritorialControl::Controlled(FactionId::SideB))
+                })
+            });
+        let changed_coordinate = side_a_edges[side_a_edges.len() / 2].opposing();
+        let side_b_edges = side_a_edges
+            .iter()
+            .rev()
+            .map(|edge| {
+                FrontLineEdge::new(
+                    edge.opposing(),
+                    edge.friendly(),
+                    HexDirection::ALL[(edge.direction() as usize + 3) % 6],
+                )
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            validate_front_line_edges(&state, FactionId::SideB, &side_b_edges).is_ok(),
+            "the opposing order uses the same physical frontier with reverse orientation"
+        );
+        let distant_edges =
+            connected_boundary_chain_matching(&state, FactionId::SideA, 3, &|edges| {
+                edges.iter().all(|edge| {
+                    edge.friendly().distance_to(changed_coordinate) >= 8
+                        && edge.opposing().distance_to(changed_coordinate) >= 8
+                })
+            });
+
+        let side_a_order = create_front_line(
+            &mut state,
+            FactionId::SideA,
+            FormationId::new(110),
+            side_a_edges.clone(),
+        );
+        let side_b_order = create_front_line(
+            &mut state,
+            FactionId::SideB,
+            FormationId::new(202),
+            side_b_edges,
+        );
+        let distant_order = create_front_line(
+            &mut state,
+            FactionId::SideA,
+            FormationId::new(112),
+            distant_edges,
+        );
+        assert!(state.front_line_projection_affected_by_control_coordinate(
+            side_a_order,
+            changed_coordinate
+        ));
+        assert!(state.front_line_projection_affected_by_control_coordinate(
+            side_b_order,
+            changed_coordinate
+        ));
+        assert!(!state.front_line_projection_affected_by_control_coordinate(
+            distant_order,
+            changed_coordinate
+        ));
+
+        let side_a_revision = state.front_line_projection_revision(side_a_order).unwrap();
+        let side_b_revision = state.front_line_projection_revision(side_b_order).unwrap();
+        let distant_revision = state.front_line_projection_revision(distant_order).unwrap();
+        let distant_effective = state.effective_front_line(distant_order);
+        let distant_deployment_revision = state
+            .front_line_order(distant_order)
+            .unwrap()
+            .deployment()
+            .revision();
+        let recomputations = state.effective_front_line_recomputation_count();
+
+        state
+            .set_control(
+                changed_coordinate,
+                TerritorialControl::Controlled(FactionId::SideA),
+            )
+            .unwrap();
+        assert_eq!(
+            state.front_line_projection_revision(side_a_order),
+            Some(side_a_revision + 1)
+        );
+        assert_eq!(
+            state.front_line_projection_revision(side_b_order),
+            Some(side_b_revision + 1)
+        );
+        assert_eq!(
+            state.front_line_projection_revision(distant_order),
+            Some(distant_revision)
+        );
+
+        state.advance_one_tick();
+
+        assert_eq!(
+            state.effective_front_line_recomputation_count(),
+            recomputations + 2,
+            "only the two opposing orders in the changed corridor reproject"
+        );
+        assert_eq!(state.effective_front_line(distant_order), distant_effective);
+        assert_eq!(
+            state
+                .front_line_order(distant_order)
+                .unwrap()
+                .deployment()
+                .revision(),
+            distant_deployment_revision
+        );
+
+        let authored_physical = side_a_edges
+            .iter()
+            .map(|edge| edge.physical_edge().unwrap())
+            .collect::<Vec<_>>();
+        let mut prior_a = state.effective_front_line(side_a_order);
+        let mut prior_b = state.effective_front_line(side_b_order);
+        let mut prior_a_generation = state.front_line_effective_generation(side_a_order).unwrap();
+        let mut prior_b_generation = state.front_line_effective_generation(side_b_order).unwrap();
+        let mut prior_recomputations = state.effective_front_line_recomputation_count();
+        for _ in 0..2 {
+            let captured = prior_a
+                .edges()
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|edge| {
+                    state.control_at(edge.opposing())
+                        != Some(TerritorialControl::Controlled(FactionId::SideA))
+                })
+                .max_by_key(|edge| {
+                    let physical = edge.physical_edge().unwrap();
+                    authored_physical
+                        .iter()
+                        .map(|reference| physical.midpoint_distance_squared(*reference))
+                        .min()
+                        .unwrap()
+                })
+                .expect("the local several-cell advance retains an opposing boundary")
+                .opposing();
+            let a_revision = state.front_line_projection_revision(side_a_order).unwrap();
+            let b_revision = state.front_line_projection_revision(side_b_order).unwrap();
+            let distant_revision = state.front_line_projection_revision(distant_order).unwrap();
+            state
+                .set_control(captured, TerritorialControl::Controlled(FactionId::SideA))
+                .unwrap();
+            assert_eq!(
+                state.front_line_projection_revision(side_a_order),
+                Some(a_revision + 1)
+            );
+            assert_eq!(
+                state.front_line_projection_revision(side_b_order),
+                Some(b_revision + 1)
+            );
+            assert_eq!(
+                state.front_line_projection_revision(distant_order),
+                Some(distant_revision)
+            );
+            state.advance_one_tick();
+
+            let next_a = state.effective_front_line(side_a_order);
+            let next_b = state.effective_front_line(side_b_order);
+            assert_ne!(next_a, prior_a);
+            assert_ne!(next_b, prior_b);
+            assert!(next_a.edges().is_some_and(|edges| edges.iter().all(|edge| {
+                state.control_at(edge.friendly())
+                    == Some(TerritorialControl::Controlled(FactionId::SideA))
+            })));
+            assert!(next_b.edges().is_some_and(|edges| edges.iter().all(|edge| {
+                state.control_at(edge.friendly())
+                    == Some(TerritorialControl::Controlled(FactionId::SideB))
+            })));
+            let next_a_generation = state.front_line_effective_generation(side_a_order).unwrap();
+            let next_b_generation = state.front_line_effective_generation(side_b_order).unwrap();
+            assert!(next_a_generation > prior_a_generation);
+            assert!(next_b_generation > prior_b_generation);
+            assert_eq!(
+                state.effective_front_line_recomputation_count(),
+                prior_recomputations + 2,
+                "each local step rebuilds only the two opposing focused projections"
+            );
+            assert_eq!(state.effective_front_line(distant_order), distant_effective);
+            assert_eq!(
+                state
+                    .front_line_order(distant_order)
+                    .unwrap()
+                    .deployment()
+                    .revision(),
+                distant_deployment_revision
+            );
+            prior_a = next_a;
+            prior_b = next_b;
+            prior_a_generation = next_a_generation;
+            prior_b_generation = next_b_generation;
+            prior_recomputations += 2;
+        }
+    }
+
+    #[test]
+    fn one_factions_unresolved_line_does_not_force_the_other_faction_unresolved() {
+        let mut state = state();
+        let coordinates = state
+            .control()
+            .map(|(coordinate, _)| coordinate)
+            .collect::<Vec<_>>();
+        for coordinate in coordinates {
+            state
+                .set_control(coordinate, TerritorialControl::Neutral)
+                .unwrap();
+        }
+        let side_a_friendly = MicroHexCoord::new(0, 0);
+        let side_a_opposing = MicroHexCoord::new(1, 0);
+        let side_b_friendly = MicroHexCoord::new(0, 6);
+        let side_b_opposing = MicroHexCoord::new(1, 6);
+        state
+            .set_control(
+                side_a_friendly,
+                TerritorialControl::Controlled(FactionId::SideA),
+            )
+            .unwrap();
+        state
+            .set_control(
+                side_b_friendly,
+                TerritorialControl::Controlled(FactionId::SideB),
+            )
+            .unwrap();
+        state.advance_one_tick();
+
+        let side_a_edge = FrontLineEdge::new(side_a_friendly, side_a_opposing, HexDirection::East);
+        let side_b_edge = FrontLineEdge::new(side_b_friendly, side_b_opposing, HexDirection::East);
+        let side_a_order = create_front_line(
+            &mut state,
+            FactionId::SideA,
+            FormationId::new(112),
+            vec![side_a_edge],
+        );
+        let side_b_order = create_front_line(
+            &mut state,
+            FactionId::SideB,
+            FormationId::new(212),
+            vec![side_b_edge],
+        );
+        let side_b_before = state.effective_front_line(side_b_order);
+        assert_eq!(side_b_before.edges(), Some(&[side_b_edge][..]));
+        let side_b_projection_revision =
+            state.front_line_projection_revision(side_b_order).unwrap();
+        let side_b_deployment_revision = state
+            .front_line_order(side_b_order)
+            .unwrap()
+            .deployment()
+            .revision();
+        assert!(
+            !state.front_line_projection_affected_by_control_coordinate(
+                side_b_order,
+                side_a_friendly,
+            )
+        );
+
+        state
+            .set_control(
+                side_a_friendly,
+                TerritorialControl::Controlled(FactionId::SideB),
+            )
+            .unwrap();
+        assert!(state.effective_front_line(side_a_order).edges().is_none());
+        assert_eq!(state.effective_front_line(side_b_order), side_b_before);
+        assert_eq!(
+            state.front_line_projection_revision(side_b_order),
+            Some(side_b_projection_revision),
+            "the distinct Side B responsibility must not be invalidated"
+        );
+
+        state.advance_one_tick();
+        assert!(matches!(
+            state.cached_effective_front_line_result(side_a_order),
+            Some(EffectiveFrontLineResult::Unresolved { .. })
+        ));
+        assert!(
+            state
+                .front_line_order(side_a_order)
+                .unwrap()
+                .deployment()
+                .is_unresolved()
+        );
+        assert!(matches!(
+            state.cached_effective_front_line_result(side_b_order),
+            Some(EffectiveFrontLineResult::Resolved { .. })
+        ));
+        assert!(
+            !state
+                .front_line_order(side_b_order)
+                .unwrap()
+                .deployment()
+                .is_unresolved()
+        );
+        assert_eq!(
+            state
+                .front_line_order(side_b_order)
+                .unwrap()
+                .deployment()
+                .revision(),
+            side_b_deployment_revision
+        );
+        let recomputations = state.effective_front_line_recomputation_count();
+        assert_eq!(state.effective_front_line(side_b_order), side_b_before);
+        assert_eq!(
+            state.effective_front_line_recomputation_count(),
+            recomputations,
+            "reading the unaffected opposing line must retain its focused cache"
+        );
+    }
+
+    #[test]
     fn adjacent_captures_reproject_coherently_and_reproduce_exactly() {
         let mut first = state();
         let reference = connected_boundary_chain(&first, FactionId::SideA, 3);
@@ -3401,6 +4589,23 @@ mod tests {
     #[test]
     fn projection_policy_is_validated_and_strict_limits_fail_closed() {
         assert_eq!(FrontLineProjectionPolicy::PROVISIONAL.validate(), Ok(()));
+        assert_eq!(PROTOTYPE_FRONT_LINE_LOCAL_DISPLACEMENT_MICRO_HEXES, 4);
+        assert_eq!(
+            PROTOTYPE_FRONT_LINE_AUTHORED_TANGENTIAL_DISPLACEMENT_MICRO_HEXES,
+            8
+        );
+        assert_eq!(
+            FrontLineProjectionPolicy::PROVISIONAL.maximum_local_endpoint_displacement(),
+            BoundaryDisplacement::new(192)
+        );
+        assert_eq!(
+            FrontLineProjectionPolicy::PROVISIONAL.maximum_local_deviation(),
+            BoundaryDeviation::new(768)
+        );
+        assert_eq!(
+            FrontLineProjectionPolicy::PROVISIONAL.maximum_authored_tangential_displacement(),
+            BoundaryDisplacement::new(768)
+        );
         let invalid = FrontLineProjectionPolicy::new(
             FrontLineProjectionPolicyVersion::CURRENT,
             BoundaryDisplacement::new(0),
@@ -3432,7 +4637,44 @@ mod tests {
     }
 
     #[test]
-    fn deviation_and_implausible_length_limits_have_typed_failures() {
+    fn authored_sector_leash_allows_forward_migration_but_blocks_tangential_drift() {
+        let authored_start = BoundaryEndpoint::new(0, 0);
+        let authored_end = BoundaryEndpoint::new(30, 10);
+        let maximum =
+            FrontLineProjectionPolicy::PROVISIONAL.maximum_authored_tangential_displacement();
+
+        assert!(remains_in_authored_sector(
+            authored_start,
+            authored_end,
+            BoundaryEndpoint::new(10, -10),
+            BoundaryEndpoint::new(40, 0),
+            maximum,
+        ));
+        assert!(remains_in_authored_sector(
+            authored_start,
+            authored_end,
+            BoundaryEndpoint::new(24, 8),
+            BoundaryEndpoint::new(54, 18),
+            maximum,
+        ));
+        assert!(!remains_in_authored_sector(
+            authored_start,
+            authored_end,
+            BoundaryEndpoint::new(27, 9),
+            BoundaryEndpoint::new(57, 19),
+            maximum,
+        ));
+        assert!(!remains_in_authored_sector(
+            authored_start,
+            authored_end,
+            authored_end,
+            authored_start,
+            maximum,
+        ));
+    }
+
+    #[test]
+    fn strict_projection_corridor_and_implausible_length_have_typed_failures() {
         let (state, order_id, _) = captured_single_edge_fixture();
         let deviation_policy = FrontLineProjectionPolicy::new(
             FrontLineProjectionPolicyVersion::CURRENT,
@@ -3442,12 +4684,12 @@ mod tests {
             6,
             FrontLineProjectionTieBreak::LexicographicEdgeSequence,
         );
-        assert!(matches!(
+        assert_eq!(
             state
                 .effective_front_line_with_policy(order_id, deviation_policy)
                 .unresolved_reason(),
-            Some(EffectiveFrontLineUnresolvedReason::DeviationExceeded { .. })
-        ));
+            Some(EffectiveFrontLineUnresolvedReason::NoCurrentBoundaryNearStartAnchor)
+        );
 
         let length_policy = FrontLineProjectionPolicy::new(
             FrontLineProjectionPolicyVersion::CURRENT,
@@ -3542,13 +4784,10 @@ mod tests {
             .unwrap();
         let result = state.effective_front_line(order_id);
 
-        assert!(matches!(
+        assert_eq!(
             result.unresolved_reason(),
-            Some(
-                EffectiveFrontLineUnresolvedReason::StartAnchorDisplacementExceeded { .. }
-                    | EffectiveFrontLineUnresolvedReason::EndAnchorDisplacementExceeded { .. }
-            )
-        ));
+            Some(EffectiveFrontLineUnresolvedReason::NoCurrentBoundaryNearSeedStart)
+        );
     }
 
     #[test]
@@ -3573,7 +4812,7 @@ mod tests {
 
         assert_eq!(
             state.effective_front_line(order_id).unresolved_reason(),
-            Some(EffectiveFrontLineUnresolvedReason::NoCurrentBoundaryNearStartAnchor)
+            Some(EffectiveFrontLineUnresolvedReason::NoCurrentBoundaryNearSeedStart)
         );
         assert_eq!(
             state
@@ -4879,6 +6118,12 @@ mod tests {
         assert_eq!(deployment.assigned_target(), None);
         assert!(!state.front_line_waits_on_occupancy_at(order_id, hostile_gate));
         assert!(!state.front_line_waits_on_occupancy_at(order_id, distant_blocker));
+        assert!(state.destination_intent(battalion).is_none());
+        assert!(
+            state
+                .combats()
+                .all(|combat| combat.status() != CombatStatus::Active)
+        );
 
         settle_front_line_deployment(&mut state, order_id);
         let work_before = state.front_line_reconciliation_work_count();
@@ -4910,6 +6155,12 @@ mod tests {
                 .unwrap()
                 .status(),
             FrontLineUnitDeploymentStatus::NoRoute
+        );
+        assert!(state.destination_intent(battalion).is_none());
+        assert!(
+            state
+                .combats()
+                .all(|combat| combat.status() != CombatStatus::Active)
         );
     }
 
@@ -5505,11 +6756,17 @@ mod tests {
     }
 
     #[test]
-    fn unresolved_reprojection_releases_membership_and_cancels_owned_movement() {
+    fn territorial_capture_to_unresolved_releases_claims_routes_and_settles() {
         let mut state = state();
         let edges = connected_boundary_chain(&state, FactionId::SideA, 3);
-        let order_id =
-            create_front_line(&mut state, FactionId::SideA, FormationId::new(110), edges);
+        let order_id = create_front_line(
+            &mut state,
+            FactionId::SideA,
+            FormationId::new(110),
+            edges.clone(),
+        );
+        assert!(state.effective_front_line(order_id).edges().is_some());
+        let projection_revision = state.front_line_projection_revision(order_id).unwrap();
         let assignments = state
             .front_line_order(order_id)
             .unwrap()
@@ -5536,18 +6793,54 @@ mod tests {
                 .set_control(coordinate, TerritorialControl::Controlled(FactionId::SideA))
                 .unwrap();
         }
+        assert!(matches!(
+            state.effective_front_line(order_id),
+            EffectiveFrontLineResult::Unresolved { .. }
+        ));
+        assert!(state.front_line_projection_revision(order_id).unwrap() > projection_revision);
 
         state.advance_one_tick();
 
-        let deployment = state.front_line_order(order_id).unwrap().deployment();
+        let order = state.front_line_order(order_id).unwrap();
+        assert_eq!(order.reference_edges(), edges);
+        let deployment = order.deployment();
         assert!(deployment.unit_ids().is_empty());
         assert!(deployment.assignments().is_empty());
+        assert!(deployment.route_waiting_unit_ids().is_empty());
         assert!(deployment.is_unresolved());
         assert_eq!(
             state.order(moving).unwrap().status(),
             OrderStatus::Cancelled
         );
+        assert!(!state.orders().any(|plan| {
+            plan.status().is_active()
+                && matches!(
+                    plan.source(),
+                    MovementPlanSource::FrontLine { order_id: source, .. }
+                        if source == order_id
+                )
+        }));
         assert_eq!(state.front_line_coverage(order_id).unwrap().level(), None);
+
+        let work = state.front_line_reconciliation_work_count();
+        let recomputations = state.effective_front_line_recomputation_count();
+        let projection_revision = state.front_line_projection_revision(order_id);
+        state.advance_ticks(12);
+        assert_eq!(
+            state.front_line_reconciliation_work_count(),
+            work,
+            "a settled unresolved order performs no repeated reconciliation"
+        );
+        assert_eq!(
+            state.effective_front_line_recomputation_count(),
+            recomputations,
+            "a settled unresolved order reuses its unresolved projection cache"
+        );
+        assert_eq!(
+            state.front_line_projection_revision(order_id),
+            projection_revision
+        );
+        assert!(state.front_line_order(order_id).is_some());
     }
 
     #[test]
@@ -5871,16 +7164,32 @@ mod tests {
         let settled_work = state.headquarters_positioning_work_count();
         let settled_routes = state.headquarters_positioning_route_search_count();
         let projection_work = state.front_line_reconciliation_work_count();
+        let projection_recomputations = state.effective_front_line_recomputation_count();
+        let a_projection_revision = state.front_line_projection_revision(a_order);
+        let b_projection_revision = state.front_line_projection_revision(b_order);
         state
             .set_control(distant_coordinate, changed_control)
             .unwrap();
+        assert_eq!(
+            state.front_line_projection_revision(a_order),
+            a_projection_revision
+        );
+        assert_eq!(
+            state.front_line_projection_revision(b_order),
+            b_projection_revision
+        );
         state.advance_one_tick();
         assert_eq!(state.effective_front_line(a_order), a_effective);
         assert_eq!(state.effective_front_line(b_order), b_effective);
         assert_eq!(
             state.front_line_reconciliation_work_count(),
-            projection_work + 2,
-            "both lines compare their projection after a control revision"
+            projection_work,
+            "distant control must not schedule either frontline"
+        );
+        assert_eq!(
+            state.effective_front_line_recomputation_count(),
+            projection_recomputations,
+            "distant control must retain both focused projection caches"
         );
         assert_eq!(state.headquarters_positioning_work_count(), settled_work);
         assert_eq!(
@@ -6111,5 +7420,11 @@ mod tests {
             Some(TerritorialControl::Controlled(FactionId::SideB))
         );
         assert!(state.headquarters_positioning_is_pending(formation));
+        assert!(state.destination_intent(unit_id).is_none());
+        assert!(
+            state
+                .combats()
+                .all(|combat| combat.status() != CombatStatus::Active)
+        );
     }
 }

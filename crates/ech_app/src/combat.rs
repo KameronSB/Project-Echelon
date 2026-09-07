@@ -1132,6 +1132,26 @@ mod tests {
         simulation
     }
 
+    fn destination_contact_fixture() -> (SimulationResource, CombatId) {
+        let (mut simulation, _) = preview_fixture();
+        let result = simulation.apply_command(&GameCommand::IssueAdvanceTo {
+            unit_id: UnitId::new(1),
+            destination: MicroHexCoord::new(1, 0),
+            append: false,
+        });
+        let ech_sim::CommandResult::DestinationIntentSet {
+            immediate_contact: Some(contact),
+            ..
+        } = result
+        else {
+            panic!("adjacent destination contact expected");
+        };
+        (
+            simulation,
+            contact.combat_id.expect("accepted contact has a combat ID"),
+        )
+    }
+
     fn reserve_combat_fixture() -> SimulationResource {
         let target = MicroHexCoord::new(0, 0);
         let neighbours = target.checked_neighbours().unwrap();
@@ -1315,6 +1335,27 @@ mod tests {
             }
             .blocks_map_pointer()
         );
+    }
+
+    #[test]
+    fn combat_marker_panel_selection_preserves_destination_intent() {
+        let unit_id = UnitId::new(1);
+        let (simulation, combat_id) = destination_contact_fixture();
+        let before = simulation
+            .state()
+            .destination_intent(unit_id)
+            .cloned()
+            .expect("contact retains the destination intent");
+        let mut panel = CombatPanelState::default();
+
+        panel.select(combat_id);
+
+        assert_eq!(panel.selected(), Some(combat_id));
+        assert_eq!(
+            simulation.state().destination_intent(unit_id),
+            Some(&before)
+        );
+        assert!(before.status().is_active());
     }
 
     #[test]

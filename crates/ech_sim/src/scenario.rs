@@ -1111,7 +1111,7 @@ mod tests {
     }
 
     #[test]
-    fn every_owned_scenario_headquarters_can_move_but_cannot_attack() {
+    fn every_owned_scenario_headquarters_can_replace_and_append_move_but_cannot_attack() {
         let baseline = scenario();
         for (formation_id, headquarters_unit) in [
             (112, 1190),
@@ -1143,7 +1143,7 @@ mod tests {
                 Err(AttackUnitFailureReason::NonCombatUnit)
             );
 
-            let destination = crate::movement::reachable_friendly_area(
+            let first = crate::movement::reachable_friendly_area(
                 &baseline,
                 headquarters_unit,
                 crate::UNBOUNDED_ROUTE_HORIZON,
@@ -1158,14 +1158,54 @@ mod tests {
                         == Some(TerritorialControl::Controlled(unit.faction()))
             })
             .expect("each physical scenario HQ has a friendly reachable destination");
+            let second = crate::movement::reachable_friendly_area_from(
+                &baseline,
+                headquarters_unit,
+                first,
+                crate::UNBOUNDED_ROUTE_HORIZON,
+            )
+            .unwrap()
+            .iter()
+            .map(|(coordinate, _)| coordinate)
+            .find(|coordinate| {
+                *coordinate != unit.position()
+                    && *coordinate != first
+                    && baseline.occupants_at(*coordinate).is_empty()
+                    && baseline.control_at(*coordinate)
+                        == Some(TerritorialControl::Controlled(unit.faction()))
+            })
+            .expect("each physical scenario HQ has a second friendly reachable destination");
             let mut candidate = baseline.clone();
             assert!(matches!(
                 candidate.apply_command(&GameCommand::ReplaceMovementPlan {
                     unit_id: headquarters_unit,
-                    destination,
+                    destination: first,
                 }),
                 CommandResult::MovementPlanReplaced { .. }
             ));
+            assert!(matches!(
+                candidate.apply_command(&GameCommand::AppendMovementWaypoint {
+                    unit_id: headquarters_unit,
+                    destination: second,
+                }),
+                CommandResult::MovementWaypointAppended {
+                    waypoint_count: 2,
+                    ..
+                }
+            ));
+            assert_eq!(
+                candidate
+                    .order(headquarters_unit)
+                    .unwrap()
+                    .waypoints()
+                    .map(crate::MovementWaypoint::coordinate)
+                    .collect::<Vec<_>>(),
+                [first, second],
+                "{:?} HQ",
+                record.kind()
+            );
+            assert!(candidate.destination_intents().next().is_none());
+            assert!(candidate.combats().next().is_none());
         }
     }
 

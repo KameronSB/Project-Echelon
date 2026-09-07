@@ -589,15 +589,30 @@ fn mark_command_result_invalidations(
         | ech_sim::CommandResult::MovementPlanCleared { unit_id, .. } => {
             invalidations.mark_unit(*unit_id);
         }
-        ech_sim::CommandResult::GroupAreaMove(result) => {
+        ech_sim::CommandResult::DestinationIntentSet {
+            unit_id,
+            immediate_contact,
+            ..
+        }
+        | ech_sim::CommandResult::DestinationIntentAppended {
+            unit_id,
+            immediate_contact,
+            ..
+        } => {
+            invalidations.mark_unit(*unit_id);
+            if let Some(contact) = immediate_contact {
+                mark_attack_result_invalidations(contact, invalidations);
+            }
+        }
+        ech_sim::CommandResult::GroupAreaMove(result)
+        | ech_sim::CommandResult::GroupAreaAdvance(result) => {
             for assignment in &result.assigned {
                 invalidations.mark_unit(assignment.unit_id);
+                mark_command_result_invalidations(&assignment.result, invalidations);
             }
         }
         ech_sim::CommandResult::AttackOrder(result) => {
-            invalidations.mark_units(&result.accepted_active);
-            invalidations.mark_units(&result.accepted_reserve);
-            invalidations.mark_units(&result.defenders);
+            mark_attack_result_invalidations(result, invalidations);
         }
         ech_sim::CommandResult::CorpsCreation(ech_sim::CorpsCreationResult::Created {
             headquarters_unit,
@@ -605,6 +620,18 @@ fn mark_command_result_invalidations(
         }) => invalidations.mark_unit(*headquarters_unit),
         _ => {}
     }
+}
+
+fn mark_attack_result_invalidations(
+    result: &ech_sim::AttackOrderResult,
+    invalidations: &mut PresentationInvalidations,
+) {
+    invalidations.mark_units(&result.accepted_active);
+    invalidations.mark_units(&result.accepted_reserve);
+    for rejection in &result.rejected_attackers {
+        invalidations.mark_unit(rejection.unit_id);
+    }
+    invalidations.mark_units(&result.defenders);
 }
 
 /// Applies queued authoritative commands in deterministic insertion order
@@ -909,6 +936,67 @@ mod tests {
                 .copied()
                 .collect::<Vec<_>>(),
             vec![ech_sim::UnitId::new(3), ech_sim::UnitId::new(9)]
+        );
+    }
+
+    #[test]
+    fn destination_intent_results_invalidate_their_units() {
+        let unit_id = ech_sim::UnitId::new(9);
+        for result in [
+            ech_sim::CommandResult::DestinationIntentSet {
+                unit_id,
+                destination: ech_core::MicroHexCoord::new(1, 0),
+                issued_at: ech_sim::SimTick::ZERO,
+                revision: 1,
+                immediate_contact: None,
+            },
+            ech_sim::CommandResult::DestinationIntentAppended {
+                unit_id,
+                destination: ech_core::MicroHexCoord::new(2, 0),
+                waypoint_count: 2,
+                revision: 2,
+                immediate_contact: None,
+            },
+        ] {
+            let mut invalidations = crate::simulation::PresentationInvalidations::default();
+            mark_command_result_invalidations(&result, &mut invalidations);
+            assert_eq!(
+                invalidations
+                    .changed_units()
+                    .iter()
+                    .copied()
+                    .collect::<Vec<_>>(),
+                vec![unit_id]
+            );
+        }
+    }
+
+    #[test]
+    fn rejected_explicit_attack_invalidates_cancelled_intent_presentation() {
+        let rejected = ech_sim::UnitId::new(9);
+        let defender = ech_sim::UnitId::new(10);
+        let result = ech_sim::CommandResult::AttackOrder(ech_sim::AttackOrderResult {
+            combat_id: None,
+            accepted_active: Vec::new(),
+            accepted_reserve: Vec::new(),
+            rejected_attackers: vec![ech_sim::AttackUnitFailure {
+                unit_id: rejected,
+                reason: ech_sim::AttackUnitFailureReason::NotAdjacent,
+            }],
+            defenders: vec![defender],
+            status: ech_sim::AttackOrderStatus::Rejected,
+        });
+        let mut invalidations = crate::simulation::PresentationInvalidations::default();
+
+        mark_command_result_invalidations(&result, &mut invalidations);
+
+        assert_eq!(
+            invalidations
+                .changed_units()
+                .iter()
+                .copied()
+                .collect::<Vec<_>>(),
+            [rejected, defender]
         );
     }
 

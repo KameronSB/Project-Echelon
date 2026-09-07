@@ -15,21 +15,25 @@ use crate::frontline::{
 };
 use crate::orders::UnitEntryCause;
 use crate::{
-    ActiveCombat, AdvanceIntent, AttackEligibility, AttackOrderResult, AttackOrderStatus,
-    AttackParticipation, AttackUnitFailure, AttackUnitFailureReason, AutomaticAdvancePolicy,
-    CombatCompletionReason, CombatId, CombatParticipant, CombatRules, CombatStatus, CommandResult,
-    ContactFrictionRule, ContactIndex, CorpsCreationRejection, CorpsCreationResult,
+    ActiveCombat, AdvanceIntent, AdvanceRoutePlan, AttackEligibility, AttackOrderResult,
+    AttackOrderStatus, AttackParticipation, AttackUnitFailure, AttackUnitFailureReason,
+    AutomaticAdvancePolicy, CombatCompletionReason, CombatId, CombatParticipant, CombatRules,
+    CombatStatus, CommandResult, ContactFrictionRule, ContactIndex, CorpsCreationRejection,
+    CorpsCreationResult, DestinationIntent, DestinationIntentCancellationReason,
+    DestinationIntentFailureReason, DestinationIntentSource, DestinationIntentStatus,
     EffectiveFrontLineResult, EffectiveFrontLineUnresolvedReason, FactionId, FormationCapabilities,
     FormationId, FormationKind, FormationProvenance, FormationRecord, FrontLineCommandResult,
-    FrontLineOrder, FrontLineOrderId, FrontLineProjectionPolicyVersion, FrontLineRejection,
-    FrontLineUnitAssignment, GameCommand, GroupAreaMoveResult, GroupUnitAssignment,
-    GroupUnitFailure, GroupUnitFailureReason, HeadquartersPositioningPolicy, HexDirection,
-    InvalidDestinationReason, MovementBlockReason, MovementOrder, MovementPlanSource,
-    MovementProfile, OobValidationError, OperationalAssignment, OrderOfBattle,
-    OrderOfBattleDefinition, OrderStatus, OrganisationRecoveryContext, OrganisationRecoveryRules,
-    OrganisationRecoveryRulesError, ParticipantState, PlannedRoute, RoutePlan, SimClock, SimEpoch,
-    SimTick, StackCapacity, StackCost, StackLoad, TerritorialControl, TravelTicks, Unit,
-    UnitDisposition, UnitId, UnitRole, plan_route, plan_route_from, reachable_area,
+    FrontLineEdge, FrontLineOrder, FrontLineOrderId, FrontLineProjectionPolicy,
+    FrontLineProjectionPolicyVersion, FrontLineRejection, FrontLineUnitAssignment, GameCommand,
+    GroupAreaMoveResult, GroupUnitAssignment, GroupUnitFailure, GroupUnitFailureReason,
+    HeadquartersPositioningPolicy, HexDirection, InvalidDestinationReason, MovementBlockReason,
+    MovementOrder, MovementPlanSource, MovementProfile, OobValidationError, OperationalAssignment,
+    OrderOfBattle, OrderOfBattleDefinition, OrderStatus, OrganisationRecoveryContext,
+    OrganisationRecoveryRules, OrganisationRecoveryRulesError, ParticipantState, PlannedRoute,
+    RoutePlan, SimClock, SimEpoch, SimTick, StackCapacity, StackCost, StackLoad,
+    TerritorialControl, TravelTicks, Unit, UnitDisposition, UnitId, UnitRole, plan_advance_route,
+    plan_advance_route_from, plan_route, plan_route_from, projected_advance_reachable_area_from,
+    reachable_area_from, reachable_friendly_area_from,
 };
 
 /// Provisional authoritative capacity of one micro hex.
@@ -89,6 +93,18 @@ impl GroupAreaMoveConfig {
             && self.target_closeness_weight > 0
             && self.arrival_duration_weight > 0
     }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum AttackOrderProvenance {
+    Explicit,
+    DestinationContact { unit_id: UnitId },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum GroupOrderKind {
+    Move,
+    Advance,
 }
 
 /// Deterministic rejection from the authoritative unit-coordinate entry boundary.
@@ -233,8 +249,9 @@ impl FrontLineReconcileRequest {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct EffectiveFrontLineCacheKey {
     order_revision: u64,
-    control_revision: u64,
+    projection_revision: u64,
     policy_version: FrontLineProjectionPolicyVersion,
+    effective_generation: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -245,9 +262,17 @@ struct CachedEffectiveFrontLine {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct FrontLineSectorPartitionCacheKey {
-    projection: EffectiveFrontLineCacheKey,
+    effective_generation: u64,
     subordinate_roster_signature: Vec<(FormationId, Vec<UnitId>)>,
     policy_version: FrontLineSectorPartitionPolicyVersion,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct LastValidEffectiveFrontLineSeed {
+    order_revision: u64,
+    policy_version: FrontLineProjectionPolicyVersion,
+    geometry_generation: u64,
+    edges: Vec<FrontLineEdge>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -404,6 +429,14 @@ pub enum MovementOrderIndexInvariantError {
     ActiveOrderMissingFromIndex(UnitId),
 }
 
+/// Failure of the focused active-destination-intent index consistency check.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DestinationIntentIndexInvariantError {
+    MissingIntent(UnitId),
+    TerminalIntentMarkedActive(UnitId),
+    ActiveIntentMissingFromIndex(UnitId),
+}
+
 impl TickOutcome {
     #[must_use]
     pub fn changed_units(&self) -> &[UnitId] {
@@ -492,6 +525,8 @@ pub struct GameState {
     occupancy_revision: u64,
     orders: BTreeMap<UnitId, MovementOrder>,
     active_movement_order_ids: BTreeSet<UnitId>,
+    destination_intents: BTreeMap<UnitId, DestinationIntent>,
+    active_destination_intent_ids: BTreeSet<UnitId>,
     combats: BTreeMap<CombatId, ActiveCombat>,
     active_combat_ids: BTreeSet<CombatId>,
     active_combat_by_target: BTreeMap<MicroHexCoord, CombatId>,
@@ -512,6 +547,9 @@ pub struct GameState {
     headquarters_positioning_policy: HeadquartersPositioningPolicy,
     front_line_occupancy_dependencies: BTreeMap<MicroHexCoord, BTreeSet<FrontLineOrderId>>,
     front_line_dependency_coordinates: BTreeMap<FrontLineOrderId, BTreeSet<MicroHexCoord>>,
+    front_line_projection_revisions: NonAuthoritative<BTreeMap<FrontLineOrderId, u64>>,
+    front_line_effective_seeds:
+        NonAuthoritative<BTreeMap<FrontLineOrderId, LastValidEffectiveFrontLineSeed>>,
     effective_front_line_cache:
         NonAuthoritative<BTreeMap<FrontLineOrderId, CachedEffectiveFrontLine>>,
     front_line_sector_partition_cache:
@@ -542,6 +580,12 @@ pub struct GameState {
     headquarters_positioning_work_count: NonAuthoritative<u64>,
     #[cfg(test)]
     headquarters_positioning_route_search_count: NonAuthoritative<u64>,
+    #[cfg(test)]
+    destination_intent_route_search_count: NonAuthoritative<u64>,
+    #[cfg(test)]
+    destination_intent_work_count: NonAuthoritative<u64>,
+    #[cfg(test)]
+    destination_contact_submission_count: NonAuthoritative<u64>,
 }
 
 impl GameState {
@@ -567,6 +611,8 @@ impl GameState {
             occupancy_revision: 0,
             orders: BTreeMap::new(),
             active_movement_order_ids: BTreeSet::new(),
+            destination_intents: BTreeMap::new(),
+            active_destination_intent_ids: BTreeSet::new(),
             combats: BTreeMap::new(),
             active_combat_ids: BTreeSet::new(),
             active_combat_by_target: BTreeMap::new(),
@@ -587,6 +633,8 @@ impl GameState {
             headquarters_positioning_policy: HeadquartersPositioningPolicy::default(),
             front_line_occupancy_dependencies: BTreeMap::new(),
             front_line_dependency_coordinates: BTreeMap::new(),
+            front_line_projection_revisions: NonAuthoritative::default(),
+            front_line_effective_seeds: NonAuthoritative::default(),
             effective_front_line_cache: NonAuthoritative::default(),
             front_line_sector_partition_cache: NonAuthoritative::default(),
             oob_structure_revision: 0,
@@ -615,6 +663,12 @@ impl GameState {
             headquarters_positioning_work_count: NonAuthoritative::default(),
             #[cfg(test)]
             headquarters_positioning_route_search_count: NonAuthoritative::default(),
+            #[cfg(test)]
+            destination_intent_route_search_count: NonAuthoritative::default(),
+            #[cfg(test)]
+            destination_intent_work_count: NonAuthoritative::default(),
+            #[cfg(test)]
+            destination_contact_submission_count: NonAuthoritative::default(),
         }
     }
 
@@ -651,7 +705,7 @@ impl GameState {
         *current = control;
         self.control_revision = self.control_revision.saturating_add(1);
         self.schedule_headquarters_affected_by_control_coordinate(coordinate);
-        self.mark_all_front_lines_pending(FrontLineReconcileRequest::projection());
+        self.mark_front_lines_affected_by_control_coordinate(coordinate);
         Ok(true)
     }
 
@@ -696,6 +750,54 @@ impl GameState {
     #[must_use]
     pub const fn front_line_revision(&self) -> u64 {
         self.front_line_revision
+    }
+
+    /// Returns the focused rebuild generation for one order's effective
+    /// projection. Territorial changes outside the authored projection
+    /// corridor deliberately leave this value unchanged.
+    #[must_use]
+    pub fn front_line_projection_revision(&self, order_id: FrontLineOrderId) -> Option<u64> {
+        self.front_line_order(order_id)?;
+        Some(
+            self.front_line_projection_revisions
+                .get(&order_id)
+                .copied()
+                .unwrap_or(1),
+        )
+    }
+
+    fn valid_front_line_effective_seed(
+        &self,
+        order_id: FrontLineOrderId,
+    ) -> Option<&LastValidEffectiveFrontLineSeed> {
+        let order = self.front_line_order(order_id)?;
+        self.front_line_effective_seeds
+            .get(&order_id)
+            .filter(|seed| {
+                seed.order_revision == order.revision()
+                    && seed.policy_version == order.sector_intent().projection_policy_version()
+            })
+    }
+
+    /// Returns the rebuildable generation of the last successfully resolved
+    /// effective geometry. A known order without a valid seed is generation
+    /// zero; explicit geometry replacement resets it to zero until projection
+    /// succeeds again.
+    #[must_use]
+    pub fn front_line_effective_generation(&self, order_id: FrontLineOrderId) -> Option<u64> {
+        self.front_line_order(order_id)?;
+        Some(
+            self.valid_front_line_effective_seed(order_id)
+                .map_or(0, |seed| seed.geometry_generation),
+        )
+    }
+
+    pub(crate) fn effective_front_line_seed_edges(
+        &self,
+        order_id: FrontLineOrderId,
+    ) -> Option<&[FrontLineEdge]> {
+        self.valid_front_line_effective_seed(order_id)
+            .map(|seed| seed.edges.as_slice())
     }
 
     /// Returns the authoritative simulation clock.
@@ -823,7 +925,12 @@ impl GameState {
         let mut changed_units = self.reconcile_pending_front_lines();
         changed_units.extend(self.process_pending_headquarters_positioning());
         changed_units.extend(self.process_movement());
+        changed_units.extend(self.process_destination_intents());
+        let combat_revision_before = self.combat_revision;
         changed_units.extend(self.process_combats());
+        if self.combat_revision != combat_revision_before {
+            changed_units.extend(self.process_destination_intents());
+        }
         for unit_id in changed_units.iter().copied() {
             self.refresh_recovery_candidate(unit_id);
         }
@@ -1099,6 +1206,68 @@ impl GameState {
         }
     }
 
+    /// Returns the retained long-lived destination intent for `unit_id`.
+    #[must_use]
+    pub fn destination_intent(&self, unit_id: UnitId) -> Option<&DestinationIntent> {
+        self.destination_intents.get(&unit_id)
+    }
+
+    /// Iterates retained destination intents in stable ascending [`UnitId`] order.
+    pub fn destination_intents(
+        &self,
+    ) -> impl ExactSizeIterator<Item = &DestinationIntent> + DoubleEndedIterator {
+        self.destination_intents.values()
+    }
+
+    /// Iterates only live destination intents in stable ascending [`UnitId`] order.
+    pub fn active_destination_intent_ids(
+        &self,
+    ) -> impl ExactSizeIterator<Item = UnitId> + DoubleEndedIterator + '_ {
+        self.active_destination_intent_ids.iter().copied()
+    }
+
+    /// Validates the focused active-intent index against retained history.
+    pub fn validate_destination_intent_index(
+        &self,
+    ) -> Result<(), DestinationIntentIndexInvariantError> {
+        for unit_id in self.active_destination_intent_ids.iter().copied() {
+            let Some(intent) = self.destination_intents.get(&unit_id) else {
+                return Err(DestinationIntentIndexInvariantError::MissingIntent(unit_id));
+            };
+            if !intent.status().is_active() {
+                return Err(
+                    DestinationIntentIndexInvariantError::TerminalIntentMarkedActive(unit_id),
+                );
+            }
+        }
+        for (unit_id, intent) in &self.destination_intents {
+            if intent.status().is_active() && !self.active_destination_intent_ids.contains(unit_id)
+            {
+                return Err(
+                    DestinationIntentIndexInvariantError::ActiveIntentMissingFromIndex(*unit_id),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn synchronize_destination_intent_index(&mut self, unit_id: UnitId) {
+        if self
+            .destination_intents
+            .get(&unit_id)
+            .is_some_and(|intent| intent.status().is_active())
+        {
+            self.active_destination_intent_ids.insert(unit_id);
+        } else {
+            self.active_destination_intent_ids.remove(&unit_id);
+        }
+    }
+
+    #[must_use]
+    fn has_active_destination_intent(&self, unit_id: UnitId) -> bool {
+        self.active_destination_intent_ids.contains(&unit_id)
+    }
+
     #[must_use]
     pub fn combat(&self, combat_id: CombatId) -> Option<&ActiveCombat> {
         self.combats.get(&combat_id)
@@ -1372,6 +1541,21 @@ impl GameState {
     /// unit immediately; movement executes through [`Self::advance_one_tick`].
     pub fn apply_command(&mut self, command: &GameCommand) -> CommandResult {
         match command {
+            GameCommand::IssueAdvanceTo {
+                unit_id,
+                destination,
+                append,
+            } => self.issue_advance_to(*unit_id, *destination, *append),
+            GameCommand::IssueGroupAreaAdvance {
+                unit_ids,
+                target,
+                append,
+            } => CommandResult::GroupAreaAdvance(self.issue_group_area_order(
+                unit_ids,
+                *target,
+                *append,
+                GroupOrderKind::Advance,
+            )),
             GameCommand::ReplaceMovementPlan {
                 unit_id,
                 destination,
@@ -1407,13 +1591,23 @@ impl GameState {
                 unit_ids,
                 target,
                 append,
-            } => {
-                CommandResult::GroupAreaMove(self.issue_group_area_move(unit_ids, *target, *append))
-            }
+            } => CommandResult::GroupAreaMove(self.issue_group_area_order(
+                unit_ids,
+                *target,
+                *append,
+                GroupOrderKind::Move,
+            )),
             GameCommand::IssueAttackOrder {
                 attacker_ids,
                 target,
-            } => CommandResult::AttackOrder(self.issue_attack_order(attacker_ids, *target)),
+            } => {
+                self.cancel_destination_intents_for_explicit_attack(attacker_ids);
+                CommandResult::AttackOrder(self.issue_attack_order(
+                    attacker_ids,
+                    *target,
+                    AttackOrderProvenance::Explicit,
+                ))
+            }
             GameCommand::CancelCombat { combat_id } => self.cancel_combat(*combat_id),
             GameCommand::CreateCorps {
                 issuing_faction,
@@ -1798,6 +1992,7 @@ impl GameState {
         let revision = order.revision();
         self.front_line_orders.insert(id, order);
         self.front_line_by_formation.insert(formation, id);
+        self.front_line_projection_revisions.insert(id, 1);
         self.front_line_revision = self.front_line_revision.saturating_add(1);
         let _ = self.reconcile_front_line_deployment(id, FrontLineReconcileRequest::full());
         FrontLineCommandResult::Created {
@@ -1834,6 +2029,9 @@ impl GameState {
         let revision = order.revision();
         if changed {
             self.front_line_revision = self.front_line_revision.saturating_add(1);
+            self.front_line_effective_seeds.remove(&id);
+            self.effective_front_line_cache.remove(&id);
+            self.front_line_sector_partition_cache.remove(&id);
             let _ = self.reconcile_front_line_deployment(id, FrontLineReconcileRequest::full());
         }
         FrontLineCommandResult::Replaced {
@@ -1955,6 +2153,8 @@ impl GameState {
             .extend(affected_headquarters);
         self.release_front_line_deployment(id, true);
         self.clear_front_line_occupancy_dependencies(id);
+        self.front_line_projection_revisions.remove(&id);
+        self.front_line_effective_seeds.remove(&id);
         self.effective_front_line_cache.remove(&id);
         self.front_line_sector_partition_cache.remove(&id);
         self.front_line_orders.remove(&id);
@@ -1980,6 +2180,25 @@ impl GameState {
         let order_ids = self.front_line_orders.keys().copied().collect::<Vec<_>>();
         for order_id in order_ids {
             self.mark_front_line_pending(order_id, request);
+        }
+    }
+
+    fn mark_front_lines_affected_by_control_coordinate(&mut self, coordinate: MicroHexCoord) {
+        let order_ids = self
+            .front_line_orders
+            .keys()
+            .copied()
+            .filter(|order_id| {
+                self.front_line_projection_affected_by_control_coordinate(*order_id, coordinate)
+            })
+            .collect::<Vec<_>>();
+        for order_id in order_ids {
+            let revision = self
+                .front_line_projection_revisions
+                .entry(order_id)
+                .or_insert(1);
+            *revision = revision.saturating_add(1);
+            self.mark_front_line_pending(order_id, FrontLineReconcileRequest::projection());
         }
     }
 
@@ -2102,9 +2321,50 @@ impl GameState {
         let order = self.front_line_order(order_id)?;
         Some(EffectiveFrontLineCacheKey {
             order_revision: order.revision(),
-            control_revision: self.control_revision,
+            projection_revision: self.front_line_projection_revision(order_id)?,
             policy_version: order.sector_intent().projection_policy_version(),
+            effective_generation: self.front_line_effective_generation(order_id)?,
         })
+    }
+
+    fn commit_effective_front_line_seed(
+        &mut self,
+        order_id: FrontLineOrderId,
+        result: &EffectiveFrontLineResult,
+    ) {
+        if result.order_id() != order_id {
+            return;
+        }
+        let Some(edges) = result.edges() else {
+            // Unresolved geometry clears live consumers during reconciliation,
+            // but the last valid chain remains available as continuation memory.
+            return;
+        };
+        let Some(order) = self.front_line_order(order_id) else {
+            return;
+        };
+        let order_revision = order.revision();
+        let policy_version = order.sector_intent().projection_policy_version();
+        let generation = match self
+            .front_line_effective_seeds
+            .get(&order_id)
+            .filter(|seed| {
+                seed.order_revision == order_revision && seed.policy_version == policy_version
+            }) {
+            Some(seed) if seed.edges == edges => return,
+            Some(seed) => seed.geometry_generation.saturating_add(1),
+            None => 1,
+        };
+        self.front_line_effective_seeds.insert(
+            order_id,
+            LastValidEffectiveFrontLineSeed {
+                order_revision,
+                policy_version,
+                geometry_generation: generation,
+                edges: edges.to_vec(),
+            },
+        );
+        self.front_line_sector_partition_cache.remove(&order_id);
     }
 
     pub(crate) fn cached_effective_front_line_result(
@@ -2125,7 +2385,31 @@ impl GameState {
         if let Some(result) = self.cached_effective_front_line_result(order_id) {
             return result.clone();
         }
-        let result = self.effective_front_line(order_id);
+        let prior_projection_was_unresolved = self
+            .effective_front_line_cache
+            .get(&order_id)
+            .is_some_and(|cached| {
+                matches!(cached.result, EffectiveFrontLineResult::Unresolved { .. })
+            });
+        let seed = self
+            .effective_front_line_seed_edges(order_id)
+            .map(<[FrontLineEdge]>::to_vec);
+        let mut result = self.effective_front_line_with_seed(
+            order_id,
+            FrontLineProjectionPolicy::PROVISIONAL,
+            seed.as_deref(),
+        );
+        if prior_projection_was_unresolved && seed.is_some() && result.edges().is_none() {
+            let authored_retry = self.effective_front_line_with_seed(
+                order_id,
+                FrontLineProjectionPolicy::PROVISIONAL,
+                None,
+            );
+            if authored_retry.edges().is_some() {
+                result = authored_retry;
+            }
+        }
+        self.commit_effective_front_line_seed(order_id, &result);
         if let Some(key) = self.effective_front_line_cache_key(order_id) {
             self.effective_front_line_cache.insert(
                 order_id,
@@ -2308,7 +2592,7 @@ impl GameState {
         subordinate_roster_signature: &[(FormationId, Vec<UnitId>)],
     ) -> Option<FrontLineSectorPartitionCacheKey> {
         Some(FrontLineSectorPartitionCacheKey {
-            projection: self.effective_front_line_cache_key(order_id)?,
+            effective_generation: self.front_line_effective_generation(order_id)?,
             subordinate_roster_signature: subordinate_roster_signature.to_vec(),
             policy_version: FrontLineSectorPartitionPolicyVersion::CURRENT,
         })
@@ -2386,6 +2670,87 @@ impl GameState {
         let mut formations = order.participating_formations().to_vec();
         formations.push(order.commanding_formation());
         self.pending_headquarters_positioning.extend(formations);
+    }
+
+    fn headquarters_requires_projection_positioning(&self, formation_id: FormationId) -> bool {
+        let Some(record) = self.oob.formation(formation_id) else {
+            return false;
+        };
+        let Some(unit) = record
+            .hq_unit()
+            .and_then(|unit_id| self.units.get(&unit_id))
+        else {
+            return false;
+        };
+        if !unit.is_on_map() {
+            return true;
+        }
+        let Some(acceptable_band) = self
+            .headquarters_positioning_policy
+            .acceptable(record.kind())
+        else {
+            return false;
+        };
+        let Some((_, edges)) = self.headquarters_responsibility(formation_id) else {
+            // An unresolved effective line has no live responsibility area.
+            // Scheduling lets the normal HQ worker clear an owned automatic plan.
+            return true;
+        };
+        if self
+            .headquarters_manual_preferences
+            .get(&formation_id)
+            .is_some_and(|coordinate| {
+                !self.headquarters_position_is_acceptable(
+                    unit,
+                    *coordinate,
+                    &edges,
+                    acceptable_band,
+                )
+            })
+        {
+            return true;
+        }
+        if let Some(plan) = self
+            .orders
+            .get(&unit.id())
+            .filter(|plan| plan.status().is_active())
+        {
+            let source_is_preservable = matches!(
+                plan.source(),
+                MovementPlanSource::Direct | MovementPlanSource::GroupArea
+            ) || matches!(
+                plan.source(),
+                MovementPlanSource::HeadquartersPositioning {
+                    formation_id: source,
+                    ..
+                } if source == formation_id
+            );
+            return !source_is_preservable
+                || plan.destination().is_none_or(|destination| {
+                    !self.headquarters_position_is_acceptable(
+                        unit,
+                        destination,
+                        &edges,
+                        acceptable_band,
+                    )
+                });
+        }
+        !self.headquarters_position_is_acceptable(unit, unit.position(), &edges, acceptable_band)
+    }
+
+    fn schedule_headquarters_affected_by_projection(&mut self, order_id: FrontLineOrderId) {
+        let Some(order) = self.front_line_order(order_id) else {
+            return;
+        };
+        let mut formations = order.participating_formations().to_vec();
+        formations.push(order.commanding_formation());
+        formations.sort_unstable();
+        formations.dedup();
+        let affected = formations
+            .into_iter()
+            .filter(|formation_id| self.headquarters_requires_projection_positioning(*formation_id))
+            .collect::<Vec<_>>();
+        self.pending_headquarters_positioning.extend(affected);
     }
 
     fn schedule_headquarters_affected_by_control_coordinate(&mut self, coordinate: MicroHexCoord) {
@@ -2537,10 +2902,22 @@ impl GameState {
             .revision()
             .wrapping_mul(1_000_003)
             .wrapping_add(order.participation_revision())
-            .wrapping_add(self.control_revision)
+            .wrapping_add(
+                self.front_line_projection_revision(order_id)
+                    .unwrap_or(0)
+                    .wrapping_mul(17),
+            )
+            .wrapping_add(
+                self.front_line_effective_generation(order_id)
+                    .unwrap_or(0)
+                    .wrapping_mul(53),
+            )
             .wrapping_add(self.operational_membership_revision.wrapping_mul(97))
             .wrapping_add(self.manoeuvre_roster_revision.wrapping_mul(193));
-        let effective = self.effective_front_line(order_id);
+        let effective = self
+            .cached_effective_front_line_result(order_id)
+            .cloned()
+            .unwrap_or_else(|| self.effective_front_line(order_id));
         let edges = effective.edges()?;
         if !subordinate_sector {
             return Some((responsibility_revision, edges.to_vec()));
@@ -2578,7 +2955,8 @@ impl GameState {
         edges: &[crate::FrontLineEdge],
         band: crate::HeadquartersDistanceBand,
     ) -> bool {
-        if edges.is_empty()
+        if !unit.is_on_map()
+            || edges.is_empty()
             || self.control_at(coordinate) != Some(TerritorialControl::Controlled(unit.faction()))
             || !self
                 .map
@@ -2641,7 +3019,8 @@ impl GameState {
             let Some(destination) = order.destination() else {
                 continue;
             };
-            if unit.role() == UnitRole::Headquarters
+            if unit.is_on_map()
+                && unit.role() == UnitRole::Headquarters
                 && !pending_units.contains(&unit.id())
                 && destination != unit.position()
             {
@@ -2662,6 +3041,16 @@ impl GameState {
             let Some(unit_id) = record.hq_unit() else {
                 continue;
             };
+            let Some(unit) = self.units.get(&unit_id).cloned() else {
+                continue;
+            };
+            if !unit.is_on_map() {
+                self.headquarters_manual_preferences.remove(&formation_id);
+                if self.clear_invalid_headquarters_movement_plan(unit_id) {
+                    changed.push(unit_id);
+                }
+                continue;
+            }
             let Some(desired_band) = self.headquarters_positioning_policy.desired(record.kind())
             else {
                 continue;
@@ -2691,9 +3080,6 @@ impl GameState {
                     let reserved = reservations.entry(destination).or_default();
                     *reserved = reserved.saturating_add(cost);
                 }
-                continue;
-            };
-            let Some(unit) = self.units.get(&unit_id).cloned() else {
                 continue;
             };
             let manual = self
@@ -3223,15 +3609,10 @@ impl GameState {
         };
         let mut unit_sector_ranges = BTreeMap::<UnitId, (usize, usize)>::new();
         let effective = self.rebuildable_effective_front_line(order_id);
-        if request.projection
+        let projection_changed = request.projection
             && previous_effective
                 .as_ref()
-                .is_none_or(|previous| previous != &effective)
-        {
-            self.pending_headquarters_positioning
-                .extend(prior_participants.iter().copied());
-            self.schedule_headquarters_for_order(order_id);
-        }
+                .is_none_or(|previous| previous != &effective);
         let positions_result = if policy_version != crate::FrontLineDeploymentPolicyVersion::CURRENT
         {
             Err(EffectiveFrontLineUnresolvedReason::UnsupportedDeploymentPolicy(policy_version))
@@ -3294,6 +3675,9 @@ impl GameState {
                 EffectiveFrontLineResult::Unresolved { reason, .. } => Err(*reason),
             }
         };
+        if projection_changed {
+            self.schedule_headquarters_affected_by_projection(order_id);
+        }
         let positions = match positions_result {
             Ok(positions) => positions,
             Err(reason) => {
@@ -3425,6 +3809,7 @@ impl GameState {
                 self.units.get(unit_id).is_some_and(|unit| {
                     unit.is_organised_combat_unit()
                         && self.engagement_for_unit(*unit_id).is_none()
+                        && !self.has_active_destination_intent(*unit_id)
                         && !self.orders.get(unit_id).is_some_and(|plan| {
                             plan.status().is_active()
                                 && matches!(
@@ -3721,7 +4106,10 @@ impl GameState {
                 }
                 continue;
             }
-            if !unit.is_organised_combat_unit() || self.engagement_for_unit(unit_id).is_some() {
+            if !unit.is_organised_combat_unit()
+                || self.engagement_for_unit(unit_id).is_some()
+                || self.has_active_destination_intent(unit_id)
+            {
                 continue;
             }
             if let Some(plan) = self.orders.get(&unit_id)
@@ -3798,6 +4186,7 @@ impl GameState {
         &mut self,
         submitted: &[UnitId],
         target: MicroHexCoord,
+        provenance: AttackOrderProvenance,
     ) -> AttackOrderResult {
         let command_sequence = self.next_combat_command_sequence;
         self.next_combat_command_sequence = self.next_combat_command_sequence.saturating_add(1);
@@ -3950,12 +4339,36 @@ impl GameState {
             self.next_combat_id = self.next_combat_id.saturating_add(1);
             id
         });
-        for unit_id in new_attackers
+        let new_attacker_ids = new_attackers
             .iter()
             .map(CombatParticipant::unit_id)
-            .chain(defender_participants.iter().map(CombatParticipant::unit_id))
-        {
+            .collect::<Vec<_>>();
+        let new_defender_ids = defender_participants
+            .iter()
+            .map(CombatParticipant::unit_id)
+            .collect::<Vec<_>>();
+        for unit_id in new_attacker_ids.iter().copied() {
             self.clear_order_for_engagement(unit_id);
+            if !matches!(
+                provenance,
+                AttackOrderProvenance::DestinationContact { unit_id: source }
+                    if source == unit_id
+            ) {
+                self.cancel_destination_intent_only(
+                    unit_id,
+                    DestinationIntentCancellationReason::ReplacedByAttack,
+                );
+            }
+            self.engagements.insert(unit_id, combat_id);
+            self.recovery_candidates.remove(&unit_id);
+            self.mark_assigned_front_line_pending(unit_id);
+        }
+        for unit_id in new_defender_ids {
+            self.clear_order_for_engagement(unit_id);
+            self.cancel_destination_intent_only(
+                unit_id,
+                DestinationIntentCancellationReason::ReplacedByAttack,
+            );
             self.engagements.insert(unit_id, combat_id);
             self.recovery_candidates.remove(&unit_id);
             self.mark_assigned_front_line_pending(unit_id);
@@ -4024,21 +4437,478 @@ impl GameState {
         self.synchronize_movement_order_index(unit_id);
     }
 
+    fn cancel_destination_intents_for_explicit_attack(&mut self, submitted: &[UnitId]) {
+        let mut unit_ids = submitted.to_vec();
+        unit_ids.sort_unstable();
+        unit_ids.dedup();
+        for unit_id in unit_ids {
+            if !self.has_active_destination_intent(unit_id) {
+                continue;
+            }
+            self.clear_order_for_engagement(unit_id);
+            self.cancel_destination_intent_only(
+                unit_id,
+                DestinationIntentCancellationReason::ReplacedByAttack,
+            );
+            self.refresh_recovery_candidate(unit_id);
+            self.mark_assigned_front_line_pending(unit_id);
+        }
+    }
+
+    fn cancel_destination_intent_only(
+        &mut self,
+        unit_id: UnitId,
+        reason: DestinationIntentCancellationReason,
+    ) -> bool {
+        let changed = self
+            .destination_intents
+            .get_mut(&unit_id)
+            .filter(|intent| intent.status().is_active())
+            .is_some_and(|intent| {
+                intent.cancel(reason);
+                true
+            });
+        if changed {
+            self.synchronize_destination_intent_index(unit_id);
+        }
+        changed
+    }
+
+    fn fail_destination_intent(
+        &mut self,
+        unit_id: UnitId,
+        reason: DestinationIntentFailureReason,
+    ) -> bool {
+        let changed = self
+            .destination_intents
+            .get_mut(&unit_id)
+            .filter(|intent| intent.status().is_active())
+            .is_some_and(|intent| {
+                intent.fail(reason);
+                true
+            });
+        if changed {
+            self.active_destination_intent_ids.remove(&unit_id);
+            self.mark_assigned_front_line_pending(unit_id);
+        }
+        changed
+    }
+
     fn cancel_combat(&mut self, combat_id: CombatId) -> CommandResult {
         let Some(combat) = self.combats.get(&combat_id) else {
             return CommandResult::UnknownCombat(combat_id);
         };
         if combat.status() == CombatStatus::Active {
             self.finish_combat(combat_id, CombatCompletionReason::AttackersCancelled);
+            let waiting = self
+                .active_destination_intent_ids
+                .iter()
+                .copied()
+                .filter(|unit_id| {
+                    matches!(
+                        self.destination_intents
+                            .get(unit_id)
+                            .map(DestinationIntent::status),
+                        Some(DestinationIntentStatus::WaitingForCombat {
+                            combat_id: waiting_for,
+                            ..
+                        }) if waiting_for == combat_id
+                    )
+                })
+                .collect::<Vec<_>>();
+            for unit_id in waiting {
+                self.cancel_destination_intent_only(
+                    unit_id,
+                    DestinationIntentCancellationReason::CombatCancelled { combat_id },
+                );
+            }
         }
         CommandResult::CombatCancelled { combat_id }
     }
 
-    fn issue_group_area_move(
+    fn issue_advance_to(
+        &mut self,
+        unit_id: UnitId,
+        destination: MicroHexCoord,
+        append: bool,
+    ) -> CommandResult {
+        self.issue_advance_to_with_source(
+            unit_id,
+            destination,
+            append,
+            DestinationIntentSource::Direct,
+        )
+    }
+
+    fn issue_advance_to_with_source(
+        &mut self,
+        unit_id: UnitId,
+        destination: MicroHexCoord,
+        append: bool,
+        source: DestinationIntentSource,
+    ) -> CommandResult {
+        if let Some(combat_id) = self.engagement_for_unit(unit_id) {
+            let appends_waiting_intent = append
+                && matches!(
+                    self.destination_intents
+                        .get(&unit_id)
+                        .map(DestinationIntent::status),
+                    Some(DestinationIntentStatus::WaitingForCombat {
+                        combat_id: waiting_for,
+                        ..
+                    }) if waiting_for == combat_id
+                );
+            if !appends_waiting_intent {
+                return CommandResult::UnitEngaged { unit_id, combat_id };
+            }
+        }
+        let Some((position, role, disposition, organised)) = self.units.get(&unit_id).map(|unit| {
+            (
+                unit.position(),
+                unit.role(),
+                unit.disposition(),
+                unit.is_organised_combat_unit(),
+            )
+        }) else {
+            return CommandResult::UnknownUnit(unit_id);
+        };
+
+        // Physical HQs deliberately remain on the existing friendly-only,
+        // move-only command path. They never acquire contact state.
+        if role == UnitRole::Headquarters {
+            let (entry_cause, movement_source) = match source {
+                DestinationIntentSource::Direct => {
+                    (UnitEntryCause::OrdinaryMovement, MovementPlanSource::Direct)
+                }
+                DestinationIntentSource::GroupArea => {
+                    (UnitEntryCause::GroupMovement, MovementPlanSource::GroupArea)
+                }
+            };
+            let result = if append {
+                self.append_movement_waypoint(unit_id, destination, entry_cause, movement_source)
+            } else {
+                self.replace_movement_plan(unit_id, destination, entry_cause, movement_source)
+            };
+            if matches!(
+                result,
+                CommandResult::MovementPlanReplaced { .. }
+                    | CommandResult::MovementWaypointAppended { .. }
+            ) {
+                self.note_manual_headquarters_destination(unit_id, destination);
+            }
+            return result;
+        }
+        if disposition == UnitDisposition::Defeated {
+            return CommandResult::UnitDefeated(unit_id);
+        }
+        if !organised {
+            return CommandResult::UnitCannotAdvance(unit_id);
+        }
+
+        let active_intent_origin = append
+            .then(|| {
+                self.destination_intents
+                    .get(&unit_id)
+                    .filter(|intent| intent.status().is_active())
+                    .and_then(DestinationIntent::ultimate_destination)
+            })
+            .flatten();
+        let active_player_plan_context = append
+            .then(|| {
+                self.orders
+                    .get(&unit_id)
+                    .filter(|plan| {
+                        plan.status().is_active()
+                            && matches!(
+                                plan.source(),
+                                MovementPlanSource::Direct | MovementPlanSource::GroupArea
+                            )
+                    })
+                    .map(|plan| {
+                        (
+                            plan.source(),
+                            plan.waypoints()
+                                .map(crate::MovementWaypoint::coordinate)
+                                .collect::<Vec<_>>(),
+                        )
+                    })
+            })
+            .flatten();
+        let active_player_plan_origin = active_player_plan_context
+            .as_ref()
+            .and_then(|(_, destinations)| destinations.last().copied());
+        let carried_plan_destinations = active_player_plan_context
+            .as_ref()
+            .map(|(_, destinations)| destinations.clone())
+            .unwrap_or_default();
+        let planning_origin = active_intent_origin
+            .or(active_player_plan_origin)
+            .unwrap_or(position);
+        if destination == planning_origin {
+            return CommandResult::InvalidWaypoint {
+                unit_id,
+                waypoint: destination,
+                reason: if planning_origin == position {
+                    crate::InvalidWaypointReason::EqualsCurrentPosition
+                } else {
+                    crate::InvalidWaypointReason::DuplicatesQueueTail
+                },
+            };
+        }
+
+        if append && active_intent_origin.is_some() {
+            let plan =
+                self.plan_destination_intent_route_from(unit_id, planning_origin, destination);
+            return match plan {
+                Err(_) => CommandResult::UnknownUnit(unit_id),
+                Ok(AdvanceRoutePlan::InvalidDestination { reason, .. }) => {
+                    CommandResult::InvalidDestination {
+                        unit_id,
+                        destination,
+                        reason,
+                    }
+                }
+                Ok(AdvanceRoutePlan::BlockedDestination { occupant, .. }) => {
+                    self.occupied_destination_result(unit_id, destination, occupant)
+                }
+                Ok(AdvanceRoutePlan::Unreachable { .. }) => CommandResult::UnreachableDestination {
+                    unit_id,
+                    destination,
+                },
+                Ok(AdvanceRoutePlan::Found(_)) => {
+                    let Some(intent) = self.destination_intents.get_mut(&unit_id) else {
+                        return CommandResult::UnknownUnit(unit_id);
+                    };
+                    intent.append_destination(destination, source);
+                    let waypoint_count = intent.waypoint_count();
+                    let revision = intent.revision();
+                    self.synchronize_destination_intent_index(unit_id);
+                    CommandResult::DestinationIntentAppended {
+                        unit_id,
+                        destination,
+                        waypoint_count,
+                        revision,
+                        immediate_contact: None,
+                    }
+                }
+            };
+        }
+
+        let plan = if append && active_player_plan_origin.is_some() {
+            self.plan_destination_intent_route_from(unit_id, planning_origin, destination)
+        } else {
+            self.plan_destination_intent_route(unit_id, destination)
+        };
+        let planned = match plan {
+            Err(_) => return CommandResult::UnknownUnit(unit_id),
+            Ok(AdvanceRoutePlan::InvalidDestination { reason, .. }) => {
+                return CommandResult::InvalidDestination {
+                    unit_id,
+                    destination,
+                    reason,
+                };
+            }
+            Ok(AdvanceRoutePlan::BlockedDestination { occupant, .. }) => {
+                return self.occupied_destination_result(unit_id, destination, occupant);
+            }
+            Ok(AdvanceRoutePlan::Unreachable { .. }) => {
+                return CommandResult::UnreachableDestination {
+                    unit_id,
+                    destination,
+                };
+            }
+            Ok(AdvanceRoutePlan::Found(planned)) => planned,
+        };
+
+        let revision = self
+            .destination_intents
+            .get(&unit_id)
+            .map_or(1, |intent| intent.revision().saturating_add(1));
+        let issued_at = self.clock.elapsed();
+        self.cancel_destination_intent_only(
+            unit_id,
+            DestinationIntentCancellationReason::ReplacedByAdvance,
+        );
+
+        // Shift-appending to an existing player move carries that player's
+        // remaining direct/group waypoints into the durable advance queue.
+        // A defensive frontline plan is instead overridden immediately: its
+        // friendly-only destination never becomes an offensive objective.
+        let preserve_active_plan = append && active_player_plan_origin.is_some();
+        if !preserve_active_plan {
+            self.clear_order_for_engagement(unit_id);
+        }
+        let intent = if preserve_active_plan {
+            let mut destinations = carried_plan_destinations;
+            destinations.push(destination);
+            DestinationIntent::from_destinations(unit_id, destinations, issued_at, revision, source)
+                .unwrap_or_else(|| {
+                    DestinationIntent::new(unit_id, destination, issued_at, revision, source)
+                })
+        } else {
+            DestinationIntent::new(unit_id, destination, issued_at, revision, source)
+        };
+        self.destination_intents.insert(unit_id, intent);
+        self.active_destination_intent_ids.insert(unit_id);
+        self.recovery_candidates.remove(&unit_id);
+        self.mark_assigned_front_line_pending(unit_id);
+
+        let immediate_contact = if preserve_active_plan {
+            None
+        } else {
+            self.apply_planned_destination_leg(unit_id, &planned, source)
+        };
+        let result_revision = self
+            .destination_intents
+            .get(&unit_id)
+            .map_or(revision, DestinationIntent::revision);
+        CommandResult::DestinationIntentSet {
+            unit_id,
+            destination,
+            issued_at,
+            revision: result_revision,
+            immediate_contact,
+        }
+    }
+
+    fn plan_destination_intent_route(
+        &mut self,
+        unit_id: UnitId,
+        destination: MicroHexCoord,
+    ) -> Result<AdvanceRoutePlan, crate::MovementQueryError> {
+        #[cfg(test)]
+        {
+            *self.destination_intent_route_search_count =
+                self.destination_intent_route_search_count.saturating_add(1);
+        }
+        plan_advance_route(self, unit_id, destination, crate::UNBOUNDED_ROUTE_HORIZON)
+    }
+
+    fn plan_destination_intent_route_from(
+        &mut self,
+        unit_id: UnitId,
+        origin: MicroHexCoord,
+        destination: MicroHexCoord,
+    ) -> Result<AdvanceRoutePlan, crate::MovementQueryError> {
+        #[cfg(test)]
+        {
+            *self.destination_intent_route_search_count =
+                self.destination_intent_route_search_count.saturating_add(1);
+        }
+        plan_advance_route_from(
+            self,
+            unit_id,
+            origin,
+            destination,
+            crate::UNBOUNDED_ROUTE_HORIZON,
+        )
+    }
+
+    fn apply_planned_destination_leg(
+        &mut self,
+        unit_id: UnitId,
+        planned: &crate::PlannedAdvanceRoute,
+        source: DestinationIntentSource,
+    ) -> Option<AttackOrderResult> {
+        let route = planned.peaceful_route();
+        if route.path().len() > 1 {
+            self.install_destination_movement_leg(unit_id, route.clone(), source);
+            return None;
+        }
+        if let Some(contact) = planned.immediate_contact() {
+            return Some(self.begin_destination_contact(unit_id, contact));
+        }
+        self.fail_destination_intent(unit_id, DestinationIntentFailureReason::ContinuationBlocked);
+        None
+    }
+
+    fn install_destination_movement_leg(
+        &mut self,
+        unit_id: UnitId,
+        route: PlannedRoute,
+        source: DestinationIntentSource,
+    ) {
+        let Some(destination) = route.path().last().copied() else {
+            self.fail_destination_intent(
+                unit_id,
+                DestinationIntentFailureReason::ContinuationBlocked,
+            );
+            return;
+        };
+        let revision = self
+            .orders
+            .get(&unit_id)
+            .map_or(1, |order| order.revision().saturating_add(1));
+        let (entry_cause, plan_source) = match source {
+            DestinationIntentSource::Direct => {
+                (UnitEntryCause::OrdinaryMovement, MovementPlanSource::Direct)
+            }
+            DestinationIntentSource::GroupArea => {
+                (UnitEntryCause::GroupMovement, MovementPlanSource::GroupArea)
+            }
+        };
+        self.orders.insert(
+            unit_id,
+            MovementOrder::new(
+                unit_id,
+                destination,
+                route,
+                self.clock.elapsed(),
+                revision,
+                entry_cause,
+                plan_source,
+            ),
+        );
+        self.active_movement_order_ids.insert(unit_id);
+        self.recovery_candidates.remove(&unit_id);
+        self.mark_assigned_front_line_pending(unit_id);
+    }
+
+    fn begin_destination_contact(
+        &mut self,
+        unit_id: UnitId,
+        contact: MicroHexCoord,
+    ) -> AttackOrderResult {
+        self.clear_order_for_engagement(unit_id);
+        #[cfg(test)]
+        {
+            *self.destination_contact_submission_count =
+                self.destination_contact_submission_count.saturating_add(1);
+        }
+        let result = self.issue_attack_order(
+            &[unit_id],
+            contact,
+            AttackOrderProvenance::DestinationContact { unit_id },
+        );
+        let accepted =
+            result.accepted_active.contains(&unit_id) || result.accepted_reserve.contains(&unit_id);
+        if accepted {
+            if let Some(combat_id) = result.combat_id {
+                if let Some(intent) = self.destination_intents.get_mut(&unit_id) {
+                    intent.wait_for_combat(combat_id, contact);
+                }
+                self.synchronize_destination_intent_index(unit_id);
+            } else {
+                self.fail_destination_intent(
+                    unit_id,
+                    DestinationIntentFailureReason::ContactAttackRejected,
+                );
+            }
+        } else {
+            self.fail_destination_intent(
+                unit_id,
+                DestinationIntentFailureReason::ContactAttackRejected,
+            );
+        }
+        result
+    }
+
+    fn issue_group_area_order(
         &mut self,
         submitted: &[UnitId],
         target: MicroHexCoord,
         append: bool,
+        kind: GroupOrderKind,
     ) -> GroupAreaMoveResult {
         let config = GroupAreaMoveConfig::default();
         let mut unit_ids = submitted.to_vec();
@@ -4077,17 +4947,38 @@ impl GameState {
         }
         let mut known = Vec::new();
         for unit_id in unit_ids {
+            let engagement = self.engagement_for_unit(unit_id);
+            let may_append_waiting_intent = append
+                && kind == GroupOrderKind::Advance
+                && engagement.is_some_and(|combat_id| {
+                    matches!(
+                        self.destination_intents
+                            .get(&unit_id)
+                            .map(DestinationIntent::status),
+                        Some(DestinationIntentStatus::WaitingForCombat {
+                            combat_id: waiting_for,
+                            ..
+                        }) if waiting_for == combat_id
+                    )
+                });
             match self.units.get(&unit_id) {
-                Some(_) if self.engagements.contains_key(&unit_id) => {
+                Some(_) if engagement.is_some() && !may_append_waiting_intent => {
                     result.unassigned.push(GroupUnitFailure {
                         unit_id,
                         reason: GroupUnitFailureReason::AlreadyEngaged,
                     })
                 }
-                Some(unit) if !unit.may_manoeuvre() => result.unassigned.push(GroupUnitFailure {
-                    unit_id,
-                    reason: GroupUnitFailureReason::CannotMove,
-                }),
+                Some(unit)
+                    if !unit.may_manoeuvre()
+                        || (kind == GroupOrderKind::Advance
+                            && unit.role() != UnitRole::Headquarters
+                            && !unit.is_organised_combat_unit()) =>
+                {
+                    result.unassigned.push(GroupUnitFailure {
+                        unit_id,
+                        reason: GroupUnitFailureReason::CannotMove,
+                    })
+                }
                 Some(unit) => known.push((unit_id, unit.faction(), unit.stack_cost())),
                 None => result.unassigned.push(GroupUnitFailure {
                     unit_id,
@@ -4111,7 +5002,7 @@ impl GameState {
             return result;
         }
 
-        let slots = self.group_destination_slots(target, faction, known.len(), config);
+        let slots = self.group_destination_slots(target, faction, known.len(), config, kind);
         if slots.is_empty() {
             result
                 .unassigned
@@ -4126,18 +5017,66 @@ impl GameState {
         }
         let mut feasible = Vec::new();
         for (unit_id, _, _) in known {
-            let area = if self
-                .units
-                .get(&unit_id)
-                .is_some_and(|unit| unit.role() == UnitRole::Headquarters)
-            {
-                crate::movement::reachable_friendly_area(
+            let Some(unit) = self.units.get(&unit_id) else {
+                result.unassigned.push(GroupUnitFailure {
+                    unit_id,
+                    reason: GroupUnitFailureReason::CannotMove,
+                });
+                continue;
+            };
+            let is_headquarters = unit.role() == UnitRole::Headquarters;
+            let planning_origin = if append {
+                match kind {
+                    GroupOrderKind::Advance => self
+                        .destination_intents
+                        .get(&unit_id)
+                        .filter(|intent| intent.status().is_active())
+                        .and_then(DestinationIntent::ultimate_destination)
+                        .or_else(|| {
+                            self.orders
+                                .get(&unit_id)
+                                .filter(|plan| {
+                                    plan.status().is_active()
+                                        && matches!(
+                                            plan.source(),
+                                            MovementPlanSource::Direct
+                                                | MovementPlanSource::GroupArea
+                                        )
+                                })
+                                .and_then(MovementOrder::destination)
+                        })
+                        .unwrap_or_else(|| unit.position()),
+                    GroupOrderKind::Move => self
+                        .orders
+                        .get(&unit_id)
+                        .filter(|plan| plan.status().is_active())
+                        .and_then(MovementOrder::destination)
+                        .unwrap_or_else(|| unit.position()),
+                }
+            } else {
+                unit.position()
+            };
+            let area = if is_headquarters {
+                reachable_friendly_area_from(
                     self,
                     unit_id,
+                    planning_origin,
+                    config.maximum_planning_horizon,
+                )
+            } else if kind == GroupOrderKind::Advance {
+                projected_advance_reachable_area_from(
+                    self,
+                    unit_id,
+                    planning_origin,
                     config.maximum_planning_horizon,
                 )
             } else {
-                reachable_area(self, unit_id, config.maximum_planning_horizon)
+                reachable_area_from(
+                    self,
+                    unit_id,
+                    planning_origin,
+                    config.maximum_planning_horizon,
+                )
             };
             let Ok(area) = area else {
                 result.unassigned.push(GroupUnitFailure {
@@ -4148,6 +5087,11 @@ impl GameState {
             };
             let choices = slots
                 .iter()
+                // The single-unit command boundary rejects a destination that
+                // equals its effective origin. Excluding that no-op here keeps
+                // sparse candidate sets from turning an otherwise valid group
+                // order into a misleading `NoRoute` result.
+                .filter(|slot| slot.coordinate != planning_origin)
                 .filter_map(|slot| {
                     area.arrival_at(slot.coordinate)
                         .map(|arrival| (slot.clone(), arrival))
@@ -4196,7 +5140,14 @@ impl GameState {
         }
         accepted.sort_unstable_by_key(|(unit_id, _, _)| *unit_id);
         for (unit_id, destination, arrival) in accepted {
-            let command_result = if append {
+            let command_result = if kind == GroupOrderKind::Advance {
+                self.issue_advance_to_with_source(
+                    unit_id,
+                    destination,
+                    append,
+                    DestinationIntentSource::GroupArea,
+                )
+            } else if append {
                 self.append_movement_waypoint(
                     unit_id,
                     destination,
@@ -4213,7 +5164,9 @@ impl GameState {
             };
             match command_result {
                 accepted @ (CommandResult::MovementPlanReplaced { .. }
-                | CommandResult::MovementWaypointAppended { .. }) => {
+                | CommandResult::MovementWaypointAppended { .. }
+                | CommandResult::DestinationIntentSet { .. }
+                | CommandResult::DestinationIntentAppended { .. }) => {
                     self.note_manual_headquarters_destination(unit_id, destination);
                     result.assigned.push(GroupUnitAssignment {
                         unit_id,
@@ -4243,6 +5196,7 @@ impl GameState {
         faction: FactionId,
         group_size: usize,
         config: GroupAreaMoveConfig,
+        kind: GroupOrderKind,
     ) -> Vec<GroupDestinationSlot> {
         let wanted = group_size.saturating_add(8);
         let maximum = wanted.min(
@@ -4265,8 +5219,21 @@ impl GameState {
                 {
                     continue;
                 }
-                let Some(available) = self.remaining_capacity(coordinate, faction) else {
-                    continue;
+                let available = match self.remaining_capacity(coordinate, faction) {
+                    Some(available) => available,
+                    None if kind == GroupOrderKind::Advance
+                        && self.occupants_at(coordinate).iter().any(|unit_id| {
+                            self.units
+                                .get(unit_id)
+                                .is_some_and(|unit| unit.faction() != faction)
+                        }) =>
+                    {
+                        // Hostile occupancy is a conceptual future contact,
+                        // not present friendly stack load. The normal entry
+                        // boundary will revalidate capacity after combat.
+                        self.stack_capacity(coordinate)
+                    }
+                    None => continue,
                 };
                 for index in 0..available.value() {
                     slots.push(GroupDestinationSlot {
@@ -4384,6 +5351,10 @@ impl GameState {
                 destination,
             },
             Ok(RoutePlan::Found(route)) => {
+                self.cancel_destination_intent_only(
+                    unit_id,
+                    DestinationIntentCancellationReason::ReplacedByMovement,
+                );
                 let issued_at = self.clock.elapsed();
                 let revision = self
                     .orders
@@ -4481,6 +5452,10 @@ impl GameState {
                 destination,
             },
             Ok(RoutePlan::Found(route)) => {
+                self.cancel_destination_intent_only(
+                    unit_id,
+                    DestinationIntentCancellationReason::ReplacedByMovement,
+                );
                 if let Some(plan) = self
                     .orders
                     .get_mut(&unit_id)
@@ -4580,12 +5555,19 @@ impl GameState {
             None => return CommandResult::UnknownUnit(unit_id),
         };
 
-        let revision = {
-            let Some(plan) = self.orders.get_mut(&unit_id) else {
-                return CommandResult::NoMovementPlan(unit_id);
-            };
+        let intent_cleared = self.cancel_destination_intent_only(
+            unit_id,
+            DestinationIntentCancellationReason::ExplicitStop,
+        );
+        let revision = if let Some(plan) = self.orders.get_mut(&unit_id) {
             plan.clear();
             plan.revision()
+        } else if intent_cleared {
+            self.destination_intents
+                .get(&unit_id)
+                .map_or(1, DestinationIntent::revision)
+        } else {
+            return CommandResult::NoMovementPlan(unit_id);
         };
         self.active_movement_order_ids.remove(&unit_id);
         self.refresh_recovery_candidate(unit_id);
@@ -4597,6 +5579,280 @@ impl GameState {
             unit_id,
             coordinate,
             revision,
+        }
+    }
+
+    /// Advances only the stable set of live destination intents. Merely being
+    /// indexed does not imply a route search: executing movement legs and
+    /// ongoing combats are deliberately quiet until their relevant boundary
+    /// changes.
+    fn process_destination_intents(&mut self) -> Vec<UnitId> {
+        let unit_ids = self
+            .active_destination_intent_ids
+            .iter()
+            .copied()
+            .collect::<Vec<_>>();
+        let mut changed = Vec::new();
+        for unit_id in unit_ids {
+            changed.extend(self.process_destination_intent(unit_id));
+        }
+        changed.sort_unstable();
+        changed.dedup();
+        debug_assert!(self.validate_destination_intent_index().is_ok());
+        changed
+    }
+
+    fn process_destination_intent(&mut self, unit_id: UnitId) -> Vec<UnitId> {
+        let Some((position, disposition, organised)) = self.units.get(&unit_id).map(|unit| {
+            (
+                unit.position(),
+                unit.disposition(),
+                unit.is_organised_combat_unit(),
+            )
+        }) else {
+            self.clear_order_for_engagement(unit_id);
+            self.fail_destination_intent(unit_id, DestinationIntentFailureReason::UnitDefeated);
+            return vec![unit_id];
+        };
+        let terminal_reason = match disposition {
+            UnitDisposition::Defeated => Some(DestinationIntentFailureReason::UnitDefeated),
+            UnitDisposition::Routed => Some(DestinationIntentFailureReason::UnitRouted),
+            UnitDisposition::Active if !organised => {
+                Some(DestinationIntentFailureReason::UnitCannotManoeuvre)
+            }
+            UnitDisposition::Active => None,
+        };
+        if let Some(reason) = terminal_reason {
+            self.clear_order_for_engagement(unit_id);
+            self.fail_destination_intent(unit_id, reason);
+            return vec![unit_id];
+        }
+
+        let status = self
+            .destination_intents
+            .get(&unit_id)
+            .map(DestinationIntent::status);
+        let Some(status) = status else {
+            self.active_destination_intent_ids.remove(&unit_id);
+            return Vec::new();
+        };
+        if let DestinationIntentStatus::WaitingForCombat {
+            combat_id,
+            contact: _,
+        } = status
+        {
+            let Some(combat) = self.combats.get(&combat_id).cloned() else {
+                self.clear_order_for_engagement(unit_id);
+                self.fail_destination_intent(
+                    unit_id,
+                    DestinationIntentFailureReason::CombatFailed { combat_id },
+                );
+                return vec![unit_id];
+            };
+            if combat.status() == CombatStatus::Active {
+                return Vec::new();
+            }
+            let eligible_attacker = combat
+                .attackers()
+                .find(|participant| participant.unit_id() == unit_id)
+                .is_some_and(|participant| {
+                    matches!(
+                        participant.state(),
+                        ParticipantState::Active | ParticipantState::Reserve
+                    )
+                });
+            let successful = matches!(
+                combat.completion_reason(),
+                Some(
+                    CombatCompletionReason::DefendersRetreated
+                        | CombatCompletionReason::DefendersDefeated
+                )
+            );
+            if !eligible_attacker || !successful {
+                self.clear_order_for_engagement(unit_id);
+                if combat.completion_reason() == Some(CombatCompletionReason::AttackersCancelled) {
+                    self.cancel_destination_intent_only(
+                        unit_id,
+                        DestinationIntentCancellationReason::CombatCancelled { combat_id },
+                    );
+                } else {
+                    self.fail_destination_intent(
+                        unit_id,
+                        DestinationIntentFailureReason::CombatFailed { combat_id },
+                    );
+                }
+                return vec![unit_id];
+            }
+            if let Some(intent) = self.destination_intents.get_mut(&unit_id) {
+                intent.mark_active();
+            }
+            self.synchronize_destination_intent_index(unit_id);
+        } else if status.is_terminal() {
+            self.active_destination_intent_ids.remove(&unit_id);
+            return Vec::new();
+        }
+
+        if self.engagement_for_unit(unit_id).is_some() {
+            self.clear_order_for_engagement(unit_id);
+            self.fail_destination_intent(
+                unit_id,
+                DestinationIntentFailureReason::ContinuationBlocked,
+            );
+            return vec![unit_id];
+        }
+
+        let order_state = self
+            .orders
+            .get(&unit_id)
+            .map(|order| (order.status(), order.block_reason(), order.source()));
+        match order_state {
+            Some((OrderStatus::Waiting | OrderStatus::Moving, _, _)) => return Vec::new(),
+            Some((
+                OrderStatus::Blocked,
+                Some(MovementBlockReason::OccupiedEdge {
+                    coordinate,
+                    occupant: _,
+                }),
+                source,
+            )) => {
+                if self.coordinate_has_hostile_occupant_for(unit_id, coordinate)
+                    && matches!(
+                        source,
+                        MovementPlanSource::Direct | MovementPlanSource::GroupArea
+                    )
+                {
+                    self.note_destination_intent_work();
+                    let result = self.begin_destination_contact(unit_id, coordinate);
+                    return destination_contact_changed_units(unit_id, &result);
+                }
+                // Friendly capacity blockage and non-offensive movement
+                // provenance retain the existing plan's focused retry
+                // behavior. Neither path searches nor submits contact.
+                return Vec::new();
+            }
+            Some((OrderStatus::Blocked, _, _)) => {
+                self.clear_order_for_engagement(unit_id);
+                self.note_destination_intent_work();
+            }
+            Some((OrderStatus::Completed | OrderStatus::Cancelled, _, _)) | None => {
+                self.note_destination_intent_work();
+            }
+        }
+
+        // Completing one queued geographic destination can reveal another.
+        // The loop is bounded because every continuation either pops one
+        // destination or installs a leg/contact and returns.
+        loop {
+            let Some(destination) = self
+                .destination_intents
+                .get(&unit_id)
+                .and_then(DestinationIntent::current_destination)
+            else {
+                if let Some(intent) = self.destination_intents.get_mut(&unit_id) {
+                    intent.complete();
+                }
+                self.synchronize_destination_intent_index(unit_id);
+                self.mark_assigned_front_line_pending(unit_id);
+                return vec![unit_id];
+            };
+            let current = self.units.get(&unit_id).map_or(position, Unit::position);
+            if current == destination {
+                if let Some(intent) = self.destination_intents.get_mut(&unit_id) {
+                    intent.advance_current_destination();
+                }
+                self.synchronize_destination_intent_index(unit_id);
+                if !self.has_active_destination_intent(unit_id) {
+                    self.mark_assigned_front_line_pending(unit_id);
+                    return vec![unit_id];
+                }
+                continue;
+            }
+
+            let source = self
+                .destination_intents
+                .get(&unit_id)
+                .map_or(DestinationIntentSource::Direct, DestinationIntent::source);
+            let plan = self.plan_destination_intent_route(unit_id, destination);
+            match plan {
+                Err(_) => {
+                    self.clear_order_for_engagement(unit_id);
+                    self.fail_destination_intent(
+                        unit_id,
+                        DestinationIntentFailureReason::UnitCannotManoeuvre,
+                    );
+                    return vec![unit_id];
+                }
+                Ok(AdvanceRoutePlan::InvalidDestination { reason, .. }) => {
+                    self.clear_order_for_engagement(unit_id);
+                    self.fail_destination_intent(
+                        unit_id,
+                        DestinationIntentFailureReason::InvalidDestination { reason },
+                    );
+                    return vec![unit_id];
+                }
+                Ok(AdvanceRoutePlan::BlockedDestination { .. }) => {
+                    self.clear_order_for_engagement(unit_id);
+                    self.fail_destination_intent(
+                        unit_id,
+                        DestinationIntentFailureReason::ContinuationBlocked,
+                    );
+                    return vec![unit_id];
+                }
+                Ok(AdvanceRoutePlan::Unreachable { .. }) => {
+                    self.clear_order_for_engagement(unit_id);
+                    self.fail_destination_intent(unit_id, DestinationIntentFailureReason::NoRoute);
+                    return vec![unit_id];
+                }
+                Ok(AdvanceRoutePlan::Found(planned)) => {
+                    if planned.peaceful_route().path().len() > 1 {
+                        self.install_destination_movement_leg(
+                            unit_id,
+                            planned.peaceful_route().clone(),
+                            source,
+                        );
+                        return vec![unit_id];
+                    }
+                    if let Some(contact) = planned.immediate_contact() {
+                        // The planner and attack boundary both inspect current
+                        // occupancy by coordinate. No stored defender identity
+                        // participates in this transition.
+                        if self.coordinate_has_hostile_occupant_for(unit_id, contact) {
+                            let result = self.begin_destination_contact(unit_id, contact);
+                            return destination_contact_changed_units(unit_id, &result);
+                        }
+                        continue;
+                    }
+                    self.clear_order_for_engagement(unit_id);
+                    self.fail_destination_intent(
+                        unit_id,
+                        DestinationIntentFailureReason::ContinuationBlocked,
+                    );
+                    return vec![unit_id];
+                }
+            }
+        }
+    }
+
+    fn coordinate_has_hostile_occupant_for(
+        &self,
+        unit_id: UnitId,
+        coordinate: MicroHexCoord,
+    ) -> bool {
+        let Some(faction) = self.units.get(&unit_id).map(Unit::faction) else {
+            return false;
+        };
+        self.occupants_at(coordinate).iter().any(|occupant| {
+            self.units
+                .get(occupant)
+                .is_some_and(|unit| unit.faction() != faction)
+        })
+    }
+
+    fn note_destination_intent_work(&mut self) {
+        #[cfg(test)]
+        {
+            *self.destination_intent_work_count =
+                self.destination_intent_work_count.saturating_add(1);
         }
     }
 
@@ -4938,6 +6194,17 @@ impl GameState {
         let mut defeated = Vec::new();
         for unit_id in occupants {
             self.clear_order_for_engagement(unit_id);
+            let intent_failure = self.units.get(&unit_id).map_or(
+                DestinationIntentFailureReason::ContinuationBlocked,
+                |unit| {
+                    if unit.disposition() == UnitDisposition::Routed {
+                        DestinationIntentFailureReason::UnitRouted
+                    } else {
+                        DestinationIntentFailureReason::ContinuationBlocked
+                    }
+                },
+            );
+            self.fail_destination_intent(unit_id, intent_failure);
             let Some(unit) = self.units.get(&unit_id) else {
                 continue;
             };
@@ -5103,17 +6370,21 @@ impl GameState {
     }
 
     fn defeat_unit(&mut self, unit_id: UnitId) {
-        let Some((coordinate, faction, represented_before)) =
+        let Some((coordinate, faction, represented_before, already_defeated)) =
             self.units.get(&unit_id).map(|unit| {
                 (
                     unit.position(),
                     unit.faction(),
                     unit_represents_manoeuvre_strength(unit),
+                    unit.disposition() == UnitDisposition::Defeated,
                 )
             })
         else {
             return;
         };
+        if already_defeated {
+            return;
+        }
         if let Some(stack) = self.occupancy.get_mut(&coordinate) {
             if let Ok(index) = stack.binary_search(&unit_id) {
                 stack.remove(index);
@@ -5126,8 +6397,20 @@ impl GameState {
         self.occupancy_revision = self.occupancy_revision.saturating_add(1);
         self.wake_front_lines_waiting_on_occupancy(&[coordinate]);
         self.clear_order_for_engagement(unit_id);
+        self.fail_destination_intent(unit_id, DestinationIntentFailureReason::UnitDefeated);
         if let Some(unit) = self.units.get_mut(&unit_id) {
             unit.mark_defeated();
+        }
+        if let Some(order_id) = self.front_line_assignment_by_unit.get(&unit_id).copied() {
+            self.remove_unit_from_front_line(order_id, unit_id);
+        }
+        if let Some(formation_id) = self
+            .oob
+            .hq_formation_for_unit(unit_id)
+            .map(FormationRecord::id)
+        {
+            self.pending_headquarters_positioning.remove(&formation_id);
+            self.headquarters_manual_preferences.remove(&formation_id);
         }
         if represented_before {
             self.note_manoeuvre_roster_change(unit_id);
@@ -5315,6 +6598,13 @@ impl GameState {
             .active_movement_order_ids
             .iter()
             .filter(|id| !self.engagements.contains_key(id))
+            .filter(|id| {
+                !self.has_active_destination_intent(**id)
+                    || self
+                        .units
+                        .get(id)
+                        .is_some_and(Unit::is_organised_combat_unit)
+            })
             .copied()
             .collect();
 
@@ -5466,6 +6756,7 @@ impl GameState {
             if let Some(order) = self.orders.get_mut(&unit_id) {
                 order.pop_front_waypoint();
             }
+            self.complete_matching_destination_intent_waypoint(unit_id, next);
             self.activate_next_waypoint(unit_id);
         } else {
             let duration = self.compute_edge_duration_for_order(unit_id);
@@ -5478,6 +6769,31 @@ impl GameState {
             }
         }
         true
+    }
+
+    /// Keeps a durable destination queue aligned when it temporarily adopts an
+    /// already-active movement plan during Shift-append. A peaceful prefix that
+    /// ends before contact deliberately does not match the geographic intent
+    /// destination and therefore remains pending.
+    fn complete_matching_destination_intent_waypoint(
+        &mut self,
+        unit_id: UnitId,
+        coordinate: MicroHexCoord,
+    ) {
+        let should_advance = self
+            .destination_intents
+            .get(&unit_id)
+            .is_some_and(|intent| {
+                intent.status() == DestinationIntentStatus::Active
+                    && intent.current_destination() == Some(coordinate)
+            });
+        if !should_advance {
+            return;
+        }
+        if let Some(intent) = self.destination_intents.get_mut(&unit_id) {
+            intent.advance_current_destination();
+        }
+        self.synchronize_destination_intent_index(unit_id);
     }
 
     fn activate_next_waypoint(&mut self, unit_id: UnitId) {
@@ -5723,7 +7039,7 @@ impl GameState {
             self.control.insert(destination, control_after);
             self.control_revision = self.control_revision.saturating_add(1);
             self.schedule_headquarters_affected_by_control_coordinate(destination);
-            self.mark_all_front_lines_pending(FrontLineReconcileRequest::projection());
+            self.mark_front_lines_affected_by_control_coordinate(destination);
         }
 
         Ok(UnitEntryResult {
@@ -5738,6 +7054,16 @@ impl GameState {
             control_revision: self.control_revision,
         })
     }
+}
+
+fn destination_contact_changed_units(unit_id: UnitId, result: &AttackOrderResult) -> Vec<UnitId> {
+    let mut changed = vec![unit_id];
+    changed.extend(result.accepted_active.iter().copied());
+    changed.extend(result.accepted_reserve.iter().copied());
+    changed.extend(result.defenders.iter().copied());
+    changed.sort_unstable();
+    changed.dedup();
+    changed
 }
 
 fn unit_represents_manoeuvre_strength(unit: &Unit) -> bool {
@@ -6022,11 +7348,16 @@ mod tests {
 mod order_tests {
     use ech_core::{Elevation, MicroHexCoord, MicroHexMap, MicroHexTile, TerrainClass};
 
-    use super::{CachedEffectiveFrontLine, EffectiveFrontLineCacheKey, GameState};
+    use super::{
+        CachedEffectiveFrontLine, EffectiveFrontLineCacheKey, GameState,
+        LastValidEffectiveFrontLineSeed,
+    };
     use crate::{
         CommandResult, EffectiveFrontLineResult, EffectiveFrontLineUnresolvedReason, FactionId,
-        FrontLineOrderId, FrontLineProjectionPolicyVersion, GameCommand, MovementBlockReason,
-        MovementOrderIndexInvariantError, MovementProfile, OrderStatus, TravelTicks, Unit, UnitId,
+        FormationId, FrontLineEdge, FrontLineOrder, FrontLineOrderId,
+        FrontLineProjectionPolicyVersion, GameCommand, HexDirection, MovementBlockReason,
+        MovementOrderIndexInvariantError, MovementProfile, OrderStatus, SimTick, TravelTicks, Unit,
+        UnitId,
     };
 
     fn tile(coordinate: MicroHexCoord) -> MicroHexTile {
@@ -6251,6 +7582,12 @@ mod order_tests {
             CommandResult::UnreachableDestination { unit_id, destination }
             if unit_id == UnitId::new(1) && destination == dest
         ));
+        assert_eq!(state.units().len(), 1);
+        assert_eq!(
+            state.unit(UnitId::new(1)).map(Unit::position),
+            Some(MicroHexCoord::new(0, 0))
+        );
+        assert!(state.order(UnitId::new(1)).is_none());
     }
 
     #[test]
@@ -6934,8 +8271,9 @@ mod order_tests {
             CachedEffectiveFrontLine {
                 key: EffectiveFrontLineCacheKey {
                     order_revision: 2,
-                    control_revision: 3,
+                    projection_revision: 3,
                     policy_version: FrontLineProjectionPolicyVersion::CURRENT,
+                    effective_generation: 5,
                 },
                 result: EffectiveFrontLineResult::Unresolved {
                     order_id,
@@ -6943,11 +8281,1213 @@ mod order_tests {
                 },
             },
         );
+        rebuilt.front_line_effective_seeds.insert(
+            order_id,
+            LastValidEffectiveFrontLineSeed {
+                order_revision: 2,
+                policy_version: FrontLineProjectionPolicyVersion::CURRENT,
+                geometry_generation: 5,
+                edges: vec![FrontLineEdge::new(
+                    MicroHexCoord::new(0, 0),
+                    MicroHexCoord::new(1, 0),
+                    HexDirection::East,
+                )],
+            },
+        );
         *rebuilt.front_line_route_search_count = 7;
         *rebuilt.effective_front_line_recomputation_count = 11;
         *rebuilt.front_line_reconciliation_work_count = 13;
 
         assert_eq!(state, rebuilt);
+    }
+
+    #[test]
+    fn effective_seed_generation_starts_at_zero_and_changes_only_with_resolved_geometry() {
+        let mut state = GameState::new(line_map(2));
+        let order_id = FrontLineOrderId::new(41);
+        let first = FrontLineEdge::new(
+            MicroHexCoord::new(0, 0),
+            MicroHexCoord::new(1, 0),
+            HexDirection::East,
+        );
+        let second = FrontLineEdge::new(
+            MicroHexCoord::new(1, 0),
+            MicroHexCoord::new(2, 0),
+            HexDirection::East,
+        );
+        state.front_line_orders.insert(
+            order_id,
+            FrontLineOrder::new(
+                order_id,
+                FactionId::SideA,
+                FormationId::new(10),
+                vec![first],
+                SimTick::ZERO,
+            ),
+        );
+        state.front_line_projection_revisions.insert(order_id, 1);
+        assert_eq!(state.front_line_effective_generation(order_id), Some(0));
+
+        let unresolved = EffectiveFrontLineResult::Unresolved {
+            order_id,
+            reason: EffectiveFrontLineUnresolvedReason::NoConnectedBoundaryPath,
+        };
+        state.commit_effective_front_line_seed(order_id, &unresolved);
+        assert_eq!(state.front_line_effective_generation(order_id), Some(0));
+
+        let first_resolution = EffectiveFrontLineResult::Resolved {
+            order_id,
+            edges: vec![first],
+        };
+        state.commit_effective_front_line_seed(order_id, &first_resolution);
+        assert_eq!(state.front_line_effective_generation(order_id), Some(1));
+        state.commit_effective_front_line_seed(order_id, &first_resolution);
+        assert_eq!(state.front_line_effective_generation(order_id), Some(1));
+
+        state.commit_effective_front_line_seed(
+            order_id,
+            &EffectiveFrontLineResult::Resolved {
+                order_id,
+                edges: vec![second],
+            },
+        );
+        assert_eq!(state.front_line_effective_generation(order_id), Some(2));
+        state.commit_effective_front_line_seed(order_id, &unresolved);
+        assert_eq!(state.front_line_effective_generation(order_id), Some(2));
+        assert_eq!(
+            state.effective_front_line_seed_edges(order_id),
+            Some(&[second][..])
+        );
+    }
+}
+
+#[cfg(test)]
+mod elastic_front_line_state_tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use ech_core::{Elevation, MicroHexCoord, MicroHexMap, MicroHexTile, TerrainClass};
+
+    use super::GameState;
+    use crate::{
+        CommandResult, EffectiveFrontLineResult, FactionId, FormationCapabilities, FormationId,
+        FormationKind, FormationRecord, FrontLineCommandResult, FrontLineEdge, FrontLineOrderId,
+        GameCommand, HexDirection, MovementPlanSource, MovementProfile, OobStructuralPolicy,
+        OrderOfBattleDefinition, TerritorialControl, Unit, UnitEntryCause, UnitId, UnitRole,
+    };
+
+    const OWNER: FormationId = FormationId::new(10);
+    const BATTALION_A: UnitId = UnitId::new(1);
+    const BATTALION_B: UnitId = UnitId::new(2);
+    const HEADQUARTERS: UnitId = UnitId::new(3);
+
+    const CORPS: FormationId = FormationId::new(50_000);
+    const DIVISION: FormationId = FormationId::new(50_010);
+    const DIVISION_REGIMENT: FormationId = FormationId::new(50_011);
+    const BRIGADE: FormationId = FormationId::new(50_020);
+    const BRIGADE_REGIMENT_A: FormationId = FormationId::new(50_021);
+    const BRIGADE_REGIMENT_B: FormationId = FormationId::new(50_022);
+    const CORPS_HEADQUARTERS: UnitId = UnitId::new(50_000);
+    const DIVISION_HEADQUARTERS: UnitId = UnitId::new(50_010);
+    const BRIGADE_HEADQUARTERS: UnitId = UnitId::new(50_020);
+    const DIVISION_BATTALIONS: [UnitId; 2] = [UnitId::new(50_101), UnitId::new(50_102)];
+    const BRIGADE_BATTALIONS: [UnitId; 4] = [
+        UnitId::new(50_201),
+        UnitId::new(50_202),
+        UnitId::new(50_203),
+        UnitId::new(50_204),
+    ];
+
+    fn line_state(headquarters_q: i32) -> GameState {
+        let mut map = MicroHexMap::new();
+        for q in -5..=8 {
+            map.insert(MicroHexTile::new(
+                MicroHexCoord::new(q, 0),
+                TerrainClass::Plains,
+                Elevation::new(0),
+                true,
+            ))
+            .unwrap();
+        }
+        let mut state = GameState::new(map);
+        for q in -5..=8 {
+            state
+                .set_control(
+                    MicroHexCoord::new(q, 0),
+                    TerritorialControl::Controlled(if q <= 0 {
+                        FactionId::SideA
+                    } else {
+                        FactionId::SideB
+                    }),
+                )
+                .unwrap();
+        }
+        for (unit_id, q, role) in [
+            (BATTALION_A, -5, UnitRole::Battalion),
+            (BATTALION_B, -4, UnitRole::Battalion),
+            (HEADQUARTERS, headquarters_q, UnitRole::Headquarters),
+        ] {
+            state
+                .insert_unit(Unit::new_with_role(
+                    unit_id,
+                    FactionId::SideA,
+                    format!("Elastic fixture {unit_id}"),
+                    MicroHexCoord::new(q, 0),
+                    MovementProfile::ProvisionalGround,
+                    role,
+                ))
+                .unwrap();
+        }
+        state
+            .install_order_of_battle(OrderOfBattleDefinition {
+                policy: OobStructuralPolicy::provisional(),
+                formations: vec![
+                    FormationRecord::new(
+                        OWNER,
+                        FormationKind::Regiment,
+                        FactionId::SideA,
+                        "Elastic fixture regiment",
+                        None,
+                        0,
+                        None,
+                        Some(HEADQUARTERS),
+                        true,
+                    )
+                    .with_capabilities(FormationCapabilities::INDEPENDENTLY_COMMANDABLE),
+                    FormationRecord::new(
+                        FormationId::new(11),
+                        FormationKind::BattalionFormation,
+                        FactionId::SideA,
+                        "Elastic fixture first battalion",
+                        Some(OWNER),
+                        0,
+                        Some(BATTALION_A),
+                        None,
+                        true,
+                    ),
+                    FormationRecord::new(
+                        FormationId::new(12),
+                        FormationKind::BattalionFormation,
+                        FactionId::SideA,
+                        "Elastic fixture second battalion",
+                        Some(OWNER),
+                        1,
+                        Some(BATTALION_B),
+                        None,
+                        true,
+                    ),
+                ],
+                operational_assignments: Vec::new(),
+            })
+            .unwrap();
+        state
+    }
+
+    fn edge(friendly_q: i32) -> FrontLineEdge {
+        FrontLineEdge::new(
+            MicroHexCoord::new(friendly_q, 0),
+            MicroHexCoord::new(friendly_q + 1, 0),
+            HexDirection::East,
+        )
+    }
+
+    fn create_front_line(state: &mut GameState) -> FrontLineOrderId {
+        let result = state.apply_command(&GameCommand::CreateFrontLineOrder {
+            issuing_faction: FactionId::SideA,
+            commanding_formation: OWNER,
+            edges: vec![edge(0)],
+        });
+        let CommandResult::FrontLineOrder(FrontLineCommandResult::Created { order_id, .. }) =
+            result
+        else {
+            panic!("elastic fixture frontline should be accepted: {result:?}");
+        };
+        order_id
+    }
+
+    fn straight_front(friendly_q: i32) -> Vec<FrontLineEdge> {
+        let mut edges = Vec::new();
+        for r in -3..=3 {
+            edges.push(FrontLineEdge::new(
+                MicroHexCoord::new(friendly_q, r),
+                MicroHexCoord::new(friendly_q + 1, r - 1),
+                HexDirection::NorthEast,
+            ));
+            edges.push(FrontLineEdge::new(
+                MicroHexCoord::new(friendly_q, r),
+                MicroHexCoord::new(friendly_q + 1, r),
+                HexDirection::East,
+            ));
+        }
+        edges
+    }
+
+    fn corps_line_state() -> GameState {
+        let mut map = MicroHexMap::new();
+        for q in -8..=12 {
+            for r in -8..=8 {
+                map.insert(MicroHexTile::new(
+                    MicroHexCoord::new(q, r),
+                    TerrainClass::Plains,
+                    Elevation::new(0),
+                    true,
+                ))
+                .unwrap();
+            }
+        }
+        let mut state = GameState::new(map);
+        for q in -8..=12 {
+            for r in -8..=8 {
+                state
+                    .set_control(
+                        MicroHexCoord::new(q, r),
+                        TerritorialControl::Controlled(if q <= 0 {
+                            FactionId::SideA
+                        } else {
+                            FactionId::SideB
+                        }),
+                    )
+                    .unwrap();
+            }
+        }
+
+        for (unit_id, coordinate, role) in [
+            (
+                CORPS_HEADQUARTERS,
+                MicroHexCoord::new(-5, 0),
+                UnitRole::Headquarters,
+            ),
+            (
+                DIVISION_HEADQUARTERS,
+                MicroHexCoord::new(-3, -2),
+                UnitRole::Headquarters,
+            ),
+            (
+                BRIGADE_HEADQUARTERS,
+                MicroHexCoord::new(-2, 2),
+                UnitRole::Headquarters,
+            ),
+            (
+                DIVISION_BATTALIONS[0],
+                MicroHexCoord::new(-1, -3),
+                UnitRole::Battalion,
+            ),
+            (
+                DIVISION_BATTALIONS[1],
+                MicroHexCoord::new(-1, -2),
+                UnitRole::Battalion,
+            ),
+            (
+                BRIGADE_BATTALIONS[0],
+                MicroHexCoord::new(-1, -1),
+                UnitRole::Battalion,
+            ),
+            (
+                BRIGADE_BATTALIONS[1],
+                MicroHexCoord::new(-1, 0),
+                UnitRole::Battalion,
+            ),
+            (
+                BRIGADE_BATTALIONS[2],
+                MicroHexCoord::new(-1, 2),
+                UnitRole::Battalion,
+            ),
+            (
+                BRIGADE_BATTALIONS[3],
+                MicroHexCoord::new(-1, 3),
+                UnitRole::Battalion,
+            ),
+        ] {
+            state
+                .insert_unit(Unit::new_with_role(
+                    unit_id,
+                    FactionId::SideA,
+                    format!("Elastic Corps fixture {unit_id}"),
+                    coordinate,
+                    MovementProfile::ProvisionalGround,
+                    role,
+                ))
+                .unwrap();
+        }
+
+        let independently_commandable = FormationCapabilities::INDEPENDENTLY_COMMANDABLE;
+        state
+            .install_order_of_battle(OrderOfBattleDefinition {
+                policy: OobStructuralPolicy::provisional(),
+                formations: vec![
+                    FormationRecord::new(
+                        CORPS,
+                        FormationKind::ArmyCorps,
+                        FactionId::SideA,
+                        "Elastic fixture Corps",
+                        None,
+                        0,
+                        None,
+                        Some(CORPS_HEADQUARTERS),
+                        true,
+                    )
+                    .with_capabilities(independently_commandable),
+                    FormationRecord::new(
+                        DIVISION,
+                        FormationKind::Division,
+                        FactionId::SideA,
+                        "Elastic fixture Division",
+                        Some(CORPS),
+                        0,
+                        None,
+                        Some(DIVISION_HEADQUARTERS),
+                        true,
+                    )
+                    .with_capabilities(independently_commandable),
+                    FormationRecord::new(
+                        DIVISION_REGIMENT,
+                        FormationKind::Regiment,
+                        FactionId::SideA,
+                        "Elastic fixture Division Regiment",
+                        Some(DIVISION),
+                        0,
+                        None,
+                        None,
+                        true,
+                    ),
+                    FormationRecord::new(
+                        FormationId::new(50_101),
+                        FormationKind::BattalionFormation,
+                        FactionId::SideA,
+                        "Elastic fixture Division Battalion 1",
+                        Some(DIVISION_REGIMENT),
+                        0,
+                        Some(DIVISION_BATTALIONS[0]),
+                        None,
+                        true,
+                    ),
+                    FormationRecord::new(
+                        FormationId::new(50_102),
+                        FormationKind::BattalionFormation,
+                        FactionId::SideA,
+                        "Elastic fixture Division Battalion 2",
+                        Some(DIVISION_REGIMENT),
+                        1,
+                        Some(DIVISION_BATTALIONS[1]),
+                        None,
+                        true,
+                    ),
+                    FormationRecord::new(
+                        BRIGADE,
+                        FormationKind::Brigade,
+                        FactionId::SideA,
+                        "Elastic fixture Brigade",
+                        Some(CORPS),
+                        1,
+                        None,
+                        Some(BRIGADE_HEADQUARTERS),
+                        true,
+                    )
+                    .with_capabilities(independently_commandable),
+                    FormationRecord::new(
+                        BRIGADE_REGIMENT_A,
+                        FormationKind::Regiment,
+                        FactionId::SideA,
+                        "Elastic fixture Brigade Regiment 1",
+                        Some(BRIGADE),
+                        0,
+                        None,
+                        None,
+                        true,
+                    ),
+                    FormationRecord::new(
+                        BRIGADE_REGIMENT_B,
+                        FormationKind::Regiment,
+                        FactionId::SideA,
+                        "Elastic fixture Brigade Regiment 2",
+                        Some(BRIGADE),
+                        1,
+                        None,
+                        None,
+                        true,
+                    ),
+                    FormationRecord::new(
+                        FormationId::new(50_201),
+                        FormationKind::BattalionFormation,
+                        FactionId::SideA,
+                        "Elastic fixture Brigade Battalion 1",
+                        Some(BRIGADE_REGIMENT_A),
+                        0,
+                        Some(BRIGADE_BATTALIONS[0]),
+                        None,
+                        true,
+                    ),
+                    FormationRecord::new(
+                        FormationId::new(50_202),
+                        FormationKind::BattalionFormation,
+                        FactionId::SideA,
+                        "Elastic fixture Brigade Battalion 2",
+                        Some(BRIGADE_REGIMENT_A),
+                        1,
+                        Some(BRIGADE_BATTALIONS[1]),
+                        None,
+                        true,
+                    ),
+                    FormationRecord::new(
+                        FormationId::new(50_203),
+                        FormationKind::BattalionFormation,
+                        FactionId::SideA,
+                        "Elastic fixture Brigade Battalion 3",
+                        Some(BRIGADE_REGIMENT_B),
+                        0,
+                        Some(BRIGADE_BATTALIONS[2]),
+                        None,
+                        true,
+                    ),
+                    FormationRecord::new(
+                        FormationId::new(50_204),
+                        FormationKind::BattalionFormation,
+                        FactionId::SideA,
+                        "Elastic fixture Brigade Battalion 4",
+                        Some(BRIGADE_REGIMENT_B),
+                        1,
+                        Some(BRIGADE_BATTALIONS[3]),
+                        None,
+                        true,
+                    ),
+                ],
+                operational_assignments: Vec::new(),
+            })
+            .unwrap();
+        state
+    }
+
+    fn create_corps_front_line(state: &mut GameState) -> FrontLineOrderId {
+        let result = state.apply_command(&GameCommand::CreateFrontLineOrder {
+            issuing_faction: FactionId::SideA,
+            commanding_formation: CORPS,
+            edges: straight_front(0),
+        });
+        let CommandResult::FrontLineOrder(FrontLineCommandResult::Created { order_id, .. }) =
+            result
+        else {
+            panic!("elastic Corps fixture frontline should be accepted: {result:?}");
+        };
+        order_id
+    }
+
+    fn capture_column(state: &mut GameState, q: i32) {
+        for r in -8..=8 {
+            state
+                .set_control(
+                    MicroHexCoord::new(q, r),
+                    TerritorialControl::Controlled(FactionId::SideA),
+                )
+                .unwrap();
+        }
+    }
+
+    fn cede_column(state: &mut GameState, q: i32) {
+        for r in -8..=8 {
+            state
+                .set_control(
+                    MicroHexCoord::new(q, r),
+                    TerritorialControl::Controlled(FactionId::SideB),
+                )
+                .unwrap();
+        }
+    }
+
+    fn assignment_map(
+        state: &GameState,
+        order_id: FrontLineOrderId,
+    ) -> BTreeMap<UnitId, (MicroHexCoord, u16)> {
+        state
+            .front_line_order(order_id)
+            .unwrap()
+            .deployment()
+            .assignments()
+            .iter()
+            .map(|assignment| {
+                (
+                    assignment.unit_id(),
+                    (assignment.target(), assignment.stack_slot()),
+                )
+            })
+            .collect()
+    }
+
+    fn subordinate_for(unit_id: UnitId) -> FormationId {
+        if DIVISION_BATTALIONS.contains(&unit_id) {
+            DIVISION
+        } else {
+            assert!(BRIGADE_BATTALIONS.contains(&unit_id));
+            BRIGADE
+        }
+    }
+
+    fn sector_positions(
+        state: &GameState,
+        order_id: FrontLineOrderId,
+        effective: &EffectiveFrontLineResult,
+    ) -> BTreeMap<FormationId, BTreeSet<MicroHexCoord>> {
+        let partition = state
+            .front_line_subordinate_sector_partition_for_effective(order_id, effective)
+            .expect("the Corps line has a subordinate sector partition")
+            .expect("the Corps line has non-zero subordinate manoeuvre strength");
+        partition
+            .sectors()
+            .iter()
+            .map(|sector| {
+                (
+                    sector.direct_subordinate(),
+                    partition
+                        .positions_for_sector(*sector)
+                        .unwrap()
+                        .iter()
+                        .copied()
+                        .collect(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn effective_generation_and_focused_caches_track_only_material_geometry_changes() {
+        let mut state = line_state(-2);
+        let order_id = create_front_line(&mut state);
+        assert_eq!(state.front_line_effective_generation(order_id), Some(1));
+        assert_eq!(
+            state.effective_front_line_seed_edges(order_id),
+            Some(&[edge(0)][..])
+        );
+
+        state.advance_one_tick();
+        let assignments = state
+            .front_line_order(order_id)
+            .unwrap()
+            .deployment()
+            .assignments()
+            .to_vec();
+        let route_searches = state.front_line_route_search_count();
+        let recomputations = state.effective_front_line_recomputation_count();
+        let headquarters_work = state.headquarters_positioning_work_count();
+        let projection_revision = state.front_line_projection_revision(order_id).unwrap();
+
+        state
+            .set_control(MicroHexCoord::new(2, 0), TerritorialControl::Neutral)
+            .unwrap();
+        assert!(state.front_line_projection_revision(order_id).unwrap() > projection_revision);
+        state.advance_one_tick();
+
+        assert_eq!(state.front_line_effective_generation(order_id), Some(1));
+        assert_eq!(
+            state.effective_front_line_recomputation_count(),
+            recomputations + 1
+        );
+        assert_eq!(state.front_line_route_search_count(), route_searches);
+        assert_eq!(
+            state
+                .front_line_order(order_id)
+                .unwrap()
+                .deployment()
+                .assignments(),
+            assignments
+        );
+        assert_eq!(
+            state.headquarters_positioning_work_count(),
+            headquarters_work
+        );
+
+        state
+            .set_control(
+                MicroHexCoord::new(2, 0),
+                TerritorialControl::Controlled(FactionId::SideB),
+            )
+            .unwrap();
+        state.advance_one_tick();
+        let headquarters_work = state.headquarters_positioning_work_count();
+        state
+            .set_control(
+                MicroHexCoord::new(1, 0),
+                TerritorialControl::Controlled(FactionId::SideA),
+            )
+            .unwrap();
+        state.advance_one_tick();
+
+        assert_eq!(state.front_line_effective_generation(order_id), Some(2));
+        assert_eq!(
+            state.effective_front_line_seed_edges(order_id),
+            Some(&[edge(1)][..])
+        );
+        assert_eq!(
+            state.headquarters_positioning_work_count(),
+            headquarters_work,
+            "a one-hex shift remains inside Regiment HQ hysteresis"
+        );
+
+        state
+            .set_control(
+                MicroHexCoord::new(2, 0),
+                TerritorialControl::Controlled(FactionId::SideA),
+            )
+            .unwrap();
+        state.advance_one_tick();
+        assert_eq!(state.front_line_effective_generation(order_id), Some(3));
+        assert!(state.headquarters_positioning_work_count() > headquarters_work);
+        let headquarters_plan = state.order(HEADQUARTERS).unwrap();
+        assert!(headquarters_plan.status().is_active());
+        assert!(matches!(
+            headquarters_plan.source(),
+            MovementPlanSource::HeadquartersPositioning {
+                formation_id: OWNER,
+                ..
+            }
+        ));
+        assert!(state.headquarters_position_is_acceptable_for_test(
+            OWNER,
+            headquarters_plan.destination().unwrap(),
+        ));
+        assert_eq!(state.combats().count(), 0);
+        assert_eq!(state.destination_intents().count(), 0);
+        assert!(
+            state
+                .orders()
+                .filter(|plan| plan.status().is_active())
+                .all(|plan| {
+                    plan.remaining_path().iter().all(|coordinate| {
+                        state.control_at(*coordinate)
+                            == Some(TerritorialControl::Controlled(FactionId::SideA))
+                    })
+                })
+        );
+
+        let replacement = state
+            .effective_front_line_seed_edges(order_id)
+            .unwrap()
+            .to_vec();
+        assert!(matches!(
+            state.apply_command(&GameCommand::ReplaceFrontLineGeometry {
+                issuing_faction: FactionId::SideA,
+                order_id,
+                edges: replacement,
+            }),
+            CommandResult::FrontLineOrder(FrontLineCommandResult::Replaced { .. })
+        ));
+        assert_eq!(
+            state.front_line_effective_generation(order_id),
+            Some(1),
+            "an explicit authored-geometry edit starts a fresh generation sequence"
+        );
+
+        assert!(matches!(
+            state.apply_command(&GameCommand::DeleteFrontLineOrder {
+                issuing_faction: FactionId::SideA,
+                order_id,
+            }),
+            CommandResult::FrontLineOrder(FrontLineCommandResult::Deleted { .. })
+        ));
+        assert_eq!(state.front_line_effective_generation(order_id), None);
+        assert_eq!(state.effective_front_line_seed_edges(order_id), None);
+    }
+
+    #[test]
+    fn unresolved_projection_retains_seed_but_clears_live_deployment_and_hq_plan() {
+        let mut state = line_state(-4);
+        let order_id = create_front_line(&mut state);
+        let retained_seed = state
+            .effective_front_line_seed_edges(order_id)
+            .unwrap()
+            .to_vec();
+        state.advance_one_tick();
+        assert!(state.order(HEADQUARTERS).is_some_and(|plan| {
+            plan.status().is_active()
+                && matches!(
+                    plan.source(),
+                    MovementPlanSource::HeadquartersPositioning { .. }
+                )
+        }));
+
+        for q in 1..=6 {
+            state
+                .set_control(
+                    MicroHexCoord::new(q, 0),
+                    TerritorialControl::Controlled(FactionId::SideA),
+                )
+                .unwrap();
+        }
+        state.advance_one_tick();
+
+        assert!(matches!(
+            state.cached_effective_front_line_result(order_id),
+            Some(EffectiveFrontLineResult::Unresolved { .. })
+        ));
+        assert_eq!(state.front_line_effective_generation(order_id), Some(1));
+        assert_eq!(
+            state.effective_front_line_seed_edges(order_id),
+            Some(retained_seed.as_slice())
+        );
+        let deployment = state.front_line_order(order_id).unwrap().deployment();
+        assert!(deployment.is_unresolved());
+        assert!(deployment.unit_ids().is_empty());
+        assert!(deployment.assignments().is_empty());
+        assert!(state.order(HEADQUARTERS).is_some_and(|plan| {
+            !plan.status().is_active()
+                && matches!(
+                    plan.source(),
+                    MovementPlanSource::HeadquartersPositioning { .. }
+                )
+        }));
+        assert_eq!(state.combats().count(), 0);
+        assert_eq!(state.destination_intents().count(), 0);
+
+        state
+            .set_control(
+                MicroHexCoord::new(1, 0),
+                TerritorialControl::Controlled(FactionId::SideB),
+            )
+            .unwrap();
+        state.advance_one_tick();
+        assert!(matches!(
+            state.cached_effective_front_line_result(order_id),
+            Some(EffectiveFrontLineResult::Resolved { .. })
+        ));
+        assert_eq!(state.front_line_effective_generation(order_id), Some(1));
+        assert!(
+            !state
+                .front_line_order(order_id)
+                .unwrap()
+                .deployment()
+                .unit_ids()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn settled_unresolved_projection_can_recover_through_the_authored_cold_corridor() {
+        let mut state = line_state(-2);
+        let order_id = create_front_line(&mut state);
+        state.advance_one_tick();
+
+        for q in 1..=6 {
+            state
+                .set_control(
+                    MicroHexCoord::new(q, 0),
+                    TerritorialControl::Controlled(FactionId::SideA),
+                )
+                .unwrap();
+            state.advance_one_tick();
+            assert!(matches!(
+                state.cached_effective_front_line_result(order_id),
+                Some(EffectiveFrontLineResult::Resolved { .. })
+            ));
+        }
+        assert_eq!(state.front_line_effective_generation(order_id), Some(7));
+        assert_eq!(
+            state.effective_front_line_seed_edges(order_id),
+            Some(&[edge(6)][..])
+        );
+
+        // Restore the authored boundary in one update batch. The first retry
+        // remains seed-local and therefore settles unresolved instead of
+        // teleporting six cells back to the authored reference.
+        for q in 1..=6 {
+            state
+                .set_control(
+                    MicroHexCoord::new(q, 0),
+                    TerritorialControl::Controlled(FactionId::SideB),
+                )
+                .unwrap();
+        }
+        state.advance_one_tick();
+        assert!(matches!(
+            state.cached_effective_front_line_result(order_id),
+            Some(EffectiveFrontLineResult::Unresolved { .. })
+        ));
+        assert_eq!(state.front_line_effective_generation(order_id), Some(7));
+        assert_eq!(
+            state.effective_front_line_seed_edges(order_id),
+            Some(&[edge(6)][..])
+        );
+        assert_eq!(
+            state.front_line_order(order_id).unwrap().reference_edges(),
+            &[edge(0)]
+        );
+
+        // This harmless change is inside the authored cold corridor but seven
+        // cells from the retained seed, beyond its four-cell local corridor.
+        // The union invalidation wakes the settled unresolved projection,
+        // which retries the seed before permitting authored cold recovery.
+        let authored_only_coordinate = MicroHexCoord::new(-1, 0);
+        assert!(state.front_line_projection_affected_by_control_coordinate(
+            order_id,
+            authored_only_coordinate,
+        ));
+        let projection_revision = state.front_line_projection_revision(order_id).unwrap();
+        state
+            .set_control(authored_only_coordinate, TerritorialControl::Neutral)
+            .unwrap();
+        assert!(state.front_line_projection_revision(order_id).unwrap() > projection_revision);
+        state.advance_one_tick();
+        assert!(matches!(
+            state.cached_effective_front_line_result(order_id),
+            Some(EffectiveFrontLineResult::Resolved { edges, .. }) if edges == &[edge(0)]
+        ));
+        assert_eq!(state.front_line_effective_generation(order_id), Some(8));
+        assert_eq!(
+            state.effective_front_line_seed_edges(order_id),
+            Some(&[edge(0)][..])
+        );
+    }
+
+    #[test]
+    fn partial_migration_preserves_every_still_legal_corps_assignment_without_pathfinding() {
+        let mut baseline = corps_line_state();
+        let order_id = create_corps_front_line(&mut baseline);
+        baseline.advance_one_tick();
+        let reference = baseline
+            .front_line_order(order_id)
+            .unwrap()
+            .reference_edges()
+            .to_vec();
+        let old_assignments = assignment_map(&baseline, order_id);
+        assert_eq!(old_assignments.len(), 6);
+        let generation = baseline.front_line_effective_generation(order_id).unwrap();
+        let searches = baseline.front_line_route_search_count();
+        let targets = old_assignments
+            .values()
+            .map(|(target, _)| *target)
+            .collect::<BTreeSet<_>>();
+        let mut observed = None;
+
+        for ceded in targets {
+            let mut candidate = baseline.clone();
+            candidate
+                .set_control(ceded, TerritorialControl::Controlled(FactionId::SideB))
+                .unwrap();
+            candidate.advance_one_tick();
+            let Some(effective @ EffectiveFrontLineResult::Resolved { .. }) = candidate
+                .cached_effective_front_line_result(order_id)
+                .cloned()
+            else {
+                continue;
+            };
+            let legal_positions = sector_positions(&candidate, order_id, &effective);
+            let legal_units = old_assignments
+                .iter()
+                .filter_map(|(unit_id, (target, _))| {
+                    legal_positions
+                        .get(&subordinate_for(*unit_id))
+                        .is_some_and(|positions| positions.contains(target))
+                        .then_some(*unit_id)
+                })
+                .collect::<BTreeSet<_>>();
+            let reassigned_units = old_assignments
+                .keys()
+                .copied()
+                .filter(|unit_id| !legal_units.contains(unit_id))
+                .collect::<BTreeSet<_>>();
+            let new_assignments = assignment_map(&candidate, order_id);
+            let all_legal_preserved = legal_units
+                .iter()
+                .all(|unit_id| new_assignments.get(unit_id) == old_assignments.get(unit_id));
+            let all_illegal_reassigned = reassigned_units.iter().all(|unit_id| {
+                new_assignments
+                    .get(unit_id)
+                    .zip(old_assignments.get(unit_id))
+                    .is_some_and(|(new, old)| new.0 != old.0)
+            });
+            let search_delta = candidate
+                .front_line_route_search_count()
+                .saturating_sub(searches);
+            if !legal_units.is_empty()
+                && !reassigned_units.is_empty()
+                && new_assignments.len() == old_assignments.len()
+                && all_legal_preserved
+                && all_illegal_reassigned
+                && search_delta == u64::try_from(reassigned_units.len()).unwrap()
+            {
+                observed = Some((
+                    candidate,
+                    legal_units,
+                    reassigned_units,
+                    new_assignments,
+                    search_delta,
+                ));
+                break;
+            }
+        }
+
+        let Some((state, legal_units, reassigned_units, new_assignments, search_delta)) = observed
+        else {
+            panic!("the straight Corps frontage should expose a partial elastic retreat");
+        };
+        assert_eq!(
+            state.front_line_order(order_id).unwrap().reference_edges(),
+            reference
+        );
+        assert!(state.front_line_effective_generation(order_id).unwrap() > generation);
+        assert!(reassigned_units.len() < old_assignments.len());
+        assert_eq!(search_delta, u64::try_from(reassigned_units.len()).unwrap());
+        for unit_id in legal_units {
+            assert_eq!(new_assignments[&unit_id], old_assignments[&unit_id]);
+        }
+        for unit_id in reassigned_units {
+            assert_ne!(new_assignments[&unit_id].0, old_assignments[&unit_id].0);
+        }
+        assert!(new_assignments.values().all(|(target, _)| {
+            state.control_at(*target) == Some(TerritorialControl::Controlled(FactionId::SideA))
+        }));
+        assert_eq!(state.combats().count(), 0);
+        assert_eq!(state.destination_intents().count(), 0);
+    }
+
+    #[test]
+    fn small_migration_preserves_player_overrides_manual_hq_preference_and_hq_hysteresis() {
+        let mut state = corps_line_state();
+        let order_id = create_corps_front_line(&mut state);
+        state.advance_one_tick();
+
+        let battalion_destination = MicroHexCoord::new(-3, -3);
+        assert!(matches!(
+            state.apply_command(&GameCommand::ReplaceMovementPlan {
+                unit_id: DIVISION_BATTALIONS[0],
+                destination: battalion_destination,
+            }),
+            CommandResult::MovementPlanReplaced { .. }
+        ));
+        let manual_hq_destination = MicroHexCoord::new(-1, 2);
+        assert!(matches!(
+            state.apply_command(&GameCommand::ReplaceMovementPlan {
+                unit_id: BRIGADE_HEADQUARTERS,
+                destination: manual_hq_destination,
+            }),
+            CommandResult::MovementPlanReplaced { .. }
+        ));
+        state.advance_one_tick();
+
+        let hq_positions = [
+            (
+                CORPS_HEADQUARTERS,
+                state.unit(CORPS_HEADQUARTERS).unwrap().position(),
+            ),
+            (
+                DIVISION_HEADQUARTERS,
+                state.unit(DIVISION_HEADQUARTERS).unwrap().position(),
+            ),
+            (
+                BRIGADE_HEADQUARTERS,
+                state.unit(BRIGADE_HEADQUARTERS).unwrap().position(),
+            ),
+        ];
+        let hq_work = state.headquarters_positioning_work_count();
+        let hq_searches = state.headquarters_positioning_route_search_count();
+        let generation = state.front_line_effective_generation(order_id).unwrap();
+
+        capture_column(&mut state, 1);
+        state.advance_one_tick();
+
+        assert!(state.front_line_effective_generation(order_id).unwrap() > generation);
+        assert!(matches!(
+            state.cached_effective_front_line_result(order_id),
+            Some(EffectiveFrontLineResult::Resolved { edges, .. })
+                if edges.iter().all(|edge| edge.friendly().q() == 1)
+        ));
+        assert_eq!(state.headquarters_positioning_work_count(), hq_work);
+        assert_eq!(
+            state.headquarters_positioning_route_search_count(),
+            hq_searches
+        );
+        for (unit_id, position) in hq_positions {
+            assert_eq!(state.unit(unit_id).unwrap().position(), position);
+        }
+        let battalion_plan = state.order(DIVISION_BATTALIONS[0]).unwrap();
+        assert!(battalion_plan.status().is_active());
+        assert_eq!(battalion_plan.source(), MovementPlanSource::Direct);
+        assert_eq!(battalion_plan.destination(), Some(battalion_destination));
+        let headquarters_plan = state.order(BRIGADE_HEADQUARTERS).unwrap();
+        assert!(headquarters_plan.status().is_active());
+        assert_eq!(headquarters_plan.source(), MovementPlanSource::Direct);
+        assert_eq!(headquarters_plan.destination(), Some(manual_hq_destination));
+        assert_eq!(
+            state.headquarters_manual_preference(BRIGADE),
+            Some(manual_hq_destination)
+        );
+        assert!(
+            state.headquarters_position_is_acceptable_for_test(BRIGADE, manual_hq_destination,)
+        );
+        assert_eq!(state.combats().count(), 0);
+        assert_eq!(state.destination_intents().count(), 0);
+    }
+
+    #[test]
+    fn accumulated_advance_repositions_each_out_of_band_hq_with_safe_provenance() {
+        let mut state = corps_line_state();
+        let order_id = create_corps_front_line(&mut state);
+        state.advance_one_tick();
+        let headquarters = [
+            (CORPS, CORPS_HEADQUARTERS),
+            (DIVISION, DIVISION_HEADQUARTERS),
+            (BRIGADE, BRIGADE_HEADQUARTERS),
+        ];
+        let initial_positions = headquarters
+            .iter()
+            .map(|(_, unit_id)| (*unit_id, state.unit(*unit_id).unwrap().position()))
+            .collect::<BTreeMap<_, _>>();
+        let mut positioned = BTreeSet::new();
+
+        for q in 1..=9 {
+            capture_column(&mut state, q);
+            state.advance_one_tick();
+            assert!(matches!(
+                state.cached_effective_front_line_result(order_id),
+                Some(EffectiveFrontLineResult::Resolved { .. })
+            ));
+            for (formation_id, unit_id) in headquarters {
+                let Some(plan) = state.order(unit_id).filter(|plan| {
+                    plan.status().is_active()
+                        && matches!(
+                            plan.source(),
+                            MovementPlanSource::HeadquartersPositioning {
+                                formation_id: source,
+                                ..
+                            } if source == formation_id
+                        )
+                }) else {
+                    continue;
+                };
+                assert_eq!(
+                    plan.front_entry_cause(),
+                    Some(UnitEntryCause::HeadquartersPositioning)
+                );
+                assert!(state.headquarters_position_is_acceptable_for_test(
+                    formation_id,
+                    plan.destination().unwrap(),
+                ));
+                assert!(plan.remaining_path().iter().all(|coordinate| {
+                    state.control_at(*coordinate)
+                        == Some(TerritorialControl::Controlled(FactionId::SideA))
+                }));
+                positioned.insert(formation_id);
+            }
+            assert_eq!(state.combats().count(), 0);
+            assert_eq!(state.destination_intents().count(), 0);
+
+            // Allow an out-of-band HQ to complete this bounded local response
+            // before the next one-cell advance changes its responsibility
+            // again. This models accumulated territorial movement without
+            // manufacturing plan cancellation through zero-time captures.
+            for _ in 0..128 {
+                let active_positioning = headquarters.iter().any(|(formation_id, unit_id)| {
+                    state.order(*unit_id).is_some_and(|plan| {
+                        plan.status().is_active()
+                            && matches!(
+                                plan.source(),
+                                MovementPlanSource::HeadquartersPositioning {
+                                    formation_id: source,
+                                    ..
+                                } if source == *formation_id
+                            )
+                    })
+                });
+                if !active_positioning {
+                    break;
+                }
+                state.advance_one_tick();
+                assert_eq!(state.combats().count(), 0);
+                assert_eq!(state.destination_intents().count(), 0);
+            }
+        }
+
+        assert_eq!(
+            positioned,
+            headquarters.map(|(formation_id, _)| formation_id).into()
+        );
+        for (formation_id, unit_id) in headquarters {
+            let position = state.unit(unit_id).unwrap().position();
+            assert_ne!(
+                position,
+                initial_positions[&unit_id],
+                "{formation_id:?} retained its initial position with plan {:?}",
+                state.order(unit_id)
+            );
+            assert_eq!(
+                state.control_at(position),
+                Some(TerritorialControl::Controlled(FactionId::SideA))
+            );
+            assert!(matches!(
+                state.order(unit_id).map(|plan| plan.source()),
+                Some(MovementPlanSource::HeadquartersPositioning {
+                    formation_id: source,
+                    ..
+                }) if source == formation_id
+            ));
+        }
+        assert_eq!(state.combats().count(), 0);
+        assert_eq!(state.destination_intents().count(), 0);
+    }
+
+    #[test]
+    fn coherent_retreat_repositions_an_hq_that_becomes_too_close_to_the_front() {
+        let mut state = corps_line_state();
+        let order_id = create_corps_front_line(&mut state);
+        state.advance_one_tick();
+        let initial_position = state.unit(BRIGADE_HEADQUARTERS).unwrap().position();
+        let initial_work = state.headquarters_positioning_work_count();
+
+        cede_column(&mut state, 0);
+        state.advance_one_tick();
+        assert!(matches!(
+            state.cached_effective_front_line_result(order_id),
+            Some(EffectiveFrontLineResult::Resolved { edges, .. })
+                if edges.iter().all(|edge| edge.friendly().q() == -1)
+        ));
+        assert_eq!(
+            state.headquarters_positioning_work_count(),
+            initial_work,
+            "the first rearward step remains inside Brigade HQ hysteresis"
+        );
+        assert_eq!(
+            state.unit(BRIGADE_HEADQUARTERS).unwrap().position(),
+            initial_position
+        );
+
+        cede_column(&mut state, -1);
+        state.advance_one_tick();
+        assert!(matches!(
+            state.cached_effective_front_line_result(order_id),
+            Some(EffectiveFrontLineResult::Resolved { edges, .. })
+                if edges.iter().all(|edge| edge.friendly().q() == -2)
+        ));
+        assert!(state.headquarters_positioning_work_count() > initial_work);
+        let plan = state.order(BRIGADE_HEADQUARTERS).unwrap();
+        assert!(plan.status().is_active());
+        assert!(matches!(
+            plan.source(),
+            MovementPlanSource::HeadquartersPositioning {
+                formation_id: BRIGADE,
+                ..
+            }
+        ));
+        assert_eq!(
+            plan.front_entry_cause(),
+            Some(UnitEntryCause::HeadquartersPositioning)
+        );
+        let destination = plan.destination().unwrap();
+        assert_ne!(destination, initial_position);
+        assert!(state.headquarters_position_is_acceptable_for_test(BRIGADE, destination));
+        assert!(plan.remaining_path().iter().all(|coordinate| {
+            state.control_at(*coordinate) == Some(TerritorialControl::Controlled(FactionId::SideA))
+        }));
+
+        for _ in 0..64 {
+            if state.unit(BRIGADE_HEADQUARTERS).unwrap().position() != initial_position {
+                break;
+            }
+            state.advance_one_tick();
+        }
+        let relocated = state.unit(BRIGADE_HEADQUARTERS).unwrap().position();
+        assert_ne!(relocated, initial_position);
+        assert_eq!(
+            state.control_at(relocated),
+            Some(TerritorialControl::Controlled(FactionId::SideA))
+        );
+        assert_eq!(state.combats().count(), 0);
+        assert_eq!(state.destination_intents().count(), 0);
     }
 }
 
@@ -7342,6 +9882,42 @@ mod group_area_move_tests {
     }
 
     #[test]
+    fn sparse_group_advance_excludes_the_units_effective_origin() {
+        let origin = MicroHexCoord::new(0, 0);
+        let target = MicroHexCoord::new(2, 0);
+        let mut map = MicroHexMap::new();
+        for q in 0..=2 {
+            map.insert(MicroHexTile::new(
+                MicroHexCoord::new(q, 0),
+                TerrainClass::Plains,
+                Elevation::new(0),
+                true,
+            ))
+            .unwrap();
+        }
+        let mut state = GameState::new(map);
+        state
+            .insert_unit(unit(1, FactionId::SideA, origin))
+            .unwrap();
+
+        let CommandResult::GroupAreaAdvance(result) =
+            state.apply_command(&GameCommand::IssueGroupAreaAdvance {
+                unit_ids: vec![UnitId::new(1)],
+                target,
+                append: false,
+            })
+        else {
+            panic!("group advance result expected");
+        };
+
+        assert!(result.unassigned.is_empty(), "{result:?}");
+        assert_eq!(result.assigned.len(), 1);
+        assert_eq!(result.assigned[0].destination, MicroHexCoord::new(1, 0));
+        assert_ne!(result.assigned[0].destination, origin);
+        assert!(state.has_active_destination_intent(UnitId::new(1)));
+    }
+
+    #[test]
     fn mixed_faction_group_is_explicitly_rejected() {
         let mut state = state();
         state
@@ -7377,6 +9953,7 @@ mod group_area_move_tests {
             FactionId::SideA,
             2,
             super::GroupAreaMoveConfig::default(),
+            super::GroupOrderKind::Move,
         );
         assert_eq!(
             slots.first().map(|slot| slot.coordinate),
@@ -7392,14 +9969,1482 @@ mod group_area_move_tests {
 }
 
 #[cfg(test)]
-mod combat_tests {
+mod destination_intent_tests {
     use super::GameState;
+    use crate::orders::UnitEntryCause;
     use crate::{
-        AttackOrderStatus, AttackUnitFailureReason, CombatParticipant, CombatStatus, CommandResult,
-        FactionId, GameCommand, HexDirection, MovementProfile, ParticipantState, Unit,
-        UnitDisposition, UnitId, UnitRole,
+        CombatCompletionReason, CombatStatus, CommandResult, DestinationIntentCancellationReason,
+        DestinationIntentFailureReason, DestinationIntentStatus, FactionId, FrontLineOrderId,
+        GameCommand, MovementBlockReason, MovementPlanSource, MovementProfile, OrderStatus,
+        Organisation, Strength, TerritorialControl, Unit, UnitDisposition, UnitId, UnitRole,
     };
     use ech_core::{Elevation, MicroHexCoord, MicroHexMap, MicroHexTile, TerrainClass};
+
+    fn tile(coordinate: MicroHexCoord) -> MicroHexTile {
+        MicroHexTile::new(coordinate, TerrainClass::Plains, Elevation::new(0), true)
+    }
+
+    fn line_map(last_q: i32) -> MicroHexMap {
+        let mut map = MicroHexMap::new();
+        for q in 0..=last_q {
+            map.insert(tile(MicroHexCoord::new(q, 0))).unwrap();
+        }
+        map
+    }
+
+    fn map(coordinates: impl IntoIterator<Item = MicroHexCoord>) -> MicroHexMap {
+        let mut map = MicroHexMap::new();
+        for coordinate in coordinates {
+            map.insert(tile(coordinate)).unwrap();
+        }
+        map
+    }
+
+    fn battalion(id: u32, faction: FactionId, coordinate: MicroHexCoord) -> Unit {
+        Unit::new(
+            UnitId::new(id),
+            faction,
+            format!("U{id}"),
+            coordinate,
+            MovementProfile::ProvisionalGround,
+        )
+    }
+
+    fn headquarters(id: u32, coordinate: MicroHexCoord) -> Unit {
+        Unit::new_with_role(
+            UnitId::new(id),
+            FactionId::SideA,
+            format!("HQ{id}"),
+            coordinate,
+            MovementProfile::ProvisionalGround,
+            UnitRole::Headquarters,
+        )
+    }
+
+    fn friendly_line(last_q: i32) -> GameState {
+        let mut state = GameState::new(line_map(last_q));
+        for q in 0..=last_q {
+            state
+                .set_control(
+                    MicroHexCoord::new(q, 0),
+                    TerritorialControl::Controlled(FactionId::SideA),
+                )
+                .unwrap();
+        }
+        state
+    }
+
+    fn add_enemy(state: &mut GameState, id: u32, coordinate: MicroHexCoord) {
+        state
+            .set_control(coordinate, TerritorialControl::Controlled(FactionId::SideB))
+            .unwrap();
+        state
+            .insert_unit(battalion(id, FactionId::SideB, coordinate))
+            .unwrap();
+    }
+
+    fn issue_advance(
+        state: &mut GameState,
+        unit_id: u32,
+        destination: MicroHexCoord,
+    ) -> CommandResult {
+        state.apply_command(&GameCommand::IssueAdvanceTo {
+            unit_id: UnitId::new(unit_id),
+            destination,
+            append: false,
+        })
+    }
+
+    fn queued_destinations(state: &GameState, unit_id: UnitId) -> Vec<MicroHexCoord> {
+        state
+            .destination_intent(unit_id)
+            .map(|intent| intent.destinations().collect())
+            .unwrap_or_default()
+    }
+
+    fn tick_until(state: &mut GameState, mut predicate: impl FnMut(&GameState) -> bool) {
+        for _ in 0..128 {
+            if predicate(state) {
+                return;
+            }
+            state.advance_one_tick();
+        }
+        panic!("condition was not reached inside deterministic tick bound");
+    }
+
+    fn active_contact(state: &GameState, unit_id: UnitId) -> Option<crate::CombatId> {
+        match state
+            .destination_intent(unit_id)
+            .map(crate::DestinationIntent::status)
+        {
+            Some(DestinationIntentStatus::WaitingForCombat { combat_id, .. }) => Some(combat_id),
+            _ => None,
+        }
+    }
+
+    fn force_victory(state: &mut GameState, combat_id: crate::CombatId) {
+        let combat = state.combat(combat_id).cloned().unwrap();
+        let defenders = combat
+            .defenders()
+            .map(crate::CombatParticipant::unit_id)
+            .collect::<Vec<_>>();
+        for unit_id in defenders {
+            state.defeat_unit(unit_id);
+        }
+        let (advanced, remaining) = state.advance_victorious_attackers(&combat);
+        state
+            .combats
+            .get_mut(&combat_id)
+            .unwrap()
+            .record_advance(advanced, remaining);
+        state.finish_combat(combat_id, CombatCompletionReason::DefendersDefeated);
+    }
+
+    #[test]
+    fn clear_destination_creates_persistent_intent_and_completes_focused_indexes() {
+        let destination = MicroHexCoord::new(2, 0);
+        let mut state = friendly_line(2);
+        state
+            .insert_unit(battalion(1, FactionId::SideA, MicroHexCoord::new(0, 0)))
+            .unwrap();
+
+        let result = issue_advance(&mut state, 1, destination);
+
+        assert!(matches!(
+            result,
+            CommandResult::DestinationIntentSet {
+                unit_id,
+                destination: reported,
+                immediate_contact: None,
+                ..
+            } if unit_id == UnitId::new(1) && reported == destination
+        ));
+        assert_eq!(
+            state
+                .destination_intent(UnitId::new(1))
+                .and_then(crate::DestinationIntent::ultimate_destination),
+            Some(destination)
+        );
+        assert_eq!(
+            state.active_destination_intent_ids().collect::<Vec<_>>(),
+            [UnitId::new(1)]
+        );
+        assert_eq!(*state.destination_intent_route_search_count, 1);
+
+        tick_until(&mut state, |state| {
+            state.unit(UnitId::new(1)).unwrap().position() == destination
+                && state.active_destination_intent_ids().next().is_none()
+        });
+
+        assert_eq!(
+            state.destination_intent(UnitId::new(1)).unwrap().status(),
+            DestinationIntentStatus::Completed
+        );
+        assert_eq!(
+            state
+                .destination_intent(UnitId::new(1))
+                .and_then(crate::DestinationIntent::ultimate_destination),
+            Some(destination)
+        );
+        assert_eq!(
+            state.order(UnitId::new(1)).unwrap().status(),
+            OrderStatus::Completed
+        );
+        assert_eq!(*state.destination_intent_route_search_count, 1);
+        assert!(state.validate_destination_intent_index().is_ok());
+    }
+
+    #[test]
+    fn replacement_append_and_stop_have_explicit_intent_lifecycle() {
+        let unit_id = UnitId::new(1);
+        let first = MicroHexCoord::new(1, 0);
+        let second = MicroHexCoord::new(2, 0);
+        let third = MicroHexCoord::new(3, 0);
+        let replacement = MicroHexCoord::new(4, 0);
+        let mut state = friendly_line(4);
+        state
+            .insert_unit(battalion(1, FactionId::SideA, MicroHexCoord::new(0, 0)))
+            .unwrap();
+        assert!(matches!(
+            issue_advance(&mut state, 1, first),
+            CommandResult::DestinationIntentSet { revision: 1, .. }
+        ));
+        for (destination, waypoint_count) in [(second, 2), (third, 3)] {
+            assert!(matches!(
+                state.apply_command(&GameCommand::IssueAdvanceTo {
+                    unit_id,
+                    destination,
+                    append: true,
+                }),
+                CommandResult::DestinationIntentAppended {
+                    waypoint_count: reported,
+                    ..
+                } if reported == waypoint_count
+            ));
+        }
+        assert_eq!(queued_destinations(&state, unit_id), [first, second, third]);
+
+        assert!(matches!(
+            issue_advance(&mut state, 1, replacement),
+            CommandResult::DestinationIntentSet { .. }
+        ));
+        assert_eq!(queued_destinations(&state, unit_id), [replacement]);
+        assert_eq!(
+            state.order(unit_id).unwrap().destination(),
+            Some(replacement)
+        );
+
+        assert!(matches!(
+            state.apply_command(&GameCommand::ClearMovementPlan { unit_id }),
+            CommandResult::MovementPlanCleared { .. }
+        ));
+        assert_eq!(
+            state.destination_intent(unit_id).unwrap().status(),
+            DestinationIntentStatus::Cancelled {
+                reason: DestinationIntentCancellationReason::ExplicitStop
+            }
+        );
+        assert!(queued_destinations(&state, unit_id).is_empty());
+        assert!(state.active_destination_intent_ids().next().is_none());
+        assert!(!state.order(unit_id).unwrap().status().is_active());
+    }
+
+    #[test]
+    fn queued_destinations_execute_and_are_consumed_in_order() {
+        let unit_id = UnitId::new(1);
+        let destinations = [
+            MicroHexCoord::new(1, 0),
+            MicroHexCoord::new(2, 0),
+            MicroHexCoord::new(3, 0),
+        ];
+        let mut state = friendly_line(3);
+        state
+            .insert_unit(battalion(1, FactionId::SideA, MicroHexCoord::new(0, 0)))
+            .unwrap();
+
+        let _ = issue_advance(&mut state, 1, destinations[0]);
+        for destination in &destinations[1..] {
+            assert!(matches!(
+                state.apply_command(&GameCommand::IssueAdvanceTo {
+                    unit_id,
+                    destination: *destination,
+                    append: true,
+                }),
+                CommandResult::DestinationIntentAppended { .. }
+            ));
+        }
+
+        for (index, destination) in destinations.into_iter().enumerate() {
+            tick_until(&mut state, |state| {
+                state.unit(unit_id).unwrap().position() == destination
+            });
+            assert_eq!(
+                queued_destinations(&state, unit_id),
+                destinations[index + 1..]
+            );
+        }
+        assert_eq!(
+            state.destination_intent(unit_id).unwrap().status(),
+            DestinationIntentStatus::Completed
+        );
+        assert!(state.active_destination_intent_ids().next().is_none());
+    }
+
+    #[test]
+    fn advance_append_consumes_reached_waypoint_then_preserves_later_queue_across_contact() {
+        let unit_id = UnitId::new(1);
+        let first = MicroHexCoord::new(1, 0);
+        let contact = MicroHexCoord::new(2, 0);
+        let second = MicroHexCoord::new(3, 0);
+        let ultimate = MicroHexCoord::new(4, 0);
+        let mut state = friendly_line(4);
+        state
+            .insert_unit(battalion(1, FactionId::SideA, MicroHexCoord::new(0, 0)))
+            .unwrap();
+        assert!(matches!(
+            issue_advance(&mut state, 1, first),
+            CommandResult::DestinationIntentSet { .. }
+        ));
+        assert!(matches!(
+            state.apply_command(&GameCommand::IssueAdvanceTo {
+                unit_id,
+                destination: second,
+                append: true,
+            }),
+            CommandResult::DestinationIntentAppended {
+                waypoint_count: 2,
+                ..
+            }
+        ));
+        assert!(matches!(
+            state.apply_command(&GameCommand::IssueAdvanceTo {
+                unit_id,
+                destination: ultimate,
+                append: true,
+            }),
+            CommandResult::DestinationIntentAppended {
+                waypoint_count: 3,
+                ..
+            }
+        ));
+        assert_eq!(
+            queued_destinations(&state, unit_id),
+            [first, second, ultimate]
+        );
+
+        add_enemy(&mut state, 2, contact);
+        tick_until(&mut state, |state| {
+            state.unit(unit_id).unwrap().position() == first
+                && active_contact(state, unit_id).is_some()
+        });
+
+        assert_eq!(queued_destinations(&state, unit_id), [second, ultimate]);
+        let combat_id = active_contact(&state, unit_id).unwrap();
+        assert_eq!(state.active_combat_at(contact), Some(combat_id));
+        force_victory(&mut state, combat_id);
+        assert_eq!(queued_destinations(&state, unit_id), [second, ultimate]);
+
+        tick_until(&mut state, |state| {
+            state.unit(unit_id).unwrap().position() == second
+        });
+        assert_eq!(queued_destinations(&state, unit_id), [ultimate]);
+
+        tick_until(&mut state, |state| {
+            state.unit(unit_id).unwrap().position() == ultimate
+                && !state.has_active_destination_intent(unit_id)
+        });
+        assert_eq!(
+            state.destination_intent(unit_id).unwrap().status(),
+            DestinationIntentStatus::Completed
+        );
+        assert_eq!(
+            state
+                .destination_intent(unit_id)
+                .and_then(crate::DestinationIntent::ultimate_destination),
+            Some(ultimate)
+        );
+    }
+
+    #[test]
+    fn appended_advance_overrides_frontline_movement_and_may_create_contact() {
+        let unit_id = UnitId::new(1);
+        let contact = MicroHexCoord::new(1, 0);
+        let deployment = MicroHexCoord::new(2, 0);
+        let ultimate = MicroHexCoord::new(3, 0);
+        let source = MovementPlanSource::FrontLine {
+            order_id: FrontLineOrderId::new(7),
+            deployment_revision: 11,
+        };
+        let mut state = friendly_line(3);
+        state
+            .insert_unit(battalion(1, FactionId::SideA, MicroHexCoord::new(0, 0)))
+            .unwrap();
+        assert!(matches!(
+            state.replace_movement_plan(
+                unit_id,
+                deployment,
+                UnitEntryCause::FrontlineDeployment,
+                source,
+            ),
+            CommandResult::MovementPlanReplaced { .. }
+        ));
+        assert!(matches!(
+            state.apply_command(&GameCommand::IssueAdvanceTo {
+                unit_id,
+                destination: ultimate,
+                append: true,
+            }),
+            CommandResult::DestinationIntentSet { .. }
+        ));
+        assert_eq!(queued_destinations(&state, unit_id), [ultimate]);
+        let player_plan = state.order(unit_id).unwrap();
+        assert_eq!(player_plan.source(), MovementPlanSource::Direct);
+        assert_eq!(player_plan.destination(), Some(ultimate));
+        assert_ne!(player_plan.source(), source);
+
+        add_enemy(&mut state, 2, contact);
+        tick_until(&mut state, |state| active_contact(state, unit_id).is_some());
+
+        let combat_id = active_contact(&state, unit_id).unwrap();
+        assert_eq!(state.active_combat_at(contact), Some(combat_id));
+        assert_eq!(*state.destination_contact_submission_count, 1);
+        assert_eq!(queued_destinations(&state, unit_id), [ultimate]);
+        assert!(state.has_active_destination_intent(unit_id));
+    }
+
+    #[test]
+    fn immediate_enemy_contact_uses_existing_combat_once_and_never_enters_peacefully() {
+        let contact = MicroHexCoord::new(1, 0);
+        let destination = MicroHexCoord::new(3, 0);
+        let mut state = friendly_line(3);
+        state
+            .insert_unit(battalion(1, FactionId::SideA, MicroHexCoord::new(0, 0)))
+            .unwrap();
+        add_enemy(&mut state, 2, contact);
+
+        let result = issue_advance(&mut state, 1, destination);
+        let CommandResult::DestinationIntentSet {
+            immediate_contact: Some(contact_result),
+            revision,
+            ..
+        } = result
+        else {
+            panic!("adjacent hostile occupancy should create contact");
+        };
+        let combat_id = contact_result.combat_id.unwrap();
+        assert_eq!(
+            state
+                .destination_intent(UnitId::new(1))
+                .map(crate::DestinationIntent::revision),
+            Some(revision)
+        );
+        assert_eq!(contact_result.defenders, [UnitId::new(2)]);
+        assert_eq!(state.active_combat_at(contact), Some(combat_id));
+        assert_eq!(
+            state.unit(UnitId::new(1)).unwrap().position(),
+            MicroHexCoord::new(0, 0)
+        );
+        assert_eq!(state.occupants_at(contact), [UnitId::new(2)]);
+        assert_eq!(*state.destination_contact_submission_count, 1);
+        assert_eq!(*state.destination_intent_route_search_count, 1);
+
+        state.advance_ticks(3);
+        assert_eq!(active_contact(&state, UnitId::new(1)), Some(combat_id));
+        assert_eq!(*state.destination_contact_submission_count, 1);
+        assert_eq!(*state.destination_intent_route_search_count, 1);
+        assert_eq!(*state.destination_intent_work_count, 0);
+    }
+
+    #[test]
+    fn distant_enemy_yields_only_a_peaceful_prefix_then_current_contact() {
+        let contact = MicroHexCoord::new(2, 0);
+        let destination = MicroHexCoord::new(4, 0);
+        let mut state = friendly_line(4);
+        state
+            .insert_unit(battalion(1, FactionId::SideA, MicroHexCoord::new(0, 0)))
+            .unwrap();
+        add_enemy(&mut state, 2, contact);
+
+        assert!(matches!(
+            issue_advance(&mut state, 1, destination),
+            CommandResult::DestinationIntentSet {
+                immediate_contact: None,
+                ..
+            }
+        ));
+        assert_eq!(
+            state.order(UnitId::new(1)).unwrap().remaining_path(),
+            [MicroHexCoord::new(0, 0), MicroHexCoord::new(1, 0)]
+        );
+        assert!(
+            !state
+                .order(UnitId::new(1))
+                .unwrap()
+                .remaining_path()
+                .contains(&contact)
+        );
+
+        tick_until(&mut state, |state| {
+            active_contact(state, UnitId::new(1)).is_some()
+        });
+
+        assert_eq!(
+            state.unit(UnitId::new(1)).unwrap().position(),
+            MicroHexCoord::new(1, 0)
+        );
+        assert_eq!(state.occupants_at(contact), [UnitId::new(2)]);
+        assert_eq!(*state.destination_contact_submission_count, 1);
+        assert_eq!(*state.destination_intent_route_search_count, 2);
+    }
+
+    #[test]
+    fn vacated_contact_replans_without_phantom_combat() {
+        let contact = MicroHexCoord::new(2, 0);
+        let detour = MicroHexCoord::new(2, 1);
+        let destination = MicroHexCoord::new(4, 0);
+        let mut state = GameState::new(map((0..=4)
+            .map(|q| MicroHexCoord::new(q, 0))
+            .chain([detour])));
+        for q in 0..=4 {
+            state
+                .set_control(
+                    MicroHexCoord::new(q, 0),
+                    TerritorialControl::Controlled(FactionId::SideA),
+                )
+                .unwrap();
+        }
+        state
+            .set_control(detour, TerritorialControl::Controlled(FactionId::SideB))
+            .unwrap();
+        state
+            .insert_unit(battalion(1, FactionId::SideA, MicroHexCoord::new(0, 0)))
+            .unwrap();
+        add_enemy(&mut state, 2, contact);
+        let _ = issue_advance(&mut state, 1, destination);
+        state
+            .enter_unit_coordinate(
+                UnitId::new(2),
+                contact,
+                detour,
+                UnitEntryCause::OrdinaryMovement,
+            )
+            .unwrap();
+
+        tick_until(&mut state, |state| {
+            state.unit(UnitId::new(1)).unwrap().position() == destination
+                && !state.has_active_destination_intent(UnitId::new(1))
+        });
+
+        assert_eq!(*state.destination_contact_submission_count, 0);
+        assert!(state.combats().next().is_none());
+        assert_eq!(
+            state.destination_intent(UnitId::new(1)).unwrap().status(),
+            DestinationIntentStatus::Completed
+        );
+    }
+
+    #[test]
+    fn enemy_entering_a_planned_next_step_starts_contact_from_current_state() {
+        let contact = MicroHexCoord::new(1, 0);
+        let mut state = friendly_line(3);
+        state
+            .insert_unit(battalion(1, FactionId::SideA, MicroHexCoord::new(0, 0)))
+            .unwrap();
+        let _ = issue_advance(&mut state, 1, MicroHexCoord::new(3, 0));
+        add_enemy(&mut state, 2, contact);
+
+        tick_until(&mut state, |state| {
+            active_contact(state, UnitId::new(1)).is_some()
+        });
+
+        assert_eq!(
+            state.unit(UnitId::new(1)).unwrap().position(),
+            MicroHexCoord::new(0, 0)
+        );
+        assert_eq!(state.occupants_at(contact), [UnitId::new(2)]);
+        assert_eq!(*state.destination_contact_submission_count, 1);
+    }
+
+    #[test]
+    fn different_current_defender_replaces_stale_contact_identity() {
+        let contact = MicroHexCoord::new(2, 0);
+        let detour = MicroHexCoord::new(2, 1);
+        let mut state = GameState::new(map((0..=3)
+            .map(|q| MicroHexCoord::new(q, 0))
+            .chain([detour])));
+        for coordinate in state
+            .map()
+            .iter()
+            .map(|tile| tile.coordinate())
+            .collect::<Vec<_>>()
+        {
+            state
+                .set_control(coordinate, TerritorialControl::Controlled(FactionId::SideA))
+                .unwrap();
+        }
+        state
+            .insert_unit(battalion(1, FactionId::SideA, MicroHexCoord::new(0, 0)))
+            .unwrap();
+        add_enemy(&mut state, 2, contact);
+        state
+            .set_control(detour, TerritorialControl::Controlled(FactionId::SideB))
+            .unwrap();
+        let _ = issue_advance(&mut state, 1, MicroHexCoord::new(3, 0));
+        state
+            .enter_unit_coordinate(
+                UnitId::new(2),
+                contact,
+                detour,
+                UnitEntryCause::OrdinaryMovement,
+            )
+            .unwrap();
+        state
+            .insert_unit(battalion(3, FactionId::SideB, contact))
+            .unwrap();
+
+        tick_until(&mut state, |state| {
+            active_contact(state, UnitId::new(1)).is_some()
+        });
+
+        let combat_id = active_contact(&state, UnitId::new(1)).unwrap();
+        assert_eq!(
+            state
+                .combat(combat_id)
+                .unwrap()
+                .defenders()
+                .map(crate::CombatParticipant::unit_id)
+                .collect::<Vec<_>>(),
+            [UnitId::new(3)]
+        );
+    }
+
+    #[test]
+    fn friendly_capacity_blockage_waits_without_attack_or_repath() {
+        let blocked = MicroHexCoord::new(1, 0);
+        let destination = MicroHexCoord::new(2, 0);
+        let mut state = friendly_line(2);
+        state
+            .insert_unit(battalion(1, FactionId::SideA, MicroHexCoord::new(0, 0)))
+            .unwrap();
+        let _ = issue_advance(&mut state, 1, destination);
+        for id in 2..=5 {
+            state
+                .insert_unit(battalion(id, FactionId::SideA, blocked))
+                .unwrap();
+        }
+
+        tick_until(&mut state, |state| {
+            state.order(UnitId::new(1)).is_some_and(|order| {
+                matches!(
+                    order.block_reason(),
+                    Some(MovementBlockReason::OccupiedEdge { coordinate, .. })
+                        if coordinate == blocked
+                )
+            })
+        });
+        let searches = *state.destination_intent_route_search_count;
+        state.advance_ticks(8);
+        assert_eq!(*state.destination_intent_route_search_count, searches);
+        assert_eq!(*state.destination_contact_submission_count, 0);
+        assert_eq!(state.combats().count(), 0);
+        assert!(state.has_active_destination_intent(UnitId::new(1)));
+
+        state.defeat_unit(UnitId::new(2));
+        tick_until(&mut state, |state| {
+            state.unit(UnitId::new(1)).unwrap().position() == destination
+                && !state.has_active_destination_intent(UnitId::new(1))
+        });
+        assert_eq!(
+            state.destination_intent(UnitId::new(1)).unwrap().status(),
+            DestinationIntentStatus::Completed
+        );
+    }
+
+    #[test]
+    fn hostile_control_without_occupancy_captures_through_the_shared_entry_boundary() {
+        let destination = MicroHexCoord::new(1, 0);
+        let mut state = friendly_line(1);
+        state
+            .set_control(
+                destination,
+                TerritorialControl::Controlled(FactionId::SideB),
+            )
+            .unwrap();
+        state
+            .insert_unit(battalion(1, FactionId::SideA, MicroHexCoord::new(0, 0)))
+            .unwrap();
+        let revision = state.control_revision();
+
+        let _ = issue_advance(&mut state, 1, destination);
+        tick_until(&mut state, |state| {
+            !state.has_active_destination_intent(UnitId::new(1))
+        });
+
+        assert_eq!(state.unit(UnitId::new(1)).unwrap().position(), destination);
+        assert_eq!(
+            state.control_at(destination),
+            Some(TerritorialControl::Controlled(FactionId::SideA))
+        );
+        assert_eq!(state.control_revision(), revision + 1);
+        assert_eq!(*state.destination_contact_submission_count, 0);
+    }
+
+    #[test]
+    fn victory_replans_once_from_actual_coordinate_and_continues_to_original_destination() {
+        let contact = MicroHexCoord::new(2, 0);
+        let destination = MicroHexCoord::new(4, 0);
+        let mut state = friendly_line(4);
+        state
+            .insert_unit(battalion(1, FactionId::SideA, MicroHexCoord::new(0, 0)))
+            .unwrap();
+        add_enemy(&mut state, 2, contact);
+        let _ = issue_advance(&mut state, 1, destination);
+        tick_until(&mut state, |state| {
+            active_contact(state, UnitId::new(1)).is_some()
+        });
+        let combat_id = active_contact(&state, UnitId::new(1)).unwrap();
+        let searches_before_victory = *state.destination_intent_route_search_count;
+
+        force_victory(&mut state, combat_id);
+        assert_eq!(state.unit(UnitId::new(1)).unwrap().position(), contact);
+        assert_eq!(
+            state.control_at(contact),
+            Some(TerritorialControl::Controlled(FactionId::SideA))
+        );
+        state.advance_one_tick();
+
+        assert_eq!(
+            *state.destination_intent_route_search_count,
+            searches_before_victory + 1
+        );
+        assert_eq!(
+            state
+                .destination_intent(UnitId::new(1))
+                .and_then(crate::DestinationIntent::ultimate_destination),
+            Some(destination)
+        );
+        assert_eq!(
+            state.order(UnitId::new(1)).unwrap().remaining_path(),
+            [contact, MicroHexCoord::new(3, 0), destination]
+        );
+        tick_until(&mut state, |state| {
+            state.unit(UnitId::new(1)).unwrap().position() == destination
+                && !state.has_active_destination_intent(UnitId::new(1))
+        });
+        assert_eq!(
+            state.destination_intent(UnitId::new(1)).unwrap().status(),
+            DestinationIntentStatus::Completed
+        );
+    }
+
+    #[test]
+    fn victory_at_ultimate_destination_completes_without_an_unnecessary_repath() {
+        let destination = MicroHexCoord::new(1, 0);
+        let mut state = friendly_line(1);
+        state
+            .insert_unit(battalion(1, FactionId::SideA, MicroHexCoord::new(0, 0)))
+            .unwrap();
+        add_enemy(&mut state, 2, destination);
+        let _ = issue_advance(&mut state, 1, destination);
+        let combat_id = active_contact(&state, UnitId::new(1)).unwrap();
+        let searches = *state.destination_intent_route_search_count;
+
+        force_victory(&mut state, combat_id);
+        state.advance_one_tick();
+
+        assert_eq!(state.unit(UnitId::new(1)).unwrap().position(), destination);
+        assert_eq!(*state.destination_intent_route_search_count, searches);
+        assert_eq!(
+            state.destination_intent(UnitId::new(1)).unwrap().status(),
+            DestinationIntentStatus::Completed
+        );
+        assert!(state.active_destination_intent_ids().next().is_none());
+    }
+
+    #[test]
+    fn failed_or_cancelled_contact_terminates_without_repath_or_repeat_attack() {
+        let destination = MicroHexCoord::new(2, 0);
+        let later = MicroHexCoord::new(3, 0);
+        let mut failed = friendly_line(3);
+        failed
+            .insert_unit(battalion(1, FactionId::SideA, MicroHexCoord::new(0, 0)))
+            .unwrap();
+        add_enemy(&mut failed, 2, MicroHexCoord::new(1, 0));
+        let _ = issue_advance(&mut failed, 1, destination);
+        let combat_id = active_contact(&failed, UnitId::new(1)).unwrap();
+        assert!(matches!(
+            failed.apply_command(&GameCommand::IssueAdvanceTo {
+                unit_id: UnitId::new(1),
+                destination: later,
+                append: true,
+            }),
+            CommandResult::DestinationIntentAppended { .. }
+        ));
+        assert_eq!(
+            queued_destinations(&failed, UnitId::new(1)),
+            [destination, later]
+        );
+        let searches = *failed.destination_intent_route_search_count;
+        failed.finish_combat(
+            combat_id,
+            CombatCompletionReason::AttackersLostCombatCapability,
+        );
+        failed.advance_ticks(16);
+        assert_eq!(
+            failed.destination_intent(UnitId::new(1)).unwrap().status(),
+            DestinationIntentStatus::Failed {
+                reason: DestinationIntentFailureReason::CombatFailed { combat_id }
+            }
+        );
+        assert_eq!(*failed.destination_intent_route_search_count, searches);
+        assert_eq!(*failed.destination_contact_submission_count, 1);
+        assert!(queued_destinations(&failed, UnitId::new(1)).is_empty());
+        assert_eq!(
+            failed.control_at(MicroHexCoord::new(1, 0)),
+            Some(TerritorialControl::Controlled(FactionId::SideB))
+        );
+        assert!(failed.active_destination_intent_ids().next().is_none());
+        assert_eq!(failed.units().len(), 2);
+        assert_eq!(
+            failed.unit(UnitId::new(1)).map(Unit::position),
+            Some(MicroHexCoord::new(0, 0))
+        );
+        assert!(
+            failed
+                .order(UnitId::new(1))
+                .is_none_or(|order| !order.status().is_active())
+        );
+
+        let mut cancelled = friendly_line(3);
+        cancelled
+            .insert_unit(battalion(1, FactionId::SideA, MicroHexCoord::new(0, 0)))
+            .unwrap();
+        add_enemy(&mut cancelled, 2, MicroHexCoord::new(1, 0));
+        let _ = issue_advance(&mut cancelled, 1, destination);
+        let combat_id = active_contact(&cancelled, UnitId::new(1)).unwrap();
+        assert!(matches!(
+            cancelled.apply_command(&GameCommand::IssueAdvanceTo {
+                unit_id: UnitId::new(1),
+                destination: later,
+                append: true,
+            }),
+            CommandResult::DestinationIntentAppended { .. }
+        ));
+        let _ = cancelled.apply_command(&GameCommand::CancelCombat { combat_id });
+        assert_eq!(
+            cancelled
+                .destination_intent(UnitId::new(1))
+                .unwrap()
+                .status(),
+            DestinationIntentStatus::Cancelled {
+                reason: DestinationIntentCancellationReason::CombatCancelled { combat_id }
+            }
+        );
+        assert!(queued_destinations(&cancelled, UnitId::new(1)).is_empty());
+        assert!(cancelled.active_destination_intent_ids().next().is_none());
+    }
+
+    #[test]
+    fn engaged_append_preserves_combat_while_replacement_is_rejected_and_halt_clears_queue() {
+        let contact = MicroHexCoord::new(1, 0);
+        let destination = MicroHexCoord::new(2, 0);
+        let later = MicroHexCoord::new(3, 0);
+        let unit_id = UnitId::new(1);
+        let mut state = friendly_line(3);
+        state
+            .insert_unit(battalion(1, FactionId::SideA, MicroHexCoord::new(0, 0)))
+            .unwrap();
+        add_enemy(&mut state, 2, contact);
+        let _ = issue_advance(&mut state, 1, destination);
+        let combat_id = active_contact(&state, unit_id).unwrap();
+        let submissions = *state.destination_contact_submission_count;
+
+        assert!(matches!(
+            state.apply_command(&GameCommand::IssueAdvanceTo {
+                unit_id,
+                destination: later,
+                append: true,
+            }),
+            CommandResult::DestinationIntentAppended {
+                waypoint_count: 2,
+                immediate_contact: None,
+                ..
+            }
+        ));
+        assert_eq!(active_contact(&state, unit_id), Some(combat_id));
+        assert_eq!(state.active_combat_at(contact), Some(combat_id));
+        assert_eq!(*state.destination_contact_submission_count, submissions);
+        assert_eq!(queued_destinations(&state, unit_id), [destination, later]);
+
+        assert_eq!(
+            issue_advance(&mut state, 1, contact),
+            CommandResult::UnitEngaged { unit_id, combat_id }
+        );
+        assert_eq!(queued_destinations(&state, unit_id), [destination, later]);
+
+        assert!(matches!(
+            state.apply_command(&GameCommand::ClearMovementPlan { unit_id }),
+            CommandResult::MovementPlanCleared { .. }
+        ));
+        assert_eq!(
+            state.destination_intent(unit_id).unwrap().status(),
+            DestinationIntentStatus::Cancelled {
+                reason: DestinationIntentCancellationReason::ExplicitStop
+            }
+        );
+        assert!(queued_destinations(&state, unit_id).is_empty());
+        assert_eq!(state.active_combat_at(contact), Some(combat_id));
+        assert_eq!(state.engagement_for_unit(unit_id), Some(combat_id));
+    }
+
+    #[test]
+    fn routing_and_defeat_end_intent_and_recovery_does_not_resurrect_it() {
+        let routed_unit = UnitId::new(1);
+        let mut routed = friendly_line(3);
+        routed
+            .insert_unit(battalion(1, FactionId::SideA, MicroHexCoord::new(0, 0)))
+            .unwrap();
+        add_enemy(&mut routed, 2, MicroHexCoord::new(1, 0));
+        let _ = issue_advance(&mut routed, 1, MicroHexCoord::new(2, 0));
+        assert!(matches!(
+            routed.apply_command(&GameCommand::IssueAdvanceTo {
+                unit_id: routed_unit,
+                destination: MicroHexCoord::new(3, 0),
+                append: true,
+            }),
+            CommandResult::DestinationIntentAppended { .. }
+        ));
+        routed
+            .units
+            .get_mut(&routed_unit)
+            .unwrap()
+            .set_combat_state_for_test(
+                Organisation::new(0),
+                Strength::new(100),
+                UnitDisposition::Routed,
+            );
+        routed.advance_one_tick();
+        assert_eq!(
+            routed.destination_intent(routed_unit).unwrap().status(),
+            DestinationIntentStatus::Failed {
+                reason: DestinationIntentFailureReason::UnitRouted
+            }
+        );
+        assert!(queued_destinations(&routed, routed_unit).is_empty());
+        routed
+            .units
+            .get_mut(&routed_unit)
+            .unwrap()
+            .set_combat_state_for_test(
+                Organisation::new(100),
+                Strength::new(100),
+                UnitDisposition::Active,
+            );
+        routed.advance_ticks(8);
+        assert!(routed.active_destination_intent_ids().next().is_none());
+
+        let defeated_unit = UnitId::new(1);
+        let mut defeated = friendly_line(2);
+        defeated
+            .insert_unit(battalion(1, FactionId::SideA, MicroHexCoord::new(0, 0)))
+            .unwrap();
+        let _ = issue_advance(&mut defeated, 1, MicroHexCoord::new(1, 0));
+        assert!(matches!(
+            defeated.apply_command(&GameCommand::IssueAdvanceTo {
+                unit_id: defeated_unit,
+                destination: MicroHexCoord::new(2, 0),
+                append: true,
+            }),
+            CommandResult::DestinationIntentAppended { .. }
+        ));
+        defeated.defeat_unit(defeated_unit);
+        assert_eq!(
+            defeated.destination_intent(defeated_unit).unwrap().status(),
+            DestinationIntentStatus::Failed {
+                reason: DestinationIntentFailureReason::UnitDefeated
+            }
+        );
+        assert!(queued_destinations(&defeated, defeated_unit).is_empty());
+        assert!(defeated.active_destination_intent_ids().next().is_none());
+    }
+
+    #[test]
+    fn explicit_attack_and_move_supersede_old_destination_but_internal_contact_does_not() {
+        let attack_target = MicroHexCoord::new(0, 1);
+        let mut state = GameState::new(map((0..=3)
+            .map(|q| MicroHexCoord::new(q, 0))
+            .chain([attack_target])));
+        for coordinate in state
+            .map()
+            .iter()
+            .map(|tile| tile.coordinate())
+            .collect::<Vec<_>>()
+        {
+            state
+                .set_control(coordinate, TerritorialControl::Controlled(FactionId::SideA))
+                .unwrap();
+        }
+        state
+            .insert_unit(battalion(1, FactionId::SideA, MicroHexCoord::new(0, 0)))
+            .unwrap();
+        add_enemy(&mut state, 2, attack_target);
+        let _ = issue_advance(&mut state, 1, MicroHexCoord::new(3, 0));
+        let explicit = state.apply_command(&GameCommand::IssueAttackOrder {
+            attacker_ids: vec![UnitId::new(1)],
+            target: attack_target,
+        });
+        assert!(matches!(explicit, CommandResult::AttackOrder(_)));
+        assert_eq!(
+            state.destination_intent(UnitId::new(1)).unwrap().status(),
+            DestinationIntentStatus::Cancelled {
+                reason: DestinationIntentCancellationReason::ReplacedByAttack
+            }
+        );
+
+        let mut movement = friendly_line(3);
+        movement
+            .insert_unit(battalion(1, FactionId::SideA, MicroHexCoord::new(0, 0)))
+            .unwrap();
+        let _ = issue_advance(&mut movement, 1, MicroHexCoord::new(3, 0));
+        assert!(matches!(
+            movement.apply_command(&GameCommand::ReplaceMovementPlan {
+                unit_id: UnitId::new(1),
+                destination: MicroHexCoord::new(2, 0),
+            }),
+            CommandResult::MovementPlanReplaced { .. }
+        ));
+        assert_eq!(
+            movement
+                .destination_intent(UnitId::new(1))
+                .unwrap()
+                .status(),
+            DestinationIntentStatus::Cancelled {
+                reason: DestinationIntentCancellationReason::ReplacedByMovement
+            }
+        );
+    }
+
+    #[test]
+    fn two_contacts_are_discovered_independently_with_a_fresh_leg_after_each_victory() {
+        let first = MicroHexCoord::new(2, 0);
+        let second = MicroHexCoord::new(4, 0);
+        let destination = MicroHexCoord::new(5, 0);
+        let mut state = friendly_line(5);
+        state
+            .insert_unit(battalion(1, FactionId::SideA, MicroHexCoord::new(0, 0)))
+            .unwrap();
+        add_enemy(&mut state, 2, first);
+        add_enemy(&mut state, 3, second);
+        let _ = issue_advance(&mut state, 1, destination);
+
+        tick_until(&mut state, |state| {
+            active_contact(state, UnitId::new(1)).is_some()
+        });
+        let first_combat = active_contact(&state, UnitId::new(1)).unwrap();
+        force_victory(&mut state, first_combat);
+        state.advance_one_tick();
+        assert_eq!(
+            state.order(UnitId::new(1)).unwrap().remaining_path(),
+            [first, MicroHexCoord::new(3, 0)]
+        );
+
+        tick_until(&mut state, |state| {
+            active_contact(state, UnitId::new(1)).is_some_and(|id| id != first_combat)
+        });
+        let second_combat = active_contact(&state, UnitId::new(1)).unwrap();
+        force_victory(&mut state, second_combat);
+        state.advance_one_tick();
+        tick_until(&mut state, |state| {
+            state.unit(UnitId::new(1)).unwrap().position() == destination
+                && !state.has_active_destination_intent(UnitId::new(1))
+        });
+
+        assert_eq!(*state.destination_contact_submission_count, 2);
+        assert_eq!(
+            state.destination_intent(UnitId::new(1)).unwrap().status(),
+            DestinationIntentStatus::Completed
+        );
+        assert_ne!(first_combat, second_combat);
+    }
+
+    #[test]
+    fn group_advance_uses_stable_per_unit_intents_and_only_ready_members() {
+        let target = MicroHexCoord::new(0, 0);
+        let neighbours = target.checked_neighbours().unwrap();
+        let mut coordinates = neighbours.to_vec();
+        coordinates.push(target);
+        let mut state = GameState::new(map(coordinates));
+        for coordinate in neighbours {
+            state
+                .set_control(coordinate, TerritorialControl::Controlled(FactionId::SideA))
+                .unwrap();
+        }
+        state
+            .insert_unit(battalion(3, FactionId::SideA, neighbours[0]))
+            .unwrap();
+        state
+            .insert_unit(battalion(1, FactionId::SideA, neighbours[1]))
+            .unwrap();
+        state
+            .insert_unit(battalion(2, FactionId::SideA, neighbours[2]))
+            .unwrap();
+        state
+            .units
+            .get_mut(&UnitId::new(2))
+            .unwrap()
+            .set_combat_state_for_test(
+                Organisation::new(0),
+                Strength::new(100),
+                UnitDisposition::Routed,
+            );
+        add_enemy(&mut state, 10, target);
+
+        let CommandResult::GroupAreaAdvance(result) =
+            state.apply_command(&GameCommand::IssueGroupAreaAdvance {
+                unit_ids: vec![
+                    UnitId::new(3),
+                    UnitId::new(2),
+                    UnitId::new(1),
+                    UnitId::new(3),
+                ],
+                target,
+                append: false,
+            })
+        else {
+            panic!("group advance result expected");
+        };
+
+        assert_eq!(
+            result
+                .assigned
+                .iter()
+                .map(|assignment| assignment.unit_id)
+                .collect::<Vec<_>>(),
+            [UnitId::new(1), UnitId::new(3)]
+        );
+        assert!(
+            result
+                .unassigned
+                .iter()
+                .any(|failure| failure.unit_id == UnitId::new(2))
+        );
+        assert_eq!(
+            state.active_destination_intent_ids().collect::<Vec<_>>(),
+            [UnitId::new(1), UnitId::new(3)]
+        );
+        let combat_id = active_contact(&state, UnitId::new(1)).unwrap();
+        assert_eq!(active_contact(&state, UnitId::new(3)), Some(combat_id));
+        assert_eq!(
+            state.combat(combat_id).unwrap().status(),
+            CombatStatus::Active
+        );
+    }
+
+    #[test]
+    fn group_advance_append_preserves_stable_independent_unit_queues() {
+        let coordinates = (-4_i32..=4).flat_map(|q| {
+            (-4_i32..=4)
+                .filter_map(move |r| ((-q - r).abs() <= 4).then_some(MicroHexCoord::new(q, r)))
+        });
+        let mut state = GameState::new(map(coordinates));
+        for coordinate in state
+            .map()
+            .iter()
+            .map(|tile| tile.coordinate())
+            .collect::<Vec<_>>()
+        {
+            state
+                .set_control(coordinate, TerritorialControl::Controlled(FactionId::SideA))
+                .unwrap();
+        }
+        state
+            .insert_unit(battalion(3, FactionId::SideA, MicroHexCoord::new(-4, 0)))
+            .unwrap();
+        state
+            .insert_unit(battalion(1, FactionId::SideA, MicroHexCoord::new(-4, 1)))
+            .unwrap();
+
+        let CommandResult::GroupAreaAdvance(first) =
+            state.apply_command(&GameCommand::IssueGroupAreaAdvance {
+                unit_ids: vec![UnitId::new(3), UnitId::new(1), UnitId::new(3)],
+                target: MicroHexCoord::new(-1, 0),
+                append: false,
+            })
+        else {
+            panic!("initial group advance result expected");
+        };
+        assert!(first.unassigned.is_empty(), "{first:?}");
+        let first_assignments = first
+            .assigned
+            .iter()
+            .map(|assignment| (assignment.unit_id, assignment.destination))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            first_assignments
+                .iter()
+                .map(|(unit_id, _)| *unit_id)
+                .collect::<Vec<_>>(),
+            [UnitId::new(1), UnitId::new(3)]
+        );
+
+        let CommandResult::GroupAreaAdvance(appended) =
+            state.apply_command(&GameCommand::IssueGroupAreaAdvance {
+                unit_ids: vec![UnitId::new(3), UnitId::new(1), UnitId::new(1)],
+                target: MicroHexCoord::new(2, 0),
+                append: true,
+            })
+        else {
+            panic!("appended group advance result expected");
+        };
+        assert!(appended.unassigned.is_empty(), "{appended:?}");
+        assert_eq!(
+            appended
+                .assigned
+                .iter()
+                .map(|assignment| assignment.unit_id)
+                .collect::<Vec<_>>(),
+            [UnitId::new(1), UnitId::new(3)]
+        );
+        for assignment in appended.assigned {
+            assert!(matches!(
+                assignment.result.as_ref(),
+                CommandResult::DestinationIntentAppended {
+                    unit_id,
+                    destination,
+                    waypoint_count: 2,
+                    ..
+                } if *unit_id == assignment.unit_id && *destination == assignment.destination
+            ));
+            let first_destination = first_assignments
+                .iter()
+                .find_map(|(unit_id, destination)| {
+                    (*unit_id == assignment.unit_id).then_some(*destination)
+                })
+                .unwrap();
+            assert_eq!(
+                queued_destinations(&state, assignment.unit_id),
+                [first_destination, assignment.destination]
+            );
+            assert_eq!(
+                state
+                    .destination_intent(assignment.unit_id)
+                    .unwrap()
+                    .source(),
+                crate::DestinationIntentSource::GroupArea
+            );
+        }
+    }
+
+    #[test]
+    fn one_group_contact_does_not_freeze_a_clear_route_peer() {
+        let target = MicroHexCoord::new(0, 0);
+        let lower_start = MicroHexCoord::new(-2, 0);
+        let contact = MicroHexCoord::new(-1, 0);
+        let upper_start = MicroHexCoord::new(0, -2);
+        let upper_middle = MicroHexCoord::new(0, -1);
+        let mut map = MicroHexMap::new();
+        for (coordinate, terrain) in [
+            (target, TerrainClass::Plains),
+            (lower_start, TerrainClass::Plains),
+            (contact, TerrainClass::Hills),
+            (upper_start, TerrainClass::Plains),
+            (upper_middle, TerrainClass::Plains),
+        ] {
+            map.insert(MicroHexTile::new(
+                coordinate,
+                terrain,
+                Elevation::new(0),
+                true,
+            ))
+            .unwrap();
+        }
+        let mut state = GameState::new(map);
+        for coordinate in [target, lower_start, upper_start, upper_middle] {
+            state
+                .set_control(coordinate, TerritorialControl::Controlled(FactionId::SideA))
+                .unwrap();
+        }
+        state
+            .insert_unit(battalion(1, FactionId::SideA, lower_start))
+            .unwrap();
+        state
+            .insert_unit(battalion(3, FactionId::SideA, upper_start))
+            .unwrap();
+        add_enemy(&mut state, 10, contact);
+
+        let CommandResult::GroupAreaAdvance(result) =
+            state.apply_command(&GameCommand::IssueGroupAreaAdvance {
+                unit_ids: vec![UnitId::new(3), UnitId::new(1)],
+                target,
+                append: false,
+            })
+        else {
+            panic!("group advance result expected");
+        };
+        assert_eq!(
+            result
+                .assigned
+                .iter()
+                .map(|assignment| assignment.unit_id)
+                .collect::<Vec<_>>(),
+            [UnitId::new(1), UnitId::new(3)]
+        );
+        assert!(active_contact(&state, UnitId::new(1)).is_some());
+        assert!(active_contact(&state, UnitId::new(3)).is_none());
+        assert!(
+            state
+                .order(UnitId::new(3))
+                .is_some_and(|order| order.status().is_active())
+        );
+
+        state.advance_ticks(3);
+
+        assert!(active_contact(&state, UnitId::new(1)).is_some());
+        assert!(
+            state
+                .order(UnitId::new(3))
+                .and_then(crate::MovementPlan::active_route)
+                .is_some_and(|leg| leg.progress_ticks().value() == 3)
+        );
+        assert_eq!(*state.destination_contact_submission_count, 1);
+    }
+
+    #[test]
+    fn all_physical_hq_echelons_append_move_only_and_hostile_blockage_never_attacks() {
+        let labels = ["Regiment", "Brigade", "Division", "Corps"];
+        let mut coordinates = Vec::new();
+        for index in 0_i32..4 {
+            for offset in 0_i32..4 {
+                coordinates.push(MicroHexCoord::new(index * 10 + offset, 0));
+            }
+        }
+        let mut state = GameState::new(map(coordinates));
+        for (index, label) in labels.into_iter().enumerate() {
+            let id = u32::try_from(index + 1).unwrap();
+            let base = i32::try_from(index).unwrap() * 10;
+            let origin = MicroHexCoord::new(base, 0);
+            let first = MicroHexCoord::new(base + 1, 0);
+            let second = MicroHexCoord::new(base + 2, 0);
+            let hostile = MicroHexCoord::new(base + 3, 0);
+            for coordinate in [origin, first, second] {
+                state
+                    .set_control(coordinate, TerritorialControl::Controlled(FactionId::SideA))
+                    .unwrap();
+            }
+            state
+                .insert_unit(headquarters(id, origin))
+                .unwrap_or_else(|error| panic!("{label} HQ placement failed: {error}"));
+            assert!(matches!(
+                issue_advance(&mut state, id, first),
+                CommandResult::MovementPlanReplaced { .. }
+            ));
+            assert!(matches!(
+                state.apply_command(&GameCommand::IssueAdvanceTo {
+                    unit_id: UnitId::new(id),
+                    destination: second,
+                    append: true,
+                }),
+                CommandResult::MovementWaypointAppended {
+                    waypoint_count: 2,
+                    ..
+                }
+            ));
+            assert_eq!(
+                state
+                    .order(UnitId::new(id))
+                    .unwrap()
+                    .waypoints()
+                    .map(crate::MovementWaypoint::coordinate)
+                    .collect::<Vec<_>>(),
+                [first, second],
+                "{label} HQ"
+            );
+            add_enemy(&mut state, id + 100, hostile);
+            assert!(matches!(
+                state.apply_command(&GameCommand::IssueAdvanceTo {
+                    unit_id: UnitId::new(id),
+                    destination: hostile,
+                    append: true,
+                }),
+                CommandResult::EnemyOccupiedDestination { .. }
+            ));
+            assert_eq!(
+                state.order(UnitId::new(id)).unwrap().destination(),
+                Some(second)
+            );
+        }
+        assert!(state.destination_intents().next().is_none());
+        assert!(state.combats().next().is_none());
+
+        let mut blocked = friendly_line(2);
+        blocked
+            .insert_unit(headquarters(1, MicroHexCoord::new(0, 0)))
+            .unwrap();
+        assert!(matches!(
+            issue_advance(&mut blocked, 1, MicroHexCoord::new(2, 0)),
+            CommandResult::MovementPlanReplaced { .. }
+        ));
+        add_enemy(&mut blocked, 2, MicroHexCoord::new(1, 0));
+        tick_until(&mut blocked, |state| {
+            state
+                .order(UnitId::new(1))
+                .is_some_and(|order| order.status() == OrderStatus::Blocked)
+        });
+        assert!(blocked.destination_intents().next().is_none());
+        assert!(blocked.combats().next().is_none());
+
+        let mut grouped = friendly_line(2);
+        grouped
+            .insert_unit(headquarters(1, MicroHexCoord::new(0, 0)))
+            .unwrap();
+        let CommandResult::GroupAreaAdvance(result) =
+            grouped.apply_command(&GameCommand::IssueGroupAreaAdvance {
+                unit_ids: vec![UnitId::new(1)],
+                target: MicroHexCoord::new(2, 0),
+                append: false,
+            })
+        else {
+            panic!("group-area advance result expected");
+        };
+        assert_eq!(
+            result
+                .assigned
+                .iter()
+                .map(|assignment| assignment.unit_id)
+                .collect::<Vec<_>>(),
+            [UnitId::new(1)],
+            "{result:?}"
+        );
+        let plan = grouped.order(UnitId::new(1)).unwrap();
+        assert_eq!(plan.source(), MovementPlanSource::GroupArea);
+        assert_eq!(
+            plan.front_entry_cause(),
+            Some(UnitEntryCause::GroupMovement)
+        );
+        assert!(grouped.destination_intents().next().is_none());
+        assert!(grouped.combats().next().is_none());
+    }
+
+    #[test]
+    fn settled_and_unrelated_movement_do_not_repath_active_or_completed_intents() {
+        let distant_origin = MicroHexCoord::new(20, 0);
+        let distant_destination = MicroHexCoord::new(21, 0);
+        let mut state = GameState::new(map((0..=2)
+            .map(|q| MicroHexCoord::new(q, 0))
+            .chain([distant_origin, distant_destination])));
+        for coordinate in state
+            .map()
+            .iter()
+            .map(|tile| tile.coordinate())
+            .collect::<Vec<_>>()
+        {
+            state
+                .set_control(coordinate, TerritorialControl::Controlled(FactionId::SideA))
+                .unwrap();
+        }
+        state
+            .insert_unit(battalion(1, FactionId::SideA, MicroHexCoord::new(0, 0)))
+            .unwrap();
+        state
+            .insert_unit(battalion(2, FactionId::SideA, distant_origin))
+            .unwrap();
+        let _ = issue_advance(&mut state, 1, MicroHexCoord::new(2, 0));
+        let searches = *state.destination_intent_route_search_count;
+        let _ = state.apply_command(&GameCommand::ReplaceMovementPlan {
+            unit_id: UnitId::new(2),
+            destination: distant_destination,
+        });
+        state.advance_ticks(4);
+        assert_eq!(*state.destination_intent_route_search_count, searches);
+
+        tick_until(&mut state, |state| {
+            !state.has_active_destination_intent(UnitId::new(1))
+        });
+        let searches = *state.destination_intent_route_search_count;
+        let work = *state.destination_intent_work_count;
+        state.advance_ticks(32);
+        assert_eq!(*state.destination_intent_route_search_count, searches);
+        assert_eq!(*state.destination_intent_work_count, work);
+        assert!(state.active_destination_intent_ids().next().is_none());
+    }
+}
+
+#[cfg(test)]
+mod combat_tests {
+    use super::GameState;
+    use crate::frontline::FrontLineDeploymentStamps;
+    use crate::orders::UnitEntryCause;
+    use crate::{
+        AttackOrderStatus, AttackUnitFailureReason, CombatParticipant, CombatStatus, CommandResult,
+        FactionId, FormationId, FormationKind, FormationRecord, FrontLineEdge, FrontLineOrder,
+        FrontLineOrderId, FrontLineUnitAssignment, GameCommand, HexDirection, MovementPlanSource,
+        MovementProfile, OobStructuralPolicy, OrderOfBattleDefinition, ParticipantState, SimTick,
+        Unit, UnitDisposition, UnitId, UnitRole, build_provisional_scenario,
+    };
+    use ech_core::{
+        Elevation, MicroHexCoord, MicroHexMap, MicroHexTile, SyntheticMapConfig, TerrainClass,
+        generate_synthetic_map,
+    };
 
     fn map(coords: impl IntoIterator<Item = MicroHexCoord>) -> MicroHexMap {
         let mut map = MicroHexMap::new();
@@ -7463,6 +11508,84 @@ mod combat_tests {
             .insert_unit(unit(2, FactionId::SideB, target))
             .unwrap();
         state
+    }
+
+    fn install_two_battalion_oob(state: &mut GameState) {
+        let formations = [
+            FormationRecord::new(
+                FormationId::new(100),
+                FormationKind::Regiment,
+                FactionId::SideA,
+                "Side A Regiment",
+                None,
+                0,
+                None,
+                None,
+                true,
+            ),
+            FormationRecord::new(
+                FormationId::new(101),
+                FormationKind::BattalionFormation,
+                FactionId::SideA,
+                "Side A Battalion",
+                Some(FormationId::new(100)),
+                0,
+                Some(UnitId::new(1)),
+                None,
+                true,
+            ),
+            FormationRecord::new(
+                FormationId::new(200),
+                FormationKind::Regiment,
+                FactionId::SideB,
+                "Side B Regiment",
+                None,
+                1,
+                None,
+                None,
+                true,
+            ),
+            FormationRecord::new(
+                FormationId::new(102),
+                FormationKind::BattalionFormation,
+                FactionId::SideA,
+                "Side A Reserve Battalion",
+                Some(FormationId::new(100)),
+                1,
+                Some(UnitId::new(3)),
+                None,
+                true,
+            ),
+            FormationRecord::new(
+                FormationId::new(201),
+                FormationKind::BattalionFormation,
+                FactionId::SideB,
+                "Side B Battalion",
+                Some(FormationId::new(200)),
+                0,
+                Some(UnitId::new(2)),
+                None,
+                true,
+            ),
+            FormationRecord::new(
+                FormationId::new(202),
+                FormationKind::BattalionFormation,
+                FactionId::SideB,
+                "Side B Reserve Battalion",
+                Some(FormationId::new(200)),
+                1,
+                Some(UnitId::new(4)),
+                None,
+                true,
+            ),
+        ];
+        state
+            .install_order_of_battle(OrderOfBattleDefinition {
+                policy: OobStructuralPolicy::provisional(),
+                formations: formations.into(),
+                operational_assignments: Vec::new(),
+            })
+            .expect("the two-battalion lifecycle fixture has a valid OOB");
     }
 
     fn attack(state: &mut GameState, ids: Vec<UnitId>) -> crate::AttackOrderResult {
@@ -7644,13 +11767,39 @@ mod combat_tests {
     #[test]
     fn no_retreat_marks_unit_defeated_but_preserves_identity() {
         let target = MicroHexCoord::new(0, 0);
-        let mut state = GameState::new(map([target, MicroHexCoord::new(-1, 0)]));
+        let attacker_origin = MicroHexCoord::new(-1, 0);
+        let side_a_reserve = MicroHexCoord::new(-2, 0);
+        let side_b_reserve = MicroHexCoord::new(2, 0);
+        let mut state = GameState::new(map([
+            target,
+            attacker_origin,
+            side_a_reserve,
+            side_b_reserve,
+        ]));
+        for (coordinate, faction) in [
+            (attacker_origin, FactionId::SideA),
+            (side_a_reserve, FactionId::SideA),
+            (target, FactionId::SideB),
+            (side_b_reserve, FactionId::SideB),
+        ] {
+            state
+                .set_control(coordinate, crate::TerritorialControl::Controlled(faction))
+                .unwrap();
+        }
         state
-            .insert_unit(unit(1, FactionId::SideA, MicroHexCoord::new(-1, 0)))
+            .insert_unit(unit(1, FactionId::SideA, attacker_origin))
             .unwrap();
         state
             .insert_unit(unit(2, FactionId::SideB, target))
             .unwrap();
+        state
+            .insert_unit(unit(3, FactionId::SideA, side_a_reserve))
+            .unwrap();
+        state
+            .insert_unit(unit(4, FactionId::SideB, side_b_reserve))
+            .unwrap();
+        install_two_battalion_oob(&mut state);
+        let unit_count = state.units().len();
         state
             .units
             .get_mut(&UnitId::new(2))
@@ -7658,11 +11807,205 @@ mod combat_tests {
             .apply_combat_losses(99, 0);
         attack(&mut state, vec![UnitId::new(1)]);
         state.advance_ticks(4);
+        let defeated = state.unit(UnitId::new(2)).unwrap();
+        assert_eq!(defeated.disposition(), UnitDisposition::Defeated);
+        assert!(!defeated.is_on_map());
+        assert_eq!(defeated.position(), target);
+        assert_eq!(state.units().len(), unit_count);
         assert_eq!(
-            state.unit(UnitId::new(2)).unwrap().disposition(),
-            UnitDisposition::Defeated
+            state
+                .oob()
+                .battalion_formation_for_unit(UnitId::new(2))
+                .map(FormationRecord::id),
+            Some(FormationId::new(201))
         );
         assert_eq!(state.occupants_at(target), [UnitId::new(1)]);
+        assert!(
+            state
+                .order(UnitId::new(2))
+                .is_none_or(|order| !order.status().is_active())
+        );
+        assert!(
+            state
+                .destination_intent(UnitId::new(2))
+                .is_none_or(
+                    |intent| intent.status().is_terminal() && intent.destinations().count() == 0
+                )
+        );
+        assert!(
+            !state
+                .active_movement_order_ids()
+                .any(|id| id == UnitId::new(2))
+        );
+        assert!(
+            !state
+                .active_destination_intent_ids()
+                .any(|id| id == UnitId::new(2))
+        );
+        assert_eq!(state.engagement_for_unit(UnitId::new(2)), None);
+        assert!(!state.recovery_candidates().any(|id| id == UnitId::new(2)));
+        assert!(
+            !state
+                .front_line_assignment_by_unit
+                .contains_key(&UnitId::new(2))
+        );
+        assert!(state.active_combat_at(target).is_none());
+    }
+
+    #[test]
+    fn defeat_releases_frontline_claim_route_and_active_indexes_immediately() {
+        let origin = MicroHexCoord::new(-2, 0);
+        let deployment = MicroHexCoord::new(-1, 0);
+        let opposing = MicroHexCoord::new(0, 0);
+        let unit_id = UnitId::new(2);
+        let order_id = FrontLineOrderId::new(7);
+        let mut state = GameState::new(map([origin, deployment, opposing]));
+        for coordinate in [origin, deployment] {
+            state
+                .set_control(
+                    coordinate,
+                    crate::TerritorialControl::Controlled(FactionId::SideB),
+                )
+                .unwrap();
+        }
+        state
+            .set_control(
+                opposing,
+                crate::TerritorialControl::Controlled(FactionId::SideA),
+            )
+            .unwrap();
+        state
+            .insert_unit(unit(2, FactionId::SideB, origin))
+            .unwrap();
+
+        let edge = FrontLineEdge::new(deployment, opposing, HexDirection::East);
+        let mut front_line = FrontLineOrder::new(
+            order_id,
+            FactionId::SideB,
+            FormationId::new(200),
+            vec![edge],
+            SimTick::ZERO,
+        );
+        assert!(front_line.replace_deployment(
+            vec![unit_id],
+            vec![FrontLineUnitAssignment::new(unit_id, deployment, 0)],
+            Vec::new(),
+            FrontLineDeploymentStamps {
+                order: 1,
+                control: state.control_revision(),
+                operational: 1,
+            },
+            None,
+        ));
+        state.front_line_orders.insert(order_id, front_line);
+        state
+            .front_line_assignment_by_unit
+            .insert(unit_id, order_id);
+        assert!(matches!(
+            state.replace_movement_plan(
+                unit_id,
+                deployment,
+                UnitEntryCause::FrontlineDeployment,
+                MovementPlanSource::FrontLine {
+                    order_id,
+                    deployment_revision: 1,
+                },
+            ),
+            CommandResult::MovementPlanReplaced { .. }
+        ));
+
+        state.defeat_unit(unit_id);
+
+        assert!(!state.unit(unit_id).unwrap().is_on_map());
+        assert!(!state.front_line_assignment_by_unit.contains_key(&unit_id));
+        assert!(
+            state
+                .front_line_order(order_id)
+                .unwrap()
+                .deployment()
+                .unit_ids()
+                .is_empty()
+        );
+        assert!(
+            state
+                .order(unit_id)
+                .is_some_and(|order| !order.status().is_active())
+        );
+        assert!(!state.active_movement_order_ids().any(|id| id == unit_id));
+        assert!(
+            !state
+                .active_destination_intent_ids()
+                .any(|id| id == unit_id)
+        );
+        assert!(!state.recovery_candidates().any(|id| id == unit_id));
+
+        let unit_revision = state.unit_state_revision();
+        let deployment_revision = state
+            .front_line_order(order_id)
+            .unwrap()
+            .deployment()
+            .revision();
+        state.defeat_unit(unit_id);
+        assert_eq!(state.unit_state_revision(), unit_revision);
+        assert_eq!(
+            state
+                .front_line_order(order_id)
+                .unwrap()
+                .deployment()
+                .revision(),
+            deployment_revision
+        );
+    }
+
+    #[test]
+    fn defeated_headquarters_is_removed_from_positioning_and_movement_work() {
+        let mut state = build_provisional_scenario(
+            generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap(),
+        )
+        .unwrap();
+        let unit_id = UnitId::new(1090);
+        let formation_id = FormationId::new(110);
+        let faction = state.unit(unit_id).unwrap().faction();
+        let candidates = state
+            .control()
+            .filter_map(|(coordinate, control)| {
+                (control == crate::TerritorialControl::Controlled(faction)
+                    && coordinate != state.unit(unit_id).unwrap().position())
+                .then_some(coordinate)
+            })
+            .collect::<Vec<_>>();
+        let destination = candidates
+            .into_iter()
+            .find(|destination| {
+                matches!(
+                    state.apply_command(&GameCommand::IssueAdvanceTo {
+                        unit_id,
+                        destination: *destination,
+                        append: false,
+                    }),
+                    CommandResult::MovementPlanReplaced { .. }
+                )
+            })
+            .expect("the provisional Division HQ has a friendly movement destination");
+        assert_eq!(
+            state.headquarters_manual_preference(formation_id),
+            Some(destination)
+        );
+        state.pending_headquarters_positioning.insert(formation_id);
+
+        state.defeat_unit(unit_id);
+        state.advance_one_tick();
+
+        assert!(!state.unit(unit_id).unwrap().is_on_map());
+        assert_eq!(state.headquarters_manual_preference(formation_id), None);
+        assert!(!state.headquarters_positioning_is_pending(formation_id));
+        assert!(
+            state
+                .order(unit_id)
+                .is_some_and(|order| !order.status().is_active())
+        );
+        assert!(!state.active_movement_order_ids().any(|id| id == unit_id));
+        assert!(!state.recovery_candidates().any(|id| id == unit_id));
     }
 
     #[test]

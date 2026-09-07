@@ -173,11 +173,13 @@ pub(crate) struct RouteArrowConfig {
     pub(crate) counter_clearance: f32,
     pub(crate) marker_clearance: f32,
     pub(crate) waypoint_marker_size: f32,
+    pub(crate) destination_marker_size: f32,
     pub(crate) preview_colour: Color,
     pub(crate) waiting_colour: Color,
     pub(crate) moving_colour: Color,
     pub(crate) blocked_colour: Color,
     pub(crate) queued_colour: Color,
+    pub(crate) destination_colour: Color,
     pub(crate) medium_colour: Color,
     pub(crate) subdued_colour: Color,
 }
@@ -191,11 +193,13 @@ impl Default for RouteArrowConfig {
             counter_clearance: 0.78,
             marker_clearance: 0.035,
             waypoint_marker_size: 0.26,
+            destination_marker_size: 0.46,
             preview_colour: Color::srgb(0.3, 0.82, 1.0),
             waiting_colour: Color::srgb(1.0, 0.78, 0.2),
             moving_colour: Color::srgb(0.2, 0.95, 0.45),
             blocked_colour: Color::srgb(1.0, 0.18, 0.12),
             queued_colour: Color::srgb(0.55, 0.92, 1.0),
+            destination_colour: Color::srgb(1.0, 0.9, 0.42),
             medium_colour: Color::srgb(0.35, 0.78, 0.55),
             subdued_colour: Color::srgba(0.45, 0.65, 0.5, 0.72),
         }
@@ -212,6 +216,9 @@ impl RouteArrowConfig {
         }
         if !self.waypoint_marker_size.is_finite() || self.waypoint_marker_size <= 0.0 {
             return Err("waypoint marker size must be positive");
+        }
+        if !self.destination_marker_size.is_finite() || self.destination_marker_size <= 0.0 {
+            return Err("destination marker size must be positive");
         }
         for (name, value) in [
             ("route clearance", self.route_clearance),
@@ -301,10 +308,19 @@ enum RouteLayerKind {
     SelectedActive,
     SelectedQueued,
     SelectedWaypoints,
+    SelectedIntentWaypoints,
+    SelectedDestination,
     SelectedBlocked,
     FormationActive,
     LocalActive,
     LocalBlocked,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct SelectedDestinationStamp {
+    unit_id: UnitId,
+    revision: u64,
+    destinations: Vec<MicroHexCoord>,
 }
 
 #[derive(Resource)]
@@ -314,6 +330,7 @@ struct RouteArrowMaterials {
     moving: Handle<StandardMaterial>,
     blocked: Handle<StandardMaterial>,
     queued: Handle<StandardMaterial>,
+    destination: Handle<StandardMaterial>,
     medium: Handle<StandardMaterial>,
     subdued: Handle<StandardMaterial>,
 }
@@ -357,6 +374,7 @@ struct RouteArrowStamp {
     selected_formations: Vec<ech_sim::FormationId>,
     preview_path: Vec<MicroHexCoord>,
     permitted_plans: Vec<(UnitId, u64, MicroHexCoord, OrderStatus)>,
+    selected_destinations: Vec<SelectedDestinationStamp>,
     occupancy_revision: u64,
     map_revision: u64,
     movement_rule_revision: u64,
@@ -435,6 +453,7 @@ fn setup_movement_presentation(
         moving: route_material(&mut materials, config.moving_colour),
         blocked: route_material(&mut materials, config.blocked_colour),
         queued: route_material(&mut materials, config.queued_colour),
+        destination: route_material(&mut materials, config.destination_colour),
         medium: route_material(&mut materials, config.medium_colour),
         subdued: route_material(&mut materials, config.subdued_colour),
     };
@@ -675,6 +694,7 @@ fn update_route_arrows(
             ))
         })
         .collect::<Vec<_>>();
+    let selected_destinations = selected_destination_stamps(state, &selection);
     let stamp = RouteArrowStamp {
         policy: *display_policy,
         locally_controlled_factions: (
@@ -685,6 +705,7 @@ fn update_route_arrows(
         selected_formations: formation_selection.iter().collect(),
         preview_path: preview_path.clone(),
         permitted_plans,
+        selected_destinations: selected_destinations.clone(),
         occupancy_revision: state.occupancy_revision(),
         map_revision: state.map_revision(),
         movement_rule_revision: state.movement_rule_revision(),
@@ -726,11 +747,28 @@ fn update_route_arrows(
     let mut selected_active = RouteMeshData::default();
     let mut selected_queued = RouteMeshData::default();
     let mut selected_waypoints = RouteMeshData::default();
+    let mut selected_intent_waypoints = RouteMeshData::default();
+    let mut selected_destinations_geometry = RouteMeshData::default();
     let mut selected_blocked = RouteMeshData::default();
     let mut formation_active = RouteMeshData::default();
     let mut local_active = RouteMeshData::default();
     let mut local_blocked = RouteMeshData::default();
     let mut selected_status = None;
+
+    let selected_destination_units = selected_destinations
+        .iter()
+        .map(|stamp| stamp.unit_id)
+        .collect::<BTreeSet<_>>();
+    for stamp in &selected_destinations {
+        append_destination_intent_markers(
+            state,
+            &stamp.destinations,
+            &config,
+            &mut selected_waypoints,
+            &mut selected_intent_waypoints,
+            &mut selected_destinations_geometry,
+        );
+    }
 
     let visible_plans = cache
         .stamp
@@ -764,7 +802,14 @@ fn update_route_arrows(
             }
             let queued = connected_queued_coordinates(&display.legs);
             append_route_ribbon(state, &queued, &config, false, true, &mut selected_queued);
-            append_waypoint_markers(state, &display.waypoints, &config, &mut selected_waypoints);
+            if !selected_destination_units.contains(&unit_id) {
+                append_waypoint_markers(
+                    state,
+                    &display.waypoints,
+                    &config,
+                    &mut selected_waypoints,
+                );
+            }
             if let Some(blocked) = display.blocked_endpoint {
                 append_blocked_marker(state, blocked, &config, &mut selected_blocked);
             }
@@ -818,6 +863,16 @@ fn update_route_arrows(
             route_materials.queued.clone(),
         ),
         (
+            RouteLayerKind::SelectedIntentWaypoints,
+            selected_intent_waypoints,
+            route_materials.subdued.clone(),
+        ),
+        (
+            RouteLayerKind::SelectedDestination,
+            selected_destinations_geometry,
+            route_materials.destination.clone(),
+        ),
+        (
             RouteLayerKind::SelectedBlocked,
             selected_blocked,
             route_materials.blocked.clone(),
@@ -848,6 +903,27 @@ fn update_route_arrows(
             material,
         );
     }
+}
+
+fn selected_destination_stamps(
+    state: &GameState,
+    selection: &MapSelection,
+) -> Vec<SelectedDestinationStamp> {
+    selection
+        .units()
+        .iter()
+        .filter_map(|unit_id| {
+            let intent = state.destination_intent(unit_id)?;
+            let destinations = intent.destinations().collect::<Vec<_>>();
+            (intent.status().is_active() && !destinations.is_empty()).then_some(
+                SelectedDestinationStamp {
+                    unit_id,
+                    revision: intent.revision(),
+                    destinations,
+                },
+            )
+        })
+        .collect()
 }
 
 fn route_arrow_needs_rebuild(
@@ -1130,6 +1206,59 @@ fn append_waypoint_markers(
     }
 }
 
+fn append_destination_intent_markers(
+    state: &GameState,
+    destinations: &[MicroHexCoord],
+    config: &RouteArrowConfig,
+    current: &mut RouteMeshData,
+    intermediate: &mut RouteMeshData,
+    ultimate: &mut RouteMeshData,
+) {
+    let Some((&ultimate_destination, preceding)) = destinations.split_last() else {
+        return;
+    };
+    if let Some((&current_destination, intermediate_destinations)) = preceding.split_first() {
+        append_waypoint_markers(state, &[current_destination], config, current);
+        append_waypoint_markers(state, intermediate_destinations, config, intermediate);
+    }
+    append_destination_marker(state, ultimate_destination, config, ultimate);
+}
+
+fn append_destination_marker(
+    state: &GameState,
+    coordinate: MicroHexCoord,
+    config: &RouteArrowConfig,
+    geometry: &mut RouteMeshData,
+) {
+    let Some(tile) = state.map().get(coordinate) else {
+        return;
+    };
+    let center_xz = micro_hex_center_xz(coordinate);
+    let center = Vec3::new(
+        center_xz.x,
+        elevation_to_world_height(tile.elevation())
+            + config.route_clearance
+            + config.marker_clearance,
+        center_xz.y,
+    );
+    let radius = config.destination_marker_size * 0.5;
+    let width = config.ribbon_width * 0.45;
+    let points = [
+        center + Vec3::new(0.0, 0.0, -radius),
+        center + Vec3::new(radius, 0.0, 0.0),
+        center + Vec3::new(0.0, 0.0, radius),
+        center + Vec3::new(-radius, 0.0, 0.0),
+    ];
+    for index in 0..points.len() {
+        append_stroke(
+            geometry,
+            points[index],
+            points[(index + 1) % points.len()],
+            width,
+        );
+    }
+}
+
 fn append_blocked_marker(
     state: &GameState,
     coordinate: MicroHexCoord,
@@ -1255,9 +1384,22 @@ fn format_travel_time(duration: TravelTicks) -> String {
 struct OrderPresentation {
     selected_unit: Option<UnitId>,
     status: Option<OrderStatus>,
-    destination: Option<MicroHexCoord>,
+    leg_destination: Option<MicroHexCoord>,
+    intent_revision: Option<u64>,
+    ultimate_destination: Option<MicroHexCoord>,
+    engagement: Option<ech_sim::CombatId>,
     remaining: Option<TravelTicks>,
     paused: bool,
+}
+
+fn displayed_order_view(
+    state: &GameState,
+    unit_id: UnitId,
+    has_active_destination_intent: bool,
+) -> Option<&ech_sim::MovementPlan> {
+    state
+        .order(unit_id)
+        .filter(|order| !has_active_destination_intent || order.status().is_active())
 }
 
 fn update_order_presentation(
@@ -1269,14 +1411,24 @@ fn update_order_presentation(
     mut readouts: Query<&mut Text, With<OrderStatusReadout>>,
 ) {
     let selected = selection.single_selected_unit();
-    let order_view = selected.and_then(|id| simulation.order(id));
+    let intent_view = selected
+        .and_then(|id| simulation.state().destination_intent(id))
+        .filter(|intent| intent.status().is_active());
+    let order_view =
+        selected.and_then(|id| displayed_order_view(simulation.state(), id, intent_view.is_some()));
     let status = order_view.map(ech_sim::MovementPlan::status);
-    let destination = order_view.and_then(ech_sim::MovementPlan::destination);
+    let leg_destination = order_view.and_then(ech_sim::MovementPlan::destination);
+    let intent_revision = intent_view.map(|intent| intent.revision());
+    let ultimate_destination = intent_view.and_then(|intent| intent.ultimate_destination());
+    let engagement = selected.and_then(|id| simulation.state().engagement_for_unit(id));
     let remaining = order_view.map(|order| order.estimated_remaining(simulation.state()));
     let paused = clock_control.is_paused();
     let needs_update = presentation.selected_unit != selected
         || presentation.status != status
-        || presentation.destination != destination
+        || presentation.leg_destination != leg_destination
+        || presentation.intent_revision != intent_revision
+        || presentation.ultimate_destination != ultimate_destination
+        || presentation.engagement != engagement
         || presentation.remaining != remaining
         || presentation.paused != paused
         || outcome.is_changed();
@@ -1287,13 +1439,18 @@ fn update_order_presentation(
 
     presentation.selected_unit = selected;
     presentation.status = status;
-    presentation.destination = destination;
+    presentation.leg_destination = leg_destination;
+    presentation.intent_revision = intent_revision;
+    presentation.ultimate_destination = ultimate_destination;
+    presentation.engagement = engagement;
     presentation.remaining = remaining;
     presentation.paused = paused;
 
     let text = order_status_text(
         presentation.status,
-        presentation.destination,
+        presentation.leg_destination,
+        presentation.ultimate_destination,
+        presentation.engagement.is_some(),
         presentation.remaining,
         paused,
         outcome.result.as_ref(),
@@ -1308,15 +1465,30 @@ fn update_order_presentation(
 
 fn order_status_text(
     status: Option<OrderStatus>,
-    destination: Option<MicroHexCoord>,
+    leg_destination: Option<MicroHexCoord>,
+    ultimate_destination: Option<MicroHexCoord>,
+    engaged: bool,
     remaining: Option<TravelTicks>,
     paused: bool,
     last_result: Option<&CommandResult>,
 ) -> String {
     let Some(status) = status else {
+        if let Some(destination) = ultimate_destination {
+            let phase = if engaged {
+                "engaged; destination retained"
+            } else {
+                "awaiting executable route"
+            };
+            let paused_suffix = if paused { " (paused)" } else { "" };
+            return format!(
+                "Advance: {phase}{paused_suffix}\nUltimate destination: q={}, r={}",
+                destination.q(),
+                destination.r()
+            );
+        }
         return match last_result {
             Some(CommandResult::EnemyOccupiedDestination { destination, .. }) => format!(
-                "Order rejected: combat not implemented at q={}, r={}",
+                "Move rejected: enemy occupies q={}, r={}",
                 destination.q(),
                 destination.r()
             ),
@@ -1349,14 +1521,35 @@ fn order_status_text(
         OrderStatus::Cancelled => "Cancelled",
     };
 
-    let paused_suffix = if paused && status.is_active() {
+    let paused_suffix = if paused && (status.is_active() || ultimate_destination.is_some()) {
         " (paused)"
     } else {
         ""
     };
 
-    match (destination, remaining) {
-        (Some(dest), Some(eta)) => {
+    match (leg_destination, ultimate_destination, remaining) {
+        (Some(leg), Some(ultimate), Some(eta)) => {
+            let eta = format_travel_time(eta);
+            format!(
+                "Advance: {status_label}{paused_suffix}\nCurrent leg: q={}, r={}\nUltimate destination: q={}, r={}\nCurrent-leg ETA: {eta}",
+                leg.q(),
+                leg.r(),
+                ultimate.q(),
+                ultimate.r()
+            )
+        }
+        (leg, Some(ultimate), _) => {
+            let current_leg = leg.map_or_else(
+                || "Current leg: awaiting route".to_owned(),
+                |leg| format!("Current leg: q={}, r={}", leg.q(), leg.r()),
+            );
+            format!(
+                "Advance: {status_label}{paused_suffix}\n{current_leg}\nUltimate destination: q={}, r={}",
+                ultimate.q(),
+                ultimate.r()
+            )
+        }
+        (Some(dest), None, Some(eta)) => {
             let eta = format_travel_time(eta);
             format!(
                 "Order: {status_label}{paused_suffix}\nDestination: q={}, r={}\nETA: {eta}",
@@ -1378,13 +1571,15 @@ mod tests {
     };
 
     use super::{
-        DisplayRouteLegKind, MapHighlight, MovementPlanningSettings, MovementPreview,
-        MovementQueryStamp, MovementSubjectStamp, RouteArrowCache, RouteArrowConfig,
-        RouteArrowStamp, RouteDisplayPolicy, RouteEmphasis, RouteLayerAssets, RouteLayerKind,
-        RouteMeshData, RouteOwnershipPolicy, RoutePreview, append_route_ribbon,
-        build_display_movement_plan, connected_queued_coordinates, format_travel_time,
-        map_highlight, movement_readout, query_route_preview, route_arrow_needs_rebuild,
-        route_emphasis, setup_movement_presentation, terrain_clear_route_points,
+        DisplayPlanKey, DisplayRouteLegKind, MapHighlight, MovementPlanningSettings,
+        MovementPreview, MovementQueryStamp, MovementSubjectStamp, RouteArrowCache,
+        RouteArrowConfig, RouteArrowStamp, RouteDisplayPolicy, RouteEmphasis, RouteLayerAssets,
+        RouteLayerKind, RouteMeshData, RouteOwnershipPolicy, RoutePreview,
+        append_destination_intent_markers, append_destination_marker, append_route_ribbon,
+        build_display_movement_plan, connected_queued_coordinates, displayed_order_view,
+        format_travel_time, map_highlight, movement_readout, order_status_text,
+        query_route_preview, route_arrow_needs_rebuild, route_emphasis,
+        selected_destination_stamps, setup_movement_presentation, terrain_clear_route_points,
         update_movement_preview, update_route_layer,
     };
     use crate::{
@@ -1433,6 +1628,258 @@ mod tests {
             TravelTicks::new(96)
         );
         assert_eq!(format_travel_time(TravelTicks::new(96)), "24h");
+    }
+
+    #[test]
+    fn destination_markers_follow_ordered_append_replacement_and_cancellation() {
+        let unit_id = UnitId::new(1001);
+        let first_destination = MicroHexCoord::new(-1, 1);
+        let second_destination = MicroHexCoord::new(0, 1);
+        let third_destination = MicroHexCoord::new(1, 1);
+        let replacement = second_destination;
+        let mut state = state();
+        let mut selection = MapSelection::default();
+        selection.select_unit(unit_id, FactionId::SideA, false);
+
+        assert!(matches!(
+            state.apply_command(&GameCommand::IssueAdvanceTo {
+                unit_id,
+                destination: first_destination,
+                append: false,
+            }),
+            ech_sim::CommandResult::DestinationIntentSet { .. }
+        ));
+        let first = selected_destination_stamps(&state, &selection);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].unit_id, unit_id);
+        assert_eq!(first[0].destinations, [first_destination]);
+
+        for destination in [second_destination, third_destination] {
+            assert!(matches!(
+                state.apply_command(&GameCommand::IssueAdvanceTo {
+                    unit_id,
+                    destination,
+                    append: true,
+                }),
+                ech_sim::CommandResult::DestinationIntentAppended { .. }
+            ));
+        }
+        let appended = selected_destination_stamps(&state, &selection);
+        assert_eq!(appended.len(), 1);
+        assert_eq!(
+            appended[0].destinations,
+            [first_destination, second_destination, third_destination]
+        );
+        assert_ne!(appended[0].revision, first[0].revision);
+
+        assert!(matches!(
+            state.apply_command(&GameCommand::IssueAdvanceTo {
+                unit_id,
+                destination: replacement,
+                append: false,
+            }),
+            ech_sim::CommandResult::DestinationIntentSet { .. }
+        ));
+        let replaced = selected_destination_stamps(&state, &selection);
+        assert_eq!(replaced.len(), 1);
+        assert_eq!(replaced[0].destinations, [replacement]);
+        assert_ne!(replaced[0].revision, appended[0].revision);
+
+        assert!(matches!(
+            state.apply_command(&GameCommand::ClearMovementPlan { unit_id }),
+            ech_sim::CommandResult::MovementPlanCleared { .. }
+        ));
+        assert!(selected_destination_stamps(&state, &selection).is_empty());
+    }
+
+    #[test]
+    fn destination_intent_markers_separate_current_intermediate_and_ultimate_without_a_route() {
+        let state = state();
+        let config = RouteArrowConfig::default();
+        let destinations = [
+            MicroHexCoord::new(-1, 1),
+            MicroHexCoord::new(0, 1),
+            MicroHexCoord::new(1, 1),
+        ];
+        let mut current = RouteMeshData::default();
+        let mut intermediate = RouteMeshData::default();
+        let mut ultimate = RouteMeshData::default();
+
+        append_destination_intent_markers(
+            &state,
+            &destinations,
+            &config,
+            &mut current,
+            &mut intermediate,
+            &mut ultimate,
+        );
+
+        assert!(current.is_valid());
+        assert!(intermediate.is_valid());
+        assert!(ultimate.is_valid());
+        assert_eq!(current.positions.len(), 4);
+        assert_eq!(intermediate.positions.len(), 4);
+        assert_eq!(ultimate.positions.len(), 16);
+    }
+
+    #[test]
+    fn destination_marker_survives_contact_without_projecting_a_route_beyond_it() {
+        let unit_id = UnitId::new(1001);
+        let contact = MicroHexCoord::new(0, 1);
+        let ultimate = MicroHexCoord::new(1, 1);
+        let mut state = state();
+        state
+            .insert_unit(Unit::new(
+                UnitId::new(2001),
+                FactionId::SideB,
+                "B-01",
+                contact,
+                MovementProfile::ProvisionalGround,
+            ))
+            .unwrap();
+        let result = state.apply_command(&GameCommand::IssueAdvanceTo {
+            unit_id,
+            destination: ultimate,
+            append: false,
+        });
+        assert!(matches!(
+            result,
+            ech_sim::CommandResult::DestinationIntentSet {
+                immediate_contact: None,
+                ..
+            }
+        ));
+        let plan = state.order(unit_id).unwrap();
+        let display = build_display_movement_plan(
+            &state,
+            plan,
+            DisplayPlanKey {
+                unit: unit_id,
+                plan_revision: plan.revision(),
+                unit_coordinate: state.unit(unit_id).unwrap().position(),
+                occupancy_revision: state.occupancy_revision(),
+                map_revision: state.map_revision(),
+                movement_rule_revision: state.movement_rule_revision(),
+            },
+        );
+        assert_eq!(display.legs.len(), 1);
+        assert_eq!(
+            display.legs[0].coordinates,
+            [MicroHexCoord::new(-2, 1), MicroHexCoord::new(-1, 1)]
+        );
+        assert!(!display.legs[0].coordinates.contains(&contact));
+        assert!(!display.legs[0].coordinates.contains(&ultimate));
+
+        for _ in 0..32 {
+            if state.engagement_for_unit(unit_id).is_some() {
+                break;
+            }
+            state.advance_one_tick();
+        }
+        assert!(state.engagement_for_unit(unit_id).is_some());
+        assert!(
+            state
+                .order(unit_id)
+                .is_some_and(|plan| !plan.status().is_active())
+        );
+
+        let mut selection = MapSelection::default();
+        selection.select_unit(unit_id, FactionId::SideA, false);
+        assert_eq!(
+            selected_destination_stamps(&state, &selection)
+                .into_iter()
+                .flat_map(|stamp| stamp.destinations)
+                .collect::<Vec<_>>(),
+            vec![ultimate]
+        );
+
+        let mut geometry = RouteMeshData::default();
+        append_destination_marker(
+            &state,
+            ultimate,
+            &RouteArrowConfig::default(),
+            &mut geometry,
+        );
+        assert!(geometry.is_valid());
+    }
+
+    #[test]
+    fn order_readout_distinguishes_current_leg_from_ultimate_destination() {
+        let leg = MicroHexCoord::new(-1, 1);
+        let ultimate = MicroHexCoord::new(1, 1);
+        let active = order_status_text(
+            Some(ech_sim::OrderStatus::Moving),
+            Some(leg),
+            Some(ultimate),
+            false,
+            Some(TravelTicks::new(4)),
+            false,
+            None,
+        );
+        assert!(active.contains("Current leg: q=-1, r=1"));
+        assert!(active.contains("Ultimate destination: q=1, r=1"));
+
+        let engaged = order_status_text(None, None, Some(ultimate), true, None, false, None);
+        assert!(engaged.contains("engaged; destination retained"));
+        assert!(engaged.contains("Ultimate destination: q=1, r=1"));
+    }
+
+    #[test]
+    fn distant_contact_readout_hides_the_cancelled_prefix_leg() {
+        let unit_id = UnitId::new(1001);
+        let contact = MicroHexCoord::new(0, 1);
+        let ultimate = MicroHexCoord::new(1, 1);
+        let mut state = state();
+        state
+            .insert_unit(Unit::new(
+                UnitId::new(2001),
+                FactionId::SideB,
+                "B-01",
+                contact,
+                MovementProfile::ProvisionalGround,
+            ))
+            .unwrap();
+        assert!(matches!(
+            state.apply_command(&GameCommand::IssueAdvanceTo {
+                unit_id,
+                destination: ultimate,
+                append: false,
+            }),
+            ech_sim::CommandResult::DestinationIntentSet {
+                immediate_contact: None,
+                ..
+            }
+        ));
+        for _ in 0..32 {
+            if state.engagement_for_unit(unit_id).is_some() {
+                break;
+            }
+            state.advance_one_tick();
+        }
+
+        assert!(state.engagement_for_unit(unit_id).is_some());
+        assert!(
+            state
+                .order(unit_id)
+                .is_some_and(|order| !order.status().is_active())
+        );
+        let intent = state
+            .destination_intent(unit_id)
+            .filter(|intent| intent.status().is_active())
+            .unwrap();
+        let displayed = displayed_order_view(&state, unit_id, true);
+        assert!(displayed.is_none());
+        let readout = order_status_text(
+            displayed.map(ech_sim::MovementPlan::status),
+            displayed.and_then(ech_sim::MovementPlan::destination),
+            intent.ultimate_destination(),
+            true,
+            displayed.map(|order| order.estimated_remaining(&state)),
+            false,
+            None,
+        );
+        assert!(readout.contains("engaged; destination retained"));
+        assert!(!readout.contains("Cancelled"));
     }
 
     #[test]
@@ -1806,6 +2253,7 @@ mod tests {
                 MicroHexCoord::new(0, 0),
                 ech_sim::OrderStatus::Moving,
             )],
+            selected_destinations: Vec::new(),
             occupancy_revision: 1,
             map_revision: 0,
             movement_rule_revision: 0,

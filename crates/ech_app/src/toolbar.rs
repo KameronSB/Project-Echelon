@@ -97,7 +97,8 @@ struct ToolbarUiStamp {
     selected_front_line_deployment_revision: Option<u64>,
     selected_front_line_unit_revision: u64,
     proposal_ready: bool,
-    control_revision: Option<u64>,
+    selected_front_line_projection_revision: Option<u64>,
+    selected_front_line_effective_generation: Option<u64>,
     contextual_feedback_revision: u64,
 }
 
@@ -207,7 +208,9 @@ impl ToolbarAction {
         match self {
             Self::Move => "Use explicit movement preview and move-only right-click orders.",
             Self::Attack => "Use explicit attack preview and attack-only right-click orders.",
-            Self::Halt => "Clear active movement plans for the selected units.",
+            Self::Halt => {
+                "Clear active movement plans and advance destinations for the selected units."
+            }
             Self::SelectCombatUnits => "Select the formation's combat-capable descendants.",
             Self::SelectCommandedFormation => "Open the formation commanded by this HQ unit.",
             Self::CreateCorps => {
@@ -470,12 +473,11 @@ fn action_state(
         return (false, false, None);
     }
     let disabled = match action {
-        ToolbarAction::Halt => (!units.units().iter().any(|id| {
-            simulation
-                .order(id)
-                .is_some_and(|order| order.status().is_active())
-        }))
-        .then(|| "No selected unit has an active movement plan.".to_owned()),
+        ToolbarAction::Halt => (!units
+            .units()
+            .iter()
+            .any(|id| has_active_movement_or_destination_intent(simulation, id)))
+        .then(|| "No selected unit has an active movement or advance order.".to_owned()),
         ToolbarAction::Attack => {
             let ids = units.units().iter().collect::<Vec<_>>();
             if ids.is_empty() {
@@ -548,6 +550,31 @@ fn commanded_formation(
         .map(ech_sim::FormationRecord::id)
 }
 
+fn has_active_movement_or_destination_intent(
+    simulation: &SimulationResource,
+    unit_id: ech_sim::UnitId,
+) -> bool {
+    simulation
+        .order(unit_id)
+        .is_some_and(|order| order.status().is_active())
+        || simulation
+            .state()
+            .destination_intent(unit_id)
+            .is_some_and(|intent| intent.status().is_active())
+}
+
+fn queue_halt_commands(
+    simulation: &SimulationResource,
+    units: &MapSelection,
+    queue: &mut CommandQueue,
+) {
+    for unit_id in units.units().iter() {
+        if has_active_movement_or_destination_intent(simulation, unit_id) {
+            queue.push(GameCommand::ClearMovementPlan { unit_id });
+        }
+    }
+}
+
 fn selected_front_line_participation_command(
     simulation: &SimulationResource,
     units: &MapSelection,
@@ -595,9 +622,7 @@ fn unit_command_ui_states(
         .iter()
         .map(|unit_id| UnitCommandUiState {
             unit_id,
-            has_active_order: simulation
-                .order(unit_id)
-                .is_some_and(|order| order.status().is_active()),
+            has_active_order: has_active_movement_or_destination_intent(simulation, unit_id),
             attack_readiness: simulation.state().attack_readiness(unit_id),
             commanded_formation: simulation
                 .unit(unit_id)
@@ -686,8 +711,24 @@ fn update_toolbar_nodes(
             .map(|(_, revision)| revision),
         selected_front_line_unit_revision: cache.selected_front_line_unit_revision,
         proposal_ready: front_line.proposal_ready(),
-        control_revision: (toolbar.context == ToolbarContext::FrontLineSelection)
-            .then(|| simulation.state().control_revision()),
+        selected_front_line_projection_revision: if toolbar.context
+            == ToolbarContext::FrontLineSelection
+        {
+            front_line
+                .selected_order()
+                .and_then(|order_id| simulation.state().front_line_projection_revision(order_id))
+        } else {
+            None
+        },
+        selected_front_line_effective_generation: if toolbar.context
+            == ToolbarContext::FrontLineSelection
+        {
+            front_line
+                .selected_order()
+                .and_then(|order_id| simulation.state().front_line_effective_generation(order_id))
+        } else {
+            None
+        },
         contextual_feedback_revision: contextual_feedback.revision(),
     };
     if cache.stamp.as_ref() == Some(&stamp) {
@@ -730,7 +771,7 @@ fn update_toolbar_nodes(
     if let Ok(mut text) = instructions.single_mut() {
         let instruction = match toolbar.context {
             ToolbarContext::UnitSelection => {
-                "UNIT COMMANDS - right-click contextually, or choose an explicit Move/Attack mode."
+                "UNIT COMMANDS - right-click to advance to a destination, or choose an explicit Move/Attack mode."
             }
             ToolbarContext::FormationSelection => {
                 "FORMATION COMMANDS - right-click repositions the selected physical HQ; double-click selects combat descendants."
@@ -888,16 +929,7 @@ fn handle_toolbar_buttons(
         match action {
             ToolbarAction::Move => *input_mode = ActiveMapTool::Move,
             ToolbarAction::Attack => *input_mode = ActiveMapTool::Attack,
-            ToolbarAction::Halt => {
-                for unit_id in units.units().iter() {
-                    if simulation
-                        .order(unit_id)
-                        .is_some_and(|order| order.status().is_active())
-                    {
-                        queue.push(GameCommand::ClearMovementPlan { unit_id });
-                    }
-                }
-            }
+            ToolbarAction::Halt => queue_halt_commands(&simulation, &units, &mut queue),
             ToolbarAction::SelectCombatUnits => {
                 if let Some(formation) = formations.selected() {
                     select_descendant_units(formation, false, &simulation, &mut units);
@@ -1091,9 +1123,13 @@ fn update_toolbar_pointer_capture(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ech_core::{SyntheticMapConfig, generate_synthetic_map};
+    use ech_core::{
+        Elevation, MicroHexCoord, MicroHexMap, MicroHexTile, SyntheticMapConfig, TerrainClass,
+        generate_synthetic_map,
+    };
     use ech_sim::{
-        FormationId, UnitId, build_provisional_scenario, install_provisional_front_lines,
+        FactionId, FormationId, GameState, MovementProfile, Unit, UnitId,
+        build_provisional_scenario, install_provisional_front_lines,
     };
 
     fn simulation() -> SimulationResource {
@@ -1105,10 +1141,149 @@ mod tests {
         )
     }
 
+    fn contact_simulation() -> SimulationResource {
+        let attacker_coordinate = MicroHexCoord::new(0, 0);
+        let contact = MicroHexCoord::new(1, 0);
+        let mut map = MicroHexMap::new();
+        for coordinate in [attacker_coordinate, contact] {
+            map.insert(MicroHexTile::new(
+                coordinate,
+                TerrainClass::Plains,
+                Elevation::new(0),
+                true,
+            ))
+            .unwrap();
+        }
+        let mut state = GameState::new(map);
+        for (unit_id, faction, coordinate) in [
+            (UnitId::new(1), FactionId::SideA, attacker_coordinate),
+            (UnitId::new(2), FactionId::SideB, contact),
+        ] {
+            state
+                .insert_unit(Unit::new(
+                    unit_id,
+                    faction,
+                    format!("U{}", unit_id.value()),
+                    coordinate,
+                    MovementProfile::ProvisionalGround,
+                ))
+                .unwrap();
+        }
+        assert!(matches!(
+            state.apply_command(&GameCommand::IssueAdvanceTo {
+                unit_id: UnitId::new(1),
+                destination: contact,
+                append: false,
+            }),
+            CommandResult::DestinationIntentSet {
+                immediate_contact: Some(_),
+                ..
+            }
+        ));
+        SimulationResource::new(state)
+    }
+
+    fn front_line_toolbar_test_app(state: GameState, order_id: ech_sim::FrontLineOrderId) -> App {
+        let mut app = App::new();
+        app.insert_resource(SimulationResource::new(state));
+        app.insert_resource(MapSelection::default());
+        app.insert_resource(FormationSelection::default());
+        let mut front_line = FrontLineToolState::default();
+        front_line.select_order(Some(order_id));
+        app.insert_resource(front_line);
+        let mut toolbar = ToolbarState::default();
+        toolbar.activate(ToolbarContext::FrontLineSelection);
+        app.insert_resource(toolbar);
+        app.insert_resource(crate::selection::ContextualOrderFeedback::default());
+        app.insert_resource(crate::frontline::EffectiveFrontLineCache::default());
+        app.insert_resource(PresentationInvalidations::default());
+        app.insert_resource(ToolbarUiCache::default());
+        app.insert_resource(crate::ui_theme::OperationalUiTheme::default());
+        app.add_systems(Startup, setup_toolbar);
+        app.add_systems(Update, update_toolbar_nodes);
+        app
+    }
+
     #[test]
     fn hidden_toolbar_has_no_pointer_capture() {
         assert_eq!(ToolbarState::default().context(), ToolbarContext::Hidden);
         assert!(!ToolbarPointerCapture::default().blocks_map_pointer());
+    }
+
+    #[test]
+    fn selected_frontline_toolbar_cache_uses_the_focused_projection_revision() {
+        let mut state = build_provisional_scenario(
+            generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap(),
+        )
+        .unwrap();
+        let reference = state.territorial_boundary(FactionId::SideA).edges()[0];
+        let order_id = match state.apply_command(&GameCommand::CreateFrontLineOrder {
+            issuing_faction: FactionId::SideA,
+            commanding_formation: FormationId::new(110),
+            edges: vec![reference],
+        }) {
+            CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::Created {
+                order_id,
+                ..
+            }) => order_id,
+            result => panic!("valid frontline expected, got {result:?}"),
+        };
+        let mut app = front_line_toolbar_test_app(state.clone(), order_id);
+        app.update();
+        assert_eq!(app.world().resource::<ToolbarUiCache>().rebuild_count, 1);
+
+        let focused_revision = state.front_line_projection_revision(order_id);
+        let global_control_revision = state.control_revision();
+        let (distant, changed_control) = state
+            .control()
+            .filter(|(coordinate, _)| {
+                coordinate.distance_to(reference.friendly()) >= 4
+                    && coordinate.distance_to(reference.opposing()) >= 4
+            })
+            .find_map(|(coordinate, current)| {
+                let changed = match current {
+                    ech_sim::TerritorialControl::Neutral => {
+                        ech_sim::TerritorialControl::Controlled(FactionId::SideA)
+                    }
+                    ech_sim::TerritorialControl::Controlled(_) => {
+                        ech_sim::TerritorialControl::Neutral
+                    }
+                };
+                let mut probe = state.clone();
+                probe.set_control(coordinate, changed).unwrap();
+                (probe.front_line_projection_revision(order_id) == focused_revision)
+                    .then_some((coordinate, changed))
+            })
+            .expect("the demonstration map has control outside this line's projection corridor");
+        state.set_control(distant, changed_control).unwrap();
+        assert_eq!(state.control_revision(), global_control_revision + 1);
+        assert_eq!(
+            state.front_line_projection_revision(order_id),
+            focused_revision
+        );
+        app.insert_resource(SimulationResource::new(state.clone()));
+        app.update();
+        assert_eq!(app.world().resource::<ToolbarUiCache>().rebuild_count, 1);
+
+        state
+            .set_control(
+                reference.opposing(),
+                ech_sim::TerritorialControl::Controlled(FactionId::SideA),
+            )
+            .unwrap();
+        assert_ne!(
+            state.front_line_projection_revision(order_id),
+            focused_revision
+        );
+        app.insert_resource(SimulationResource::new(state));
+        app.update();
+        assert_eq!(app.world().resource::<ToolbarUiCache>().rebuild_count, 2);
+        assert_eq!(
+            app.world()
+                .resource::<FrontLineToolState>()
+                .selected_order(),
+            Some(order_id)
+        );
     }
 
     #[test]
@@ -1307,6 +1482,45 @@ mod tests {
                 &tool,
             )
             .0
+        );
+    }
+
+    #[test]
+    fn halt_remains_available_and_queues_clear_while_advance_waits_in_combat() {
+        let simulation = contact_simulation();
+        let unit_id = UnitId::new(1);
+        assert!(
+            simulation
+                .state()
+                .destination_intent(unit_id)
+                .is_some_and(|intent| intent.status().is_active())
+        );
+        assert!(
+            simulation
+                .order(unit_id)
+                .is_none_or(|plan| !plan.status().is_active())
+        );
+        let mut units = MapSelection::default();
+        units.select_unit(unit_id, FactionId::SideA, false);
+
+        assert_eq!(
+            action_state(
+                ToolbarAction::Halt,
+                ToolbarContext::UnitSelection,
+                &simulation,
+                &units,
+                &FormationSelection::default(),
+                &FrontLineToolState::default(),
+            ),
+            (true, true, None)
+        );
+        assert!(unit_command_ui_states(&simulation, &units)[0].has_active_order);
+
+        let mut queue = CommandQueue::default();
+        queue_halt_commands(&simulation, &units, &mut queue);
+        assert_eq!(
+            queue.drain(),
+            vec![GameCommand::ClearMovementPlan { unit_id }]
         );
     }
 
@@ -1605,6 +1819,26 @@ mod tests {
         )
         .unwrap();
         install_provisional_front_lines(&mut state).unwrap();
+        let expected = state
+            .front_line_order_for_formation(FormationId::new(110))
+            .unwrap()
+            .id();
+        let coordinates = state
+            .control()
+            .map(|(coordinate, _)| coordinate)
+            .collect::<Vec<_>>();
+        for coordinate in coordinates {
+            state
+                .set_control(
+                    coordinate,
+                    ech_sim::TerritorialControl::Controlled(ech_sim::FactionId::SideA),
+                )
+                .unwrap();
+        }
+        assert!(matches!(
+            state.effective_front_line(expected),
+            ech_sim::EffectiveFrontLineResult::Unresolved { .. }
+        ));
         let simulation = SimulationResource::new(state);
         let units = MapSelection::default();
         let mut tool = FrontLineToolState::default();
@@ -1619,11 +1853,6 @@ mod tests {
             &tool,
         );
         assert_eq!(occupied, (true, true, None));
-        let expected = simulation
-            .state()
-            .front_line_order_for_formation(FormationId::new(110))
-            .unwrap()
-            .id();
         let mut toolbar = ToolbarState::default();
         let mut input_mode = ActiveMapTool::Attack;
         assert!(activate_formation_front_line(

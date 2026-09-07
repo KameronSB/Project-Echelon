@@ -45,9 +45,34 @@ releases that Corps line's sector/claims/routes, contributes no weight, and does
 not delete the formation's own line or move its Battalions elsewhere. A
 participant that leaves Corps command is pruned deterministically; re-adding an
 eligible HQ repartitions the remaining complete line by the existing integer
-rules. Frontline hover presentation derives the authored owner, echelon, current
-operational command chain, and Corps-sector responsibility from the order and
-derived partition without storing UI text or geometry in the scenario.
-Assignment of unrelated/non-direct formations, offensive execution,
-attack-on-contact, AI, supply, networking, runtime Army/Army Group/ad hoc
-creation, and save files remain deferred.
+rules. The authored reference chain remains distinct from its derived effective
+current-boundary geometry. A private last-valid chain seeds deterministic
+four-microhex-bounded local following, while an eight-microhex authored
+along-front endpoint leash prevents gradual responsibility drift. Successive
+ordinary advances and retreats can migrate effective Corps sectors without
+rewriting scenario/order
+intent. Focused dependency regions move with that valid geometry and retain an
+authored recovery corridor; distant control, occupancy, and unit movement do no
+projection work. An unresolved projection exposes no retained effective
+frontage, releases claims/routes, and renders the full authored chain as a typed
+warning rail. A later nearby coherent boundary may resolve it automatically.
+Frontline hover presentation derives the authored owner,
+echelon, current operational command chain, and Corps-sector responsibility from
+the order and derived partition without storing UI text or geometry in the
+scenario.
+Assignment of unrelated/non-direct formations, offensive-line and battle-plan
+execution, AI, supply, networking, runtime Army/Army Group/ad hoc creation, and
+save files remain deferred. Per-unit/group-area destination-intent
+move-to-contact is code-owned: accepted normal right-click replaces the durable
+geographic queue, Shift appends, contact victory resumes the current entry before
+later entries, and cancellation/failure clears the remaining queue. A Battalion
+Shift command overrides a defensive frontline leg rather than turning that
+scenario/deployment target into an advance objective. No scenario-projected
+route, future defender identity, offensive-line following, or formation attack
+automation is stored.
+
+A no-retreat `Defeated` unit remains an authoritative `Unit` with the same stable
+OOB relationship and final coordinate, while leaving occupancy and on-map
+presentation. Scenario data does not reinterpret that terminal prototype state
+as deletion, surrender, prisoners, isolation, or encirclement; those systems are
+not implemented.

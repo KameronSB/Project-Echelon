@@ -1231,40 +1231,58 @@ struct ContextualOrderResolution {
     feedback: String,
 }
 
-fn target_has_hostile_occupant(
-    simulation: &SimulationResource,
-    faction: FactionId,
-    target: MicroHexCoord,
-) -> bool {
-    simulation
-        .state()
-        .occupants_at(target)
-        .iter()
-        .any(|unit_id| {
-            simulation
-                .unit(*unit_id)
-                .is_none_or(|unit| unit.faction() != faction)
-        })
-}
-
 fn contextual_order_resolution(
     selection: &MapSelection,
     simulation: &SimulationResource,
     target: MicroHexCoord,
     append: bool,
 ) -> ContextualOrderResolution {
-    let Some(faction) = selection.units.faction() else {
+    if selection.units.is_empty() {
         return ContextualOrderResolution {
             command: None,
             feedback: "Select a unit before issuing a direct map order.".to_owned(),
         };
-    };
-
-    if target_has_hostile_occupant(simulation, faction, target) {
-        return attack_order_resolution(selection, simulation, target, "Contextual Attack");
     }
 
-    movement_order_resolution(selection, target, append, "Contextual Move")
+    let headquarters_only = selection.units.iter().all(|unit_id| {
+        simulation
+            .unit(unit_id)
+            .is_some_and(|unit| unit.role() == UnitRole::Headquarters)
+    });
+    if headquarters_only {
+        return movement_order_resolution(selection, target, append, "Contextual Move");
+    }
+
+    advance_order_resolution(selection, target, append)
+}
+
+fn advance_order_resolution(
+    selection: &MapSelection,
+    target: MicroHexCoord,
+    append: bool,
+) -> ContextualOrderResolution {
+    let ids = selection.units.iter().collect::<Vec<_>>();
+    let command = if let Some(unit_id) = selection.single_selected_unit() {
+        GameCommand::IssueAdvanceTo {
+            unit_id,
+            destination: target,
+            append,
+        }
+    } else {
+        GameCommand::IssueGroupAreaAdvance {
+            unit_ids: ids,
+            target,
+            append,
+        }
+    };
+    ContextualOrderResolution {
+        command: Some(command),
+        feedback: format!(
+            "Advance queued for destination ({}, {}).",
+            target.q(),
+            target.r()
+        ),
+    }
 }
 
 fn movement_order_resolution(
@@ -1481,9 +1499,11 @@ mod tests {
     fn simulation() -> SimulationResource {
         let mut map = MicroHexMap::new();
         for coordinate in [
+            MicroHexCoord::new(-1, 0),
             MicroHexCoord::new(0, 0),
             MicroHexCoord::new(1, 0),
             MicroHexCoord::new(2, 0),
+            MicroHexCoord::new(3, 0),
         ] {
             map.insert(MicroHexTile::new(
                 coordinate,
@@ -1708,15 +1728,39 @@ mod tests {
         let explicit_attack = attack_order_resolution(&selection, &simulation, target, "Attack");
         assert!(matches!(
             contextual.command,
-            Some(GameCommand::ReplaceMovementPlan { unit_id, destination })
+            Some(GameCommand::IssueAdvanceTo { unit_id, destination, append: false })
                 if unit_id == UnitId::new(3) && destination == target
         ));
-        assert_eq!(contextual.command, explicit_move.command);
+        assert_ne!(contextual.command, explicit_move.command);
         assert!(explicit_attack.command.is_none());
     }
 
     #[test]
-    fn headquarters_contextual_hostile_target_reports_no_attack() {
+    fn contextual_advance_does_not_classify_empty_hostile_or_beyond_contact_targets() {
+        let simulation = simulation();
+        let mut selection = MapSelection::default();
+        selection.select_unit(UnitId::new(1), FactionId::SideA, false);
+
+        for destination in [
+            MicroHexCoord::new(-1, 0),
+            MicroHexCoord::new(2, 0),
+            MicroHexCoord::new(3, 0),
+        ] {
+            let resolution =
+                contextual_order_resolution(&selection, &simulation, destination, false);
+            assert!(matches!(
+                resolution.command,
+                Some(GameCommand::IssueAdvanceTo {
+                    unit_id,
+                    destination: queued,
+                    append: false,
+                }) if unit_id == UnitId::new(1) && queued == destination
+            ));
+        }
+    }
+
+    #[test]
+    fn headquarters_contextual_hostile_target_remains_move_only() {
         let simulation = SimulationResource::provisional();
         let target = simulation
             .unit(UnitId::new(2001))
@@ -1726,24 +1770,37 @@ mod tests {
         selection.select_unit(UnitId::new(1090), FactionId::SideA, false);
 
         let resolution = contextual_order_resolution(&selection, &simulation, target, false);
-        assert!(resolution.command.is_none());
-        assert!(resolution.feedback.contains("Headquarters"));
+        assert!(matches!(
+            resolution.command,
+            Some(GameCommand::ReplaceMovementPlan { unit_id, destination })
+                if unit_id == UnitId::new(1090) && destination == target
+        ));
+        assert!(resolution.feedback.contains("Contextual Move"));
     }
 
-    fn right_click_commands_for_tool(tool: crate::toolbar::ActiveMapTool) -> Vec<GameCommand> {
-        let destination = MicroHexCoord::new(2, 0);
-        let mut selection = MapSelection {
-            hovered: Some(destination),
-            ..default()
-        };
-        selection.select_unit(UnitId::new(1), FactionId::SideA, false);
+    fn queued_right_click_commands(
+        selection: MapSelection,
+        simulation: SimulationResource,
+        tool: crate::toolbar::ActiveMapTool,
+        modifier: Option<KeyCode>,
+        toolbar_blocked: bool,
+    ) -> Vec<GameCommand> {
         let mut app = App::new();
         app.insert_resource(selection);
-        app.insert_resource(simulation());
+        app.insert_resource(simulation);
         app.insert_resource(tool);
         app.insert_resource(ButtonInput::<MouseButton>::default());
-        app.insert_resource(ButtonInput::<KeyCode>::default());
+        let mut keyboard = ButtonInput::<KeyCode>::default();
+        if let Some(modifier) = modifier {
+            keyboard.press(modifier);
+        }
+        app.insert_resource(keyboard);
         app.insert_resource(crate::oob_panel::OobPanelState::default());
+        if toolbar_blocked {
+            let mut capture = crate::toolbar::ToolbarPointerCapture::default();
+            capture.activate_for_test();
+            app.insert_resource(capture);
+        }
         app.init_resource::<CommandQueue>();
         app.init_resource::<ContextualOrderFeedback>();
         let mut window = Window::default();
@@ -1756,6 +1813,16 @@ mod tests {
             .press(MouseButton::Right);
         app.update();
         app.world_mut().resource_mut::<CommandQueue>().drain()
+    }
+
+    fn right_click_commands_for_tool(tool: crate::toolbar::ActiveMapTool) -> Vec<GameCommand> {
+        let destination = MicroHexCoord::new(2, 0);
+        let mut selection = MapSelection {
+            hovered: Some(destination),
+            ..default()
+        };
+        selection.select_unit(UnitId::new(1), FactionId::SideA, false);
+        queued_right_click_commands(selection, simulation(), tool, None, false)
     }
 
     #[test]
@@ -2055,7 +2122,16 @@ mod tests {
             match tool {
                 crate::toolbar::ActiveMapTool::FrontLineDraw
                 | crate::toolbar::ActiveMapTool::FrontLineEdit => assert!(commands.is_empty()),
-                crate::toolbar::ActiveMapTool::None | crate::toolbar::ActiveMapTool::Attack => {
+                crate::toolbar::ActiveMapTool::None => assert!(matches!(
+                    commands.as_slice(),
+                    [GameCommand::IssueAdvanceTo {
+                        unit_id,
+                        destination,
+                        append: false,
+                    }] if *unit_id == UnitId::new(1)
+                        && *destination == MicroHexCoord::new(2, 0)
+                )),
+                crate::toolbar::ActiveMapTool::Attack => {
                     assert!(matches!(
                         commands.as_slice(),
                         [GameCommand::IssueAttackOrder { attacker_ids, target }]
@@ -2074,19 +2150,81 @@ mod tests {
     }
 
     #[test]
-    fn multi_selection_right_click_queues_group_movement_command() {
+    fn contextual_battalion_right_click_preserves_replace_and_shift_append_flags() {
+        let destination = MicroHexCoord::new(3, 0);
+        for (modifier, expected_append) in [
+            (None, false),
+            (Some(KeyCode::ShiftLeft), true),
+            (Some(KeyCode::ShiftRight), true),
+        ] {
+            let mut selection = MapSelection {
+                hovered: Some(destination),
+                ..default()
+            };
+            selection.select_unit(UnitId::new(3), FactionId::SideA, false);
+
+            let commands = queued_right_click_commands(
+                selection,
+                simulation(),
+                crate::toolbar::ActiveMapTool::None,
+                modifier,
+                false,
+            );
+
+            assert!(matches!(
+                commands.as_slice(),
+                [GameCommand::IssueAdvanceTo {
+                    unit_id,
+                    destination: queued,
+                    append,
+                }] if *unit_id == UnitId::new(3)
+                    && *queued == destination
+                    && *append == expected_append
+            ));
+        }
+    }
+
+    #[test]
+    fn contextual_headquarters_shift_right_click_remains_a_move_waypoint_append() {
+        let destination = MicroHexCoord::new(3, 0);
+        let mut selection = MapSelection {
+            hovered: Some(destination),
+            ..default()
+        };
+        selection.select_unit(UnitId::new(1090), FactionId::SideA, false);
+
+        let commands = queued_right_click_commands(
+            selection,
+            SimulationResource::provisional(),
+            crate::toolbar::ActiveMapTool::None,
+            Some(KeyCode::ShiftLeft),
+            false,
+        );
+
+        assert!(matches!(
+            commands.as_slice(),
+            [GameCommand::AppendMovementWaypoint {
+                unit_id,
+                destination: queued,
+            }] if *unit_id == UnitId::new(1090) && *queued == destination
+        ));
+    }
+
+    #[test]
+    fn contextual_multi_selection_queues_stably_sorted_group_advance() {
         let mut map_selection = MapSelection {
             hovered: Some(MicroHexCoord::new(1, 0)),
             ..default()
         };
-        map_selection.select_unit(UnitId::new(1), FactionId::SideA, false);
-        map_selection.select_unit(UnitId::new(3), FactionId::SideA, true);
+        map_selection.select_unit(UnitId::new(3), FactionId::SideA, false);
+        map_selection.select_unit(UnitId::new(1), FactionId::SideA, true);
         let mut app = App::new();
         app.insert_resource(map_selection);
         app.insert_resource(ButtonInput::<MouseButton>::default());
         app.insert_resource(ButtonInput::<KeyCode>::default());
         app.insert_resource(crate::oob_panel::OobPanelState::default());
-        app.insert_resource(crate::toolbar::ActiveMapTool::Move);
+        app.insert_resource(simulation());
+        app.insert_resource(crate::toolbar::ActiveMapTool::None);
         app.init_resource::<CommandQueue>();
         app.init_resource::<ContextualOrderFeedback>();
         let mut window = Window::default();
@@ -2100,12 +2238,41 @@ mod tests {
         app.update();
         let queued = app.world_mut().resource_mut::<CommandQueue>().drain();
         assert!(
-            matches!(queued.as_slice(), [GameCommand::IssueGroupAreaMove { unit_ids, append: false, .. }] if unit_ids == &vec![UnitId::new(1), UnitId::new(3)])
+            matches!(queued.as_slice(), [GameCommand::IssueGroupAreaAdvance { unit_ids, append: false, .. }] if unit_ids == &vec![UnitId::new(1), UnitId::new(3)])
         );
     }
 
     #[test]
-    fn single_selection_right_click_still_queues_movement() {
+    fn contextual_multi_selection_shift_appends_stably_sorted_group_advance() {
+        let destination = MicroHexCoord::new(3, 0);
+        let mut selection = MapSelection {
+            hovered: Some(destination),
+            ..default()
+        };
+        selection.select_unit(UnitId::new(3), FactionId::SideA, false);
+        selection.select_unit(UnitId::new(1), FactionId::SideA, true);
+
+        let commands = queued_right_click_commands(
+            selection,
+            simulation(),
+            crate::toolbar::ActiveMapTool::None,
+            Some(KeyCode::ShiftRight),
+            false,
+        );
+
+        assert!(matches!(
+            commands.as_slice(),
+            [GameCommand::IssueGroupAreaAdvance {
+                unit_ids,
+                target,
+                append: true,
+            }] if unit_ids == &vec![UnitId::new(1), UnitId::new(3)]
+                && *target == destination
+        ));
+    }
+
+    #[test]
+    fn single_contextual_right_click_queues_advance() {
         let mut map_selection = MapSelection {
             hovered: Some(MicroHexCoord::new(1, 0)),
             ..default()
@@ -2116,7 +2283,8 @@ mod tests {
         app.insert_resource(ButtonInput::<MouseButton>::default());
         app.insert_resource(ButtonInput::<KeyCode>::default());
         app.insert_resource(crate::oob_panel::OobPanelState::default());
-        app.insert_resource(crate::toolbar::ActiveMapTool::Move);
+        app.insert_resource(simulation());
+        app.insert_resource(crate::toolbar::ActiveMapTool::None);
         app.init_resource::<CommandQueue>();
         app.init_resource::<ContextualOrderFeedback>();
         let mut window = Window::default();
@@ -2162,33 +2330,25 @@ mod tests {
     }
 
     #[test]
-    fn toolbar_pointer_interaction_does_not_reach_movement_or_attack_input() {
-        let mut map_selection = MapSelection {
-            hovered: Some(MicroHexCoord::new(1, 0)),
-            ..default()
-        };
-        map_selection.select_unit(UnitId::new(3), FactionId::SideA, false);
-        let mut capture = crate::toolbar::ToolbarPointerCapture::default();
-        capture.activate_for_test();
-        let mut app = App::new();
-        app.insert_resource(map_selection);
-        app.insert_resource(capture);
-        app.insert_resource(ButtonInput::<MouseButton>::default());
-        app.insert_resource(ButtonInput::<KeyCode>::default());
-        app.insert_resource(crate::oob_panel::OobPanelState::default());
-        app.insert_resource(crate::toolbar::ActiveMapTool::Move);
-        app.init_resource::<CommandQueue>();
-        app.init_resource::<ContextualOrderFeedback>();
-        let mut window = Window::default();
-        window.resolution.set(1280.0, 720.0);
-        window.set_physical_cursor_position(Some(bevy::math::DVec2::new(600.0, 680.0)));
-        app.world_mut().spawn((window, PrimaryWindow));
-        app.add_systems(Update, queue_movement_commands);
-        app.world_mut()
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .press(MouseButton::Right);
-        app.update();
-        assert!(app.world().resource::<CommandQueue>().is_empty());
+    fn toolbar_pointer_interaction_blocks_normal_and_shift_contextual_orders() {
+        for modifier in [None, Some(KeyCode::ShiftLeft)] {
+            let mut selection = MapSelection {
+                hovered: Some(MicroHexCoord::new(1, 0)),
+                ..default()
+            };
+            selection.select_unit(UnitId::new(3), FactionId::SideA, false);
+
+            assert!(
+                queued_right_click_commands(
+                    selection,
+                    simulation(),
+                    crate::toolbar::ActiveMapTool::None,
+                    modifier,
+                    true,
+                )
+                .is_empty()
+            );
+        }
     }
 
     #[test]

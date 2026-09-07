@@ -38,14 +38,19 @@ pub use frontline::{
     FrontLineSectorPartitionPolicy, FrontLineSectorPartitionPolicyVersion,
     FrontLineSectorPartitionTieBreak, FrontLineSubordinateSector, FrontLineSubordinateStrength,
     FrontLineUnitAssignment, FrontLineUnitDeployment, FrontLineUnitDeploymentStatus,
-    PhysicalBoundaryEdge, TerritorialBoundary, partition_front_line_frontage,
-    validate_front_line_edges,
+    PROTOTYPE_FRONT_LINE_AUTHORED_TANGENTIAL_DISPLACEMENT_MICRO_HEXES,
+    PROTOTYPE_FRONT_LINE_LOCAL_DISPLACEMENT_MICRO_HEXES, PhysicalBoundaryEdge, TerritorialBoundary,
+    partition_front_line_frontage, validate_front_line_edges,
 };
 pub use headquarters::{HeadquartersDistanceBand, HeadquartersPositioningPolicy};
 pub use movement::{
-    DEFAULT_PLANNING_HORIZON, InvalidDestinationReason, MovementProfile, MovementQueryError,
-    PlannedRoute, ReachableArea, RoutePlan, TravelTicks, UNBOUNDED_ROUTE_HORIZON, plan_route,
+    AdvanceRoutePlan, DEFAULT_PLANNING_HORIZON, InvalidDestinationReason, MovementProfile,
+    MovementQueryError, PlannedAdvanceRoute, PlannedRoute, ReachableArea, RoutePlan, TravelTicks,
+    UNBOUNDED_ROUTE_HORIZON, plan_advance_route, plan_advance_route_from, plan_route,
     plan_route_from, reachable_area,
+};
+pub(crate) use movement::{
+    projected_advance_reachable_area_from, reachable_area_from, reachable_friendly_area_from,
 };
 pub use oob::{
     CorpsCreationRejection, CorpsCreationResult, FormationCapabilities, FormationId, FormationKind,
@@ -54,9 +59,11 @@ pub use oob::{
     headquarters_requirement,
 };
 pub use orders::{
-    ActiveRouteLeg, CommandResult, GameCommand, GroupAreaMoveResult, GroupUnitAssignment,
-    GroupUnitFailure, GroupUnitFailureReason, InvalidWaypointReason, MovementBlockReason,
-    MovementOrder, MovementPlan, MovementPlanSource, MovementWaypoint, OrderStatus, UnitEntryCause,
+    ActiveRouteLeg, CommandResult, DestinationIntent, DestinationIntentCancellationReason,
+    DestinationIntentFailureReason, DestinationIntentSource, DestinationIntentStatus, GameCommand,
+    GroupAreaMoveResult, GroupUnitAssignment, GroupUnitFailure, GroupUnitFailureReason,
+    InvalidWaypointReason, MovementBlockReason, MovementOrder, MovementPlan, MovementPlanSource,
+    MovementWaypoint, OrderStatus, UnitEntryCause,
 };
 pub use recovery::{
     OrganisationRecoveryContext, OrganisationRecoveryRules, OrganisationRecoveryRulesError,
@@ -66,9 +73,9 @@ pub use scenario::{
     ProvisionalScenarioError, build_provisional_scenario, install_provisional_front_lines,
 };
 pub use state::{
-    CombatIndexInvariantError, GameState, GroupAreaMoveConfig, MAX_UNITS_PER_HEX,
-    MovementOrderIndexInvariantError, TickOutcome, UnitEntryRejection, UnitEntryResult,
-    UnitPlacementError,
+    CombatIndexInvariantError, DestinationIntentIndexInvariantError, GameState,
+    GroupAreaMoveConfig, MAX_UNITS_PER_HEX, MovementOrderIndexInvariantError, TickOutcome,
+    UnitEntryRejection, UnitEntryResult, UnitPlacementError,
 };
 pub use unit::{FactionId, StackCapacity, StackCost, StackLoad, Unit, UnitId, UnitRole};
 

@@ -104,12 +104,14 @@ impl MovementProfile {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MovementQueryError {
     UnknownUnit(UnitId),
+    UnitUnavailable(UnitId),
 }
 
 impl fmt::Display for MovementQueryError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UnknownUnit(id) => write!(formatter, "unit ID {id} does not exist"),
+            Self::UnitUnavailable(id) => write!(formatter, "unit ID {id} is not on the map"),
         }
     }
 }
@@ -157,6 +159,53 @@ pub enum RoutePlan {
         destination: MicroHexCoord,
     },
     Found(PlannedRoute),
+}
+
+/// One deterministic move-to-contact projection.
+///
+/// `peaceful_route` contains the executable prefix from the resolved origin up
+/// to, but never including, the first currently hostile-occupied coordinate.
+/// The complete projected path is deliberately transient; only its duration
+/// and first contact are retained in this result.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlannedAdvanceRoute {
+    peaceful_route: PlannedRoute,
+    immediate_contact: Option<MicroHexCoord>,
+    projected_total_duration: TravelTicks,
+}
+
+impl PlannedAdvanceRoute {
+    #[must_use]
+    pub const fn peaceful_route(&self) -> &PlannedRoute {
+        &self.peaceful_route
+    }
+
+    #[must_use]
+    pub const fn immediate_contact(&self) -> Option<MicroHexCoord> {
+        self.immediate_contact
+    }
+
+    #[must_use]
+    pub const fn projected_total_duration(&self) -> TravelTicks {
+        self.projected_total_duration
+    }
+}
+
+/// Explicit outcome of planning a geographic advance toward one destination.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AdvanceRoutePlan {
+    InvalidDestination {
+        destination: MicroHexCoord,
+        reason: InvalidDestinationReason,
+    },
+    BlockedDestination {
+        destination: MicroHexCoord,
+        occupant: UnitId,
+    },
+    Unreachable {
+        destination: MicroHexCoord,
+    },
+    Found(PlannedAdvanceRoute),
 }
 
 /// Stable arrival durations for every coordinate inside one planning horizon.
@@ -246,6 +295,7 @@ struct RouteSearchOptions<'a> {
     route_region: Option<&'a FrontLineDeploymentRouteRegion>,
     destinations: Option<&'a BTreeSet<MicroHexCoord>>,
     collect_blocked_coordinates: bool,
+    project_through_hostile_occupancy: bool,
 }
 
 /// Routes and exact occupancy dependencies discovered by one frontline search.
@@ -253,6 +303,16 @@ struct RouteSearchOptions<'a> {
 pub(crate) struct FrontLineDeploymentRouteSearch {
     pub(crate) routes: BTreeMap<MicroHexCoord, PlannedRoute>,
     pub(crate) occupancy_dependencies: BTreeSet<MicroHexCoord>,
+}
+
+fn movement_query_unit(state: &GameState, unit_id: UnitId) -> Result<&Unit, MovementQueryError> {
+    let unit = state
+        .unit(unit_id)
+        .ok_or(MovementQueryError::UnknownUnit(unit_id))?;
+    if !unit.may_manoeuvre() {
+        return Err(MovementQueryError::UnitUnavailable(unit_id));
+    }
+    Ok(unit)
 }
 
 /// Finds every coordinate reachable by `unit_id` within `horizon`.
@@ -263,9 +323,7 @@ pub fn reachable_area(
     unit_id: UnitId,
     horizon: TravelTicks,
 ) -> Result<ReachableArea, MovementQueryError> {
-    let unit = state
-        .unit(unit_id)
-        .ok_or(MovementQueryError::UnknownUnit(unit_id))?;
+    let unit = movement_query_unit(state, unit_id)?;
     let search = dijkstra(state, unit, horizon);
     Ok(ReachableArea {
         unit: unit_id,
@@ -275,19 +333,92 @@ pub fn reachable_area(
     })
 }
 
+/// Finds every coordinate reachable from a resolved queued waypoint.
+pub(crate) fn reachable_area_from(
+    state: &GameState,
+    unit_id: UnitId,
+    start: MicroHexCoord,
+    horizon: TravelTicks,
+) -> Result<ReachableArea, MovementQueryError> {
+    let unit = movement_query_unit(state, unit_id)?;
+    let search = dijkstra_from(state, unit, start, horizon, None);
+    Ok(ReachableArea {
+        unit: unit_id,
+        start,
+        horizon,
+        arrivals: search.arrivals,
+    })
+}
+
 /// Finds coordinates reachable without an HQ entering non-friendly control.
+#[cfg(test)]
 pub(crate) fn reachable_friendly_area(
     state: &GameState,
     unit_id: UnitId,
     horizon: TravelTicks,
 ) -> Result<ReachableArea, MovementQueryError> {
-    let unit = state
-        .unit(unit_id)
-        .ok_or(MovementQueryError::UnknownUnit(unit_id))?;
-    let search = dijkstra_from(state, unit, unit.position(), horizon, Some(unit.faction()));
+    let unit = movement_query_unit(state, unit_id)?;
+    reachable_friendly_area_from(state, unit_id, unit.position(), horizon)
+}
+
+/// Finds coordinates reachable from a resolved future waypoint without an HQ
+/// entering non-friendly control.
+pub(crate) fn reachable_friendly_area_from(
+    state: &GameState,
+    unit_id: UnitId,
+    start: MicroHexCoord,
+    horizon: TravelTicks,
+) -> Result<ReachableArea, MovementQueryError> {
+    let unit = movement_query_unit(state, unit_id)?;
+    let search = dijkstra_from(state, unit, start, horizon, Some(unit.faction()));
     Ok(ReachableArea {
         unit: unit_id,
-        start: unit.position(),
+        start,
+        horizon,
+        arrivals: search.arrivals,
+    })
+}
+
+/// Finds projected geographic destinations while treating current hostile
+/// occupancy as a future contact rather than a permanent route wall.
+///
+/// Friendly capacity limits remain authoritative blockers. This query is
+/// crate-visible for deterministic group-area allocation and never mutates
+/// simulation state.
+#[cfg(test)]
+pub(crate) fn projected_advance_reachable_area(
+    state: &GameState,
+    unit_id: UnitId,
+    horizon: TravelTicks,
+) -> Result<ReachableArea, MovementQueryError> {
+    let unit = movement_query_unit(state, unit_id)?;
+    projected_advance_reachable_area_from(state, unit_id, unit.position(), horizon)
+}
+
+/// Finds projected advance destinations from a resolved queued waypoint.
+///
+/// This keeps group Shift allocation consistent with the same hypothetical
+/// queue tail that the eventual per-unit append command validates.
+pub(crate) fn projected_advance_reachable_area_from(
+    state: &GameState,
+    unit_id: UnitId,
+    start: MicroHexCoord,
+    horizon: TravelTicks,
+) -> Result<ReachableArea, MovementQueryError> {
+    let unit = movement_query_unit(state, unit_id)?;
+    let search = dijkstra_from_until(
+        state,
+        unit,
+        start,
+        horizon,
+        RouteSearchOptions {
+            project_through_hostile_occupancy: true,
+            ..RouteSearchOptions::default()
+        },
+    );
+    Ok(ReachableArea {
+        unit: unit_id,
+        start,
         horizon,
         arrivals: search.arrivals,
     })
@@ -303,9 +434,7 @@ pub fn plan_route(
     destination: MicroHexCoord,
     horizon: TravelTicks,
 ) -> Result<RoutePlan, MovementQueryError> {
-    let unit = state
-        .unit(unit_id)
-        .ok_or(MovementQueryError::UnknownUnit(unit_id))?;
+    let unit = movement_query_unit(state, unit_id)?;
     plan_route_from(state, unit_id, unit.position(), destination, horizon)
 }
 
@@ -321,9 +450,7 @@ pub fn plan_route_from(
     destination: MicroHexCoord,
     horizon: TravelTicks,
 ) -> Result<RoutePlan, MovementQueryError> {
-    let unit = state
-        .unit(unit_id)
-        .ok_or(MovementQueryError::UnknownUnit(unit_id))?;
+    let unit = movement_query_unit(state, unit_id)?;
     let Some(destination_tile) = state.map().get(destination) else {
         return Ok(RoutePlan::InvalidDestination {
             destination,
@@ -358,6 +485,103 @@ pub fn plan_route_from(
     }))
 }
 
+/// Plans a deterministic move-to-contact projection from the unit's current
+/// position without moving, reserving, or starting combat.
+pub fn plan_advance_route(
+    state: &GameState,
+    unit_id: UnitId,
+    destination: MicroHexCoord,
+    horizon: TravelTicks,
+) -> Result<AdvanceRoutePlan, MovementQueryError> {
+    let unit = movement_query_unit(state, unit_id)?;
+    plan_advance_route_from(state, unit_id, unit.position(), destination, horizon)
+}
+
+/// Plans one move-to-contact projection from an explicitly resolved waypoint
+/// origin.
+///
+/// The transient search may project through known hostile occupants so it can
+/// evaluate the geographic goal. The returned executable route stops before
+/// the first such contact. Friendly full stacks and invalid map coordinates
+/// retain ordinary route-planning semantics.
+pub fn plan_advance_route_from(
+    state: &GameState,
+    unit_id: UnitId,
+    start: MicroHexCoord,
+    destination: MicroHexCoord,
+    horizon: TravelTicks,
+) -> Result<AdvanceRoutePlan, MovementQueryError> {
+    let unit = movement_query_unit(state, unit_id)?;
+    let Some(destination_tile) = state.map().get(destination) else {
+        return Ok(AdvanceRoutePlan::InvalidDestination {
+            destination,
+            reason: InvalidDestinationReason::AbsentCoordinate,
+        });
+    };
+    if !destination_tile.is_traversable() {
+        return Ok(AdvanceRoutePlan::InvalidDestination {
+            destination,
+            reason: InvalidDestinationReason::UntraversableTile,
+        });
+    }
+    if destination != start
+        && let Some(occupant) = state.blocking_occupant_for(unit_id, destination)
+        && !is_known_hostile_occupant(state, unit.faction(), occupant)
+    {
+        return Ok(AdvanceRoutePlan::BlockedDestination {
+            destination,
+            occupant,
+        });
+    }
+
+    let search = dijkstra_from_until(
+        state,
+        unit,
+        start,
+        horizon,
+        RouteSearchOptions {
+            project_through_hostile_occupancy: true,
+            ..RouteSearchOptions::default()
+        },
+    );
+    let Some(&projected_total_duration) = search.arrivals.get(&destination) else {
+        return Ok(AdvanceRoutePlan::Unreachable { destination });
+    };
+    let Some(projected_path) = reconstruct_path(start, destination, &search.predecessors) else {
+        return Ok(AdvanceRoutePlan::Unreachable { destination });
+    };
+
+    let contact_index =
+        projected_path
+            .iter()
+            .copied()
+            .enumerate()
+            .skip(1)
+            .find_map(|(index, coordinate)| {
+                coordinate_has_hostile_occupant(state, unit.faction(), coordinate).then_some(index)
+            });
+    let immediate_contact = contact_index.map(|index| projected_path[index]);
+    let peaceful_path = contact_index.map_or_else(
+        || projected_path.clone(),
+        |index| projected_path[..index].to_vec(),
+    );
+    let Some(&peaceful_total_duration) = peaceful_path
+        .last()
+        .and_then(|coordinate| search.arrivals.get(coordinate))
+    else {
+        return Ok(AdvanceRoutePlan::Unreachable { destination });
+    };
+
+    Ok(AdvanceRoutePlan::Found(PlannedAdvanceRoute {
+        peaceful_route: PlannedRoute {
+            path: peaceful_path,
+            total_duration: peaceful_total_duration,
+        },
+        immediate_contact,
+        projected_total_duration,
+    }))
+}
+
 /// Plans a route from an explicit waypoint origin through friendly control.
 /// The start may be a queued waypoint; every entered coordinate must remain
 /// controlled by the moving unit's faction.
@@ -368,9 +592,7 @@ pub(crate) fn plan_friendly_route_from(
     destination: MicroHexCoord,
     horizon: TravelTicks,
 ) -> Result<RoutePlan, MovementQueryError> {
-    let unit = state
-        .unit(unit_id)
-        .ok_or(MovementQueryError::UnknownUnit(unit_id))?;
+    let unit = movement_query_unit(state, unit_id)?;
     let Some(destination_tile) = state.map().get(destination) else {
         return Ok(RoutePlan::InvalidDestination {
             destination,
@@ -416,9 +638,7 @@ pub(crate) fn plan_front_line_deployment_route(
     unit_id: UnitId,
     destination: MicroHexCoord,
 ) -> Result<RoutePlan, MovementQueryError> {
-    let unit = state
-        .unit(unit_id)
-        .ok_or(MovementQueryError::UnknownUnit(unit_id))?;
+    let unit = movement_query_unit(state, unit_id)?;
     plan_friendly_route_from(
         state,
         unit_id,
@@ -437,9 +657,7 @@ pub(crate) fn plan_front_line_deployment_routes(
     unit_id: UnitId,
     destinations: &[MicroHexCoord],
 ) -> Result<FrontLineDeploymentRouteSearch, MovementQueryError> {
-    let unit = state
-        .unit(unit_id)
-        .ok_or(MovementQueryError::UnknownUnit(unit_id))?;
+    let unit = movement_query_unit(state, unit_id)?;
     let mut occupancy_dependencies = BTreeSet::new();
     let mut destinations_to_search = BTreeSet::new();
     for destination in destinations.iter().copied() {
@@ -479,6 +697,7 @@ pub(crate) fn plan_front_line_deployment_routes(
             route_region: Some(&route_region),
             destinations: Some(&destinations_to_search),
             collect_blocked_coordinates: true,
+            project_through_hostile_occupancy: false,
         },
     );
     occupancy_dependencies.extend(search.blocked_coordinates.iter().copied());
@@ -554,6 +773,28 @@ fn dijkstra(state: &GameState, unit: &Unit, horizon: TravelTicks) -> SearchResul
     dijkstra_from(state, unit, unit.position(), horizon, None)
 }
 
+fn is_known_hostile_occupant(
+    state: &GameState,
+    moving_faction: FactionId,
+    occupant: UnitId,
+) -> bool {
+    state
+        .unit(occupant)
+        .is_some_and(|unit| unit.faction() != moving_faction)
+}
+
+fn coordinate_has_hostile_occupant(
+    state: &GameState,
+    moving_faction: FactionId,
+    coordinate: MicroHexCoord,
+) -> bool {
+    state
+        .occupants_at(coordinate)
+        .iter()
+        .copied()
+        .any(|occupant| is_known_hostile_occupant(state, moving_faction, occupant))
+}
+
 fn dijkstra_from(
     state: &GameState,
     unit: &Unit,
@@ -621,11 +862,15 @@ fn dijkstra_from_until(
             }) {
                 continue;
             }
-            if state.blocking_occupant_for(unit.id(), neighbour).is_some() {
-                if options.collect_blocked_coordinates {
-                    blocked_coordinates.insert(neighbour);
+            if let Some(occupant) = state.blocking_occupant_for(unit.id(), neighbour) {
+                let projects_through_hostile = options.project_through_hostile_occupancy
+                    && is_known_hostile_occupant(state, unit.faction(), occupant);
+                if !projects_through_hostile {
+                    if options.collect_blocked_coordinates {
+                        blocked_coordinates.insert(neighbour);
+                    }
+                    continue;
                 }
-                continue;
             }
             let edge_duration = crate::movement::edge_duration(state, unit, coordinate, neighbour);
             let Some(candidate_duration) = duration.checked_add(edge_duration) else {
@@ -686,8 +931,10 @@ mod tests {
     use ech_core::{Elevation, MicroHexCoord, MicroHexMap, MicroHexTile, TerrainClass};
 
     use super::{
-        DEFAULT_PLANNING_HORIZON, InvalidDestinationReason, MovementProfile, MovementQueryError,
-        RoutePlan, TravelTicks, plan_front_line_deployment_route, plan_route, reachable_area,
+        AdvanceRoutePlan, DEFAULT_PLANNING_HORIZON, InvalidDestinationReason, MovementProfile,
+        MovementQueryError, PlannedAdvanceRoute, RoutePlan, TravelTicks, plan_advance_route,
+        plan_front_line_deployment_route, plan_route, projected_advance_reachable_area,
+        reachable_area,
     };
     use crate::{FactionId, GameState, TerritorialControl, Unit, UnitId};
 
@@ -731,6 +978,13 @@ mod tests {
         match plan {
             RoutePlan::Found(route) => route,
             other => panic!("expected a route, got {other:?}"),
+        }
+    }
+
+    fn found_advance_route(plan: AdvanceRoutePlan) -> PlannedAdvanceRoute {
+        match plan {
+            AdvanceRoutePlan::Found(route) => route,
+            other => panic!("expected an advance route, got {other:?}"),
         }
     }
 
@@ -841,6 +1095,156 @@ mod tests {
     #[test]
     fn enemy_occupied_coordinates_are_blocked() {
         occupied_destination_is_blocked(FactionId::SideB);
+    }
+
+    #[test]
+    fn advance_route_without_contact_returns_the_complete_peaceful_path() {
+        let coordinates = [
+            MicroHexCoord::new(0, 0),
+            MicroHexCoord::new(1, 0),
+            MicroHexCoord::new(2, 0),
+        ];
+        let state = state_with_unit(
+            coordinates.map(|coordinate| tile(coordinate, TerrainClass::Plains, 0, true)),
+            coordinates[0],
+        );
+
+        let route = found_advance_route(
+            plan_advance_route(
+                &state,
+                UnitId::new(1),
+                coordinates[2],
+                DEFAULT_PLANNING_HORIZON,
+            )
+            .unwrap(),
+        );
+
+        assert_eq!(route.peaceful_route().path(), coordinates);
+        assert_eq!(route.immediate_contact(), None);
+        assert_eq!(
+            route.projected_total_duration(),
+            route.peaceful_route().total_duration()
+        );
+    }
+
+    #[test]
+    fn advance_route_excludes_first_hostile_contact_and_discards_later_path() {
+        let coordinates = [
+            MicroHexCoord::new(0, 0),
+            MicroHexCoord::new(1, 0),
+            MicroHexCoord::new(2, 0),
+            MicroHexCoord::new(3, 0),
+        ];
+        let mut state = state_with_unit(
+            coordinates.map(|coordinate| tile(coordinate, TerrainClass::Plains, 0, true)),
+            coordinates[0],
+        );
+        state
+            .insert_unit(unit(2, FactionId::SideB, coordinates[2]))
+            .unwrap();
+
+        let route = found_advance_route(
+            plan_advance_route(
+                &state,
+                UnitId::new(1),
+                coordinates[3],
+                DEFAULT_PLANNING_HORIZON,
+            )
+            .unwrap(),
+        );
+
+        assert_eq!(route.peaceful_route().path(), &coordinates[..2]);
+        assert_eq!(route.immediate_contact(), Some(coordinates[2]));
+        assert!(route.projected_total_duration() > route.peaceful_route().total_duration());
+        assert!(!route.peaceful_route().path().contains(&coordinates[3]));
+    }
+
+    #[test]
+    fn immediately_adjacent_contact_returns_a_zero_duration_origin_prefix() {
+        let start = MicroHexCoord::new(0, 0);
+        let contact = MicroHexCoord::new(1, 0);
+        let destination = MicroHexCoord::new(2, 0);
+        let mut state = state_with_unit(
+            [start, contact, destination]
+                .map(|coordinate| tile(coordinate, TerrainClass::Plains, 0, true)),
+            start,
+        );
+        state
+            .insert_unit(unit(2, FactionId::SideB, contact))
+            .unwrap();
+
+        let route = found_advance_route(
+            plan_advance_route(
+                &state,
+                UnitId::new(1),
+                destination,
+                DEFAULT_PLANNING_HORIZON,
+            )
+            .unwrap(),
+        );
+
+        assert_eq!(route.peaceful_route().path(), [start]);
+        assert_eq!(route.peaceful_route().total_duration(), TravelTicks::ZERO);
+        assert_eq!(route.immediate_contact(), Some(contact));
+    }
+
+    #[test]
+    fn projected_advance_area_reaches_past_hostile_occupancy_only() {
+        let start = MicroHexCoord::new(0, 0);
+        let contact = MicroHexCoord::new(1, 0);
+        let destination = MicroHexCoord::new(2, 0);
+        let mut state = state_with_unit(
+            [start, contact, destination]
+                .map(|coordinate| tile(coordinate, TerrainClass::Plains, 0, true)),
+            start,
+        );
+        state
+            .insert_unit(unit(2, FactionId::SideB, contact))
+            .unwrap();
+
+        let ordinary = reachable_area(&state, UnitId::new(1), DEFAULT_PLANNING_HORIZON).unwrap();
+        let projected =
+            projected_advance_reachable_area(&state, UnitId::new(1), DEFAULT_PLANNING_HORIZON)
+                .unwrap();
+
+        assert_eq!(ordinary.arrival_at(contact), None);
+        assert_eq!(ordinary.arrival_at(destination), None);
+        assert!(projected.arrival_at(contact).is_some());
+        assert!(projected.arrival_at(destination).is_some());
+    }
+
+    #[test]
+    fn advance_projection_still_blocks_a_friendly_full_destination() {
+        let start = MicroHexCoord::new(0, 0);
+        let destination = MicroHexCoord::new(1, 0);
+        let mut state = state_with_unit(
+            [start, destination].map(|coordinate| tile(coordinate, TerrainClass::Plains, 0, true)),
+            start,
+        );
+        for id in 2..=5 {
+            state
+                .insert_unit(unit(id, FactionId::SideA, destination))
+                .unwrap();
+        }
+
+        assert_eq!(
+            plan_advance_route(
+                &state,
+                UnitId::new(1),
+                destination,
+                DEFAULT_PLANNING_HORIZON,
+            ),
+            Ok(AdvanceRoutePlan::BlockedDestination {
+                destination,
+                occupant: UnitId::new(2),
+            })
+        );
+        assert_eq!(
+            projected_advance_reachable_area(&state, UnitId::new(1), DEFAULT_PLANNING_HORIZON,)
+                .unwrap()
+                .arrival_at(destination),
+            None
+        );
     }
 
     #[test]
@@ -1132,6 +1536,34 @@ mod tests {
                 DEFAULT_PLANNING_HORIZON,
             ),
             Err(MovementQueryError::UnknownUnit(unknown))
+        );
+    }
+
+    #[test]
+    fn retained_defeated_unit_is_unavailable_to_every_public_movement_query() {
+        let start = MicroHexCoord::new(0, 0);
+        let destination = MicroHexCoord::new(1, 0);
+        let mut state = state_with_unit(
+            [start, destination].map(|coordinate| tile(coordinate, TerrainClass::Plains, 0, true)),
+            start,
+        );
+        let unit_id = UnitId::new(1);
+        state
+            .unit_mut_for_test(unit_id)
+            .expect("the fixture unit exists")
+            .mark_defeated();
+
+        assert_eq!(
+            reachable_area(&state, unit_id, DEFAULT_PLANNING_HORIZON),
+            Err(MovementQueryError::UnitUnavailable(unit_id))
+        );
+        assert_eq!(
+            plan_route(&state, unit_id, destination, DEFAULT_PLANNING_HORIZON,),
+            Err(MovementQueryError::UnitUnavailable(unit_id))
+        );
+        assert_eq!(
+            plan_advance_route(&state, unit_id, destination, DEFAULT_PLANNING_HORIZON,),
+            Err(MovementQueryError::UnitUnavailable(unit_id))
         );
     }
 

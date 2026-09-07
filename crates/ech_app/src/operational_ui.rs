@@ -285,7 +285,8 @@ struct FrontLineInspectorStamp {
     selection_revision: u64,
     order_revision: u64,
     participation_revision: u64,
-    control_revision: u64,
+    projection_revision: Option<u64>,
+    effective_generation: Option<u64>,
     deployment_revision: u64,
     operational_membership_revision: u64,
     manoeuvre_roster_revision: u64,
@@ -296,7 +297,8 @@ struct FrontLineSectorInspectorStamp {
     order_id: ech_sim::FrontLineOrderId,
     order_revision: u64,
     participation_revision: u64,
-    control_revision: u64,
+    projection_revision: Option<u64>,
+    effective_generation: Option<u64>,
     projection_policy_version: ech_sim::FrontLineProjectionPolicyVersion,
     roster_signature: Option<Vec<(FormationId, Vec<UnitId>)>>,
 }
@@ -859,7 +861,8 @@ fn cached_front_line_inspector_text(
         selection_revision,
         order_revision: order.revision(),
         participation_revision: order.participation_revision(),
-        control_revision: state.control_revision(),
+        projection_revision: state.front_line_projection_revision(order.id()),
+        effective_generation: state.front_line_effective_generation(order.id()),
         deployment_revision: order.deployment().revision(),
         operational_membership_revision: state.operational_membership_revision(),
         manoeuvre_roster_revision: state.manoeuvre_roster_revision(),
@@ -911,7 +914,8 @@ fn cached_front_line_sector_text(
         order_id: order.id(),
         order_revision: order.revision(),
         participation_revision: order.participation_revision(),
-        control_revision: state.control_revision(),
+        projection_revision: state.front_line_projection_revision(order.id()),
+        effective_generation: state.front_line_effective_generation(order.id()),
         projection_policy_version: order.sector_intent().projection_policy_version(),
         roster_signature: state.front_line_subordinate_roster_signature(order.id()),
     };
@@ -1664,6 +1668,91 @@ mod tests {
         );
         assert_eq!(cache.rebuild_count, 3);
         assert_eq!(cache.sector_rebuild_count, 1);
+    }
+
+    #[test]
+    fn frontline_inspector_cache_uses_the_focused_projection_revision() {
+        let (mut state, order_id) = state_with_corps_frontline();
+        let reference = state.front_line_order(order_id).unwrap().reference_edges()[0];
+        let mut projections = crate::frontline::EffectiveFrontLineCache::default();
+        let mut cache = FrontLineInspectorCache::default();
+
+        let _ = cached_front_line_inspector_text(
+            &state,
+            state.front_line_order(order_id).unwrap(),
+            Some(&mut projections),
+            &PresentationInvalidations::default(),
+            0,
+            &mut cache,
+        );
+        assert_eq!(cache.rebuild_count, 1);
+        assert_eq!(cache.sector_rebuild_count, 1);
+        assert_eq!(projections.recomputation_count(), 1);
+
+        let focused_revision = state.front_line_projection_revision(order_id);
+        let global_control_revision = state.control_revision();
+        let (distant, changed_control) = state
+            .control()
+            .filter(|(coordinate, _)| {
+                coordinate.distance_to(reference.friendly()) >= 4
+                    && coordinate.distance_to(reference.opposing()) >= 4
+            })
+            .find_map(|(coordinate, current)| {
+                let changed = match current {
+                    ech_sim::TerritorialControl::Neutral => {
+                        ech_sim::TerritorialControl::Controlled(FactionId::SideA)
+                    }
+                    ech_sim::TerritorialControl::Controlled(_) => {
+                        ech_sim::TerritorialControl::Neutral
+                    }
+                };
+                let mut probe = state.clone();
+                probe.set_control(coordinate, changed).unwrap();
+                (probe.front_line_projection_revision(order_id) == focused_revision)
+                    .then_some((coordinate, changed))
+            })
+            .expect("the demonstration map has control outside this line's projection corridor");
+        state.set_control(distant, changed_control).unwrap();
+        assert_eq!(state.control_revision(), global_control_revision + 1);
+        assert_eq!(
+            state.front_line_projection_revision(order_id),
+            focused_revision
+        );
+
+        let _ = cached_front_line_inspector_text(
+            &state,
+            state.front_line_order(order_id).unwrap(),
+            Some(&mut projections),
+            &PresentationInvalidations::default(),
+            0,
+            &mut cache,
+        );
+        assert_eq!(cache.rebuild_count, 1);
+        assert_eq!(cache.sector_rebuild_count, 1);
+        assert_eq!(projections.recomputation_count(), 1);
+
+        state
+            .set_control(
+                reference.opposing(),
+                ech_sim::TerritorialControl::Controlled(FactionId::SideA),
+            )
+            .unwrap();
+        assert_ne!(
+            state.front_line_projection_revision(order_id),
+            focused_revision
+        );
+
+        let _ = cached_front_line_inspector_text(
+            &state,
+            state.front_line_order(order_id).unwrap(),
+            Some(&mut projections),
+            &PresentationInvalidations::default(),
+            0,
+            &mut cache,
+        );
+        assert_eq!(cache.rebuild_count, 2);
+        assert_eq!(cache.sector_rebuild_count, 2);
+        assert_eq!(projections.recomputation_count(), 2);
     }
 
     #[test]

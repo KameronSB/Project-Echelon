@@ -335,7 +335,7 @@ fn setup_unit_presentation(
     };
 
     let mut presentation_index = UnitPresentationIndex::default();
-    for unit in simulation.state().units() {
+    for unit in simulation.state().units().filter(|unit| unit.is_on_map()) {
         if let Some(entities) = spawn_unit_presentation(
             &mut commands,
             &mut meshes,
@@ -379,6 +379,9 @@ fn spawn_unit_presentation(
     symbol_meshes: &CounterSymbolMeshes,
     unit_materials: &UnitMaterials,
 ) -> Option<UnitPresentationEntities> {
+    if !unit.is_on_map() {
+        return None;
+    }
     let Some(position) = unit_world_position(unit, state) else {
         error!(
             "authoritative unit {} has no matching map tile; marker was not spawned",
@@ -401,6 +404,7 @@ fn spawn_unit_presentation(
         Mesh3d(symbol_meshes.marker(unit.role())),
         MeshMaterial3d(unit_materials.for_unit(unit.faction(), unit.role())),
         Transform::from_translation(position),
+        Visibility::Visible,
         UnitMarker(unit.id()),
     ));
     let marker_entity = marker.id();
@@ -487,10 +491,15 @@ fn reconcile_unit_presentation(
     unit_materials: Res<UnitMaterials>,
     mut presentation_index: ResMut<UnitPresentationIndex>,
 ) {
-    if presentation_index.0.len() == simulation.state().units().len() {
+    if simulation
+        .state()
+        .units()
+        .filter(|unit| unit.is_on_map())
+        .all(|unit| presentation_index.0.contains_key(&unit.id()))
+    {
         return;
     }
-    for unit in simulation.state().units() {
+    for unit in simulation.state().units().filter(|unit| unit.is_on_map()) {
         let Entry::Vacant(entry) = presentation_index.0.entry(unit.id()) else {
             continue;
         };
@@ -921,12 +930,13 @@ fn sync_unit_marker_visibility(
             }
             continue;
         };
-        let desired_visibility = if is_stack_representative(
-            unit,
-            simulation.state(),
-            &selection,
-            &selected_formation_hqs,
-        ) {
+        let desired_visibility = if unit.is_on_map()
+            && is_stack_representative(
+                unit,
+                simulation.state(),
+                &selection,
+                &selected_formation_hqs,
+            ) {
             Visibility::Visible
         } else {
             Visibility::Hidden
@@ -1110,8 +1120,10 @@ mod tests {
     use bevy::prelude::*;
     use ech_core::{Elevation, MicroHexCoord, MicroHexMap, MicroHexTile, TerrainClass};
     use ech_sim::{
-        CommandResult, CorpsCreationResult, FactionId, FormationId, GameCommand, GameState,
-        MovementProfile, Unit, UnitId, UnitRole, build_provisional_scenario,
+        AttackOrderStatus, CommandResult, CorpsCreationResult, FactionId, FormationId,
+        FormationKind, FormationRecord, GameCommand, GameState, MovementProfile,
+        OobStructuralPolicy, OrderOfBattleDefinition, TerritorialControl, Unit, UnitId, UnitRole,
+        build_provisional_scenario,
     };
 
     use super::{
@@ -1147,6 +1159,148 @@ mod tests {
         let mut state = GameState::new(map);
         state.insert_unit(unit.clone()).unwrap();
         (state, unit)
+    }
+
+    fn presentation_combat_state() -> (GameState, UnitId, MicroHexCoord) {
+        let target = MicroHexCoord::new(0, 0);
+        let attacker_origin = MicroHexCoord::new(-1, 0);
+        let side_b_reserve = MicroHexCoord::new(3, 0);
+        let defender_id = UnitId::new(20);
+        let mut map = MicroHexMap::new();
+        for coordinate in target
+            .checked_neighbours()
+            .unwrap()
+            .into_iter()
+            .chain([target, side_b_reserve])
+        {
+            map.insert(MicroHexTile::new(
+                coordinate,
+                TerrainClass::Plains,
+                Elevation::new(0),
+                true,
+            ))
+            .unwrap();
+        }
+        let mut state = GameState::new(map);
+        for coordinate in target.checked_neighbours().unwrap() {
+            state
+                .set_control(coordinate, TerritorialControl::Controlled(FactionId::SideA))
+                .unwrap();
+        }
+        for coordinate in [target, side_b_reserve] {
+            state
+                .set_control(coordinate, TerritorialControl::Controlled(FactionId::SideB))
+                .unwrap();
+        }
+        for id in 1..=4 {
+            state
+                .insert_unit(Unit::new(
+                    UnitId::new(id),
+                    FactionId::SideA,
+                    format!("A-{id}"),
+                    attacker_origin,
+                    MovementProfile::ProvisionalGround,
+                ))
+                .unwrap();
+        }
+        state
+            .insert_unit(Unit::new(
+                defender_id,
+                FactionId::SideB,
+                "B-20",
+                target,
+                MovementProfile::ProvisionalGround,
+            ))
+            .unwrap();
+        state
+            .insert_unit(Unit::new(
+                UnitId::new(21),
+                FactionId::SideB,
+                "B-21",
+                side_b_reserve,
+                MovementProfile::ProvisionalGround,
+            ))
+            .unwrap();
+
+        let mut formations = vec![FormationRecord::new(
+            FormationId::new(100),
+            FormationKind::Regiment,
+            FactionId::SideA,
+            "A Regiment",
+            None,
+            0,
+            None,
+            None,
+            true,
+        )];
+        for (slot, unit_id) in (1..=4).map(UnitId::new).enumerate() {
+            formations.push(FormationRecord::new(
+                FormationId::new(101 + u32::try_from(slot).unwrap()),
+                FormationKind::BattalionFormation,
+                FactionId::SideA,
+                format!("A Battalion {}", slot + 1),
+                Some(FormationId::new(100)),
+                u16::try_from(slot).unwrap(),
+                Some(unit_id),
+                None,
+                true,
+            ));
+        }
+        formations.push(FormationRecord::new(
+            FormationId::new(200),
+            FormationKind::Regiment,
+            FactionId::SideB,
+            "B Regiment",
+            None,
+            1,
+            None,
+            None,
+            true,
+        ));
+        for (slot, unit_id) in [defender_id, UnitId::new(21)].into_iter().enumerate() {
+            formations.push(FormationRecord::new(
+                FormationId::new(201 + u32::try_from(slot).unwrap()),
+                FormationKind::BattalionFormation,
+                FactionId::SideB,
+                format!("B Battalion {}", slot + 1),
+                Some(FormationId::new(200)),
+                u16::try_from(slot).unwrap(),
+                Some(unit_id),
+                None,
+                true,
+            ));
+        }
+        state
+            .install_order_of_battle(OrderOfBattleDefinition {
+                policy: OobStructuralPolicy::provisional(),
+                formations,
+                operational_assignments: Vec::new(),
+            })
+            .unwrap();
+        (state, defender_id, target)
+    }
+
+    fn defeating_attack(target: MicroHexCoord) -> GameCommand {
+        GameCommand::IssueAttackOrder {
+            attacker_ids: (1..=4).map(UnitId::new).collect(),
+            target,
+        }
+    }
+
+    fn advance_until_defeated(state: &mut GameState, defender_id: UnitId) {
+        let CommandResult::AttackOrder(result) = state.apply_command(&defeating_attack(
+            state.unit(defender_id).unwrap().position(),
+        )) else {
+            panic!("expected an attack-order result");
+        };
+        assert_eq!(result.status, AttackOrderStatus::Created);
+        for _ in 0..128 {
+            if !state.unit(defender_id).unwrap().is_on_map() {
+                return;
+            }
+            state.advance_one_tick();
+        }
+        panic!("defender was not defeated inside the deterministic tick bound");
     }
 
     #[test]
@@ -1345,6 +1499,144 @@ mod tests {
             .count();
         assert_eq!(marker_count, unit_count);
         assert!(formation_count > marker_count);
+    }
+
+    #[test]
+    fn defeated_units_are_not_startup_or_reconciliation_spawn_work() {
+        let (mut state, defender_id, target) = presentation_combat_state();
+        advance_until_defeated(&mut state, defender_id);
+        let on_map_units = state.units().filter(|unit| unit.is_on_map()).count();
+        let defender = state.unit(defender_id).unwrap();
+        assert!(!defender.is_on_map());
+        assert_eq!(defender.position(), target);
+        assert!(
+            state
+                .oob()
+                .battalion_formation_for_unit(defender_id)
+                .is_some()
+        );
+
+        let mut app = App::new();
+        app.insert_resource(SimulationResource::new(state));
+        app.insert_resource(Assets::<Mesh>::default());
+        app.insert_resource(Assets::<StandardMaterial>::default());
+        app.add_systems(Startup, super::setup_unit_presentation);
+        app.add_systems(Update, super::reconcile_unit_presentation);
+        app.update();
+
+        let marker_ids = app
+            .world_mut()
+            .query::<&super::UnitMarker>()
+            .iter(app.world())
+            .map(|marker| marker.0)
+            .collect::<BTreeSet<_>>();
+        assert_eq!(marker_ids.len(), on_map_units);
+        assert!(!marker_ids.contains(&defender_id));
+        assert!(
+            !app.world()
+                .resource::<super::UnitPresentationIndex>()
+                .0
+                .contains_key(&defender_id)
+        );
+        assert!(
+            app.world()
+                .resource::<SimulationResource>()
+                .unit(defender_id)
+                .is_some()
+        );
+
+        app.world_mut().clear_trackers();
+        app.update();
+        assert!(
+            !app.world()
+                .is_resource_changed::<super::UnitPresentationIndex>(),
+            "a retained off-map unit must not keep reconciliation active",
+        );
+    }
+
+    #[test]
+    fn runtime_defeat_hides_the_existing_marker_but_retains_authoritative_identity() {
+        let (state, defender_id, target) = presentation_combat_state();
+        let mut app = App::new();
+        app.insert_resource(SimulationResource::new(state));
+        app.insert_resource(MapSelection::default());
+        app.insert_resource(crate::operational_ui::FormationSelection::default());
+        app.init_resource::<PresentationInvalidations>();
+        app.init_resource::<super::UnitMarkerSyncCache>();
+        app.insert_resource(Assets::<Mesh>::default());
+        app.insert_resource(Assets::<StandardMaterial>::default());
+        app.add_systems(Startup, super::setup_unit_presentation);
+        app.add_systems(
+            Update,
+            (
+                super::reconcile_unit_presentation,
+                super::sync_unit_marker_visibility,
+            )
+                .chain(),
+        );
+        app.update();
+
+        let marker = app
+            .world()
+            .resource::<super::UnitPresentationIndex>()
+            .0
+            .get(&defender_id)
+            .unwrap()
+            .marker;
+        assert_eq!(
+            app.world().entity(marker).get::<Visibility>(),
+            Some(&Visibility::Visible)
+        );
+
+        let mut changed_units = Vec::new();
+        {
+            let mut simulation = app.world_mut().resource_mut::<SimulationResource>();
+            let CommandResult::AttackOrder(result) =
+                simulation.apply_command(&defeating_attack(target))
+            else {
+                panic!("expected an attack-order result");
+            };
+            assert_eq!(result.status, AttackOrderStatus::Created);
+            for _ in 0..128 {
+                if !simulation.unit(defender_id).unwrap().is_on_map() {
+                    break;
+                }
+                changed_units.extend_from_slice(simulation.advance_one_tick().changed_units());
+            }
+            let defender = simulation.unit(defender_id).unwrap();
+            assert!(!defender.is_on_map());
+            assert_eq!(defender.position(), target);
+            assert!(
+                simulation
+                    .state()
+                    .oob()
+                    .battalion_formation_for_unit(defender_id)
+                    .is_some()
+            );
+        }
+        app.world_mut()
+            .resource_mut::<PresentationInvalidations>()
+            .mark_units(&changed_units);
+        app.update();
+
+        let indexed_marker = app
+            .world()
+            .resource::<super::UnitPresentationIndex>()
+            .0
+            .get(&defender_id)
+            .unwrap()
+            .marker;
+        assert_eq!(indexed_marker, marker);
+        assert_eq!(
+            app.world().entity(marker).get::<Visibility>(),
+            Some(&Visibility::Hidden)
+        );
+        assert!(
+            app.world()
+                .resource::<SimulationResource>()
+                .unit(defender_id)
+                .is_some()
+        );
     }
 
     #[test]

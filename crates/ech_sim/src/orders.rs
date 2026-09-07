@@ -12,6 +12,21 @@ use crate::{
 /// Authoritative movement intent shared by human and future AI callers.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum GameCommand {
+    /// Creates, replaces, or appends one player-authored geographic advance
+    /// intent. The simulation derives executable movement legs and contacts
+    /// from current authoritative state.
+    IssueAdvanceTo {
+        unit_id: UnitId,
+        destination: MicroHexCoord,
+        append: bool,
+    },
+    /// Expands one stable-ID selection into independent geographic advance
+    /// intents using the authoritative group-area allocator.
+    IssueGroupAreaAdvance {
+        unit_ids: Vec<UnitId>,
+        target: MicroHexCoord,
+        append: bool,
+    },
     ReplaceMovementPlan {
         unit_id: UnitId,
         destination: MicroHexCoord,
@@ -108,6 +123,21 @@ pub enum InvalidWaypointReason {
 /// Explicit deterministic command outcome.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum CommandResult {
+    DestinationIntentSet {
+        unit_id: UnitId,
+        destination: MicroHexCoord,
+        issued_at: SimTick,
+        revision: u64,
+        immediate_contact: Option<AttackOrderResult>,
+    },
+    DestinationIntentAppended {
+        unit_id: UnitId,
+        destination: MicroHexCoord,
+        waypoint_count: usize,
+        revision: u64,
+        immediate_contact: Option<AttackOrderResult>,
+    },
+    GroupAreaAdvance(GroupAreaMoveResult),
     MovementPlanReplaced {
         unit_id: UnitId,
         destination: MicroHexCoord,
@@ -161,6 +191,9 @@ pub enum CommandResult {
         unit_id: UnitId,
         combat_id: CombatId,
     },
+    /// The unit exists and may still recover or receive other commands, but it
+    /// is not currently capable of executing a deliberate move-to-contact.
+    UnitCannotAdvance(UnitId),
     UnitDefeated(UnitId),
     CorpsCreation(CorpsCreationResult),
     FrontLineOrder(FrontLineCommandResult),
@@ -214,6 +247,235 @@ impl UnitEntryCause {
             self,
             Self::OrdinaryMovement | Self::GroupMovement | Self::CombatAdvance
         )
+    }
+}
+
+/// Stable provenance for a long-lived player destination intent.
+///
+/// This is deliberately distinct from [`MovementPlanSource`]. A destination
+/// intent can survive the completion of multiple derived movement legs and an
+/// intermediate combat, while each executable plan has only one current
+/// owner/provenance.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+pub enum DestinationIntentSource {
+    Direct,
+    GroupArea,
+}
+
+/// Deterministic reason a destination intent ended through an explicit
+/// authoritative override rather than execution failure.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum DestinationIntentCancellationReason {
+    ExplicitStop,
+    ReplacedByAdvance,
+    ReplacedByMovement,
+    ReplacedByAttack,
+    CombatCancelled { combat_id: CombatId },
+}
+
+/// Deterministic reason a destination intent could not continue.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum DestinationIntentFailureReason {
+    InvalidDestination { reason: InvalidDestinationReason },
+    NoRoute,
+    UnitCannotManoeuvre,
+    UnitRouted,
+    UnitDefeated,
+    ContactAttackRejected,
+    CombatFailed { combat_id: CombatId },
+    ContinuationBlocked,
+}
+
+/// Authoritative lifecycle of a long-lived geographic destination intent.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum DestinationIntentStatus {
+    Active,
+    WaitingForCombat {
+        combat_id: CombatId,
+        contact: MicroHexCoord,
+    },
+    Completed,
+    Cancelled {
+        reason: DestinationIntentCancellationReason,
+    },
+    Failed {
+        reason: DestinationIntentFailureReason,
+    },
+}
+
+impl DestinationIntentStatus {
+    /// Whether the intent remains live even if no movement plan is executing.
+    #[must_use]
+    pub const fn is_active(self) -> bool {
+        matches!(self, Self::Active | Self::WaitingForCombat { .. })
+    }
+
+    #[must_use]
+    pub const fn is_terminal(self) -> bool {
+        !self.is_active()
+    }
+}
+
+/// Long-lived authoritative geographic intent, independent of its current
+/// executable route leg and any intermediate combat.
+///
+/// Destinations are stored in command order so contextual Shift-append can
+/// survive a contact interruption. Exact projected paths remain rebuildable
+/// planner output and are never stored here.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct DestinationIntent {
+    unit_id: UnitId,
+    destinations: VecDeque<MicroHexCoord>,
+    ultimate_destination: MicroHexCoord,
+    issued_at: SimTick,
+    revision: u64,
+    source: DestinationIntentSource,
+    status: DestinationIntentStatus,
+}
+
+impl DestinationIntent {
+    pub(crate) fn new(
+        unit_id: UnitId,
+        destination: MicroHexCoord,
+        issued_at: SimTick,
+        revision: u64,
+        source: DestinationIntentSource,
+    ) -> Self {
+        Self {
+            unit_id,
+            destinations: VecDeque::from([destination]),
+            ultimate_destination: destination,
+            issued_at,
+            revision,
+            source,
+            status: DestinationIntentStatus::Active,
+        }
+    }
+
+    /// Constructs an intent from an existing non-empty geographic waypoint
+    /// queue. Empty input has no authoritative destination and is rejected.
+    pub fn from_destinations(
+        unit_id: UnitId,
+        destinations: impl Into<VecDeque<MicroHexCoord>>,
+        issued_at: SimTick,
+        revision: u64,
+        source: DestinationIntentSource,
+    ) -> Option<Self> {
+        let destinations = destinations.into();
+        let ultimate_destination = destinations.back().copied()?;
+        (!destinations.is_empty()).then_some(Self {
+            unit_id,
+            destinations,
+            ultimate_destination,
+            issued_at,
+            revision,
+            source,
+            status: DestinationIntentStatus::Active,
+        })
+    }
+
+    #[must_use]
+    pub const fn unit_id(&self) -> UnitId {
+        self.unit_id
+    }
+
+    #[must_use]
+    pub const fn issued_at(&self) -> SimTick {
+        self.issued_at
+    }
+
+    #[must_use]
+    pub const fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    #[must_use]
+    pub const fn status(&self) -> DestinationIntentStatus {
+        self.status
+    }
+
+    #[must_use]
+    pub const fn source(&self) -> DestinationIntentSource {
+        self.source
+    }
+
+    #[must_use]
+    pub fn current_destination(&self) -> Option<MicroHexCoord> {
+        self.destinations.front().copied()
+    }
+
+    #[must_use]
+    pub fn ultimate_destination(&self) -> Option<MicroHexCoord> {
+        Some(self.ultimate_destination)
+    }
+
+    pub fn destinations(
+        &self,
+    ) -> impl ExactSizeIterator<Item = MicroHexCoord> + DoubleEndedIterator + '_ {
+        self.destinations.iter().copied()
+    }
+
+    #[must_use]
+    pub fn waypoint_count(&self) -> usize {
+        self.destinations.len()
+    }
+
+    pub(crate) fn append_destination(
+        &mut self,
+        destination: MicroHexCoord,
+        source: DestinationIntentSource,
+    ) {
+        self.destinations.push_back(destination);
+        self.ultimate_destination = destination;
+        self.source = source;
+        self.bump_revision();
+    }
+
+    /// Completes the current geographic destination and activates the next
+    /// queued destination, or completes the whole intent when the queue empties.
+    pub(crate) fn advance_current_destination(&mut self) {
+        if self.destinations.pop_front().is_none() {
+            return;
+        }
+        self.status = if self.destinations.is_empty() {
+            DestinationIntentStatus::Completed
+        } else {
+            DestinationIntentStatus::Active
+        };
+        self.bump_revision();
+    }
+
+    pub(crate) fn mark_active(&mut self) {
+        self.set_status(DestinationIntentStatus::Active);
+    }
+
+    pub(crate) fn wait_for_combat(&mut self, combat_id: CombatId, contact: MicroHexCoord) {
+        self.set_status(DestinationIntentStatus::WaitingForCombat { combat_id, contact });
+    }
+
+    pub(crate) fn complete(&mut self) {
+        self.set_status(DestinationIntentStatus::Completed);
+    }
+
+    pub(crate) fn cancel(&mut self, reason: DestinationIntentCancellationReason) {
+        self.destinations.clear();
+        self.set_status(DestinationIntentStatus::Cancelled { reason });
+    }
+
+    pub(crate) fn fail(&mut self, reason: DestinationIntentFailureReason) {
+        self.destinations.clear();
+        self.set_status(DestinationIntentStatus::Failed { reason });
+    }
+
+    fn set_status(&mut self, status: DestinationIntentStatus) {
+        if self.status != status {
+            self.status = status;
+            self.bump_revision();
+        }
+    }
+
+    fn bump_revision(&mut self) {
+        self.revision = self.revision.saturating_add(1);
     }
 }
 
@@ -507,3 +769,123 @@ impl MovementPlan {
 }
 
 pub type MovementOrder = MovementPlan;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn destination_intent_retains_ordered_geographic_destinations() {
+        let first = MicroHexCoord::new(1, -1);
+        let second = MicroHexCoord::new(3, -2);
+        let third = MicroHexCoord::new(5, -3);
+        let mut intent = DestinationIntent::from_destinations(
+            UnitId::new(7),
+            vec![first, second],
+            SimTick::new(11),
+            4,
+            DestinationIntentSource::Direct,
+        )
+        .expect("the destination queue is non-empty");
+
+        assert_eq!(intent.unit_id(), UnitId::new(7));
+        assert_eq!(intent.issued_at(), SimTick::new(11));
+        assert_eq!(intent.current_destination(), Some(first));
+        assert_eq!(intent.ultimate_destination(), Some(second));
+        assert_eq!(
+            intent.destinations().collect::<Vec<_>>(),
+            vec![first, second]
+        );
+        assert_eq!(intent.waypoint_count(), 2);
+
+        intent.append_destination(third, DestinationIntentSource::GroupArea);
+
+        assert_eq!(intent.source(), DestinationIntentSource::GroupArea);
+        assert_eq!(intent.ultimate_destination(), Some(third));
+        assert_eq!(intent.waypoint_count(), 3);
+        assert_eq!(intent.revision(), 5);
+    }
+
+    #[test]
+    fn destination_intent_tracks_combat_waiting_and_queue_completion() {
+        let first = MicroHexCoord::new(0, 1);
+        let second = MicroHexCoord::new(0, 2);
+        let mut intent = DestinationIntent::from_destinations(
+            UnitId::new(9),
+            VecDeque::from([first, second]),
+            SimTick::ZERO,
+            2,
+            DestinationIntentSource::Direct,
+        )
+        .expect("the destination queue is non-empty");
+
+        intent.wait_for_combat(CombatId::new(3), first);
+        assert_eq!(
+            intent.status(),
+            DestinationIntentStatus::WaitingForCombat {
+                combat_id: CombatId::new(3),
+                contact: first,
+            }
+        );
+        assert!(intent.status().is_active());
+
+        intent.advance_current_destination();
+        assert_eq!(intent.current_destination(), Some(second));
+        assert_eq!(intent.status(), DestinationIntentStatus::Active);
+
+        intent.advance_current_destination();
+        assert_eq!(intent.current_destination(), None);
+        assert_eq!(intent.ultimate_destination(), Some(second));
+        assert_eq!(intent.status(), DestinationIntentStatus::Completed);
+        assert!(intent.status().is_terminal());
+        assert_eq!(intent.revision(), 5);
+    }
+
+    #[test]
+    fn destination_intent_rejects_empty_queues_and_records_terminal_reasons() {
+        assert!(
+            DestinationIntent::from_destinations(
+                UnitId::new(1),
+                Vec::<MicroHexCoord>::new(),
+                SimTick::ZERO,
+                0,
+                DestinationIntentSource::Direct,
+            )
+            .is_none()
+        );
+
+        let mut cancelled = DestinationIntent::new(
+            UnitId::new(1),
+            MicroHexCoord::new(1, 0),
+            SimTick::ZERO,
+            0,
+            DestinationIntentSource::Direct,
+        );
+        cancelled.cancel(DestinationIntentCancellationReason::ExplicitStop);
+        assert_eq!(
+            cancelled.status(),
+            DestinationIntentStatus::Cancelled {
+                reason: DestinationIntentCancellationReason::ExplicitStop,
+            }
+        );
+        assert_eq!(cancelled.current_destination(), None);
+        assert_eq!(cancelled.destinations().count(), 0);
+
+        let mut failed = DestinationIntent::new(
+            UnitId::new(2),
+            MicroHexCoord::new(2, 0),
+            SimTick::ZERO,
+            0,
+            DestinationIntentSource::Direct,
+        );
+        failed.fail(DestinationIntentFailureReason::NoRoute);
+        assert_eq!(
+            failed.status(),
+            DestinationIntentStatus::Failed {
+                reason: DestinationIntentFailureReason::NoRoute,
+            }
+        );
+        assert_eq!(failed.current_destination(), None);
+        assert_eq!(failed.destinations().count(), 0);
+    }
+}
