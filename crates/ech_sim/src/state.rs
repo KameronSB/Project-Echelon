@@ -1,3 +1,6 @@
+mod offensive_execution;
+mod offensive_planner;
+
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
@@ -99,6 +102,7 @@ impl GroupAreaMoveConfig {
 enum AttackOrderProvenance {
     Explicit,
     DestinationContact { unit_id: UnitId },
+    CoordinatedOffensive { primary: UnitId },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -246,17 +250,19 @@ impl FrontLineReconcileRequest {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct EffectiveFrontLineCacheKey {
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+struct FrontLineProjectionStamp {
     order_revision: u64,
     projection_revision: u64,
     policy_version: FrontLineProjectionPolicyVersion,
     effective_generation: u64,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct CachedEffectiveFrontLine {
-    key: EffectiveFrontLineCacheKey,
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+/// Committed continuation history, including unresolved transitions. This is
+/// authority even though its geometry was calculated from earlier map state.
+struct CommittedFrontLineProjection {
+    key: FrontLineProjectionStamp,
     result: EffectiveFrontLineResult,
 }
 
@@ -267,8 +273,10 @@ struct FrontLineSectorPartitionCacheKey {
     policy_version: FrontLineSectorPartitionPolicyVersion,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct LastValidEffectiveFrontLineSeed {
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+/// Last successful geometry used by the next elastic projection. It cannot be
+/// reconstructed from the current territorial map alone.
+struct FrontLineContinuationSeed {
     order_revision: u64,
     policy_version: FrontLineProjectionPolicyVersion,
     geometry_generation: u64,
@@ -516,6 +524,7 @@ impl Error for UnitPlacementError {}
 /// hostile-adjacency queries in `O(log n)` without scanning all units.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GameState {
+    pub(crate) offensive: crate::offensive::OffensivePlans,
     map: MicroHexMap,
     control: BTreeMap<MicroHexCoord, TerritorialControl>,
     control_revision: u64,
@@ -547,11 +556,9 @@ pub struct GameState {
     headquarters_positioning_policy: HeadquartersPositioningPolicy,
     front_line_occupancy_dependencies: BTreeMap<MicroHexCoord, BTreeSet<FrontLineOrderId>>,
     front_line_dependency_coordinates: BTreeMap<FrontLineOrderId, BTreeSet<MicroHexCoord>>,
-    front_line_projection_revisions: NonAuthoritative<BTreeMap<FrontLineOrderId, u64>>,
-    front_line_effective_seeds:
-        NonAuthoritative<BTreeMap<FrontLineOrderId, LastValidEffectiveFrontLineSeed>>,
-    effective_front_line_cache:
-        NonAuthoritative<BTreeMap<FrontLineOrderId, CachedEffectiveFrontLine>>,
+    front_line_projection_revisions: BTreeMap<FrontLineOrderId, u64>,
+    front_line_continuation_seeds: BTreeMap<FrontLineOrderId, FrontLineContinuationSeed>,
+    front_line_projections: BTreeMap<FrontLineOrderId, CommittedFrontLineProjection>,
     front_line_sector_partition_cache:
         NonAuthoritative<BTreeMap<FrontLineOrderId, CachedFrontLineSectorPartition>>,
     oob_structure_revision: u64,
@@ -633,9 +640,10 @@ impl GameState {
             headquarters_positioning_policy: HeadquartersPositioningPolicy::default(),
             front_line_occupancy_dependencies: BTreeMap::new(),
             front_line_dependency_coordinates: BTreeMap::new(),
-            front_line_projection_revisions: NonAuthoritative::default(),
-            front_line_effective_seeds: NonAuthoritative::default(),
-            effective_front_line_cache: NonAuthoritative::default(),
+            front_line_projection_revisions: BTreeMap::new(),
+            offensive: crate::offensive::OffensivePlans::default(),
+            front_line_continuation_seeds: BTreeMap::new(),
+            front_line_projections: BTreeMap::new(),
             front_line_sector_partition_cache: NonAuthoritative::default(),
             oob_structure_revision: 0,
             operational_membership_revision: 0,
@@ -706,6 +714,7 @@ impl GameState {
         self.control_revision = self.control_revision.saturating_add(1);
         self.schedule_headquarters_affected_by_control_coordinate(coordinate);
         self.mark_front_lines_affected_by_control_coordinate(coordinate);
+        self.wake_offensives_at(&[coordinate]);
         Ok(true)
     }
 
@@ -769,9 +778,9 @@ impl GameState {
     fn valid_front_line_effective_seed(
         &self,
         order_id: FrontLineOrderId,
-    ) -> Option<&LastValidEffectiveFrontLineSeed> {
+    ) -> Option<&FrontLineContinuationSeed> {
         let order = self.front_line_order(order_id)?;
-        self.front_line_effective_seeds
+        self.front_line_continuation_seeds
             .get(&order_id)
             .filter(|seed| {
                 seed.order_revision == order.revision()
@@ -779,7 +788,7 @@ impl GameState {
             })
     }
 
-    /// Returns the rebuildable generation of the last successfully resolved
+    /// Returns the authoritative generation of the last successfully resolved
     /// effective geometry. A known order without a valid seed is generation
     /// zero; explicit geometry replacement resets it to zero until projection
     /// succeeds again.
@@ -876,7 +885,9 @@ impl GameState {
         if structure_changed || assignments_changed {
             self.operational_membership_revision =
                 self.operational_membership_revision.saturating_add(1);
-            self.effective_front_line_cache.clear();
+            for revision in self.front_line_projection_revisions.values_mut() {
+                *revision = revision.saturating_add(1);
+            }
             self.mark_all_front_lines_pending(FrontLineReconcileRequest::full());
             let _ = self.reconcile_pending_front_lines();
         }
@@ -923,11 +934,15 @@ impl GameState {
         self.clock.advance();
         self.refresh_front_line_operational_revision();
         let mut changed_units = self.reconcile_pending_front_lines();
+        changed_units.extend(self.process_offensive_executions());
         changed_units.extend(self.process_pending_headquarters_positioning());
         changed_units.extend(self.process_movement());
+        // Captures may invalidate the source before another automatic contact.
+        changed_units.extend(self.suspend_blocked_offensives());
         changed_units.extend(self.process_destination_intents());
         let combat_revision_before = self.combat_revision;
         changed_units.extend(self.process_combats());
+        changed_units.extend(self.suspend_blocked_offensives());
         if self.combat_revision != combat_revision_before {
             changed_units.extend(self.process_destination_intents());
         }
@@ -1428,7 +1443,14 @@ impl GameState {
         if !has_hostile_participant {
             return Err(AttackUnitFailureReason::NoHostileCombatParticipant);
         }
-        let existing_total = existing.map_or(0, |combat| combat.attackers().count());
+        // Explicit offensive withdrawal releases its admission capacity too.
+        // Otherwise a full shared combat could never accept Resume/rejoin.
+        let existing_total = existing.map_or(0, |combat| {
+            combat
+                .attackers()
+                .filter(|participant| participant.state() != ParticipantState::Withdrawn)
+                .count()
+        });
         if existing_total.saturating_add(additional_attackers)
             >= usize::from(self.combat_rules.maximum_attackers.value())
         {
@@ -1541,6 +1563,48 @@ impl GameState {
     /// unit immediately; movement executes through [`Self::advance_one_tick`].
     pub fn apply_command(&mut self, command: &GameCommand) -> CommandResult {
         match command {
+            GameCommand::SetOffensivePosture {
+                issuing_faction,
+                plan_id,
+                posture,
+            } => CommandResult::OffensivePlan(self.set_offensive_posture(
+                *issuing_faction,
+                *plan_id,
+                *posture,
+            )),
+            GameCommand::SetOffensiveExecution {
+                issuing_faction,
+                plan_id,
+                action,
+            } => CommandResult::OffensivePlan(self.set_offensive_execution(
+                *issuing_faction,
+                *plan_id,
+                *action,
+            )),
+            GameCommand::CreateOffensivePlan {
+                issuing_faction,
+                source,
+                objective_cells,
+            } => CommandResult::OffensivePlan(self.create_offensive_plan(
+                *issuing_faction,
+                *source,
+                objective_cells,
+            )),
+            GameCommand::EditOffensivePlan {
+                issuing_faction,
+                plan_id,
+                objective_cells,
+            } => CommandResult::OffensivePlan(self.edit_offensive_plan(
+                *issuing_faction,
+                *plan_id,
+                objective_cells,
+            )),
+            GameCommand::DeleteOffensivePlan {
+                issuing_faction,
+                plan_id,
+            } => {
+                CommandResult::OffensivePlan(self.delete_offensive_plan(*issuing_faction, *plan_id))
+            }
             GameCommand::IssueAdvanceTo {
                 unit_id,
                 destination,
@@ -2029,8 +2093,8 @@ impl GameState {
         let revision = order.revision();
         if changed {
             self.front_line_revision = self.front_line_revision.saturating_add(1);
-            self.front_line_effective_seeds.remove(&id);
-            self.effective_front_line_cache.remove(&id);
+            self.front_line_continuation_seeds.remove(&id);
+            self.front_line_projections.remove(&id);
             self.front_line_sector_partition_cache.remove(&id);
             let _ = self.reconcile_front_line_deployment(id, FrontLineReconcileRequest::full());
         }
@@ -2154,9 +2218,13 @@ impl GameState {
         self.release_front_line_deployment(id, true);
         self.clear_front_line_occupancy_dependencies(id);
         self.front_line_projection_revisions.remove(&id);
-        self.front_line_effective_seeds.remove(&id);
-        self.effective_front_line_cache.remove(&id);
+        self.front_line_continuation_seeds.remove(&id);
+        self.front_line_projections.remove(&id);
         self.front_line_sector_partition_cache.remove(&id);
+        if let Some(plan) = self.offensive_plan_for_source(id) {
+            self.release_offensive_execution(plan.id);
+        }
+        self.offensive.remove_source(id);
         self.front_line_orders.remove(&id);
         self.front_line_by_formation.remove(&formation);
         self.front_line_revision = self.front_line_revision.saturating_add(1);
@@ -2222,6 +2290,9 @@ impl GameState {
     }
 
     fn mark_assigned_front_line_pending(&mut self, unit_id: UnitId) {
+        if self.offensive.controllers.contains_key(&unit_id) {
+            self.offensive.pending.insert(unit_id);
+        }
         if let Some(order_id) = self.front_line_assignment_by_unit.get(&unit_id).copied() {
             self.mark_front_line_pending(order_id, FrontLineReconcileRequest::readiness());
         }
@@ -2234,6 +2305,7 @@ impl GameState {
     }
 
     fn wake_front_lines_waiting_on_occupancy(&mut self, coordinates: &[MicroHexCoord]) {
+        self.wake_offensives_at(coordinates);
         let mut order_ids = BTreeSet::new();
         for coordinate in coordinates {
             if let Some(waiting) = self.front_line_occupancy_dependencies.get(coordinate) {
@@ -2314,12 +2386,12 @@ impl GameState {
             })
     }
 
-    fn effective_front_line_cache_key(
+    fn front_line_projection_stamp(
         &self,
         order_id: FrontLineOrderId,
-    ) -> Option<EffectiveFrontLineCacheKey> {
+    ) -> Option<FrontLineProjectionStamp> {
         let order = self.front_line_order(order_id)?;
-        Some(EffectiveFrontLineCacheKey {
+        Some(FrontLineProjectionStamp {
             order_revision: order.revision(),
             projection_revision: self.front_line_projection_revision(order_id)?,
             policy_version: order.sector_intent().projection_policy_version(),
@@ -2346,7 +2418,7 @@ impl GameState {
         let order_revision = order.revision();
         let policy_version = order.sector_intent().projection_policy_version();
         let generation = match self
-            .front_line_effective_seeds
+            .front_line_continuation_seeds
             .get(&order_id)
             .filter(|seed| {
                 seed.order_revision == order_revision && seed.policy_version == policy_version
@@ -2355,9 +2427,9 @@ impl GameState {
             Some(seed) => seed.geometry_generation.saturating_add(1),
             None => 1,
         };
-        self.front_line_effective_seeds.insert(
+        self.front_line_continuation_seeds.insert(
             order_id,
-            LastValidEffectiveFrontLineSeed {
+            FrontLineContinuationSeed {
                 order_revision,
                 policy_version,
                 geometry_generation: generation,
@@ -2367,26 +2439,26 @@ impl GameState {
         self.front_line_sector_partition_cache.remove(&order_id);
     }
 
-    pub(crate) fn cached_effective_front_line_result(
+    pub(crate) fn committed_effective_front_line_result(
         &self,
         order_id: FrontLineOrderId,
     ) -> Option<&EffectiveFrontLineResult> {
-        let key = self.effective_front_line_cache_key(order_id)?;
-        self.effective_front_line_cache
+        let key = self.front_line_projection_stamp(order_id)?;
+        self.front_line_projections
             .get(&order_id)
             .filter(|cached| cached.key == key)
             .map(|cached| &cached.result)
     }
 
-    fn rebuildable_effective_front_line(
+    fn commit_front_line_projection(
         &mut self,
         order_id: FrontLineOrderId,
     ) -> EffectiveFrontLineResult {
-        if let Some(result) = self.cached_effective_front_line_result(order_id) {
+        if let Some(result) = self.committed_effective_front_line_result(order_id) {
             return result.clone();
         }
         let prior_projection_was_unresolved = self
-            .effective_front_line_cache
+            .front_line_projections
             .get(&order_id)
             .is_some_and(|cached| {
                 matches!(cached.result, EffectiveFrontLineResult::Unresolved { .. })
@@ -2410,10 +2482,10 @@ impl GameState {
             }
         }
         self.commit_effective_front_line_seed(order_id, &result);
-        if let Some(key) = self.effective_front_line_cache_key(order_id) {
-            self.effective_front_line_cache.insert(
+        if let Some(key) = self.front_line_projection_stamp(order_id) {
+            self.front_line_projections.insert(
                 order_id,
-                CachedEffectiveFrontLine {
+                CommittedFrontLineProjection {
                     key,
                     result: result.clone(),
                 },
@@ -2915,7 +2987,7 @@ impl GameState {
             .wrapping_add(self.operational_membership_revision.wrapping_mul(97))
             .wrapping_add(self.manoeuvre_roster_revision.wrapping_mul(193));
         let effective = self
-            .cached_effective_front_line_result(order_id)
+            .committed_effective_front_line_result(order_id)
             .cloned()
             .unwrap_or_else(|| self.effective_front_line(order_id));
         let edges = effective.edges()?;
@@ -3123,7 +3195,8 @@ impl GameState {
                             formation_id: source,
                             ..
                         } => source == formation_id,
-                        MovementPlanSource::FrontLine { .. } => false,
+                        MovementPlanSource::FrontLine { .. }
+                        | MovementPlanSource::OffensivePlan { .. } => false,
                     })
                     .then_some(destination)
                 });
@@ -3521,6 +3594,9 @@ impl GameState {
         order_id: FrontLineOrderId,
         request: FrontLineReconcileRequest,
     ) -> Vec<UnitId> {
+        if request.membership || request.projection {
+            self.wake_offensive_source(order_id);
+        }
         #[cfg(test)]
         {
             *self.front_line_reconciliation_work_count =
@@ -3540,7 +3616,7 @@ impl GameState {
         let previous_effective = request
             .projection
             .then(|| {
-                self.effective_front_line_cache
+                self.front_line_projections
                     .get(&order_id)
                     .map(|cached| cached.result.clone())
             })
@@ -3608,7 +3684,7 @@ impl GameState {
             self.effective_operational_manoeuvre_battalion_ids(formation)
         };
         let mut unit_sector_ranges = BTreeMap::<UnitId, (usize, usize)>::new();
-        let effective = self.rebuildable_effective_front_line(order_id);
+        let effective = self.commit_front_line_projection(order_id);
         let projection_changed = request.projection
             && previous_effective
                 .as_ref()
@@ -3808,6 +3884,7 @@ impl GameState {
             .filter(|unit_id| {
                 self.units.get(unit_id).is_some_and(|unit| {
                     unit.is_organised_combat_unit()
+                        && !self.offensive.controllers.contains_key(unit_id)
                         && self.engagement_for_unit(*unit_id).is_none()
                         && !self.has_active_destination_intent(*unit_id)
                         && !self.orders.get(unit_id).is_some_and(|plan| {
@@ -4118,7 +4195,8 @@ impl GameState {
                 match plan.source() {
                     MovementPlanSource::Direct
                     | MovementPlanSource::GroupArea
-                    | MovementPlanSource::HeadquartersPositioning { .. } => continue,
+                    | MovementPlanSource::HeadquartersPositioning { .. }
+                    | MovementPlanSource::OffensivePlan { .. } => continue,
                     MovementPlanSource::FrontLine {
                         order_id: source, ..
                     } if source == order_id
@@ -4244,7 +4322,7 @@ impl GameState {
                     < usize::from(self.combat_rules.maximum_active_attackers.value())
                     && axis_count
                         < usize::from(self.combat_rules.maximum_active_attackers_per_axis.value());
-                let participant = CombatParticipant::attacker(
+                let mut participant = CombatParticipant::attacker(
                     unit_id,
                     origin,
                     axis,
@@ -4256,6 +4334,10 @@ impl GameState {
                     self.clock.elapsed(),
                     command_sequence,
                 );
+                if matches!(provenance, AttackOrderProvenance::CoordinatedOffensive { primary } if primary != unit_id)
+                {
+                    participant.set_advance_intent(AdvanceIntent::SupportOnly);
+                }
                 if active {
                     active_count += 1;
                     *per_axis.entry(axis).or_default() += 1;
@@ -4410,6 +4492,12 @@ impl GameState {
             self.active_combat_by_target.insert(target, combat_id);
         }
         self.combat_revision = self.combat_revision.saturating_add(1);
+        debug_assert!(
+            self.validate_combat_indexes().is_ok(),
+            "{:?}",
+            self.validate_combat_indexes()
+        );
+        self.wake_offensives_at(&[target]);
         let status = match (existing_id.is_some(), rejected_attackers.is_empty()) {
             (false, true) => AttackOrderStatus::Created,
             (true, true) => AttackOrderStatus::Joined,
@@ -4549,6 +4637,15 @@ impl GameState {
     ) -> CommandResult {
         if let Some(combat_id) = self.engagement_for_unit(unit_id) {
             let appends_waiting_intent = append
+                && self
+                    .destination_intents
+                    .get(&unit_id)
+                    .is_some_and(|intent| {
+                        !matches!(
+                            intent.source(),
+                            DestinationIntentSource::OffensivePlan { .. }
+                        )
+                    })
                 && matches!(
                     self.destination_intents
                         .get(&unit_id)
@@ -4583,6 +4680,9 @@ impl GameState {
                 DestinationIntentSource::GroupArea => {
                     (UnitEntryCause::GroupMovement, MovementPlanSource::GroupArea)
                 }
+                DestinationIntentSource::OffensivePlan { .. } => {
+                    return CommandResult::UnitCannotAdvance(unit_id);
+                }
             };
             let result = if append {
                 self.append_movement_waypoint(unit_id, destination, entry_cause, movement_source)
@@ -4609,7 +4709,13 @@ impl GameState {
             .then(|| {
                 self.destination_intents
                     .get(&unit_id)
-                    .filter(|intent| intent.status().is_active())
+                    .filter(|intent| {
+                        intent.status().is_active()
+                            && !matches!(
+                                intent.source(),
+                                DestinationIntentSource::OffensivePlan { .. }
+                            )
+                    })
                     .and_then(DestinationIntent::ultimate_destination)
             })
             .flatten();
@@ -4846,6 +4952,10 @@ impl GameState {
             DestinationIntentSource::GroupArea => {
                 (UnitEntryCause::GroupMovement, MovementPlanSource::GroupArea)
             }
+            DestinationIntentSource::OffensivePlan { plan_id } => (
+                UnitEntryCause::OrdinaryMovement,
+                MovementPlanSource::OffensivePlan { plan_id },
+            ),
         };
         self.orders.insert(
             unit_id,
@@ -5030,7 +5140,13 @@ impl GameState {
                     GroupOrderKind::Advance => self
                         .destination_intents
                         .get(&unit_id)
-                        .filter(|intent| intent.status().is_active())
+                        .filter(|intent| {
+                            intent.status().is_active()
+                                && !matches!(
+                                    intent.source(),
+                                    DestinationIntentSource::OffensivePlan { .. }
+                                )
+                        })
                         .and_then(DestinationIntent::ultimate_destination)
                         .or_else(|| {
                             self.orders
@@ -5049,7 +5165,13 @@ impl GameState {
                     GroupOrderKind::Move => self
                         .orders
                         .get(&unit_id)
-                        .filter(|plan| plan.status().is_active())
+                        .filter(|plan| {
+                            plan.status().is_active()
+                                && !matches!(
+                                    plan.source(),
+                                    MovementPlanSource::OffensivePlan { .. }
+                                )
+                        })
                         .and_then(MovementOrder::destination)
                         .unwrap_or_else(|| unit.position()),
                 }
@@ -5403,7 +5525,10 @@ impl GameState {
         let origin = self
             .orders
             .get(&unit_id)
-            .filter(|plan| plan.status().is_active())
+            .filter(|plan| {
+                plan.status().is_active()
+                    && !matches!(plan.source(), MovementPlanSource::OffensivePlan { .. })
+            })
             .and_then(MovementOrder::destination)
             .unwrap_or_else(|| unit.position());
         if destination == origin {
@@ -5456,11 +5581,10 @@ impl GameState {
                     unit_id,
                     DestinationIntentCancellationReason::ReplacedByMovement,
                 );
-                if let Some(plan) = self
-                    .orders
-                    .get_mut(&unit_id)
-                    .filter(|plan| plan.status().is_active())
-                {
+                if let Some(plan) = self.orders.get_mut(&unit_id).filter(|plan| {
+                    plan.status().is_active()
+                        && !matches!(plan.source(), MovementPlanSource::OffensivePlan { .. })
+                }) {
                     plan.append(destination, entry_cause, source);
                 } else {
                     let issued_at = self.clock.elapsed();
@@ -5555,6 +5679,15 @@ impl GameState {
             None => return CommandResult::UnknownUnit(unit_id),
         };
 
+        if let Some(intent) = self.destination_intents.get(&unit_id)
+            && matches!(
+                intent.source(),
+                DestinationIntentSource::OffensivePlan { .. }
+            )
+            && let DestinationIntentStatus::WaitingForCombat { combat_id, .. } = intent.status()
+        {
+            self.withdraw_offensive_attacker(combat_id, unit_id);
+        }
         let intent_cleared = self.cancel_destination_intent_only(
             unit_id,
             DestinationIntentCancellationReason::ExplicitStop,
@@ -5603,6 +5736,19 @@ impl GameState {
     }
 
     fn process_destination_intent(&mut self, unit_id: UnitId) -> Vec<UnitId> {
+        let offensive_step = self
+            .destination_intents
+            .get(&unit_id)
+            .is_some_and(|i| matches!(i.source(), DestinationIntentSource::OffensivePlan { .. }));
+        if let Some(DestinationIntentSource::OffensivePlan { plan_id }) = self
+            .destination_intents
+            .get(&unit_id)
+            .map(DestinationIntent::source)
+            && (self.offensive.controllers.get(&unit_id) != Some(&plan_id)
+                || self.offensive_plan_status(plan_id) != Some(crate::OffensivePlanStatus::Ready))
+        {
+            return Vec::new();
+        }
         let Some((position, disposition, organised)) = self.units.get(&unit_id).map(|unit| {
             (
                 unit.position(),
@@ -5683,6 +5829,9 @@ impl GameState {
                 }
                 return vec![unit_id];
             }
+            if offensive_step {
+                return self.complete_offensive_step(unit_id);
+            }
             if let Some(intent) = self.destination_intents.get_mut(&unit_id) {
                 intent.mark_active();
             }
@@ -5718,9 +5867,14 @@ impl GameState {
                 if self.coordinate_has_hostile_occupant_for(unit_id, coordinate)
                     && matches!(
                         source,
-                        MovementPlanSource::Direct | MovementPlanSource::GroupArea
+                        MovementPlanSource::Direct
+                            | MovementPlanSource::GroupArea
+                            | MovementPlanSource::OffensivePlan { .. }
                     )
                 {
+                    if offensive_step {
+                        return self.complete_offensive_step(unit_id);
+                    }
                     self.note_destination_intent_work();
                     let result = self.begin_destination_contact(unit_id, coordinate);
                     return destination_contact_changed_units(unit_id, &result);
@@ -5772,6 +5926,9 @@ impl GameState {
                 .destination_intents
                 .get(&unit_id)
                 .map_or(DestinationIntentSource::Direct, DestinationIntent::source);
+            if offensive_step {
+                return self.complete_offensive_step(unit_id);
+            }
             let plan = self.plan_destination_intent_route(unit_id, destination);
             match plan {
                 Err(_) => {
@@ -5901,12 +6058,12 @@ impl GameState {
             .map(CombatParticipant::unit_id)
             .collect::<Vec<_>>();
         if attackers.is_empty() && defenders.is_empty() {
-            self.combats.insert(combat_id, combat);
+            self.commit_combat_pulse(combat);
             self.finish_combat(combat_id, CombatCompletionReason::NoValidParticipants);
             return Vec::new();
         }
         if attackers.is_empty() {
-            self.combats.insert(combat_id, combat.clone());
+            self.commit_combat_pulse(combat.clone());
             self.finish_combat(
                 combat_id,
                 CombatCompletionReason::AttackersLostCombatCapability,
@@ -5917,7 +6074,7 @@ impl GameState {
             let (changed, any_defeated) = self.retreat_defending_stack(&combat);
             let (advanced, remaining) = self.advance_victorious_attackers(&combat);
             combat.record_advance(advanced.clone(), remaining);
-            self.combats.insert(combat_id, combat);
+            self.commit_combat_pulse(combat);
             self.finish_combat(
                 combat_id,
                 if any_defeated {
@@ -5951,7 +6108,7 @@ impl GameState {
         let attackers_remain = combat.active_attackers().next().is_some();
         let defenders_remain = combat.active_defenders().next().is_some();
         if !attackers_remain {
-            self.combats.insert(combat_id, combat);
+            self.commit_combat_pulse(combat);
             self.finish_combat(
                 combat_id,
                 CombatCompletionReason::AttackersLostCombatCapability,
@@ -5962,7 +6119,7 @@ impl GameState {
             let (advanced, remaining) = self.advance_victorious_attackers(&combat);
             changed.extend(advanced.iter().copied());
             combat.record_advance(advanced, remaining);
-            self.combats.insert(combat_id, combat);
+            self.commit_combat_pulse(combat);
             self.finish_combat(
                 combat_id,
                 if any_defeated {
@@ -5981,10 +6138,39 @@ impl GameState {
             if participant_changed {
                 combat.mark_changed();
             }
-            self.combats.insert(combat_id, combat);
+            self.commit_combat_pulse(combat);
             self.combat_revision = self.combat_revision.saturating_add(1);
         }
         changed
+    }
+
+    /// Commit a pulse's participant changes together with their reverse indexes.
+    /// Terminal participants remain in battle history but no longer own an engagement.
+    fn commit_combat_pulse(&mut self, combat: ActiveCombat) {
+        let combat_id = combat.id();
+        let target = combat.target();
+        let released = combat
+            .participants()
+            .filter(|participant| {
+                !matches!(
+                    participant.state(),
+                    ParticipantState::Active | ParticipantState::Reserve
+                ) && self.engagements.get(&participant.unit_id()) == Some(&combat_id)
+            })
+            .map(CombatParticipant::unit_id)
+            .collect::<Vec<_>>();
+        self.combats.insert(combat_id, combat);
+        self.wake_offensives_at(&[target]);
+        for unit_id in released {
+            self.engagements.remove(&unit_id);
+            self.refresh_recovery_candidate(unit_id);
+            self.mark_assigned_front_line_pending(unit_id);
+        }
+        debug_assert!(
+            self.validate_combat_indexes().is_ok(),
+            "{:?}",
+            self.validate_combat_indexes()
+        );
     }
 
     fn refresh_combat_participants(&self, combat: &mut ActiveCombat) -> bool {
@@ -6421,6 +6607,7 @@ impl GameState {
     }
 
     fn finish_combat(&mut self, combat_id: CombatId, reason: CombatCompletionReason) {
+        let target = self.combats.get(&combat_id).map(ActiveCombat::target);
         let mut participants = Vec::new();
         if let Some(combat) = self.combats.get_mut(&combat_id) {
             participants = combat
@@ -6440,10 +6627,21 @@ impl GameState {
         }
         self.active_combat_ids.remove(&combat_id);
         self.combat_revision = self.combat_revision.saturating_add(1);
-        debug_assert!(self.validate_combat_indexes().is_ok());
+        if let Some(target) = target {
+            self.wake_offensives_at(&[target]);
+        }
+        debug_assert!(
+            self.validate_combat_indexes().is_ok(),
+            "{:?}",
+            self.validate_combat_indexes()
+        );
     }
 
-    /// Validates direct active-combat indexes without inspecting unrelated units.
+    /// Validates the active-ID -> record/target index and both directions of the
+    /// Active/Reserve participant <-> unit engagement relationship. Terminal
+    /// participant records are retained history, never live engagements. One
+    /// target and one unit can each index only one active combat. This checks
+    /// index consistency, not combat readiness, occupancy, or historical records.
     pub fn validate_combat_indexes(&self) -> Result<(), CombatIndexInvariantError> {
         for combat_id in self.active_combat_ids.iter().copied() {
             let combat = self
@@ -6584,6 +6782,11 @@ impl GameState {
             if recovered {
                 changed.push(unit_id);
                 self.unit_state_revision = self.unit_state_revision.saturating_add(1);
+                // Planner input equality suppresses work until its posture's
+                // Organisation threshold is crossed, rather than just routing.
+                if self.offensive.controllers.contains_key(&unit_id) {
+                    self.offensive.pending.insert(unit_id);
+                }
             }
             if readiness_changed {
                 self.mark_assigned_front_line_pending(unit_id);
@@ -6825,6 +7028,9 @@ impl GameState {
             crate::movement::plan_front_line_deployment_route(self, unit_id, destination)
         } else {
             match source {
+                MovementPlanSource::OffensivePlan { .. } => {
+                    Ok(RoutePlan::Unreachable { destination })
+                }
                 MovementPlanSource::FrontLine { .. }
                 | MovementPlanSource::HeadquartersPositioning { .. } => {
                     crate::movement::plan_front_line_deployment_route(self, unit_id, destination)
@@ -7349,8 +7555,8 @@ mod order_tests {
     use ech_core::{Elevation, MicroHexCoord, MicroHexMap, MicroHexTile, TerrainClass};
 
     use super::{
-        CachedEffectiveFrontLine, EffectiveFrontLineCacheKey, GameState,
-        LastValidEffectiveFrontLineSeed,
+        CommittedFrontLineProjection, FrontLineContinuationSeed, FrontLineProjectionStamp,
+        GameState,
     };
     use crate::{
         CommandResult, EffectiveFrontLineResult, EffectiveFrontLineUnresolvedReason, FactionId,
@@ -8262,14 +8468,14 @@ mod order_tests {
     }
 
     #[test]
-    fn rebuildable_frontline_cache_and_counters_do_not_change_state_equality() {
+    fn continuation_history_participates_in_authoritative_equality() {
         let state = GameState::new(line_map(0));
         let mut rebuilt = state.clone();
         let order_id = FrontLineOrderId::new(41);
-        rebuilt.effective_front_line_cache.insert(
+        rebuilt.front_line_projections.insert(
             order_id,
-            CachedEffectiveFrontLine {
-                key: EffectiveFrontLineCacheKey {
+            CommittedFrontLineProjection {
+                key: FrontLineProjectionStamp {
                     order_revision: 2,
                     projection_revision: 3,
                     policy_version: FrontLineProjectionPolicyVersion::CURRENT,
@@ -8281,9 +8487,9 @@ mod order_tests {
                 },
             },
         );
-        rebuilt.front_line_effective_seeds.insert(
+        rebuilt.front_line_continuation_seeds.insert(
             order_id,
-            LastValidEffectiveFrontLineSeed {
+            FrontLineContinuationSeed {
                 order_revision: 2,
                 policy_version: FrontLineProjectionPolicyVersion::CURRENT,
                 geometry_generation: 5,
@@ -8298,7 +8504,7 @@ mod order_tests {
         *rebuilt.effective_front_line_recomputation_count = 11;
         *rebuilt.front_line_reconciliation_work_count = 13;
 
-        assert_eq!(state, rebuilt);
+        assert_ne!(state, rebuilt);
     }
 
     #[test]
@@ -8363,6 +8569,8 @@ mod order_tests {
 
 #[cfg(test)]
 mod elastic_front_line_state_tests {
+    include!("state/offensive_execution_tests.rs");
+    include!("state/offensive_planner_tests.rs");
     use std::collections::{BTreeMap, BTreeSet};
 
     use ech_core::{Elevation, MicroHexCoord, MicroHexMap, MicroHexTile, TerrainClass};
@@ -8846,6 +9054,478 @@ mod elastic_front_line_state_tests {
             .collect()
     }
 
+    fn create_objective(state: &mut GameState, source: FrontLineOrderId) -> crate::OffensivePlanId {
+        let result = state.apply_command(&GameCommand::CreateOffensivePlan {
+            issuing_faction: FactionId::SideA,
+            source,
+            objective_cells: vec![MicroHexCoord::new(7, 0), MicroHexCoord::new(8, 0)],
+        });
+        let CommandResult::OffensivePlan(crate::OffensivePlanCommandResult::Created(id)) = result
+        else {
+            panic!("{result:?}");
+        };
+        id
+    }
+
+    #[test]
+    fn offensive_commands_preserve_every_execution_field_and_identity() {
+        let mut state = line_state(-2);
+        let source = create_front_line(&mut state);
+        // Include active defensive movement, an appended player Move queue,
+        // and an advance intent before checking complete execution equality.
+        state.apply_command(&GameCommand::ReplaceMovementPlan {
+            unit_id: BATTALION_A,
+            destination: MicroHexCoord::new(-3, 0),
+        });
+        state.apply_command(&GameCommand::AppendMovementWaypoint {
+            unit_id: BATTALION_A,
+            destination: MicroHexCoord::new(-2, 0),
+        });
+        state.apply_command(&GameCommand::IssueAdvanceTo {
+            unit_id: BATTALION_B,
+            destination: MicroHexCoord::new(3, 0),
+            append: false,
+        });
+        let baseline = state.clone();
+        let id = create_objective(&mut state, source);
+        let mut twin = baseline.clone();
+        assert_eq!(create_objective(&mut twin, source), id);
+        assert_eq!(state, twin);
+        let check_execution = |state: &GameState| {
+            let mut stripped = state.clone();
+            stripped.offensive = baseline.offensive.clone();
+            assert_eq!(baseline, stripped);
+        };
+        check_execution(&state);
+        let duplicate = state.clone();
+        assert!(matches!(
+            state.apply_command(&GameCommand::CreateOffensivePlan {
+                issuing_faction: FactionId::SideA,
+                source,
+                objective_cells: vec![MicroHexCoord::new(7, 0), MicroHexCoord::new(8, 0)]
+            }),
+            CommandResult::OffensivePlan(crate::OffensivePlanCommandResult::Rejected(
+                crate::OffensivePlanRejection::PlanAlreadyExists
+            ))
+        ));
+        assert_eq!(duplicate, state);
+        let edited = vec![MicroHexCoord::new(6, 0), MicroHexCoord::new(7, 0)];
+        let command = GameCommand::EditOffensivePlan {
+            issuing_faction: FactionId::SideA,
+            plan_id: id,
+            objective_cells: edited.clone(),
+        };
+        assert_eq!(state.apply_command(&command), twin.apply_command(&command));
+        assert_eq!(state, twin);
+        assert_eq!(state.offensive_plan(id).unwrap().objective_cells, edited);
+        check_execution(&state);
+        let unchanged = state.clone();
+        state.apply_command(&command);
+        assert_eq!(state, unchanged, "same objective edit is a no-op");
+        for command in [
+            GameCommand::EditOffensivePlan {
+                issuing_faction: FactionId::SideB,
+                plan_id: id,
+                objective_cells: edited.clone(),
+            },
+            GameCommand::EditOffensivePlan {
+                issuing_faction: FactionId::SideA,
+                plan_id: id,
+                objective_cells: vec![MicroHexCoord::new(6, 0), MicroHexCoord::new(8, 0)],
+            },
+            GameCommand::DeleteOffensivePlan {
+                issuing_faction: FactionId::SideB,
+                plan_id: id,
+            },
+        ] {
+            assert!(matches!(
+                state.apply_command(&command),
+                CommandResult::OffensivePlan(crate::OffensivePlanCommandResult::Rejected(_))
+            ));
+            assert_eq!(state, unchanged);
+        }
+        assert!(
+            matches!(state.apply_command(&GameCommand::DeleteOffensivePlan { issuing_faction: FactionId::SideA, plan_id: id }),CommandResult::OffensivePlan(crate::OffensivePlanCommandResult::Deleted(deleted)) if deleted == id)
+        );
+        assert!(state.offensive_plan(id).is_none());
+        check_execution(&state);
+    }
+
+    #[test]
+    fn offensive_objective_stays_fixed_through_migration_blocking_recovery_and_source_delete() {
+        use crate::{OffensivePlanBlockReason, OffensivePlanStatus};
+        let mut state = line_state(-2);
+        let source = create_front_line(&mut state);
+        let id = create_objective(&mut state, source);
+        let objective = state.offensive_plan(id).unwrap().clone();
+        let mut twin = state.clone();
+        for q in 1..=6 {
+            twin.front_line_sector_partition_cache.clear();
+            for state in [&mut state, &mut twin] {
+                state
+                    .set_control(
+                        MicroHexCoord::new(q, 0),
+                        TerritorialControl::Controlled(FactionId::SideA),
+                    )
+                    .unwrap();
+                state.advance_one_tick();
+                assert_eq!(state.offensive_plan(id), Some(&objective));
+                assert_eq!(
+                    state.offensive_plan_preview(id).unwrap().source_cells,
+                    vec![MicroHexCoord::new(q, 0)]
+                );
+            }
+            assert_eq!(state, twin);
+            assert_eq!(
+                state.offensive_plan_preview(id),
+                twin.offensive_plan_preview(id)
+            );
+        }
+        for state in [&mut state, &mut twin] {
+            for q in 1..=6 {
+                state
+                    .set_control(
+                        MicroHexCoord::new(q, 0),
+                        TerritorialControl::Controlled(FactionId::SideB),
+                    )
+                    .unwrap();
+            }
+            state.advance_one_tick();
+            let preview = state.offensive_plan_preview(id).unwrap();
+            assert!(matches!(
+                preview.status,
+                OffensivePlanStatus::Blocked(OffensivePlanBlockReason::SourceUnresolved(_))
+            ));
+            assert!(preview.direction.is_none());
+            assert!(preview.source_cells.is_empty());
+            assert_eq!(state.offensive_plan(id), Some(&objective));
+        }
+        assert_eq!(state, twin);
+        // A changed objective is accepted while source projection is unresolved.
+        let edit = GameCommand::EditOffensivePlan {
+            issuing_faction: FactionId::SideA,
+            plan_id: id,
+            objective_cells: vec![MicroHexCoord::new(6, 0), MicroHexCoord::new(7, 0)],
+        };
+        assert_eq!(state.apply_command(&edit), twin.apply_command(&edit));
+        for state in [&mut state, &mut twin] {
+            state
+                .set_control(MicroHexCoord::new(-1, 0), TerritorialControl::Neutral)
+                .unwrap();
+            state.advance_one_tick();
+            assert_eq!(
+                state.offensive_plan_status(id),
+                Some(OffensivePlanStatus::Ready)
+            );
+            assert!(
+                state
+                    .offensive_plan_preview(id)
+                    .unwrap()
+                    .direction
+                    .is_some()
+            );
+        }
+        assert_eq!(state, twin);
+        state.apply_command(&GameCommand::DeleteFrontLineOrder {
+            issuing_faction: FactionId::SideA,
+            order_id: source,
+        });
+        assert!(state.offensive_plan(id).is_none());
+        assert!(state.offensive_plan_for_source(source).is_none());
+    }
+
+    #[test]
+    fn capability_loss_and_owner_removal_block_without_transferring_objective() {
+        use crate::{FrontLineRejection, OffensivePlanBlockReason, OffensivePlanStatus};
+        let mut state = line_state(-2);
+        let source = create_front_line(&mut state);
+        let id = create_objective(&mut state, source);
+        let plan = state.offensive_plan(id).unwrap().clone();
+        let original = state.oob().definition().clone();
+        let mut definition = original.clone();
+        for record in &mut definition.formations {
+            if record.id() == OWNER {
+                *record = record
+                    .clone()
+                    .with_capabilities(FormationCapabilities::ORGANIC);
+            }
+        }
+        state.install_order_of_battle(definition).unwrap();
+        assert_eq!(
+            state.offensive_plan_status(id),
+            Some(OffensivePlanStatus::Blocked(
+                OffensivePlanBlockReason::OwnerUnavailable(
+                    FrontLineRejection::FormationNotIndependentlyCommandable
+                )
+            ))
+        );
+        assert_eq!(state.offensive_plan(id), Some(&plan));
+        state.install_order_of_battle(original).unwrap();
+        assert_eq!(
+            state.offensive_plan_status(id),
+            Some(OffensivePlanStatus::Ready)
+        );
+        let mut empty = state.oob().definition().clone();
+        empty.formations.clear();
+        empty.operational_assignments.clear();
+        state.install_order_of_battle(empty).unwrap();
+        assert_eq!(
+            state.offensive_plan_status(id),
+            Some(OffensivePlanStatus::Blocked(
+                OffensivePlanBlockReason::OwnerUnavailable(FrontLineRejection::UnknownFormation)
+            ))
+        );
+        assert_eq!(state.offensive_plan(id), Some(&plan));
+        state.apply_command(&GameCommand::DeleteOffensivePlan {
+            issuing_faction: FactionId::SideA,
+            plan_id: id,
+        });
+        assert!(state.offensive_plan(id).is_none());
+    }
+
+    #[test]
+    fn source_owner_change_blocks_without_transferring_the_plan() {
+        let mut state = corps_line_state();
+        let source = create_corps_front_line(&mut state);
+        let id = create_objective(&mut state, source);
+        let plan = state.offensive_plan(id).unwrap().clone();
+        // Emulate a future authoritative source-owner mutation without adding
+        // runtime reassignment mechanics to this milestone.
+        state.front_line_orders.insert(
+            source,
+            crate::FrontLineOrder::new(
+                source,
+                FactionId::SideA,
+                DIVISION,
+                straight_front(0),
+                state.clock().elapsed(),
+            ),
+        );
+        assert_eq!(
+            state.offensive_plan_status(id),
+            Some(crate::OffensivePlanStatus::Blocked(
+                crate::OffensivePlanBlockReason::SourceOwnershipChanged
+            ))
+        );
+        assert_eq!(state.offensive_plan(id), Some(&plan));
+        assert!(
+            state
+                .offensive_plan_preview(id)
+                .unwrap()
+                .direction
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn offensive_participant_preview_uses_current_order_without_child_plans() {
+        let mut state = corps_line_state();
+        let source = create_corps_front_line(&mut state);
+        let id = create_objective(&mut state, source);
+        let original = state.offensive_plan(id).unwrap().clone();
+        let preview = state.offensive_plan_preview(id).unwrap();
+        let partition = preview.objective_partition.unwrap();
+        let expected = state
+            .oob()
+            .effective_children(CORPS, state.clock().elapsed())
+            .into_iter()
+            .filter(|child| {
+                state
+                    .front_line_order(source)
+                    .unwrap()
+                    .participating_formations()
+                    .contains(&child.id())
+            })
+            .map(FormationRecord::id)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            partition
+                .sectors()
+                .iter()
+                .map(|s| s.direct_subordinate())
+                .collect::<Vec<_>>(),
+            expected
+        );
+        state.apply_command(&GameCommand::SetFrontLineParticipation {
+            issuing_faction: FactionId::SideA,
+            order_id: source,
+            formation: BRIGADE,
+            participating: false,
+        });
+        assert_eq!(state.offensive_plan(id), Some(&original));
+        assert_eq!(state.offensive_plans().len(), 1);
+        assert!(
+            state
+                .offensive_plan_preview(id)
+                .unwrap()
+                .objective_partition
+                .unwrap()
+                .sectors()
+                .iter()
+                .all(|s| s.direct_subordinate() != BRIGADE)
+        );
+        let mut copy = state.clone();
+        copy.front_line_sector_partition_cache.clear();
+        assert_eq!(state, copy);
+        assert_eq!(
+            state.offensive_plan_preview(id),
+            copy.offensive_plan_preview(id)
+        );
+        // The warm state has a real sector cache; the copy has none. Future
+        // migration must reproduce assignments, movement and HQ work exactly.
+        assert!(!state.front_line_sector_partition_cache.is_empty());
+        capture_column(&mut state, 1);
+        capture_column(&mut copy, 1);
+        state.advance_one_tick();
+        copy.advance_one_tick();
+        assert_eq!(state, copy);
+        let mut definition = state.oob().definition().clone();
+        definition.operational_assignments.clear();
+        // Temporarily attach the Brigade under the Division, preserving its
+        // administrative Corps parent. Expiry restores the operational edge.
+        definition
+            .operational_assignments
+            .push(crate::OperationalAssignment {
+                assignment_id: 1,
+                assignee: BRIGADE,
+                operational_parent: DIVISION,
+                effective_tick: crate::SimTick::ZERO,
+                expiry_tick: Some(crate::SimTick::new(1)),
+                sequence: 1,
+            });
+        state.install_order_of_battle(definition).unwrap();
+        assert_eq!(state.offensive_plan(id), Some(&original));
+        assert_eq!(
+            state
+                .oob()
+                .formation(BRIGADE)
+                .unwrap()
+                .administrative_parent(),
+            Some(CORPS)
+        );
+        assert!(
+            state
+                .oob()
+                .effective_children(CORPS, state.clock().elapsed())
+                .iter()
+                .all(|f| f.id() != BRIGADE)
+        );
+        state.advance_ticks(2);
+        assert!(
+            state
+                .oob()
+                .effective_children(CORPS, state.clock().elapsed())
+                .iter()
+                .any(|f| f.id() == BRIGADE)
+        );
+        assert_eq!(state.offensive_plan(id), Some(&original));
+    }
+
+    #[test]
+    fn authoritative_continuation_survives_disposable_cache_rebuilds_and_recovery() {
+        let mut first = line_state(-2);
+        let order = create_front_line(&mut first);
+        first.advance_one_tick();
+        let mut copied = first.clone();
+        for q in 1..=6 {
+            copied.front_line_sector_partition_cache.clear();
+            *copied.front_line_route_search_count = 0;
+            assert_eq!(first, copied);
+            for state in [&mut first, &mut copied] {
+                state
+                    .set_control(
+                        MicroHexCoord::new(q, 0),
+                        TerritorialControl::Controlled(FactionId::SideA),
+                    )
+                    .unwrap();
+                state.advance_one_tick();
+            }
+            assert_eq!(first, copied);
+            assert_eq!(
+                first.effective_front_line(order),
+                copied.effective_front_line(order)
+            );
+        }
+        let migrated = first.clone();
+        let mut missing_history = migrated.clone();
+        missing_history.front_line_continuation_seeds.clear();
+        assert_ne!(migrated, missing_history);
+        missing_history = migrated.clone();
+        missing_history.front_line_projections.clear();
+        assert_ne!(migrated, missing_history);
+        for state in [&mut first, &mut copied] {
+            for q in 1..=6 {
+                state
+                    .set_control(
+                        MicroHexCoord::new(q, 0),
+                        TerritorialControl::Controlled(FactionId::SideB),
+                    )
+                    .unwrap();
+            }
+            state.advance_one_tick();
+            assert!(matches!(
+                state.committed_effective_front_line_result(order),
+                Some(EffectiveFrontLineResult::Unresolved { .. })
+            ));
+        }
+        assert_eq!(first, copied);
+        copied.front_line_sector_partition_cache.clear();
+        for state in [&mut first, &mut copied] {
+            state
+                .set_control(MicroHexCoord::new(-1, 0), TerritorialControl::Neutral)
+                .unwrap();
+            state.advance_one_tick();
+            assert!(matches!(
+                state.committed_effective_front_line_result(order),
+                Some(EffectiveFrontLineResult::Resolved { .. })
+            ));
+        }
+        // Full equality includes assignments, intents, queued movement, combat,
+        // territorial control, pending HQ work and manual HQ preferences.
+        assert_eq!(first, copied);
+    }
+
+    #[test]
+    fn committed_unresolved_history_changes_recovery_and_must_compare_unequal() {
+        let mut state = line_state(-2);
+        let source = create_front_line(&mut state);
+        for q in 1..=6 {
+            state
+                .set_control(
+                    MicroHexCoord::new(q, 0),
+                    TerritorialControl::Controlled(FactionId::SideA),
+                )
+                .unwrap();
+            state.advance_one_tick();
+        }
+        for q in 1..=6 {
+            state
+                .set_control(
+                    MicroHexCoord::new(q, 0),
+                    TerritorialControl::Controlled(FactionId::SideB),
+                )
+                .unwrap();
+        }
+        state.advance_one_tick();
+        let mut lost = state.clone();
+        lost.front_line_projections.clear();
+        assert_ne!(state, lost);
+        for state in [&mut state, &mut lost] {
+            state
+                .set_control(MicroHexCoord::new(-1, 0), TerritorialControl::Neutral)
+                .unwrap();
+            state.advance_one_tick();
+        }
+        assert!(matches!(
+            state.committed_effective_front_line_result(source),
+            Some(EffectiveFrontLineResult::Resolved { .. })
+        ));
+        assert!(matches!(
+            lost.committed_effective_front_line_result(source),
+            Some(EffectiveFrontLineResult::Unresolved { .. })
+        ));
+    }
+
     #[test]
     fn effective_generation_and_focused_caches_track_only_material_geometry_changes() {
         let mut state = line_state(-2);
@@ -9013,7 +9693,7 @@ mod elastic_front_line_state_tests {
         state.advance_one_tick();
 
         assert!(matches!(
-            state.cached_effective_front_line_result(order_id),
+            state.committed_effective_front_line_result(order_id),
             Some(EffectiveFrontLineResult::Unresolved { .. })
         ));
         assert_eq!(state.front_line_effective_generation(order_id), Some(1));
@@ -9043,7 +9723,7 @@ mod elastic_front_line_state_tests {
             .unwrap();
         state.advance_one_tick();
         assert!(matches!(
-            state.cached_effective_front_line_result(order_id),
+            state.committed_effective_front_line_result(order_id),
             Some(EffectiveFrontLineResult::Resolved { .. })
         ));
         assert_eq!(state.front_line_effective_generation(order_id), Some(1));
@@ -9072,7 +9752,7 @@ mod elastic_front_line_state_tests {
                 .unwrap();
             state.advance_one_tick();
             assert!(matches!(
-                state.cached_effective_front_line_result(order_id),
+                state.committed_effective_front_line_result(order_id),
                 Some(EffectiveFrontLineResult::Resolved { .. })
             ));
         }
@@ -9095,7 +9775,7 @@ mod elastic_front_line_state_tests {
         }
         state.advance_one_tick();
         assert!(matches!(
-            state.cached_effective_front_line_result(order_id),
+            state.committed_effective_front_line_result(order_id),
             Some(EffectiveFrontLineResult::Unresolved { .. })
         ));
         assert_eq!(state.front_line_effective_generation(order_id), Some(7));
@@ -9124,7 +9804,7 @@ mod elastic_front_line_state_tests {
         assert!(state.front_line_projection_revision(order_id).unwrap() > projection_revision);
         state.advance_one_tick();
         assert!(matches!(
-            state.cached_effective_front_line_result(order_id),
+            state.committed_effective_front_line_result(order_id),
             Some(EffectiveFrontLineResult::Resolved { edges, .. }) if edges == &[edge(0)]
         ));
         assert_eq!(state.front_line_effective_generation(order_id), Some(8));
@@ -9161,7 +9841,7 @@ mod elastic_front_line_state_tests {
                 .unwrap();
             candidate.advance_one_tick();
             let Some(effective @ EffectiveFrontLineResult::Resolved { .. }) = candidate
-                .cached_effective_front_line_result(order_id)
+                .committed_effective_front_line_result(order_id)
                 .cloned()
             else {
                 continue;
@@ -9283,7 +9963,7 @@ mod elastic_front_line_state_tests {
 
         assert!(state.front_line_effective_generation(order_id).unwrap() > generation);
         assert!(matches!(
-            state.cached_effective_front_line_result(order_id),
+            state.committed_effective_front_line_result(order_id),
             Some(EffectiveFrontLineResult::Resolved { edges, .. })
                 if edges.iter().all(|edge| edge.friendly().q() == 1)
         ));
@@ -9334,7 +10014,7 @@ mod elastic_front_line_state_tests {
             capture_column(&mut state, q);
             state.advance_one_tick();
             assert!(matches!(
-                state.cached_effective_front_line_result(order_id),
+                state.committed_effective_front_line_result(order_id),
                 Some(EffectiveFrontLineResult::Resolved { .. })
             ));
             for (formation_id, unit_id) in headquarters {
@@ -9432,7 +10112,7 @@ mod elastic_front_line_state_tests {
         cede_column(&mut state, 0);
         state.advance_one_tick();
         assert!(matches!(
-            state.cached_effective_front_line_result(order_id),
+            state.committed_effective_front_line_result(order_id),
             Some(EffectiveFrontLineResult::Resolved { edges, .. })
                 if edges.iter().all(|edge| edge.friendly().q() == -1)
         ));
@@ -9449,7 +10129,7 @@ mod elastic_front_line_state_tests {
         cede_column(&mut state, -1);
         state.advance_one_tick();
         assert!(matches!(
-            state.cached_effective_front_line_result(order_id),
+            state.committed_effective_front_line_result(order_id),
             Some(EffectiveFrontLineResult::Resolved { edges, .. })
                 if edges.iter().all(|edge| edge.friendly().q() == -2)
         ));
@@ -12063,6 +12743,88 @@ mod combat_tests {
             .insert_unit(unit(100, FactionId::SideB, target))
             .unwrap();
         state
+    }
+
+    #[test]
+    fn partial_attacker_defender_and_reserve_losses_release_only_their_engagements() {
+        for (casualty, disposition) in [
+            (1, UnitDisposition::Routed),
+            (1, UnitDisposition::Defeated),
+            (4, UnitDisposition::Routed),
+            (100, UnitDisposition::Routed),
+        ] {
+            let mut state = multi_axis_state();
+            state.combat_rules.maximum_active_attackers_per_axis =
+                crate::ParticipationCapacity::new(2);
+            state
+                .insert_unit(unit(101, FactionId::SideB, MicroHexCoord::new(0, 0)))
+                .unwrap();
+            let combat = attack(&mut state, (1..=7).map(UnitId::new).collect())
+                .combat_id
+                .unwrap();
+            assert_eq!(state.validate_combat_indexes(), Ok(()));
+            state
+                .units
+                .get_mut(&UnitId::new(casualty))
+                .unwrap()
+                .set_combat_state_for_test(
+                    crate::Organisation::new(0),
+                    crate::Strength::new(100),
+                    disposition,
+                );
+            state.resolve_combat_pulse(combat);
+            assert_eq!(state.validate_combat_indexes(), Ok(()));
+            assert_eq!(state.combat(combat).unwrap().status(), CombatStatus::Active);
+            assert_eq!(state.engagement_for_unit(UnitId::new(casualty)), None);
+            for _ in 0..12 {
+                state.advance_one_tick();
+                assert_eq!(state.validate_combat_indexes(), Ok(()));
+            }
+        }
+    }
+
+    #[test]
+    fn historical_participant_cleanup_preserves_a_later_combat_engagement() {
+        let mut state = multi_axis_state();
+        let old = attack(&mut state, vec![UnitId::new(1), UnitId::new(5)])
+            .combat_id
+            .unwrap();
+        state
+            .units
+            .get_mut(&UnitId::new(1))
+            .unwrap()
+            .set_combat_state_for_test(
+                crate::Organisation::new(0),
+                crate::Strength::new(1000),
+                UnitDisposition::Routed,
+            );
+        state.resolve_combat_pulse(old);
+        assert_eq!(state.validate_combat_indexes(), Ok(()));
+        state
+            .units
+            .get_mut(&UnitId::new(1))
+            .unwrap()
+            .set_combat_state_for_test(
+                crate::Organisation::new(100),
+                crate::Strength::new(1000),
+                UnitDisposition::Active,
+            );
+        let target = MicroHexCoord::new(1, -1);
+        state
+            .insert_unit(unit(102, FactionId::SideB, target))
+            .unwrap();
+        state.apply_command(&GameCommand::IssueAttackOrder {
+            attacker_ids: vec![UnitId::new(1)],
+            target,
+        });
+        let current = state.engagement_for_unit(UnitId::new(1)).unwrap();
+        assert_ne!(old, current);
+        assert_eq!(state.validate_combat_indexes(), Ok(()));
+        state.resolve_combat_pulse(old);
+        assert_eq!(state.validate_combat_indexes(), Ok(()));
+        state.cancel_combat(old);
+        assert_eq!(state.engagement_for_unit(UnitId::new(1)), Some(current));
+        assert_eq!(state.validate_combat_indexes(), Ok(()));
     }
 
     #[test]

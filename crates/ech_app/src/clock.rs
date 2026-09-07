@@ -648,6 +648,25 @@ fn apply_queued_commands(
         return;
     }
     for command in queue.drain() {
+        let offensive_id = match &command {
+            ech_sim::GameCommand::SetOffensiveExecution { plan_id, .. }
+            | ech_sim::GameCommand::DeleteOffensivePlan { plan_id, .. } => Some(*plan_id),
+            ech_sim::GameCommand::ClearMovementPlan { unit_id } => simulation
+                .state()
+                .destination_intent(*unit_id)
+                .and_then(|intent| match intent.source() {
+                    ech_sim::DestinationIntentSource::OffensivePlan { plan_id } => Some(plan_id),
+                    _ => None,
+                }),
+            ech_sim::GameCommand::DeleteFrontLineOrder { order_id, .. } => simulation
+                .state()
+                .offensive_plan_for_source(*order_id)
+                .map(|plan| plan.id),
+            _ => None,
+        };
+        let offensive_units = offensive_id
+            .map(|id| simulation.state().offensive_execution_affected_units(id))
+            .unwrap_or_default();
         let front_line_plans_before = matches!(
             &command,
             ech_sim::GameCommand::CreateFrontLineOrder { .. }
@@ -671,6 +690,7 @@ fn apply_queued_commands(
         };
         let result = simulation.apply_command(&command);
         if let Some(invalidations) = invalidations.as_deref_mut() {
+            invalidations.mark_units(&offensive_units);
             mark_command_result_invalidations(&result, invalidations);
             if matches!(result, ech_sim::CommandResult::CombatCancelled { .. })
                 && let Some(participants) = cancelled_combat_participants
@@ -1132,6 +1152,91 @@ mod tests {
                     .copied()
                     .collect::<Vec<_>>(),
                 expected_changed
+            );
+        }
+    }
+
+    #[test]
+    fn paused_clock_execution_command_releases_orders_and_invalidates_participants() {
+        use ech_sim::{
+            CommandResult, FactionId, FormationId, FrontLineCommandResult, GameCommand,
+            OffensiveExecutionAction, OffensiveExecutionPhase, OffensivePlanCommandResult,
+        };
+        let mut simulation = crate::simulation::SimulationResource::provisional();
+        let edge = simulation
+            .state()
+            .territorial_boundary(FactionId::SideA)
+            .edges()[0];
+        let source = match simulation.apply_command(&GameCommand::CreateFrontLineOrder {
+            issuing_faction: FactionId::SideA,
+            commanding_formation: FormationId::new(110),
+            edges: vec![edge],
+        }) {
+            CommandResult::FrontLineOrder(FrontLineCommandResult::Created { order_id, .. }) => {
+                order_id
+            }
+            other => panic!("{other:?}"),
+        };
+        let plan_id = match simulation.apply_command(&GameCommand::CreateOffensivePlan {
+            issuing_faction: FactionId::SideA,
+            source,
+            objective_cells: vec![
+                ech_core::MicroHexCoord::new(4, 0),
+                ech_core::MicroHexCoord::new(4, 1),
+            ],
+        }) {
+            CommandResult::OffensivePlan(OffensivePlanCommandResult::Created(id)) => id,
+            other => panic!("{other:?}"),
+        };
+        simulation.apply_command(&GameCommand::SetOffensiveExecution {
+            issuing_faction: FactionId::SideA,
+            plan_id,
+            action: OffensiveExecutionAction::Execute,
+        });
+        simulation.advance_one_tick();
+        let participants = simulation
+            .state()
+            .offensive_execution_affected_units(plan_id);
+        assert!(!participants.is_empty());
+        let tick = simulation.clock().elapsed();
+        let mut queue = crate::simulation::CommandQueue::default();
+        queue.push(GameCommand::SetOffensiveExecution {
+            issuing_faction: FactionId::SideA,
+            plan_id,
+            action: OffensiveExecutionAction::Pause,
+        });
+        let mut app = App::new();
+        app.insert_resource(simulation)
+            .insert_resource(queue)
+            .init_resource::<crate::simulation::CommandOutcome>()
+            .init_resource::<crate::simulation::PresentationInvalidations>()
+            .add_systems(PreUpdate, super::apply_queued_commands);
+        app.update();
+        let simulation = app
+            .world()
+            .resource::<crate::simulation::SimulationResource>();
+        assert_eq!(simulation.clock().elapsed(), tick);
+        assert_eq!(
+            simulation
+                .state()
+                .offensive_plan(plan_id)
+                .unwrap()
+                .execution
+                .phase,
+            OffensiveExecutionPhase::Paused
+        );
+        for unit in participants {
+            assert!(
+                !simulation
+                    .state()
+                    .destination_intent(unit)
+                    .is_some_and(|intent| intent.status().is_active())
+            );
+            assert!(
+                app.world()
+                    .resource::<crate::simulation::PresentationInvalidations>()
+                    .changed_units()
+                    .contains(&unit)
             );
         }
     }

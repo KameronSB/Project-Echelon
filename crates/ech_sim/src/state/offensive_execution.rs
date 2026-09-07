@@ -1,0 +1,425 @@
+//! Bounded formation execution through the existing destination/contact engine.
+use super::*;
+use crate::{
+    OffensiveExecution, OffensiveExecutionAction as Action, OffensiveExecutionPhase as Phase,
+    OffensiveParticipant, OffensiveParticipantStatus as ParticipantStatus, OffensivePlan,
+    OffensivePlanBlockReason, OffensivePlanCommandResult as Result, OffensivePlanId,
+    OffensivePlanRejection as Rejection, OffensivePlanStatus,
+};
+
+impl GameState {
+    pub(crate) fn set_offensive_execution(
+        &mut self,
+        faction: FactionId,
+        id: OffensivePlanId,
+        action: Action,
+    ) -> Result {
+        let Some(plan) = self.offensive_plan(id).cloned() else {
+            return Result::Rejected(Rejection::UnknownPlan);
+        };
+        if plan.faction != faction {
+            return Result::Rejected(Rejection::WrongFaction);
+        }
+        let valid = matches!(
+            (plan.execution.phase, action),
+            (Phase::Planned, Action::Execute)
+                | (Phase::Active, Action::Pause | Action::Cancel)
+                | (Phase::Paused, Action::Resume | Action::Cancel)
+        );
+        if !valid {
+            return Result::Rejected(Rejection::InvalidExecutionTransition);
+        }
+        let mut execution = plan.execution.clone();
+        match action {
+            Action::Execute | Action::Resume => {
+                if self.offensive_plan_status(id) != Some(OffensivePlanStatus::Ready) {
+                    return Result::Rejected(Rejection::SourceBlocked);
+                }
+                if action == Action::Execute {
+                    execution.participants = self.allocate_offensive_participants(&plan);
+                    if execution.participants.is_empty() {
+                        return Result::Rejected(Rejection::NoParticipants);
+                    }
+                }
+                execution.last_inputs = None;
+                execution.failed_contacts.clear();
+                execution.phase = Phase::Active;
+                execution.suspended = None;
+                for participant in &mut execution.participants {
+                    if participant.status != ParticipantStatus::Removed {
+                        if self
+                            .offensive
+                            .controllers
+                            .get(&participant.unit_id)
+                            .is_some_and(|owner| *owner != id)
+                        {
+                            participant.status = ParticipantStatus::Removed;
+                            continue;
+                        }
+                        participant.decision = crate::OffensiveLocalDecision::default();
+                        participant.status = ParticipantStatus::Waiting;
+                        self.offensive.controllers.insert(participant.unit_id, id);
+                        self.clear_owned_front_line_movement_plan(participant.unit_id, plan.source);
+                        self.mark_assigned_front_line_pending(participant.unit_id);
+                    }
+                }
+                self.offensive.active.insert(id);
+                self.offensive.pending_lifecycle.insert(id);
+            }
+            Action::Pause => {
+                self.release_offensive_execution(id);
+                execution.phase = Phase::Paused;
+                for participant in &mut execution.participants {
+                    participant.decision.role = crate::OffensiveLocalRole::Hold;
+                    participant.decision.reason = crate::OffensiveDecisionReason::AwaitingRevision;
+                    if participant.status == ParticipantStatus::Advancing {
+                        participant.status = ParticipantStatus::Waiting;
+                    }
+                }
+            }
+            Action::Cancel => {
+                self.release_offensive_execution(id);
+                execution = OffensiveExecution {
+                    posture: execution.posture,
+                    ..OffensiveExecution::default()
+                };
+            }
+        }
+        self.store_offensive_execution(id, execution);
+        // Activation issues no orders until the next authoritative tick.
+        Result::ExecutionChanged(id)
+    }
+
+    fn allocate_offensive_participants(&self, plan: &OffensivePlan) -> Vec<OffensiveParticipant> {
+        let Some(line) = self.front_line_order(plan.source) else {
+            return Vec::new();
+        };
+        let Some(preview) = self.offensive_plan_preview(plan.id) else {
+            return Vec::new();
+        };
+        let mut assignments = line
+            .deployment()
+            .assignments()
+            .iter()
+            .filter_map(|assignment| {
+                let unit = self.units.get(&assignment.unit_id())?;
+                let index = preview
+                    .source_cells
+                    .iter()
+                    .position(|cell| *cell == assignment.target())?;
+                (unit.is_organised_combat_unit()
+                    && !self.offensive.controllers.contains_key(&unit.id()))
+                .then_some((
+                    index,
+                    assignment.stack_slot(),
+                    unit.id(),
+                    assignment.target(),
+                    unit.position(),
+                ))
+            })
+            .collect::<Vec<_>>();
+        assignments.sort_unstable();
+        let mut objective = plan.objective_cells.clone();
+        // Stroke direction is not a tactical left/right choice. Pair endpoints
+        // by minimum integer displacement, retaining authored order on a tie.
+        if let (Some(first), Some(last), Some(a), Some(b)) = (
+            assignments.first(),
+            assignments.last(),
+            objective.first(),
+            objective.last(),
+        ) && first.3.distance_to(*b) + last.3.distance_to(*a)
+            < first.3.distance_to(*a) + last.3.distance_to(*b)
+        {
+            objective.reverse();
+        }
+        let count = assignments.len();
+        assignments
+            .into_iter()
+            .enumerate()
+            .map(|(index, (_, _, unit_id, anchor, position))| {
+                let start = index * objective.len() / count;
+                let end = ((index + 1) * objective.len() / count)
+                    .max(start + 1)
+                    .min(objective.len());
+                let objectives = objective[start..end].to_vec();
+                // Exact integer centre lines: no lateral detour or map-wide search.
+                // The initial friendly deployment leg joins the source anchor.
+                let mut lane = BTreeSet::new();
+                if position.distance_to(anchor) < self.map.len() as u64 {
+                    lane.extend(position.line_to(anchor));
+                }
+                for destination in &objectives {
+                    // A complete centre line longer than the entire finite map
+                    // cannot be traversable. Avoid enumerating huge sparse gaps.
+                    if anchor.distance_to(*destination) < self.map.len() as u64 {
+                        lane.extend(anchor.line_to(*destination));
+                    }
+                }
+                OffensiveParticipant {
+                    unit_id,
+                    source_anchor: anchor,
+                    objectives,
+                    lane,
+                    status: ParticipantStatus::Waiting,
+                    decision: crate::OffensiveLocalDecision::default(),
+                }
+            })
+            .collect()
+    }
+
+    pub(super) fn store_offensive_execution(
+        &mut self,
+        id: OffensivePlanId,
+        execution: OffensiveExecution,
+    ) {
+        if let Some(plan) = self.offensive.records.get_mut(&id)
+            && plan.execution != execution
+        {
+            plan.execution = execution;
+            plan.revision = plan.revision.saturating_add(1);
+            self.offensive.revision = self.offensive.revision.saturating_add(1);
+        }
+    }
+
+    /// Release exactly this controller's orders and attacking combat participation.
+    pub(crate) fn release_offensive_execution(&mut self, id: OffensivePlanId) {
+        self.offensive.active.remove(&id);
+        self.offensive.pending_lifecycle.remove(&id);
+        let units = self
+            .offensive
+            .controllers
+            .iter()
+            .filter_map(|(&unit, &owner)| (owner == id).then_some(unit))
+            .collect::<Vec<_>>();
+        for unit in units {
+            self.release_offensive_participant(id, unit);
+        }
+    }
+
+    pub(super) fn release_offensive_participant(&mut self, id: OffensivePlanId, unit_id: UnitId) {
+        if self.offensive.controllers.get(&unit_id) == Some(&id) {
+            self.offensive.controllers.remove(&unit_id);
+        }
+        self.offensive.pending.remove(&unit_id);
+        let owned_intent = self
+            .destination_intents
+            .get(&unit_id)
+            .is_some_and(|intent| {
+                intent.source() == (DestinationIntentSource::OffensivePlan { plan_id: id })
+            });
+        if owned_intent {
+            if let Some(DestinationIntentStatus::WaitingForCombat { combat_id, .. }) = self
+                .destination_intents
+                .get(&unit_id)
+                .map(DestinationIntent::status)
+            {
+                self.withdraw_offensive_attacker(combat_id, unit_id);
+            }
+            self.cancel_destination_intent_only(
+                unit_id,
+                DestinationIntentCancellationReason::ExplicitStop,
+            );
+        }
+        if self.orders.get(&unit_id).is_some_and(|order| {
+            order.source() == (MovementPlanSource::OffensivePlan { plan_id: id })
+        }) {
+            self.clear_order_for_engagement(unit_id);
+        }
+        self.refresh_recovery_candidate(unit_id);
+        self.mark_assigned_front_line_pending(unit_id);
+    }
+
+    pub(super) fn withdraw_offensive_attacker(&mut self, combat_id: CombatId, unit_id: UnitId) {
+        let Some(combat) = self
+            .combats
+            .get_mut(&combat_id)
+            .filter(|combat| combat.status() == CombatStatus::Active)
+        else {
+            return;
+        };
+        let Some(participant) = combat.attackers_mut().iter_mut().find(|p| {
+            p.unit_id() == unit_id
+                && matches!(
+                    p.state(),
+                    ParticipantState::Active | ParticipantState::Reserve
+                )
+        }) else {
+            return;
+        };
+        participant.set_state(ParticipantState::Withdrawn);
+        combat.mark_changed();
+        let empty = combat.active_attackers().next().is_none()
+            && combat.reserve_attackers().next().is_none();
+        self.engagements.remove(&unit_id);
+        self.combat_revision = self.combat_revision.saturating_add(1);
+        if empty {
+            self.finish_combat(combat_id, CombatCompletionReason::AttackersCancelled);
+        }
+        debug_assert!(
+            self.validate_combat_indexes().is_ok(),
+            "{:?}",
+            self.validate_combat_indexes()
+        );
+    }
+
+    fn offensive_complete(&self, plan: &OffensivePlan) -> bool {
+        plan.objective_cells.iter().all(|cell| {
+            self.control_at(*cell) == Some(TerritorialControl::Controlled(plan.faction))
+        })
+    }
+
+    /// Conservative stable set for command/tick presentation invalidation.
+    /// Shared combat defenders may be released when the final attacker leaves.
+    pub fn offensive_execution_affected_units(&self, id: OffensivePlanId) -> Vec<UnitId> {
+        let Some(plan) = self.offensive_plan(id) else {
+            return Vec::new();
+        };
+        let mut units = plan
+            .execution
+            .participants
+            .iter()
+            .map(|p| p.unit_id)
+            .collect::<BTreeSet<_>>();
+        if plan.execution.phase == Phase::Planned
+            && let Some(source) = self.front_line_order(plan.source)
+        {
+            units.extend(
+                source
+                    .deployment()
+                    .assignments()
+                    .iter()
+                    .map(|a| a.unit_id()),
+            );
+        }
+        let combats = units
+            .iter()
+            .filter_map(|unit| self.engagement_for_unit(*unit))
+            .collect::<BTreeSet<_>>();
+        for id in combats {
+            if let Some(combat) = self.combat(id) {
+                units.extend(combat.participants().map(CombatParticipant::unit_id));
+            }
+        }
+        units.into_iter().collect()
+    }
+
+    pub(super) fn suspend_blocked_offensives(&mut self) -> Vec<UnitId> {
+        let ids = std::mem::take(&mut self.offensive.pending_lifecycle);
+        let mut changed = Vec::new();
+        for id in ids {
+            let Some(plan) = self.offensive_plan(id).cloned() else {
+                continue;
+            };
+            let complete = self.offensive_complete(&plan);
+            let status = self.offensive_plan_status(id);
+            // Pending projection suppresses new contact in the intent processor;
+            // reconciliation at the next tick determines whether to suspend.
+            let reason = match status {
+                Some(OffensivePlanStatus::Blocked(
+                    OffensivePlanBlockReason::SourcePendingProjection,
+                )) => None,
+                Some(OffensivePlanStatus::Blocked(reason)) => Some(reason),
+                _ => None,
+            };
+            if complete || reason.is_some() {
+                changed.extend(self.offensive_execution_affected_units(id));
+                self.release_offensive_execution(id);
+                let mut execution = plan.execution;
+                execution.phase = if complete {
+                    Phase::Completed
+                } else {
+                    Phase::Paused
+                };
+                execution.suspended = if complete { None } else { reason };
+                for participant in &mut execution.participants {
+                    participant.decision.role = crate::OffensiveLocalRole::Hold;
+                    participant.decision.reason = if complete {
+                        crate::OffensiveDecisionReason::ObjectiveSatisfied
+                    } else {
+                        crate::OffensiveDecisionReason::SourceUnresolved
+                    };
+                    if complete && participant.status != ParticipantStatus::Removed {
+                        participant.status = ParticipantStatus::Satisfied;
+                    } else if participant.status == ParticipantStatus::Advancing {
+                        participant.status = ParticipantStatus::Waiting;
+                    }
+                }
+                self.store_offensive_execution(id, execution);
+            }
+        }
+        changed
+    }
+
+    pub(super) fn process_offensive_executions(&mut self) -> Vec<UnitId> {
+        let mut changed = self.suspend_blocked_offensives();
+        let pending = std::mem::take(&mut self.offensive.pending);
+        let ids = pending
+            .iter()
+            .filter_map(|unit| self.offensive.controllers.get(unit).copied())
+            .collect::<BTreeSet<_>>();
+        for id in ids {
+            let Some(plan) = self.offensive_plan(id).cloned() else {
+                continue;
+            };
+            if self.offensive_plan_status(id) != Some(OffensivePlanStatus::Ready) {
+                continue;
+            }
+            let mut execution = plan.execution.clone();
+            let inputs = self.offensive_planner_inputs(&plan, &execution);
+            if execution.last_inputs.as_ref() == Some(&inputs) {
+                continue;
+            }
+            let affected = self.offensive_execution_affected_units(id);
+            self.coordinate_offensive(&plan, &mut execution, &inputs);
+            // Remember post-commit inputs so self-generated wakeups do not churn.
+            execution.last_inputs = Some(self.offensive_planner_inputs(&plan, &execution));
+            changed.extend(affected);
+            changed.extend(execution.participants.iter().map(|p| p.unit_id));
+            self.store_offensive_execution(id, execution);
+            changed.extend(self.offensive_execution_affected_units(id));
+        }
+        changed
+    }
+
+    pub(super) fn wake_offensives_at(&mut self, coordinates: &[MicroHexCoord]) {
+        for id in &self.offensive.active {
+            if let Some(plan) = self.offensive.records.get(id) {
+                if coordinates
+                    .iter()
+                    .any(|cell| plan.objective_cells.contains(cell))
+                {
+                    self.offensive.pending_lifecycle.insert(*id);
+                }
+                for participant in &plan.execution.participants {
+                    if participant.status != ParticipantStatus::Removed
+                        && coordinates.iter().any(|cell| {
+                            participant
+                                .lane
+                                .iter()
+                                .any(|lane| lane.distance_to(*cell) <= 1)
+                        })
+                    {
+                        self.offensive.pending.insert(participant.unit_id);
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn wake_offensive_source(&mut self, source: FrontLineOrderId) {
+        if let Some(plan) = self
+            .offensive_plan_for_source(source)
+            .filter(|plan| plan.execution.phase == Phase::Active)
+        {
+            let ids = plan
+                .execution
+                .participants
+                .iter()
+                .map(|p| p.unit_id)
+                .collect::<Vec<_>>();
+            let id = plan.id;
+            self.offensive.pending.extend(ids);
+            self.offensive.pending_lifecycle.insert(id);
+        }
+    }
+}

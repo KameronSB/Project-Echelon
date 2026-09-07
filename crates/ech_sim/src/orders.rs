@@ -12,6 +12,31 @@ use crate::{
 /// Authoritative movement intent shared by human and future AI callers.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum GameCommand {
+    SetOffensivePosture {
+        issuing_faction: FactionId,
+        plan_id: crate::OffensivePlanId,
+        posture: crate::OffensivePosture,
+    },
+    SetOffensiveExecution {
+        issuing_faction: FactionId,
+        plan_id: crate::OffensivePlanId,
+        action: crate::OffensiveExecutionAction,
+    },
+    /// Authors fixed objective cells; never issues movement or combat.
+    CreateOffensivePlan {
+        issuing_faction: FactionId,
+        source: FrontLineOrderId,
+        objective_cells: Vec<MicroHexCoord>,
+    },
+    EditOffensivePlan {
+        issuing_faction: FactionId,
+        plan_id: crate::OffensivePlanId,
+        objective_cells: Vec<MicroHexCoord>,
+    },
+    DeleteOffensivePlan {
+        issuing_faction: FactionId,
+        plan_id: crate::OffensivePlanId,
+    },
     /// Creates, replaces, or appends one player-authored geographic advance
     /// intent. The simulation derives executable movement legs and contacts
     /// from current authoritative state.
@@ -123,6 +148,7 @@ pub enum InvalidWaypointReason {
 /// Explicit deterministic command outcome.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum CommandResult {
+    OffensivePlan(crate::OffensivePlanCommandResult),
     DestinationIntentSet {
         unit_id: UnitId,
         destination: MicroHexCoord,
@@ -260,6 +286,7 @@ impl UnitEntryCause {
 pub enum DestinationIntentSource {
     Direct,
     GroupArea,
+    OffensivePlan { plan_id: crate::OffensivePlanId },
 }
 
 /// Deterministic reason a destination intent ended through an explicit
@@ -489,6 +516,9 @@ pub enum MovementPlanSource {
     #[default]
     Direct,
     GroupArea,
+    OffensivePlan {
+        plan_id: crate::OffensivePlanId,
+    },
     FrontLine {
         order_id: FrontLineOrderId,
         deployment_revision: u64,

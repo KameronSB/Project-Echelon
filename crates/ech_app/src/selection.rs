@@ -1379,6 +1379,15 @@ fn queue_movement_commands(
     mut queue: ResMut<CommandQueue>,
     mut feedback: ResMut<ContextualOrderFeedback>,
 ) {
+    if matches!(
+        order_mode.as_deref(),
+        Some(
+            crate::toolbar::ActiveMapTool::OffensiveDraw
+                | crate::toolbar::ActiveMapTool::OffensiveEdit
+        )
+    ) {
+        return;
+    }
     if mouse.just_pressed(MouseButton::Right) {
         let blocked = combat_capture
             .as_deref()
@@ -1410,7 +1419,9 @@ fn queue_movement_commands(
                 keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
             let mode = order_mode.as_deref().copied().unwrap_or_default();
             match mode {
-                crate::toolbar::ActiveMapTool::FrontLineDraw
+                crate::toolbar::ActiveMapTool::OffensiveDraw
+                | crate::toolbar::ActiveMapTool::OffensiveEdit
+                | crate::toolbar::ActiveMapTool::FrontLineDraw
                 | crate::toolbar::ActiveMapTool::FrontLineEdit => {}
                 crate::toolbar::ActiveMapTool::None => {
                     let Some(simulation) = simulation.as_deref() else {
@@ -2120,7 +2131,9 @@ mod tests {
             );
             let commands = right_click_commands_for_tool(tool);
             match tool {
-                crate::toolbar::ActiveMapTool::FrontLineDraw
+                crate::toolbar::ActiveMapTool::OffensiveDraw
+                | crate::toolbar::ActiveMapTool::OffensiveEdit
+                | crate::toolbar::ActiveMapTool::FrontLineDraw
                 | crate::toolbar::ActiveMapTool::FrontLineEdit => assert!(commands.is_empty()),
                 crate::toolbar::ActiveMapTool::None => assert!(matches!(
                     commands.as_slice(),

@@ -1,0 +1,1182 @@
+//! Client-local objective drawing, inspection and disposable planning geometry.
+use std::collections::BTreeMap;
+
+use bevy::{ecs::system::SystemParam, prelude::*, window::PrimaryWindow};
+use ech_core::MicroHexCoord;
+use ech_sim::{
+    CommandResult, FrontLineOrderId, GameCommand, GameState, OffensivePlan,
+    OffensivePlanCommandResult, OffensivePlanId, OffensivePlanPreview, OffensivePlanStatus,
+    validate_offensive_objective,
+};
+
+use crate::{
+    generated_mesh::{GeneratedGeometry, ManagedMeshChange, ManagedMeshLayer, MeshData},
+    simulation::{CommandOutcome, CommandQueue, SimulationResource},
+    toolbar::{ActiveMapTool, ToolbarContext, ToolbarState},
+};
+
+pub(crate) struct OffensivePresentationPlugin;
+impl Plugin for OffensivePresentationPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<OffensiveTool>()
+            .init_resource::<PreviewCache>()
+            .init_resource::<ObjectiveLayers>()
+            .add_systems(
+                Update,
+                maintain_objectives
+                    .before(crate::clock::GameplayCommandCollection::Toolbar)
+                    .after(crate::clock::AuthoritativeTick),
+            )
+            .add_systems(
+                Update,
+                objective_keyboard.in_set(crate::clock::GameplayCommandCollection::FrontLine),
+            )
+            .add_systems(
+                PostUpdate,
+                objective_pointer
+                    .after(crate::selection::MapHoverResolved)
+                    .before(crate::selection::FrontLineAssignmentResolved),
+            )
+            .add_systems(
+                PostUpdate,
+                render_objectives.after(crate::selection::SelectionResolved),
+            );
+    }
+}
+
+#[derive(Default, Resource)]
+pub(crate) struct OffensiveTool {
+    pub(crate) selected: Option<OffensivePlanId>,
+    source: Option<FrontLineOrderId>,
+    pub(crate) drawing: bool,
+    stroke: bool,
+    draft: Vec<MicroHexCoord>,
+    error: Option<String>,
+    awaiting: bool,
+    pending_execution: Option<ech_sim::OffensiveExecutionAction>,
+    pub(crate) revision: u64,
+    pub(crate) inspector: String,
+}
+
+impl OffensiveTool {
+    pub(crate) fn open(&mut self, state: &GameState, source: FrontLineOrderId) -> bool {
+        let Some(line) = state.front_line_order(source) else {
+            return false;
+        };
+        if state.offensive_plan_for_source(source).is_none()
+            && state
+                .offensive_source_eligibility(source, line.owning_faction())
+                .is_err()
+        {
+            return false;
+        }
+        self.source = Some(source);
+        self.selected = state.offensive_plan_for_source(source).map(|p| p.id);
+        self.drawing = self.selected.is_none();
+        self.draft.clear();
+        self.error = None;
+        self.stroke = false;
+        self.awaiting = false;
+        self.revision = self.revision.saturating_add(1);
+        true
+    }
+    pub(crate) fn begin_edit(&mut self, state: &GameState) {
+        if let Some(plan) = self.selected.and_then(|id| state.offensive_plan(id)) {
+            if matches!(
+                plan.execution.phase,
+                ech_sim::OffensiveExecutionPhase::Active | ech_sim::OffensiveExecutionPhase::Paused
+            ) {
+                return;
+            }
+            self.source = Some(plan.source);
+            self.draft = plan.objective_cells.clone();
+            self.drawing = true;
+            self.stroke = false;
+            self.error = None;
+            self.revision = self.revision.saturating_add(1);
+        }
+    }
+    pub(crate) fn can_confirm(&self) -> bool {
+        self.drawing
+            && !self.stroke
+            && !self.awaiting
+            && self.draft.len() >= 2
+            && self.error.is_none()
+    }
+    fn sample(&mut self, state: &GameState, cell: Option<MicroHexCoord>, start: bool) {
+        if start {
+            self.draft.clear();
+            self.error = None;
+            self.stroke = true;
+        }
+        let Some(cell) = cell else {
+            self.error = Some("Finish the stroke inside the loaded map.".to_owned());
+            self.revision = self.revision.saturating_add(1);
+            return;
+        };
+        if self.draft.last() == Some(&cell) {
+            return;
+        }
+        if let Some(&last) = self.draft.last() {
+            self.draft.extend(last.line_to(cell).skip(1));
+        } else {
+            self.draft.push(cell);
+        }
+        self.error = validate_offensive_objective(state.map(), &self.draft)
+            .err()
+            .map(|e| e.to_string());
+        self.revision = self.revision.saturating_add(1);
+    }
+    pub(crate) fn confirm(&mut self, state: &GameState, queue: &mut CommandQueue) {
+        if !self.can_confirm() {
+            return;
+        }
+        let Some(line) = self.source.and_then(|id| state.front_line_order(id)) else {
+            return;
+        };
+        queue.push(if let Some(plan_id) = self.selected {
+            GameCommand::EditOffensivePlan {
+                issuing_faction: line.owning_faction(),
+                plan_id,
+                objective_cells: self.draft.clone(),
+            }
+        } else {
+            GameCommand::CreateOffensivePlan {
+                issuing_faction: line.owning_faction(),
+                source: line.id(),
+                objective_cells: self.draft.clone(),
+            }
+        });
+        self.awaiting = true;
+        self.revision = self.revision.saturating_add(1);
+    }
+    pub(crate) fn set_posture(
+        &mut self,
+        state: &GameState,
+        queue: &mut CommandQueue,
+        posture: ech_sim::OffensivePosture,
+    ) {
+        if let Some(plan) = self.selected.and_then(|id| state.offensive_plan(id)) {
+            queue.push(GameCommand::SetOffensivePosture {
+                issuing_faction: plan.faction,
+                plan_id: plan.id,
+                posture,
+            });
+            self.error = None;
+        }
+    }
+    pub(crate) fn execution_action(
+        &mut self,
+        state: &GameState,
+        queue: &mut CommandQueue,
+        action: ech_sim::OffensiveExecutionAction,
+    ) {
+        if let Some(plan) = self.selected.and_then(|id| state.offensive_plan(id)) {
+            queue.push(GameCommand::SetOffensiveExecution {
+                issuing_faction: plan.faction,
+                plan_id: plan.id,
+                action,
+            });
+            self.pending_execution = Some(action);
+            self.error = None;
+        }
+    }
+    pub(crate) fn delete(&mut self, state: &GameState, queue: &mut CommandQueue) {
+        if let Some(plan) = self.selected.and_then(|id| state.offensive_plan(id)) {
+            queue.push(GameCommand::DeleteOffensivePlan {
+                issuing_faction: plan.faction,
+                plan_id: plan.id,
+            });
+        }
+    }
+    pub(crate) fn cancel_drawing(&mut self) {
+        self.drawing = false;
+        self.stroke = false;
+        self.awaiting = false;
+        self.draft.clear();
+        self.error = None;
+        self.revision = self.revision.saturating_add(1);
+    }
+    pub(crate) fn close(&mut self) {
+        self.pending_execution = None;
+        self.cancel_drawing();
+        self.selected = None;
+        self.source = None;
+        self.inspector.clear();
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct PreviewStamp {
+    plan: u64,
+    projection: Option<u64>,
+    generation: Option<u64>,
+    status: Option<OffensivePlanStatus>,
+    participation: u64,
+    oob: u64,
+    membership: u64,
+    strength: u64,
+}
+struct CachedPreview {
+    stamp: PreviewStamp,
+    plan: OffensivePlan,
+    preview: OffensivePlanPreview,
+    inspector: String,
+}
+#[derive(Default, Resource)]
+struct PreviewCache {
+    plans: BTreeMap<OffensivePlanId, CachedPreview>,
+    revision: u64,
+}
+
+impl PreviewCache {
+    fn refresh(&mut self, state: &GameState) {
+        let before = self.plans.len();
+        self.plans
+            .retain(|id, _| state.offensive_plan(*id).is_some());
+        if before != self.plans.len() {
+            self.revision = self.revision.saturating_add(1);
+        }
+        for plan in state.offensive_plans() {
+            let stamp = PreviewStamp {
+                plan: plan.revision,
+                projection: state.front_line_projection_revision(plan.source),
+                generation: state.front_line_effective_generation(plan.source),
+                status: state.offensive_plan_status(plan.id),
+                participation: state
+                    .front_line_order(plan.source)
+                    .map_or(0, |l| l.participation_revision()),
+                oob: state.oob_structure_revision(),
+                membership: state.operational_membership_revision(),
+                strength: state.manoeuvre_roster_revision(),
+            };
+            if self.plans.get(&plan.id).is_some_and(|p| p.stamp == stamp) {
+                continue;
+            }
+            let Some(preview) = state.offensive_plan_preview(plan.id) else {
+                continue;
+            };
+            let owner = state
+                .oob()
+                .formation(plan.owner)
+                .map_or("Unavailable formation", |f| f.technical_label());
+            let status = match preview.status {
+                OffensivePlanStatus::Ready => {
+                    "Valid authored objective; feasibility untested".to_owned()
+                }
+                OffensivePlanStatus::Blocked(reason) => {
+                    format!("BLOCKED: {}", block_reason_text(reason))
+                }
+            };
+            let first = plan.objective_cells.first().copied();
+            let last = plan.objective_cells.last().copied();
+            let sectors = preview
+                .objective_partition
+                .as_ref()
+                .map_or(String::new(), |partition| {
+                    partition
+                        .sectors()
+                        .iter()
+                        .map(|s| {
+                            format!(
+                                "\nFormation {}: cells {}..{}",
+                                s.direct_subordinate(),
+                                s.frontage_start(),
+                                s.frontage_end()
+                            )
+                        })
+                        .collect()
+                });
+            let lifecycle = match plan.execution.phase {
+                ech_sim::OffensiveExecutionPhase::Planned => "PLANNED - no automatic orders",
+                ech_sim::OffensiveExecutionPhase::Active => "ACTIVE - bounded advance authorized",
+                ech_sim::OffensiveExecutionPhase::Paused => "PAUSED - explicit Resume required",
+                ech_sim::OffensiveExecutionPhase::Completed => "COMPLETED - objective controlled",
+            };
+            let suspension = plan.execution.suspended.map_or(String::new(), |reason| {
+                format!("\nSUSPENDED: {}", block_reason_text(reason))
+            });
+            use ech_sim::OffensiveParticipantStatus as Participant;
+            let count = |status| {
+                plan.execution
+                    .participants
+                    .iter()
+                    .filter(|p| p.status == status)
+                    .count()
+            };
+            let role_count = |role| {
+                plan.execution
+                    .participants
+                    .iter()
+                    .filter(|p| p.decision.role == role)
+                    .count()
+            };
+            let roles = format!(
+                "\nPosture: {} | Revision {}\nHolding: {} | Attacking: {} | Supporting: {}",
+                match plan.execution.posture {
+                    ech_sim::OffensivePosture::Cautious => "Cautious",
+                    ech_sim::OffensivePosture::Balanced => "Balanced",
+                    ech_sim::OffensivePosture::Aggressive => "Aggressive",
+                },
+                plan.execution.planner_revision,
+                role_count(ech_sim::OffensiveLocalRole::Hold),
+                role_count(ech_sim::OffensiveLocalRole::Attack),
+                role_count(ech_sim::OffensiveLocalRole::Support)
+            );
+            let allocation = if plan.execution.participants.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "\n\nParticipants: {}\nAdvancing: {} | Manual: {} | Satisfied: {}\nHolding / awaiting local opportunity: {}\nStopped/failed: {} | Removed: {}\nFailed contacts: {} (Pause then Resume to retry)",
+                    plan.execution.participants.len(),
+                    count(Participant::Advancing),
+                    count(Participant::ManualOverride),
+                    count(Participant::Satisfied),
+                    count(Participant::Stalled),
+                    count(Participant::Failed),
+                    count(Participant::Removed),
+                    plan.execution.failed_contacts.len()
+                )
+            };
+            let inspector = format!(
+                "OFFENSIVE OBJECTIVE #{}\n{lifecycle}{suspension}{roles}\n\nOwner: {} [{}]\nSource frontline: {}\nObjective: {} fixed cells\n{:?} -> {:?}\n\n{}\nDashed arrow: general direction, not a route.{}{allocation}",
+                plan.id.value(),
+                owner,
+                plan.owner,
+                plan.source,
+                plan.objective_cells.len(),
+                first.map(|c| (c.q(), c.r())),
+                last.map(|c| (c.q(), c.r())),
+                status,
+                sectors
+            );
+            self.plans.insert(
+                plan.id,
+                CachedPreview {
+                    stamp,
+                    plan: plan.clone(),
+                    preview,
+                    inspector,
+                },
+            );
+            self.revision = self.revision.saturating_add(1);
+        }
+    }
+}
+
+pub(crate) fn block_reason_text(reason: ech_sim::OffensivePlanBlockReason) -> String {
+    use ech_sim::OffensivePlanBlockReason;
+    match reason {
+        OffensivePlanBlockReason::SourceUnresolved(reason) => format!(
+            "Source unresolved: {}",
+            crate::frontline::unresolved_reason_text(reason)
+        ),
+        OffensivePlanBlockReason::SourcePendingProjection => {
+            "Source awaiting simulation reconciliation.".to_owned()
+        }
+        OffensivePlanBlockReason::SourceMissing => "Source frontline no longer exists.".to_owned(),
+        OffensivePlanBlockReason::SourceOwnershipChanged => {
+            "Source no longer belongs to this plan's owner.".to_owned()
+        }
+        OffensivePlanBlockReason::OwnerUnavailable(reason) => {
+            ech_sim::OffensivePlanRejection::OwnerUnavailable(reason).to_string()
+        }
+    }
+}
+
+fn maintain_objectives(
+    simulation: Res<SimulationResource>,
+    outcome: Res<CommandOutcome>,
+    mut tool: ResMut<OffensiveTool>,
+    mut cache: ResMut<PreviewCache>,
+    mut toolbar: ResMut<ToolbarState>,
+    mut map_tool: ResMut<ActiveMapTool>,
+) {
+    let state = simulation.state();
+    if let Some(action) = tool.pending_execution.take() {
+        use ech_sim::{OffensiveExecutionAction as Action, OffensiveExecutionPhase as Phase};
+        let accepted = tool
+            .selected
+            .and_then(|id| state.offensive_plan(id))
+            .is_some_and(|plan| {
+                matches!(
+                    (action, plan.execution.phase),
+                    (
+                        Action::Execute | Action::Resume,
+                        Phase::Active | Phase::Completed
+                    ) | (Action::Pause, Phase::Paused)
+                        | (Action::Cancel, Phase::Planned)
+                )
+            });
+        if !accepted {
+            tool.error = Some(match outcome.result.as_ref() {
+                Some(CommandResult::OffensivePlan(OffensivePlanCommandResult::Rejected(
+                    reason,
+                ))) => reason.to_string(),
+                _ => "Execution did not activate. Check the source and participant status."
+                    .to_owned(),
+            });
+        }
+    }
+    if tool.awaiting {
+        // The previous frame's queue has been drained. Match authoritative
+        // identity and payload, rather than whichever producer last wrote UI feedback.
+        let accepted = tool
+            .source
+            .and_then(|source| state.offensive_plan_for_source(source))
+            .filter(|plan| {
+                tool.selected.is_none_or(|id| id == plan.id) && plan.objective_cells == tool.draft
+            });
+        if let Some(plan) = accepted {
+            tool.selected = Some(plan.id);
+            tool.cancel_drawing();
+            *map_tool = ActiveMapTool::None;
+        } else {
+            tool.awaiting = false;
+            tool.error = Some(match outcome.result.as_ref() {
+                Some(CommandResult::OffensivePlan(OffensivePlanCommandResult::Rejected(
+                    reason,
+                ))) => reason.to_string(),
+                _ => "The objective was not accepted. Redraw or cancel and try again.".to_owned(),
+            });
+            *map_tool = if tool.selected.is_some() {
+                ActiveMapTool::OffensiveEdit
+            } else {
+                ActiveMapTool::OffensiveDraw
+            };
+            tool.revision = tool.revision.saturating_add(1);
+        }
+    }
+    if tool
+        .source
+        .is_some_and(|s| state.front_line_order(s).is_none())
+        || tool
+            .selected
+            .is_some_and(|id| state.offensive_plan(id).is_none())
+    {
+        tool.close();
+        if toolbar.context() == ToolbarContext::OffensivePlan {
+            toolbar.activate(ToolbarContext::FormationSelection);
+            *map_tool = ActiveMapTool::None;
+        }
+    }
+    if toolbar.context() != ToolbarContext::OffensivePlan
+        && !tool.awaiting
+        && (tool.selected.is_some() || tool.drawing)
+    {
+        tool.close();
+    }
+    cache.refresh(state);
+    let mut text = if tool.drawing {
+        format!(
+            "OFFENSIVE OBJECTIVE\nPLANNING ONLY\n\nSource frontline: {:?}\n{} fixed objective cells\n\n{}\n\nDrag a new stroke to replace.\nRelease, then Confirm / Enter.\nEscape cancels.",
+            tool.source,
+            tool.draft.len(),
+            tool.error
+                .as_deref()
+                .unwrap_or("Connected objective; feasibility untested")
+        )
+    } else {
+        tool.selected
+            .and_then(|id| cache.plans.get(&id))
+            .map_or(String::new(), |p| p.inspector.clone())
+    };
+    if !tool.drawing
+        && let Some(error) = &tool.error
+    {
+        text.push_str(&format!("\nCommand: {error}"));
+    }
+    if tool.inspector != text {
+        tool.inspector = text;
+        tool.revision = tool.revision.saturating_add(1);
+    }
+}
+
+fn objective_keyboard(
+    keyboard: Res<ButtonInput<KeyCode>>,
+    simulation: Res<SimulationResource>,
+    mut tool: ResMut<OffensiveTool>,
+    mut queue: ResMut<CommandQueue>,
+    mut toolbar: ResMut<ToolbarState>,
+    mut map_tool: ResMut<ActiveMapTool>,
+) {
+    if toolbar.context() != ToolbarContext::OffensivePlan {
+        return;
+    }
+    if keyboard.just_pressed(KeyCode::Escape) {
+        tool.cancel_drawing();
+        *map_tool = ActiveMapTool::None;
+        if tool.selected.is_none() {
+            tool.close();
+            toolbar.activate(ToolbarContext::FormationSelection);
+        }
+    } else if keyboard.just_pressed(KeyCode::Enter) {
+        tool.confirm(simulation.state(), &mut queue);
+    }
+}
+
+#[derive(SystemParam)]
+struct PointerContext<'w> {
+    tool: ResMut<'w, OffensiveTool>,
+    capture: ResMut<'w, crate::frontline::FrontLinePointerCapture>,
+    toolbar: ResMut<'w, ToolbarState>,
+    map_tool: ResMut<'w, ActiveMapTool>,
+    selection: ResMut<'w, crate::selection::MapSelection>,
+    formations: ResMut<'w, crate::operational_ui::FormationSelection>,
+    frontline: ResMut<'w, crate::frontline::FrontLineToolState>,
+    combat: ResMut<'w, crate::combat::CombatPanelState>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn objective_pointer(
+    mouse: Res<ButtonInput<MouseButton>>,
+    simulation: Res<SimulationResource>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    ui_scale: Res<UiScale>,
+    panel: Res<crate::oob_panel::OobPanelState>,
+    toolbar_capture: Res<crate::toolbar::ToolbarPointerCapture>,
+    stack: Res<crate::selection::StackTrayState>,
+    cards: Res<crate::command_cards::CorpsCommandCardPointerCapture>,
+    combat_capture: Res<crate::combat::CombatPointerCapture>,
+    cache: Res<PreviewCache>,
+    mut context: PointerContext,
+) {
+    if context.tool.drawing {
+        context.capture.consume_objective_pointer();
+    }
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    let cursor = window.cursor_position();
+    let ui = crate::ui_theme::UiScaleContext::from_window(window, ui_scale.0);
+    let blocked = crate::operational_ui::cursor_over_operational_ui(cursor, &panel, ui)
+        || toolbar_capture.blocks_map_pointer()
+        || stack.blocks_map_pointer(cursor, ui)
+        || cards.blocks_map_pointer()
+        || (!context.tool.drawing && combat_capture.blocks_map_pointer());
+    if context.tool.drawing {
+        if blocked {
+            if mouse.just_released(MouseButton::Left) && context.tool.stroke {
+                context.tool.sample(simulation.state(), None, false);
+                context.tool.stroke = false;
+            }
+            return;
+        }
+        let start = mouse.just_pressed(MouseButton::Left);
+        if start
+            || (context.tool.stroke
+                && (mouse.pressed(MouseButton::Left) || mouse.just_released(MouseButton::Left)))
+        {
+            let cell = context.selection.hovered();
+            context.tool.sample(simulation.state(), cell, start);
+        }
+        if mouse.just_released(MouseButton::Left) {
+            context.tool.stroke = false;
+            context.tool.revision = context.tool.revision.saturating_add(1);
+        }
+        return;
+    }
+    if blocked || !mouse.just_pressed(MouseButton::Left) || context.frontline.blocks_map_orders() {
+        return;
+    }
+    let (Some(cursor), Ok((camera, transform))) = (cursor, cameras.single()) else {
+        return;
+    };
+    let hit = objective_at_cursor(
+        &cache,
+        simulation.state(),
+        camera,
+        transform,
+        cursor,
+        ui.ui_to_screen(Vec2::splat(10.0)).map_or(10.0, |v| v.x),
+    );
+    if let Some(id) = hit
+        && let Some(plan) = simulation.state().offensive_plan(id)
+    {
+        // Existing blocked objectives remain selectable even if capability was lost.
+        context.tool.close();
+        context.tool.selected = Some(id);
+        context.tool.source = Some(plan.source);
+        context.formations.select(plan.owner);
+        context.selection.clear_units();
+        context.frontline.cancel();
+        context.frontline.select_order(None);
+        context.combat.close();
+        context.toolbar.activate(ToolbarContext::OffensivePlan);
+        *context.map_tool = ActiveMapTool::None;
+        context.capture.consume_objective_pointer();
+    }
+}
+
+fn world_cell(state: &GameState, cell: MicroHexCoord) -> Option<Vec3> {
+    let p = crate::map_layout::micro_hex_center_xz(cell);
+    Some(Vec3::new(
+        p.x,
+        crate::terrain::elevation_to_world_height(state.map().get(cell)?.elevation()) + 0.24,
+        p.y,
+    ))
+}
+
+fn segment_distance(p: Vec2, a: Vec2, b: Vec2) -> f32 {
+    let d = b - a;
+    let length = d.length_squared();
+    if length == 0.0 {
+        return p.distance(a);
+    }
+    p.distance(a + d * ((p - a).dot(d) / length).clamp(0.0, 1.0))
+}
+
+fn objective_at_cursor(
+    cache: &PreviewCache,
+    state: &GameState,
+    camera: &Camera,
+    transform: &GlobalTransform,
+    cursor: Vec2,
+    tolerance: f32,
+) -> Option<OffensivePlanId> {
+    cache
+        .plans
+        .iter()
+        .flat_map(|(id, p)| {
+            p.plan.objective_cells.windows(2).filter_map(move |pair| {
+                let a = camera
+                    .world_to_viewport(transform, world_cell(state, pair[0])?)
+                    .ok()?;
+                let b = camera
+                    .world_to_viewport(transform, world_cell(state, pair[1])?)
+                    .ok()?;
+                let distance = segment_distance(cursor, a, b);
+                (distance.is_finite() && distance <= tolerance).then_some((distance, *id))
+            })
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+        .map(|(_, id)| id)
+}
+
+#[derive(Default, Resource)]
+struct ObjectiveLayers {
+    layers: [ManagedMeshLayer; 4],
+    materials: Vec<Handle<StandardMaterial>>,
+    stamp: Option<(u64, u64)>,
+}
+
+fn ribbon(data: &mut MeshData, a: Vec3, b: Vec3, width: f32) {
+    let direction = Vec2::new(b.x - a.x, b.z - a.z).normalize_or_zero();
+    if direction == Vec2::ZERO {
+        return;
+    }
+    let side = Vec3::new(-direction.y, 0.0, direction.x) * width * 0.5;
+    let Ok(index) = u32::try_from(data.positions.len()) else {
+        return;
+    };
+    data.positions
+        .extend([a - side, a + side, b + side, b - side].map(|v| v.to_array()));
+    data.normals.extend([[0.0, 1.0, 0.0]; 4]);
+    data.indices
+        .extend([index, index + 1, index + 2, index, index + 2, index + 3]);
+}
+fn diamond(data: &mut MeshData, p: Vec3, radius: f32, crossed: bool) {
+    let points = [
+        p + Vec3::X * radius,
+        p + Vec3::Z * radius,
+        p - Vec3::X * radius,
+        p - Vec3::Z * radius,
+    ];
+    for i in 0..4 {
+        ribbon(data, points[i], points[(i + 1) % 4], 0.055);
+    }
+    if crossed {
+        ribbon(data, points[0], points[2], 0.055);
+        ribbon(data, points[1], points[3], 0.055);
+    }
+}
+
+fn render_objectives(
+    mut commands: Commands,
+    simulation: Res<SimulationResource>,
+    cache: Res<PreviewCache>,
+    tool: Res<OffensiveTool>,
+    mut layers: ResMut<ObjectiveLayers>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let stamp = (cache.revision, tool.revision);
+    if layers.stamp == Some(stamp) {
+        return;
+    }
+    layers.stamp = Some(stamp);
+    if layers.materials.is_empty() {
+        for color in [
+            Color::srgb(0.92, 0.4, 0.95),
+            Color::srgb(1.0, 0.65, 0.15),
+            Color::srgb(0.85, 0.85, 0.96),
+            Color::srgb(0.2, 0.95, 0.95),
+        ] {
+            layers.materials.push(materials.add(StandardMaterial {
+                base_color: color,
+                unlit: true,
+                ..default()
+            }));
+        }
+    }
+    let mut geometry: [MeshData; 4] = std::array::from_fn(|_| MeshData::default());
+    for (id, p) in &cache.plans {
+        let blocked = p.preview.status != OffensivePlanStatus::Ready;
+        let layer = usize::from(blocked);
+        let points = p
+            .plan
+            .objective_cells
+            .iter()
+            .filter_map(|c| world_cell(simulation.state(), *c))
+            .collect::<Vec<_>>();
+        for pair in points.windows(2) {
+            ribbon(
+                &mut geometry[layer],
+                pair[0],
+                pair[1],
+                if tool.selected == Some(*id) {
+                    0.16
+                } else {
+                    0.09
+                },
+            );
+        }
+        for p in points {
+            diamond(&mut geometry[layer], p, 0.22, blocked);
+        }
+        if let Some((source, target)) = p.preview.direction
+            && let (Some(a), Some(b)) = (
+                world_cell(simulation.state(), source),
+                world_cell(simulation.state(), target),
+            )
+        {
+            // Constant bounded dash count; elevated to the map's known height bound.
+            let height = simulation.map_bounds().map_or(a.y.max(b.y), |bounds| {
+                crate::terrain::elevation_to_world_height(bounds.maximum_elevation) + 0.3
+            });
+            let a = Vec3::new(a.x, height, a.z);
+            let b = Vec3::new(b.x, height, b.z);
+            for i in 0..16 {
+                ribbon(
+                    &mut geometry[2],
+                    a.lerp(b, i as f32 / 16.0),
+                    a.lerp(b, (i as f32 + 0.5) / 16.0),
+                    0.055,
+                );
+            }
+            let back = (a - b).normalize_or_zero() * 0.65;
+            let side = Vec3::new(-back.z, 0.0, back.x) * 0.5;
+            ribbon(&mut geometry[2], b, b + back + side, 0.08);
+            ribbon(&mut geometry[2], b, b + back - side, 0.08);
+        }
+    }
+    if tool.drawing {
+        let layer = if tool.error.is_some() { 1 } else { 3 };
+        let points = tool
+            .draft
+            .iter()
+            .filter_map(|c| world_cell(simulation.state(), *c))
+            .collect::<Vec<_>>();
+        for pair in points.windows(2) {
+            ribbon(&mut geometry[layer], pair[0], pair[1], 0.13);
+        }
+        for p in points {
+            diamond(&mut geometry[layer], p, 0.25, tool.error.is_some());
+        }
+    }
+    for (i, data) in geometry.into_iter().enumerate() {
+        match layers.layers[i].apply(GeneratedGeometry::from_mesh_data(data), &mut meshes) {
+            ManagedMeshChange::Spawn(mesh) => {
+                let entity = commands
+                    .spawn((
+                        Name::new("Offensive objective planning layer"),
+                        Mesh3d(mesh),
+                        MeshMaterial3d(layers.materials[i].clone()),
+                        Transform::default(),
+                        Visibility::Visible,
+                    ))
+                    .id();
+                layers.layers[i].set_entity(entity);
+            }
+            ManagedMeshChange::Show(entity) => {
+                commands.entity(entity).insert(Visibility::Visible);
+            }
+            ManagedMeshChange::Hide(entity) => {
+                commands.entity(entity).insert(Visibility::Hidden);
+            }
+            ManagedMeshChange::None => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::camera::{CameraProjection, ComputedCameraValues, RenderTargetInfo, ScalingMode};
+    use ech_core::{SyntheticMapConfig, generate_synthetic_map};
+    use ech_sim::{
+        FactionId, FormationId, FrontLineCommandResult, TerritorialControl,
+        build_provisional_scenario,
+    };
+
+    fn fixture() -> (GameState, FrontLineOrderId) {
+        let mut state = build_provisional_scenario(
+            generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap(),
+        )
+        .unwrap();
+        let edge = *state
+            .territorial_boundary(FactionId::SideA)
+            .edges()
+            .first()
+            .unwrap();
+        let result = state.apply_command(&GameCommand::CreateFrontLineOrder {
+            issuing_faction: FactionId::SideA,
+            commanding_formation: FormationId::new(100),
+            edges: vec![edge],
+        });
+        let CommandResult::FrontLineOrder(FrontLineCommandResult::Created { order_id, .. }) =
+            result
+        else {
+            panic!("{result:?}");
+        };
+        (state, order_id)
+    }
+    fn install_plan(state: &mut GameState, source: FrontLineOrderId) -> OffensivePlanId {
+        let result = state.apply_command(&GameCommand::CreateOffensivePlan {
+            issuing_faction: FactionId::SideA,
+            source,
+            objective_cells: vec![MicroHexCoord::new(4, 0), MicroHexCoord::new(4, 1)],
+        });
+        let CommandResult::OffensivePlan(OffensivePlanCommandResult::Created(id)) = result else {
+            panic!("{result:?}");
+        };
+        id
+    }
+    fn app_for(state: GameState) -> App {
+        let mut app = App::new();
+        app.insert_resource(SimulationResource::new(state))
+            .init_resource::<CommandOutcome>()
+            .init_resource::<CommandQueue>()
+            .init_resource::<ToolbarState>()
+            .init_resource::<ActiveMapTool>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<UiScale>()
+            .init_resource::<crate::oob_panel::OobPanelState>()
+            .init_resource::<crate::toolbar::ToolbarPointerCapture>()
+            .init_resource::<crate::selection::StackTrayState>()
+            .init_resource::<crate::selection::MapSelection>()
+            .init_resource::<crate::command_cards::CorpsCommandCardPointerCapture>()
+            .init_resource::<crate::combat::CombatPointerCapture>()
+            .init_resource::<crate::combat::CombatPanelState>()
+            .init_resource::<crate::operational_ui::FormationSelection>()
+            .init_resource::<crate::frontline::FrontLineToolState>()
+            .init_resource::<crate::frontline::FrontLinePointerCapture>()
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .add_plugins(OffensivePresentationPlugin);
+        app
+    }
+
+    #[test]
+    fn execution_controls_queue_commands_and_active_inspection_remains_read_only() {
+        use ech_sim::{OffensiveExecutionAction as Action, OffensiveExecutionPhase as Phase};
+        let (mut state, source) = fixture();
+        let id = install_plan(&mut state, source);
+        let mut tool = OffensiveTool::default();
+        tool.open(&state, source);
+        let before = state.clone();
+        let mut queue = CommandQueue::default();
+        tool.execution_action(&state, &mut queue, Action::Execute);
+        assert_eq!(state, before);
+        for command in queue.drain() {
+            state.apply_command(&command);
+        }
+        assert_eq!(
+            state.offensive_plan(id).unwrap().execution.phase,
+            Phase::Active
+        );
+        tool.begin_edit(&state);
+        assert!(!tool.drawing);
+        let mut app = app_for(state);
+        app.world_mut().insert_resource(tool);
+        app.world_mut()
+            .resource_mut::<ToolbarState>()
+            .activate(ToolbarContext::OffensivePlan);
+        for (action, label) in [
+            (None, "ACTIVE"),
+            (Some(Action::Pause), "PAUSED"),
+            (Some(Action::Resume), "ACTIVE"),
+            (Some(Action::Cancel), "PLANNED"),
+        ] {
+            if let Some(action) = action {
+                app.world_mut()
+                    .resource_mut::<SimulationResource>()
+                    .apply_command(&GameCommand::SetOffensiveExecution {
+                        issuing_faction: FactionId::SideA,
+                        plan_id: id,
+                        action,
+                    });
+            }
+            let authority = app.world().resource::<SimulationResource>().state().clone();
+            app.update();
+            assert!(
+                app.world()
+                    .resource::<OffensiveTool>()
+                    .inspector
+                    .contains(label)
+            );
+            let revision = app.world().resource::<PreviewCache>().revision;
+            for _ in 0..8 {
+                app.update();
+            }
+            assert_eq!(app.world().resource::<PreviewCache>().revision, revision);
+            assert_eq!(
+                app.world().resource::<SimulationResource>().state(),
+                &authority
+            );
+            assert!(app.world().resource::<CommandQueue>().is_empty());
+        }
+    }
+
+    #[test]
+    fn drawing_editing_and_confirmation_only_queue_stable_intent() {
+        let (mut state, source) = fixture();
+        let baseline = state.clone();
+        let mut tool = OffensiveTool::default();
+        let mut queue = CommandQueue::default();
+        assert!(tool.open(&state, source));
+        assert!(tool.drawing);
+        tool.sample(&state, Some(MicroHexCoord::new(4, 0)), true);
+        tool.sample(&state, Some(MicroHexCoord::new(4, 3)), false);
+        assert_eq!(
+            tool.draft,
+            vec![
+                MicroHexCoord::new(4, 0),
+                MicroHexCoord::new(4, 1),
+                MicroHexCoord::new(4, 2),
+                MicroHexCoord::new(4, 3)
+            ]
+        );
+        tool.stroke = false;
+        assert!(tool.can_confirm());
+        tool.confirm(&state, &mut queue);
+        assert_eq!(state, baseline);
+        assert_eq!(queue.drain().len(), 1);
+        let id = install_plan(&mut state, source);
+        assert!(tool.open(&state, source));
+        assert_eq!(tool.selected, Some(id));
+        assert!(!tool.drawing);
+        tool.begin_edit(&state);
+        assert!(tool.drawing);
+        assert_eq!(tool.selected, Some(id));
+        tool.sample(&state, Some(MicroHexCoord::new(5, 0)), true);
+        tool.sample(&state, Some(MicroHexCoord::new(5, 1)), false);
+        tool.sample(&state, None, false);
+        tool.stroke = false;
+        assert!(!tool.can_confirm());
+        tool.confirm(&state, &mut queue);
+        assert!(queue.is_empty());
+        tool.cancel_drawing();
+        assert_eq!(tool.selected, Some(id));
+        assert_eq!(
+            state.offensive_plan(id).unwrap().objective_cells,
+            vec![MicroHexCoord::new(4, 0), MicroHexCoord::new(4, 1)]
+        );
+    }
+
+    #[test]
+    fn preview_cache_inspector_and_rendering_are_idle_and_read_only() {
+        let (mut state, source) = fixture();
+        let id = install_plan(&mut state, source);
+        let baseline = state.clone();
+        let mut app = app_for(state);
+        app.world_mut()
+            .resource_mut::<ToolbarState>()
+            .activate(ToolbarContext::OffensivePlan);
+        {
+            let mut tool = app.world_mut().resource_mut::<OffensiveTool>();
+            tool.source = Some(source);
+            tool.selected = Some(id);
+        }
+        app.update();
+        assert!(
+            app.world()
+                .resource::<OffensiveTool>()
+                .inspector
+                .contains("PLANNED")
+        );
+        let revision = app.world().resource::<PreviewCache>().revision;
+        let meshes = app.world().resource::<Assets<Mesh>>().len();
+        for _ in 0..20 {
+            app.update();
+        }
+        assert_eq!(app.world().resource::<PreviewCache>().revision, revision);
+        assert_eq!(app.world().resource::<Assets<Mesh>>().len(), meshes);
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &baseline
+        );
+        assert!(app.world().resource::<CommandQueue>().is_empty());
+    }
+
+    #[test]
+    fn blocked_preview_warning_recovery_and_source_delete_repair_selection() {
+        let (mut state, source) = fixture();
+        let id = install_plan(&mut state, source);
+        let original_control = state.control().collect::<Vec<_>>();
+        for (cell, _) in &original_control {
+            state
+                .set_control(*cell, TerritorialControl::Controlled(FactionId::SideA))
+                .unwrap();
+        }
+        state.advance_one_tick();
+        let mut app = app_for(state.clone());
+        app.world_mut()
+            .resource_mut::<ToolbarState>()
+            .activate(ToolbarContext::OffensivePlan);
+        {
+            let mut tool = app.world_mut().resource_mut::<OffensiveTool>();
+            tool.source = Some(source);
+            tool.selected = Some(id);
+        }
+        app.update();
+        assert!(
+            app.world()
+                .resource::<OffensiveTool>()
+                .inspector
+                .contains("BLOCKED")
+        );
+        assert!(
+            app.world().resource::<PreviewCache>().plans[&id]
+                .preview
+                .direction
+                .is_none()
+        );
+        assert!(
+            app.world().resource::<ObjectiveLayers>().layers[2]
+                .entity()
+                .is_none()
+        );
+        // An unresolved objective still enters editing and retains the same identity.
+        app.world_mut()
+            .resource_mut::<OffensiveTool>()
+            .begin_edit(&state);
+        assert!(app.world().resource::<OffensiveTool>().drawing);
+        app.world_mut()
+            .resource_mut::<OffensiveTool>()
+            .cancel_drawing();
+        for (cell, control) in original_control {
+            state.set_control(cell, control).unwrap();
+        }
+        state.advance_one_tick();
+        app.world_mut()
+            .insert_resource(SimulationResource::new(state.clone()));
+        app.update();
+        assert!(
+            app.world().resource::<PreviewCache>().plans[&id]
+                .preview
+                .direction
+                .is_some()
+        );
+        assert_eq!(app.world().resource::<OffensiveTool>().selected, Some(id));
+        state.apply_command(&GameCommand::DeleteFrontLineOrder {
+            issuing_faction: FactionId::SideA,
+            order_id: source,
+        });
+        app.world_mut()
+            .insert_resource(SimulationResource::new(state));
+        app.update();
+        assert!(app.world().resource::<OffensiveTool>().selected.is_none());
+        assert!(app.world().resource::<PreviewCache>().plans.is_empty());
+        assert_ne!(
+            app.world().resource::<ToolbarState>().context(),
+            ToolbarContext::OffensivePlan
+        );
+    }
+
+    #[test]
+    fn migrated_source_refreshes_cached_preview_without_moving_objective() {
+        let (mut state, source) = fixture();
+        let id = install_plan(&mut state, source);
+        let mut cache = PreviewCache::default();
+        cache.refresh(&state);
+        let objective = cache.plans[&id].plan.clone();
+        let prior_source = cache.plans[&id].preview.source_cells.clone();
+        let opposing_q = state.front_line_order(source).unwrap().edges()[0]
+            .opposing()
+            .q();
+        let capture = state
+            .map()
+            .iter()
+            .map(|tile| tile.coordinate())
+            .filter(|c| c.q() == opposing_q)
+            .collect::<Vec<_>>();
+        for cell in capture {
+            state
+                .set_control(cell, TerritorialControl::Controlled(FactionId::SideA))
+                .unwrap();
+        }
+        state.advance_one_tick();
+        cache.refresh(&state);
+        assert_eq!(cache.plans[&id].plan, objective);
+        assert_eq!(
+            cache.plans[&id].preview,
+            state.offensive_plan_preview(id).unwrap()
+        );
+        assert_eq!(cache.plans[&id].preview.status, OffensivePlanStatus::Ready);
+        assert_ne!(cache.plans[&id].preview.source_cells, prior_source);
+        let revision = cache.revision;
+        cache.refresh(&state);
+        assert_eq!(cache.revision, revision);
+    }
+
+    #[test]
+    fn objective_hit_testing_uses_fixed_geometry_and_never_mutates_authority() {
+        let (mut state, source) = fixture();
+        let id = install_plan(&mut state, source);
+        let baseline = state.clone();
+        let mut cache = PreviewCache::default();
+        cache.refresh(&state);
+        let revision = cache.revision;
+        let mut projection = OrthographicProjection {
+            near: 0.0,
+            far: 200.0,
+            scaling_mode: ScalingMode::FixedVertical {
+                viewport_height: 80.0,
+            },
+            ..OrthographicProjection::default_3d()
+        };
+        projection.update(1280.0, 720.0);
+        let camera = Camera {
+            computed: ComputedCameraValues {
+                clip_from_view: projection.get_clip_from_view(),
+                target_info: Some(RenderTargetInfo {
+                    physical_size: UVec2::new(1280, 720),
+                    scale_factor: 1.0,
+                }),
+                ..default()
+            },
+            ..default()
+        };
+        let transform = GlobalTransform::from(
+            Transform::from_xyz(0.0, 100.0, 0.0).looking_at(Vec3::ZERO, Vec3::Z),
+        );
+        let a = world_cell(&state, MicroHexCoord::new(4, 0)).unwrap();
+        let b = world_cell(&state, MicroHexCoord::new(4, 1)).unwrap();
+        let cursor = camera.world_to_viewport(&transform, (a + b) * 0.5).unwrap();
+        for _ in 0..20 {
+            assert_eq!(
+                objective_at_cursor(&cache, &state, &camera, &transform, cursor, 5.0),
+                Some(id)
+            );
+        }
+        assert_eq!(
+            objective_at_cursor(&cache, &state, &camera, &transform, Vec2::ZERO, 5.0),
+            None
+        );
+        assert_eq!(cache.revision, revision);
+        assert_eq!(state, baseline);
+    }
+}

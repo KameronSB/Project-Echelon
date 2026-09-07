@@ -71,7 +71,7 @@ leaves and ignores Organisation plus Active/Routed state. Empty frontage makes
 every participant reserve; non-empty frontage with zero total represented
 strength is typed unavailable. Authored frontline reference intent remains
 separate from its derived effective current-boundary projection. Projection
-policy version two retains a private rebuildable last-valid effective seed and
+policy version two retains a authoritative last-valid effective seed and
 permits at most four microhexes of local migration per reprojection. The next
 chain must preserve connected continuity, start/end responsibility, stable
 ordering, authored affinity, an eight-microhex authored along-front endpoint
@@ -95,3 +95,54 @@ capacity-safe retreat is marked `Defeated`. It leaves occupancy, contact, and
 on-map presentation, but its authoritative `Unit`, OOB relationship, and final
 coordinate remain available as history. This prototype result is neither a
 surrender nor an encirclement rule; those systems are absent.
+
+## Offensive planner policy version 2
+
+Tuning remains code-owned in `OffensivePosture::rules()` / `OffensivePlannerRules`,
+like combat and defensive deployment. No runtime rule-asset loader is introduced.
+All thresholds use integer percentages, stable ordering and authoritative ticks.
+
+| Posture | Required attack / defence | Minimum Organisation / maximum | Commitment ceiling | New attackers per local selection | Exposure accepted |
+|---|---:|---:|---:|---:|---|
+| Cautious | 175% | 60% | 50% | 3 | Supported |
+| Balanced (default) | 120% | 40% | 75% | 4 | Supported, Exposed |
+| Aggressive | 85% | 25% | 100% | 6 | Also DangerouslyExposed within two cells of source |
+
+Commitment rounds upward over non-removed snapshot participants and includes
+current automatic actions. Lowering posture does not withdraw ongoing attacks
+or alter manual queues. These are planner choices, not damage modifiers.
+Aggressive rejects impossible movement and ineffective odds.
+
+Friendly power reuses actual Strength-scaled aggregation, active-slot/per-axis
+admission and `CombatRules::multi_axis_bonus`. A full Battalion has attack 12 and
+defence 10. Two full attackers on two axes estimate 26 attack; three estimate 39.
+Reserves add no immediate power. Organisation gates readiness separately.
+Terrain affects route cost/traversability; combat has no terrain power modifier.
+The faction-aware enemy adapter temporarily observes actual target defenders
+because visibility/intelligence is absent. Future observations can replace the
+adapter. Estimates select attacks; actual combat still uses its existing rules.
+
+A primary follows its allocated lane. Supporters must be adjacent to its target,
+within one cell of their own lane, and within two cells of its source anchor.
+Hold issues no automatic order. Support uses existing SupportOnly victory intent
+and stays at its origin after victory. Fixed objectives and original frontage
+order remain. One approved adjacent step or won contact returns to formation
+planning before further advance.
+
+Forward entry needs a friendly origin and a friendly neighbour closer to the
+source. Friendly destinations/connected first steps are Supported. Beyond that,
+two other friendly target neighbours are Supported shoulders; one shoulder or
+another organised friendly Battalion at/adjacent to the origin is Exposed.
+With neither it is DangerouslyExposed, permitted only for Aggressive and only
+within two cells of the source. Disconnected/deeper unsupported projections
+always hold. This examines local neighbours, not supply, pockets or salients.
+
+Exact last inputs and failed-contact coordinates are authoritative history.
+Relevant commands, source/membership, local movement/combat/control/occupancy
+and Organisation-threshold changes wake planning. Unchanged inputs cause no new
+revision, route search or intent. Failed contacts need explicit Pause/Resume or
+Cancel/Execute; posture, recovery and previously holding units cannot bypass
+this latch. Manual queues retain full priority. Capability/effective-membership
+boundaries support future ad-hoc owners. Pure-Rust deterministic state/commands
+preserve future multiplayer compatibility without networking. Formal reserves,
+exploitation, counterattack/encirclement AI and reconnaissance remain deferred.

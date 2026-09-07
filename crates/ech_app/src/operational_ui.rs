@@ -743,6 +743,7 @@ fn update_inspector(
     mut front_line_projections: Option<ResMut<crate::frontline::EffectiveFrontLineCache>>,
     mut front_line_cache: ResMut<FrontLineInspectorCache>,
     combat: Option<Res<crate::combat::CombatPanelState>>,
+    offensive: Option<Res<crate::offensive::OffensiveTool>>,
     mut text: Query<&mut Text, With<InspectorText>>,
 ) {
     let context = toolbar
@@ -750,7 +751,12 @@ fn update_inspector(
         .map_or(crate::toolbar::ToolbarContext::Hidden, |state| {
             state.context()
         });
-    let output = if context == crate::toolbar::ToolbarContext::FrontLineSelection {
+    let output = if context == crate::toolbar::ToolbarContext::OffensivePlan {
+        offensive.as_deref().map_or_else(
+            || "No objective selected".to_owned(),
+            |tool| tool.inspector.clone(),
+        )
+    } else if context == crate::toolbar::ToolbarContext::FrontLineSelection {
         let selected = front_line
             .as_deref()
             .and_then(crate::frontline::FrontLineToolState::selected_order);
@@ -1168,7 +1174,8 @@ fn update_inspector_bars(
         });
     let (strength_bps, organisation_bps) = if matches!(
         context,
-        crate::toolbar::ToolbarContext::FrontLineSelection
+        crate::toolbar::ToolbarContext::OffensivePlan
+            | crate::toolbar::ToolbarContext::FrontLineSelection
             | crate::toolbar::ToolbarContext::CombatSelection
             | crate::toolbar::ToolbarContext::Hidden
     ) {

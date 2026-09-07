@@ -9,6 +9,7 @@ mod control;
 mod frontline;
 mod headquarters;
 mod movement;
+mod offensive;
 mod oob;
 mod orders;
 mod recovery;
@@ -78,6 +79,15 @@ pub use state::{
     UnitEntryRejection, UnitEntryResult, UnitPlacementError,
 };
 pub use unit::{FactionId, StackCapacity, StackCost, StackLoad, Unit, UnitId, UnitRole};
+
+pub use offensive::{
+    EnemyStrengthEstimate, FriendlyAttackEstimate, OffensiveDecisionReason, OffensiveExecution,
+    OffensiveExecutionAction, OffensiveExecutionPhase, OffensiveExposure, OffensiveLocalDecision,
+    OffensiveLocalRole, OffensiveParticipant, OffensiveParticipantStatus, OffensivePlan,
+    OffensivePlanBlockReason, OffensivePlanCommandResult, OffensivePlanId, OffensivePlanPreview,
+    OffensivePlanRejection, OffensivePlanStatus, OffensivePlannerRules, OffensivePosture,
+    validate_offensive_objective,
+};
 
 #[cfg(test)]
 mod tests {

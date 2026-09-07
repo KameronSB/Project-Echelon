@@ -291,6 +291,7 @@ impl FrontLineDeploymentRouteRegion {
 
 #[derive(Debug, Default)]
 struct RouteSearchOptions<'a> {
+    allowed_cells: Option<&'a BTreeSet<MicroHexCoord>>,
     required_control: Option<FactionId>,
     route_region: Option<&'a FrontLineDeploymentRouteRegion>,
     destinations: Option<&'a BTreeSet<MicroHexCoord>>,
@@ -511,7 +512,22 @@ pub fn plan_advance_route_from(
     destination: MicroHexCoord,
     horizon: TravelTicks,
 ) -> Result<AdvanceRoutePlan, MovementQueryError> {
+    plan_advance_route_in_cells(state, unit_id, start, destination, horizon, None)
+}
+
+/// The same contact planner, optionally restricted to an authoritative lane.
+pub(crate) fn plan_advance_route_in_cells(
+    state: &GameState,
+    unit_id: UnitId,
+    start: MicroHexCoord,
+    destination: MicroHexCoord,
+    horizon: TravelTicks,
+    allowed_cells: Option<&BTreeSet<MicroHexCoord>>,
+) -> Result<AdvanceRoutePlan, MovementQueryError> {
     let unit = movement_query_unit(state, unit_id)?;
+    if allowed_cells.is_some_and(|cells| !cells.contains(&start) || !cells.contains(&destination)) {
+        return Ok(AdvanceRoutePlan::Unreachable { destination });
+    }
     let Some(destination_tile) = state.map().get(destination) else {
         return Ok(AdvanceRoutePlan::InvalidDestination {
             destination,
@@ -541,6 +557,7 @@ pub fn plan_advance_route_from(
         horizon,
         RouteSearchOptions {
             project_through_hostile_occupancy: true,
+            allowed_cells,
             ..RouteSearchOptions::default()
         },
     );
@@ -698,6 +715,7 @@ pub(crate) fn plan_front_line_deployment_routes(
             destinations: Some(&destinations_to_search),
             collect_blocked_coordinates: true,
             project_through_hostile_occupancy: false,
+            allowed_cells: None,
         },
     );
     occupancy_dependencies.extend(search.blocked_coordinates.iter().copied());
@@ -845,6 +863,12 @@ fn dijkstra_from_until(
         neighbours.sort();
 
         for neighbour in neighbours {
+            if options
+                .allowed_cells
+                .is_some_and(|cells| !cells.contains(&neighbour))
+            {
+                continue;
+            }
             if options
                 .route_region
                 .is_some_and(|region| !region.contains(neighbour))

@@ -314,6 +314,11 @@ pub(crate) struct FrontLinePointerCapture {
 }
 
 impl FrontLinePointerCapture {
+    pub(crate) fn consume_objective_pointer(&mut self) {
+        self.active = true;
+        self.assignment_consumed = true;
+    }
+
     pub(crate) const fn blocks_map_pointer(self) -> bool {
         self.active
     }

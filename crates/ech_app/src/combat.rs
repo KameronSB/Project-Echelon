@@ -257,7 +257,10 @@ fn projected_combat_marker_region(
 const fn combat_markers_own_input(tool: crate::toolbar::ActiveMapTool) -> bool {
     !matches!(
         tool,
-        crate::toolbar::ActiveMapTool::FrontLineDraw | crate::toolbar::ActiveMapTool::FrontLineEdit
+        crate::toolbar::ActiveMapTool::OffensiveDraw
+            | crate::toolbar::ActiveMapTool::OffensiveEdit
+            | crate::toolbar::ActiveMapTool::FrontLineDraw
+            | crate::toolbar::ActiveMapTool::FrontLineEdit
     )
 }
 

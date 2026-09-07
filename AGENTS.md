@@ -68,7 +68,7 @@ The first vertical slice does not include:
 - Multiplayer.
 - Network transport, save files, runtime Army/Army Group creation, and arbitrary ad hoc command-group creation.
 - Command bonuses and formation-derived combat effects.
-- Offensive-line execution, attack automation, and battle-plan automation beyond defensive frontline deployment/redeployment.
+- General operational/strategic AI and battle-plan automation beyond explicit bounded offensive local coordination and defensive frontline deployment/redeployment.
 - Final public branding.
 
 Do not implement out-of-scope systems unless explicitly requested.
@@ -123,6 +123,12 @@ ech_mapgen -> ech_core
 - Keep authoritative game logic independent from Bevy ECS.
 - Wrap important external-library types behind project-owned types.
 - Prefer deterministic algorithms and stable iteration order.
+- Keep formation execution capability-based: use stable `FormationId`, effective operational membership, and explicit participant snapshots rather than nominal echelon or administrative ancestry. Do not silently absorb later attachments into active operations.
+- Retain planner decisions, failed-contact latches, and retry inputs that affect future outcomes in authoritative state and equality/serialization. Disposable caches, frontend polling, render timing, and unordered iteration must never change planning results; preserve the future multiplayer command/state boundary without speculative networking infrastructure.
+- Change player execution policy only through explicit serializable commands. Keep tuning in the simulation's versioned rule policies, never in UI code.
+- Keep enemy strength observation behind a replaceable faction-aware estimator boundary. Reuse actual combat values for estimates; do not introduce a parallel combat-resolution formula.
+- Manual queues override offensive automation in full. Automatic contact failure requires explicit reactivation; posture changes and previously holding participants must not bypass that failed-contact latch.
+- Publish shared-combat participation and engagement-index changes together. Preserve `validate_combat_indexes()` and check partial routing, support withdrawal, lifecycle cancellation, membership removal, and unrelated combat transitions in focused tests.
 - Test negative coordinates and boundary conditions.
 - Avoid hidden global state.
 - Avoid unchecked indexing and unnecessary panics.

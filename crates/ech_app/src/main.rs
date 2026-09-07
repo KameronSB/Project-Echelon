@@ -8,6 +8,7 @@ mod frontline;
 mod generated_mesh;
 mod map_layout;
 mod movement;
+mod offensive;
 mod oob_panel;
 mod operational_ui;
 mod picking;
@@ -60,5 +61,6 @@ fn main() {
         ))
         .add_plugins(command_cards::CorpsCommandCardsPlugin)
         .add_plugins(frontline::FrontLinePresentationPlugin)
+        .add_plugins(offensive::OffensivePresentationPlugin)
         .run();
 }

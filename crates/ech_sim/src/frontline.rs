@@ -873,7 +873,7 @@ pub enum EffectiveFrontLineUnresolvedReason {
 }
 
 /// Pure deterministic result derived from one order and current control.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum EffectiveFrontLineResult {
     Resolved {
         order_id: FrontLineOrderId,
@@ -1742,6 +1742,9 @@ impl GameState {
     /// Reprojects a stored frontline through its recorded code-owned policy.
     #[must_use]
     pub fn effective_front_line(&self, order_id: FrontLineOrderId) -> EffectiveFrontLineResult {
+        if let Some(result) = self.committed_effective_front_line_result(order_id) {
+            return result.clone();
+        }
         let Some(order) = self.front_line_order(order_id) else {
             return unresolved(order_id, EffectiveFrontLineUnresolvedReason::OrderNotFound);
         };
@@ -2069,7 +2072,7 @@ impl GameState {
     #[must_use]
     pub fn front_line_coverage(&self, order_id: FrontLineOrderId) -> Option<FrontLineCoverage> {
         let effective = self
-            .cached_effective_front_line_result(order_id)
+            .committed_effective_front_line_result(order_id)
             .cloned()
             .unwrap_or_else(|| self.effective_front_line(order_id));
         self.front_line_coverage_for_effective(order_id, &effective)
@@ -4001,7 +4004,7 @@ mod tests {
             .unwrap();
         state.advance_one_tick();
         let advanced = state
-            .cached_effective_front_line_result(order_id)
+            .committed_effective_front_line_result(order_id)
             .and_then(EffectiveFrontLineResult::edges)
             .expect("the local advance should commit a last-valid effective seed")
             .to_vec();
@@ -4010,7 +4013,7 @@ mod tests {
         state.set_control(captured, prior_control).unwrap();
         state.advance_one_tick();
         let retreated = state
-            .cached_effective_front_line_result(order_id)
+            .committed_effective_front_line_result(order_id)
             .and_then(EffectiveFrontLineResult::edges)
             .expect("restoring the coherent local boundary should remain resolved");
         assert_ne!(retreated, advanced);
@@ -4516,7 +4519,7 @@ mod tests {
 
         state.advance_one_tick();
         assert!(matches!(
-            state.cached_effective_front_line_result(side_a_order),
+            state.committed_effective_front_line_result(side_a_order),
             Some(EffectiveFrontLineResult::Unresolved { .. })
         ));
         assert!(
@@ -4527,7 +4530,7 @@ mod tests {
                 .is_unresolved()
         );
         assert!(matches!(
-            state.cached_effective_front_line_result(side_b_order),
+            state.committed_effective_front_line_result(side_b_order),
             Some(EffectiveFrontLineResult::Resolved { .. })
         ));
         assert!(

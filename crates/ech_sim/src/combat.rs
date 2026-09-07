@@ -367,6 +367,9 @@ pub struct CombatParticipant {
 }
 
 impl CombatParticipant {
+    pub(crate) fn set_advance_intent(&mut self, intent: AdvanceIntent) {
+        self.advance_intent = intent;
+    }
     #[must_use]
     pub(crate) const fn attacker(
         unit_id: UnitId,
@@ -680,7 +683,20 @@ impl ActiveCombat {
         &mut self.defenders
     }
     pub(crate) fn add_attackers(&mut self, participants: Vec<CombatParticipant>) {
-        self.attackers.extend(participants);
+        for participant in participants {
+            // An explicitly resumed offensive may rejoin a shared combat
+            // after withdrawing. Keep one current admission per stable unit;
+            // duplicate historical slots break post-combat intent eligibility.
+            if let Some(previous) = self
+                .attackers
+                .iter_mut()
+                .find(|p| p.unit_id == participant.unit_id)
+            {
+                *previous = participant;
+            } else {
+                self.attackers.push(participant);
+            }
+        }
         self.attackers
             .sort_unstable_by_key(CombatParticipant::unit_id);
         self.revision = self.revision.saturating_add(1);
