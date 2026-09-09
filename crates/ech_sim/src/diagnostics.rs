@@ -1,0 +1,301 @@
+//! Disposable cumulative work measurements; never consulted by game rules.
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Deterministic work counts. Take two snapshots and use `since` to measure an
+/// authoritative tick interval. Explicit read-only queries are counted as work
+/// too, so keep frontend queries outside a measured simulation-only interval.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SimulationWorkDiagnostics {
+    pub offensive_route_proposals_reused: u64,
+    /// Exact geometric distance evaluations; excludes comparisons of cached distances.
+    pub front_line_deviation_comparisons: u64,
+    pub front_line_candidate_paths: u64,
+    pub headquarters_reservation_visits: u64,
+    pub offensive_plans_reconsidered: u64,
+    pub offensive_planner_revisions: u64,
+    pub offensive_participants_reconsidered: u64,
+    pub offensive_local_targets: u64,
+    pub offensive_candidate_groups: u64,
+    pub offensive_friendly_estimates: u64,
+    pub offensive_enemy_estimates: u64,
+    pub offensive_exposure_evaluations: u64,
+    pub offensive_path_requests: u64,
+    pub offensive_intent_writes: u64,
+    pub offensive_identical_intents_avoided: u64,
+    pub offensive_combat_wakeups: u64,
+    pub offensive_readiness_wakeups: u64,
+    pub offensive_combat_revisions: u64,
+    pub offensive_readiness_revisions: u64,
+    pub offensive_inputs_unchanged: u64,
+    pub movement_searches: u64,
+    pub movement_nodes_visited: u64,
+    pub front_line_projections: u64,
+    pub front_line_projection_queries: u64,
+    pub front_line_partitions: u64,
+    pub front_line_reconciliations: u64,
+    pub front_line_routes: u64,
+    pub headquarters_solves: u64,
+    pub headquarters_routes: u64,
+    pub headquarters_candidates: u64,
+    pub destination_intent_passes: u64,
+}
+impl SimulationWorkDiagnostics {
+    /// Saturating difference, also safe if instrumentation was reset meanwhile.
+    #[must_use]
+    pub fn since(self, earlier: Self) -> Self {
+        Self {
+            offensive_route_proposals_reused: self
+                .offensive_route_proposals_reused
+                .saturating_sub(earlier.offensive_route_proposals_reused),
+            front_line_deviation_comparisons: self
+                .front_line_deviation_comparisons
+                .saturating_sub(earlier.front_line_deviation_comparisons),
+            front_line_candidate_paths: self
+                .front_line_candidate_paths
+                .saturating_sub(earlier.front_line_candidate_paths),
+            headquarters_reservation_visits: self
+                .headquarters_reservation_visits
+                .saturating_sub(earlier.headquarters_reservation_visits),
+            offensive_plans_reconsidered: self
+                .offensive_plans_reconsidered
+                .saturating_sub(earlier.offensive_plans_reconsidered),
+            offensive_planner_revisions: self
+                .offensive_planner_revisions
+                .saturating_sub(earlier.offensive_planner_revisions),
+            offensive_participants_reconsidered: self
+                .offensive_participants_reconsidered
+                .saturating_sub(earlier.offensive_participants_reconsidered),
+            offensive_local_targets: self
+                .offensive_local_targets
+                .saturating_sub(earlier.offensive_local_targets),
+            offensive_candidate_groups: self
+                .offensive_candidate_groups
+                .saturating_sub(earlier.offensive_candidate_groups),
+            offensive_friendly_estimates: self
+                .offensive_friendly_estimates
+                .saturating_sub(earlier.offensive_friendly_estimates),
+            offensive_enemy_estimates: self
+                .offensive_enemy_estimates
+                .saturating_sub(earlier.offensive_enemy_estimates),
+            offensive_exposure_evaluations: self
+                .offensive_exposure_evaluations
+                .saturating_sub(earlier.offensive_exposure_evaluations),
+            offensive_path_requests: self
+                .offensive_path_requests
+                .saturating_sub(earlier.offensive_path_requests),
+            offensive_intent_writes: self
+                .offensive_intent_writes
+                .saturating_sub(earlier.offensive_intent_writes),
+            offensive_identical_intents_avoided: self
+                .offensive_identical_intents_avoided
+                .saturating_sub(earlier.offensive_identical_intents_avoided),
+            offensive_combat_wakeups: self
+                .offensive_combat_wakeups
+                .saturating_sub(earlier.offensive_combat_wakeups),
+            offensive_readiness_wakeups: self
+                .offensive_readiness_wakeups
+                .saturating_sub(earlier.offensive_readiness_wakeups),
+            offensive_combat_revisions: self
+                .offensive_combat_revisions
+                .saturating_sub(earlier.offensive_combat_revisions),
+            offensive_readiness_revisions: self
+                .offensive_readiness_revisions
+                .saturating_sub(earlier.offensive_readiness_revisions),
+            offensive_inputs_unchanged: self
+                .offensive_inputs_unchanged
+                .saturating_sub(earlier.offensive_inputs_unchanged),
+            movement_searches: self
+                .movement_searches
+                .saturating_sub(earlier.movement_searches),
+            movement_nodes_visited: self
+                .movement_nodes_visited
+                .saturating_sub(earlier.movement_nodes_visited),
+            front_line_projections: self
+                .front_line_projections
+                .saturating_sub(earlier.front_line_projections),
+            front_line_projection_queries: self
+                .front_line_projection_queries
+                .saturating_sub(earlier.front_line_projection_queries),
+            front_line_partitions: self
+                .front_line_partitions
+                .saturating_sub(earlier.front_line_partitions),
+            front_line_reconciliations: self
+                .front_line_reconciliations
+                .saturating_sub(earlier.front_line_reconciliations),
+            front_line_routes: self
+                .front_line_routes
+                .saturating_sub(earlier.front_line_routes),
+            headquarters_solves: self
+                .headquarters_solves
+                .saturating_sub(earlier.headquarters_solves),
+            headquarters_routes: self
+                .headquarters_routes
+                .saturating_sub(earlier.headquarters_routes),
+            headquarters_candidates: self
+                .headquarters_candidates
+                .saturating_sub(earlier.headquarters_candidates),
+            destination_intent_passes: self
+                .destination_intent_passes
+                .saturating_sub(earlier.destination_intent_passes),
+        }
+    }
+}
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum WorkMetric {
+    OffensiveRouteProposalsReused,
+    FrontLineDeviationComparisons,
+    FrontLineCandidatePaths,
+    HeadquartersReservationVisits,
+    OffensivePlansReconsidered,
+    OffensivePlannerRevisions,
+    OffensiveParticipantsReconsidered,
+    OffensiveLocalTargets,
+    OffensiveCandidateGroups,
+    OffensiveFriendlyEstimates,
+    OffensiveEnemyEstimates,
+    OffensiveExposureEvaluations,
+    OffensivePathRequests,
+    OffensiveIntentWrites,
+    OffensiveIdenticalIntentsAvoided,
+    OffensiveCombatWakeups,
+    OffensiveReadinessWakeups,
+    OffensiveCombatRevisions,
+    OffensiveReadinessRevisions,
+    OffensiveInputsUnchanged,
+    MovementSearches,
+    MovementNodesVisited,
+    FrontLineProjections,
+    FrontLineProjectionQueries,
+    FrontLinePartitions,
+    FrontLineReconciliations,
+    FrontLineRoutes,
+    HeadquartersSolves,
+    HeadquartersRoutes,
+    HeadquartersCandidates,
+    DestinationIntentPasses,
+}
+const WORK_METRIC_COUNT: usize = WorkMetric::DestinationIntentPasses as usize + 1;
+
+#[derive(Debug)]
+pub(crate) struct WorkCounters {
+    counts: [AtomicU64; WORK_METRIC_COUNT],
+}
+impl Default for WorkCounters {
+    fn default() -> Self {
+        Self {
+            counts: std::array::from_fn(|_| AtomicU64::new(0)),
+        }
+    }
+}
+impl Clone for WorkCounters {
+    fn clone(&self) -> Self {
+        Self {
+            counts: std::array::from_fn(|i| AtomicU64::new(self.counts[i].load(Ordering::Relaxed))),
+        }
+    }
+}
+impl WorkCounters {
+    // Atomics keep instrumented queries Sync for Bevy's resource wrapper.
+    // These independent counters never synchronize simulation decisions.
+    pub(crate) fn record(&self, metric: WorkMetric, amount: u64) {
+        self.counts[metric as usize].fetch_add(amount, Ordering::Relaxed);
+    }
+    pub(crate) fn snapshot(&self) -> SimulationWorkDiagnostics {
+        SimulationWorkDiagnostics {
+            offensive_route_proposals_reused: self.counts
+                [WorkMetric::OffensiveRouteProposalsReused as usize]
+                .load(Ordering::Relaxed),
+            front_line_deviation_comparisons: self.counts
+                [WorkMetric::FrontLineDeviationComparisons as usize]
+                .load(Ordering::Relaxed),
+            front_line_candidate_paths: self.counts[WorkMetric::FrontLineCandidatePaths as usize]
+                .load(Ordering::Relaxed),
+            headquarters_reservation_visits: self.counts
+                [WorkMetric::HeadquartersReservationVisits as usize]
+                .load(Ordering::Relaxed),
+            offensive_plans_reconsidered: self.counts
+                [WorkMetric::OffensivePlansReconsidered as usize]
+                .load(Ordering::Relaxed),
+            offensive_planner_revisions: self.counts
+                [WorkMetric::OffensivePlannerRevisions as usize]
+                .load(Ordering::Relaxed),
+            offensive_participants_reconsidered: self.counts
+                [WorkMetric::OffensiveParticipantsReconsidered as usize]
+                .load(Ordering::Relaxed),
+            offensive_local_targets: self.counts[WorkMetric::OffensiveLocalTargets as usize]
+                .load(Ordering::Relaxed),
+            offensive_candidate_groups: self.counts[WorkMetric::OffensiveCandidateGroups as usize]
+                .load(Ordering::Relaxed),
+            offensive_friendly_estimates: self.counts
+                [WorkMetric::OffensiveFriendlyEstimates as usize]
+                .load(Ordering::Relaxed),
+            offensive_enemy_estimates: self.counts[WorkMetric::OffensiveEnemyEstimates as usize]
+                .load(Ordering::Relaxed),
+            offensive_exposure_evaluations: self.counts
+                [WorkMetric::OffensiveExposureEvaluations as usize]
+                .load(Ordering::Relaxed),
+            offensive_path_requests: self.counts[WorkMetric::OffensivePathRequests as usize]
+                .load(Ordering::Relaxed),
+            offensive_intent_writes: self.counts[WorkMetric::OffensiveIntentWrites as usize]
+                .load(Ordering::Relaxed),
+            offensive_identical_intents_avoided: self.counts
+                [WorkMetric::OffensiveIdenticalIntentsAvoided as usize]
+                .load(Ordering::Relaxed),
+            offensive_combat_wakeups: self.counts[WorkMetric::OffensiveCombatWakeups as usize]
+                .load(Ordering::Relaxed),
+            offensive_readiness_wakeups: self.counts
+                [WorkMetric::OffensiveReadinessWakeups as usize]
+                .load(Ordering::Relaxed),
+            offensive_combat_revisions: self.counts[WorkMetric::OffensiveCombatRevisions as usize]
+                .load(Ordering::Relaxed),
+            offensive_readiness_revisions: self.counts
+                [WorkMetric::OffensiveReadinessRevisions as usize]
+                .load(Ordering::Relaxed),
+            offensive_inputs_unchanged: self.counts[WorkMetric::OffensiveInputsUnchanged as usize]
+                .load(Ordering::Relaxed),
+            movement_searches: self.counts[WorkMetric::MovementSearches as usize]
+                .load(Ordering::Relaxed),
+            movement_nodes_visited: self.counts[WorkMetric::MovementNodesVisited as usize]
+                .load(Ordering::Relaxed),
+            front_line_projections: self.counts[WorkMetric::FrontLineProjections as usize]
+                .load(Ordering::Relaxed),
+            front_line_projection_queries: self.counts
+                [WorkMetric::FrontLineProjectionQueries as usize]
+                .load(Ordering::Relaxed),
+            front_line_partitions: self.counts[WorkMetric::FrontLinePartitions as usize]
+                .load(Ordering::Relaxed),
+            front_line_reconciliations: self.counts[WorkMetric::FrontLineReconciliations as usize]
+                .load(Ordering::Relaxed),
+            front_line_routes: self.counts[WorkMetric::FrontLineRoutes as usize]
+                .load(Ordering::Relaxed),
+            headquarters_solves: self.counts[WorkMetric::HeadquartersSolves as usize]
+                .load(Ordering::Relaxed),
+            headquarters_routes: self.counts[WorkMetric::HeadquartersRoutes as usize]
+                .load(Ordering::Relaxed),
+            headquarters_candidates: self.counts[WorkMetric::HeadquartersCandidates as usize]
+                .load(Ordering::Relaxed),
+            destination_intent_passes: self.counts[WorkMetric::DestinationIntentPasses as usize]
+                .load(Ordering::Relaxed),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn work_observations_are_independent_between_clones_and_never_authority() {
+        let mut state = crate::GameState::new(ech_core::MicroHexMap::new());
+        let mut twin = state.clone();
+        state.record_work(WorkMetric::OffensivePlannerRevisions, 7);
+        assert_eq!(state.work_diagnostics().offensive_planner_revisions, 7);
+        assert_eq!(twin.work_diagnostics().offensive_planner_revisions, 0);
+        assert_eq!(state, twin);
+        state.reset_work_diagnostics();
+        state.advance_ticks(20);
+        twin.advance_ticks(20);
+        assert_eq!(state, twin);
+        assert_eq!(state.work_diagnostics().headquarters_reservation_visits, 0);
+    }
+}

@@ -147,6 +147,7 @@ pub enum OffensiveDecisionReason {
     FrontageHold,
     InsufficientEstimatedStrength,
     InsufficientOrganisation,
+    NoLegalTarget,
     NoLegalApproach,
     ManualOverride,
     AlreadyEngaged,
@@ -191,6 +192,7 @@ pub struct OffensiveLocalDecision {
 pub(crate) struct OffensivePlannerInputs {
     pub posture: OffensivePosture,
     pub source_generation: Option<u64>,
+    pub movement_rule_revision: u64,
     pub units: Vec<OffensivePlannerUnitInput>,
     pub cells: Vec<OffensivePlannerCellInput>,
 }
@@ -199,7 +201,9 @@ pub(crate) struct OffensivePlannerInputs {
 pub(crate) struct OffensivePlannerUnitInput {
     pub id: crate::UnitId,
     pub position: Option<MicroHexCoord>,
-    pub strength: u16,
+    pub movement_profile: Option<crate::MovementProfile>,
+    /// Exact integer contribution used by combat, not raw continuously changing Strength.
+    pub attack_power: u32,
     pub ready: bool,
     pub organised: bool,
     pub member: bool,
@@ -211,11 +215,24 @@ pub(crate) struct OffensivePlannerUnitInput {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub(crate) struct OffensivePlannerCellInput {
     pub cell: MicroHexCoord,
+    pub tile: Option<ech_core::MicroHexTile>,
     pub control: Option<crate::TerritorialControl>,
     pub occupants: Vec<crate::UnitId>,
     pub organised_friends: usize,
     pub enemy: EnemyStrengthEstimate,
-    pub combat: Option<(crate::CombatId, u64)>,
+    pub combat: Option<OffensivePlannerCombatInput>,
+}
+
+/// Admission and estimate dependencies exclude combat scheduling/pulse counters.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub(crate) struct OffensivePlannerCombatInput {
+    pub id: crate::CombatId,
+    pub participants: Vec<(
+        crate::UnitId,
+        crate::ParticipantState,
+        Option<crate::HexDirection>,
+    )>,
+    pub active_attack_power: u32,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]

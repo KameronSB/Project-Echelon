@@ -139,10 +139,39 @@ always hold. This examines local neighbours, not supply, pockets or salients.
 
 Exact last inputs and failed-contact coordinates are authoritative history.
 Relevant commands, source/membership, local movement/combat/control/occupancy
-and Organisation-threshold changes wake planning. Unchanged inputs cause no new
+and Organisation-threshold changes wake planning. Nearby nonparticipants also
+notify local dependencies when recovery changes organised readiness, because
+that can change cohesion support or estimated defence. Unchanged inputs cause no new
 revision, route search or intent. Failed contacts need explicit Pause/Resume or
 Cancel/Execute; posture, recovery and previously holding units cannot bypass
-this latch. Manual queues retain full priority. Capability/effective-membership
+this latch. Manual queues retain full priority. An explicit Attack replaces
+only admitted attackers' intents; rejected units retain their orders and combat
+ownership for later lifecycle cleanup. Capability/effective-membership
 boundaries support future ad-hoc owners. Pure-Rust deterministic state/commands
 preserve future multiplayer compatibility without networking. Formal reserves,
 exploitation, counterattack/encirclement AI and reconnaissance remain deferred.
+
+## Stabilisation observations and unchanged policy
+
+Posture odds, Organisation, commitment, group limits and exposure rules remain
+unchanged. Planner retry signatures use exact existing integer combat power and
+participation state; scheduling a later combat pulse alone is not a changed
+attack opportunity. Recovery wakes participant planning on posture-threshold
+crossings and local support observers when organised state changes. A retained
+local route proposal can be reused only with identical complete route inputs.
+
+Frontline projection now shares exact distance calculations among overlapping
+candidate paths. This changes computation cost, not deviation, continuity,
+authored responsibility, safety limits or tie-breaking. Shared presentation
+corners make connected authoritative rails remain connected over raised terrain.
+Pending reconciliation shows an authored warning rail until the simulation
+commits the next effective generation; the frontend never predicts that generation.
+
+HQ acceptable-band distance is measured to the nearest responsible friendly
+edge, with the existing rear-side legality check. Desired-destination scoring
+also uses summed distance for centrality. A stationary wing can therefore keep
+a Corps HQ within hysteresis while an advancing subordinate HQ moves. Manual
+placement is respected while acceptable and reachable; it expires under the
+existing rules when accumulated displacement or control makes it unacceptable.
+Read-only diagnostics explain Stay/Move, pending/unresolved responsibility and
+no legal/no reachable friendly destination without issuing orders.

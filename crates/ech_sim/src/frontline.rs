@@ -1781,6 +1781,7 @@ impl GameState {
         policy: FrontLineProjectionPolicy,
         seed: Option<&[FrontLineEdge]>,
     ) -> EffectiveFrontLineResult {
+        self.record_work(crate::WorkMetric::FrontLineProjectionQueries, 1);
         let Some(order) = self.front_line_order(order_id) else {
             return unresolved(order_id, EffectiveFrontLineUnresolvedReason::OrderNotFound);
         };
@@ -1936,23 +1937,48 @@ impl GameState {
         };
 
         let mut paths = graph.candidate_paths(&start_candidates, &end_candidates);
+        self.record_work(
+            crate::WorkMetric::FrontLineCandidatePaths,
+            paths.len() as u64,
+        );
         if paths.is_empty() {
             return unresolved(
                 order_id,
                 EffectiveFrontLineUnresolvedReason::NoConnectedBoundaryPath,
             );
         }
+        // Candidate paths reuse the same local boundary edges. Compute their
+        // exact integer distances once per projection, without retaining history
+        // or changing symmetric deviation, policy gates, or candidate ordering.
+        let candidate_edges = paths
+            .iter()
+            .flat_map(|p| p.identities.iter().copied())
+            .collect::<BTreeSet<_>>();
+        let authored_distances =
+            ProjectionDeviationTable::new(&candidate_edges, &reference_physical);
+        let seed_distances = (reference_physical != projection_physical)
+            .then(|| ProjectionDeviationTable::new(&candidate_edges, &projection_physical));
+        self.record_work(
+            crate::WorkMetric::FrontLineDeviationComparisons,
+            candidate_edges.len() as u64
+                * (reference_physical.len()
+                    + seed_distances
+                        .as_ref()
+                        .map_or(0, |_| projection_physical.len())) as u64,
+        );
         for path in &mut paths {
             let Some((reference_total, reference_maximum)) =
-                projection_deviation(&path.identities, &reference_physical)
+                authored_distances.evaluate(&path.identities)
             else {
                 return unresolved(
                     order_id,
                     EffectiveFrontLineUnresolvedReason::InvalidReferenceTopology,
                 );
             };
-            let Some((seed_total, seed_maximum)) =
-                projection_deviation(&path.identities, &projection_physical)
+            let Some((seed_total, seed_maximum)) = seed_distances
+                .as_ref()
+                .unwrap_or(&authored_distances)
+                .evaluate(&path.identities)
             else {
                 return unresolved(
                     order_id,
@@ -2415,6 +2441,59 @@ struct CandidatePath {
     maximum_seed_deviation: BoundaryDeviation,
 }
 
+/// Temporary exact distance table shared by the candidate paths in one solve.
+struct ProjectionDeviationTable {
+    reference_length: usize,
+    rows: BTreeMap<PhysicalBoundaryEdge, (BoundaryDeviation, Vec<BoundaryDeviation>)>,
+}
+
+impl ProjectionDeviationTable {
+    fn new(edges: &BTreeSet<PhysicalBoundaryEdge>, reference: &[PhysicalBoundaryEdge]) -> Self {
+        let rows = edges
+            .iter()
+            .copied()
+            .filter_map(|edge| {
+                let distances = reference
+                    .iter()
+                    .map(|other| edge.midpoint_distance_squared(*other))
+                    .collect::<Vec<_>>();
+                let nearest = distances.iter().copied().min()?;
+                Some((edge, (nearest, distances)))
+            })
+            .collect();
+        Self {
+            reference_length: reference.len(),
+            rows,
+        }
+    }
+
+    fn evaluate(
+        &self,
+        path: &[PhysicalBoundaryEdge],
+    ) -> Option<(BoundaryDeviation, BoundaryDeviation)> {
+        if path.is_empty() || self.reference_length == 0 {
+            return None;
+        }
+        let mut reverse = vec![BoundaryDeviation::new(u128::MAX); self.reference_length];
+        let mut total = BoundaryDeviation::new(0);
+        let mut maximum = BoundaryDeviation::new(0);
+        for edge in path {
+            let (nearest, distances) = self.rows.get(edge)?;
+            total = total.saturating_add(*nearest);
+            maximum = maximum.max(*nearest);
+            for (nearest, distance) in reverse.iter_mut().zip(distances) {
+                *nearest = (*nearest).min(*distance);
+            }
+        }
+        for nearest in reverse {
+            total = total.saturating_add(nearest);
+            maximum = maximum.max(nearest);
+        }
+        Some((total, maximum))
+    }
+}
+
+#[cfg(test)]
 fn projection_deviation(
     effective: &[PhysicalBoundaryEdge],
     reference: &[PhysicalBoundaryEdge],
@@ -2489,6 +2568,38 @@ mod tests {
         OrderOfBattleDefinition, Organisation, OrganisationRecoveryRules, RoutePlan, Strength,
         Unit, UnitDisposition, UnitEntryCause, UnitId, UnitRole, build_provisional_scenario,
     };
+
+    #[test]
+    fn projection_distance_table_matches_direct_scoring_for_all_local_subpaths() {
+        let state = state();
+        let edges = state
+            .territorial_boundary(FactionId::SideA)
+            .edges()
+            .iter()
+            .filter_map(|edge| edge.physical_edge())
+            .collect::<Vec<_>>();
+        assert!(edges.len() >= 12);
+        let candidates = edges.iter().copied().collect::<BTreeSet<_>>();
+        for reference in [&edges[..6], &edges[3..12], &edges[..]] {
+            let table = ProjectionDeviationTable::new(&candidates, reference);
+            for start in 0..edges.len() {
+                for end in start + 1..=edges.len() {
+                    let path = &edges[start..end];
+                    assert_eq!(table.evaluate(path), projection_deviation(path, reference));
+                    let reversed = path.iter().rev().copied().collect::<Vec<_>>();
+                    assert_eq!(
+                        table.evaluate(&reversed),
+                        projection_deviation(&reversed, reference)
+                    );
+                }
+            }
+            assert_eq!(table.evaluate(&[]), None);
+        }
+        assert_eq!(
+            ProjectionDeviationTable::new(&candidates, &[]).evaluate(&edges),
+            None
+        );
+    }
 
     fn state() -> GameState {
         build_provisional_scenario(

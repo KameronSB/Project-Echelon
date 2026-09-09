@@ -92,6 +92,7 @@ impl Plugin for FrontLinePresentationPlugin {
             .init_resource::<FrontLineLayers>()
             .init_resource::<EffectiveFrontLineCache>()
             .init_resource::<FrontLineRenderCache>()
+            .init_resource::<FrontLineRenderDiagnostics>()
             .add_systems(
                 Startup,
                 (setup_front_line_materials, setup_front_line_hover_tooltip),
@@ -479,6 +480,15 @@ struct FrontLineRenderCache {
     marker_rebuild_count: u64,
 }
 
+/// Presentation work counters for the opt-in diagnostics view. Reading these
+/// never asks the simulation to project a line or changes a planner revision.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Resource)]
+pub(crate) struct FrontLineRenderDiagnostics {
+    pub(crate) effective_geometry_rebuilds: u64,
+    pub(crate) line_mesh_rebuilds: u64,
+    pub(crate) marker_rebuilds: u64,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct EffectiveFrontLineStamp {
     order_revision: Option<u64>,
@@ -490,7 +500,8 @@ struct EffectiveFrontLineStamp {
 #[derive(Clone, Debug)]
 struct CachedEffectiveFrontLine {
     stamp: EffectiveFrontLineStamp,
-    result: EffectiveFrontLineResult,
+    result: Option<EffectiveFrontLineResult>,
+    world_edges: Option<Vec<FrontLineWorldEdge>>,
 }
 
 /// Client-local derived-geometry cache. Its key deliberately excludes unit and
@@ -518,7 +529,7 @@ impl EffectiveFrontLineCache {
         &mut self,
         state: &ech_sim::GameState,
         order_id: FrontLineOrderId,
-    ) -> EffectiveFrontLineResult {
+    ) -> Option<EffectiveFrontLineResult> {
         self.prune_deleted_orders(state);
         let order = state.front_line_order(order_id);
         let stamp = EffectiveFrontLineStamp {
@@ -526,23 +537,45 @@ impl EffectiveFrontLineCache {
             projection_policy_version: order
                 .map(|order| order.sector_intent().projection_policy_version()),
             projection_revision: state.front_line_projection_revision(order_id),
-            effective_generation: state.front_line_effective_generation(order_id),
+            effective_generation: state
+                .committed_effective_front_line_result(order_id)
+                .and_then(|_| state.front_line_effective_generation(order_id)),
         };
         if let Some(cached) = self.entries.get(&order_id)
             && cached.stamp == stamp
         {
             return cached.result.clone();
         }
-        let result = state.effective_front_line(order_id);
+        let result = state
+            .committed_effective_front_line_result(order_id)
+            .cloned();
+        let world_edges = match &result {
+            Some(EffectiveFrontLineResult::Resolved { edges, .. }) => {
+                front_line_world_chain(state, edges)
+            }
+            Some(EffectiveFrontLineResult::Unresolved { .. }) | None => {
+                order.and_then(|order| front_line_world_chain(state, order.reference_edges()))
+            }
+        };
         self.entries.insert(
             order_id,
             CachedEffectiveFrontLine {
                 stamp,
                 result: result.clone(),
+                world_edges,
             },
         );
         self.recomputation_count = self.recomputation_count.saturating_add(1);
         result
+    }
+
+    fn displayed_world_edges(
+        &mut self,
+        state: &ech_sim::GameState,
+        order_id: FrontLineOrderId,
+    ) -> Option<&[FrontLineWorldEdge]> {
+        self.result(state, order_id);
+        self.entries.get(&order_id)?.world_edges.as_deref()
     }
 
     #[cfg(test)]
@@ -870,6 +903,11 @@ fn front_line_hover_text(
     )];
     if let Some(reason) = target.unresolved_reason {
         rows.push(format!("UNRESOLVED: {}", unresolved_reason_text(reason)));
+    } else if state
+        .committed_effective_front_line_result(target.order_id)
+        .is_none()
+    {
+        rows.push("PENDING: awaiting frontline reconciliation".to_owned());
     }
     if let Some(responsible) = target.responsible_formation {
         rows.push(format!(
@@ -906,7 +944,7 @@ fn front_line_responsible_formation(
     order_id: FrontLineOrderId,
     edge: FrontLineEdge,
 ) -> Option<FormationId> {
-    let effective = projections.result(state, order_id);
+    let effective = projections.result(state, order_id)?;
     let partition = state
         .front_line_subordinate_sector_partition_for_effective(order_id, &effective)?
         .ok()?;
@@ -1502,6 +1540,7 @@ fn update_front_line_rendering(
     materials: Res<FrontLineMaterials>,
     mut projections: ResMut<EffectiveFrontLineCache>,
     mut cache: ResMut<FrontLineRenderCache>,
+    mut diagnostics: ResMut<FrontLineRenderDiagnostics>,
     mut layers: ResMut<FrontLineLayers>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut query: Query<(&mut MeshMaterial3d<StandardMaterial>, &mut Visibility), With<LayerKind>>,
@@ -1535,7 +1574,12 @@ fn update_front_line_rendering(
                 order.id(),
                 simulation
                     .state()
-                    .front_line_effective_generation(order.id()),
+                    .committed_effective_front_line_result(order.id())
+                    .and_then(|_| {
+                        simulation
+                            .state()
+                            .front_line_effective_generation(order.id())
+                    }),
             )
         })
         .collect::<Vec<_>>();
@@ -1603,9 +1647,13 @@ fn update_front_line_rendering(
             let effective = projections.result(simulation.state(), order.id());
             next_levels.insert(
                 order.id(),
-                simulation
-                    .state()
-                    .front_line_coverage_for_effective(order.id(), &effective)
+                effective
+                    .as_ref()
+                    .and_then(|effective| {
+                        simulation
+                            .state()
+                            .front_line_coverage_for_effective(order.id(), effective)
+                    })
                     .and_then(|coverage| coverage.level()),
             );
             for &unit_id in order.deployment().unit_ids() {
@@ -1623,9 +1671,13 @@ fn update_front_line_rendering(
             .collect::<std::collections::BTreeSet<_>>();
         for order_id in affected_orders {
             let effective = projections.result(simulation.state(), order_id);
-            let next = simulation
-                .state()
-                .front_line_coverage_for_effective(order_id, &effective)
+            let next = effective
+                .as_ref()
+                .and_then(|effective| {
+                    simulation
+                        .state()
+                        .front_line_coverage_for_effective(order_id, effective)
+                })
                 .and_then(|coverage| coverage.level());
             if cache.coverage_levels.get(&order_id).copied().flatten() != next {
                 cache.coverage_levels.insert(order_id, next);
@@ -1634,15 +1686,25 @@ fn update_front_line_rendering(
         }
     }
     if line_geometry_inputs_changed || coverage_changed {
-        let mut grouped = BTreeMap::<LayerKind, Vec<FrontLineEdge>>::new();
-        let mut warnings = BTreeMap::<LayerKind, Vec<FrontLineEdge>>::new();
+        let mut grouped = BTreeMap::<LayerKind, Vec<FrontLineWorldEdge>>::new();
+        let mut warnings = BTreeMap::<LayerKind, Vec<FrontLineWorldEdge>>::new();
         for order in simulation
             .state()
             .front_line_orders()
             .filter(|order| order.is_active())
         {
             match projections.result(simulation.state(), order.id()) {
-                EffectiveFrontLineResult::Resolved { edges, .. } => {
+                Some(EffectiveFrontLineResult::Resolved { edges, .. }) => {
+                    let Some(segments) = projections
+                        .displayed_world_edges(simulation.state(), order.id())
+                        .map(<[_]>::to_vec)
+                    else {
+                        warn!(
+                            "Frontline {} has no complete presentation geometry",
+                            order.id()
+                        );
+                        continue;
+                    };
                     let ownership = if order.owning_faction() == FactionId::SideA {
                         LayerKind::SideAOwnership
                     } else {
@@ -1651,7 +1713,7 @@ fn update_front_line_rendering(
                     grouped
                         .entry(ownership)
                         .or_default()
-                        .extend(edges.iter().copied());
+                        .extend(segments.iter().copied());
                     let coverage = cache
                         .coverage_levels
                         .get(&order.id())
@@ -1661,7 +1723,7 @@ fn update_front_line_rendering(
                     grouped
                         .entry(coverage_layer(coverage))
                         .or_default()
-                        .extend(edges.iter().copied());
+                        .extend(segments.iter().copied());
                     if tool.selected_order == Some(order.id()) {
                         if let Some(Ok(partition)) = simulation
                             .state()
@@ -1688,36 +1750,46 @@ fn update_front_line_rendering(
                                     LayerKind::CorpsSectorOdd
                                 };
                                 grouped.entry(layer).or_default().extend(
-                                    edges
-                                        .iter()
-                                        .copied()
-                                        .filter(|edge| positions.contains(&edge.friendly())),
+                                    edges.iter().zip(&segments).filter_map(|(edge, segment)| {
+                                        positions.contains(&edge.friendly()).then_some(*segment)
+                                    }),
                                 );
                             }
                         }
                         grouped
                             .entry(LayerKind::SelectedOutline)
                             .or_default()
-                            .extend(edges);
+                            .extend(segments);
                     }
                 }
-                EffectiveFrontLineResult::Unresolved { .. } => {
+                Some(EffectiveFrontLineResult::Unresolved { .. }) | None => {
                     let kind = if tool.selected_order == Some(order.id()) {
                         LayerKind::SelectedUnresolvedWarning
                     } else {
                         LayerKind::UnresolvedWarning
                     };
-                    warnings
-                        .entry(kind)
-                        .or_default()
-                        .extend(order.reference_edges().iter().copied());
+                    if let Some(segments) =
+                        projections.displayed_world_edges(simulation.state(), order.id())
+                    {
+                        warnings
+                            .entry(kind)
+                            .or_default()
+                            .extend(segments.iter().copied());
+                    }
                 }
             }
         }
-        grouped.insert(LayerKind::Preview, tool.preview.clone());
+        grouped.insert(
+            LayerKind::Preview,
+            front_line_world_chain(simulation.state(), &tool.preview).unwrap_or_default(),
+        );
         grouped.insert(
             LayerKind::InvalidPreview,
-            tool.invalid_edge.into_iter().collect(),
+            front_line_world_chain(
+                simulation.state(),
+                &tool.invalid_edge.into_iter().collect::<Vec<_>>(),
+            )
+            .unwrap_or_default(),
         );
         for kind in [
             LayerKind::SideAOwnership,
@@ -1735,48 +1807,46 @@ fn update_front_line_rendering(
             LayerKind::Preview,
             LayerKind::InvalidPreview,
         ] {
-            let edges: &[FrontLineEdge] = grouped.get(&kind).map_or(&[], Vec::as_slice);
+            let edges: &[FrontLineWorldEdge] = grouped.get(&kind).map_or(&[], Vec::as_slice);
             let geometry = match kind {
-                LayerKind::SideAOwnership | LayerKind::SideBOwnership => front_line_rail_geometry(
-                    simulation.state(),
-                    edges,
-                    OWNERSHIP_RAIL_WIDTH,
-                    OWNERSHIP_RAIL_CLEARANCE,
-                    false,
-                ),
+                LayerKind::SideAOwnership | LayerKind::SideBOwnership => {
+                    front_line_world_rail_geometry(
+                        edges,
+                        OWNERSHIP_RAIL_WIDTH,
+                        OWNERSHIP_RAIL_CLEARANCE,
+                        false,
+                    )
+                }
                 LayerKind::CoverageBlue
                 | LayerKind::CoverageGreen
                 | LayerKind::CoverageYellow
                 | LayerKind::CoverageOrange
-                | LayerKind::CoverageRed => front_line_rail_geometry(
-                    simulation.state(),
+                | LayerKind::CoverageRed => front_line_world_rail_geometry(
                     edges,
                     COVERAGE_RAIL_WIDTH,
                     COVERAGE_RAIL_CLEARANCE,
                     true,
                 ),
-                LayerKind::CorpsSectorEven | LayerKind::CorpsSectorOdd => front_line_rail_geometry(
-                    simulation.state(),
-                    edges,
-                    CORPS_SECTOR_RAIL_WIDTH,
-                    CORPS_SECTOR_RAIL_CLEARANCE,
-                    false,
-                ),
-                LayerKind::SelectedOutline => front_line_rail_geometry(
-                    simulation.state(),
+                LayerKind::CorpsSectorEven | LayerKind::CorpsSectorOdd => {
+                    front_line_world_rail_geometry(
+                        edges,
+                        CORPS_SECTOR_RAIL_WIDTH,
+                        CORPS_SECTOR_RAIL_CLEARANCE,
+                        false,
+                    )
+                }
+                LayerKind::SelectedOutline => front_line_world_rail_geometry(
                     edges,
                     SELECTED_OUTLINE_WIDTH,
                     SELECTED_OUTLINE_CLEARANCE,
                     false,
                 ),
                 LayerKind::UnresolvedWarning | LayerKind::SelectedUnresolvedWarning => {
-                    front_line_warning_geometry(
-                        simulation.state(),
+                    front_line_world_warning_geometry(
                         warnings.get(&kind).map_or(&[], Vec::as_slice),
                     )
                 }
-                LayerKind::Preview | LayerKind::InvalidPreview => front_line_rail_geometry(
-                    simulation.state(),
+                LayerKind::Preview | LayerKind::InvalidPreview => front_line_world_rail_geometry(
                     edges,
                     PREVIEW_RAIL_WIDTH,
                     PREVIEW_CLEARANCE,
@@ -1803,9 +1873,12 @@ fn update_front_line_rendering(
     let selected_projection_revision = tool
         .selected_order
         .and_then(|order_id| simulation.state().front_line_projection_revision(order_id));
-    let selected_effective_generation = tool
-        .selected_order
-        .and_then(|order_id| simulation.state().front_line_effective_generation(order_id));
+    let selected_effective_generation = tool.selected_order.and_then(|order_id| {
+        simulation
+            .state()
+            .committed_effective_front_line_result(order_id)
+            .and_then(|_| simulation.state().front_line_effective_generation(order_id))
+    });
     let selected_deployment_revision = tool.selected_order.and_then(|order_id| {
         simulation
             .state()
@@ -1826,7 +1899,7 @@ fn update_front_line_rendering(
         let selected_effective_resolved = tool.selected_order.is_some_and(|order_id| {
             matches!(
                 projections.result(simulation.state(), order_id),
-                EffectiveFrontLineResult::Resolved { .. }
+                Some(EffectiveFrontLineResult::Resolved { .. })
             )
         });
         let deployments = if selected_effective_resolved {
@@ -1883,6 +1956,11 @@ fn update_front_line_rendering(
         }
         cache.marker_stamp = Some(marker_stamp);
     }
+    diagnostics.set_if_neq(FrontLineRenderDiagnostics {
+        effective_geometry_rebuilds: projections.recomputation_count,
+        line_mesh_rebuilds: cache.line_rebuild_count,
+        marker_rebuilds: cache.marker_rebuild_count,
+    });
 }
 
 const fn coverage_layer(level: FrontLineCoverageLevel) -> LayerKind {
@@ -1953,32 +2031,19 @@ fn front_line_hover_at_cursor(
     threshold: f32,
 ) -> Option<FrontLineHoverHit> {
     let mut candidates = Vec::new();
-    for order in state.front_line_orders() {
-        let (segments, unresolved_reason) = match projections.result(state, order.id()) {
-            EffectiveFrontLineResult::Resolved { edges, .. } => (
-                edges
-                    .into_iter()
-                    .filter_map(|edge| {
-                        front_line_world_segment(state, edge)
-                            .map(|(start, end)| (Some(edge), start, end))
-                    })
-                    .collect::<Vec<_>>(),
-                None,
-            ),
-            EffectiveFrontLineResult::Unresolved { reason, .. } => (
-                order
-                    .reference_edges()
-                    .iter()
-                    .copied()
-                    .filter_map(|edge| {
-                        front_line_world_segment(state, edge)
-                            .map(|(start, end)| (Some(edge), start, end))
-                    })
-                    .collect(),
-                Some(reason),
-            ),
+    for order in state.front_line_orders().filter(|order| order.is_active()) {
+        let (edges, unresolved_reason) = match projections.result(state, order.id()) {
+            Some(EffectiveFrontLineResult::Resolved { edges, .. }) => (edges, None),
+            Some(EffectiveFrontLineResult::Unresolved { reason, .. }) => {
+                (order.reference_edges().to_vec(), Some(reason))
+            }
+            None => (order.reference_edges().to_vec(), None),
         };
-        for (edge, start, end) in segments {
+        let Some(segments) = projections.displayed_world_edges(state, order.id()) else {
+            continue;
+        };
+        for (edge, segment) in edges.into_iter().zip(segments.iter().copied()) {
+            let (start, end) = segment.world_segment(COVERAGE_RAIL_CLEARANCE);
             let Ok(start) = camera.world_to_viewport(camera_transform, start) else {
                 continue;
             };
@@ -1993,7 +2058,7 @@ fn front_line_hover_at_cursor(
                 distance,
                 FrontLineHoverHit {
                     order_id: order.id(),
-                    edge,
+                    edge: Some(edge),
                     unresolved_reason,
                 },
             ));
@@ -2042,18 +2107,17 @@ fn front_line_hit_world_segments(
     projections: &mut EffectiveFrontLineCache,
     order: &ech_sim::FrontLineOrder,
 ) -> Vec<(Vec3, Vec3)> {
-    match projections.result(state, order.id()) {
-        EffectiveFrontLineResult::Resolved { edges, .. } => edges
-            .into_iter()
-            .filter_map(|edge| front_line_world_segment(state, edge))
-            .collect(),
-        EffectiveFrontLineResult::Unresolved { .. } => order
-            .reference_edges()
-            .iter()
-            .copied()
-            .filter_map(|edge| front_line_world_segment(state, edge))
-            .collect(),
-    }
+    let edges = match projections.result(state, order.id()) {
+        Some(EffectiveFrontLineResult::Resolved { edges, .. }) => edges,
+        Some(EffectiveFrontLineResult::Unresolved { .. }) | None => {
+            order.reference_edges().to_vec()
+        }
+    };
+    front_line_world_chain(state, &edges)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|segment| segment.world_segment(COVERAGE_RAIL_CLEARANCE))
+        .collect()
 }
 
 #[cfg(test)]
@@ -2075,6 +2139,7 @@ fn nearest_line(
         .map(|(_, id)| id)
 }
 
+#[cfg(test)]
 fn front_line_world_segment(
     state: &ech_sim::GameState,
     edge: FrontLineEdge,
@@ -2092,6 +2157,55 @@ struct FrontLineWorldEdge {
     end: Vec2,
     friendly_direction: Vec2,
     height: f32,
+    end_height: f32,
+}
+
+impl FrontLineWorldEdge {
+    fn world_segment(self, clearance: f32) -> (Vec3, Vec3) {
+        (
+            Vec3::new(self.start.x, self.height + clearance, self.start.y),
+            Vec3::new(self.end.x, self.end_height + clearance, self.end.y),
+        )
+    }
+}
+
+/// Convert an entire generation before publishing any geometry. Shared physical
+/// corners use one offset and one terrain height, including at sector boundaries.
+/// Independent flat edge ribbons otherwise leave visible gaps on raised terrain.
+fn front_line_world_chain(
+    state: &ech_sim::GameState,
+    edges: &[FrontLineEdge],
+) -> Option<Vec<FrontLineWorldEdge>> {
+    let mut segments = edges
+        .iter()
+        .map(|edge| front_line_world_edge(state, *edge, 0.0))
+        .collect::<Option<Vec<_>>>()?;
+    let mut corners = BTreeMap::<BoundaryEndpoint, (Vec2, f32, u32)>::new();
+    for (edge, segment) in edges.iter().zip(&segments) {
+        for (endpoint, position) in edge
+            .physical_edge()?
+            .endpoints()
+            .into_iter()
+            .zip([segment.start, segment.end])
+        {
+            let corner = corners
+                .entry(endpoint)
+                .or_insert((Vec2::ZERO, segment.height, 0));
+            corner.0 += position;
+            corner.1 = corner.1.max(segment.height);
+            corner.2 += 1;
+        }
+    }
+    for (edge, segment) in edges.iter().zip(&mut segments) {
+        let [first, second] = edge.physical_edge()?.endpoints();
+        let start = corners.get(&first)?;
+        let end = corners.get(&second)?;
+        segment.start = start.0 / start.2 as f32;
+        segment.end = end.0 / end.2 as f32;
+        segment.height = start.1;
+        segment.end_height = end.1;
+    }
+    Some(segments)
 }
 
 fn front_line_world_edge(
@@ -2119,6 +2233,7 @@ fn front_line_world_edge(
         end,
         friendly_direction: -across,
         height,
+        end_height: height,
     })
 }
 
@@ -2139,6 +2254,7 @@ fn point_segment_distance(point: Vec2, start: Vec2, end: Vec2) -> f32 {
     point.distance(start + segment * t)
 }
 
+#[cfg(test)]
 fn front_line_rail_geometry(
     state: &ech_sim::GameState,
     edges: &[FrontLineEdge],
@@ -2146,12 +2262,28 @@ fn front_line_rail_geometry(
     clearance: f32,
     include_teeth: bool,
 ) -> GeneratedGeometry {
+    let Some(segments) = front_line_world_chain(state, edges) else {
+        return GeneratedGeometry::Empty;
+    };
+    front_line_world_rail_geometry(&segments, width, clearance, include_teeth)
+}
+
+fn front_line_world_rail_geometry(
+    segments: &[FrontLineWorldEdge],
+    width: f32,
+    clearance: f32,
+    include_teeth: bool,
+) -> GeneratedGeometry {
     let mut data = MeshData::default();
-    for edge in edges {
-        let Some(segment) = front_line_world_edge(state, *edge, clearance) else {
-            continue;
+    for &segment in segments {
+        let segment = FrontLineWorldEdge {
+            height: segment.height + clearance,
+            end_height: segment.end_height + clearance,
+            ..segment
         };
-        append_round_segment(segment.start, segment.end, segment.height, width, &mut data);
+        append_sloped_segment(segment, width, &mut data);
+        append_disc(segment.start, segment.height, width * 0.5, &mut data);
+        append_disc(segment.end, segment.end_height, width * 0.5, &mut data);
         if include_teeth {
             append_front_line_teeth(segment, width, &mut data);
         }
@@ -2169,7 +2301,7 @@ fn append_front_line_teeth(segment: FrontLineWorldEdge, rail_width: f32, data: &
         let base = centre + segment.friendly_direction * rail_width * 0.38;
         let half = tangent * TOOTH_WIDTH * 0.5;
         let tip = centre + segment.friendly_direction * TOOTH_LENGTH;
-        append_triangle(base - half, base + half, tip, segment.height + 0.003, data);
+        append_triangle(base - half, base + half, tip, segment, data);
     }
 }
 
@@ -2237,11 +2369,7 @@ const fn assignment_marker_layer(status: FrontLineUnitDeploymentStatus) -> Layer
     }
 }
 
-fn front_line_warning_world_segments(
-    state: &ech_sim::GameState,
-    reference: FrontLineEdge,
-) -> Option<[(Vec3, Vec3); 2]> {
-    let (start, end) = front_line_world_segment(state, reference)?;
+fn warning_cross_segments(start: Vec3, end: Vec3) -> Option<[(Vec3, Vec3); 2]> {
     let along = (end - start).normalize_or_zero();
     if along == Vec3::ZERO {
         return None;
@@ -2261,26 +2389,34 @@ fn front_line_warning_world_segments(
     ])
 }
 
+#[cfg(test)]
 fn front_line_warning_geometry(
     state: &ech_sim::GameState,
     references: &[FrontLineEdge],
 ) -> GeneratedGeometry {
+    let Some(segments) = front_line_world_chain(state, references) else {
+        return GeneratedGeometry::Empty;
+    };
+    front_line_world_warning_geometry(&segments)
+}
+
+fn front_line_world_warning_geometry(segments: &[FrontLineWorldEdge]) -> GeneratedGeometry {
     let mut data = MeshData::default();
-    for reference in references {
-        let Some((start, end)) = front_line_world_segment(state, *reference) else {
-            continue;
-        };
-        append_segment(
-            Vec2::new(start.x, start.z),
-            Vec2::new(end.x, end.z),
-            start.y.max(end.y),
+    for &segment in segments {
+        append_sloped_segment(
+            FrontLineWorldEdge {
+                height: segment.height + COVERAGE_RAIL_CLEARANCE,
+                end_height: segment.end_height + COVERAGE_RAIL_CLEARANCE,
+                ..segment
+            },
             WARNING_LINE_WIDTH,
             &mut data,
         );
     }
-    if let Some(reference) = references.first()
-        && let Some(segments) = front_line_warning_world_segments(state, *reference)
-    {
+    if let Some(segments) = segments.first().and_then(|first| {
+        let (start, end) = first.world_segment(COVERAGE_RAIL_CLEARANCE);
+        warning_cross_segments(start, end)
+    }) {
         for (start, end) in segments {
             append_segment(
                 Vec2::new(start.x, start.z),
@@ -2295,6 +2431,27 @@ fn front_line_warning_geometry(
 }
 
 fn append_segment(start: Vec2, end: Vec2, height: f32, width: f32, data: &mut MeshData) {
+    append_sloped_segment(
+        FrontLineWorldEdge {
+            start,
+            end,
+            height,
+            end_height: height,
+            friendly_direction: Vec2::ZERO,
+        },
+        width,
+        data,
+    );
+}
+
+fn append_sloped_segment(segment: FrontLineWorldEdge, width: f32, data: &mut MeshData) {
+    let FrontLineWorldEdge {
+        start,
+        end,
+        height,
+        end_height,
+        ..
+    } = segment;
     let direction = (end - start).normalize_or_zero();
     if direction == Vec2::ZERO {
         return;
@@ -2303,18 +2460,17 @@ fn append_segment(start: Vec2, end: Vec2, height: f32, width: f32, data: &mut Me
     let Ok(base) = u32::try_from(data.positions.len()) else {
         return;
     };
-    for point in [start - side, start + side, end + side, end - side] {
-        data.positions.push([point.x, height, point.y]);
+    for (point, y) in [
+        (start - side, height),
+        (start + side, height),
+        (end + side, end_height),
+        (end - side, end_height),
+    ] {
+        data.positions.push([point.x, y, point.y]);
     }
     data.normals.extend([[0.0, 1.0, 0.0]; 4]);
     data.indices
         .extend([base, base + 1, base + 2, base, base + 2, base + 3]);
-}
-
-fn append_round_segment(start: Vec2, end: Vec2, height: f32, width: f32, data: &mut MeshData) {
-    append_segment(start, end, height, width, data);
-    append_disc(start, height, width * 0.5, data);
-    append_disc(end, height, width * 0.5, data);
 }
 
 fn append_disc(centre: Vec2, height: f32, radius: f32, data: &mut MeshData) {
@@ -2339,11 +2495,20 @@ fn append_disc(centre: Vec2, height: f32, radius: f32, data: &mut MeshData) {
     }
 }
 
-fn append_triangle(first: Vec2, second: Vec2, third: Vec2, height: f32, data: &mut MeshData) {
+fn append_triangle(
+    first: Vec2,
+    second: Vec2,
+    third: Vec2,
+    segment: FrontLineWorldEdge,
+    data: &mut MeshData,
+) {
     let Ok(base) = u32::try_from(data.positions.len()) else {
         return;
     };
+    let delta = segment.end - segment.start;
     for point in [first, second, third] {
+        let fraction = (point - segment.start).dot(delta) / delta.length_squared();
+        let height = segment.height + (segment.end_height - segment.height) * fraction + 0.003;
         data.positions.push([point.x, height, point.y]);
         data.normals.push([0.0, 1.0, 0.0]);
     }
@@ -2552,6 +2717,7 @@ mod tests {
                 .edges()
                 .is_some_and(|edges| edges.len() > 1 && edges != [reference])
             {
+                candidate.advance_one_tick();
                 return (candidate, order_id, reference);
             }
         }
@@ -2576,6 +2742,7 @@ mod tests {
                 .set_control(coordinate, TerritorialControl::Controlled(FactionId::SideA))
                 .unwrap();
         }
+        state.advance_one_tick();
         let EffectiveFrontLineResult::Unresolved { reason, .. } =
             state.effective_front_line(order_id)
         else {
@@ -2591,6 +2758,7 @@ mod tests {
         app.insert_resource(PresentationInvalidations::default());
         app.insert_resource(FrontLineLayers::default());
         app.insert_resource(FrontLineRenderCache::default());
+        app.insert_resource(FrontLineRenderDiagnostics::default());
         app.insert_resource(EffectiveFrontLineCache::default());
         app.insert_resource(Assets::<Mesh>::default());
         app.insert_resource(FrontLineMaterials(
@@ -3421,9 +3589,10 @@ mod tests {
             .edges()
             .unwrap()
             .to_vec();
-        let expected_segments = effective
-            .iter()
-            .filter_map(|edge| front_line_world_segment(&state, *edge))
+        let expected_segments = front_line_world_chain(&state, &effective)
+            .unwrap()
+            .into_iter()
+            .map(|segment| segment.world_segment(COVERAGE_RAIL_CLEARANCE))
             .collect::<Vec<_>>();
         let reference_segments = vec![front_line_world_segment(&state, reference).unwrap()];
         let mut projections = EffectiveFrontLineCache::default();
@@ -3488,6 +3657,7 @@ mod tests {
             migrated.front_line_projection_revision(order_id),
             initial_projection_revision
         );
+        migrated.advance_one_tick();
         let migrated_effective_result = migrated.effective_front_line(order_id);
         let migrated_effective = migrated_effective_result.edges().unwrap().to_vec();
         assert_ne!(migrated_effective, initial_effective);
@@ -3793,10 +3963,10 @@ mod tests {
             front_line_warning_geometry(&state, &reference),
             GeneratedGeometry::NonEmpty(_)
         ));
-        let expected_segments = reference
-            .iter()
-            .copied()
-            .filter_map(|edge| front_line_world_segment(&state, edge))
+        let expected_segments = front_line_world_chain(&state, &reference)
+            .unwrap()
+            .into_iter()
+            .map(|segment| segment.world_segment(COVERAGE_RAIL_CLEARANCE))
             .collect::<Vec<_>>();
         let mut projections = EffectiveFrontLineCache::default();
         assert_eq!(
@@ -3832,7 +4002,7 @@ mod tests {
     }
 
     #[test]
-    fn selected_unresolved_transition_hides_stale_markers_and_recovers_in_place() {
+    fn selected_pending_transition_hides_stale_markers_and_recovers_in_place() {
         let mut resolved = state();
         let reference = four_edge_boundary_chain(&resolved);
         let order_id = create_front_line(&mut resolved, reference);
@@ -4017,7 +4187,7 @@ mod tests {
         let first = projections.result(&state, order_id);
         assert!(
             state
-                .front_line_coverage_for_effective(order_id, &first)
+                .front_line_coverage_for_effective(order_id, first.as_ref().unwrap())
                 .is_some()
         );
         assert_eq!(projections.result(&state, order_id), first);
@@ -4398,4 +4568,5 @@ mod tests {
             assert!(anchor.y + FRONT_LINE_TOOLTIP_MAX_HEIGHT <= bounds.y + f32::EPSILON);
         }
     }
+    include!("frontline_integrity_tests.rs");
 }

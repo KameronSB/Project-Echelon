@@ -288,10 +288,10 @@ impl PreviewCache {
                         .collect()
                 });
             let lifecycle = match plan.execution.phase {
-                ech_sim::OffensiveExecutionPhase::Planned => "PLANNED - no automatic orders",
-                ech_sim::OffensiveExecutionPhase::Active => "ACTIVE - bounded advance authorized",
-                ech_sim::OffensiveExecutionPhase::Paused => "PAUSED - explicit Resume required",
-                ech_sim::OffensiveExecutionPhase::Completed => "COMPLETED - objective controlled",
+                ech_sim::OffensiveExecutionPhase::Planned => "PLANNED",
+                ech_sim::OffensiveExecutionPhase::Active => "ACTIVE",
+                ech_sim::OffensiveExecutionPhase::Paused => "PAUSED",
+                ech_sim::OffensiveExecutionPhase::Completed => "COMPLETED",
             };
             let suspension = plan.execution.suspended.map_or(String::new(), |reason| {
                 format!("\nSUSPENDED: {}", block_reason_text(reason))
@@ -312,7 +312,7 @@ impl PreviewCache {
                     .count()
             };
             let roles = format!(
-                "\nPosture: {} | Revision {}\nHolding: {} | Attacking: {} | Supporting: {}",
+                "\nPosture: {} | Revision {}\nHold {} | Attack {} | Support {}",
                 match plan.execution.posture {
                     ech_sim::OffensivePosture::Cautious => "Cautious",
                     ech_sim::OffensivePosture::Balanced => "Balanced",
@@ -338,8 +338,9 @@ impl PreviewCache {
                     plan.execution.failed_contacts.len()
                 )
             };
+            let hold_diagnostic = holding_diagnostic_text(&plan.execution);
             let inspector = format!(
-                "OFFENSIVE OBJECTIVE #{}\n{lifecycle}{suspension}{roles}\n\nOwner: {} [{}]\nSource frontline: {}\nObjective: {} fixed cells\n{:?} -> {:?}\n\n{}\nDashed arrow: general direction, not a route.{}{allocation}",
+                "OFFENSIVE #{} | {lifecycle}{roles}{hold_diagnostic}{suspension}\n\nOwner: {} [{}]\nSource frontline: {}\nObjective: {} fixed cells\n{:?} -> {:?}\n\n{}\nDashed arrow: general direction, not a route.{}{allocation}",
                 plan.id.value(),
                 owner,
                 plan.owner,
@@ -361,6 +362,89 @@ impl PreviewCache {
             );
             self.revision = self.revision.saturating_add(1);
         }
+    }
+}
+
+/// Read-only explanation of retained decisions; never runs the planner.
+fn holding_diagnostic_text(execution: &ech_sim::OffensiveExecution) -> String {
+    use ech_sim::{OffensiveDecisionReason as Reason, OffensiveLocalRole as Role};
+    if execution.phase != ech_sim::OffensiveExecutionPhase::Active {
+        return String::new();
+    }
+    let priority = [
+        Reason::FailedContact,
+        Reason::InsufficientEstimatedStrength,
+        Reason::InsufficientOrganisation,
+        Reason::ExposedAdvance,
+        Reason::FrontageHold,
+        Reason::NoLegalApproach,
+        Reason::NoLegalTarget,
+        Reason::OutsideLocalResponsibility,
+        Reason::AlreadyEngaged,
+        Reason::ManualOverride,
+        Reason::SourceUnresolved,
+        Reason::AwaitingRevision,
+    ];
+    let mut reasons = priority
+        .into_iter()
+        .enumerate()
+        .filter_map(|(priority, reason)| {
+            let count = execution
+                .participants
+                .iter()
+                .filter(|p| p.decision.role == Role::Hold && p.decision.reason == reason)
+                .count();
+            (count > 0).then_some((count, priority, reason))
+        })
+        .collect::<Vec<_>>();
+    reasons.sort_by_key(|(count, priority, _)| (std::cmp::Reverse(*count), *priority));
+    let mut lines = Vec::new();
+    for (count, _, reason) in reasons.into_iter().take(2) {
+        let description = match reason {
+            Reason::FailedContact => "failed contact; Pause/Resume required".to_owned(),
+            Reason::InsufficientEstimatedStrength => {
+                let best = execution
+                    .participants
+                    .iter()
+                    .filter(|p| p.decision.role == Role::Hold && p.decision.reason == reason)
+                    .max_by_key(|p| {
+                        u64::from(p.decision.friendly.attack_power) * 100
+                            / u64::from(p.decision.enemy.defence_power.max(1))
+                    });
+                best.map_or_else(
+                    || "estimated power below posture threshold".to_owned(),
+                    |p| {
+                        let ratio = u64::from(p.decision.friendly.attack_power) * 100
+                            / u64::from(p.decision.enemy.defence_power.max(1));
+                        format!(
+                            "estimate {ratio}% < {}% required",
+                            p.decision.required_ratio_percent
+                        )
+                    },
+                )
+            }
+            Reason::InsufficientOrganisation => format!(
+                "Organisation rejected; current minimum {}%",
+                execution.posture.rules().minimum_organisation_percent
+            ),
+            Reason::ExposedAdvance => "cohesion/exposure rejected".to_owned(),
+            Reason::FrontageHold => "commitment ceiling reached".to_owned(),
+            Reason::NoLegalApproach => "no legal attack or route".to_owned(),
+            Reason::NoLegalTarget => "no legal local target".to_owned(),
+            Reason::OutsideLocalResponsibility => {
+                "outside fixed frontage responsibility".to_owned()
+            }
+            Reason::AlreadyEngaged => "already engaged".to_owned(),
+            Reason::ManualOverride => "manual orders have priority".to_owned(),
+            Reason::SourceUnresolved => "source frontline unresolved".to_owned(),
+            _ => "awaiting local planning revision".to_owned(),
+        };
+        lines.push(format!("{count}: {description}"));
+    }
+    if lines.is_empty() {
+        String::new()
+    } else {
+        format!("\nLast Hold reasons:\n{}", lines.join("\n"))
     }
 }
 
@@ -1130,6 +1214,57 @@ mod tests {
         let revision = cache.revision;
         cache.refresh(&state);
         assert_eq!(cache.revision, revision);
+    }
+
+    #[test]
+    fn hold_diagnostics_explain_actual_estimates_and_posture_without_planning() {
+        use ech_sim::{
+            OffensiveDecisionReason as Reason, OffensiveLocalDecision, OffensiveParticipant,
+        };
+        let (mut state, source) = fixture();
+        let id = install_plan(&mut state, source);
+        let mut execution = state.offensive_plan(id).unwrap().execution.clone();
+        execution.phase = ech_sim::OffensiveExecutionPhase::Active;
+        execution.posture = ech_sim::OffensivePosture::Cautious;
+        execution.participants = vec![OffensiveParticipant {
+            unit_id: ech_sim::UnitId::new(1),
+            source_anchor: MicroHexCoord::new(0, 0),
+            objectives: vec![],
+            lane: Default::default(),
+            status: ech_sim::OffensiveParticipantStatus::Stalled,
+            decision: OffensiveLocalDecision {
+                reason: Reason::InsufficientEstimatedStrength,
+                friendly: ech_sim::FriendlyAttackEstimate {
+                    attack_power: 161,
+                    ..default()
+                },
+                enemy: ech_sim::EnemyStrengthEstimate {
+                    defence_power: 100,
+                    known_defenders: 4,
+                },
+                required_ratio_percent: 175,
+                ..default()
+            },
+        }];
+        let before = execution.clone();
+        assert!(holding_diagnostic_text(&execution).contains("161% < 175% required"));
+        assert_eq!(execution, before);
+        for (reason, expected) in [
+            (Reason::InsufficientOrganisation, "current minimum 60%"),
+            (Reason::FrontageHold, "commitment ceiling"),
+            (Reason::FailedContact, "Pause/Resume"),
+            (Reason::ExposedAdvance, "cohesion/exposure"),
+            (Reason::NoLegalApproach, "no legal attack or route"),
+            (Reason::NoLegalTarget, "no legal local target"),
+            (Reason::AlreadyEngaged, "already engaged"),
+            (Reason::ManualOverride, "manual orders"),
+            (Reason::OutsideLocalResponsibility, "fixed frontage"),
+        ] {
+            execution.participants[0].decision.reason = reason;
+            assert!(holding_diagnostic_text(&execution).contains(expected));
+        }
+        execution.phase = ech_sim::OffensiveExecutionPhase::Planned;
+        assert!(holding_diagnostic_text(&execution).is_empty());
     }
 
     #[test]

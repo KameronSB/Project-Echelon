@@ -868,7 +868,9 @@ fn cached_front_line_inspector_text(
         order_revision: order.revision(),
         participation_revision: order.participation_revision(),
         projection_revision: state.front_line_projection_revision(order.id()),
-        effective_generation: state.front_line_effective_generation(order.id()),
+        effective_generation: state
+            .committed_effective_front_line_result(order.id())
+            .and_then(|_| state.front_line_effective_generation(order.id())),
         deployment_revision: order.deployment().revision(),
         operational_membership_revision: state.operational_membership_revision(),
         manoeuvre_roster_revision: state.manoeuvre_roster_revision(),
@@ -879,17 +881,36 @@ fn cached_front_line_inspector_text(
         .any(|id| cache.assigned_ids.binary_search(id).is_ok());
     if cache.stamp != Some(stamp) || relevant_unit_changed {
         let effective = projections.map_or_else(
-            || state.effective_front_line(order.id()),
+            || {
+                state
+                    .committed_effective_front_line_result(order.id())
+                    .cloned()
+            },
             |projections| projections.result(state, order.id()),
         );
-        let sector_text = cached_front_line_sector_text(state, order, &effective, cache);
-        cache.output = front_line_inspector_text_with_sector_text(
-            state,
-            order,
-            &effective,
-            sector_text.as_deref(),
-        );
-        cache.assigned_ids = order.deployment().unit_ids().to_vec();
+        if let Some(effective) = effective {
+            let sector_text = cached_front_line_sector_text(state, order, &effective, cache);
+            cache.output = front_line_inspector_text_with_sector_text(
+                state,
+                order,
+                &effective,
+                sector_text.as_deref(),
+            );
+            cache.assigned_ids = order.deployment().unit_ids().to_vec();
+        } else {
+            let owner = state
+                .oob()
+                .formation(order.commanding_formation())
+                .map_or("Unavailable", ech_sim::FormationRecord::technical_label);
+            cache.output = format!(
+                "FRONTLINE INSPECTOR\nOwner: {owner} [{}] | Reference intent: {} edges\nPENDING: awaiting frontline reconciliation\nEffective coverage and sectors are unavailable until the next simulation tick.",
+                order.commanding_formation(),
+                order.reference_edges().len()
+            );
+            cache.assigned_ids.clear();
+            cache.sector_stamp = None;
+            cache.sector_text = None;
+        }
         cache.assigned_ids.sort_unstable();
         cache.stamp = Some(stamp);
         #[cfg(test)]
@@ -1758,8 +1779,26 @@ mod tests {
             &mut cache,
         );
         assert_eq!(cache.rebuild_count, 2);
-        assert_eq!(cache.sector_rebuild_count, 2);
+        assert_eq!(
+            cache.sector_rebuild_count, 1,
+            "pending geometry has no live sectors"
+        );
+        assert!(cache.output.contains("PENDING"));
+        assert!(cache.assigned_ids.is_empty());
         assert_eq!(projections.recomputation_count(), 2);
+        state.advance_one_tick();
+        let _ = cached_front_line_inspector_text(
+            &state,
+            state.front_line_order(order_id).unwrap(),
+            Some(&mut projections),
+            &PresentationInvalidations::default(),
+            0,
+            &mut cache,
+        );
+        assert_eq!(cache.rebuild_count, 3);
+        assert_eq!(cache.sector_rebuild_count, 2);
+        assert_eq!(projections.recomputation_count(), 3);
+        assert!(!cache.output.contains("PENDING"));
     }
 
     #[test]

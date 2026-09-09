@@ -2,7 +2,8 @@
 //! in OffensiveExecution; the planner has no disposable decision-making cache.
 use super::*;
 use crate::offensive::{
-    OffensivePlannerCellInput, OffensivePlannerInputs, OffensivePlannerUnitInput,
+    OffensivePlannerCellInput, OffensivePlannerCombatInput, OffensivePlannerInputs,
+    OffensivePlannerUnitInput,
 };
 use crate::{
     EnemyStrengthEstimate, FriendlyAttackEstimate, OffensiveDecisionReason as Reason,
@@ -15,7 +16,6 @@ use crate::{
 struct LocalStep {
     participant: usize,
     target: MicroHexCoord,
-    duration: TravelTicks,
 }
 
 struct LocalAttack {
@@ -56,6 +56,7 @@ impl GameState {
         faction: FactionId,
         target: MicroHexCoord,
     ) -> EnemyStrengthEstimate {
+        self.record_work(crate::WorkMetric::OffensiveEnemyEstimates, 1);
         let defenders =
             if let Some(combat) = self.active_combat_at(target).and_then(|id| self.combat(id)) {
                 if combat.defending_faction() == faction {
@@ -94,6 +95,7 @@ impl GameState {
         submitted: &[UnitId],
         target: MicroHexCoord,
     ) -> FriendlyAttackEstimate {
+        self.record_work(crate::WorkMetric::OffensiveFriendlyEstimates, 1);
         let mut active = Vec::new();
         let mut axes = BTreeMap::<HexDirection, usize>::new();
         if let Some(combat) = self.active_combat_at(target).and_then(|id| self.combat(id)) {
@@ -128,7 +130,7 @@ impl GameState {
         }
     }
 
-    fn offensive_ready(&self, id: UnitId, posture: OffensivePosture) -> bool {
+    pub(super) fn offensive_ready(&self, id: UnitId, posture: OffensivePosture) -> bool {
         self.units.get(&id).is_some_and(|unit| {
             unit.is_organised_combat_unit()
                 && u32::from(unit.organisation().value()) * 100
@@ -139,13 +141,14 @@ impl GameState {
 
     /// Six neighbours of the next cell and of its origin only. Friendly rear
     /// connection is mandatory. Shoulders or nearby organised peers support
-    /// narrow progress; an isolated projection is never legal under any posture.
+    /// narrow progress; posture separately limits unsupported projection depth.
     pub fn offensive_exposure(
         &self,
         faction: FactionId,
         participant: &OffensiveParticipant,
         target: MicroHexCoord,
     ) -> Exposure {
+        self.record_work(crate::WorkMetric::OffensiveExposureEvaluations, 1);
         let Some(unit) = self.units.get(&participant.unit_id) else {
             return Exposure::Disconnected;
         };
@@ -214,6 +217,7 @@ impl GameState {
         OffensivePlannerInputs {
             posture: execution.posture,
             source_generation: self.front_line_effective_generation(plan.source),
+            movement_rule_revision: self.movement_rule_revision,
             units: execution
                 .participants
                 .iter()
@@ -222,7 +226,8 @@ impl GameState {
                     OffensivePlannerUnitInput {
                         id: p.unit_id,
                         position: unit.map(Unit::position),
-                        strength: unit.map_or(0, |u| u.strength().value()),
+                        movement_profile: unit.map(Unit::movement_profile),
+                        attack_power: aggregate_combat_value(&self.units, &[p.unit_id], true),
                         ready: self.offensive_ready(p.unit_id, execution.posture),
                         organised: unit.is_some_and(Unit::is_organised_combat_unit),
                         member: members.contains(&p.unit_id)
@@ -244,6 +249,7 @@ impl GameState {
                 .into_iter()
                 .map(|cell| OffensivePlannerCellInput {
                     cell,
+                    tile: self.map.get(cell).copied(),
                     control: self.control_at(cell),
                     occupants: self.occupants_at(cell).to_vec(),
                     organised_friends: self
@@ -255,10 +261,33 @@ impl GameState {
                             })
                         })
                         .count(),
-                    enemy: self.estimate_enemy_strength(plan.faction, cell),
+                    enemy: if self.occupants_at(cell).iter().any(|id| {
+                        self.units
+                            .get(id)
+                            .is_some_and(|u| u.faction() != plan.faction)
+                    }) {
+                        self.estimate_enemy_strength(plan.faction, cell)
+                    } else {
+                        EnemyStrengthEstimate::default()
+                    },
                     combat: self
                         .active_combat_at(cell)
-                        .and_then(|id| self.combat(id).map(|c| (id, c.revision()))),
+                        .and_then(|id| self.combat(id))
+                        .map(|combat| OffensivePlannerCombatInput {
+                            id: combat.id(),
+                            participants: combat
+                                .participants()
+                                .map(|p| (p.unit_id(), p.state(), p.axis()))
+                                .collect(),
+                            active_attack_power: aggregate_combat_value(
+                                &self.units,
+                                &combat
+                                    .active_attackers()
+                                    .map(CombatParticipant::unit_id)
+                                    .collect::<Vec<_>>(),
+                                true,
+                            ),
+                        }),
                 })
                 .collect(),
         }
@@ -326,6 +355,7 @@ impl GameState {
             return false;
         }
         if intent.is_some_and(|i| i.status().is_active()) {
+            self.record_work(crate::WorkMetric::OffensiveIdenticalIntentsAvoided, 1);
             p.status = Status::Advancing;
             return false;
         }
@@ -369,7 +399,10 @@ impl GameState {
         );
         let mut available = BTreeSet::new();
         let mut steps = Vec::new();
+        let previous_inputs = execution.last_inputs.as_ref();
         for (index, p) in execution.participants.iter_mut().enumerate() {
+            self.record_work(crate::WorkMetric::OffensiveParticipantsReconsidered, 1);
+            let previous_decision = p.decision.clone();
             if !self.refresh_offensive_role(
                 plan,
                 p,
@@ -392,10 +425,23 @@ impl GameState {
             let Some(unit) = self.units.get(&p.unit_id) else {
                 continue;
             };
+            if Self::offensive_route_inputs_unchanged(previous_inputs, inputs, p, index) {
+                self.record_work(crate::WorkMetric::OffensiveRouteProposalsReused, 1);
+                if let Some(target) = previous_decision.target {
+                    steps.push(LocalStep {
+                        participant: index,
+                        target,
+                    });
+                } else {
+                    p.decision = previous_decision;
+                }
+                continue;
+            }
             #[cfg(test)]
             {
                 *self.destination_intent_route_search_count += 1;
             }
+            self.record_work(crate::WorkMetric::OffensivePathRequests, 1);
             let route = crate::movement::plan_advance_route_in_cells(
                 self,
                 p.unit_id,
@@ -412,11 +458,13 @@ impl GameState {
                     .copied()
                     .or(route.immediate_contact())
                 {
+                    self.record_work(crate::WorkMetric::OffensiveLocalTargets, 1);
                     steps.push(LocalStep {
                         participant: index,
                         target,
-                        duration: route.projected_total_duration(),
                     });
+                } else {
+                    p.decision.reason = Reason::NoLegalTarget;
                 }
             } else {
                 p.decision.reason = if p.lane.contains(&unit.position()) {
@@ -445,8 +493,8 @@ impl GameState {
             .filter(|p| p.status == Status::Advancing)
             .count();
         let mut remaining = budget.saturating_sub(committed);
-        // Rank distinct local targets by quality, then original frontage order,
-        // route cost (terrain), coordinate. No global routes or lane reassignment.
+        // Rank local targets by quality, original frontage order and coordinate.
+        // Route search already accounts for terrain within each fixed lane.
         let mut attacks = steps
             .iter()
             .filter(|step| {
@@ -467,6 +515,7 @@ impl GameState {
                 a.decision.target,
             )
         });
+        let mut selection_changed = false;
         for attack in attacks {
             let Some(step) = steps.iter().find(|step| step.participant == attack.primary) else {
                 continue;
@@ -474,7 +523,11 @@ impl GameState {
             if !available.contains(&step.participant) {
                 continue;
             }
-            let attack = self.local_attack(plan, execution, step, &available, remaining);
+            let mut attack = if selection_changed {
+                self.local_attack(plan, execution, step, &available, remaining)
+            } else {
+                attack
+            };
             if attack.decision.reason != Reason::Favourable {
                 if attack.decision.reason == Reason::NoLegalApproach
                     && matches!(
@@ -486,6 +539,7 @@ impl GameState {
                     )
                 {
                     execution.participants[step.participant].status = Status::Failed;
+                    attack.decision.reason = Reason::FailedContact;
                 }
                 execution.participants[step.participant].decision = attack.decision;
                 continue;
@@ -520,13 +574,16 @@ impl GameState {
                     p.status = Status::Advancing;
                     remaining = remaining.saturating_sub(1);
                     available.remove(&index);
+                    selection_changed = true;
                 } else {
                     p.decision.reason = Reason::NoLegalApproach;
                     p.status = Status::Failed;
                 }
             }
         }
-        steps.sort_by_key(|step| (step.participant, step.duration, step.target));
+        // There is exactly one next step per participant, so duration cannot
+        // break a tie after the unique participant index.
+        steps.sort_by_key(|step| (step.participant, step.target));
         for step in steps {
             if !available.contains(&step.participant) {
                 continue;
@@ -554,6 +611,7 @@ impl GameState {
                 continue;
             };
             let cells = BTreeSet::from([position, step.target]);
+            self.record_work(crate::WorkMetric::OffensivePathRequests, 1);
             if let Ok(AdvanceRoutePlan::Found(route)) = crate::movement::plan_advance_route_in_cells(
                 self,
                 p.unit_id,
@@ -576,6 +634,16 @@ impl GameState {
                 p.decision.reason = Reason::NoLegalApproach;
             }
         }
+        // Terminal contact diagnostics and their target latch publish together;
+        // no later unrelated planner wakeup is needed to finish the transition.
+        execution.failed_contacts.extend(
+            execution
+                .participants
+                .iter()
+                .filter(|p| p.status == Status::Failed)
+                .filter_map(|p| p.decision.target),
+        );
+        self.record_work(crate::WorkMetric::OffensivePlannerRevisions, 1);
         execution.planner_revision = execution.planner_revision.saturating_add(1);
     }
 
@@ -594,6 +662,54 @@ impl GameState {
                 || target.distance_to(p.source_anchor) <= 2)
     }
 
+    /// The previous idle decision already retains the route's next step (or
+    /// absence). Reuse it only when every queried local route input is equal.
+    /// Fixed lane/objective allocation and immutable unit faction/stack role
+    /// survive this execution; control chooses the first outstanding objective,
+    /// lane occupancy controls capacity and the neighbour shell controls friction.
+    /// Strength, combat scheduling, and distant frontage changes do not reroute.
+    fn offensive_route_inputs_unchanged(
+        previous: Option<&OffensivePlannerInputs>,
+        current: &OffensivePlannerInputs,
+        participant: &OffensiveParticipant,
+        index: usize,
+    ) -> bool {
+        let Some(previous) = previous else {
+            return false;
+        };
+        let (Some(before), Some(after)) = (previous.units.get(index), current.units.get(index))
+        else {
+            return false;
+        };
+        if previous.movement_rule_revision != current.movement_rule_revision
+            || before.position != after.position
+            || before.movement_profile != after.movement_profile
+            || before.ready != after.ready
+            || before.organised != after.organised
+            || before.member != after.member
+            || before.engagement != after.engagement
+            || before.movement != after.movement
+            || before.intent != after.intent
+            || previous.cells.len() != current.cells.len()
+        {
+            return false;
+        }
+        previous
+            .cells
+            .iter()
+            .zip(&current.cells)
+            .all(|(before, after)| {
+                before.cell == after.cell
+                    && ((before.tile == after.tile
+                        && before.control == after.control
+                        && before.occupants == after.occupants)
+                        || !participant
+                            .lane
+                            .iter()
+                            .any(|cell| cell.distance_to(after.cell) <= 1))
+            })
+    }
+
     fn local_attack(
         &self,
         plan: &OffensivePlan,
@@ -602,6 +718,7 @@ impl GameState {
         available: &BTreeSet<usize>,
         budget: usize,
     ) -> LocalAttack {
+        self.record_work(crate::WorkMetric::OffensiveCandidateGroups, 1);
         let primary = &execution.participants[step.participant];
         let rules = execution.posture.rules();
         let mut participants = available
@@ -672,6 +789,15 @@ impl GameState {
         unit: UnitId,
         target: MicroHexCoord,
     ) {
+        if self.destination_intents.get(&unit).is_some_and(|intent| {
+            intent.source() == (DestinationIntentSource::OffensivePlan { plan_id: plan.id })
+                && intent.status().is_active()
+                && intent.current_destination() == Some(target)
+        }) {
+            self.record_work(crate::WorkMetric::OffensiveIdenticalIntentsAvoided, 1);
+            return;
+        }
+        self.record_work(crate::WorkMetric::OffensiveIntentWrites, 1);
         let revision = self
             .destination_intents
             .get(&unit)

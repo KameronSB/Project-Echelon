@@ -50,23 +50,60 @@ fn icon_toolbar_app() -> (App, ech_sim::OffensivePlanId) {
 fn posture_icons_queue_typed_commands_and_hover_never_changes_authority() {
     let (mut app, id) = icon_toolbar_app();
     interact_icon(&mut app, ToolbarAction::OffensiveLine, Interaction::Pressed);
-    for action in [ToolbarAction::CautiousPosture, ToolbarAction::BalancedPosture, ToolbarAction::AggressivePosture] {
+    for action in [
+        ToolbarAction::CautiousPosture,
+        ToolbarAction::BalancedPosture,
+        ToolbarAction::AggressivePosture,
+    ] {
         let before = app.world().resource::<SimulationResource>().state().clone();
         interact_icon(&mut app, action, Interaction::Hovered);
-        for _ in 0..10 { app.update(); }
-        assert_eq!(app.world().resource::<SimulationResource>().state(), &before);
-        assert!(app.world_mut().resource_mut::<CommandQueue>().drain().is_empty());
+        for _ in 0..10 {
+            app.update();
+        }
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
+        assert!(
+            app.world_mut()
+                .resource_mut::<CommandQueue>()
+                .drain()
+                .is_empty()
+        );
         interact_icon(&mut app, action, Interaction::Pressed);
         let commands = app.world_mut().resource_mut::<CommandQueue>().drain();
-        assert_eq!(commands, [GameCommand::SetOffensivePosture { issuing_faction: FactionId::SideA, plan_id: id, posture: action.posture().unwrap() }]);
-        assert_eq!(app.world().resource::<SimulationResource>().state(), &before);
-        app.world_mut().resource_mut::<SimulationResource>().apply_command(&commands[0]);
+        assert_eq!(
+            commands,
+            [GameCommand::SetOffensivePosture {
+                issuing_faction: FactionId::SideA,
+                plan_id: id,
+                posture: action.posture().unwrap()
+            }]
+        );
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
+        app.world_mut()
+            .resource_mut::<SimulationResource>()
+            .apply_command(&commands[0]);
         app.update();
         let button = icon_button(&mut app, action);
-        assert!(app.world().get::<ToolbarButtonState>(button).unwrap().selected);
+        assert!(
+            app.world()
+                .get::<ToolbarButtonState>(button)
+                .unwrap()
+                .selected
+        );
     }
-    assert_ne!(ToolbarAction::CautiousPosture.icon(), ToolbarAction::BalancedPosture.icon());
-    assert_ne!(ToolbarAction::BalancedPosture.icon(), ToolbarAction::AggressivePosture.icon());
+    assert_ne!(
+        ToolbarAction::CautiousPosture.icon(),
+        ToolbarAction::BalancedPosture.icon()
+    );
+    assert_ne!(
+        ToolbarAction::BalancedPosture.icon(),
+        ToolbarAction::AggressivePosture.icon()
+    );
 }
 
 fn icon_button(app: &mut App, action: ToolbarAction) -> Entity {

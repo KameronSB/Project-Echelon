@@ -38,6 +38,16 @@ The repository currently contains:
 
 Offensive objectives support **coordinated local execution v2**. Select a capable formation/frontline and choose `Offensive Line`. Draw and Confirm/Enter; Escape cancels the drawing. Authored objectives issue no orders until `Execute`. Execution snapshots assigned Battalions, preserves fixed lanes, and coordinates adjacent groups through existing shared combat. Cautious/Balanced/Aggressive controls change required estimated odds, Organisation, commitment and exposure tolerance. Hold/Attack/Support roles preserve frontage; supporters stay at their origins on victory. A local cohesion gate limits unsupported tendrils; each forward step returns to formation planning. Failed local contacts require Pause/Resume even after posture changes. The inspector shows posture, role counts, failed contacts and planner revision. `Pause` stops only plan-owned actions; `Resume` explicitly restarts; `Cancel Execution` returns to Planned while retaining the objective. Cancel before editing an Active/Paused plan. Accepted manual orders and Shift queues take priority. Diamond objectives stay fixed while the source migrates; dashed arrows show direction, not guaranteed routes. An unresolved source suspends execution and requires Resume after recovery. Friendly control of all objective cells marks Completed. Frontline continuation, execution history and order ownership remain authoritative; UI/sector caches are disposable.
 
+For sustained offensive diagnosis, the selected offensive inspector explains
+retained Hold decisions, including estimated ratio versus the posture threshold.
+`F3` also shows work counters over approximately 64 ticks, frontline render
+rebuild totals and the selected formation's HQ responsibility/hysteresis decision.
+These observations do not run the planner or change its decisions. Cautious,
+Balanced and Aggressive tuning remains unchanged.
+
+See the [V2 stabilisation report](docs/v2-stabilisation-report.md) for measured
+work reductions, corrected frontline behavior, verification and native checks.
+
 ## Workspace
 
 - `ech_core`: authoritative, deterministic domain code with no Bevy dependency, including the current synthetic map generator and map state.

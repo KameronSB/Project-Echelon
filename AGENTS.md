@@ -128,6 +128,11 @@ ech_mapgen -> ech_core
 - Change player execution policy only through explicit serializable commands. Keep tuning in the simulation's versioned rule policies, never in UI code.
 - Keep enemy strength observation behind a replaceable faction-aware estimator boundary. Reuse actual combat values for estimates; do not introduce a parallel combat-resolution formula.
 - Manual queues override offensive automation in full. Automatic contact failure requires explicit reactivation; posture changes and previously holding participants must not bypass that failed-contact latch.
+- Replace order ownership only after command admission succeeds. In a partially accepted batch, rejected units retain their existing orders and shared-combat ownership so later lifecycle commands can release them correctly.
+- Planner wakeups must cover every authoritative input they consume, including nearby nonparticipants whose readiness affects local support or enemy estimates. Use focused coordinate notifications and input equality instead of global replanning.
+- Measure representative simulation work before optimising it. Compare exact consumed thresholds and combat state, not incidental scheduling revisions; test work bounds and decision equivalence instead of machine-specific timing limits.
+- Publish complete frontline presentation geometry for one committed generation, with shared joins constructed before sector splitting. Rendering and hit tests must consume that same geometry; failed conversion must not silently drop individual edges. Pending projections must not display speculative effective geometry under the previous generation.
+- Diagnostic reads must not run projection, pathfinding or HQ/planner solvers. Work counters and last-solver observations are disposable, never command inputs or retry authority.
 - Publish shared-combat participation and engagement-index changes together. Preserve `validate_combat_indexes()` and check partial routing, support withdrawal, lifecycle cancellation, membership removal, and unrelated combat transitions in focused tests.
 - Test negative coordinates and boundary conditions.
 - Avoid hidden global state.
@@ -144,6 +149,7 @@ ech_mapgen -> ech_core
 
 - Use stable Rust.
 - Format code with `cargo fmt`.
+- For Rust files loaded with `include!`, also run `rustfmt --edition 2024 --check` directly on the included files; `cargo fmt` does not discover them.
 - Treat Clippy warnings as errors.
 - Prefer explicit error handling over `unwrap()` and `expect()` in production code.
 - Small, justified `expect()` calls may be used in tests or where an invariant is proven and documented.

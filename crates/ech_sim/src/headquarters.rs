@@ -1,6 +1,80 @@
 use serde::{Deserialize, Serialize};
 
-use crate::FormationKind;
+use ech_core::MicroHexCoord;
+
+use crate::{
+    EffectiveFrontLineUnresolvedReason, FormationId, FormationKind, FrontLineEdge,
+    FrontLineOrderId, OffensivePlanId, SimTick, UnitId,
+};
+
+/// Current committed geometry used by the HQ solver. Diagnostic reads never project a line.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum HeadquartersResponsibility {
+    NoSource,
+    ProjectionPending(FrontLineOrderId),
+    Unresolved {
+        order_id: FrontLineOrderId,
+        reason: EffectiveFrontLineUnresolvedReason,
+    },
+    NoSector(FrontLineOrderId),
+    Resolved {
+        order_id: FrontLineOrderId,
+        effective_generation: u64,
+        responsibility_revision: u64,
+        subordinate_sector: bool,
+        edges: Vec<FrontLineEdge>,
+    },
+}
+
+/// Typed explanation of HQ hysteresis or the last deterministic positioning attempt.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HeadquartersPositioningDecision {
+    Stay,
+    RetainDestination,
+    Move,
+    RepositionPending,
+    NoLegalFriendlyDestination,
+    NoReachableFriendlyDestination,
+    NoResponsibility,
+    OffMap,
+    UnsupportedPolicy,
+}
+
+/// Disposable observation of solver work, excluded from authoritative state equality.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HeadquartersPositioningOutcome {
+    pub tick: SimTick,
+    pub responsibility_revision: Option<u64>,
+    pub decision: HeadquartersPositioningDecision,
+    pub preferred_destination: Option<MicroHexCoord>,
+    pub candidates_evaluated: u64,
+    pub route_searches: u64,
+}
+
+/// Read-only HQ explanation. No diagnostic value participates in solver decisions.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HeadquartersPositioningDiagnostic {
+    pub formation_id: FormationId,
+    pub unit_id: UnitId,
+    pub responsibility: HeadquartersResponsibility,
+    pub current_position: MicroHexCoord,
+    pub desired_band: Option<HeadquartersDistanceBand>,
+    pub acceptable_band: Option<HeadquartersDistanceBand>,
+    pub distance_to_front: Option<u64>,
+    /// Distance outside the inclusive band; zero does not imply friendly/rear-side legality.
+    pub distance_outside_acceptable_band: Option<u64>,
+    pub current_position_acceptable: bool,
+    pub active_destination: Option<MicroHexCoord>,
+    pub active_destination_acceptable: bool,
+    pub manual_destination: Option<MicroHexCoord>,
+    pub manual_destination_acceptable: bool,
+    pub manual_suppresses_repositioning: bool,
+    /// An offensive may use the source; its assault roles never claim an HQ.
+    pub source_offensive: Option<OffensivePlanId>,
+    pub offensive_controls_headquarters: bool,
+    pub decision: HeadquartersPositioningDecision,
+    pub last_solver_outcome: Option<HeadquartersPositioningOutcome>,
+}
 
 /// Inclusive distance band, in micro hexes, behind a formation's frontage.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]

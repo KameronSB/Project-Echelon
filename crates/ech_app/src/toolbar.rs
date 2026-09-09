@@ -1113,17 +1113,18 @@ fn update_toolbar_nodes(
                 simulation.state().front_line_order(id).map(|order| {
                     let effective = front_line_projections.result(simulation.state(), id);
                     let effective_status = match &effective {
-                        ech_sim::EffectiveFrontLineResult::Resolved { edges, .. } => {
+                        Some(ech_sim::EffectiveFrontLineResult::Resolved { edges, .. }) => {
                             format!("resolved to {} edges", edges.len())
                         }
-                        ech_sim::EffectiveFrontLineResult::Unresolved { reason, .. } => format!(
+                        Some(ech_sim::EffectiveFrontLineResult::Unresolved { reason, .. }) => format!(
                             "UNRESOLVED: {}",
                             crate::frontline::unresolved_reason_text(*reason)
                         ),
+                        None => "PENDING: awaiting frontline reconciliation".to_owned(),
                     };
-                    let coverage_status = simulation
+                    let coverage_status = effective.as_ref().and_then(|effective| simulation
                         .state()
-                        .front_line_coverage_for_effective(id, &effective)
+                        .front_line_coverage_for_effective(id, effective))
                         .and_then(|coverage| coverage.level().map(|level| (coverage, level)))
                         .map_or_else(
                             || "coverage unresolved".to_owned(),

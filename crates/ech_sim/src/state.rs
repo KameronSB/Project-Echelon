@@ -554,6 +554,9 @@ pub struct GameState {
     pending_headquarters_positioning: BTreeSet<FormationId>,
     headquarters_manual_preferences: BTreeMap<FormationId, MicroHexCoord>,
     headquarters_positioning_policy: HeadquartersPositioningPolicy,
+    headquarters_positioning_outcomes:
+        NonAuthoritative<BTreeMap<FormationId, crate::HeadquartersPositioningOutcome>>,
+    work_diagnostics: NonAuthoritative<crate::diagnostics::WorkCounters>,
     front_line_occupancy_dependencies: BTreeMap<MicroHexCoord, BTreeSet<FrontLineOrderId>>,
     front_line_dependency_coordinates: BTreeMap<FrontLineOrderId, BTreeSet<MicroHexCoord>>,
     front_line_projection_revisions: BTreeMap<FrontLineOrderId, u64>,
@@ -596,6 +599,21 @@ pub struct GameState {
 }
 
 impl GameState {
+    /// Disposable work totals, excluded from authoritative equality and history.
+    #[must_use]
+    pub fn work_diagnostics(&self) -> crate::SimulationWorkDiagnostics {
+        self.work_diagnostics.snapshot()
+    }
+
+    /// Starts a diagnostic interval without changing any gameplay state.
+    pub fn reset_work_diagnostics(&mut self) {
+        self.work_diagnostics = NonAuthoritative::default();
+    }
+
+    pub(crate) fn record_work(&self, metric: crate::WorkMetric, amount: u64) {
+        self.work_diagnostics.record(metric, amount);
+    }
+
     /// Creates an empty simulation over the supplied authoritative map.
     ///
     /// The clock starts at the provisional `1935-01-01 00:00` epoch.
@@ -638,6 +656,8 @@ impl GameState {
             pending_headquarters_positioning: BTreeSet::new(),
             headquarters_manual_preferences: BTreeMap::new(),
             headquarters_positioning_policy: HeadquartersPositioningPolicy::default(),
+            headquarters_positioning_outcomes: NonAuthoritative::default(),
+            work_diagnostics: NonAuthoritative::default(),
             front_line_occupancy_dependencies: BTreeMap::new(),
             front_line_dependency_coordinates: BTreeMap::new(),
             front_line_projection_revisions: BTreeMap::new(),
@@ -1550,6 +1570,9 @@ impl GameState {
         if self.contact_friction != rule {
             self.contact_friction = rule;
             self.movement_rule_revision = self.movement_rule_revision.saturating_add(1);
+            self.offensive
+                .pending
+                .extend(self.offensive.controllers.keys().copied());
         }
     }
 
@@ -1664,14 +1687,11 @@ impl GameState {
             GameCommand::IssueAttackOrder {
                 attacker_ids,
                 target,
-            } => {
-                self.cancel_destination_intents_for_explicit_attack(attacker_ids);
-                CommandResult::AttackOrder(self.issue_attack_order(
-                    attacker_ids,
-                    *target,
-                    AttackOrderProvenance::Explicit,
-                ))
-            }
+            } => CommandResult::AttackOrder(self.issue_attack_order(
+                attacker_ids,
+                *target,
+                AttackOrderProvenance::Explicit,
+            )),
             GameCommand::CancelCombat { combat_id } => self.cancel_combat(*combat_id),
             GameCommand::CreateCorps {
                 issuing_faction,
@@ -2439,7 +2459,10 @@ impl GameState {
         self.front_line_sector_partition_cache.remove(&order_id);
     }
 
-    pub(crate) fn committed_effective_front_line_result(
+    /// Returns only a current authoritative projection. Pending control or source
+    /// changes return `None`; read-only consumers must not publish a speculative generation.
+    #[must_use]
+    pub fn committed_effective_front_line_result(
         &self,
         order_id: FrontLineOrderId,
     ) -> Option<&EffectiveFrontLineResult> {
@@ -2490,6 +2513,7 @@ impl GameState {
                     result: result.clone(),
                 },
             );
+            self.record_work(crate::WorkMetric::FrontLineProjections, 1);
             #[cfg(test)]
             {
                 *self.effective_front_line_recomputation_count = self
@@ -2696,6 +2720,7 @@ impl GameState {
                 result: result.clone(),
             },
         );
+        self.record_work(crate::WorkMetric::FrontLinePartitions, 1);
         #[cfg(test)]
         {
             *self.front_line_sector_partition_recomputation_count = self
@@ -2950,25 +2975,156 @@ impl GameState {
         true
     }
 
+    fn headquarters_responsibility_source(
+        &self,
+        formation_id: FormationId,
+    ) -> Option<(FrontLineOrderId, bool)> {
+        if let Some(order_id) = self.front_line_by_formation.get(&formation_id).copied() {
+            Some((order_id, false))
+        } else {
+            let order = self.front_line_orders.values().find(|order| {
+                order
+                    .participating_formations()
+                    .binary_search(&formation_id)
+                    .is_ok()
+            })?;
+            Some((order.id(), true))
+        }
+    }
+
+    /// Explains current HQ responsibility and hysteresis without pathfinding, projection,
+    /// scheduling, or mutation. Last solver observations are disposable diagnostics only.
+    #[must_use]
+    pub fn headquarters_positioning_diagnostic(
+        &self,
+        formation_id: FormationId,
+    ) -> Option<crate::HeadquartersPositioningDiagnostic> {
+        use crate::{HeadquartersPositioningDecision as Decision, HeadquartersResponsibility};
+        let record = self.oob.formation(formation_id)?;
+        let unit_id = record.hq_unit()?;
+        let unit = self.units.get(&unit_id)?;
+        let source = self.headquarters_responsibility_source(formation_id);
+        let responsibility = match source {
+            None => HeadquartersResponsibility::NoSource,
+            Some((order_id, subordinate_sector)) => {
+                match self.committed_effective_front_line_result(order_id) {
+                    None => HeadquartersResponsibility::ProjectionPending(order_id),
+                    Some(EffectiveFrontLineResult::Unresolved { reason, .. }) => {
+                        HeadquartersResponsibility::Unresolved {
+                            order_id,
+                            reason: *reason,
+                        }
+                    }
+                    Some(EffectiveFrontLineResult::Resolved { .. }) => {
+                        match self.headquarters_responsibility(formation_id) {
+                            Some((responsibility_revision, edges)) => {
+                                HeadquartersResponsibility::Resolved {
+                                    order_id,
+                                    effective_generation: self
+                                        .front_line_effective_generation(order_id)
+                                        .unwrap_or(0),
+                                    responsibility_revision,
+                                    subordinate_sector,
+                                    edges,
+                                }
+                            }
+                            None => HeadquartersResponsibility::NoSector(order_id),
+                        }
+                    }
+                }
+            }
+        };
+        let (responsibility_revision, edges) = match &responsibility {
+            HeadquartersResponsibility::Resolved {
+                responsibility_revision,
+                edges,
+                ..
+            } => (Some(*responsibility_revision), edges.as_slice()),
+            _ => (None, &[][..]),
+        };
+        let desired_band = self.headquarters_positioning_policy.desired(record.kind());
+        let acceptable_band = self
+            .headquarters_positioning_policy
+            .acceptable(record.kind());
+        let acceptable = |coordinate| {
+            acceptable_band.is_some_and(|band| {
+                self.headquarters_position_is_acceptable(unit, coordinate, edges, band)
+            })
+        };
+        let current_position_acceptable = acceptable(unit.position());
+        let active_destination = self
+            .orders
+            .get(&unit_id)
+            .filter(|plan| plan.status().is_active())
+            .and_then(|plan| plan.destination());
+        let active_destination_acceptable = active_destination.is_some_and(acceptable);
+        let manual_destination = self
+            .headquarters_manual_preferences
+            .get(&formation_id)
+            .copied();
+        let manual_destination_acceptable = manual_destination.is_some_and(acceptable);
+        let last_solver_outcome = self
+            .headquarters_positioning_outcomes
+            .get(&formation_id)
+            .copied();
+        let decision = if !unit.is_on_map() {
+            Decision::OffMap
+        } else if desired_band.is_none() || acceptable_band.is_none() {
+            Decision::UnsupportedPolicy
+        } else if responsibility_revision.is_none() {
+            Decision::NoResponsibility
+        } else if active_destination_acceptable {
+            Decision::RetainDestination
+        } else if current_position_acceptable {
+            Decision::Stay
+        } else if self
+            .pending_headquarters_positioning
+            .contains(&formation_id)
+        {
+            Decision::RepositionPending
+        } else {
+            last_solver_outcome
+                .filter(|outcome| outcome.responsibility_revision == responsibility_revision)
+                .map_or(Decision::RepositionPending, |outcome| outcome.decision)
+        };
+        let distance_to_front = edges
+            .iter()
+            .map(|edge| unit.position().distance_to(edge.friendly()))
+            .min();
+        Some(crate::HeadquartersPositioningDiagnostic {
+            formation_id,
+            unit_id,
+            current_position: unit.position(),
+            desired_band,
+            acceptable_band,
+            distance_to_front,
+            distance_outside_acceptable_band: distance_to_front
+                .zip(acceptable_band)
+                .map(|(distance, band)| band.penalty(distance)),
+            current_position_acceptable,
+            active_destination,
+            active_destination_acceptable,
+            manual_destination,
+            manual_destination_acceptable,
+            manual_suppresses_repositioning: manual_destination_acceptable
+                && (active_destination == manual_destination
+                    || manual_destination == Some(unit.position())),
+            source_offensive: source
+                .and_then(|(order_id, _)| self.offensive_plan_for_source(order_id))
+                .map(|plan| plan.id),
+            offensive_controls_headquarters: self.offensive.controllers.contains_key(&unit_id),
+            decision,
+            last_solver_outcome,
+            responsibility,
+        })
+    }
+
     fn headquarters_responsibility(
         &self,
         formation_id: FormationId,
     ) -> Option<(u64, Vec<crate::FrontLineEdge>)> {
         let (order_id, subordinate_sector) =
-            if let Some(order_id) = self.front_line_by_formation.get(&formation_id).copied() {
-                (order_id, false)
-            } else {
-                let order = self.front_line_orders.values().find(|order| {
-                    self.oob
-                        .formation(order.commanding_formation())
-                        .is_some_and(|owner| owner.kind() == FormationKind::ArmyCorps)
-                        && order
-                            .participating_formations()
-                            .binary_search(&formation_id)
-                            .is_ok()
-                })?;
-                (order.id(), true)
-            };
+            self.headquarters_responsibility_source(formation_id)?;
         let order = self.front_line_order(order_id)?;
         let responsibility_revision = order
             .revision()
@@ -3073,7 +3229,11 @@ impl GameState {
     }
 
     fn process_pending_headquarters_positioning(&mut self) -> Vec<UnitId> {
+        use crate::HeadquartersPositioningDecision as Decision;
         let pending = std::mem::take(&mut self.pending_headquarters_positioning);
+        if pending.is_empty() {
+            return Vec::new();
+        }
         let pending_units = pending
             .iter()
             .filter_map(|formation_id| self.oob.formation(*formation_id))
@@ -3081,10 +3241,11 @@ impl GameState {
             .collect::<BTreeSet<_>>();
         let mut reservations = BTreeMap::<MicroHexCoord, u16>::new();
         for order in self
-            .orders
-            .values()
-            .filter(|order| order.status().is_active())
+            .active_movement_order_ids
+            .iter()
+            .filter_map(|unit_id| self.orders.get(unit_id))
         {
+            self.record_work(crate::WorkMetric::HeadquartersReservationVisits, 1);
             let Some(unit) = self.units.get(&order.unit_id()) else {
                 continue;
             };
@@ -3102,6 +3263,15 @@ impl GameState {
         }
         let mut changed = Vec::new();
         for formation_id in pending {
+            self.record_work(crate::WorkMetric::HeadquartersSolves, 1);
+            let mut outcome = crate::HeadquartersPositioningOutcome {
+                tick: self.clock.elapsed(),
+                responsibility_revision: None,
+                decision: Decision::NoResponsibility,
+                preferred_destination: None,
+                candidates_evaluated: 0,
+                route_searches: 0,
+            };
             #[cfg(test)]
             {
                 *self.headquarters_positioning_work_count =
@@ -3117,6 +3287,9 @@ impl GameState {
                 continue;
             };
             if !unit.is_on_map() {
+                outcome.decision = Decision::OffMap;
+                self.headquarters_positioning_outcomes
+                    .insert(formation_id, outcome);
                 self.headquarters_manual_preferences.remove(&formation_id);
                 if self.clear_invalid_headquarters_movement_plan(unit_id) {
                     changed.push(unit_id);
@@ -3125,17 +3298,25 @@ impl GameState {
             }
             let Some(desired_band) = self.headquarters_positioning_policy.desired(record.kind())
             else {
+                outcome.decision = Decision::UnsupportedPolicy;
+                self.headquarters_positioning_outcomes
+                    .insert(formation_id, outcome);
                 continue;
             };
             let Some(acceptable_band) = self
                 .headquarters_positioning_policy
                 .acceptable(record.kind())
             else {
+                outcome.decision = Decision::UnsupportedPolicy;
+                self.headquarters_positioning_outcomes
+                    .insert(formation_id, outcome);
                 continue;
             };
             let Some((responsibility_revision, edges)) =
                 self.headquarters_responsibility(formation_id)
             else {
+                self.headquarters_positioning_outcomes
+                    .insert(formation_id, outcome);
                 if self.clear_owned_headquarters_movement_plan(unit_id, formation_id) {
                     changed.push(unit_id);
                 } else if let Some((destination, cost)) = self
@@ -3154,6 +3335,7 @@ impl GameState {
                 }
                 continue;
             };
+            outcome.responsibility_revision = Some(responsibility_revision);
             let manual = self
                 .headquarters_manual_preferences
                 .get(&formation_id)
@@ -3201,6 +3383,10 @@ impl GameState {
                     .then_some(destination)
                 });
             if let Some(destination) = preserved_destination {
+                outcome.decision = Decision::RetainDestination;
+                outcome.preferred_destination = Some(destination);
+                self.headquarters_positioning_outcomes
+                    .insert(formation_id, outcome);
                 let reserved = reservations.entry(destination).or_default();
                 *reserved = reserved.saturating_add(unit.stack_cost().value());
                 continue;
@@ -3214,11 +3400,17 @@ impl GameState {
                 &edges,
                 acceptable_band,
             ) {
+                outcome.decision = Decision::Stay;
+                outcome.preferred_destination = Some(unit.position());
+                self.headquarters_positioning_outcomes
+                    .insert(formation_id, outcome);
                 continue;
             }
             let mut candidates = self
                 .control()
                 .filter_map(|(coordinate, control)| {
+                    outcome.candidates_evaluated = outcome.candidates_evaluated.saturating_add(1);
+                    self.record_work(crate::WorkMetric::HeadquartersCandidates, 1);
                     if control != TerritorialControl::Controlled(unit.faction())
                         || !self.headquarters_position_is_acceptable(
                             &unit,
@@ -3257,6 +3449,8 @@ impl GameState {
                 .collect::<Vec<_>>();
             let mut selected = None;
             for destination in candidates {
+                outcome.route_searches = outcome.route_searches.saturating_add(1);
+                self.record_work(crate::WorkMetric::HeadquartersRoutes, 1);
                 #[cfg(test)]
                 {
                     *self.headquarters_positioning_route_search_count = self
@@ -3271,8 +3465,19 @@ impl GameState {
                 }
             }
             let Some((destination, route)) = selected else {
+                outcome.decision = if outcome.route_searches == 0 {
+                    Decision::NoLegalFriendlyDestination
+                } else {
+                    Decision::NoReachableFriendlyDestination
+                };
+                self.headquarters_positioning_outcomes
+                    .insert(formation_id, outcome);
                 continue;
             };
+            outcome.decision = Decision::Move;
+            outcome.preferred_destination = Some(destination);
+            self.headquarters_positioning_outcomes
+                .insert(formation_id, outcome);
             let revision = self
                 .orders
                 .get(&unit_id)
@@ -3597,6 +3802,7 @@ impl GameState {
         if request.membership || request.projection {
             self.wake_offensive_source(order_id);
         }
+        self.record_work(crate::WorkMetric::FrontLineReconciliations, 1);
         #[cfg(test)]
         {
             *self.front_line_reconciliation_work_count =
@@ -4086,6 +4292,7 @@ impl GameState {
                 .iter()
                 .map(|(_, slot)| slot.coordinate)
                 .collect::<Vec<_>>();
+            self.record_work(crate::WorkMetric::FrontLineRoutes, 1);
             #[cfg(test)]
             {
                 *self.front_line_route_search_count =
@@ -4430,6 +4637,8 @@ impl GameState {
             .map(CombatParticipant::unit_id)
             .collect::<Vec<_>>();
         for unit_id in new_attacker_ids.iter().copied() {
+            // Only admitted attackers surrender their old orders. Rejected
+            // selections retain manual queues and offensive contact ownership.
             self.clear_order_for_engagement(unit_id);
             if !matches!(
                 provenance,
@@ -4497,7 +4706,12 @@ impl GameState {
             "{:?}",
             self.validate_combat_indexes()
         );
-        self.wake_offensives_at(&[target]);
+        let mut changed_coordinates = new_attacker_ids
+            .iter()
+            .filter_map(|id| self.units.get(id).map(Unit::position))
+            .collect::<Vec<_>>();
+        changed_coordinates.push(target);
+        self.wake_offensives_at(&changed_coordinates);
         let status = match (existing_id.is_some(), rejected_attackers.is_empty()) {
             (false, true) => AttackOrderStatus::Created,
             (true, true) => AttackOrderStatus::Joined,
@@ -4523,24 +4737,6 @@ impl GameState {
             order.clear();
         }
         self.synchronize_movement_order_index(unit_id);
-    }
-
-    fn cancel_destination_intents_for_explicit_attack(&mut self, submitted: &[UnitId]) {
-        let mut unit_ids = submitted.to_vec();
-        unit_ids.sort_unstable();
-        unit_ids.dedup();
-        for unit_id in unit_ids {
-            if !self.has_active_destination_intent(unit_id) {
-                continue;
-            }
-            self.clear_order_for_engagement(unit_id);
-            self.cancel_destination_intent_only(
-                unit_id,
-                DestinationIntentCancellationReason::ReplacedByAttack,
-            );
-            self.refresh_recovery_candidate(unit_id);
-            self.mark_assigned_front_line_pending(unit_id);
-        }
     }
 
     fn cancel_destination_intent_only(
@@ -6006,6 +6202,7 @@ impl GameState {
     }
 
     fn note_destination_intent_work(&mut self) {
+        self.record_work(crate::WorkMetric::DestinationIntentPasses, 1);
         #[cfg(test)]
         {
             *self.destination_intent_work_count =
@@ -6160,12 +6357,17 @@ impl GameState {
             .map(CombatParticipant::unit_id)
             .collect::<Vec<_>>();
         self.combats.insert(combat_id, combat);
-        self.wake_offensives_at(&[target]);
+        self.record_work(crate::WorkMetric::OffensiveCombatWakeups, 1);
+        let mut changed_coordinates = vec![target];
         for unit_id in released {
             self.engagements.remove(&unit_id);
+            if let Some(unit) = self.units.get(&unit_id) {
+                changed_coordinates.push(unit.position());
+            }
             self.refresh_recovery_candidate(unit_id);
             self.mark_assigned_front_line_pending(unit_id);
         }
+        self.wake_offensives_at(&changed_coordinates);
         debug_assert!(
             self.validate_combat_indexes().is_ok(),
             "{:?}",
@@ -6338,9 +6540,12 @@ impl GameState {
             let index = u32::try_from(index).unwrap_or(u32::MAX);
             let org_loss = organisation / count + u32::from(index < organisation % count);
             let strength_loss = strength / count + u32::from(index < strength % count);
-            let (materially_changed, manoeuvre_roster_changed) =
-                self.units.get_mut(&unit_id).map_or((false, false), |unit| {
+            let (materially_changed, manoeuvre_roster_changed, readiness_position) = self
+                .units
+                .get_mut(&unit_id)
+                .map_or((false, false, None), |unit| {
                     let before = (unit.organisation(), unit.strength(), unit.disposition());
+                    let organised_before = unit.is_organised_combat_unit();
                     let represented_before = unit_represents_manoeuvre_strength(unit);
                     unit.apply_combat_losses(
                         org_loss.min(u32::from(u16::MAX)) as u16,
@@ -6349,8 +6554,16 @@ impl GameState {
                     (
                         before != (unit.organisation(), unit.strength(), unit.disposition()),
                         represented_before != unit_represents_manoeuvre_strength(unit),
+                        (organised_before != unit.is_organised_combat_unit())
+                            .then_some(unit.position()),
                     )
                 });
+            if let Some(position) = readiness_position {
+                // A nearby unassigned attacker can stop providing cohesion at
+                // its origin while fighting a target outside the lane's shell.
+                self.record_work(crate::WorkMetric::OffensiveReadinessWakeups, 1);
+                self.wake_offensives_at(&[position]);
+            }
             if materially_changed {
                 self.unit_state_revision = self.unit_state_revision.saturating_add(1);
             }
@@ -6608,6 +6821,7 @@ impl GameState {
 
     fn finish_combat(&mut self, combat_id: CombatId, reason: CombatCompletionReason) {
         let target = self.combats.get(&combat_id).map(ActiveCombat::target);
+        let mut changed_coordinates = target.into_iter().collect::<Vec<_>>();
         let mut participants = Vec::new();
         if let Some(combat) = self.combats.get_mut(&combat_id) {
             participants = combat
@@ -6621,15 +6835,16 @@ impl GameState {
         for unit_id in participants {
             if self.engagements.get(&unit_id) == Some(&combat_id) {
                 self.engagements.remove(&unit_id);
+                if let Some(unit) = self.units.get(&unit_id) {
+                    changed_coordinates.push(unit.position());
+                }
             }
             self.refresh_recovery_candidate(unit_id);
             self.mark_assigned_front_line_pending(unit_id);
         }
         self.active_combat_ids.remove(&combat_id);
         self.combat_revision = self.combat_revision.saturating_add(1);
-        if let Some(target) = target {
-            self.wake_offensives_at(&[target]);
-        }
+        self.wake_offensives_at(&changed_coordinates);
         debug_assert!(
             self.validate_combat_indexes().is_ok(),
             "{:?}",
@@ -6773,6 +6988,15 @@ impl GameState {
                 unit.maximum_organisation().value(),
                 self.recovery_rules.reactivation_threshold,
             );
+            let position = unit.position();
+            let posture = self
+                .offensive
+                .controllers
+                .get(&unit_id)
+                .and_then(|id| self.offensive.records.get(id))
+                .map(|plan| plan.execution.posture);
+            let posture_ready_before =
+                posture.is_some_and(|posture| self.offensive_ready(unit_id, posture));
             let (recovered, readiness_changed) =
                 self.units.get_mut(&unit_id).map_or((false, false), |unit| {
                     let ready_before = unit.is_organised_combat_unit();
@@ -6782,14 +7006,21 @@ impl GameState {
             if recovered {
                 changed.push(unit_id);
                 self.unit_state_revision = self.unit_state_revision.saturating_add(1);
-                // Planner input equality suppresses work until its posture's
-                // Organisation threshold is crossed, rather than just routing.
-                if self.offensive.controllers.contains_key(&unit_id) {
+                // Exact policy eligibility is the dependency; numerical recovery
+                // inside the same band must not wake an entire formation.
+                if posture.is_some_and(|posture| {
+                    posture_ready_before != self.offensive_ready(unit_id, posture)
+                }) {
+                    self.record_work(crate::WorkMetric::OffensiveReadinessWakeups, 1);
                     self.offensive.pending.insert(unit_id);
                 }
             }
             if readiness_changed {
                 self.mark_assigned_front_line_pending(unit_id);
+                // A recovered neighbour can provide cohesion support or become
+                // an admissible defender without belonging to this offensive.
+                self.record_work(crate::WorkMetric::OffensiveReadinessWakeups, 1);
+                self.wake_offensives_at(&[position]);
             }
             self.refresh_recovery_candidate(unit_id);
         }
@@ -8571,6 +8802,10 @@ mod order_tests {
 mod elastic_front_line_state_tests {
     include!("state/offensive_execution_tests.rs");
     include!("state/offensive_planner_tests.rs");
+    include!("state/offensive_attack_override_tests.rs");
+    include!("state/offensive_locality_tests.rs");
+    include!("state/offensive_performance_tests.rs");
+    include!("state/headquarters_stabilisation_tests.rs");
     use std::collections::{BTreeMap, BTreeSet};
 
     use ech_core::{Elevation, MicroHexCoord, MicroHexMap, MicroHexTile, TerrainClass};

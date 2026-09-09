@@ -842,6 +842,7 @@ fn dijkstra_from_until(
     options: RouteSearchOptions<'_>,
 ) -> SearchResult {
     let mut arrivals = BTreeMap::from([(start, TravelTicks::ZERO)]);
+    state.record_work(crate::WorkMetric::MovementSearches, 1);
     let mut predecessors = BTreeMap::new();
     let mut blocked_coordinates = BTreeSet::new();
     let mut frontier = BinaryHeap::from([Reverse((TravelTicks::ZERO, start))]);
@@ -851,6 +852,7 @@ fn dijkstra_from_until(
         if arrivals.get(&coordinate).copied() != Some(duration) {
             continue;
         }
+        state.record_work(crate::WorkMetric::MovementNodesVisited, 1);
         if let Some(unsettled) = unsettled_destinations.as_mut() {
             unsettled.remove(&coordinate);
             if unsettled.is_empty() {

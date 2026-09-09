@@ -6,6 +6,7 @@ mod clock;
 mod combat;
 mod contact;
 mod control;
+mod diagnostics;
 mod frontline;
 mod headquarters;
 mod movement;
@@ -29,6 +30,8 @@ pub use combat::{
 };
 pub use contact::{ContactFrictionRule, ContactIndex, PROVISIONUAL_CONTACT_FRICTION_TICKS};
 pub use control::{AbsentControlCoordinate, TerritorialControl};
+pub use diagnostics::SimulationWorkDiagnostics;
+pub(crate) use diagnostics::WorkMetric;
 pub use frontline::{
     BoundaryDeviation, BoundaryDisplacement, BoundaryEndpoint, EffectiveFrontLineResult,
     EffectiveFrontLineUnresolvedReason, FrontLineCommandResult, FrontLineCoverage,
@@ -43,7 +46,10 @@ pub use frontline::{
     PROTOTYPE_FRONT_LINE_LOCAL_DISPLACEMENT_MICRO_HEXES, PhysicalBoundaryEdge, TerritorialBoundary,
     partition_front_line_frontage, validate_front_line_edges,
 };
-pub use headquarters::{HeadquartersDistanceBand, HeadquartersPositioningPolicy};
+pub use headquarters::{
+    HeadquartersDistanceBand, HeadquartersPositioningDecision, HeadquartersPositioningDiagnostic,
+    HeadquartersPositioningOutcome, HeadquartersPositioningPolicy, HeadquartersResponsibility,
+};
 pub use movement::{
     AdvanceRoutePlan, DEFAULT_PLANNING_HORIZON, InvalidDestinationReason, MovementProfile,
     MovementQueryError, PlannedAdvanceRoute, PlannedRoute, ReachableArea, RoutePlan, TravelTicks,

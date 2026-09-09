@@ -237,6 +237,7 @@ impl GameState {
         else {
             return;
         };
+        let target = combat.target();
         let Some(participant) = combat.attackers_mut().iter_mut().find(|p| {
             p.unit_id() == unit_id
                 && matches!(
@@ -246,6 +247,7 @@ impl GameState {
         }) else {
             return;
         };
+        let origin = participant.origin();
         participant.set_state(ParticipantState::Withdrawn);
         combat.mark_changed();
         let empty = combat.active_attackers().next().is_none()
@@ -255,6 +257,7 @@ impl GameState {
         if empty {
             self.finish_combat(combat_id, CombatCompletionReason::AttackersCancelled);
         }
+        self.wake_offensives_at(&[origin, target]);
         debug_assert!(
             self.validate_combat_indexes().is_ok(),
             "{:?}",
@@ -364,10 +367,39 @@ impl GameState {
             if self.offensive_plan_status(id) != Some(OffensivePlanStatus::Ready) {
                 continue;
             }
+            self.record_work(crate::WorkMetric::OffensivePlansReconsidered, 1);
             let mut execution = plan.execution.clone();
             let inputs = self.offensive_planner_inputs(&plan, &execution);
             if execution.last_inputs.as_ref() == Some(&inputs) {
+                self.record_work(crate::WorkMetric::OffensiveInputsUnchanged, 1);
                 continue;
+            }
+            if let Some(previous) = &execution.last_inputs {
+                if previous
+                    .cells
+                    .iter()
+                    .zip(&inputs.cells)
+                    .any(|(before, after)| {
+                        before.combat != after.combat || before.enemy != after.enemy
+                    })
+                {
+                    self.record_work(crate::WorkMetric::OffensiveCombatRevisions, 1);
+                }
+                if previous
+                    .units
+                    .iter()
+                    .zip(&inputs.units)
+                    .any(|(before, after)| {
+                        before.ready != after.ready || before.organised != after.organised
+                    })
+                    || previous
+                        .cells
+                        .iter()
+                        .zip(&inputs.cells)
+                        .any(|(before, after)| before.organised_friends != after.organised_friends)
+                {
+                    self.record_work(crate::WorkMetric::OffensiveReadinessRevisions, 1);
+                }
             }
             let affected = self.offensive_execution_affected_units(id);
             self.coordinate_offensive(&plan, &mut execution, &inputs);
