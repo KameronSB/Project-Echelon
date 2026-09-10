@@ -68,7 +68,7 @@ The first vertical slice does not include:
 - Multiplayer.
 - Network transport, save files, runtime Army/Army Group creation, and arbitrary ad hoc command-group creation.
 - Command bonuses and formation-derived combat effects.
-- General operational/strategic AI and battle-plan automation beyond explicit bounded offensive local coordination and defensive frontline deployment/redeployment.
+- General operational/strategic AI and battle-plan automation beyond explicit bounded offensive local coordination, formation operational reserves and shallow secured-breach exploitation, and defensive frontline deployment/redeployment.
 - Final public branding.
 
 Do not implement out-of-scope systems unless explicitly requested.
@@ -125,13 +125,16 @@ ech_mapgen -> ech_core
 - Prefer deterministic algorithms and stable iteration order.
 - Keep formation execution capability-based: use stable `FormationId`, effective operational membership, and explicit participant snapshots rather than nominal echelon or administrative ancestry. Do not silently absorb later attachments into active operations.
 - Retain planner decisions, failed-contact latches, and retry inputs that affect future outcomes in authoritative state and equality/serialization. Disposable caches, frontend polling, render timing, and unordered iteration must never change planning results; preserve the future multiplayer command/state boundary without speculative networking infrastructure.
+- Keep operational reserve identity, breach provenance, commitment envelopes and depth history authoritative. Limited exploitation stays pinned to its original breach; later captures or reactivation must not reset its depth budget. Preserve local responsibility, friendly connection and failed-contact latches.
+- Canonicalise provisional line drawing with exact graph identities before submitting Create/Edit commands. Loop erasure is an authoring operation only; never use it to repair effective frontline projection or weaken final geometry validators.
 - Change player execution policy only through explicit serializable commands. Keep tuning in the simulation's versioned rule policies, never in UI code.
 - Keep enemy strength observation behind a replaceable faction-aware estimator boundary. Reuse actual combat values for estimates; do not introduce a parallel combat-resolution formula.
 - Manual queues override offensive automation in full. Automatic contact failure requires explicit reactivation; posture changes and previously holding participants must not bypass that failed-contact latch.
 - Replace order ownership only after command admission succeeds. In a partially accepted batch, rejected units retain their existing orders and shared-combat ownership so later lifecycle commands can release them correctly.
 - Planner wakeups must cover every authoritative input they consume, including nearby nonparticipants whose readiness affects local support or enemy estimates. Use focused coordinate notifications and input equality instead of global replanning.
 - Measure representative simulation work before optimising it. Compare exact consumed thresholds and combat state, not incidental scheduling revisions; test work bounds and decision equivalence instead of machine-specific timing limits.
-- Publish complete frontline presentation geometry for one committed generation, with shared joins constructed before sector splitting. Rendering and hit tests must consume that same geometry; failed conversion must not silently drop individual edges. Pending projections must not display speculative effective geometry under the previous generation.
+- Publish complete frontline presentation geometry for one committed generation, with shared joins constructed before sector splitting. Rendering and hit tests must consume that same geometry; failed conversion must not silently drop individual edges. Pending projections must not display speculative effective geometry under the previous generation. Retain the last complete committed presentation while replacement is pending, including when paused; a committed unresolved result replaces it with warning geometry. Historical display snapshots must never unblock authoritative planning. Publish generated mesh changes before asset events and visibility evaluation.
+- Participant role highlighting and stable-UnitId selection are client-local operations. Reuse ordinary unit selection without changing membership or administrative parentage; later actions based on those IDs must cross the explicit GameCommand boundary.
 - Diagnostic reads must not run projection, pathfinding or HQ/planner solvers. Work counters and last-solver observations are disposable, never command inputs or retry authority.
 - Publish shared-combat participation and engagement-index changes together. Preserve `validate_combat_indexes()` and check partial routing, support withdrawal, lifecycle cancellation, membership removal, and unrelated combat transitions in focused tests.
 - Test negative coordinates and boundary conditions.

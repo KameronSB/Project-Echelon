@@ -2,10 +2,12 @@
 
 //! Authoritative, engine-independent domain code for Project Echelon.
 
+mod line_authoring;
 mod macro_hex;
 mod map;
 mod micro_hex;
 
+pub use line_authoring::loop_erased_path;
 pub use macro_hex::MacroHexCoord;
 pub use map::{
     DuplicateMicroHexTile, Elevation, MicroHexMap, MicroHexTile, SyntheticMapConfig,

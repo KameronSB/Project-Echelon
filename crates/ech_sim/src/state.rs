@@ -1,5 +1,7 @@
+mod offensive_breakthrough;
 mod offensive_execution;
 mod offensive_planner;
+mod offensive_reserves;
 
 use std::{
     cmp::Reverse,
@@ -1586,6 +1588,24 @@ impl GameState {
     /// unit immediately; movement executes through [`Self::advance_one_tick`].
     pub fn apply_command(&mut self, command: &GameCommand) -> CommandResult {
         match command {
+            GameCommand::SetOffensiveReservePolicy {
+                issuing_faction,
+                plan_id,
+                policy,
+            } => CommandResult::OffensivePlan(self.set_offensive_reserve_policy(
+                *issuing_faction,
+                *plan_id,
+                *policy,
+            )),
+            GameCommand::SetOffensiveExploitationPolicy {
+                issuing_faction,
+                plan_id,
+                policy,
+            } => CommandResult::OffensivePlan(self.set_offensive_exploitation_policy(
+                *issuing_faction,
+                *plan_id,
+                *policy,
+            )),
             GameCommand::SetOffensivePosture {
                 issuing_faction,
                 plan_id,
@@ -2471,6 +2491,26 @@ impl GameState {
             .get(&order_id)
             .filter(|cached| cached.key == key)
             .map(|cached| &cached.result)
+    }
+
+    /// Last complete presentation snapshot, even while reconciliation is pending.
+    /// This is historical geometry, never authority for new operational decisions.
+    /// Explicit source edits/deletion invalidate it; committed unresolved results
+    /// replace resolved history rather than exposing the continuation seed.
+    #[must_use]
+    pub fn last_committed_front_line_presentation(
+        &self,
+        order_id: FrontLineOrderId,
+    ) -> Option<(u64, u64, &EffectiveFrontLineResult)> {
+        let order = self.front_line_order(order_id)?;
+        let committed = self.front_line_projections.get(&order_id)?;
+        (committed.key.order_revision == order.revision()
+            && committed.key.policy_version == order.sector_intent().projection_policy_version())
+        .then_some((
+            committed.key.projection_revision,
+            committed.key.effective_generation,
+            &committed.result,
+        ))
     }
 
     fn commit_front_line_projection(
@@ -7477,6 +7517,7 @@ impl GameState {
             self.control_revision = self.control_revision.saturating_add(1);
             self.schedule_headquarters_affected_by_control_coordinate(destination);
             self.mark_front_lines_affected_by_control_coordinate(destination);
+            self.record_offensive_capture(unit_id, actual_origin, destination, cause);
         }
 
         Ok(UnitEntryResult {
@@ -8805,6 +8846,10 @@ mod elastic_front_line_state_tests {
     include!("state/offensive_attack_override_tests.rs");
     include!("state/offensive_locality_tests.rs");
     include!("state/offensive_performance_tests.rs");
+    include!("state/offensive_reserve_tests.rs");
+    include!("state/offensive_breakthrough_tests.rs");
+    include!("state/offensive_v3_sustained_tests.rs");
+    include!("state/offensive_observation_tests.rs");
     include!("state/headquarters_stabilisation_tests.rs");
     use std::collections::{BTreeMap, BTreeSet};
 

@@ -14,6 +14,7 @@ mod icons;
 
 const COMPACT_TOOLBAR_WIDTH: f32 = 280.0;
 const OFFENSIVE_TOOLBAR_WIDTH: f32 = 424.0;
+const OFFENSIVE_TOOLBAR_HEIGHT: f32 = 192.0;
 const ICON_BUTTON_WIDTH: f32 = 44.0;
 
 const TOOLBAR_LEFT: f32 = 404.0;
@@ -155,7 +156,7 @@ pub(crate) fn cursor_over_toolbar(
             TOOLBAR_LEFT,
             TOOLBAR_BOTTOM,
             toolbar_width(context),
-            TOOLBAR_HEIGHT,
+            toolbar_height(context),
         )
 }
 
@@ -164,6 +165,14 @@ fn toolbar_width(context: ToolbarContext) -> f32 {
         ToolbarContext::FormationSelection => COMPACT_TOOLBAR_WIDTH,
         ToolbarContext::OffensivePlan => OFFENSIVE_TOOLBAR_WIDTH,
         _ => TOOLBAR_WIDTH,
+    }
+}
+
+const fn toolbar_height(context: ToolbarContext) -> f32 {
+    if matches!(context, ToolbarContext::OffensivePlan) {
+        OFFENSIVE_TOOLBAR_HEIGHT
+    } else {
+        TOOLBAR_HEIGHT
     }
 }
 
@@ -180,6 +189,23 @@ enum ToolbarAction {
     CautiousPosture,
     BalancedPosture,
     AggressivePosture,
+    NoReserve,
+    AutoReserve,
+    TenPercentReserve,
+    TwentyPercentReserve,
+    ThirtyPercentReserve,
+    NoExploitation,
+    LimitedExploitation,
+    HighlightAll,
+    HighlightHold,
+    HighlightAttack,
+    HighlightSupport,
+    HighlightReserve,
+    HighlightExploiting,
+    SelectReserveCohort,
+    SelectWaitingReserves,
+    OffensiveDetails,
+
     ExecuteOffensive,
     PauseOffensive,
     ResumeOffensive,
@@ -199,7 +225,7 @@ enum ToolbarAction {
     CloseCombat,
 }
 
-const ACTIONS: [ToolbarAction; 28] = [
+const ACTIONS: [ToolbarAction; 44] = [
     ToolbarAction::Move,
     ToolbarAction::Attack,
     ToolbarAction::Halt,
@@ -211,6 +237,22 @@ const ACTIONS: [ToolbarAction; 28] = [
     ToolbarAction::CautiousPosture,
     ToolbarAction::BalancedPosture,
     ToolbarAction::AggressivePosture,
+    ToolbarAction::NoReserve,
+    ToolbarAction::AutoReserve,
+    ToolbarAction::TenPercentReserve,
+    ToolbarAction::TwentyPercentReserve,
+    ToolbarAction::ThirtyPercentReserve,
+    ToolbarAction::NoExploitation,
+    ToolbarAction::LimitedExploitation,
+    ToolbarAction::HighlightAll,
+    ToolbarAction::HighlightHold,
+    ToolbarAction::HighlightAttack,
+    ToolbarAction::HighlightSupport,
+    ToolbarAction::HighlightReserve,
+    ToolbarAction::HighlightExploiting,
+    ToolbarAction::SelectReserveCohort,
+    ToolbarAction::SelectWaitingReserves,
+    ToolbarAction::OffensiveDetails,
     ToolbarAction::ExecuteOffensive,
     ToolbarAction::PauseOffensive,
     ToolbarAction::ResumeOffensive,
@@ -231,6 +273,67 @@ const ACTIONS: [ToolbarAction; 28] = [
 ];
 
 impl ToolbarAction {
+    const fn role_filter(self) -> Option<crate::offensive::RoleFilter> {
+        use crate::offensive::RoleFilter;
+        match self {
+            Self::HighlightAll => Some(RoleFilter::All),
+            Self::HighlightHold => Some(RoleFilter::Hold),
+            Self::HighlightAttack => Some(RoleFilter::Attack),
+            Self::HighlightSupport => Some(RoleFilter::Support),
+            Self::HighlightReserve => Some(RoleFilter::Reserve),
+            Self::HighlightExploiting => Some(RoleFilter::Exploiting),
+            _ => None,
+        }
+    }
+    const fn role_slot(self) -> Option<u16> {
+        match self {
+            Self::HighlightAll => Some(0),
+            Self::HighlightHold => Some(1),
+            Self::HighlightAttack => Some(2),
+            Self::HighlightSupport => Some(3),
+            Self::HighlightReserve => Some(4),
+            Self::HighlightExploiting => Some(5),
+            Self::SelectReserveCohort => Some(6),
+            Self::SelectWaitingReserves => Some(7),
+            _ => None,
+        }
+    }
+
+    const fn reserve_policy(self) -> Option<ech_sim::OffensiveReservePolicy> {
+        use ech_sim::OffensiveReservePolicy as Policy;
+        match self {
+            Self::NoReserve => Some(Policy::None),
+            Self::AutoReserve => Some(Policy::Auto),
+            Self::TenPercentReserve => Some(Policy::Percent10),
+            Self::TwentyPercentReserve => Some(Policy::Percent20),
+            Self::ThirtyPercentReserve => Some(Policy::Percent30),
+            _ => None,
+        }
+    }
+
+    const fn exploitation_policy(self) -> Option<ech_sim::OffensiveExploitationPolicy> {
+        use ech_sim::OffensiveExploitationPolicy as Policy;
+        match self {
+            Self::NoExploitation => Some(Policy::None),
+            Self::LimitedExploitation => Some(Policy::Limited),
+            _ => None,
+        }
+    }
+
+    const fn policy_slot(self) -> Option<u16> {
+        match self {
+            Self::NoReserve => Some(0),
+            Self::AutoReserve => Some(1),
+            Self::TenPercentReserve => Some(2),
+            Self::TwentyPercentReserve => Some(3),
+            Self::ThirtyPercentReserve => Some(4),
+            Self::NoExploitation => Some(5),
+            Self::LimitedExploitation => Some(6),
+            Self::OffensiveDetails => Some(7),
+            _ => None,
+        }
+    }
+
     const fn posture(self) -> Option<ech_sim::OffensivePosture> {
         use ech_sim::OffensivePosture;
         match self {
@@ -252,6 +355,23 @@ impl ToolbarAction {
             Self::CautiousPosture => "Cautious",
             Self::BalancedPosture => "Balanced",
             Self::AggressivePosture => "Aggressive",
+            Self::NoReserve => "Reserve: None",
+            Self::AutoReserve => "Reserve: Auto",
+            Self::TenPercentReserve => "Reserve: 10%",
+            Self::TwentyPercentReserve => "Reserve: 20%",
+            Self::ThirtyPercentReserve => "Reserve: 30%",
+            Self::NoExploitation => "Exploitation: None",
+            Self::LimitedExploitation => "Exploitation: Limited",
+            Self::HighlightAll => "Highlight All participants",
+            Self::HighlightHold => "Highlight Hold",
+            Self::HighlightAttack => "Highlight Attack",
+            Self::HighlightSupport => "Highlight Support",
+            Self::HighlightReserve => "Highlight Reserve waiting",
+            Self::HighlightExploiting => "Highlight Committed / Exploiting",
+            Self::SelectReserveCohort => "Select Reserve Cohort",
+            Self::SelectWaitingReserves => "Select Uncommitted Reserves",
+            Self::OffensiveDetails => "Next operational detail",
+
             Self::ExecuteOffensive => "Execute",
             Self::PauseOffensive => "Pause",
             Self::ResumeOffensive => "Resume",
@@ -284,6 +404,23 @@ impl ToolbarAction {
             Self::CautiousPosture => Icon::Cautious,
             Self::BalancedPosture => Icon::Balanced,
             Self::AggressivePosture => Icon::Aggressive,
+            Self::NoReserve => Icon::NoReserve,
+            Self::AutoReserve => Icon::AutoReserve,
+            Self::TenPercentReserve => Icon::TenPercentReserve,
+            Self::TwentyPercentReserve => Icon::TwentyPercentReserve,
+            Self::ThirtyPercentReserve => Icon::ThirtyPercentReserve,
+            Self::NoExploitation => Icon::NoExploitation,
+            Self::LimitedExploitation => Icon::LimitedExploitation,
+            Self::HighlightAll => Icon::Role(crate::offensive::RoleFilter::All),
+            Self::HighlightHold => Icon::Role(crate::offensive::RoleFilter::Hold),
+            Self::HighlightAttack => Icon::Role(crate::offensive::RoleFilter::Attack),
+            Self::HighlightSupport => Icon::Role(crate::offensive::RoleFilter::Support),
+            Self::HighlightReserve => Icon::Role(crate::offensive::RoleFilter::Reserve),
+            Self::HighlightExploiting => Icon::Role(crate::offensive::RoleFilter::Exploiting),
+            Self::SelectReserveCohort => Icon::SelectReserves,
+            Self::SelectWaitingReserves => Icon::SelectWaiting,
+            Self::OffensiveDetails => Icon::Details,
+
             Self::ExecuteOffensive => Icon::Execute,
             Self::PauseOffensive => Icon::Pause,
             Self::ResumeOffensive => Icon::Resume,
@@ -343,6 +480,44 @@ impl ToolbarAction {
             }
             Self::AggressivePosture => {
                 "Commits more force at weaker odds and accepts greater exposure; failed contacts still need reactivation."
+            }
+            Self::NoReserve => {
+                "Withhold no operational reserve; all eligible participants remain available for normal local attacks."
+            }
+            Self::AutoReserve => {
+                "Set the operational reserve target from the current posture and eligible participant count. Existing valid selections stay stable."
+            }
+            Self::TenPercentReserve => {
+                "Withhold an operational reserve target of 10% of eligible participants, rounded down while leaving one available."
+            }
+            Self::TwentyPercentReserve => {
+                "Withhold an operational reserve target of 20% of eligible participants, rounded down while leaving one available."
+            }
+            Self::ThirtyPercentReserve => {
+                "Withhold an operational reserve target of 30% of eligible participants, rounded down while leaving one available."
+            }
+            Self::NoExploitation => {
+                "Keep normal coordinated local attacks and the chosen operational reserve. Do not deliberately commit reserves through breakthroughs."
+            }
+            Self::HighlightAll
+            | Self::HighlightHold
+            | Self::HighlightAttack
+            | Self::HighlightSupport
+            | Self::HighlightReserve
+            | Self::HighlightExploiting => {
+                "Toggle local role badges for this plan. Click the current filter again to hide badges. Ordinary unit selection stays unchanged."
+            }
+            Self::SelectReserveCohort => {
+                "Select the current operational reserve cohort, including committed/exploiting and retained halted reserves. Local unit selection only; no orders or formation changes."
+            }
+            Self::SelectWaitingReserves => {
+                "Select only current cohort members with the Reserve waiting role. Local unit selection only."
+            }
+            Self::OffensiveDetails => {
+                "Cycle summary, retained Hold reasons, each breach and each reserve commitment. Shows typed reasons and stable IDs without running planners."
+            }
+            Self::LimitedExploitation => {
+                "Allow selected reserves to exploit a secured local breach within bounded depth and friendly connection rules. Failed contacts still require reactivation."
             }
             Self::ExecuteOffensive => {
                 "Activate bounded offensive movement and attacks on the next simulation tick."
@@ -459,6 +634,32 @@ fn setup_toolbar(mut commands: Commands, theme: Res<crate::ui_theme::Operational
                         disabled_reason: None,
                     },
                     Node {
+                        position_type: if action.policy_slot().is_some()
+                            || action.role_slot().is_some()
+                        {
+                            PositionType::Absolute
+                        } else {
+                            PositionType::Relative
+                        },
+                        left: action.policy_slot().or(action.role_slot()).map_or(
+                            Val::Auto,
+                            |slot| {
+                                px(8.0
+                                    + f32::from(slot) * (ICON_BUTTON_WIDTH + 7.0)
+                                    + if action.policy_slot().is_some() && slot >= 5 {
+                                        6.0
+                                    } else {
+                                        0.0
+                                    })
+                            },
+                        ),
+                        top: if action.role_slot().is_some() {
+                            px(84.0)
+                        } else if action.policy_slot().is_some() {
+                            px(32.0)
+                        } else {
+                            Val::Auto
+                        },
                         width: px(if action.icon().is_some() {
                             ICON_BUTTON_WIDTH
                         } else {
@@ -646,6 +847,8 @@ fn offensive_action_state(
         return (false, false, None);
     };
     let shown = action.posture().is_some()
+        || action.policy_slot().is_some()
+        || action.role_slot().is_some()
         || action == ToolbarAction::CloseOffensive
         || matches!(
             (plan.execution.phase, action),
@@ -1027,6 +1230,7 @@ fn update_toolbar_nodes(
     }
     if let Ok((mut visibility, mut node)) = roots.single_mut() {
         node.width = px(toolbar_width(toolbar.context));
+        node.height = px(toolbar_height(toolbar.context));
         *visibility = if toolbar.context == ToolbarContext::Hidden {
             Visibility::Hidden
         } else {
@@ -1076,11 +1280,28 @@ fn update_toolbar_nodes(
                         |id| simulation.state().offensive_plan_for_source(id).is_some(),
                     )
                 }
+                action if action.role_filter().is_some() => offensive
+                    .as_deref()
+                    .is_some_and(|tool| tool.roles.filter == action.role_filter()),
                 action if action.posture().is_some() => offensive
                     .as_deref()
                     .and_then(|tool| tool.selected)
                     .and_then(|id| simulation.state().offensive_plan(id))
                     .is_some_and(|plan| Some(plan.execution.posture) == action.posture()),
+                action if action.reserve_policy().is_some() => offensive
+                    .as_deref()
+                    .and_then(|tool| tool.selected)
+                    .and_then(|id| simulation.state().offensive_plan(id))
+                    .is_some_and(|plan| {
+                        Some(plan.execution.reserve_policy) == action.reserve_policy()
+                    }),
+                action if action.exploitation_policy().is_some() => offensive
+                    .as_deref()
+                    .and_then(|tool| tool.selected)
+                    .and_then(|id| simulation.state().offensive_plan(id))
+                    .is_some_and(|plan| {
+                        Some(plan.execution.exploitation_policy) == action.exploitation_policy()
+                    }),
                 ToolbarAction::PauseOffensive | ToolbarAction::ResumeOffensive => true,
                 _ => false,
             };
@@ -1270,6 +1491,63 @@ fn handle_toolbar_buttons(
             formations.selected()
         );
         match action {
+            ToolbarAction::HighlightAll
+            | ToolbarAction::HighlightHold
+            | ToolbarAction::HighlightAttack
+            | ToolbarAction::HighlightSupport
+            | ToolbarAction::HighlightReserve
+            | ToolbarAction::HighlightExploiting => {
+                if let (Some(tool), Some(filter)) = (offensive.as_deref_mut(), action.role_filter())
+                {
+                    let plan = tool
+                        .selected
+                        .and_then(|id| simulation.state().offensive_plan(id));
+                    tool.roles.refresh(simulation.state(), plan);
+                    tool.roles.toggle(filter);
+                    tool.revision = tool.revision.saturating_add(1);
+                }
+            }
+            ToolbarAction::SelectReserveCohort | ToolbarAction::SelectWaitingReserves => {
+                if let Some(tool) = offensive.as_deref_mut() {
+                    let plan = tool
+                        .selected
+                        .and_then(|id| simulation.state().offensive_plan(id));
+                    tool.roles.refresh(simulation.state(), plan);
+                    tool.roles.select_reserves(
+                        &mut units,
+                        &simulation,
+                        *action == ToolbarAction::SelectWaitingReserves,
+                    );
+                    formations.clear();
+                    inspector.focus_unit();
+                    *input_mode = ActiveMapTool::None;
+                    // Keep the plan's inspector open for comparing highlight and selection.
+                }
+            }
+            ToolbarAction::OffensiveDetails => {
+                if let Some(tool) = offensive.as_deref_mut() {
+                    tool.detail_page = tool.detail_page.saturating_add(1);
+                    tool.revision = tool.revision.saturating_add(1);
+                }
+            }
+            ToolbarAction::NoReserve
+            | ToolbarAction::AutoReserve
+            | ToolbarAction::TenPercentReserve
+            | ToolbarAction::TwentyPercentReserve
+            | ToolbarAction::ThirtyPercentReserve => {
+                if let (Some(tool), Some(policy)) =
+                    (offensive.as_deref_mut(), action.reserve_policy())
+                {
+                    tool.set_reserve_policy(simulation.state(), &mut queue, policy);
+                }
+            }
+            ToolbarAction::NoExploitation | ToolbarAction::LimitedExploitation => {
+                if let (Some(tool), Some(policy)) =
+                    (offensive.as_deref_mut(), action.exploitation_policy())
+                {
+                    tool.set_exploitation_policy(simulation.state(), &mut queue, policy);
+                }
+            }
             ToolbarAction::CautiousPosture
             | ToolbarAction::BalancedPosture
             | ToolbarAction::AggressivePosture => {
@@ -1489,12 +1767,13 @@ fn update_button_visuals(
         (Without<Button>, Without<ToolbarTooltip>),
     >,
     mut tooltip: Query<
-        (&mut Text, &mut Visibility),
+        (&mut Text, &mut Visibility, &mut Node),
         (With<ToolbarTooltip>, Without<Button>, Without<ToolbarMark>),
     >,
     theme: Res<crate::ui_theme::OperationalUiTheme>,
     time: Res<Time>,
     mut delay: ResMut<ToolbarTooltipDelay>,
+    toolbar: Res<ToolbarState>,
 ) {
     let mut hovered_action = None;
     // Typed action order resolves simultaneous headless/pointer interactions.
@@ -1542,7 +1821,11 @@ fn update_button_visuals(
             Visibility::Hidden
         });
     }
-    if let Ok((mut text, mut visibility)) = tooltip.single_mut() {
+    if let Ok((mut text, mut visibility, mut node)) = tooltip.single_mut() {
+        let bottom = px(toolbar_height(toolbar.context) + 6.0);
+        if node.bottom != bottom {
+            node.bottom = bottom;
+        }
         if delay.hovered != hovered_action.as_ref().map(|(action, _)| *action) {
             delay.hovered = hovered_action.as_ref().map(|(action, _)| *action);
             delay.elapsed = std::time::Duration::ZERO;

@@ -47,6 +47,112 @@ fn icon_toolbar_app() -> (App, ech_sim::OffensivePlanId) {
 }
 
 #[test]
+fn role_buttons_highlight_select_and_inspect_without_queueing_commands() {
+    let (mut app, id) = icon_toolbar_app();
+    interact_icon(&mut app, ToolbarAction::OffensiveLine, Interaction::Pressed);
+    {
+        let mut sim = app.world_mut().resource_mut::<SimulationResource>();
+        sim.apply_command(&GameCommand::SetOffensiveReservePolicy {
+            issuing_faction: FactionId::SideA,
+            plan_id: id,
+            policy: ech_sim::OffensiveReservePolicy::Percent20,
+        });
+        sim.apply_command(&GameCommand::SetOffensiveExecution {
+            issuing_faction: FactionId::SideA,
+            plan_id: id,
+            action: ech_sim::OffensiveExecutionAction::Execute,
+        });
+        sim.advance_one_tick();
+    }
+    let state = app.world().resource::<SimulationResource>().state().clone();
+    let work = state.work_diagnostics();
+    let cohort = state
+        .offensive_plan(id)
+        .unwrap()
+        .execution
+        .reserves
+        .selected
+        .iter()
+        .copied()
+        .collect::<Vec<_>>();
+    assert!(!cohort.is_empty());
+    for action in [
+        ToolbarAction::HighlightAll,
+        ToolbarAction::HighlightHold,
+        ToolbarAction::HighlightAttack,
+        ToolbarAction::HighlightSupport,
+        ToolbarAction::HighlightReserve,
+        ToolbarAction::HighlightExploiting,
+    ] {
+        interact_icon(&mut app, action, Interaction::Hovered);
+        interact_icon(&mut app, action, Interaction::Pressed);
+        assert_eq!(
+            app.world()
+                .resource::<crate::offensive::OffensiveTool>()
+                .roles
+                .filter,
+            action.role_filter()
+        );
+        assert!(app.world().resource::<MapSelection>().units().is_empty());
+        interact_icon(&mut app, action, Interaction::Hovered);
+        interact_icon(&mut app, action, Interaction::Pressed);
+        assert_eq!(
+            app.world()
+                .resource::<crate::offensive::OffensiveTool>()
+                .roles
+                .filter,
+            None
+        );
+    }
+    interact_icon(
+        &mut app,
+        ToolbarAction::SelectReserveCohort,
+        Interaction::Pressed,
+    );
+    assert_eq!(
+        app.world()
+            .resource::<MapSelection>()
+            .units()
+            .iter()
+            .collect::<Vec<_>>(),
+        cohort
+    );
+    interact_icon(
+        &mut app,
+        ToolbarAction::SelectWaitingReserves,
+        Interaction::Pressed,
+    );
+    assert_eq!(
+        app.world()
+            .resource::<MapSelection>()
+            .units()
+            .iter()
+            .collect::<Vec<_>>(),
+        cohort
+    );
+    interact_icon(
+        &mut app,
+        ToolbarAction::OffensiveDetails,
+        Interaction::Pressed,
+    );
+    assert_eq!(
+        app.world()
+            .resource::<crate::offensive::OffensiveTool>()
+            .detail_page,
+        1
+    );
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+    assert_eq!(app.world().resource::<SimulationResource>().state(), &state);
+    assert_eq!(
+        app.world()
+            .resource::<SimulationResource>()
+            .state()
+            .work_diagnostics(),
+        work
+    );
+}
+
+#[test]
 fn posture_icons_queue_typed_commands_and_hover_never_changes_authority() {
     let (mut app, id) = icon_toolbar_app();
     interact_icon(&mut app, ToolbarAction::OffensiveLine, Interaction::Pressed);
@@ -104,6 +210,177 @@ fn posture_icons_queue_typed_commands_and_hover_never_changes_authority() {
         ToolbarAction::BalancedPosture.icon(),
         ToolbarAction::AggressivePosture.icon()
     );
+}
+
+#[test]
+fn reserve_and_exploitation_icons_queue_exact_policies_without_frontend_mutation() {
+    let (mut app, id) = icon_toolbar_app();
+    interact_icon(&mut app, ToolbarAction::OffensiveLine, Interaction::Pressed);
+    for action in [
+        ToolbarAction::NoReserve,
+        ToolbarAction::AutoReserve,
+        ToolbarAction::TenPercentReserve,
+        ToolbarAction::TwentyPercentReserve,
+        ToolbarAction::ThirtyPercentReserve,
+        ToolbarAction::NoExploitation,
+        ToolbarAction::LimitedExploitation,
+    ] {
+        let before = app.world().resource::<SimulationResource>().state().clone();
+        let work = before.work_diagnostics();
+        interact_icon(&mut app, action, Interaction::Hovered);
+        for _ in 0..5 {
+            app.update();
+        }
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
+        assert_eq!(
+            app.world()
+                .resource::<SimulationResource>()
+                .state()
+                .work_diagnostics(),
+            work
+        );
+        assert!(
+            app.world_mut()
+                .resource_mut::<CommandQueue>()
+                .drain()
+                .is_empty()
+        );
+        let tooltip = app
+            .world_mut()
+            .query_filtered::<&Text, With<ToolbarTooltip>>()
+            .single(app.world())
+            .unwrap();
+        assert!(tooltip.contains(action.label()));
+        interact_icon(&mut app, action, Interaction::Pressed);
+        let commands = app.world_mut().resource_mut::<CommandQueue>().drain();
+        let expected = if let Some(policy) = action.reserve_policy() {
+            GameCommand::SetOffensiveReservePolicy {
+                issuing_faction: FactionId::SideA,
+                plan_id: id,
+                policy,
+            }
+        } else {
+            GameCommand::SetOffensiveExploitationPolicy {
+                issuing_faction: FactionId::SideA,
+                plan_id: id,
+                policy: action.exploitation_policy().unwrap(),
+            }
+        };
+        assert_eq!(commands, [expected]);
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
+        app.world_mut()
+            .resource_mut::<SimulationResource>()
+            .apply_command(&commands[0]);
+        app.update();
+        let button = icon_button(&mut app, action);
+        assert!(
+            app.world()
+                .get::<ToolbarButtonState>(button)
+                .unwrap()
+                .selected
+        );
+        assert!(
+            app.world_mut()
+                .query::<(&ChildOf, &ToolbarMark, &Visibility)>()
+                .iter(app.world())
+                .any(|(parent, mark, visibility)| parent.parent() == button
+                    && matches!(mark, ToolbarMark::Selected)
+                    && *visibility == Visibility::Inherited)
+        );
+    }
+    assert_ne!(
+        ToolbarAction::AutoReserve.icon(),
+        ToolbarAction::NoReserve.icon()
+    );
+    assert_ne!(
+        ToolbarAction::NoExploitation.icon(),
+        ToolbarAction::LimitedExploitation.icon()
+    );
+}
+
+#[test]
+fn offensive_policy_row_fits_toolbar_and_scaled_pointer_boundary() {
+    let (mut app, _) = icon_toolbar_app();
+    interact_icon(&mut app, ToolbarAction::OffensiveLine, Interaction::Pressed);
+    // The fixture applies button actions after its node refresh.
+    app.update();
+    let root = app
+        .world_mut()
+        .query_filtered::<&Node, With<ToolbarRoot>>()
+        .single(app.world())
+        .unwrap();
+    assert_eq!(root.width, px(OFFENSIVE_TOOLBAR_WIDTH));
+    assert_eq!(root.height, px(OFFENSIVE_TOOLBAR_HEIGHT));
+    for action in ACTIONS
+        .into_iter()
+        .filter(|action| action.policy_slot().is_some() || action.role_slot().is_some())
+    {
+        let button = icon_button(&mut app, action);
+        let node = app.world().get::<Node>(button).unwrap();
+        assert_eq!(node.position_type, PositionType::Absolute);
+        let (Val::Px(left), Val::Px(top), Val::Px(width), Val::Px(height)) =
+            (node.left, node.top, node.width, node.height)
+        else {
+            panic!("policy bounds are authored pixels");
+        };
+        assert!(left >= 8. && left + width <= OFFENSIVE_TOOLBAR_WIDTH - 8.);
+        assert!(top >= 24. && top + height <= OFFENSIVE_TOOLBAR_HEIGHT - 50.);
+        for scale in [0.75, 1., 2.] {
+            let ui = crate::ui_theme::UiScaleContext::new(Vec2::new(1920., 1080.) * scale, scale);
+            let centre = ui
+                .ui_to_screen(Vec2::new(
+                    TOOLBAR_LEFT + left + width * 0.5,
+                    1080. - TOOLBAR_BOTTOM - OFFENSIVE_TOOLBAR_HEIGHT + top + height * 0.5,
+                ))
+                .unwrap();
+            assert!(cursor_over_toolbar(
+                Some(centre),
+                ui,
+                ToolbarContext::OffensivePlan
+            ));
+            let above = ui
+                .ui_to_screen(Vec2::new(
+                    TOOLBAR_LEFT + 20.,
+                    1080. - TOOLBAR_BOTTOM - OFFENSIVE_TOOLBAR_HEIGHT - 1.,
+                ))
+                .unwrap();
+            assert!(!cursor_over_toolbar(
+                Some(above),
+                ui,
+                ToolbarContext::OffensivePlan
+            ));
+        }
+    }
+    let tooltip_node = app
+        .world_mut()
+        .query_filtered::<&Node, With<ToolbarTooltip>>()
+        .single(app.world())
+        .unwrap();
+    assert_eq!(tooltip_node.bottom, px(OFFENSIVE_TOOLBAR_HEIGHT + 6.));
+    interact_icon(&mut app, ToolbarAction::EditOffensive, Interaction::Pressed);
+    app.update();
+    for action in ACTIONS
+        .into_iter()
+        .filter(|action| action.policy_slot().is_some() || action.role_slot().is_some())
+    {
+        let button = icon_button(&mut app, action);
+        assert_eq!(
+            app.world().get::<Visibility>(button),
+            Some(&Visibility::Hidden)
+        );
+        assert!(
+            !app.world()
+                .get::<ToolbarButtonState>(button)
+                .unwrap()
+                .enabled
+        );
+    }
 }
 
 fn icon_button(app: &mut App, action: ToolbarAction) -> Entity {

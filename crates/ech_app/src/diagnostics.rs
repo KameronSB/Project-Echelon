@@ -28,10 +28,12 @@ struct WorkReadout {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct DiagnosticStamp {
     tick: u64,
+    offensive: Option<ech_sim::OffensivePlanId>,
     formation: Option<ech_sim::FormationId>,
     revisions: [u64; 8],
     hq_order: Option<(ech_sim::UnitId, u64, ech_sim::OrderStatus)>,
     work: SimulationWorkDiagnostics,
+    role_cache: Option<(u64, u64)>,
     rendering: Option<crate::frontline::FrontLineRenderDiagnostics>,
 }
 
@@ -62,6 +64,7 @@ fn setup(mut commands: Commands) {
 fn update(
     simulation: Res<SimulationResource>,
     selection: Res<FormationSelection>,
+    offensive: Option<Res<crate::offensive::OffensiveTool>>,
     rendering: Option<Res<crate::frontline::FrontLineRenderDiagnostics>>,
     mut readouts: Query<(&Visibility, &mut Text, &mut WorkReadout)>,
 ) {
@@ -74,6 +77,7 @@ fn update(
         let totals = state.work_diagnostics();
         let key = DiagnosticStamp {
             tick,
+            offensive: offensive.as_deref().and_then(|tool| tool.selected),
             formation: selection.selected(),
             revisions: [
                 state.control_revision(),
@@ -95,6 +99,9 @@ fn update(
                         .map(|order| (id, order.revision(), order.status()))
                 }),
             work: totals,
+            role_cache: offensive
+                .as_deref()
+                .map(|tool| (tool.roles.rebuilds, tool.roles.changed_entries)),
             rendering: rendering.as_deref().copied(),
         };
         if readout.displayed == Some(key) {
@@ -111,6 +118,29 @@ fn update(
             .completed
             .unwrap_or((elapsed, totals.since(baseline)));
         let mut value = format_work(ticks, work);
+        if let Some(plan) = offensive
+            .as_deref()
+            .and_then(|tool| tool.selected)
+            .and_then(|id| state.offensive_plan(id))
+        {
+            value.push_str(&format!(
+                "\n\nOffensive {} | reserve {}: {}/{} target | exploitation {}",
+                plan.id,
+                crate::offensive::reserve_policy_label(plan.execution.reserve_policy),
+                plan.execution.reserves.selected.len(),
+                plan.execution.reserves.target,
+                crate::offensive::exploitation_policy_label(plan.execution.exploitation_policy)
+            ));
+            value.push_str(&crate::offensive::breakthrough_summary_text(
+                &plan.execution,
+            ));
+        }
+        if let Some(tool) = offensive.as_deref() {
+            value.push_str(&format!(
+                "\nRole cache: {} rebuilds | {} changed entries",
+                tool.roles.rebuilds, tool.roles.changed_entries
+            ));
+        }
         if let Some(rendering) = rendering.as_deref() {
             value.push_str(&format!(
                 "\nFront render totals: geometry {} | meshes {} | markers {}",
@@ -118,6 +148,7 @@ fn update(
                 rendering.line_mesh_rebuilds,
                 rendering.marker_rebuilds
             ));
+            value.push_str(&format!("\nFront pending retained {} | conversion failures {}\nLayers enabled {} | camera-visible {}", rendering.pending_retained, rendering.conversion_failures, rendering.visible_layers, rendering.camera_visible_layers));
         }
         if let Some(diagnostic) = selection
             .selected()
@@ -152,7 +183,7 @@ fn update(
 
 fn format_work(ticks: u64, d: SimulationWorkDiagnostics) -> String {
     format!(
-        "Simulation work / {ticks} ticks (64-tick samples)\nPlans {} | revisions {} | participants {}\nTargets {} | groups {} | estimates friendly/enemy {}/{}\nCohesion {} | paths {} | visited nodes {}\nIntent writes {} | retained {} | unchanged inputs {}\nRevision causes: combat {} | readiness {}\nFront projections {} | candidates {} | distances {}\nHQ solves {} | candidates {} | routes {}",
+        "Simulation work / {ticks} ticks (64-tick samples)\nPlans {} | revisions {} | participants {}\nTargets {} | groups {} | estimates friendly/enemy {}/{}\nCohesion {} | paths {} | visited nodes {}\nIntent writes {} | retained {} | unchanged inputs {}\nRevision causes: combat {} | readiness {}\nFront projections {} | candidates {} | distances {}\nHQ solves {} | candidates {} | routes {}\nReserve selections {} | role writes {}\nBreach evaluations {} | revisions {} | connection searches/nodes {}/{}\nExploitation reconsidered {} | commits {} | paths {}",
         d.offensive_plans_reconsidered,
         d.offensive_planner_revisions,
         d.offensive_participants_reconsidered,
@@ -173,13 +204,130 @@ fn format_work(ticks: u64, d: SimulationWorkDiagnostics) -> String {
         d.front_line_deviation_comparisons,
         d.headquarters_solves,
         d.headquarters_candidates,
-        d.headquarters_routes
+        d.headquarters_routes,
+        d.offensive_reserve_selections,
+        d.offensive_reserve_role_writes,
+        d.offensive_breach_evaluations,
+        d.offensive_breach_revisions,
+        d.offensive_breach_connection_searches,
+        d.offensive_breach_connection_nodes,
+        d.offensive_exploitation_reconsiderations,
+        d.offensive_exploitation_commits,
+        d.offensive_exploitation_path_requests
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selected_offensive_policies_refresh_without_ticks_or_planner_work() {
+        use ech_sim::{CommandResult, FactionId, FormationId, GameCommand};
+        let mut simulation = SimulationResource::provisional();
+        let edge = simulation
+            .state()
+            .territorial_boundary(FactionId::SideA)
+            .edges()[0];
+        let CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::Created {
+            order_id,
+            ..
+        }) = simulation.apply_command(&GameCommand::CreateFrontLineOrder {
+            issuing_faction: FactionId::SideA,
+            commanding_formation: FormationId::new(100),
+            edges: vec![edge],
+        })
+        else {
+            panic!("valid source should be created");
+        };
+        let CommandResult::OffensivePlan(ech_sim::OffensivePlanCommandResult::Created(plan_id)) =
+            simulation.apply_command(&GameCommand::CreateOffensivePlan {
+                issuing_faction: FactionId::SideA,
+                source: order_id,
+                objective_cells: vec![
+                    ech_core::MicroHexCoord::new(4, 0),
+                    ech_core::MicroHexCoord::new(4, 1),
+                ],
+            })
+        else {
+            panic!("valid objective should be created");
+        };
+        let tick = simulation.clock().elapsed();
+        let mut app = App::new();
+        app.insert_resource(simulation)
+            .init_resource::<FormationSelection>()
+            .init_resource::<crate::offensive::OffensiveTool>()
+            .add_plugins(WorkDiagnosticsPlugin);
+        app.update();
+        let entity = app
+            .world_mut()
+            .query_filtered::<Entity, With<WorkReadout>>()
+            .single(app.world())
+            .unwrap();
+        *app.world_mut().get_mut::<Visibility>(entity).unwrap() = Visibility::Visible;
+        app.world_mut()
+            .resource_mut::<crate::offensive::OffensiveTool>()
+            .selected = Some(plan_id);
+        app.update();
+        let initial = app.world().get::<Text>(entity).unwrap();
+        assert!(initial.contains("reserve Auto: 0/0 target | exploitation None"));
+        assert!(initial.contains("Breaches: 0 candidate | 0 secured"));
+        for command in [
+            GameCommand::SetOffensiveReservePolicy {
+                issuing_faction: FactionId::SideA,
+                plan_id,
+                policy: ech_sim::OffensiveReservePolicy::Percent20,
+            },
+            GameCommand::SetOffensiveExploitationPolicy {
+                issuing_faction: FactionId::SideA,
+                plan_id,
+                policy: ech_sim::OffensiveExploitationPolicy::Limited,
+            },
+        ] {
+            assert!(
+                matches!(app.world_mut().resource_mut::<SimulationResource>().apply_command(&command),
+                CommandResult::OffensivePlan(ech_sim::OffensivePlanCommandResult::PolicyChanged(id)) if id == plan_id)
+            );
+        }
+        let authority = app.world().resource::<SimulationResource>().state().clone();
+        let counts = authority.work_diagnostics();
+        for _ in 0..20 {
+            app.update();
+        }
+        let refreshed = app.world().get::<Text>(entity).unwrap();
+        assert!(refreshed.contains("reserve 20%: 0/0 target | exploitation Limited"));
+        assert!(refreshed.contains("Reserve selections 0 | role writes 0"));
+        assert!(refreshed.contains("Breach evaluations 0 | revisions 0"));
+        assert!(refreshed.contains("Exploitation reconsidered 0 | commits 0 | paths 0"));
+        assert_eq!(
+            app.world()
+                .resource::<SimulationResource>()
+                .clock()
+                .elapsed(),
+            tick
+        );
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &authority
+        );
+        assert_eq!(
+            app.world()
+                .resource::<SimulationResource>()
+                .state()
+                .work_diagnostics(),
+            counts
+        );
+        app.world_mut()
+            .resource_mut::<crate::offensive::OffensiveTool>()
+            .selected = None;
+        app.update();
+        assert!(
+            !app.world()
+                .get::<Text>(entity)
+                .unwrap()
+                .contains(" target | exploitation")
+        );
+    }
 
     #[test]
     fn paused_commands_and_render_changes_refresh_diagnostics() {

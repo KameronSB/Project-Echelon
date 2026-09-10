@@ -6,6 +6,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// too, so keep frontend queries outside a measured simulation-only interval.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct SimulationWorkDiagnostics {
+    pub offensive_breach_connection_searches: u64,
+    pub offensive_breach_connection_nodes: u64,
+    pub offensive_reserve_selections: u64,
+    pub offensive_reserve_role_writes: u64,
+    pub offensive_breach_evaluations: u64,
+    pub offensive_breach_revisions: u64,
+    pub offensive_exploitation_reconsiderations: u64,
+    pub offensive_exploitation_commits: u64,
+    pub offensive_exploitation_path_requests: u64,
+
     pub offensive_route_proposals_reused: u64,
     /// Exact geometric distance evaluations; excludes comparisons of cached distances.
     pub front_line_deviation_comparisons: u64,
@@ -44,6 +54,34 @@ impl SimulationWorkDiagnostics {
     #[must_use]
     pub fn since(self, earlier: Self) -> Self {
         Self {
+            offensive_breach_connection_searches: self
+                .offensive_breach_connection_searches
+                .saturating_sub(earlier.offensive_breach_connection_searches),
+            offensive_breach_connection_nodes: self
+                .offensive_breach_connection_nodes
+                .saturating_sub(earlier.offensive_breach_connection_nodes),
+            offensive_reserve_selections: self
+                .offensive_reserve_selections
+                .saturating_sub(earlier.offensive_reserve_selections),
+            offensive_reserve_role_writes: self
+                .offensive_reserve_role_writes
+                .saturating_sub(earlier.offensive_reserve_role_writes),
+            offensive_breach_evaluations: self
+                .offensive_breach_evaluations
+                .saturating_sub(earlier.offensive_breach_evaluations),
+            offensive_breach_revisions: self
+                .offensive_breach_revisions
+                .saturating_sub(earlier.offensive_breach_revisions),
+            offensive_exploitation_reconsiderations: self
+                .offensive_exploitation_reconsiderations
+                .saturating_sub(earlier.offensive_exploitation_reconsiderations),
+            offensive_exploitation_commits: self
+                .offensive_exploitation_commits
+                .saturating_sub(earlier.offensive_exploitation_commits),
+            offensive_exploitation_path_requests: self
+                .offensive_exploitation_path_requests
+                .saturating_sub(earlier.offensive_exploitation_path_requests),
+
             offensive_route_proposals_reused: self
                 .offensive_route_proposals_reused
                 .saturating_sub(earlier.offensive_route_proposals_reused),
@@ -142,6 +180,16 @@ impl SimulationWorkDiagnostics {
 }
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum WorkMetric {
+    OffensiveBreachConnectionSearches,
+    OffensiveBreachConnectionNodes,
+    OffensiveReserveSelections,
+    OffensiveReserveRoleWrites,
+    OffensiveBreachEvaluations,
+    OffensiveBreachRevisions,
+    OffensiveExploitationReconsiderations,
+    OffensiveExploitationCommits,
+    OffensiveExploitationPathRequests,
+
     OffensiveRouteProposalsReused,
     FrontLineDeviationComparisons,
     FrontLineCandidatePaths,
@@ -202,6 +250,33 @@ impl WorkCounters {
     }
     pub(crate) fn snapshot(&self) -> SimulationWorkDiagnostics {
         SimulationWorkDiagnostics {
+            offensive_breach_connection_searches: self.counts
+                [WorkMetric::OffensiveBreachConnectionSearches as usize]
+                .load(Ordering::Relaxed),
+            offensive_breach_connection_nodes: self.counts
+                [WorkMetric::OffensiveBreachConnectionNodes as usize]
+                .load(Ordering::Relaxed),
+            offensive_reserve_selections: self.counts
+                [WorkMetric::OffensiveReserveSelections as usize]
+                .load(Ordering::Relaxed),
+            offensive_reserve_role_writes: self.counts
+                [WorkMetric::OffensiveReserveRoleWrites as usize]
+                .load(Ordering::Relaxed),
+            offensive_breach_evaluations: self.counts
+                [WorkMetric::OffensiveBreachEvaluations as usize]
+                .load(Ordering::Relaxed),
+            offensive_breach_revisions: self.counts[WorkMetric::OffensiveBreachRevisions as usize]
+                .load(Ordering::Relaxed),
+            offensive_exploitation_reconsiderations: self.counts
+                [WorkMetric::OffensiveExploitationReconsiderations as usize]
+                .load(Ordering::Relaxed),
+            offensive_exploitation_commits: self.counts
+                [WorkMetric::OffensiveExploitationCommits as usize]
+                .load(Ordering::Relaxed),
+            offensive_exploitation_path_requests: self.counts
+                [WorkMetric::OffensiveExploitationPathRequests as usize]
+                .load(Ordering::Relaxed),
+
             offensive_route_proposals_reused: self.counts
                 [WorkMetric::OffensiveRouteProposalsReused as usize]
                 .load(Ordering::Relaxed),

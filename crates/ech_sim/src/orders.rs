@@ -12,6 +12,16 @@ use crate::{
 /// Authoritative movement intent shared by human and future AI callers.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum GameCommand {
+    SetOffensiveReservePolicy {
+        issuing_faction: FactionId,
+        plan_id: crate::OffensivePlanId,
+        policy: crate::OffensiveReservePolicy,
+    },
+    SetOffensiveExploitationPolicy {
+        issuing_faction: FactionId,
+        plan_id: crate::OffensivePlanId,
+        policy: crate::OffensiveExploitationPolicy,
+    },
     SetOffensivePosture {
         issuing_faction: FactionId,
         plan_id: crate::OffensivePlanId,

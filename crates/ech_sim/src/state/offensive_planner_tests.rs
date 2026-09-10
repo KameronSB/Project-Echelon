@@ -56,6 +56,7 @@ fn v2_fixture(defenders: usize) -> (GameState, OffensivePlanId) {
     let source = create_front_line(&mut state);
     advance_execution_ticks(&mut state, 60);
     let id = create_objective(&mut state, source);
+    use_v2_reserve_baseline(&mut state, id);
     for n in 0..defenders {
         state
             .insert_unit(Unit::new(

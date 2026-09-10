@@ -37,6 +37,7 @@ impl Plugin for OperationalUiPlugin {
                     update_selection_readiness_cache,
                     update_inspector,
                     update_inspector_bars,
+                    update_inspector_layout,
                 )
                     .chain(),
             );
@@ -226,6 +227,9 @@ struct InspectorOrganisationFill;
 
 #[derive(Component)]
 struct PortraitPlaceholder;
+
+#[derive(Component)]
+struct InspectorReadinessDecoration;
 
 /// Marks optional development diagnostics controlled by F3.
 #[derive(Component)]
@@ -487,6 +491,7 @@ fn spawn_inspector_bar<M: Component>(
     theme: &crate::ui_theme::OperationalUiTheme,
 ) {
     panel.spawn((
+        InspectorReadinessDecoration,
         Text::new(label),
         TextFont {
             font_size: FontSize::Px(11.0),
@@ -502,6 +507,7 @@ fn spawn_inspector_bar<M: Component>(
     ));
     panel
         .spawn((
+            InspectorReadinessDecoration,
             Node {
                 position_type: PositionType::Absolute,
                 left: px(112.0),
@@ -955,6 +961,46 @@ fn cached_front_line_sector_text(
         }
     }
     cache.sector_text.clone()
+}
+
+#[allow(clippy::type_complexity)]
+fn update_inspector_layout(
+    toolbar: Option<Res<crate::toolbar::ToolbarState>>,
+    mut text: Query<&mut Node, With<InspectorText>>,
+    mut decorations: Query<
+        &mut Visibility,
+        Or<(
+            With<PortraitPlaceholder>,
+            With<InspectorReadinessDecoration>,
+        )>,
+    >,
+) {
+    let offensive = toolbar
+        .as_deref()
+        .is_some_and(|toolbar| toolbar.context() == crate::toolbar::ToolbarContext::OffensivePlan);
+    if let Ok(mut node) = text.single_mut() {
+        let (left, width, height) = if offensive {
+            (10.0, INSPECTOR_WIDTH - 20.0, 310.0)
+        } else {
+            (76.0, 312.0, 245.0)
+        };
+        if node.left != px(left) {
+            node.left = px(left);
+        }
+        if node.width != px(width) {
+            node.width = px(width);
+        }
+        if node.max_height != px(height) {
+            node.max_height = px(height);
+        }
+    }
+    for mut visibility in &mut decorations {
+        visibility.set_if_neq(if offensive {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        });
+    }
 }
 
 fn derive_front_line_sector_text(
@@ -1520,6 +1566,61 @@ mod tests {
     }
 
     #[test]
+    fn offensive_inspector_uses_panel_bounds_and_restores_other_contexts() {
+        let mut app = App::new();
+        app.insert_resource(crate::ui_theme::OperationalUiTheme::default())
+            .init_resource::<crate::toolbar::ToolbarState>()
+            .add_systems(Startup, setup_operational_ui)
+            .add_systems(Update, update_inspector_layout);
+        app.world_mut()
+            .resource_mut::<crate::toolbar::ToolbarState>()
+            .activate(crate::toolbar::ToolbarContext::OffensivePlan);
+        app.update();
+        let text = app
+            .world_mut()
+            .query_filtered::<&Node, With<InspectorText>>()
+            .single(app.world())
+            .unwrap();
+        assert_eq!(text.left, px(10.));
+        assert_eq!(text.width, px(INSPECTOR_WIDTH - 20.));
+        assert_eq!(text.max_height, px(310.));
+        assert_eq!(
+            app.world_mut()
+                .query_filtered::<&Visibility, Or<(
+                    With<PortraitPlaceholder>,
+                    With<InspectorReadinessDecoration>
+                )>>()
+                .iter(app.world())
+                .copied()
+                .collect::<Vec<_>>(),
+            [Visibility::Hidden; 5]
+        );
+        app.world_mut()
+            .resource_mut::<crate::toolbar::ToolbarState>()
+            .activate(crate::toolbar::ToolbarContext::FormationSelection);
+        app.update();
+        let text = app
+            .world_mut()
+            .query_filtered::<&Node, With<InspectorText>>()
+            .single(app.world())
+            .unwrap();
+        assert_eq!(text.left, px(76.));
+        assert_eq!(text.width, px(312.));
+        assert_eq!(text.max_height, px(245.));
+        assert_eq!(
+            app.world_mut()
+                .query_filtered::<&Visibility, Or<(
+                    With<PortraitPlaceholder>,
+                    With<InspectorReadinessDecoration>
+                )>>()
+                .iter(app.world())
+                .copied()
+                .collect::<Vec<_>>(),
+            [Visibility::Inherited; 5]
+        );
+    }
+
+    #[test]
     fn frontline_inspector_exposes_the_typed_unresolved_reason() {
         let mut state = build_provisional_scenario(
             generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap(),
@@ -1785,7 +1886,7 @@ mod tests {
         );
         assert!(cache.output.contains("PENDING"));
         assert!(cache.assigned_ids.is_empty());
-        assert_eq!(projections.recomputation_count(), 2);
+        assert_eq!(projections.recomputation_count(), 1);
         state.advance_one_tick();
         let _ = cached_front_line_inspector_text(
             &state,
@@ -1797,7 +1898,7 @@ mod tests {
         );
         assert_eq!(cache.rebuild_count, 3);
         assert_eq!(cache.sector_rebuild_count, 2);
-        assert_eq!(projections.recomputation_count(), 3);
+        assert_eq!(projections.recomputation_count(), 2);
         assert!(!cache.output.contains("PENDING"));
     }
 

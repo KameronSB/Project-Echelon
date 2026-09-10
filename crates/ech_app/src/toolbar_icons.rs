@@ -3,6 +3,10 @@ use bevy::{prelude::*, ui::FocusPolicy};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum CommandIcon {
+    Role(crate::offensive::RoleFilter),
+    SelectReserves,
+    SelectWaiting,
+    Details,
     Units,
     Corps,
     Front,
@@ -10,6 +14,13 @@ pub(super) enum CommandIcon {
     Cautious,
     Balanced,
     Aggressive,
+    NoReserve,
+    AutoReserve,
+    TenPercentReserve,
+    TwentyPercentReserve,
+    ThirtyPercentReserve,
+    NoExploitation,
+    LimitedExploitation,
     Execute,
     Pause,
     Resume,
@@ -33,6 +44,125 @@ impl CommandIcon {
             ]);
         };
         match self {
+            Self::Role(role) => {
+                use crate::offensive::RoleFilter;
+                // A corner frame means highlight; internal strokes give role identity.
+                lines.extend([
+                    (2., 8., 2., 2.),
+                    (2., 2., 8., 2.),
+                    (20., 26., 26., 26.),
+                    (26., 26., 26., 20.),
+                ]);
+                lines.extend(match role {
+                    RoleFilter::All => vec![
+                        (7., 7., 21., 21.),
+                        (7., 21., 21., 7.),
+                        (14., 5., 14., 23.),
+                        (5., 14., 23., 14.),
+                    ],
+                    RoleFilter::Hold => {
+                        vec![(8., 6., 8., 22.), (20., 6., 20., 22.), (8., 14., 20., 14.)]
+                    }
+                    RoleFilter::Attack => vec![
+                        (8., 22., 14., 6.),
+                        (14., 6., 20., 22.),
+                        (10., 16., 18., 16.),
+                    ],
+                    RoleFilter::Support => vec![
+                        (20., 6., 8., 6.),
+                        (8., 6., 8., 14.),
+                        (8., 14., 20., 14.),
+                        (20., 14., 20., 22.),
+                        (20., 22., 8., 22.),
+                    ],
+                    RoleFilter::Reserve => vec![
+                        (8., 22., 8., 6.),
+                        (8., 6., 20., 6.),
+                        (20., 6., 20., 14.),
+                        (20., 14., 8., 14.),
+                        (12., 14., 20., 22.),
+                    ],
+                    RoleFilter::Exploiting => vec![
+                        (20., 6., 8., 6.),
+                        (8., 6., 8., 22.),
+                        (8., 22., 20., 22.),
+                        (8., 14., 18., 14.),
+                    ],
+                });
+            }
+            Self::SelectReserves | Self::SelectWaiting => {
+                rectangle(3., 3., 15., 11.);
+                if self == Self::SelectReserves {
+                    rectangle(7., 7., 15., 11.);
+                }
+                lines.extend([
+                    (15., 14., 16., 26.),
+                    (15., 14., 26., 20.),
+                    (26., 20., 16., 26.),
+                ]);
+            }
+            Self::Details => {
+                rectangle(4., 3., 20., 22.);
+                lines.extend([(8., 8., 20., 8.), (8., 13., 17., 13.), (8., 18., 14., 18.)]);
+            }
+            Self::NoReserve
+            | Self::AutoReserve
+            | Self::TenPercentReserve
+            | Self::TwentyPercentReserve
+            | Self::ThirtyPercentReserve => {
+                rectangle(3., 4., 18., 10.);
+                lines.extend([(7., 2., 25., 2.), (25., 2., 25., 11.)]);
+                match self {
+                    Self::NoReserve => lines.extend([(8., 18., 20., 26.), (8., 26., 20., 18.)]),
+                    Self::AutoReserve => lines.extend([
+                        (8., 26., 14., 17.),
+                        (14., 17., 20., 26.),
+                        (11., 22., 17., 22.),
+                    ]),
+                    _ => {
+                        lines.extend([
+                            (18., 18., 24., 18.),
+                            (24., 18., 24., 26.),
+                            (24., 26., 18., 26.),
+                            (18., 26., 18., 18.),
+                        ]);
+                        match self {
+                            Self::TenPercentReserve => lines.extend([
+                                (7., 20., 11., 18.),
+                                (11., 18., 11., 26.),
+                                (7., 26., 15., 26.),
+                            ]),
+                            Self::TwentyPercentReserve => lines.extend([
+                                (6., 18., 14., 18.),
+                                (14., 18., 14., 22.),
+                                (14., 22., 6., 22.),
+                                (6., 22., 6., 26.),
+                                (6., 26., 14., 26.),
+                            ]),
+                            Self::ThirtyPercentReserve => lines.extend([
+                                (6., 18., 14., 18.),
+                                (14., 18., 14., 26.),
+                                (6., 22., 14., 22.),
+                                (6., 26., 14., 26.),
+                            ]),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            Self::NoExploitation | Self::LimitedExploitation => {
+                lines.extend([
+                    (3., 24., 25., 24.),
+                    (14., 22., 14., 7.),
+                    (8., 13., 14., 7.),
+                    (14., 7., 20., 13.),
+                ]);
+                if self == Self::NoExploitation {
+                    lines.extend([(4., 4., 24., 24.), (4., 24., 24., 4.)]);
+                } else {
+                    lines.extend([(4., 3., 11., 3.), (17., 3., 24., 3.)]);
+                }
+            }
             Self::Cautious => {
                 lines.extend([
                     (5., 5., 23., 5.),

@@ -79,6 +79,7 @@ fn sustained_v2_fixture(posture: Posture) -> (GameState, OffensivePlanId) {
         }
     }
     v2_posture(&mut state, id, posture);
+    use_v2_reserve_baseline(&mut state, id);
     execution_command(&mut state, id, ExecutionAction::Execute);
     assert_eq!(
         state

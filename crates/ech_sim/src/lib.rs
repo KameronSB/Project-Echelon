@@ -2,6 +2,7 @@
 
 //! Authoritative runtime simulation state for Project Echelon.
 
+mod breakthrough;
 mod clock;
 mod combat;
 mod contact;
@@ -11,6 +12,7 @@ mod frontline;
 mod headquarters;
 mod movement;
 mod offensive;
+mod offensive_reserves;
 mod oob;
 mod orders;
 mod recovery;
@@ -18,6 +20,11 @@ mod scenario;
 mod state;
 mod unit;
 
+pub use breakthrough::{
+    OffensiveBreach, OffensiveBreachId, OffensiveBreachPhase, OffensiveBreachReason,
+    OffensiveBreakthroughs, OffensiveCommitmentObservation, OffensiveCommitmentReason,
+    OffensiveExploitationCommitment, OffensiveExploitationHaltReason, OffensiveExploitationState,
+};
 pub use clock::{
     CalendarMoment, InvalidEpochError, MINUTES_PER_SIMULATION_TICK, SimClock, SimEpoch, SimTick,
 };
@@ -93,6 +100,10 @@ pub use offensive::{
     OffensivePlanBlockReason, OffensivePlanCommandResult, OffensivePlanId, OffensivePlanPreview,
     OffensivePlanRejection, OffensivePlanStatus, OffensivePlannerRules, OffensivePosture,
     validate_offensive_objective,
+};
+pub use offensive_reserves::{
+    OffensiveExploitationPolicy, OffensiveOperationalRules, OffensiveReservePolicy,
+    OffensiveReserves,
 };
 
 #[cfg(test)]

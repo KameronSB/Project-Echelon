@@ -123,7 +123,17 @@ impl Plugin for FrontLinePresentationPlugin {
             )
             .add_systems(
                 PostUpdate,
-                update_front_line_rendering.after(SelectionResolved),
+                update_front_line_rendering
+                    .after(SelectionResolved)
+                    .before(bevy::asset::AssetEventSystems)
+                    .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate)
+                    .before(bevy::camera::visibility::VisibilitySystems::CalculateBounds),
+            )
+            .add_systems(
+                PostUpdate,
+                observe_front_line_visibility.after(
+                    bevy::camera::visibility::VisibilitySystems::MarkNewlyHiddenEntitiesInvisible,
+                ),
             );
     }
 }
@@ -487,6 +497,33 @@ pub(crate) struct FrontLineRenderDiagnostics {
     pub(crate) effective_geometry_rebuilds: u64,
     pub(crate) line_mesh_rebuilds: u64,
     pub(crate) marker_rebuilds: u64,
+    pub(crate) pending_retained: usize,
+    pub(crate) conversion_failures: u64,
+    pub(crate) visible_layers: usize,
+    pub(crate) camera_visible_layers: usize,
+}
+
+fn observe_front_line_visibility(
+    layers: Query<(&Visibility, &ViewVisibility), With<LayerKind>>,
+    mut diagnostics: ResMut<FrontLineRenderDiagnostics>,
+) {
+    let visible_layers = layers
+        .iter()
+        .filter(|(visible, _)| **visible == Visibility::Visible)
+        .count();
+    let camera_visible_layers = layers
+        .iter()
+        .filter(|(visible, view)| **visible == Visibility::Visible && view.get())
+        .count();
+    if diagnostics.visible_layers != visible_layers
+        || diagnostics.camera_visible_layers != camera_visible_layers
+    {
+        debug!(
+            "Frontline visibility transition: {visible_layers} enabled layers, {camera_visible_layers} in camera views"
+        );
+        diagnostics.visible_layers = visible_layers;
+        diagnostics.camera_visible_layers = camera_visible_layers;
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -501,7 +538,11 @@ struct EffectiveFrontLineStamp {
 struct CachedEffectiveFrontLine {
     stamp: EffectiveFrontLineStamp,
     result: Option<EffectiveFrontLineResult>,
+    presented_stamp: EffectiveFrontLineStamp,
+    presented_result: Option<EffectiveFrontLineResult>,
     world_edges: Option<Vec<FrontLineWorldEdge>>,
+    partition: Option<ech_sim::FrontLineSectorPartition>,
+    marker_geometry: BTreeMap<LayerKind, GeneratedGeometry>,
 }
 
 /// Client-local derived-geometry cache. Its key deliberately excludes unit and
@@ -512,6 +553,7 @@ pub(crate) struct EffectiveFrontLineCache {
     entries: BTreeMap<FrontLineOrderId, CachedEffectiveFrontLine>,
     observed_order_revision: Option<u64>,
     recomputation_count: u64,
+    conversion_failures: u64,
 }
 
 impl EffectiveFrontLineCache {
@@ -529,6 +571,15 @@ impl EffectiveFrontLineCache {
         &mut self,
         state: &ech_sim::GameState,
         order_id: FrontLineOrderId,
+    ) -> Option<EffectiveFrontLineResult> {
+        self.result_with_conversion(state, order_id, front_line_world_chain)
+    }
+
+    fn result_with_conversion(
+        &mut self,
+        state: &ech_sim::GameState,
+        order_id: FrontLineOrderId,
+        convert: fn(&ech_sim::GameState, &[FrontLineEdge]) -> Option<Vec<FrontLineWorldEdge>>,
     ) -> Option<EffectiveFrontLineResult> {
         self.prune_deleted_orders(state);
         let order = state.front_line_order(order_id);
@@ -549,24 +600,74 @@ impl EffectiveFrontLineCache {
         let result = state
             .committed_effective_front_line_result(order_id)
             .cloned();
-        let world_edges = match &result {
-            Some(EffectiveFrontLineResult::Resolved { edges, .. }) => {
-                front_line_world_chain(state, edges)
-            }
+        let snapshot = state.last_committed_front_line_presentation(order_id);
+        let presented_result = snapshot.map(|(_, _, result)| result.clone());
+        let presented_stamp = EffectiveFrontLineStamp {
+            projection_revision: snapshot.map(|(revision, _, _)| revision),
+            effective_generation: snapshot.map(|(_, generation, _)| generation),
+            ..stamp
+        };
+        let previous = self.entries.get(&order_id);
+        // Pending/UI polling cannot reconvert or replace a committed batch.
+        if let Some(previous) = previous
+            && previous.presented_stamp == presented_stamp
+        {
+            let previous = self.entries.get_mut(&order_id)?;
+            previous.stamp = stamp;
+            previous.result = result.clone();
+            return result;
+        }
+        let world_edges = match &presented_result {
+            Some(EffectiveFrontLineResult::Resolved { edges, .. }) => convert(state, edges),
             Some(EffectiveFrontLineResult::Unresolved { .. }) | None => {
-                order.and_then(|order| front_line_world_chain(state, order.reference_edges()))
+                order.and_then(|order| convert(state, order.reference_edges()))
             }
         };
+        if world_edges.is_none()
+            && matches!(
+                presented_result,
+                Some(EffectiveFrontLineResult::Resolved { .. })
+            )
+        {
+            self.conversion_failures = self.conversion_failures.saturating_add(1);
+            if let Some(previous) = self.entries.get_mut(&order_id)
+                && previous.presented_stamp.order_revision == stamp.order_revision
+                && previous.presented_stamp.projection_policy_version
+                    == stamp.projection_policy_version
+            {
+                previous.stamp = stamp;
+                previous.result = result.clone();
+                return result;
+            }
+        }
+        let partition = presented_result.as_ref().and_then(|effective| {
+            state
+                .front_line_subordinate_sector_partition_for_effective(order_id, effective)
+                .and_then(Result::ok)
+        });
         self.entries.insert(
             order_id,
             CachedEffectiveFrontLine {
                 stamp,
                 result: result.clone(),
+                presented_stamp,
+                presented_result,
                 world_edges,
+                partition,
+                marker_geometry: BTreeMap::new(),
             },
         );
         self.recomputation_count = self.recomputation_count.saturating_add(1);
         result
+    }
+
+    fn displayed_result(
+        &mut self,
+        state: &ech_sim::GameState,
+        order_id: FrontLineOrderId,
+    ) -> Option<EffectiveFrontLineResult> {
+        self.result(state, order_id);
+        self.entries.get(&order_id)?.presented_result.clone()
     }
 
     fn displayed_world_edges(
@@ -1446,9 +1547,9 @@ fn boundary_edge_near_point(
         .map(|(_, edge)| edge)
 }
 
-/// Extends a pointer stroke through every exact territorial-boundary edge
-/// between its current end and the newly sampled edge. This makes drawing
-/// independent of frame rate and hovered-hex ambiguity.
+/// Interpolates pointer samples on the exact boundary-vertex graph, then erases
+/// revisited vertices before validating the provisional edge chain. Sampling an
+/// earlier edge directly retains the prefix through that edge.
 fn extend_front_line_stroke(
     state: &ech_sim::GameState,
     faction: FactionId,
@@ -1465,50 +1566,94 @@ fn extend_front_line_stroke(
         return Some(current[..=index].to_vec());
     }
 
-    let start = *current.last()?;
-    let blocked = current
-        .iter()
-        .copied()
-        .take(current.len().saturating_sub(1))
-        .collect::<BTreeSet<_>>();
-
-    let mut queue = VecDeque::from([start]);
-    let mut visited = BTreeSet::from([start]);
-    let mut predecessors = BTreeMap::<FrontLineEdge, FrontLineEdge>::new();
-    while let Some(edge) = queue.pop_front() {
-        if edge == target {
+    let mut vertices = authored_boundary_vertices(current)?;
+    // A single edge has no established stroke direction. Both ends can seed
+    // the first extension; ordered exact identities break equal-distance ties.
+    let starts = if current.len() == 1 {
+        vertices.clone()
+    } else {
+        vec![*vertices.last()?]
+    };
+    let target_endpoints = target.physical_edge()?.endpoints();
+    let mut queue = VecDeque::from(starts.clone());
+    let mut visited = starts.iter().copied().collect::<BTreeSet<_>>();
+    let mut predecessors = BTreeMap::<BoundaryEndpoint, BoundaryEndpoint>::new();
+    let mut reached = None;
+    while let Some(vertex) = queue.pop_front() {
+        if target_endpoints.contains(&vertex) {
+            reached = Some(vertex);
             break;
         }
-        let physical = edge.physical_edge()?;
-        for endpoint in physical.endpoints() {
-            let Some(neighbours) = incident.get(&endpoint) else {
+        for edge in incident.get(&vertex).into_iter().flatten().copied() {
+            if edge == target {
                 continue;
-            };
-            for neighbour in neighbours.iter().copied() {
-                if blocked.contains(&neighbour) || !visited.insert(neighbour) {
-                    continue;
-                }
-                predecessors.insert(neighbour, edge);
-                queue.push_back(neighbour);
+            }
+            let next = other_boundary_endpoint(edge, vertex)?;
+            if visited.insert(next) {
+                predecessors.insert(next, vertex);
+                queue.push_back(next);
             }
         }
     }
-    if !visited.contains(&target) {
-        return None;
-    }
-
-    let mut extension = vec![target];
-    let mut edge = target;
-    while edge != start {
-        edge = *predecessors.get(&edge)?;
-        extension.push(edge);
+    let reached = reached?;
+    let mut extension = vec![other_boundary_endpoint(target, reached)?, reached];
+    let mut vertex = reached;
+    while let Some(previous) = predecessors.get(&vertex).copied() {
+        extension.push(previous);
+        vertex = previous;
     }
     extension.reverse();
-    let mut candidate = current.to_vec();
-    candidate.extend(extension.into_iter().skip(1));
-    ech_sim::validate_front_line_edges(state, faction, &candidate)
-        .is_ok()
+    if vertices.last() != Some(&vertex) {
+        vertices.reverse();
+    }
+    let canonical =
+        ech_core::loop_erased_path(vertices.into_iter().chain(extension.into_iter().skip(1)));
+    let candidate = canonical
+        .windows(2)
+        .map(|pair| {
+            incident
+                .get(&pair[0])?
+                .iter()
+                .copied()
+                .find(|edge| other_boundary_endpoint(*edge, pair[0]) == Some(pair[1]))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    // A complete loop can erase the entire provisional edge chain. Show that
+    // erasure immediately; finish/confirm still reject the insufficient line.
+    (candidate.is_empty() || ech_sim::validate_front_line_edges(state, faction, &candidate).is_ok())
         .then_some(candidate)
+}
+
+fn other_boundary_endpoint(
+    edge: FrontLineEdge,
+    vertex: BoundaryEndpoint,
+) -> Option<BoundaryEndpoint> {
+    let [first, second] = edge.physical_edge()?.endpoints();
+    if vertex == first {
+        Some(second)
+    } else if vertex == second {
+        Some(first)
+    } else {
+        None
+    }
+}
+
+/// Recovers the direction of a validated authored edge chain without using
+/// rendered positions. An isolated first edge uses canonical endpoint order.
+fn authored_boundary_vertices(edges: &[FrontLineEdge]) -> Option<Vec<BoundaryEndpoint>> {
+    let first = *edges.first()?;
+    let [mut start, mut head] = first.physical_edge()?.endpoints();
+    if let Some(next) = edges.get(1)
+        && next.physical_edge()?.endpoints().contains(&start)
+    {
+        std::mem::swap(&mut start, &mut head);
+    }
+    let mut vertices = vec![start, head];
+    for edge in edges.iter().skip(1).copied() {
+        head = other_boundary_endpoint(edge, head)?;
+        vertices.push(head);
+    }
+    Some(vertices)
 }
 
 fn boundary_incidence(
@@ -1552,37 +1697,29 @@ fn update_front_line_rendering(
         .filter(|order| order.is_active())
         .map(|order| (order.id(), order.deployment().revision()))
         .collect::<Vec<_>>();
-    let projection_revisions = simulation
+    let presentation_stamps = simulation
         .state()
         .front_line_orders()
         .filter(|order| order.is_active())
         .map(|order| {
+            projections.result(simulation.state(), order.id());
             (
                 order.id(),
-                simulation
-                    .state()
-                    .front_line_projection_revision(order.id()),
+                projections
+                    .entries
+                    .get(&order.id())
+                    .map(|entry| entry.presented_stamp),
             )
         })
         .collect::<Vec<_>>();
-    let effective_generations = simulation
-        .state()
-        .front_line_orders()
-        .filter(|order| order.is_active())
-        .map(|order| {
-            (
-                order.id(),
-                simulation
-                    .state()
-                    .committed_effective_front_line_result(order.id())
-                    .and_then(|_| {
-                        simulation
-                            .state()
-                            .front_line_effective_generation(order.id())
-                    }),
-            )
-        })
-        .collect::<Vec<_>>();
+    let projection_revisions = presentation_stamps
+        .iter()
+        .map(|(id, stamp)| (*id, stamp.and_then(|stamp| stamp.projection_revision)))
+        .collect();
+    let effective_generations = presentation_stamps
+        .iter()
+        .map(|(id, stamp)| (*id, stamp.and_then(|stamp| stamp.effective_generation)))
+        .collect();
     let owner_inputs = simulation
         .state()
         .front_line_orders()
@@ -1644,7 +1781,16 @@ fn update_front_line_rendering(
             .front_line_orders()
             .filter(|order| order.is_active())
         {
-            let effective = projections.result(simulation.state(), order.id());
+            let effective = projections.displayed_result(simulation.state(), order.id());
+            if simulation
+                .state()
+                .committed_effective_front_line_result(order.id())
+                .is_none()
+                && let Some(level) = cache.coverage_levels.get(&order.id())
+            {
+                next_levels.insert(order.id(), *level);
+                continue;
+            }
             next_levels.insert(
                 order.id(),
                 effective
@@ -1670,7 +1816,14 @@ fn update_front_line_rendering(
             .filter_map(|unit_id| cache.coverage_order_by_unit.get(unit_id).copied())
             .collect::<std::collections::BTreeSet<_>>();
         for order_id in affected_orders {
-            let effective = projections.result(simulation.state(), order_id);
+            if simulation
+                .state()
+                .committed_effective_front_line_result(order_id)
+                .is_none()
+            {
+                continue;
+            }
+            let effective = projections.displayed_result(simulation.state(), order_id);
             let next = effective
                 .as_ref()
                 .and_then(|effective| {
@@ -1693,7 +1846,7 @@ fn update_front_line_rendering(
             .front_line_orders()
             .filter(|order| order.is_active())
         {
-            match projections.result(simulation.state(), order.id()) {
+            match projections.displayed_result(simulation.state(), order.id()) {
                 Some(EffectiveFrontLineResult::Resolved { edges, .. }) => {
                     let Some(segments) = projections
                         .displayed_world_edges(simulation.state(), order.id())
@@ -1725,15 +1878,29 @@ fn update_front_line_rendering(
                         .or_default()
                         .extend(segments.iter().copied());
                     if tool.selected_order == Some(order.id()) {
-                        if let Some(Ok(partition)) = simulation
-                            .state()
-                            .front_line_subordinate_sector_partition_for_effective(
-                                order.id(),
-                                &EffectiveFrontLineResult::Resolved {
-                                    order_id: order.id(),
-                                    edges: edges.clone(),
-                                },
-                            )
+                        if projections
+                            .entries
+                            .get(&order.id())
+                            .is_some_and(|entry| entry.stamp == entry.presented_stamp)
+                        {
+                            let partition = simulation
+                                .state()
+                                .front_line_subordinate_sector_partition_for_effective(
+                                    order.id(),
+                                    &EffectiveFrontLineResult::Resolved {
+                                        order_id: order.id(),
+                                        edges: edges.clone(),
+                                    },
+                                )
+                                .and_then(Result::ok);
+                            if let Some(entry) = projections.entries.get_mut(&order.id()) {
+                                entry.partition = partition;
+                            }
+                        }
+                        if let Some(partition) = projections
+                            .entries
+                            .get(&order.id())
+                            .and_then(|entry| entry.partition.as_ref())
                         {
                             for (sector_index, sector) in
                                 partition.sectors().iter().copied().enumerate()
@@ -1870,14 +2037,21 @@ fn update_front_line_rendering(
     }
     cache.line_stamp = Some(line_stamp);
 
-    let selected_projection_revision = tool
+    let presented_stamp = tool
         .selected_order
-        .and_then(|order_id| simulation.state().front_line_projection_revision(order_id));
-    let selected_effective_generation = tool.selected_order.and_then(|order_id| {
+        .and_then(|id| projections.entries.get(&id))
+        .map(|entry| entry.presented_stamp);
+    let selected_projection_revision = presented_stamp.and_then(|stamp| stamp.projection_revision);
+    let selected_effective_generation =
+        presented_stamp.and_then(|stamp| stamp.effective_generation);
+    let retain_markers = tool.selected_order.is_some_and(|id| {
         simulation
             .state()
-            .committed_effective_front_line_result(order_id)
-            .and_then(|_| simulation.state().front_line_effective_generation(order_id))
+            .committed_effective_front_line_result(id)
+            .is_none()
+            || projections.entries.get(&id).is_some_and(|entry| {
+                entry.stamp.effective_generation != entry.presented_stamp.effective_generation
+            })
     });
     let selected_deployment_revision = tool.selected_order.and_then(|order_id| {
         simulation
@@ -1895,7 +2069,39 @@ fn update_front_line_rendering(
         .changed_units()
         .iter()
         .any(|unit_id| cache.selected_unit_ids.binary_search(unit_id).is_ok());
-    if marker_identity_changed || relevant_assigned_unit_changed {
+    if retain_markers {
+        if marker_identity_changed {
+            for kind in [
+                LayerKind::AssignedAligned,
+                LayerKind::AssignedMoving,
+                LayerKind::AssignedUnavailable,
+            ] {
+                let geometry = tool
+                    .selected_order
+                    .and_then(|id| projections.entries.get(&id))
+                    .and_then(|entry| entry.marker_geometry.get(&kind))
+                    .cloned()
+                    .unwrap_or(GeneratedGeometry::Empty);
+                apply_front_line_layer(
+                    &mut commands,
+                    kind,
+                    geometry,
+                    &materials,
+                    &mut layers,
+                    &mut meshes,
+                    &mut query,
+                );
+            }
+            cache.marker_stamp = Some(MarkerRenderStamp {
+                selected: tool.selected_order,
+                projection_revision: selected_projection_revision,
+                effective_generation: selected_effective_generation,
+                deployment_revision: selected_deployment_revision,
+                units: Vec::new(),
+            });
+            cache.marker_rebuild_count = cache.marker_rebuild_count.saturating_add(1);
+        }
+    } else if marker_identity_changed || relevant_assigned_unit_changed {
         let selected_effective_resolved = tool.selected_order.is_some_and(|order_id| {
             matches!(
                 projections.result(simulation.state(), order_id),
@@ -1933,19 +2139,28 @@ fn update_front_line_rendering(
             .map(|deployment| deployment.unit_id())
             .collect();
         cache.selected_unit_ids.sort_unstable();
-        let marker_geometry_changed = cache.marker_stamp.as_ref().is_none_or(|previous| {
-            previous.selected != marker_stamp.selected || previous.units != marker_stamp.units
-        });
+        let marker_geometry_changed = marker_identity_changed
+            || cache.marker_stamp.as_ref().is_none_or(|previous| {
+                previous.selected != marker_stamp.selected || previous.units != marker_stamp.units
+            });
         if marker_geometry_changed {
             for kind in [
                 LayerKind::AssignedAligned,
                 LayerKind::AssignedMoving,
                 LayerKind::AssignedUnavailable,
             ] {
+                let geometry =
+                    assigned_unit_marker_geometry(simulation.state(), &deployments, kind);
+                if let Some(entry) = tool
+                    .selected_order
+                    .and_then(|id| projections.entries.get_mut(&id))
+                {
+                    entry.marker_geometry.insert(kind, geometry.clone());
+                }
                 apply_front_line_layer(
                     &mut commands,
                     kind,
-                    assigned_unit_marker_geometry(simulation.state(), &deployments, kind),
+                    geometry,
                     &materials,
                     &mut layers,
                     &mut meshes,
@@ -1960,6 +2175,20 @@ fn update_front_line_rendering(
         effective_geometry_rebuilds: projections.recomputation_count,
         line_mesh_rebuilds: cache.line_rebuild_count,
         marker_rebuilds: cache.marker_rebuild_count,
+        pending_retained: projections
+            .entries
+            .values()
+            .filter(|entry| {
+                entry.result.is_none()
+                    && matches!(
+                        entry.presented_result,
+                        Some(EffectiveFrontLineResult::Resolved { .. })
+                    )
+            })
+            .count(),
+        conversion_failures: projections.conversion_failures,
+        visible_layers: diagnostics.visible_layers,
+        camera_visible_layers: diagnostics.camera_visible_layers,
     });
 }
 
@@ -2032,7 +2261,7 @@ fn front_line_hover_at_cursor(
 ) -> Option<FrontLineHoverHit> {
     let mut candidates = Vec::new();
     for order in state.front_line_orders().filter(|order| order.is_active()) {
-        let (edges, unresolved_reason) = match projections.result(state, order.id()) {
+        let (edges, unresolved_reason) = match projections.displayed_result(state, order.id()) {
             Some(EffectiveFrontLineResult::Resolved { edges, .. }) => (edges, None),
             Some(EffectiveFrontLineResult::Unresolved { reason, .. }) => {
                 (order.reference_edges().to_vec(), Some(reason))
@@ -2107,15 +2336,10 @@ fn front_line_hit_world_segments(
     projections: &mut EffectiveFrontLineCache,
     order: &ech_sim::FrontLineOrder,
 ) -> Vec<(Vec3, Vec3)> {
-    let edges = match projections.result(state, order.id()) {
-        Some(EffectiveFrontLineResult::Resolved { edges, .. }) => edges,
-        Some(EffectiveFrontLineResult::Unresolved { .. }) | None => {
-            order.reference_edges().to_vec()
-        }
-    };
-    front_line_world_chain(state, &edges)
+    projections
+        .displayed_world_edges(state, order.id())
         .unwrap_or_default()
-        .into_iter()
+        .iter()
         .map(|segment| segment.world_segment(COVERAGE_RAIL_CLEARANCE))
         .collect()
 }
@@ -3312,13 +3536,13 @@ mod tests {
             app.world()
                 .resource::<FrontLineRenderCache>()
                 .line_rebuild_count,
-            initial_line_rebuilds + 1
+            initial_line_rebuilds
         );
         assert_eq!(
             app.world()
                 .resource::<EffectiveFrontLineCache>()
                 .recomputation_count(),
-            initial_projection_count + 1
+            initial_projection_count
         );
     }
 
@@ -4002,7 +4226,7 @@ mod tests {
     }
 
     #[test]
-    fn selected_pending_transition_hides_stale_markers_and_recovers_in_place() {
+    fn selected_pending_retains_markers_then_committed_unresolved_clears_them() {
         let mut resolved = state();
         let reference = four_edge_boundary_chain(&resolved);
         let order_id = create_front_line(&mut resolved, reference);
@@ -4067,6 +4291,22 @@ mod tests {
             .resource::<FrontLineRenderCache>()
             .marker_rebuild_count;
 
+        app.insert_resource(SimulationResource::new(unresolved.clone()));
+        app.update();
+        assert!(layer_is_visible(&app, LayerKind::SelectedOutline));
+        assert_eq!(
+            app.world()
+                .resource::<FrontLineRenderCache>()
+                .line_rebuild_count,
+            line_rebuilds
+        );
+        assert_eq!(
+            app.world()
+                .resource::<FrontLineRenderCache>()
+                .marker_rebuild_count,
+            marker_rebuilds
+        );
+        unresolved.advance_one_tick();
         app.insert_resource(SimulationResource::new(unresolved));
         app.update();
         assert_eq!(
@@ -4275,7 +4515,7 @@ mod tests {
             focused_revision
         );
         projections.result(&state, order_id);
-        assert_eq!(projections.recomputation_count(), 2);
+        assert_eq!(projections.recomputation_count(), 1);
 
         let replacement = state.territorial_boundary(FactionId::SideA).edges()[0];
         assert!(matches!(
@@ -4289,7 +4529,7 @@ mod tests {
             )
         ));
         projections.result(&state, order_id);
-        assert_eq!(projections.recomputation_count(), 3);
+        assert_eq!(projections.recomputation_count(), 2);
     }
 
     #[test]
@@ -4568,5 +4808,6 @@ mod tests {
             assert!(anchor.y + FRONT_LINE_TOOLTIP_MAX_HEIGHT <= bounds.y + f32::EPSILON);
         }
     }
+    include!("frontline_authoring_tests.rs");
     include!("frontline_integrity_tests.rs");
 }

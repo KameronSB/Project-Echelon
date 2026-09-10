@@ -36,7 +36,35 @@ The repository currently contains:
 - An offline map-generation placeholder; GIS generation and ingestion are not implemented.
 - Automated tests cover deterministic coordinates and map generation, OOB and operational membership, Brigade composition, transactional Corps/HQ creation and placement, automatic/manual HQ positioning, single/double-click selection, contextual and explicit order collection, Corps-line participation/cleanup/sector weighting, indexed movement/destination-intent/combat/recovery scheduling, move-to-contact and post-combat outcomes, unified entry and territorial capture, frontline projection/deployment/retry policy, focused presentation invalidation, scaled UI hit regions, generated-mesh lifecycles, clock controls, and the map-generator command. Graphical appearance and native pointer interaction still require manual verification.
 
-Offensive objectives support **coordinated local execution v2**. Select a capable formation/frontline and choose `Offensive Line`. Draw and Confirm/Enter; Escape cancels the drawing. Authored objectives issue no orders until `Execute`. Execution snapshots assigned Battalions, preserves fixed lanes, and coordinates adjacent groups through existing shared combat. Cautious/Balanced/Aggressive controls change required estimated odds, Organisation, commitment and exposure tolerance. Hold/Attack/Support roles preserve frontage; supporters stay at their origins on victory. A local cohesion gate limits unsupported tendrils; each forward step returns to formation planning. Failed local contacts require Pause/Resume even after posture changes. The inspector shows posture, role counts, failed contacts and planner revision. `Pause` stops only plan-owned actions; `Resume` explicitly restarts; `Cancel Execution` returns to Planned while retaining the objective. Cancel before editing an Active/Paused plan. Accepted manual orders and Shift queues take priority. Diamond objectives stay fixed while the source migrates; dashed arrows show direction, not guaranteed routes. An unresolved source suspends execution and requires Resume after recovery. Friendly control of all objective cells marks Completed. Frontline continuation, execution history and order ownership remain authoritative; UI/sector caches are disposable.
+Offensive objectives support **bounded offensive execution v3**. Select a capable formation/frontline and choose `Offensive Line`. Draw and Confirm/Enter; Escape cancels the drawing. Authored objectives issue no orders until `Execute`. Execution snapshots assigned Battalions, preserves fixed lanes, and coordinates adjacent groups through existing shared combat. Cautious/Balanced/Aggressive controls change required estimated odds, Organisation, commitment and exposure tolerance. Hold/Attack/Support roles preserve frontage; supporters stay at their origins on victory. A local cohesion gate limits unsupported tendrils; each forward step returns to formation planning. Failed local contacts require Pause/Resume even after posture changes. The inspector shows posture, role counts, failed contacts and planner revision. `Pause` stops only plan-owned actions; `Resume` explicitly restarts; `Cancel Execution` returns to Planned while retaining the objective. Cancel before editing an Active/Paused plan. Accepted manual orders and Shift queues take priority. Diamond objectives stay fixed while the source migrates; dashed arrows show direction, not guaranteed routes. An unresolved source suspends execution and requires Resume after recovery. Friendly control of all objective cells marks Completed. Frontline continuation, execution history and order ownership remain authoritative; UI/sector caches are disposable.
+
+V3 adds formation operational reserves and optional Limited exploitation. The
+selected offensive toolbar offers reserve None/Auto/10/20/30 and exploitation
+None/Limited. Auto withholds 30/20/10 percent for Cautious/Balanced/Aggressive;
+existing valid reserves stay near their friendly frontage. Limited recognises
+actual local combat success, secures unsafe shoulders, and commits nearby reserves
+inside a fixed two-cell envelope beyond the original breach. It preserves failed
+contact latches and ordinary shared-combat rules. Defaults are Auto and None
+exploitation; reserve None together with exploitation None retains the all-forward V2 path.
+
+Selected offensive plans now offer **Highlight All/Hold/Attack/Support/Reserve/Exploiting**
+with named tooltips and temporary H/A/S/R/E badges. Click the active highlight
+again to hide it. **Select Reserve Cohort** replaces ordinary local unit selection
+with the current reserve-selected UnitIds, including committed and retained halted
+members; **Select Uncommitted Reserves** selects only waiting Reserve-role members.
+The Details button cycles the compact summary, Hold reasons, each breach and each
+commitment. Highlighting and selection issue no orders or formation changes.
+
+A pending frontline replacement keeps its last complete committed rails, sectors
+and hit geometry visible, including while paused. Committed unresolved results
+still display authored warning geometry. See the
+[V3 stabilisation report](docs/offensive-v3-stabilisation-report.md) for regression
+and performance evidence and outstanding native checks.
+
+Both drawing tools erase loops as you draw: reconnecting `A-B-C-D-E-F` to `C`
+keeps `A-B-C`, and continued dragging extends from C. Retracing shortens the tail.
+Only Confirm submits the canonical line; Escape preserves the committed original.
+This authoring behavior does not alter effective frontline projection.
 
 For sustained offensive diagnosis, the selected offensive inspector explains
 retained Hold decisions, including estimated ratio versus the posture threshold.
@@ -47,6 +75,8 @@ Balanced and Aggressive tuning remains unchanged.
 
 See the [V2 stabilisation report](docs/v2-stabilisation-report.md) for measured
 work reductions, corrected frontline behavior, verification and native checks.
+See the [V3 implementation report](docs/offensive-v3-report.md) for operational
+reserve/exploitation rules, sustained work counts, line authoring and verification.
 
 ## Workspace
 
@@ -62,6 +92,19 @@ See [Architecture](docs/architecture.md) for the current technical boundaries an
 ## Running Project Echelon
 
 Install Rust 1.95 or newer with Cargo, then run commands from the repository root (the directory containing this README and the root `Cargo.toml`). Cargo uses the checked-in `Cargo.lock`; a first build may take several minutes while dependencies compile.
+
+### Windows MSVC debug-symbol limits
+
+`ech_app/build.rs` disables PDB generation for the Windows MSVC app binary by
+default, so normal `cargo run -p ech_app` avoids the full Bevy link's
+LNK1140/LNK1318 program-database limits. This affects symbolic debugging of the
+app, not debug assertions or simulation rules. It does not change dependency
+compilation settings or non-MSVC builds. No `cargo clean` is needed.
+
+For explicit app PDB generation on a toolchain that supports this build, set
+`$env:ECH_APP_PDB = "1"` before building. Remove it with
+`Remove-Item Env:ECH_APP_PDB` to restore the default; Cargo tracks this setting.
+Core/simulation test binaries retain their normal debugging settings.
 
 ### Launch the 3D map prototype
 
@@ -212,4 +255,4 @@ This tests stable unit and formation identity, OOB validation and effective oper
 
 ## Deliberately not implemented
 
-The current slice implements only narrow runtime Corps creation and stable-`FormationId` participation toggles for that Corps's own frontline. It does not include a general OOB editor, runtime Army or Army Group creation, arbitrary ad hoc battlegroups, general operational reassignment tools, Corps deletion/management, assignment of unrelated/non-direct formations to a line, command bonuses, independent player support-attack orders, joint authorship of one frontline order, offensive/battle-plan automation beyond coordinated local execution v2, detailed frontage combat effects, artillery, armour modelling, entrenchment, leaders, fog of war, smooth interpolation, AI, alternating turns, zones of control, roads, railways, weather, objectives, victory, supply, economics, technology, diplomacy, equipment inventories, naval or air systems, GIS ingestion, imported terrain, save files, physics, network transport, final artwork, or final public branding. Move-to-contact is a per-unit/group-area execution primitive toward explicit geographic destinations, used by deterministic local formation coordination; formal reserves, breakthrough/exploitation states, encirclement/counterattack AI and strategic planning remain deferred. Frontline deployment remains deterministic defensive positioning through existing legal movement; a Corps line uses explicit participants and derived subordinate sectors rather than independent authored child orders.
+The current slice implements only narrow runtime Corps creation and stable-`FormationId` participation toggles for that Corps's own frontline. It does not include a general OOB editor, runtime Army or Army Group creation, arbitrary ad hoc battlegroups, general operational reassignment tools, Corps deletion/management, assignment of unrelated/non-direct formations to a line, command bonuses, independent player support-attack orders, joint authorship of one frontline order, offensive/battle-plan automation beyond local coordination, formation operational reserves and shallow secured-breach exploitation, detailed frontage combat effects, artillery, armour modelling, entrenchment, leaders, fog of war, smooth interpolation, general AI, alternating turns, zones of control, roads, railways, weather, objectives, victory, supply, economics, technology, diplomacy, equipment inventories, naval or air systems, GIS ingestion, imported terrain, save files, physics, network transport, final artwork, or final public branding. Move-to-contact is a per-unit/group-area execution primitive toward explicit geographic destinations, used by deterministic local formation coordination; deep exploitation, encirclement/counterattack AI and strategic planning remain deferred. Frontline deployment remains deterministic defensive positioning through existing legal movement; a Corps line uses explicit participants and derived subordinate sectors rather than independent authored child orders.

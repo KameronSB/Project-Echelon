@@ -19,6 +19,201 @@ fn central_frontline_chain(state: &ech_sim::GameState) -> Vec<FrontLineEdge> {
 }
 
 #[test]
+fn paused_pending_frontline_retains_committed_visible_generation() {
+    let (mut state, order_id, _) = captured_single_edge_fixture();
+    let mut app = render_test_app(state.clone());
+    app.init_resource::<crate::offensive::OffensiveTool>()
+        .init_resource::<crate::operational_ui::FormationSelection>()
+        .add_plugins(crate::diagnostics::WorkDiagnosticsPlugin);
+    app.world_mut()
+        .resource_mut::<FrontLineToolState>()
+        .select_order(Some(order_id));
+    app.update();
+    let before = layer_vertex_count(&app, LayerKind::SideAOwnership);
+    let displayed = app.world().resource::<EffectiveFrontLineCache>().entries[&order_id]
+        .presented_result
+        .clone();
+    let generation = state.front_line_effective_generation(order_id);
+    let geometry = front_line_hit_world_segments(
+        &state,
+        &mut app.world_mut().resource_mut::<EffectiveFrontLineCache>(),
+        state.front_line_order(order_id).unwrap(),
+    );
+    let resolved_work = app
+        .world()
+        .resource::<SimulationResource>()
+        .state()
+        .work_diagnostics();
+    let resolved_render = *app.world().resource::<FrontLineRenderDiagnostics>();
+    for _ in 0..32 {
+        app.update();
+        assert!(layer_is_visible(&app, LayerKind::SideAOwnership));
+        assert_eq!(
+            *app.world().resource::<FrontLineRenderDiagnostics>(),
+            resolved_render
+        );
+    }
+    assert_eq!(
+        app.world()
+            .resource::<SimulationResource>()
+            .state()
+            .work_diagnostics(),
+        resolved_work
+    );
+    let edge = state
+        .committed_effective_front_line_result(order_id)
+        .unwrap()
+        .edges()
+        .unwrap()[0];
+    state
+        .set_control(
+            edge.opposing(),
+            TerritorialControl::Controlled(FactionId::SideA),
+        )
+        .unwrap();
+    assert!(
+        state
+            .committed_effective_front_line_result(order_id)
+            .is_none()
+    );
+    let work = state.work_diagnostics();
+    app.insert_resource(SimulationResource::new(state.clone()));
+    app.update();
+    let settled = *app.world().resource::<FrontLineRenderDiagnostics>();
+    for frame in 0..64 {
+        // Actual F3 readout refresh plus local role/inspection/hover activity.
+        for mut visibility in app
+            .world_mut()
+            .query_filtered::<&mut Visibility, With<crate::operational_ui::DevelopmentReadout>>()
+            .iter_mut(app.world_mut())
+        {
+            *visibility = if frame % 2 == 0 {
+                Visibility::Visible
+            } else {
+                Visibility::Hidden
+            };
+        }
+        app.world_mut()
+            .resource_mut::<crate::offensive::OffensiveTool>()
+            .roles
+            .toggle(crate::offensive::RoleFilter::All);
+        app.update();
+        assert!(
+            layer_is_visible(&app, LayerKind::SideAOwnership),
+            "pending projection erased the committed rail while paused"
+        );
+        assert_eq!(layer_vertex_count(&app, LayerKind::SideAOwnership), before);
+        let mut cache = app.world_mut().resource_mut::<EffectiveFrontLineCache>();
+        assert_eq!(cache.displayed_result(&state, order_id), displayed);
+        assert_eq!(
+            cache.entries[&order_id]
+                .presented_stamp
+                .effective_generation,
+            generation
+        );
+        assert_eq!(
+            front_line_hit_world_segments(
+                &state,
+                &mut cache,
+                state.front_line_order(order_id).unwrap()
+            ),
+            geometry
+        );
+        let centre = (geometry[0].0 + geometry[0].1) * 0.5;
+        let (camera, _, global) = test_camera(Vec2::new(centre.x + (frame % 3) as f32, centre.z));
+        let cursor = camera.world_to_viewport(&global, centre).unwrap();
+        assert_eq!(
+            front_line_at_cursor(&state, &mut cache, &camera, &global, cursor, 12.),
+            Some(order_id)
+        );
+    }
+    assert_eq!(
+        *app.world().resource::<FrontLineRenderDiagnostics>(),
+        settled
+    );
+    assert_eq!(app.world().resource::<SimulationResource>().state(), &state);
+    assert_eq!(
+        app.world()
+            .resource::<SimulationResource>()
+            .state()
+            .work_diagnostics(),
+        work
+    );
+}
+
+#[test]
+fn failed_replacement_conversion_retains_complete_render_and_hit_snapshot() {
+    let (mut state, order_id, _) = captured_single_edge_fixture();
+    let mut cache = EffectiveFrontLineCache::default();
+    let old = cache.displayed_result(&state, order_id).unwrap();
+    let stamp = cache.entries[&order_id].presented_stamp;
+    let hits = front_line_hit_world_segments(
+        &state,
+        &mut cache,
+        state.front_line_order(order_id).unwrap(),
+    );
+    let edge = old.edges().unwrap()[0];
+    state
+        .set_control(
+            edge.opposing(),
+            TerritorialControl::Controlled(FactionId::SideA),
+        )
+        .unwrap();
+    state.advance_one_tick();
+    assert_ne!(
+        state.front_line_effective_generation(order_id),
+        stamp.effective_generation
+    );
+    let work = state.work_diagnostics();
+    assert!(
+        cache
+            .result_with_conversion(&state, order_id, |_, _| None)
+            .is_some()
+    );
+    assert_eq!(cache.conversion_failures, 1);
+    assert_eq!(cache.entries[&order_id].presented_stamp, stamp);
+    assert_eq!(cache.displayed_result(&state, order_id), Some(old));
+    assert_eq!(
+        front_line_hit_world_segments(
+            &state,
+            &mut cache,
+            state.front_line_order(order_id).unwrap()
+        ),
+        hits
+    );
+    assert_eq!(state.work_diagnostics(), work);
+}
+
+#[test]
+fn cold_pending_cache_recovers_last_committed_geometry_without_projecting() {
+    let (mut state, order_id, _) = captured_single_edge_fixture();
+    let committed = state
+        .committed_effective_front_line_result(order_id)
+        .unwrap()
+        .clone();
+    let edge = committed.edges().unwrap()[0];
+    state
+        .set_control(
+            edge.opposing(),
+            TerritorialControl::Controlled(FactionId::SideA),
+        )
+        .unwrap();
+    let before = state.clone();
+    let work = state.work_diagnostics();
+    let mut cache = EffectiveFrontLineCache::default();
+    assert_eq!(cache.result(&state, order_id), None);
+    assert_eq!(cache.displayed_result(&state, order_id), Some(committed));
+    assert_eq!(state, before);
+    assert_eq!(
+        state
+            .work_diagnostics()
+            .since(work)
+            .front_line_projection_queries,
+        0
+    );
+}
+
+#[test]
 fn raised_frontline_shared_corners_are_welded_before_sector_splitting() {
     let state = state();
     let edges = central_frontline_chain(&state);
@@ -227,7 +422,7 @@ fn accumulated_frontline_generations_keep_authority_render_hit_and_sector_edges_
 }
 
 #[test]
-fn movement_capture_pending_generation_shows_only_selectable_authored_intent() {
+fn movement_capture_pending_retains_effective_presentation_until_atomic_commit() {
     let (_, _, reference) = captured_single_edge_fixture();
     let mut state = state();
     let order_id = create_front_line(&mut state, vec![reference]);
@@ -277,31 +472,22 @@ fn movement_capture_pending_generation_shows_only_selectable_authored_intent() {
     let before = state.clone();
     app.insert_resource(SimulationResource::new(state.clone()));
     app.update();
-    for kind in [
-        LayerKind::SideAOwnership,
-        LayerKind::CorpsSectorEven,
-        LayerKind::CorpsSectorOdd,
-        LayerKind::SelectedOutline,
-        LayerKind::AssignedAligned,
-        LayerKind::AssignedMoving,
-        LayerKind::AssignedUnavailable,
-    ] {
-        assert!(
-            !layer_is_visible(&app, kind),
-            "pending generation cannot publish {kind:?}"
-        );
+    for kind in [LayerKind::SideAOwnership, LayerKind::SelectedOutline] {
+        assert!(layer_is_visible(&app, kind), "pending must retain {kind:?}");
     }
-    assert!(layer_is_visible(&app, LayerKind::SelectedUnresolvedWarning));
-    assert_eq!(
-        app.world()
-            .resource::<FrontLineRenderCache>()
-            .coverage_levels
-            .get(&order_id),
-        Some(&None)
-    );
+    assert!(!layer_is_visible(
+        &app,
+        LayerKind::SelectedUnresolvedWarning
+    ));
     let mut cache = app.world_mut().resource_mut::<EffectiveFrontLineCache>();
     assert_eq!(cache.result(&state, order_id), None);
     assert_eq!(cache.entries[&order_id].stamp.effective_generation, None);
+    assert_eq!(
+        cache.entries[&order_id]
+            .presented_stamp
+            .effective_generation,
+        generation
+    );
     let segments = front_line_world_chain(&state, &[reference]).unwrap();
     assert_eq!(
         front_line_hit_world_segments(

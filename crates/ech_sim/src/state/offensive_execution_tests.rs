@@ -17,7 +17,19 @@ fn execution_fixture() -> (GameState, FrontLineOrderId, OffensivePlanId) {
     let source = create_front_line(&mut state);
     advance_execution_ticks(&mut state, 40);
     let plan = create_objective(&mut state, source);
+    use_v2_reserve_baseline(&mut state, plan);
     (state, source, plan)
+}
+
+fn use_v2_reserve_baseline(state: &mut GameState, plan_id: OffensivePlanId) {
+    assert_eq!(
+        state.apply_command(&GameCommand::SetOffensiveReservePolicy {
+            issuing_faction: FactionId::SideA,
+            plan_id,
+            policy: crate::OffensiveReservePolicy::None,
+        }),
+        CommandResult::OffensivePlan(OffensivePlanCommandResult::PolicyChanged(plan_id))
+    );
 }
 
 fn execution_command(state: &mut GameState, plan_id: OffensivePlanId, action: ExecutionAction) {

@@ -76,6 +76,8 @@ pub enum OffensiveParticipantStatus {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct OffensiveParticipant {
     pub unit_id: crate::UnitId,
+    /// Effective operational responsibility captured at Execute, never administrative ancestry.
+    pub responsibility: FormationId,
     pub source_anchor: MicroHexCoord,
     pub objectives: Vec<MicroHexCoord>,
     pub lane: BTreeSet<MicroHexCoord>,
@@ -128,6 +130,7 @@ pub enum OffensiveLocalRole {
     Hold,
     Attack,
     Support,
+    Reserve,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -157,6 +160,7 @@ pub enum OffensiveDecisionReason {
     FailedContact,
     ObjectiveSatisfied,
     Removed,
+    OperationalReserve,
 }
 
 /// Narrow intelligence replacement boundary. Today the sandbox observes all
@@ -191,6 +195,9 @@ pub struct OffensiveLocalDecision {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub(crate) struct OffensivePlannerInputs {
     pub posture: OffensivePosture,
+    pub reserve_policy: crate::OffensiveReservePolicy,
+    pub exploitation_policy: crate::OffensiveExploitationPolicy,
+    pub breakthrough_revision: u64,
     pub source_generation: Option<u64>,
     pub movement_rule_revision: u64,
     pub units: Vec<OffensivePlannerUnitInput>,
@@ -241,6 +248,10 @@ pub struct OffensiveExecution {
     pub suspended: Option<OffensivePlanBlockReason>,
     pub participants: Vec<OffensiveParticipant>,
     pub posture: OffensivePosture,
+    pub reserve_policy: crate::OffensiveReservePolicy,
+    pub exploitation_policy: crate::OffensiveExploitationPolicy,
+    pub reserves: crate::OffensiveReserves,
+    pub breakthroughs: crate::OffensiveBreakthroughs,
     pub planner_revision: u64,
     /// Failed local contacts cannot be recycled through previously holding units.
     /// Only explicit reactivation clears this plan-owned safety latch.
@@ -363,6 +374,7 @@ pub enum OffensivePlanCommandResult {
     Deleted(OffensivePlanId),
     ExecutionChanged(OffensivePlanId),
     PostureChanged(OffensivePlanId),
+    PolicyChanged(OffensivePlanId),
     Rejected(OffensivePlanRejection),
 }
 

@@ -15,12 +15,17 @@ use crate::{
     toolbar::{ActiveMapTool, ToolbarContext, ToolbarState},
 };
 
+#[path = "offensive_roles.rs"]
+mod roles;
+pub(crate) use roles::RoleFilter;
+
 pub(crate) struct OffensivePresentationPlugin;
 impl Plugin for OffensivePresentationPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<OffensiveTool>()
             .init_resource::<PreviewCache>()
             .init_resource::<ObjectiveLayers>()
+            .init_resource::<roles::RoleBadges>()
             .add_systems(
                 Update,
                 maintain_objectives
@@ -39,13 +44,16 @@ impl Plugin for OffensivePresentationPlugin {
             )
             .add_systems(
                 PostUpdate,
-                render_objectives.after(crate::selection::SelectionResolved),
+                (render_objectives, roles::render_role_badges)
+                    .after(crate::selection::SelectionResolved),
             );
     }
 }
 
 #[derive(Default, Resource)]
 pub(crate) struct OffensiveTool {
+    pub(crate) roles: roles::ParticipantRoles,
+    pub(crate) detail_page: usize,
     pub(crate) selected: Option<OffensivePlanId>,
     source: Option<FrontLineOrderId>,
     pub(crate) drawing: bool,
@@ -114,11 +122,15 @@ impl OffensiveTool {
             self.revision = self.revision.saturating_add(1);
             return;
         };
-        if self.draft.last() == Some(&cell) {
+        if self.draft.last() == Some(&cell) && self.error.is_none() {
             return;
         }
-        if let Some(&last) = self.draft.last() {
-            self.draft.extend(last.line_to(cell).skip(1));
+        if let Some(index) = self.draft.iter().position(|previous| *previous == cell) {
+            self.draft.truncate(index + 1);
+        } else if let Some(&last) = self.draft.last() {
+            self.draft = ech_core::loop_erased_path(
+                self.draft.iter().copied().chain(last.line_to(cell).skip(1)),
+            );
         } else {
             self.draft.push(cell);
         }
@@ -165,6 +177,38 @@ impl OffensiveTool {
             self.error = None;
         }
     }
+    pub(crate) fn set_reserve_policy(
+        &mut self,
+        state: &GameState,
+        queue: &mut CommandQueue,
+        policy: ech_sim::OffensiveReservePolicy,
+    ) {
+        if let Some(plan) = self.selected.and_then(|id| state.offensive_plan(id)) {
+            queue.push(GameCommand::SetOffensiveReservePolicy {
+                issuing_faction: plan.faction,
+                plan_id: plan.id,
+                policy,
+            });
+            self.error = None;
+        }
+    }
+
+    pub(crate) fn set_exploitation_policy(
+        &mut self,
+        state: &GameState,
+        queue: &mut CommandQueue,
+        policy: ech_sim::OffensiveExploitationPolicy,
+    ) {
+        if let Some(plan) = self.selected.and_then(|id| state.offensive_plan(id)) {
+            queue.push(GameCommand::SetOffensiveExploitationPolicy {
+                issuing_faction: plan.faction,
+                plan_id: plan.id,
+                policy,
+            });
+            self.error = None;
+        }
+    }
+
     pub(crate) fn execution_action(
         &mut self,
         state: &GameState,
@@ -198,6 +242,8 @@ impl OffensiveTool {
         self.revision = self.revision.saturating_add(1);
     }
     pub(crate) fn close(&mut self) {
+        self.roles.clear();
+        self.detail_page = 0;
         self.pending_execution = None;
         self.cancel_drawing();
         self.selected = None;
@@ -222,6 +268,7 @@ struct CachedPreview {
     plan: OffensivePlan,
     preview: OffensivePlanPreview,
     inspector: String,
+    details: Vec<String>,
 }
 #[derive(Default, Resource)]
 struct PreviewCache {
@@ -268,25 +315,6 @@ impl PreviewCache {
                     format!("BLOCKED: {}", block_reason_text(reason))
                 }
             };
-            let first = plan.objective_cells.first().copied();
-            let last = plan.objective_cells.last().copied();
-            let sectors = preview
-                .objective_partition
-                .as_ref()
-                .map_or(String::new(), |partition| {
-                    partition
-                        .sectors()
-                        .iter()
-                        .map(|s| {
-                            format!(
-                                "\nFormation {}: cells {}..{}",
-                                s.direct_subordinate(),
-                                s.frontage_start(),
-                                s.frontage_end()
-                            )
-                        })
-                        .collect()
-                });
             let lifecycle = match plan.execution.phase {
                 ech_sim::OffensiveExecutionPhase::Planned => "PLANNED",
                 ech_sim::OffensiveExecutionPhase::Active => "ACTIVE",
@@ -311,46 +339,56 @@ impl PreviewCache {
                     .filter(|p| p.decision.role == role)
                     .count()
             };
-            let roles = format!(
-                "\nPosture: {} | Revision {}\nHold {} | Attack {} | Support {}",
+            let waiting = plan
+                .execution
+                .participants
+                .iter()
+                .filter(|p| {
+                    plan.execution.reserves.selected.contains(&p.unit_id)
+                        && p.decision.role == ech_sim::OffensiveLocalRole::Reserve
+                        && !plan.execution.breakthroughs.is_committed(p.unit_id)
+                })
+                .count();
+            let committed = plan
+                .execution
+                .breakthroughs
+                .commitments
+                .values()
+                .filter(|c| {
+                    matches!(
+                        c.state,
+                        ech_sim::OffensiveExploitationState::Committed
+                            | ech_sim::OffensiveExploitationState::Exploiting
+                    )
+                })
+                .count();
+            let inspector = format!(
+                "OFFENSIVE #{} | {lifecycle}{suspension}\n{} [{}] | source {}\nPosture: {} | Revision {}\nParticipants: {}\nHold: {} | Attack: {} | Support: {}\nReserve policy: {}\nReserve cohort: {} / target {}\nReserve waiting: {waiting}\nReserve committed/exploiting: {committed}\nExploitation: {}{}\nFailed contacts: {} | Manual: {}\nObjective: {} fixed cells\n{}\nDetails button: reasons, breaches, reserves",
+                plan.id,
+                owner,
+                plan.owner,
+                plan.source,
                 match plan.execution.posture {
                     ech_sim::OffensivePosture::Cautious => "Cautious",
                     ech_sim::OffensivePosture::Balanced => "Balanced",
                     ech_sim::OffensivePosture::Aggressive => "Aggressive",
                 },
                 plan.execution.planner_revision,
+                plan.execution.participants.len(),
                 role_count(ech_sim::OffensiveLocalRole::Hold),
                 role_count(ech_sim::OffensiveLocalRole::Attack),
-                role_count(ech_sim::OffensiveLocalRole::Support)
-            );
-            let allocation = if plan.execution.participants.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    "\n\nParticipants: {}\nAdvancing: {} | Manual: {} | Satisfied: {}\nHolding / awaiting local opportunity: {}\nStopped/failed: {} | Removed: {}\nFailed contacts: {} (Pause then Resume to retry)",
-                    plan.execution.participants.len(),
-                    count(Participant::Advancing),
-                    count(Participant::ManualOverride),
-                    count(Participant::Satisfied),
-                    count(Participant::Stalled),
-                    count(Participant::Failed),
-                    count(Participant::Removed),
-                    plan.execution.failed_contacts.len()
-                )
-            };
-            let hold_diagnostic = holding_diagnostic_text(&plan.execution);
-            let inspector = format!(
-                "OFFENSIVE #{} | {lifecycle}{roles}{hold_diagnostic}{suspension}\n\nOwner: {} [{}]\nSource frontline: {}\nObjective: {} fixed cells\n{:?} -> {:?}\n\n{}\nDashed arrow: general direction, not a route.{}{allocation}",
-                plan.id.value(),
-                owner,
-                plan.owner,
-                plan.source,
+                role_count(ech_sim::OffensiveLocalRole::Support),
+                reserve_policy_label(plan.execution.reserve_policy),
+                plan.execution.reserves.selected.len(),
+                plan.execution.reserves.target,
+                exploitation_policy_label(plan.execution.exploitation_policy),
+                breakthrough_counts_text(&plan.execution),
+                plan.execution.failed_contacts.len(),
+                count(Participant::ManualOverride),
                 plan.objective_cells.len(),
-                first.map(|c| (c.q(), c.r())),
-                last.map(|c| (c.q(), c.r())),
-                status,
-                sectors
+                status
             );
+            let details = operational_detail_pages(&plan.execution);
             self.plans.insert(
                 plan.id,
                 CachedPreview {
@@ -358,10 +396,261 @@ impl PreviewCache {
                     plan: plan.clone(),
                     preview,
                     inspector,
+                    details,
                 },
             );
             self.revision = self.revision.saturating_add(1);
         }
+    }
+}
+
+pub(crate) const fn reserve_policy_label(policy: ech_sim::OffensiveReservePolicy) -> &'static str {
+    use ech_sim::OffensiveReservePolicy as Policy;
+    match policy {
+        Policy::None => "None",
+        Policy::Auto => "Auto",
+        Policy::Percent10 => "10%",
+        Policy::Percent20 => "20%",
+        Policy::Percent30 => "30%",
+    }
+}
+
+pub(crate) const fn exploitation_policy_label(
+    policy: ech_sim::OffensiveExploitationPolicy,
+) -> &'static str {
+    match policy {
+        ech_sim::OffensiveExploitationPolicy::None => "None",
+        ech_sim::OffensiveExploitationPolicy::Limited => "Limited",
+    }
+}
+
+/// Format only retained operational decisions; inspecting a plan never searches for breaches.
+pub(crate) fn breakthrough_summary_text(execution: &ech_sim::OffensiveExecution) -> String {
+    use ech_sim::{OffensiveBreachPhase as Phase, OffensiveExploitationState as Commitment};
+    let state = &execution.breakthroughs;
+    let candidates = state
+        .breaches
+        .iter()
+        .filter(|breach| breach.phase == Phase::Candidate)
+        .count();
+    let secured = state
+        .breaches
+        .iter()
+        .filter(|breach| matches!(breach.phase, Phase::Secured | Phase::Exploitable))
+        .count();
+    let active = state
+        .commitments
+        .values()
+        .filter(|commitment| {
+            matches!(
+                commitment.state,
+                Commitment::Committed | Commitment::Exploiting
+            )
+        })
+        .count();
+    let mut output = format!(
+        "\nBreaches: {candidates} candidate | {secured} secured\nExploitation active: {active}"
+    );
+    let commitment = state
+        .commitments
+        .iter()
+        .find(|(_, commitment)| {
+            matches!(
+                commitment.state,
+                Commitment::Committed | Commitment::Exploiting
+            )
+        })
+        .or_else(|| state.commitments.iter().next());
+    let breach = commitment
+        .and_then(|(_, commitment)| {
+            state
+                .breaches
+                .iter()
+                .find(|breach| breach.id == commitment.breach_id)
+        })
+        .or_else(|| state.breaches.first());
+    if let Some(breach) = breach {
+        output.push_str(&format!(
+            "\nBreach #{}: {} ({})\nShoulders {} | support {}",
+            breach.id.value(),
+            breach_phase_label(breach.phase),
+            breach_reason_label(breach.reason),
+            breach.shoulders,
+            breach.support
+        ));
+    }
+    if let Some((unit, commitment)) = commitment {
+        let label = match commitment.state {
+            Commitment::Committed => "Committed",
+            Commitment::Exploiting => "Exploiting",
+            Commitment::Halted => "Halted",
+            Commitment::Released => "Released",
+        };
+        output.push_str(&format!(
+            "\nReserve {unit}: {label} | depth {}/{}",
+            commitment.depth, commitment.maximum_depth
+        ));
+        if let Some(reason) = commitment.halt_reason {
+            output.push_str(&format!(
+                "\nHalt: {}",
+                exploitation_halt_reason_label(reason)
+            ));
+        }
+    }
+    output
+}
+
+fn breakthrough_counts_text(execution: &ech_sim::OffensiveExecution) -> String {
+    let candidates = execution
+        .breakthroughs
+        .breaches
+        .iter()
+        .filter(|b| b.phase == ech_sim::OffensiveBreachPhase::Candidate)
+        .count();
+    let secured = execution
+        .breakthroughs
+        .breaches
+        .iter()
+        .filter(|b| {
+            matches!(
+                b.phase,
+                ech_sim::OffensiveBreachPhase::Secured | ech_sim::OffensiveBreachPhase::Exploitable
+            )
+        })
+        .count();
+    let active = execution
+        .breakthroughs
+        .commitments
+        .values()
+        .filter(|c| {
+            matches!(
+                c.state,
+                ech_sim::OffensiveExploitationState::Committed
+                    | ech_sim::OffensiveExploitationState::Exploiting
+            )
+        })
+        .count();
+    format!("\nBreaches: {candidates} candidate | {secured} secured\nExploitation active: {active}")
+}
+
+fn commitment_reason_label(reason: ech_sim::OffensiveCommitmentReason) -> &'static str {
+    use ech_sim::OffensiveCommitmentReason as Reason;
+    match reason {
+        Reason::NotEvaluated => "not yet evaluated",
+        Reason::ExploitationDisabled => "exploitation disabled",
+        Reason::BreachNotSecured => "breach not secured",
+        Reason::PerBreachLimit => "per-breach commitment limit",
+        Reason::NoEligibleReserve => "no eligible nearby reserve in this responsibility",
+        Reason::NoFriendlyApproach => "no friendly approach in the pinned envelope",
+        Reason::Committed => "reserve committed",
+    }
+}
+
+/// Cached pages keep every retained breach/commitment inspectable within the panel.
+fn operational_detail_pages(execution: &ech_sim::OffensiveExecution) -> Vec<String> {
+    let mut pages = vec![format!(
+        "LOCAL COORDINATION{}\n\nFailed contacts: {}\nExplicit Pause/Resume permits retry.",
+        holding_diagnostic_text(execution),
+        execution.failed_contacts.len()
+    )];
+    for breach in &execution.breakthroughs.breaches {
+        let observation = breach.commitment_observation;
+        let committed = execution
+            .breakthroughs
+            .commitments
+            .iter()
+            .filter(|(_, c)| c.breach_id == breach.id)
+            .map(|(id, _)| id.to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        pages.push(format!("BREACH #{} | {}\nFormation {} | captor {}\nCaptured ({}, {})\nSecurity: {}\nShoulders {} | support {}\nReserve available at evaluation: {}\nLast commitment pass:\nEligible {} | attempted {}\n{}\nCommitted UnitIds: {}", breach.id.value(), breach_phase_label(breach.phase), breach.responsibility, breach.unit_id, breach.captured.q(), breach.captured.r(), breach_reason_label(breach.reason), breach.shoulders, breach.support, match breach.observed_reserve_available() { Some(true) => "yes", Some(false) => "no", None => "not evaluated" }, observation.eligible_reserves, observation.attempted_reserves, commitment_reason_label(observation.reason), if committed.is_empty() { "none" } else { &committed }));
+    }
+    for (unit, commitment) in &execution.breakthroughs.commitments {
+        let participant = execution.participants.iter().find(|p| p.unit_id == *unit);
+        pages.push(format!("RESERVE UNIT {unit}\nResponsibility: {}\nBreach #{} | {:?}\nDepth: {} / {}\nHalt: {}\nParticipant status: {}\nLast local decision: {}\n\nDepth and breach remain pinned.\nManual orders retain priority.", participant.map_or("removed".to_owned(), |p| p.responsibility.to_string()), commitment.breach_id.value(), commitment.state, commitment.depth, commitment.maximum_depth, commitment.halt_reason.map_or("none", exploitation_halt_reason_label), participant.map_or("removed", |p| participant_status_label(p.status)), participant.map_or("participant removed", |p| participant_decision_label(p.decision.reason))));
+    }
+    pages
+}
+
+fn participant_status_label(status: ech_sim::OffensiveParticipantStatus) -> &'static str {
+    use ech_sim::OffensiveParticipantStatus as Status;
+    match status {
+        Status::Waiting => "Waiting",
+        Status::Advancing => "Advancing",
+        Status::ManualOverride => "Manual orders",
+        Status::Stalled => "Stalled",
+        Status::Failed => "Failed contact",
+        Status::Removed => "Removed",
+        Status::Satisfied => "Objective satisfied",
+    }
+}
+
+fn participant_decision_label(reason: ech_sim::OffensiveDecisionReason) -> &'static str {
+    use ech_sim::OffensiveDecisionReason as Reason;
+    match reason {
+        Reason::AwaitingRevision => "awaiting local opportunity",
+        Reason::Favourable => "favourable local step",
+        Reason::FrontageHold => "overall commitment ceiling reached",
+        Reason::InsufficientEstimatedStrength => "estimated strength below posture threshold",
+        Reason::InsufficientOrganisation => "insufficient Organisation",
+        Reason::NoLegalTarget => "no legal local target",
+        Reason::NoLegalApproach => "no legal route or attack",
+        Reason::ManualOverride => "manual orders have priority",
+        Reason::AlreadyEngaged => "already engaged",
+        Reason::ExposedAdvance => "unsafe exposure",
+        Reason::OutsideLocalResponsibility => "outside fixed responsibility",
+        Reason::SourceUnresolved => "source unresolved",
+        Reason::FailedContact => "failed contact; Pause/Resume required",
+        Reason::ObjectiveSatisfied => "objective reached",
+        Reason::Removed => "participant removed",
+        Reason::OperationalReserve => "withheld operational reserve",
+    }
+}
+
+const fn breach_phase_label(phase: ech_sim::OffensiveBreachPhase) -> &'static str {
+    use ech_sim::OffensiveBreachPhase as Phase;
+    match phase {
+        Phase::LocalSuccess => "Local success",
+        Phase::Candidate => "Candidate",
+        Phase::Secured => "Secured",
+        Phase::Exploitable => "Exploitable",
+    }
+}
+
+const fn breach_reason_label(reason: ech_sim::OffensiveBreachReason) -> &'static str {
+    use ech_sim::OffensiveBreachReason as Reason;
+    match reason {
+        Reason::OrdinaryCapture => "ordinary capture",
+        Reason::Disconnected => "disconnected",
+        Reason::InsufficientOrganisation => "low Organisation",
+        Reason::UnsecuredShoulders => "unsafe shoulders",
+        Reason::NoContinuation => "no continuation",
+        Reason::FailedContact => "failed contact",
+        Reason::NoReserve => "no available reserve",
+        Reason::Ready => "ready",
+    }
+}
+
+const fn exploitation_halt_reason_label(
+    reason: ech_sim::OffensiveExploitationHaltReason,
+) -> &'static str {
+    use ech_sim::OffensiveExploitationHaltReason as Reason;
+    match reason {
+        Reason::Paused => "plan paused",
+        Reason::Cancelled => "execution cancelled",
+        Reason::Completed => "execution completed",
+        Reason::PolicyDisabled => "exploitation disabled",
+        Reason::SourceUnresolved => "source frontline unresolved",
+        Reason::ManualOverride => "manual orders have priority",
+        Reason::MembershipRemoved => "participant removed",
+        Reason::InsufficientOrganisation => "insufficient Organisation",
+        Reason::FailedContact => "failed contact; explicit reactivation required",
+        Reason::UnsafeShoulders => "unsafe shoulders",
+        Reason::Disconnected => "friendly connection lost",
+        Reason::ExcessiveOpposition => "opposition too strong",
+        Reason::NoLegalApproach => "no legal approach",
+        Reason::DepthLimit => "local depth limit reached",
+        Reason::ObjectiveReached => "objective reached",
     }
 }
 
@@ -551,9 +840,12 @@ fn maintain_objectives(
         tool.close();
     }
     cache.refresh(state);
+    let selected = tool.selected;
+    tool.roles
+        .refresh(state, selected.and_then(|id| state.offensive_plan(id)));
     let mut text = if tool.drawing {
         format!(
-            "OFFENSIVE OBJECTIVE\nPLANNING ONLY\n\nSource frontline: {:?}\n{} fixed objective cells\n\n{}\n\nDrag a new stroke to replace.\nRelease, then Confirm / Enter.\nEscape cancels.",
+            "OFFENSIVE OBJECTIVE\nPLANNING ONLY\n\nSource frontline: {:?}\n{} fixed objective cells\n\n{}\n\nDrag a new stroke to replace.\nRetrace to erase the tail.\nRelease, then Confirm / Enter.\nEscape cancels.",
             tool.source,
             tool.draft.len(),
             tool.error
@@ -563,7 +855,11 @@ fn maintain_objectives(
     } else {
         tool.selected
             .and_then(|id| cache.plans.get(&id))
-            .map_or(String::new(), |p| p.inspector.clone())
+            .map_or(String::new(), |p| {
+                let page = tool.detail_page % (p.details.len() + 1);
+                if page == 0 { p.inspector.clone() }
+                else { format!("OFFENSIVE {} | Detail {}/{}\n{}\n\nDetails button: next / return to summary", p.plan.id, page, p.details.len(), p.details[page - 1]) }
+            })
     };
     if !tool.drawing
         && let Some(error) = &tool.error
@@ -904,6 +1200,9 @@ mod tests {
         build_provisional_scenario,
     };
 
+    include!("offensive_authoring_tests.rs");
+    include!("offensive_observability_tests.rs");
+
     fn fixture() -> (GameState, FrontLineOrderId) {
         let mut state = build_provisional_scenario(
             generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap(),
@@ -1106,6 +1405,81 @@ mod tests {
     }
 
     #[test]
+    fn reserve_policy_inspector_refreshes_on_commands_without_running_planners() {
+        let (mut state, source) = fixture();
+        let id = install_plan(&mut state, source);
+        let mut app = app_for(state);
+        app.world_mut()
+            .resource_mut::<ToolbarState>()
+            .activate(ToolbarContext::OffensivePlan);
+        {
+            let mut tool = app.world_mut().resource_mut::<OffensiveTool>();
+            tool.source = Some(source);
+            tool.selected = Some(id);
+        }
+        app.update();
+        assert!(
+            app.world()
+                .resource::<OffensiveTool>()
+                .inspector
+                .contains("Reserve policy: Auto")
+        );
+        for policy in [
+            ech_sim::OffensiveReservePolicy::None,
+            ech_sim::OffensiveReservePolicy::Percent10,
+            ech_sim::OffensiveReservePolicy::Percent20,
+            ech_sim::OffensiveReservePolicy::Percent30,
+        ] {
+            app.world_mut()
+                .resource_mut::<SimulationResource>()
+                .apply_command(&GameCommand::SetOffensiveReservePolicy {
+                    issuing_faction: FactionId::SideA,
+                    plan_id: id,
+                    policy,
+                });
+            let baseline = app.world().resource::<SimulationResource>().state().clone();
+            let work = baseline.work_diagnostics();
+            app.update();
+            assert!(
+                app.world()
+                    .resource::<OffensiveTool>()
+                    .inspector
+                    .contains(&format!("Reserve policy: {}", reserve_policy_label(policy)))
+            );
+            let revision = app.world().resource::<PreviewCache>().revision;
+            for _ in 0..8 {
+                app.update();
+            }
+            assert_eq!(app.world().resource::<PreviewCache>().revision, revision);
+            assert_eq!(
+                app.world().resource::<SimulationResource>().state(),
+                &baseline
+            );
+            assert_eq!(
+                app.world()
+                    .resource::<SimulationResource>()
+                    .state()
+                    .work_diagnostics(),
+                work
+            );
+        }
+        app.world_mut()
+            .resource_mut::<SimulationResource>()
+            .apply_command(&GameCommand::SetOffensiveExploitationPolicy {
+                issuing_faction: FactionId::SideA,
+                plan_id: id,
+                policy: ech_sim::OffensiveExploitationPolicy::Limited,
+            });
+        app.update();
+        assert!(
+            app.world()
+                .resource::<OffensiveTool>()
+                .inspector
+                .contains("Exploitation: Limited")
+        );
+    }
+
+    #[test]
     fn blocked_preview_warning_recovery_and_source_delete_repair_selection() {
         let (mut state, source) = fixture();
         let id = install_plan(&mut state, source);
@@ -1228,6 +1602,7 @@ mod tests {
         execution.posture = ech_sim::OffensivePosture::Cautious;
         execution.participants = vec![OffensiveParticipant {
             unit_id: ech_sim::UnitId::new(1),
+            responsibility: ech_sim::FormationId::new(1),
             source_anchor: MicroHexCoord::new(0, 0),
             objectives: vec![],
             lane: Default::default(),

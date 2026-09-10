@@ -43,6 +43,7 @@ impl GameState {
                 }
                 execution.last_inputs = None;
                 execution.failed_contacts.clear();
+                execution.breakthroughs.reactivate();
                 execution.phase = Phase::Active;
                 execution.suspended = None;
                 for participant in &mut execution.participants {
@@ -68,6 +69,9 @@ impl GameState {
             }
             Action::Pause => {
                 self.release_offensive_execution(id);
+                execution
+                    .breakthroughs
+                    .release_all(crate::OffensiveExploitationHaltReason::Paused);
                 execution.phase = Phase::Paused;
                 for participant in &mut execution.participants {
                     participant.decision.role = crate::OffensiveLocalRole::Hold;
@@ -81,6 +85,8 @@ impl GameState {
                 self.release_offensive_execution(id);
                 execution = OffensiveExecution {
                     posture: execution.posture,
+                    reserve_policy: execution.reserve_policy,
+                    exploitation_policy: execution.exploitation_policy,
                     ..OffensiveExecution::default()
                 };
             }
@@ -157,6 +163,15 @@ impl GameState {
                 }
                 OffensiveParticipant {
                     unit_id,
+                    responsibility: line
+                        .participating_formations()
+                        .iter()
+                        .copied()
+                        .find(|formation| {
+                            self.effective_operational_manoeuvre_battalion_ids(*formation)
+                                .contains(&unit_id)
+                        })
+                        .unwrap_or(plan.owner),
                     source_anchor: anchor,
                     objectives,
                     lane,
@@ -334,6 +349,16 @@ impl GameState {
                     Phase::Paused
                 };
                 execution.suspended = if complete { None } else { reason };
+                execution.breakthroughs.release_all(if complete {
+                    crate::OffensiveExploitationHaltReason::Completed
+                } else {
+                    crate::OffensiveExploitationHaltReason::SourceUnresolved
+                });
+                if complete {
+                    execution.reserves.selected.clear();
+                    execution.reserves.target = 0;
+                    execution.reserves.last_inputs = None;
+                }
                 for participant in &mut execution.participants {
                     participant.decision.role = crate::OffensiveLocalRole::Hold;
                     participant.decision.reason = if complete {
@@ -404,7 +429,41 @@ impl GameState {
             let affected = self.offensive_execution_affected_units(id);
             self.coordinate_offensive(&plan, &mut execution, &inputs);
             // Remember post-commit inputs so self-generated wakeups do not churn.
-            execution.last_inputs = Some(self.offensive_planner_inputs(&plan, &execution));
+            let committed_inputs = self.offensive_planner_inputs(&plan, &execution);
+            let mut reserve_selection_invalidated = false;
+            if execution.reserve_policy != crate::OffensiveReservePolicy::None
+                || !execution.reserves.selected.is_empty()
+            {
+                let reserve_inputs =
+                    self.operational_reserve_inputs(&plan, &execution, &committed_inputs);
+                reserve_selection_invalidated = execution
+                    .reserves
+                    .last_inputs
+                    .as_ref()
+                    .is_some_and(|before| {
+                        before
+                            .candidates
+                            .iter()
+                            .zip(&reserve_inputs.candidates)
+                            .any(|(a, b)| a.eligible != b.eligible)
+                    });
+                reserve_selection_invalidated |=
+                    reserve_inputs.candidates.iter().any(|candidate| {
+                        execution.reserves.selected.contains(&candidate.unit)
+                            && (!candidate.eligible
+                                || (!candidate.committed && !candidate.selectable))
+                    });
+                if reserve_selection_invalidated {
+                    // A new failure or released commitment can invalidate the pool
+                    // during coordination. Selection has not consumed that change.
+                    self.offensive
+                        .pending
+                        .extend(execution.participants.iter().map(|p| p.unit_id));
+                } else {
+                    execution.reserves.last_inputs = Some(reserve_inputs);
+                }
+            }
+            execution.last_inputs = (!reserve_selection_invalidated).then_some(committed_inputs);
             changed.extend(affected);
             changed.extend(execution.participants.iter().map(|p| p.unit_id));
             self.store_offensive_execution(id, execution);
@@ -416,6 +475,15 @@ impl GameState {
     pub(super) fn wake_offensives_at(&mut self, coordinates: &[MicroHexCoord]) {
         for id in &self.offensive.active {
             if let Some(plan) = self.offensive.records.get(id) {
+                let operational_cells = plan.execution.breakthroughs.watched_cells();
+                if coordinates
+                    .iter()
+                    .any(|cell| operational_cells.contains(cell))
+                {
+                    self.offensive
+                        .pending
+                        .extend(plan.execution.participants.iter().map(|p| p.unit_id));
+                }
                 if coordinates
                     .iter()
                     .any(|cell| plan.objective_cells.contains(cell))

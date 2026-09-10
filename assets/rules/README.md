@@ -148,8 +148,8 @@ this latch. Manual queues retain full priority. An explicit Attack replaces
 only admitted attackers' intents; rejected units retain their orders and combat
 ownership for later lifecycle cleanup. Capability/effective-membership
 boundaries support future ad-hoc owners. Pure-Rust deterministic state/commands
-preserve future multiplayer compatibility without networking. Formal reserves,
-exploitation, counterattack/encirclement AI and reconnaissance remain deferred.
+preserve future multiplayer compatibility without networking. Version 3 below adds formation operational reserves and shallow exploitation.
+Counterattack/encirclement AI and reconnaissance remain deferred.
 
 ## Stabilisation observations and unchanged policy
 
@@ -175,3 +175,83 @@ placement is respected while acceptable and reachable; it expires under the
 existing rules when accumulated displacement or control makes it unacceptable.
 Read-only diagnostics explain Stay/Move, pending/unresolved responsibility and
 no legal/no reachable friendly destination without issuing orders.
+
+## Offensive operational policy version 3
+
+The version-two attack odds, minimum Organisation, commitment ceiling, local
+group size, combat arithmetic and ordinary exposure rules are unchanged.
+`OffensivePosture::operational_rules()` owns the added integer tuning:
+
+| Rule | Cautious | Balanced | Aggressive |
+| --- | ---: | ---: | ---: |
+| Auto operational reserve percent | 30 | 20 | 10 |
+| Maximum committed reserves per breach | 1 | 2 | 3 |
+| Friendly shoulders securing a breach | 2 | 1 | 1 |
+| Organised local support can substitute | No | Yes | Yes |
+| Unsupported but connected temporary depth | None | None | 1 cell |
+
+Explicit reserve policies are None, 10, 20 and 30 percent; Auto is the default.
+The target is `floor(eligible * percent / 100)`, capped to leave at least one
+eligible nonreserve participant. Twenty-five eligible Battalions therefore
+produce Auto targets 7/5/2; explicit 10/20/30 produce 2/5/7. Small formations may
+have no reserve. Removed/failed, unorganised and manually controlled units do
+not contribute to this pool. A requested pool can be underfilled when too few
+idle, unengaged, friendly local participants are available. Stable existing
+choices precede Organisation, frontage order and ID for filling vacancies.
+
+All postures use three-cell reserve proximity, a radius-four local responsibility
+ribbon, at most four retained breaches, and a two-cell maximum exploitation depth.
+Reserves remain in an already acceptable friendly position; there is no automatic
+rear staging route. Operational reserves are distinct from existing per-combat
+capacity reserves, and do not create a formation or combat bonus.
+
+Exploitation defaults to None. Limited requires actual offensive combat-advance
+provenance, a still-friendly capture, surviving ready captor, traversable local
+forward continuation outside failed contacts, and a friendly local route back to
+the current committed source frontage. A friendly rear neighbour anchors that
+connection. Shoulders are friendly non-rear adjacent cells no deeper toward the
+objective; support is organised same-responsibility presence at/adjacent to the
+cell. An unsafe candidate first offers its available captor an adjacent lateral
+shoulder step under existing odds/commitment rules. Reserves wait for security.
+
+Committed reserves belong to one original breach and immutable responsibility
+and approach/forward envelope. Friendly approach precedes adjacent forward steps.
+Forward exploitation cannot exceed two cells from the original capture; friendly
+approach may begin farther back within the fixed local ribbon. Units cannot
+retarget distant gaps,
+reset depth through later captures, or ignore the ordinary commitment ceiling.
+No budget means wait. Lost connection, unsafe shoulders, insufficient readiness,
+failed contact, depth/objective limits and lifecycle changes have typed halt or
+release reasons. Failed frontal contacts remain latched until explicit
+reactivation even when a neighbouring breakthrough succeeds. Reactivation never
+resets the original exploitation depth or envelope.
+
+Selection, breach records and consumed retry inputs are authoritative history.
+Work counters are disposable observations. Commands, not UI strings or wall
+clocks, change policies. Exact local inputs gate further solver work. Provisional
+line loop erasure operates on exact authoring identities only and never relaxes
+committed frontline projection or authoritative command validators.
+
+A Battalion receives at most one breach commitment per execution. Halted
+commitments can resume on their original envelope/depth through explicit
+Pause/Resume; the consumed failed-intent revision is acknowledged so an old
+terminal failure is not mistaken for a new contact failure. Released commitments
+(manual override, policy disable or removal) retain history, return to ordinary
+coordination when eligible, and are excluded from selecting a new reserve pool.
+Cancel/Execute starts a fresh execution. This prevents policy toggles or manual
+movement from silently resetting the limited-depth budget.
+
+## V3 stabilisation observer boundary
+
+No reserve percentages, staging distance, commitment limits, combat arithmetic or
+exploitation depth changed. Historical frontline presentation stays visible while
+current geometry is pending; it never authorises deployment/offensive decisions.
+Committed unresolved results retain warning and blocking semantics.
+
+Breach availability and typed last commitment-admission observations are passive
+reads of existing simulation work. Eligible/attempted counts explain no reserve,
+per-breach limits, unsecured breach, disabled exploitation, failed friendly approach
+or successful commitment. They never enter retry inputs or planner revisions.
+Inspector/F3 reads do not search paths or evaluate security. Highlight and reserve
+cohort/waiting selection change only local UI state, with no order or parentage
+mutation. See the V3 stabilisation report for exact selection semantics.

@@ -212,10 +212,14 @@ impl GameState {
             .flat_map(|cell| {
                 std::iter::once(cell).chain(cell.checked_neighbours().into_iter().flatten())
             })
+            .chain(execution.breakthroughs.watched_cells())
             .filter(|cell| self.map.get(*cell).is_some())
             .collect::<BTreeSet<_>>();
         OffensivePlannerInputs {
             posture: execution.posture,
+            reserve_policy: execution.reserve_policy,
+            exploitation_policy: execution.exploitation_policy,
+            breakthrough_revision: execution.breakthroughs.revision,
             source_generation: self.front_line_effective_generation(plan.source),
             movement_rule_revision: self.movement_rule_revision,
             units: execution
@@ -375,6 +379,7 @@ impl GameState {
         inputs: &OffensivePlannerInputs,
     ) {
         let rules = execution.posture.rules();
+        self.refresh_operational_reserves(plan, execution, inputs);
         // Preserve contact failure before defeated participants are permanently
         // removed and their local role/target diagnostics are cleared.
         execution.failed_contacts.extend(
@@ -397,10 +402,14 @@ impl GameState {
                 })
                 .filter_map(|p| p.decision.target),
         );
+        let operational = self.coordinate_offensive_breakthroughs(plan, execution, inputs);
         let mut available = BTreeSet::new();
         let mut steps = Vec::new();
         let previous_inputs = execution.last_inputs.as_ref();
         for (index, p) in execution.participants.iter_mut().enumerate() {
+            if operational.contains(&p.unit_id) {
+                continue;
+            }
             self.record_work(crate::WorkMetric::OffensiveParticipantsReconsidered, 1);
             let previous_decision = p.decision.clone();
             if !self.refresh_offensive_role(
@@ -408,6 +417,18 @@ impl GameState {
                 p,
                 inputs.units.get(index).is_some_and(|u| u.member),
             ) {
+                continue;
+            }
+            if execution.reserves.selected.contains(&p.unit_id) {
+                let decision = Decision {
+                    role: Role::Reserve,
+                    reason: Reason::OperationalReserve,
+                    ..Decision::default()
+                };
+                if previous_decision != decision {
+                    self.record_work(crate::WorkMetric::OffensiveReserveRoleWrites, 1);
+                }
+                p.decision = decision;
                 continue;
             }
             if !self.offensive_ready(p.unit_id, execution.posture) {
@@ -783,7 +804,7 @@ impl GameState {
         }
     }
 
-    fn install_offensive_intent(
+    pub(super) fn install_offensive_intent(
         &mut self,
         plan: &OffensivePlan,
         unit: UnitId,
