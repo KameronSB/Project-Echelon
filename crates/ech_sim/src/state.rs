@@ -11,6 +11,8 @@ use std::{
     ops::{Deref, DerefMut},
 };
 
+mod frontage_topology;
+
 use ech_core::{MicroHexCoord, MicroHexMap};
 
 use crate::frontline::{
@@ -564,6 +566,11 @@ pub struct GameState {
     front_line_projection_revisions: BTreeMap<FrontLineOrderId, u64>,
     front_line_continuation_seeds: BTreeMap<FrontLineOrderId, FrontLineContinuationSeed>,
     front_line_projections: BTreeMap<FrontLineOrderId, CommittedFrontLineProjection>,
+    pub(crate) front_line_topologies: BTreeMap<FrontLineOrderId, crate::EffectiveFrontageTopology>,
+    pub(crate) front_line_contact_continuations:
+        BTreeMap<FrontLineOrderId, crate::frontline::continuation::FrontContactContinuation>,
+    front_line_contact_audits:
+        NonAuthoritative<BTreeMap<FrontLineOrderId, crate::FrontContactAudit>>,
     front_line_sector_partition_cache:
         NonAuthoritative<BTreeMap<FrontLineOrderId, CachedFrontLineSectorPartition>>,
     oob_structure_revision: u64,
@@ -666,6 +673,9 @@ impl GameState {
             offensive: crate::offensive::OffensivePlans::default(),
             front_line_continuation_seeds: BTreeMap::new(),
             front_line_projections: BTreeMap::new(),
+            front_line_topologies: BTreeMap::new(),
+            front_line_contact_continuations: BTreeMap::new(),
+            front_line_contact_audits: NonAuthoritative::default(),
             front_line_sector_partition_cache: NonAuthoritative::default(),
             oob_structure_revision: 0,
             operational_membership_revision: 0,
@@ -726,13 +736,14 @@ impl GameState {
         coordinate: MicroHexCoord,
         control: TerritorialControl,
     ) -> Result<bool, crate::AbsentControlCoordinate> {
-        let Some(current) = self.control.get_mut(&coordinate) else {
+        let Some(current) = self.control.get(&coordinate).copied() else {
             return Err(crate::AbsentControlCoordinate(coordinate));
         };
-        if *current == control {
+        if current == control {
             return Ok(false);
         }
-        *current = control;
+        self.propagate_frontage_control_change(coordinate, current, control);
+        self.control.insert(coordinate, control);
         self.control_revision = self.control_revision.saturating_add(1);
         self.schedule_headquarters_affected_by_control_coordinate(coordinate);
         self.mark_front_lines_affected_by_control_coordinate(coordinate);
@@ -2132,9 +2143,29 @@ impl GameState {
         let changed = order.replace_edges(edges);
         let revision = order.revision();
         if changed {
+            let edited_reference = order.reference_edges().to_vec();
             self.front_line_revision = self.front_line_revision.saturating_add(1);
             self.front_line_continuation_seeds.remove(&id);
+            self.front_line_contact_continuations.remove(&id);
             self.front_line_projections.remove(&id);
+            if let Some(topology) = self.front_line_topologies.get_mut(&id) {
+                let retained_primary = topology.primary.or(topology.continuation_primary);
+                topology.primary = None;
+                topology.components.clear();
+                topology.responsibilities.clear();
+                topology.contact_frontier.clear();
+                topology.frontier_complete = false;
+                topology.continuation.clear();
+                topology.continuation_primary = retained_primary;
+                if let Some(component_id) = retained_primary {
+                    let mut edited =
+                        crate::frontline::topology::component_from_chain(&edited_reference);
+                    edited.id = component_id;
+                    topology.continuation.push(edited);
+                }
+                topology.sectors.clear();
+                topology.primary_contact_closed = false;
+            }
             self.front_line_sector_partition_cache.remove(&id);
             let _ = self.reconcile_front_line_deployment(id, FrontLineReconcileRequest::full());
         }
@@ -2260,6 +2291,9 @@ impl GameState {
         self.front_line_projection_revisions.remove(&id);
         self.front_line_continuation_seeds.remove(&id);
         self.front_line_projections.remove(&id);
+        self.front_line_topologies.remove(&id);
+        self.front_line_contact_continuations.remove(&id);
+        self.front_line_contact_audits.remove(&id);
         self.front_line_sector_partition_cache.remove(&id);
         if let Some(plan) = self.offensive_plan_for_source(id) {
             self.release_offensive_execution(plan.id);
@@ -2544,6 +2578,29 @@ impl GameState {
                 result = authored_retry;
             }
         }
+        let mut previous_topology = self
+            .front_line_topologies
+            .get(&order_id)
+            .cloned()
+            .unwrap_or_default();
+        if let Some(frontier) = self.front_line_contact_continuations.remove(&order_id) {
+            previous_topology.contact_frontier = frontier.entries;
+            previous_topology.frontier_complete = frontier.complete;
+        }
+        let mut audit = crate::FrontContactAudit::default();
+        let topology =
+            self.rebuild_frontage_topology(order_id, &result, &previous_topology, &mut audit);
+        audit.committed(&topology, self.control_revision());
+        self.front_line_contact_audits.insert(order_id, audit);
+        if let Some(reason) = topology.unresolved {
+            result = EffectiveFrontLineResult::Unresolved { order_id, reason };
+        } else if let Some(main) = topology.primary_component() {
+            result = EffectiveFrontLineResult::Resolved {
+                order_id,
+                edges: main.edges.clone(),
+            };
+        }
+        self.front_line_topologies.insert(order_id, topology);
         self.commit_effective_front_line_seed(order_id, &result);
         if let Some(key) = self.front_line_projection_stamp(order_id) {
             self.front_line_projections.insert(
@@ -2554,6 +2611,7 @@ impl GameState {
                 },
             );
             self.record_work(crate::WorkMetric::FrontLineProjections, 1);
+            self.release_secondary_frontage_offensive_actions(order_id);
             #[cfg(test)]
             {
                 *self.effective_front_line_recomputation_count = self
@@ -3184,11 +3242,34 @@ impl GameState {
             .wrapping_add(self.manoeuvre_roster_revision.wrapping_mul(193));
         let effective = self
             .committed_effective_front_line_result(order_id)
-            .cloned()
-            .unwrap_or_else(|| self.effective_front_line(order_id));
+            .cloned()?;
         let edges = effective.edges()?;
         if !subordinate_sector {
             return Some((responsibility_revision, edges.to_vec()));
+        }
+        if let Some(topology) = self.committed_frontage_topology(order_id) {
+            let members = self.effective_operational_manoeuvre_battalion_ids(formation_id);
+            let main_count = members
+                .iter()
+                .filter(|unit| topology.responsibilities.get(unit).copied() == topology.primary)
+                .count();
+            if let Some(sector) = topology
+                .sectors
+                .iter()
+                .filter(|s| s.formation == formation_id && s.units.len() > main_count)
+                .max_by_key(|s| (s.units.len(), std::cmp::Reverse(s.component)))
+                && let Some(component) = topology.component(sector.component)
+            {
+                return Some((
+                    responsibility_revision,
+                    component
+                        .edges
+                        .iter()
+                        .copied()
+                        .filter(|e| sector.positions.contains(&e.friendly()))
+                        .collect(),
+                ));
+            }
         }
         let partition = self
             .front_line_subordinate_sector_partition_for_effective(order_id, &effective)?
@@ -4000,7 +4081,7 @@ impl GameState {
         if projection_changed {
             self.schedule_headquarters_affected_by_projection(order_id);
         }
-        let positions = match positions_result {
+        let mut positions = match positions_result {
             Ok(positions) => positions,
             Err(reason) => {
                 if let Some(order) = self.front_line_orders.get_mut(&order_id) {
@@ -4056,6 +4137,13 @@ impl GameState {
                 .insert(*unit_id, order_id);
         }
         let roster_ids = roster.iter().copied().collect::<BTreeSet<_>>();
+
+        self.extend_component_deployment(
+            order_id,
+            &roster,
+            &mut positions,
+            &mut unit_sector_ranges,
+        );
 
         let inbound_reservations = self.front_line_inbound_reservations(order_id);
         let maximum_capacity = positions
@@ -7513,6 +7601,7 @@ impl GameState {
         self.wake_front_lines_waiting_on_occupancy(&[actual_origin, destination]);
         self.mark_assigned_front_line_occupancy_pending(unit_id);
         if control_changed {
+            self.propagate_frontage_control_change(destination, control_before, control_after);
             self.control.insert(destination, control_after);
             self.control_revision = self.control_revision.saturating_add(1);
             self.schedule_headquarters_affected_by_control_coordinate(destination);
@@ -8849,6 +8938,8 @@ mod elastic_front_line_state_tests {
     include!("state/offensive_reserve_tests.rs");
     include!("state/offensive_breakthrough_tests.rs");
     include!("state/offensive_v3_sustained_tests.rs");
+    include!("state/frontage_topology_tests.rs");
+    include!("state/frontage_completion_tests.rs");
     include!("state/offensive_observation_tests.rs");
     include!("state/headquarters_stabilisation_tests.rs");
     use std::collections::{BTreeMap, BTreeSet};

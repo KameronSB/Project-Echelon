@@ -6,6 +6,17 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// too, so keep frontend queries outside a measured simulation-only interval.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct SimulationWorkDiagnostics {
+    pub front_topology_boundary_edges: u64,
+    pub front_topology_control_edge_checks: u64,
+    pub front_topology_frontier_writes: u64,
+    pub front_topology_continuation_comparisons: u64,
+    pub front_topology_rebuilds: u64,
+    pub front_topology_discoveries: u64,
+    pub front_topology_lineage_comparisons: u64,
+    pub front_topology_splits: u64,
+    pub front_topology_merges: u64,
+    pub front_topology_sector_reassignments: u64,
+
     pub offensive_breach_connection_searches: u64,
     pub offensive_breach_connection_nodes: u64,
     pub offensive_reserve_selections: u64,
@@ -54,6 +65,36 @@ impl SimulationWorkDiagnostics {
     #[must_use]
     pub fn since(self, earlier: Self) -> Self {
         Self {
+            front_topology_boundary_edges: self
+                .front_topology_boundary_edges
+                .saturating_sub(earlier.front_topology_boundary_edges),
+            front_topology_control_edge_checks: self
+                .front_topology_control_edge_checks
+                .saturating_sub(earlier.front_topology_control_edge_checks),
+            front_topology_frontier_writes: self
+                .front_topology_frontier_writes
+                .saturating_sub(earlier.front_topology_frontier_writes),
+            front_topology_continuation_comparisons: self
+                .front_topology_continuation_comparisons
+                .saturating_sub(earlier.front_topology_continuation_comparisons),
+            front_topology_rebuilds: self
+                .front_topology_rebuilds
+                .saturating_sub(earlier.front_topology_rebuilds),
+            front_topology_discoveries: self
+                .front_topology_discoveries
+                .saturating_sub(earlier.front_topology_discoveries),
+            front_topology_lineage_comparisons: self
+                .front_topology_lineage_comparisons
+                .saturating_sub(earlier.front_topology_lineage_comparisons),
+            front_topology_splits: self
+                .front_topology_splits
+                .saturating_sub(earlier.front_topology_splits),
+            front_topology_merges: self
+                .front_topology_merges
+                .saturating_sub(earlier.front_topology_merges),
+            front_topology_sector_reassignments: self
+                .front_topology_sector_reassignments
+                .saturating_sub(earlier.front_topology_sector_reassignments),
             offensive_breach_connection_searches: self
                 .offensive_breach_connection_searches
                 .saturating_sub(earlier.offensive_breach_connection_searches),
@@ -180,6 +221,17 @@ impl SimulationWorkDiagnostics {
 }
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum WorkMetric {
+    FrontTopologyBoundaryEdges,
+    FrontTopologyControlEdgeChecks,
+    FrontTopologyFrontierWrites,
+    FrontTopologyContinuationComparisons,
+    FrontTopologyRebuilds,
+    FrontTopologyDiscoveries,
+    FrontTopologyLineageComparisons,
+    FrontTopologySplits,
+    FrontTopologyMerges,
+    FrontTopologySectorReassignments,
+
     OffensiveBreachConnectionSearches,
     OffensiveBreachConnectionNodes,
     OffensiveReserveSelections,
@@ -250,6 +302,32 @@ impl WorkCounters {
     }
     pub(crate) fn snapshot(&self) -> SimulationWorkDiagnostics {
         SimulationWorkDiagnostics {
+            front_topology_boundary_edges: self.counts
+                [WorkMetric::FrontTopologyBoundaryEdges as usize]
+                .load(Ordering::Relaxed),
+            front_topology_control_edge_checks: self.counts
+                [WorkMetric::FrontTopologyControlEdgeChecks as usize]
+                .load(Ordering::Relaxed),
+            front_topology_frontier_writes: self.counts
+                [WorkMetric::FrontTopologyFrontierWrites as usize]
+                .load(Ordering::Relaxed),
+            front_topology_continuation_comparisons: self.counts
+                [WorkMetric::FrontTopologyContinuationComparisons as usize]
+                .load(Ordering::Relaxed),
+            front_topology_rebuilds: self.counts[WorkMetric::FrontTopologyRebuilds as usize]
+                .load(Ordering::Relaxed),
+            front_topology_discoveries: self.counts[WorkMetric::FrontTopologyDiscoveries as usize]
+                .load(Ordering::Relaxed),
+            front_topology_lineage_comparisons: self.counts
+                [WorkMetric::FrontTopologyLineageComparisons as usize]
+                .load(Ordering::Relaxed),
+            front_topology_splits: self.counts[WorkMetric::FrontTopologySplits as usize]
+                .load(Ordering::Relaxed),
+            front_topology_merges: self.counts[WorkMetric::FrontTopologyMerges as usize]
+                .load(Ordering::Relaxed),
+            front_topology_sector_reassignments: self.counts
+                [WorkMetric::FrontTopologySectorReassignments as usize]
+                .load(Ordering::Relaxed),
             offensive_breach_connection_searches: self.counts
                 [WorkMetric::OffensiveBreachConnectionSearches as usize]
                 .load(Ordering::Relaxed),

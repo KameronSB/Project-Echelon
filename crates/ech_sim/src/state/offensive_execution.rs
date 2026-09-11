@@ -40,6 +40,14 @@ impl GameState {
                     if execution.participants.is_empty() {
                         return Result::Rejected(Rejection::NoParticipants);
                     }
+                    if plan.source_component.is_none() {
+                        let source_component = self
+                            .committed_frontage_topology(plan.source)
+                            .and_then(|t| t.primary);
+                        if let Some(record) = self.offensive.records.get_mut(&id) {
+                            record.source_component = source_component;
+                        }
+                    }
                 }
                 execution.last_inputs = None;
                 execution.failed_contacts.clear();

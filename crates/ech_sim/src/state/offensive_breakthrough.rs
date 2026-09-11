@@ -1122,6 +1122,12 @@ impl GameState {
             responsibility,
             exploitation,
         } = step;
+        if self
+            .secondary_frontage_contact_cells(plan.source)
+            .contains(&target)
+        {
+            return Err(Halt::NoLegalApproach);
+        }
         if execution.failed_contacts.contains(&target) {
             return Err(Halt::FailedContact);
         }

@@ -12,6 +12,12 @@ use crate::{
     TerritorialControl, UnitDisposition, UnitId,
 };
 
+pub mod boundary_anchor;
+pub(crate) mod component_validation;
+pub mod contact_audit;
+pub(crate) mod continuation;
+pub mod topology;
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[repr(transparent)]
 pub struct FrontLineOrderId(u64);
@@ -828,6 +834,9 @@ impl TerritorialBoundary {
 /// Typed reason why a stored sector cannot safely resolve onto current control.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum EffectiveFrontLineUnresolvedReason {
+    InvalidPrimaryComponent(component_validation::FrontComponentFailureReason),
+    ComponentIdentityExhausted,
+    UnsupportedTopologyPolicy(u16),
     OrderNotFound,
     OwningFormationInvalid(FrontLineRejection),
     UnsupportedProjectionPolicy(FrontLineProjectionPolicyVersion),
@@ -1700,6 +1709,9 @@ impl GameState {
         order_id: FrontLineOrderId,
         coordinate: MicroHexCoord,
     ) -> bool {
+        if self.topology_control_dependency(order_id, coordinate) {
+            return true;
+        }
         let Some(order) = self.front_line_order(order_id) else {
             return false;
         };
@@ -1863,7 +1875,19 @@ impl GameState {
             policy.maximum_reference_deviation()
         };
 
-        let mut boundary = self.territorial_boundary(order.owning_faction());
+        // Runtime policies fit inside this conservative axial neighbourhood:
+        // doubled midpoint distance <= sqrt(768), plus both edge-centre offsets,
+        // bounds friendly-centre hex distance below eight. Keep the exact metric
+        // filter below; the neighbourhood changes enumeration, never scoring.
+        let mut boundary = if corridor_limit <= PROTOTYPE_FRONT_LINE_LOCAL_DEVIATION {
+            self.local_contact_boundary(
+                order.owning_faction(),
+                &topology::local_coordinates(seed.unwrap_or(reference_edges), 8),
+            )
+        } else {
+            // Explicit non-runtime diagnostic policies may request a larger domain.
+            self.territorial_boundary(order.owning_faction())
+        };
         boundary.edges.retain(|edge| {
             edge.physical_edge().is_some_and(|candidate| {
                 projection_physical.iter().copied().any(|reference| {
@@ -2137,6 +2161,16 @@ impl GameState {
             })
             .count();
         let frontage_hex_count = effective.edges().map_or(0, |edges| {
+            if let Some(topology) = self.committed_frontage_topology(order_id)
+                && self.committed_effective_front_line_result(order_id) == Some(effective)
+            {
+                return topology
+                    .components
+                    .iter()
+                    .flat_map(|c| c.edges.iter().map(|e| e.friendly()))
+                    .collect::<BTreeSet<_>>()
+                    .len();
+            }
             edges
                 .iter()
                 .map(|edge| edge.friendly())

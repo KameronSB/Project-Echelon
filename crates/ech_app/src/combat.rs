@@ -608,13 +608,23 @@ fn update_combat_marker_positions_and_input(
         }
     }
     for (marker, _, _, mut background) in &mut markers {
-        background.0 = if selected.selected() == Some(marker.id) {
-            Color::srgba(0.78, 0.18, 0.08, 0.98)
-        } else if capture.hovered == Some(marker.id) {
-            Color::srgba(0.62, 0.11, 0.07, 0.98)
-        } else {
-            Color::srgba(0.42, 0.06, 0.05, 0.94)
-        };
+        background.0 = combat_marker_background(
+            selected.selected() == Some(marker.id),
+            capture.hovered == Some(marker.id),
+            front_line.selected_order().is_some(),
+        );
+    }
+}
+
+/// Frontage inspection keeps the rail traceable through idle battle-label
+/// backing. Text, pointer regions and the hovered/selected battle stay prominent.
+fn combat_marker_background(selected: bool, hovered: bool, inspecting_front: bool) -> Color {
+    if selected {
+        Color::srgba(0.78, 0.18, 0.08, 0.98)
+    } else if hovered {
+        Color::srgba(0.62, 0.11, 0.07, 0.98)
+    } else {
+        Color::srgba(0.42, 0.06, 0.05, if inspecting_front { 0.62 } else { 0.94 })
     }
 }
 
@@ -1084,6 +1094,19 @@ fn combat_geometry(arrows: &[(Vec3, Vec3)]) -> GeneratedGeometry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frontage_inspection_reveals_underlying_rail_without_demoting_active_battle_label() {
+        let ordinary = combat_marker_background(false, false, false).alpha();
+        let inspected = combat_marker_background(false, false, true).alpha();
+        assert!(
+            1.0 - inspected >= 0.35,
+            "idle label must transmit enough of the rail beneath it"
+        );
+        assert!(1.0 - inspected > 4.0 * (1.0 - ordinary));
+        assert!(combat_marker_background(true, false, true).alpha() >= 0.95);
+        assert!(combat_marker_background(false, true, true).alpha() >= 0.95);
+    }
     use ech_core::{Elevation, MicroHexMap, MicroHexTile, TerrainClass};
     use ech_sim::{GameCommand, GameState, MovementProfile, Unit};
 

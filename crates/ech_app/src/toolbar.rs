@@ -2163,6 +2163,7 @@ mod tests {
             owner: ech_sim::FormationId::new(1),
             faction: ech_sim::FactionId::SideA,
             source: FrontLineOrderId::new(1),
+            source_component: None,
             objective_cells: Vec::new(),
             revision: 1,
             execution: OffensiveExecution::default(),

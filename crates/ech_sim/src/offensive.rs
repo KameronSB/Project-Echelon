@@ -39,6 +39,9 @@ pub struct OffensivePlan {
     pub owner: FormationId,
     pub faction: FactionId,
     pub source: FrontLineOrderId,
+    /// Explicit primary lineage; a derived containment component cannot inherit it.
+    #[serde(default)]
+    pub source_component: Option<crate::FrontComponentId>,
     pub objective_cells: Vec<MicroHexCoord>,
     pub revision: u64,
     pub execution: OffensiveExecution,
@@ -199,6 +202,7 @@ pub(crate) struct OffensivePlannerInputs {
     pub exploitation_policy: crate::OffensiveExploitationPolicy,
     pub breakthrough_revision: u64,
     pub source_generation: Option<u64>,
+    pub excluded_frontage_cells: BTreeSet<MicroHexCoord>,
     pub movement_rule_revision: u64,
     pub units: Vec<OffensivePlannerUnitInput>,
     pub cells: Vec<OffensivePlannerCellInput>,
@@ -492,6 +496,9 @@ impl GameState {
                     owner,
                     faction,
                     source,
+                    source_component: self
+                        .committed_frontage_topology(source)
+                        .and_then(|t| t.primary),
                     objective_cells: cells.to_vec(),
                     revision: 1,
                     execution: OffensiveExecution::default(),
@@ -580,7 +587,20 @@ impl GameState {
                     Some(OffensivePlanBlockReason::SourceOwnershipChanged)
                 } else {
                     match self.committed_effective_front_line_result(plan.source) {
-                        Some(EffectiveFrontLineResult::Resolved { .. }) => None,
+                        Some(EffectiveFrontLineResult::Resolved { .. }) => {
+                            if plan.source_component.is_some()
+                                && self
+                                    .committed_frontage_topology(plan.source)
+                                    .and_then(|t| t.primary)
+                                    != plan.source_component
+                            {
+                                Some(OffensivePlanBlockReason::SourceUnresolved(
+                                    EffectiveFrontLineUnresolvedReason::NoConnectedBoundaryPath,
+                                ))
+                            } else {
+                                None
+                            }
+                        }
                         Some(EffectiveFrontLineResult::Unresolved { reason, .. }) => {
                             Some(OffensivePlanBlockReason::SourceUnresolved(*reason))
                         }

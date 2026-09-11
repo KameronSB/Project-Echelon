@@ -1,5 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+pub(crate) mod contact_audit;
+
 use bevy::{ecs::system::SystemParam, prelude::*, window::PrimaryWindow};
 use ech_core::MicroHexCoord;
 use ech_sim::{
@@ -93,6 +95,7 @@ impl Plugin for FrontLinePresentationPlugin {
             .init_resource::<EffectiveFrontLineCache>()
             .init_resource::<FrontLineRenderCache>()
             .init_resource::<FrontLineRenderDiagnostics>()
+            .init_resource::<contact_audit::FrontContactPresentationAudit>()
             .add_systems(
                 Startup,
                 (setup_front_line_materials, setup_front_line_hover_tooltip),
@@ -131,6 +134,19 @@ impl Plugin for FrontLinePresentationPlugin {
             )
             .add_systems(
                 PostUpdate,
+                contact_audit::update
+                    .after(update_front_line_rendering)
+                    .in_set(contact_audit::FrontContactAuditUpdated)
+                    .before(bevy::asset::AssetEventSystems)
+                    .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate)
+                    .before(bevy::camera::visibility::VisibilitySystems::CalculateBounds),
+            )
+            .add_systems(
+                PostUpdate,
+                contact_audit::dump.after(contact_audit::FrontContactAuditUpdated),
+            )
+            .add_systems(
+                PostUpdate,
                 observe_front_line_visibility.after(
                     bevy::camera::visibility::VisibilitySystems::MarkNewlyHiddenEntitiesInvisible,
                 ),
@@ -157,6 +173,7 @@ pub(crate) struct FrontLineToolState {
     stroke_active: bool,
     replace_reference_on_next_stroke: bool,
     selected_order: Option<FrontLineOrderId>,
+    selected_component: Option<ech_sim::FrontComponentId>,
     revision: u64,
 }
 
@@ -172,6 +189,10 @@ impl FrontLineToolState {
         self.selected_order
     }
 
+    pub(crate) const fn selected_component(&self) -> Option<ech_sim::FrontComponentId> {
+        self.selected_component
+    }
+
     pub(crate) const fn proposal_ready(&self) -> bool {
         self.proposal_ready
     }
@@ -183,6 +204,7 @@ impl FrontLineToolState {
     pub(crate) fn select_order(&mut self, order_id: Option<FrontLineOrderId>) {
         if self.selected_order != order_id {
             self.selected_order = order_id;
+            self.selected_component = None;
             self.revision = self.revision.saturating_add(1);
         }
     }
@@ -435,6 +457,9 @@ enum LayerKind {
     SelectedUnresolvedWarning,
     Preview,
     InvalidPreview,
+    AuditLocal,
+    AuditCommitted,
+    AuditOmitted,
 }
 
 #[derive(Default, Resource)]
@@ -453,6 +478,7 @@ struct LineRenderStamp {
     selected: Option<FrontLineOrderId>,
     preview_revision: u64,
     deployment_revisions: Vec<(FrontLineOrderId, u64)>,
+    component_responsibility_revisions: Vec<(FrontLineOrderId, u64)>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -481,6 +507,8 @@ struct MarkerRenderStamp {
 
 #[derive(Default, Resource)]
 struct FrontLineRenderCache {
+    /// Exact edge IDs submitted to the base ownership mesh, independent of staffing.
+    rendered_edges: BTreeMap<FrontLineOrderId, Vec<FrontLineEdge>>,
     line_stamp: Option<LineRenderStamp>,
     marker_stamp: Option<MarkerRenderStamp>,
     coverage_levels: BTreeMap<FrontLineOrderId, Option<FrontLineCoverageLevel>>,
@@ -540,6 +568,7 @@ struct CachedEffectiveFrontLine {
     result: Option<EffectiveFrontLineResult>,
     presented_stamp: EffectiveFrontLineStamp,
     presented_result: Option<EffectiveFrontLineResult>,
+    topology: Option<ech_sim::EffectiveFrontageTopology>,
     world_edges: Option<Vec<FrontLineWorldEdge>>,
     partition: Option<ech_sim::FrontLineSectorPartition>,
     marker_geometry: BTreeMap<LayerKind, GeneratedGeometry>,
@@ -592,9 +621,17 @@ impl EffectiveFrontLineCache {
                 .committed_effective_front_line_result(order_id)
                 .and_then(|_| state.front_line_effective_generation(order_id)),
         };
-        if let Some(cached) = self.entries.get(&order_id)
+        if let Some(cached) = self.entries.get_mut(&order_id)
             && cached.stamp == stamp
         {
+            if cached.stamp == cached.presented_stamp
+                && let Some(topology) = state.committed_frontage_topology(order_id)
+                && cached.topology.as_ref().is_some_and(|old| {
+                    old.responsibility_revision != topology.responsibility_revision
+                })
+            {
+                cached.topology = Some(topology.clone());
+            }
             return cached.result.clone();
         }
         let result = state
@@ -617,11 +654,27 @@ impl EffectiveFrontLineCache {
             previous.result = result.clone();
             return result;
         }
+        let topology = state
+            .last_committed_frontage_presentation(order_id)
+            .cloned();
         let world_edges = match &presented_result {
-            Some(EffectiveFrontLineResult::Resolved { edges, .. }) => convert(state, edges),
-            Some(EffectiveFrontLineResult::Unresolved { .. }) | None => {
-                order.and_then(|order| convert(state, order.reference_edges()))
+            Some(EffectiveFrontLineResult::Resolved { edges, .. }) => {
+                if let Some(topology) = &topology {
+                    topology
+                        .components
+                        .iter()
+                        .map(|component| {
+                            complete_front_line_world_chain(state, &component.edges, convert)
+                        })
+                        .collect::<Option<Vec<_>>>()
+                        .map(|parts| parts.into_iter().flatten().collect())
+                } else {
+                    complete_front_line_world_chain(state, edges, convert)
+                }
             }
+            Some(EffectiveFrontLineResult::Unresolved { .. }) | None => order.and_then(|order| {
+                complete_front_line_world_chain(state, order.reference_edges(), convert)
+            }),
         };
         if world_edges.is_none()
             && matches!(
@@ -652,6 +705,7 @@ impl EffectiveFrontLineCache {
                 result: result.clone(),
                 presented_stamp,
                 presented_result,
+                topology,
                 world_edges,
                 partition,
                 marker_geometry: BTreeMap::new(),
@@ -717,6 +771,15 @@ pub(crate) const fn deployment_unit_status_label(
 
 pub(crate) fn unresolved_reason_text(reason: EffectiveFrontLineUnresolvedReason) -> String {
     match reason {
+        EffectiveFrontLineUnresolvedReason::UnsupportedTopologyPolicy(version) => {
+            format!("topology policy {version} is unsupported")
+        }
+        EffectiveFrontLineUnresolvedReason::ComponentIdentityExhausted => {
+            "component identity space exhausted".to_owned()
+        }
+        EffectiveFrontLineUnresolvedReason::InvalidPrimaryComponent(reason) => {
+            format!("primary contact geometry is invalid ({reason:?})")
+        }
         EffectiveFrontLineUnresolvedReason::OrderNotFound => "order not found".to_owned(),
         EffectiveFrontLineUnresolvedReason::OwningFormationInvalid(rejection) => {
             format!("owning formation is invalid ({rejection:?})")
@@ -835,6 +898,9 @@ fn setup_front_line_materials(
         ),
         (LayerKind::Preview, Color::srgb(0.25, 1.0, 0.55)),
         (LayerKind::InvalidPreview, Color::srgb(1.0, 0.05, 0.75)),
+        (LayerKind::AuditLocal, Color::srgb(0.88, 0.88, 0.88)),
+        (LayerKind::AuditCommitted, Color::srgb(0.15, 1.0, 0.82)),
+        (LayerKind::AuditOmitted, Color::srgb(1.0, 0.32, 0.65)),
     ];
     commands.insert_resource(FrontLineMaterials(
         colours
@@ -1045,7 +1111,20 @@ fn front_line_responsible_formation(
     order_id: FrontLineOrderId,
     edge: FrontLineEdge,
 ) -> Option<FormationId> {
-    let effective = projections.result(state, order_id)?;
+    let effective = projections.result(state, order_id);
+    if let Some(topology) = projections
+        .entries
+        .get(&order_id)
+        .and_then(|entry| entry.topology.as_ref())
+        && let Some(component) = topology.components.iter().find(|c| c.edges.contains(&edge))
+        && let Some(sector) = topology
+            .sectors
+            .iter()
+            .find(|s| s.component == component.id && s.positions.contains(&edge.friendly()))
+    {
+        return Some(sector.formation);
+    }
+    let effective = effective?;
     let partition = state
         .front_line_subordinate_sector_partition_for_effective(order_id, &effective)?
         .ok()?;
@@ -1067,7 +1146,23 @@ fn handle_front_line_keyboard(
     mut queue: ResMut<CommandQueue>,
     mut toolbar: ResMut<crate::toolbar::ToolbarState>,
     mut map_tool: ResMut<crate::toolbar::ActiveMapTool>,
+    simulation: Res<SimulationResource>,
 ) {
+    if tool.selected_component.is_some_and(|component| {
+        tool.selected_order
+            .and_then(|id| simulation.state().last_committed_frontage_presentation(id))
+            .is_none_or(|t| t.component(component).is_none())
+    }) {
+        tool.selected_component = None;
+        tool.revision = tool.revision.saturating_add(1);
+    }
+    if !tool.blocks_map_orders()
+        && (keyboard.just_pressed(KeyCode::BracketRight)
+            || keyboard.just_pressed(KeyCode::BracketLeft))
+    {
+        let backwards = keyboard.just_pressed(KeyCode::BracketLeft);
+        cycle_front_component(&mut tool, simulation.state(), backwards);
+    }
     if keyboard.just_pressed(KeyCode::Escape) && tool.blocks_map_orders() {
         tool.cancel();
         toolbar.activate(if tool.selected_order().is_some() {
@@ -1082,6 +1177,33 @@ fn handle_front_line_keyboard(
         confirm_front_line(&mut tool, &mut queue);
         *map_tool = crate::toolbar::ActiveMapTool::None;
     }
+}
+
+fn cycle_front_component(
+    tool: &mut FrontLineToolState,
+    state: &ech_sim::GameState,
+    backwards: bool,
+) {
+    let Some(topology) = tool
+        .selected_order
+        .and_then(|id| state.last_committed_frontage_presentation(id))
+    else {
+        return;
+    };
+    let ids: Vec<_> = std::iter::once(None)
+        .chain(topology.components.iter().map(|c| Some(c.id)))
+        .collect();
+    let current = ids
+        .iter()
+        .position(|id| *id == tool.selected_component)
+        .unwrap_or(0);
+    let index = if backwards {
+        (current + ids.len() - 1) % ids.len()
+    } else {
+        (current + 1) % ids.len()
+    };
+    tool.selected_component = ids.get(index).copied().flatten();
+    tool.revision = tool.revision.saturating_add(1);
 }
 
 pub(crate) fn formation_is_eligible(record: &ech_sim::FormationRecord) -> bool {
@@ -1756,6 +1878,16 @@ fn update_front_line_rendering(
         selected: tool.selected_order,
         preview_revision: tool.revision,
         deployment_revisions,
+        component_responsibility_revisions: simulation
+            .state()
+            .front_line_orders()
+            .filter_map(|o| {
+                simulation
+                    .state()
+                    .last_committed_frontage_presentation(o.id())
+                    .map(|t| (o.id(), t.responsibility_revision))
+            })
+            .collect(),
     };
     let coverage_inputs_changed = cache.line_stamp.as_ref().is_none_or(|previous| {
         previous.order_revision != line_stamp.order_revision
@@ -1765,6 +1897,8 @@ fn update_front_line_rendering(
     });
     let line_geometry_inputs_changed = cache.line_stamp.as_ref().is_none_or(|previous| {
         previous.order_revision != line_stamp.order_revision
+            || previous.component_responsibility_revisions
+                != line_stamp.component_responsibility_revisions
             || previous.projection_revisions != line_stamp.projection_revisions
             || previous.effective_generations != line_stamp.effective_generations
             || previous.owner_inputs != line_stamp.owner_inputs
@@ -1839,6 +1973,7 @@ fn update_front_line_rendering(
         }
     }
     if line_geometry_inputs_changed || coverage_changed {
+        cache.rendered_edges.clear();
         let mut grouped = BTreeMap::<LayerKind, Vec<FrontLineWorldEdge>>::new();
         let mut warnings = BTreeMap::<LayerKind, Vec<FrontLineWorldEdge>>::new();
         for order in simulation
@@ -1847,7 +1982,22 @@ fn update_front_line_rendering(
             .filter(|order| order.is_active())
         {
             match projections.displayed_result(simulation.state(), order.id()) {
-                Some(EffectiveFrontLineResult::Resolved { edges, .. }) => {
+                Some(EffectiveFrontLineResult::Resolved {
+                    edges: primary_edges,
+                    ..
+                }) => {
+                    let edges = projections
+                        .entries
+                        .get(&order.id())
+                        .and_then(|entry| entry.topology.as_ref())
+                        .map(|topology| {
+                            topology
+                                .components
+                                .iter()
+                                .flat_map(|c| c.edges.iter().copied())
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap_or_else(|| primary_edges.clone());
                     let Some(segments) = projections
                         .displayed_world_edges(simulation.state(), order.id())
                         .map(<[_]>::to_vec)
@@ -1867,6 +2017,17 @@ fn update_front_line_rendering(
                         .entry(ownership)
                         .or_default()
                         .extend(segments.iter().copied());
+                    cache.rendered_edges.insert(
+                        order.id(),
+                        edges
+                            .iter()
+                            .zip(&segments)
+                            .filter(|(_, segment)| {
+                                segment.start.distance_squared(segment.end) > f32::EPSILON
+                            })
+                            .map(|(edge, _)| *edge)
+                            .collect(),
+                    );
                     let coverage = cache
                         .coverage_levels
                         .get(&order.id())
@@ -1889,7 +2050,7 @@ fn update_front_line_rendering(
                                     order.id(),
                                     &EffectiveFrontLineResult::Resolved {
                                         order_id: order.id(),
-                                        edges: edges.clone(),
+                                        edges: primary_edges.clone(),
                                     },
                                 )
                                 .and_then(Result::ok);
@@ -1923,10 +2084,49 @@ fn update_front_line_rendering(
                                 );
                             }
                         }
+                        if let Some(topology) = projections
+                            .entries
+                            .get(&order.id())
+                            .and_then(|entry| entry.topology.as_ref())
+                        {
+                            for (index, sector) in topology.sectors.iter().enumerate() {
+                                let layer = if index % 2 == 0 {
+                                    LayerKind::CorpsSectorEven
+                                } else {
+                                    LayerKind::CorpsSectorOdd
+                                };
+                                if let Some(component) = topology.component(sector.component) {
+                                    grouped.entry(layer).or_default().extend(
+                                        edges.iter().zip(&segments).filter_map(
+                                            |(edge, segment)| {
+                                                (component.edges.contains(edge)
+                                                    && sector.positions.contains(&edge.friendly()))
+                                                .then_some(*segment)
+                                            },
+                                        ),
+                                    );
+                                }
+                            }
+                        }
+                        let selected_edges = tool
+                            .selected_component
+                            .and_then(|id| {
+                                projections
+                                    .entries
+                                    .get(&order.id())?
+                                    .topology
+                                    .as_ref()?
+                                    .component(id)
+                            })
+                            .map(|c| c.edges.as_slice());
                         grouped
                             .entry(LayerKind::SelectedOutline)
                             .or_default()
-                            .extend(segments);
+                            .extend(edges.iter().zip(segments).filter_map(|(edge, segment)| {
+                                selected_edges
+                                    .is_none_or(|selected| selected.contains(edge))
+                                    .then_some(segment)
+                            }));
                     }
                 }
                 Some(EffectiveFrontLineResult::Unresolved { .. }) | None => {
@@ -2021,7 +2221,10 @@ fn update_front_line_rendering(
                 ),
                 LayerKind::AssignedAligned
                 | LayerKind::AssignedMoving
-                | LayerKind::AssignedUnavailable => GeneratedGeometry::Empty,
+                | LayerKind::AssignedUnavailable
+                | LayerKind::AuditLocal
+                | LayerKind::AuditCommitted
+                | LayerKind::AuditOmitted => GeneratedGeometry::Empty,
             };
             apply_front_line_layer(
                 &mut commands,
@@ -2262,7 +2465,20 @@ fn front_line_hover_at_cursor(
     let mut candidates = Vec::new();
     for order in state.front_line_orders().filter(|order| order.is_active()) {
         let (edges, unresolved_reason) = match projections.displayed_result(state, order.id()) {
-            Some(EffectiveFrontLineResult::Resolved { edges, .. }) => (edges, None),
+            Some(EffectiveFrontLineResult::Resolved { edges, .. }) => {
+                let all = projections
+                    .entries
+                    .get(&order.id())
+                    .and_then(|e| e.topology.as_ref())
+                    .map(|t| {
+                        t.components
+                            .iter()
+                            .flat_map(|c| c.edges.iter().copied())
+                            .collect()
+                    })
+                    .unwrap_or(edges);
+                (all, None)
+            }
             Some(EffectiveFrontLineResult::Unresolved { reason, .. }) => {
                 (order.reference_edges().to_vec(), Some(reason))
             }
@@ -2368,11 +2584,11 @@ fn front_line_world_segment(
     state: &ech_sim::GameState,
     edge: FrontLineEdge,
 ) -> Option<(Vec3, Vec3)> {
-    let segment = front_line_world_edge(state, edge, COVERAGE_RAIL_CLEARANCE)?;
-    Some((
-        Vec3::new(segment.start.x, segment.height, segment.start.y),
-        Vec3::new(segment.end.x, segment.height, segment.end.y),
-    ))
+    Some(
+        front_line_world_chain(state, &[edge])?
+            .first()?
+            .world_segment(COVERAGE_RAIL_CLEARANCE),
+    )
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -2416,7 +2632,12 @@ fn front_line_world_chain(
                 .entry(endpoint)
                 .or_insert((Vec2::ZERO, segment.height, 0));
             corner.0 += position;
-            corner.1 = corner.1.max(segment.height);
+            corner.1 = corner.1.max(front_line_corner_height(
+                state,
+                edge.friendly(),
+                endpoint,
+                segment.height,
+            ));
             corner.2 += 1;
         }
     }
@@ -2430,6 +2651,74 @@ fn front_line_world_chain(
         segment.end_height = end.1;
     }
     Some(segments)
+}
+
+/// A successful converter must supply every edge and identical shared joins.
+/// This also rejects precision-collapsed edges instead of publishing broken cycles.
+fn complete_front_line_world_chain(
+    state: &ech_sim::GameState,
+    edges: &[FrontLineEdge],
+    convert: fn(&ech_sim::GameState, &[FrontLineEdge]) -> Option<Vec<FrontLineWorldEdge>>,
+) -> Option<Vec<FrontLineWorldEdge>> {
+    let segments = convert(state, edges)?;
+    if segments.len() != edges.len() {
+        return None;
+    }
+    let mut corners = BTreeMap::new();
+    for (edge, segment) in edges.iter().zip(&segments) {
+        if !segment.start.is_finite()
+            || !segment.end.is_finite()
+            || !segment.height.is_finite()
+            || !segment.end_height.is_finite()
+            || segment.start.distance_squared(segment.end) <= f32::EPSILON
+        {
+            return None;
+        }
+        let (start, end) = segment.world_segment(0.0);
+        for (endpoint, point) in edge
+            .physical_edge()?
+            .endpoints()
+            .into_iter()
+            .zip([start, end])
+        {
+            if corners
+                .insert(endpoint, point)
+                .is_some_and(|old| old != point)
+            {
+                return None;
+            }
+        }
+    }
+    Some(segments)
+}
+
+/// The third incident hex can be higher than both edge tiles, especially at an
+/// open responsibility endpoint. Wide join discs must clear that terrain too.
+fn front_line_corner_height(
+    state: &ech_sim::GameState,
+    near: MicroHexCoord,
+    endpoint: BoundaryEndpoint,
+    floor: f32,
+) -> f32 {
+    let mut height = floor;
+    // Checked individual offsets preserve valid neighbours at coordinate limits.
+    for (dq, dr) in [(0, 0), (1, 0), (1, -1), (0, -1), (-1, 0), (-1, 1), (0, 1)] {
+        let (Some(q), Some(r)) = (near.q().checked_add(dq), near.r().checked_add(dr)) else {
+            continue;
+        };
+        let du = endpoint.u() - 3 * i64::from(q);
+        let dv = endpoint.v() - i64::from(q) - 2 * i64::from(r);
+        if !matches!(
+            (du, dv),
+            (2, 0) | (1, 1) | (-1, 1) | (-2, 0) | (-1, -1) | (1, -1)
+        ) {
+            continue;
+        }
+        if let Some(tile) = state.map().get(MicroHexCoord::new(q, r)) {
+            height = height.max(elevation_to_world_height(tile.elevation()));
+        }
+    }
+    height
 }
 
 fn front_line_world_edge(

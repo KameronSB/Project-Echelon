@@ -1082,12 +1082,75 @@ fn sector_inspector_row(
     )
 }
 
+fn front_line_topology_text(
+    state: &ech_sim::GameState,
+    order_id: ech_sim::FrontLineOrderId,
+) -> String {
+    let Some(topology) = state.last_committed_frontage_presentation(order_id) else {
+        return "Topology pending".to_owned();
+    };
+    let pending = state.committed_frontage_topology(order_id).is_none();
+    let mut rows = vec![format!(
+        "Components: {} | Generation {}{} | [ / ] highlight",
+        topology.components.len(),
+        topology.generation,
+        if pending {
+            " (replacement pending)"
+        } else {
+            ""
+        }
+    )];
+    for component in topology.components.iter().take(4) {
+        let role = if Some(component.id) == topology.primary {
+            "Main".to_owned()
+        } else if component.boundary_anchors.iter().all(Option::is_some) {
+            "Boundary containment".to_owned()
+        } else {
+            match component.interior {
+                Some(ech_sim::FrontComponentInterior::Controlled(faction)) => {
+                    if state
+                        .front_line_order(order_id)
+                        .is_some_and(|o| o.owning_faction() == faction)
+                    {
+                        "Friendly interior".to_owned()
+                    } else {
+                        "Hostile interior".to_owned()
+                    }
+                }
+                Some(ech_sim::FrontComponentInterior::Neutral) => "Neutral interior".to_owned(),
+                Some(ech_sim::FrontComponentInterior::Mixed) => "Mixed interior".to_owned(),
+                None => "Contact".to_owned(),
+            }
+        };
+        let count = topology
+            .responsibilities
+            .values()
+            .filter(|id| **id == component.id)
+            .count();
+        rows.push(format!(
+            "#{} {:?} | {role} | {} edges | {count} Bn{}",
+            component.id.value(),
+            component.kind,
+            component.edges.len(),
+            if count == 0 { " UNCOVERED" } else { "" }
+        ));
+    }
+    if topology.components.len() > 4 {
+        rows.push(format!(
+            "+{} components (cycle to inspect)",
+            topology.components.len() - 4
+        ));
+    }
+    rows.join("\n")
+}
+
 fn front_line_inspector_text_with_sector_text(
     state: &ech_sim::GameState,
     order: &ech_sim::FrontLineOrder,
     effective: &ech_sim::EffectiveFrontLineResult,
     sector_text: Option<&str>,
 ) -> String {
+    let topology_text = front_line_topology_text(state, order.id());
     let effective_status = match effective {
         ech_sim::EffectiveFrontLineResult::Resolved { edges, .. } => {
             format!("Resolved ({} current boundary edges)", edges.len())
@@ -1163,7 +1226,7 @@ fn front_line_inspector_text_with_sector_text(
             assigned_summary.push_str("None");
         }
         return format!(
-            "FRONTLINE INSPECTOR\nOrder {} | Owner: {owner_label} [{}] | {owner_kind} | {}\nState: {active_status} | Reference intent: {} edges\nEffective geometry: {effective_status}\nCoverage: {coverage_text} | {coverage_counts}\nDeployment: {deployment_status} (revision {}) | Created tick {}\nCorps participation / derived sectors:\n{sector_text}\nAssigned units: {assigned_summary}\nReference changes only through Edit. Use Edit or Delete.",
+            "FRONTLINE INSPECTOR\nOrder {} | Owner: {owner_label} [{}] | {owner_kind} | {}\nState: {active_status} | Reference intent: {} edges | Effective geometry: {effective_status}\n{topology_text}\nCoverage: {coverage_text} | {coverage_counts}\nDeployment: {deployment_status} (revision {}) | Created tick {}\nCorps participation / derived sectors:\n{sector_text}\nAssigned units: {assigned_summary}\nReference changes only through Edit. Use Edit or Delete.",
             order.technical_label().unwrap_or("unlabelled"),
             order.commanding_formation(),
             order.owning_faction(),
@@ -1203,7 +1266,7 @@ fn front_line_inspector_text_with_sector_text(
         assigned_rows.push_str("\n- None");
     }
     format!(
-        "FRONTLINE INSPECTOR\n\nOrder {}\nFormation: {}\nFaction: {}\nState: {active_status}\nReference intent: {} edges\nEffective geometry: {effective_status}\nCoverage: {coverage_text}\n{coverage_counts}\nDeployment: {deployment_status} (revision {})\nCreated: tick {}\n\nAssigned units:{assigned_rows}\n\nReference geometry changes only through Edit. Use Edit or Delete in the command bar.",
+        "FRONTLINE INSPECTOR\n\nOrder {}\nFormation: {}\nFaction: {}\nState: {active_status}\nReference intent: {} edges\nEffective geometry: {effective_status}\n{topology_text}\nCoverage: {coverage_text}\n{coverage_counts}\nDeployment: {deployment_status} (revision {})\nCreated: tick {}\n\nAssigned units:{assigned_rows}\n\nReference geometry changes only through Edit. Use Edit or Delete in the command bar.",
         order.technical_label().unwrap_or("unlabelled"),
         order.commanding_formation(),
         order.owning_faction(),

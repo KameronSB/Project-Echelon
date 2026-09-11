@@ -13,7 +13,9 @@ impl Plugin for WorkDiagnosticsPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, setup).add_systems(
             PostUpdate,
-            update.after(crate::selection::SelectionResolved),
+            update
+                .after(crate::selection::SelectionResolved)
+                .after(crate::frontline::contact_audit::FrontContactAuditUpdated),
         );
     }
 }
@@ -30,11 +32,13 @@ struct DiagnosticStamp {
     tick: u64,
     offensive: Option<ech_sim::OffensivePlanId>,
     formation: Option<ech_sim::FormationId>,
+    frontline: Option<(ech_sim::FrontLineOrderId, Option<ech_sim::FrontComponentId>)>,
     revisions: [u64; 8],
     hq_order: Option<(ech_sim::UnitId, u64, ech_sim::OrderStatus)>,
     work: SimulationWorkDiagnostics,
     role_cache: Option<(u64, u64)>,
     rendering: Option<crate::frontline::FrontLineRenderDiagnostics>,
+    contact_audit_revision: u64,
 }
 
 fn setup(mut commands: Commands) {
@@ -66,6 +70,8 @@ fn update(
     selection: Res<FormationSelection>,
     offensive: Option<Res<crate::offensive::OffensiveTool>>,
     rendering: Option<Res<crate::frontline::FrontLineRenderDiagnostics>>,
+    frontline: Option<Res<crate::frontline::FrontLineToolState>>,
+    contact_audit: Option<Res<crate::frontline::contact_audit::FrontContactPresentationAudit>>,
     mut readouts: Query<(&Visibility, &mut Text, &mut WorkReadout)>,
 ) {
     let state = simulation.state();
@@ -79,6 +85,10 @@ fn update(
             tick,
             offensive: offensive.as_deref().and_then(|tool| tool.selected),
             formation: selection.selected(),
+            frontline: frontline.as_deref().and_then(|tool| {
+                tool.selected_order()
+                    .map(|id| (id, tool.selected_component()))
+            }),
             revisions: [
                 state.control_revision(),
                 state.front_line_revision(),
@@ -103,6 +113,7 @@ fn update(
                 .as_deref()
                 .map(|tool| (tool.roles.rebuilds, tool.roles.changed_entries)),
             rendering: rendering.as_deref().copied(),
+            contact_audit_revision: contact_audit.as_deref().map_or(0, |audit| audit.rebuilds),
         };
         if readout.displayed == Some(key) {
             continue;
@@ -117,7 +128,13 @@ fn update(
         let (ticks, work) = readout
             .completed
             .unwrap_or((elapsed, totals.since(baseline)));
-        let mut value = format_work(ticks, work);
+        let mut value = String::new();
+        if let Some(audit) = contact_audit.as_deref()
+            && !audit.summary.is_empty()
+        {
+            value.push_str(&format!("{}\n\n", audit.summary));
+        }
+        value.push_str(&format_work(ticks, work));
         if let Some(plan) = offensive
             .as_deref()
             .and_then(|tool| tool.selected)
@@ -149,6 +166,50 @@ fn update(
                 rendering.marker_rebuilds
             ));
             value.push_str(&format!("\nFront pending retained {} | conversion failures {}\nLayers enabled {} | camera-visible {}", rendering.pending_retained, rendering.conversion_failures, rendering.visible_layers, rendering.camera_visible_layers));
+        }
+        if let Some((id, selected)) = key.frontline
+            && let Some(topology) = state.last_committed_frontage_presentation(id)
+        {
+            value.push_str(&format!(
+                "\nFront {id}: topology {} | primary {:?}{}",
+                topology.generation,
+                topology.primary,
+                if state.committed_frontage_topology(id).is_none() {
+                    " | pending"
+                } else {
+                    ""
+                }
+            ));
+            for component in topology
+                .components
+                .iter()
+                .filter(|c| selected.is_none_or(|id| c.id == id))
+                .take(4)
+            {
+                let sectors = topology
+                    .sectors
+                    .iter()
+                    .filter(|s| s.component == component.id)
+                    .count();
+                let units = topology
+                    .responsibilities
+                    .values()
+                    .filter(|id| **id == component.id)
+                    .count();
+                value.push_str(&format!("\n#{} {:?}: {} edges, {sectors} secondary sectors, {units} Bn\nInterior {:?} | parents {:?} | seam {:?}", component.id, component.kind, component.edges.len(), component.interior, component.parents, component.vertices.first()));
+                if component.boundary_anchors.iter().any(Option::is_some) {
+                    value.push_str(&format!(
+                        "\nBoundary anchors: {:?} (exact IDs: F4)",
+                        component
+                            .boundary_anchors
+                            .map(|anchor| anchor.map(|anchor| anchor.boundary))
+                    ));
+                }
+            }
+            value.push_str(&format!(
+                "\nLast transition: {:?}",
+                topology.changes.iter().take(3).collect::<Vec<_>>()
+            ));
         }
         if let Some(diagnostic) = selection
             .selected()
@@ -182,7 +243,7 @@ fn update(
 }
 
 fn format_work(ticks: u64, d: SimulationWorkDiagnostics) -> String {
-    format!(
+    let mut text = format!(
         "Simulation work / {ticks} ticks (64-tick samples)\nPlans {} | revisions {} | participants {}\nTargets {} | groups {} | estimates friendly/enemy {}/{}\nCohesion {} | paths {} | visited nodes {}\nIntent writes {} | retained {} | unchanged inputs {}\nRevision causes: combat {} | readiness {}\nFront projections {} | candidates {} | distances {}\nHQ solves {} | candidates {} | routes {}\nReserve selections {} | role writes {}\nBreach evaluations {} | revisions {} | connection searches/nodes {}/{}\nExploitation reconsidered {} | commits {} | paths {}",
         d.offensive_plans_reconsidered,
         d.offensive_planner_revisions,
@@ -214,7 +275,15 @@ fn format_work(ticks: u64, d: SimulationWorkDiagnostics) -> String {
         d.offensive_exploitation_reconsiderations,
         d.offensive_exploitation_commits,
         d.offensive_exploitation_path_requests
-    )
+    );
+    text.push_str(&format!("\nTopology: edges {} | rebuilds {} | discoveries {}\nLineage {} | splits/merges {}/{} | responsibility writes {}", d.front_topology_boundary_edges, d.front_topology_rebuilds, d.front_topology_discoveries, d.front_topology_lineage_comparisons, d.front_topology_splits, d.front_topology_merges, d.front_topology_sector_reassignments));
+    text.push_str(&format!(
+        "\nControl checks {} | frontier writes {} | continuation checks {}",
+        d.front_topology_control_edge_checks,
+        d.front_topology_frontier_writes,
+        d.front_topology_continuation_comparisons
+    ));
+    text
 }
 
 #[cfg(test)]

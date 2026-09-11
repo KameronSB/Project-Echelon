@@ -221,6 +221,7 @@ impl GameState {
             exploitation_policy: execution.exploitation_policy,
             breakthrough_revision: execution.breakthroughs.revision,
             source_generation: self.front_line_effective_generation(plan.source),
+            excluded_frontage_cells: self.secondary_frontage_contact_cells(plan.source),
             movement_rule_revision: self.movement_rule_revision,
             units: execution
                 .participants
@@ -463,13 +464,19 @@ impl GameState {
                 *self.destination_intent_route_search_count += 1;
             }
             self.record_work(crate::WorkMetric::OffensivePathRequests, 1);
+            let permitted_lane = (!inputs.excluded_frontage_cells.is_empty()).then(|| {
+                p.lane
+                    .difference(&inputs.excluded_frontage_cells)
+                    .copied()
+                    .collect()
+            });
             let route = crate::movement::plan_advance_route_in_cells(
                 self,
                 p.unit_id,
                 unit.position(),
                 destination,
                 crate::UNBOUNDED_ROUTE_HORIZON,
-                Some(&p.lane),
+                Some(permitted_lane.as_ref().unwrap_or(&p.lane)),
             );
             if let Ok(AdvanceRoutePlan::Found(route)) = route {
                 if let Some(target) = route
@@ -703,6 +710,12 @@ impl GameState {
             return false;
         };
         if previous.movement_rule_revision != current.movement_rule_revision
+            || previous
+                .excluded_frontage_cells
+                .intersection(&participant.lane)
+                .ne(current
+                    .excluded_frontage_cells
+                    .intersection(&participant.lane))
             || before.position != after.position
             || before.movement_profile != after.movement_profile
             || before.ready != after.ready

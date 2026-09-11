@@ -39,6 +39,15 @@ pub use contact::{ContactFrictionRule, ContactIndex, PROVISIONUAL_CONTACT_FRICTI
 pub use control::{AbsentControlCoordinate, TerritorialControl};
 pub use diagnostics::SimulationWorkDiagnostics;
 pub(crate) use diagnostics::WorkMetric;
+pub use frontline::boundary_anchor::{FrontBoundaryAnchor, FrontSealingBoundary};
+pub use frontline::component_validation::FrontComponentFailureReason;
+pub use frontline::contact_audit::{
+    FrontContactAudit, FrontContactObservation, FrontContactOmission,
+};
+pub use frontline::topology::{
+    EffectiveFrontageTopology, FrontComponent, FrontComponentId, FrontComponentInterior,
+    FrontComponentKind, FrontComponentSector, FrontTopologyChange,
+};
 pub use frontline::{
     BoundaryDeviation, BoundaryDisplacement, BoundaryEndpoint, EffectiveFrontLineResult,
     EffectiveFrontLineUnresolvedReason, FrontLineCommandResult, FrontLineCoverage,

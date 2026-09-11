@@ -105,9 +105,9 @@ Authoritative simulation time lives in `ech_sim::clock`. It is pure Rust, stores
 
 `FrontLineOrderId` is host-allocated and stable. A `FrontLineOrder` stores owning faction, commanding `FormationId`, creation tick, activity, revision, optional technical label, and a `FrontLineSectorIntent`. Sector intent contains the explicit player-authored reference edge chain, exact start/end boundary anchors, and a projection-policy version. An axial centre `(q, r)` maps to the integer corner lattice `(3q, q + 2r)`; sorted exact corner pairs identify physical edges independently of owner or traversal direction. Validation checks map presence, adjacency/direction, owner control, opposing non-owner control, duplicate physical identity, and exact shared-endpoint open-chain topology. Only create/edit commands replace reference intent. Operational membership changes and control capture do not rewrite it. Eligibility uses independent-command capability and a valid HQ/command host, so present and future formation kinds—including a future ad hoc formation—share one authority rule.
 
-`GameState::effective_front_line` derives one order's current defensive frontage from exact current control, immutable authored intent, and a private last-valid effective seed. The seed is authoritative continuation history scoped to the same stable order revision and policy version; it is distinct from player-authored intent and cannot be reconstructed from the current map alone. Creation and explicit edit start from the authored chain. After a successful projection, the resolved chain becomes the preferred seed for the next relevant control change. An unresolved result retains the last valid seed only for a later focused retry while exposing no effective frontage, sector, coverage, HQ responsibility, or deployment from it. A resolved line that loses seed-local continuity first becomes unresolved rather than teleporting. Once that unresolved result is committed, a later relevant authored-region change may retry the cold authored projection and adopt it only if it resolves safely.
+`GameState::effective_front_line` exposes the current committed primary frontage when available. Authoritative reconciliation combines exact current control, immutable authored intent, a last-valid effective seed and retained multi-component contact lineage. The seed is authoritative continuation history scoped to the same stable order revision and policy version; it is distinct from player-authored intent and cannot be reconstructed from the current map alone. Creation and explicit edit start from the authored chain. After a successful projection, the resolved chain becomes the preferred seed for the next relevant control change. An unresolved result retains the last valid seed only for a later focused retry while exposing no effective frontage, sector, coverage, HQ responsibility, or deployment from it. A resolved line becomes unresolved when neither seeded projection nor proven component continuation can maintain safe local responsibility; historical display is never a substitute. Once that unresolved result is committed, a later relevant authored-region change may retry the cold authored projection and adopt it only if it resolves safely.
 
-The provisional version-two elastic policy uses exact corner-lattice integer metrics. A single reprojection may migrate by four microhexes: weighted squared endpoint displacement is capped at 192 and doubled-edge-midpoint displacement at 768. This admits one-to-three-cell advances or retreats and reasonable accumulated captures without allowing a discontinuous map-wide jump. The current territorial boundary is filtered around the previous effective chain, endpoints remain paired with their previous start/end responsibility, and the selected path must be one connected non-repeating chain whose symmetric deviation from the seed stays inside the local limit. Candidate ranking prefers local endpoint movement and seed continuity, then authored-reference affinity, length stability, effective length, and lexicographic directed-edge order. The authored chain remains the long-term operational anchor through endpoint identity, positive progression, reference preference, and the six-times-authored maximum length. In addition, each effective endpoint may move at most eight microhexes along the authored front's weighted tangent from its corresponding authored endpoint. That exact along-front leash prevents gradual drift into a neighbouring responsibility sector while leaving perpendicular advance or retreat free to accumulate through coherent local steps. The authored line is not continuously rewritten and does not impose the former narrow permanent corridor. Small pockets lose to the coherent continuation when one exists. Disconnected or non-manifold topology, excessive local movement, authored-sector drift, and unsafe split-front choices fail closed to a typed unresolved result rather than stitching components or selecting a distant contact.
+The legacy/cold version-two elastic projection uses exact corner-lattice integer metrics; proven multi-component continuation follows the topology rules below. A single reprojection may migrate by four microhexes: weighted squared endpoint displacement is capped at 192 and doubled-edge-midpoint displacement at 768. This admits one-to-three-cell advances or retreats and reasonable accumulated captures without allowing a discontinuous map-wide jump. The current territorial boundary is filtered around the previous effective chain, endpoints remain paired with their previous start/end responsibility, and the selected path must be one connected non-repeating chain whose symmetric deviation from the seed stays inside the local limit. Candidate ranking prefers local endpoint movement and seed continuity, then authored-reference affinity, length stability, effective length, and lexicographic directed-edge order. On this legacy projection path, the authored chain supplies endpoint identity, positive progression, reference preference, and the six-times-authored maximum length. Proven accumulated contact continuation is not permanently capped by authored length. In addition, each effective endpoint may move at most eight microhexes along the authored front's weighted tangent from its corresponding authored endpoint. That exact along-front leash prevents gradual drift into a neighbouring responsibility sector while leaving perpendicular advance or retreat free to accumulate through coherent local steps. The authored line is not continuously rewritten and does not impose the former narrow permanent corridor. Small pockets lose to the coherent continuation when one exists. Disconnected or non-manifold topology, excessive local movement, authored-sector drift, and unsafe split-front choices fail closed to a typed unresolved result rather than stitching components or selecting a distant contact.
 
 The committed authoritative projection records its result and a stamp of order revision, projection-policy version, focused per-order projection revision, and retained seed generation. Focused invalidation uses the union of the current effective-seed corridor and authored fallback/recovery region, so the dependency region migrates with the line without losing the authored recovery wake-up area. A capture checks every order rather than only the newly owning faction, allowing both opposing lines to reproject independently; distant control, occupancy, Organisation, UI selection, and ordinary non-capturing movement do not invalidate projection. Identical ordered authoritative control changes and stable integer tie-breaks reproduce the same derived progression without Bevy entities, dense indexes, pointers, or screen state.
 
@@ -115,7 +115,7 @@ The committed authoritative projection records its result and a stamp of order r
 
 `FrontLineContinuationSeed` retains the last successful chain and geometry generation. `CommittedFrontLineProjection` retains the last committed resolved/unresolved result with its `FrontLineProjectionStamp`. Both ordered stable-order-ID maps, and the focused projection revisions deciding whether a result is current, are ordinary authoritative `GameState` fields. The record types support serde; no snapshot format, save/load, networking or replay infrastructure is added.
 
-Previously these records were excluded from equality through `NonAuthoritative`. That was incorrect: seed-local projection depends on the last successful chain, cold authored recovery depends on previously committed unresolved state, and HQ reconciliation compares previous geometry. Equal current maps and authored references do not imply equal continuation histories. OOB invalidation now advances revisions while preserving history; explicit source edits reset continuation and deletion removes it. Read-only effective queries return current committed results when available. Only authoritative reconciliation commits new results.
+Previously these records were excluded from equality through `NonAuthoritative`. That was incorrect: seed-local projection depends on the last successful chain, cold authored recovery depends on previously committed unresolved state, and HQ reconciliation compares previous geometry. Equal current maps and authored references do not imply equal continuation histories. OOB invalidation now advances revisions while preserving history; explicit source edits reset geometry continuation while retaining primary source identity, and deletion removes it. Read-only effective queries return current committed results when available. Only authoritative reconciliation commits new results.
 
 Subordinate-sector partitions and diagnostic counters remain `NonAuthoritative`. Partitions are reconstructible from authoritative geometry, participation, operational membership and integer policy. Bevy meshes, selection, hover, inspector text and preview caches remain disposable client state. Tests compare complete future state through repeated advances, unresolved transitions and recovery with disposable caches cleared, including assignments, movement, destination intents and HQ consequences. Losing committed unresolved history demonstrably changes recovery and must compare unequal.
 
@@ -399,6 +399,188 @@ Bevy is pinned at the workspace level to the 0.19 release and is enabled only by
 `ech_mapgen` is the boundary for future offline map-generation work. It currently prints a clear GIS-not-implemented message, includes the `ech_core` version in that message, and exits successfully. It has no GIS dependency and performs no ingestion or file generation.
 
 ## Determinism boundary
+
+### Effective frontage topology
+
+Stabilisation contact audits capture the already-enumerated local boundary and
+its eligibility decisions during reconciliation in a disposable per-order
+`FrontContactAudit`. Queries only read that last observation: clearing diagnostics
+returns unavailable and never runs discovery. Observations carry topology/control
+generations and distinguish pending history from current authority.
+
+Local contact means an owning-faction cell adjacent to a present non-owner cell
+(including neutral control) inside the existing bounded discovery neighbourhood.
+Owned responsibility is narrower: exact committed contact and its authorised
+local replacements, plus safe projected responsibility. The legacy/cold fallback
+uses the projected primary span, secondary open spans between first/last
+prior-overlap edges, and locally related closed cycles. Contacts outside those spans receive
+`OutsidePrimarySpan`/`OutsideRetainedSpan`; unrelated components receive
+`NoLocalLineage`. Invalid local graphs and unresolved topology have separate
+rejection reasons. Continuation rejection, component validation and the original
+single-chain projection rejection are recorded separately. Search-neighbourhood
+inclusion alone is not ownership; audit observations never grant responsibility.
+
+Frontage geometry never depends on staffing, routing, reserve withholding or
+offensive roles. Understaffed/empty containment retains the complete component;
+cohorts, targets and coverage warnings express allocation separately.
+
+The app records physical edge IDs submitted to the base ownership mesh and
+compares them with cached hit segments and committed audit observations. `F3`
+draws offset diagnostic witnesses (dashes for local contacts, bars for owned
+contact, crosses for omissions); `F4` dumps edge/component IDs and typed reasons,
+including historical-only display edges. These are presentation-only layers,
+excluded from ordinary picking. Pending snapshots remain historical observations,
+not speculative contact or planner inputs.
+
+Complete conversion requires one finite, non-degenerate segment per edge with
+identical shared-corner coordinates, including the closing seam. Any failure
+retains the whole last complete presentation. Corner height includes all three
+incident terrain tiles, even at an open endpoint, so the third tile cannot bury
+an endpoint join. During selected-front inspection, idle battle-label backing
+transmits more of the underlying rail; text and active label priority remain
+unchanged. Native camera/counter occlusion remains a visual playtest concern.
+
+See [stabilisation evidence](frontage-topology-v1-stabilisation-report.md) for
+coverage counts, negative tests, work measurements and verification.
+
+An **authored frontline** remains one `FrontLineOrder`: the player's reference
+chain, owner and intent. **Effective frontage topology** is separate authority in
+`ech_sim`, built by `frontline/topology.rs`, `frontline/continuation.rs` and
+`frontline/component_validation.rs`, and integrated with deployment in
+`state/frontage_topology.rs`. It contains ordinary open chains, inland closed
+contact cycles, and boundary-anchored open containment, simultaneously when
+required. **Encirclement/supply state** is a future system; neither contact
+cycles nor boundary termination imply isolation, surrender, combat penalties or
+automated pocket reduction. This completion changes topology, not gameplay policy.
+
+`FrontBoundaryAnchor` records a typed `PlayableMap` sealing boundary, exact
+`BoundaryEndpoint`, canonical external `PhysicalBoundaryEdge`, present inside
+coordinate and outward `HexDirection`. Local lattice inversion examines only
+the three incident cells and proves that the outside tile is absent, including
+at the coordinate domain limit. A present untraversable tile is not an absence
+witness. Future sealing types require actual domain data; no coastline or neutral
+border is invented. An anchored component remains `Open`, with two distinct
+endpoints and only actual contact edges. Its external witness is never a combat
+rail or hit segment; anchors are endpoint evidence, not a supply-isolation claim.
+
+`FrontComponentId` is a monotonic ID scoped by its authored order. The allocator,
+last valid lineage, component birth parents, ordered vertices, cycle seam,
+primary ID, boundary anchors, contact-replacement parents and defensive UnitId
+cohorts participate in equality and serde. Split matching uses inherited contact
+as well as physical overlap, kind continuity, local distance, stable IDs and
+deterministic candidate order. A proven open primary descendant retains source
+identity even when a larger secondary owns more old edges. Other children use
+the strongest-continuity match; new children receive fresh IDs. Merges retain
+the unambiguous primary where applicable and retire losing IDs without recycling.
+Explicit authored edits retain the existing primary source ID but reseed its
+geometry from the new authored reference. Old secondary geometry/lineage and
+pending contact replacements are cleared, preserving the monotonic allocator
+without reacquiring old pockets. Exhaustion fails closed.
+
+Cycle traversal starts from deterministic exact corner identities. Reconciliation
+keeps the first surviving edge in the previous cyclic order and its direction;
+only loss of every anchor uses canonical fallback. Ordered polygon area and the
+edge's friendly-side centre classify the **local interior side** as controlled by
+a faction, neutral, or mixed. This is not a flood fill of the enclosed territory.
+
+Before each control publication, exact contact replacement compares the six
+incident edges under old and new control. Removed owned contacts are deleted;
+new contacts inherit their deterministic component parents only when **all**
+removed contact was owned by that order. The rule applies through the shared
+ordinary movement/combat entry boundary and explicit authoritative control changes.
+It never acquires an unchanged neighbouring edge merely because it is nearby.
+A partial replacement marks continuation incomplete and defers responsibility
+to the existing projector. This conservative rule avoids giving one formation
+its neighbour's span. Every ordered change updates an authoritative pending
+ledger, separate from the complete committed topology used for historical display.
+
+The source's previous committed geometry is compared symmetrically with **all**
+its inherited descendants using the existing four-microhex local-deviation limit.
+Comparing only the new main child would wrongly treat a large split-off pocket
+as lost continuity. Each successful generation rebases this history, allowing
+accumulated manoeuvre beyond the original search radius and authored length
+without allowing an unbounded one-generation jump. A safe existing projection's
+open continuation is preferred. Otherwise primary selection requires inherited
+source contact and unambiguous endpoint continuity, preferring retained authored
+responsibility endpoints over map-termination endpoints before displacement and
+inherited overlap. Closed components and slices of locally closed contact cannot
+become the primary continuation. Ambiguity does not silently transfer an offensive.
+
+Runtime legacy/cold projection still enumerates a conservative eight-cell
+neighbourhood with its exact integer filters and scoring. Its authored endpoint
+and six-times-authored length limits do not permanently clip proven accumulated
+contact continuation. Four-cell topology discovery follows the current owned
+frontier and retained components. When exact continuation is unavailable, the
+legacy secondary-open overlap clipping and closed local-continuation rules remain.
+Changed-control admission currently checks order frontiers using local edge
+identities; it does not scan all map cells or units. The existing per-order control
+invalidation does not yet have a global formation spatial index. A settled tick
+performs no topology work. Oversized explicit diagnostic projection policies keep
+their separate whole-boundary query; passive F3/F4 queries never invoke it.
+
+The compatibility `EffectiveFrontLineResult` and its geometry generation describe
+the primary source. `EffectiveFrontageTopology::generation` describes the complete
+component set. Current topology is accessible only with a current committed
+projection stamp. Pending updates retain the last complete display snapshot;
+they do not make historical geometry available to planning. A committed primary
+failure clears live topology/deployment and publishes the existing authored warning
+geometry, retaining lineage only for recovery. If a formerly open main contact
+closes with no safe open continuation, it cannot be promoted from a pocket arc.
+`validate_component` requires nonempty, unique physical contact edges, exact
+non-repeating vertices and complete seams, current owning/opposing control, and
+canonical endpoint anchors. Candidate ID zero is legal before lineage allocation.
+An invalid independent secondary candidate is rejected **in full**, including a
+candidate duplicating already accepted contact; valid primary and other components
+can publish together. Invalid primary geometry rejects the generation. Inconsistent
+frontier/current contact or ambiguous source continuation rejects that continuation
+attempt; without a safe fallback, the whole order becomes unresolved. Invalid
+owner/reference/policy and identity exhaustion cannot be bypassed by history.
+This separates candidate-local failure from generation-wide authority failure.
+Local secondary rejection/disappearance does not blank a valid main component. Projection,
+topology and defensive reconciliation complete within the same authoritative
+command/tick boundary before presentation can observe them.
+
+Deployment keeps the existing primary ranges and legal targets. Secondary cohorts
+prefer already assigned units, then nearby available units with stable-ID ties.
+The provisional budget is a quarter of the eligible roster (at least one if two
+or more Battalions exist), shared among secondary components. The target is one
+Battalion per six frontage positions, subject to that budget. Active offensive
+participants, manual queues and engagements are not silently commandeered.
+Open boundary containment uses the same budget and ownership rules as closed
+containment; insufficient available strength can leave a component uncovered.
+Geometry remains complete independently of these allocation decisions. Each component's
+cohort receives integer-weighted contiguous subordinate sectors from its stable
+seam, using FormationId and effective membership; the normal capacity-safe,
+friendly-only route allocator still executes deployment. No new echelon branch or
+formation-creation command is introduced.
+
+Offensive plans retain an explicit source component. A change of primary lineage
+blocks/suspends the plan. Secondary opposing contact cells are authoritative
+planner inputs, excluded from automatic lanes and breakthrough steps; automatic
+actions newly facing that contact are withdrawn with complete combat-index cleanup.
+Controller identity, manual orders, failed-contact latches and breach depth remain
+intact. Reserves retain their existing primary-front availability rule. An owner
+HQ continues to use its primary responsibility; a subordinate mainly responsible
+for a pocket uses its component sector. Existing friendly-only movement and HQ
+hysteresis apply.
+
+The app converts every component into one cached committed batch. Rendering,
+hover/hit geometry, sector marks and local component highlighting use that batch;
+failure to convert one component retains the whole previous batch. Closed rails
+share their final/first corner and have ordinary joins, with no artificial endpoint
+markers. Boundary-anchored open components use their real endpoint caps; no
+external sealing witness is inserted into render or hit geometry. Bracket keys cycle component highlights; clicking any component selects
+its authored order. Inspector/F3 observations never invoke topology solvers.
+Disposable counters measure examined boundary edges, incident control-edge checks,
+frontier writes, symmetric continuation comparisons, discoveries/rebuilds, lineage
+pair comparisons, split/merge operations and responsibility writes. F4 includes
+boundary identities, continuation and projection rejection reasons, and component
+admission failures. Continuation reasons distinguish incomplete responsibility
+replacement, new span admitted by projection, excessive local change, invalid
+current contact, absent open primary and ambiguous primary. They are disposable
+observations, never eligibility or retry authority.
+See the [completion report](frontage-topology-v1-completion-report.md)
+and [original report](frontage-topology-v1-report.md).
 
 Authoritative outcomes must be reproducible from authoritative inputs in `ech_core` and `ech_sim`. Iteration and boundary tie rules that can affect outcomes require explicit ordering. Presentation may convert coordinates to floating-point world positions, choose materials, create Bevy entities, and remember current UI selection, but those values are visual only and must not feed back into simulation decisions.
 

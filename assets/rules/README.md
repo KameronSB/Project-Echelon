@@ -2,6 +2,36 @@
 
 Reserved for Project Echelon rule definitions. The initial workspace contains no rule assets.
 
+Frontage topology and containment allocation remain versioned code-owned rules in
+`ech_sim`. Topology policy version two retains exact local contact ownership:
+each authoritative control change compares its six incident contacts before and
+after the change. New edges inherit component lineage only when all removed
+contact was owned by that order; unchanged neighbouring contact is never annexed.
+Pending replacements remain separate from the complete committed generation.
+Source continuity compares the previous primary with all its descendants using
+the existing four-microhex local limit. The four-cell discovery neighbourhood
+follows the accumulated frontier rather than only the original authored line.
+An open endpoint can record an exact `PlayableMap` absence witness; a present
+untraversable tile is not such a boundary. Boundary-anchored containment stays
+open and renders only real contact, with no artificial closing edge.
+
+The secondary defensive budget is one quarter of eligible
+manoeuvre strength, with one Battalion available when the roster has at least two;
+the target is one Battalion per six frontage positions, bounded by availability.
+Manual orders and active offensive cohorts are preserved. Geometry does not
+depend on available staffing. Closed or boundary-anchored contact confers no
+supply isolation, combat penalties, surrender or automated reduction. A safe
+projected open source is preferred; otherwise deterministic endpoint continuity
+must identify its open descendant. Secondary components cannot take the offensive
+source or arbitrarily move the owning HQ away from its main responsibility.
+
+Component validation rejects a malformed secondary candidate in full while
+retaining independent valid candidates. Invalid primary geometry, inconsistent
+frontier authority, or policy/identity failure still fails the order closed when
+no safe projection remains. Rendering and hit testing share complete committed
+generations, retaining the previous display while replacement is pending.
+See the [completion report](../../docs/frontage-topology-v1-completion-report.md).
+
 The standard prototype Infantry Division and Independent Infantry Brigade are
 currently code-owned scenario conventions, with two standard Divisions per
 faction in the playable prototype. A Division has three manoeuvre
@@ -71,15 +101,21 @@ leaves and ignores Organisation plus Active/Routed state. Empty frontage makes
 every participant reserve; non-empty frontage with zero total represented
 strength is typed unavailable. Authored frontline reference intent remains
 separate from its derived effective current-boundary projection. Projection
-policy version two retains a authoritative last-valid effective seed and
+policy version two retains an authoritative last-valid effective seed and
 permits at most four microhexes of local migration per reprojection. The next
 chain must preserve connected continuity, start/end responsibility, stable
 ordering, authored affinity, an eight-microhex authored along-front endpoint
-leash, and the six-times-authored length leash. Perpendicular advance/retreat
-may accumulate while gradual drift into a neighbouring sector cannot. Focused
+leash, and the six-times-authored length leash on the legacy/cold projection
+path. Proven contact continuation uses the complete descendant geometry and
+rebases after each commit; the original authored length does not clip accumulated
+owned contact. If a contact replacement crosses an unowned endpoint, continuation
+cannot grant it and the existing projection policy must resolve responsibility.
+The fallback alone clips secondary open candidates to their prior-overlap span.
+Perpendicular advance/retreat may accumulate while neighbouring unchanged
+contact remains unowned. Focused
 dependencies are the union of the valid-seed corridor and authored recovery
 region; distant control, occupancy, and unit movement do not reproject the
-line. An unresolved projection retains the seed only for a later focused retry,
+line. A committed unresolved result retains the seed only for a later focused retry,
 releases all deployment-derived state, and uses the full authored chain as a
 selectable warning rail, never as effective frontage. Participation revision,
 effective-geometry generation, and exact participant/manoeuvre signatures
