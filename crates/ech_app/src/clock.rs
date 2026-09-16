@@ -649,6 +649,10 @@ fn apply_queued_commands(
     }
     for command in queue.drain() {
         let offensive_id = match &command {
+            ech_sim::GameCommand::SetDefensiveIntent { source, .. } => simulation
+                .state()
+                .offensive_plan_for_source(*source)
+                .map(|plan| plan.id),
             ech_sim::GameCommand::SetOffensiveExecution { plan_id, .. }
             | ech_sim::GameCommand::DeleteOffensivePlan { plan_id, .. } => Some(*plan_id),
             ech_sim::GameCommand::ClearMovementPlan { unit_id } => simulation
@@ -669,7 +673,17 @@ fn apply_queued_commands(
             .unwrap_or_default();
         let front_line_plans_before = matches!(
             &command,
-            ech_sim::GameCommand::CreateFrontLineOrder { .. }
+            ech_sim::GameCommand::FormArmy { .. }
+                | ech_sim::GameCommand::SetReserveFormation { .. }
+                | ech_sim::GameCommand::CommitReserveFormation { .. }
+                | ech_sim::GameCommand::SetCorpsObjective { .. }
+                | ech_sim::GameCommand::SetOffensiveExecution { .. }
+                | ech_sim::GameCommand::CreateFrontLineOrder { .. }
+                | ech_sim::GameCommand::CreateDefensiveFrontLineOrder { .. }
+                | ech_sim::GameCommand::SetFallbackExecution { .. }
+                | ech_sim::GameCommand::SupersedeFallbackLine { .. }
+                | ech_sim::GameCommand::SetOffensiveEnemyHandling { .. }
+                | ech_sim::GameCommand::SetDefensiveIntent { .. }
                 | ech_sim::GameCommand::SetFrontLineParticipation { .. }
                 | ech_sim::GameCommand::ReplaceFrontLineGeometry { .. }
                 | ech_sim::GameCommand::DeleteFrontLineOrder { .. }
@@ -688,8 +702,24 @@ fn apply_queued_commands(
                 }),
             _ => None,
         };
+        let units_before = matches!(&command, ech_sim::GameCommand::FormArmy { .. }).then(|| {
+            simulation
+                .state()
+                .units()
+                .map(ech_sim::Unit::id)
+                .collect::<std::collections::BTreeSet<_>>()
+        });
         let result = simulation.apply_command(&command);
         if let Some(invalidations) = invalidations.as_deref_mut() {
+            if let Some(before) = units_before {
+                let created = simulation
+                    .state()
+                    .units()
+                    .map(ech_sim::Unit::id)
+                    .filter(|id| !before.contains(id))
+                    .collect::<Vec<_>>();
+                invalidations.mark_units(&created);
+            }
             invalidations.mark_units(&offensive_units);
             mark_command_result_invalidations(&result, invalidations);
             if matches!(result, ech_sim::CommandResult::CombatCancelled { .. })
@@ -1249,9 +1279,10 @@ mod tests {
         let edge = state
             .territorial_boundary(ech_sim::FactionId::SideA)
             .edges()[0];
+        let corps = crate::simulation::create_test_corps(&mut state, ech_sim::FactionId::SideA);
         let order_id = match state.apply_command(&ech_sim::GameCommand::CreateFrontLineOrder {
             issuing_faction: ech_sim::FactionId::SideA,
-            commanding_formation: ech_sim::FormationId::new(102),
+            commanding_formation: corps,
             edges: vec![edge],
         }) {
             ech_sim::CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::Created {

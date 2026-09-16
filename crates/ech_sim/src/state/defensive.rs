@@ -1,0 +1,1595 @@
+//! Local threat-and-response planning above ordinary movement and offensives.
+use super::*;
+use crate::defensive::*;
+use crate::{FrontComponentId, OffensiveExecutionPhase, OffensivePlanCommandResult};
+
+impl GameState {
+    /// Passive inspection: no projection, routing or planning is performed.
+    pub fn defensive_operation(&self, source: FrontLineOrderId) -> Option<&DefensiveOperation> {
+        self.defensive.records.get(&source)
+    }
+
+    pub(super) fn set_defensive_intent(
+        &mut self,
+        faction: FactionId,
+        source: FrontLineOrderId,
+        intent: Option<DefensiveIntent>,
+    ) -> DefensiveCommandResult {
+        let owner = match self.offensive_source_eligibility(source, faction) {
+            Ok(owner) => owner,
+            Err(reason) => return DefensiveCommandResult::Rejected(reason),
+        };
+        let Some(intent) = intent else {
+            self.release_defensive_operation(source);
+            return DefensiveCommandResult::Disabled(source);
+        };
+        if let Some(record) = self.defensive.records.get_mut(&source) {
+            if record.intent != intent {
+                record.intent = intent;
+                record.revision = record.revision.saturating_add(1);
+            }
+        } else {
+            let participants = self
+                .front_line_order(source)
+                .into_iter()
+                .flat_map(|line| line.deployment().unit_ids().iter().copied())
+                .filter(|id| self.front_line_assignment_by_unit.get(id) == Some(&source))
+                .collect();
+            self.defensive.records.insert(
+                source,
+                DefensiveOperation {
+                    coverage_assignments: BTreeMap::new(),
+                    gap_reserve_units: BTreeSet::new(),
+                    source,
+                    continuity: BTreeMap::new(),
+                    conflict: None,
+                    owner,
+                    faction,
+                    intent,
+                    participants,
+                    reserves: BTreeMap::new(),
+                    threats: BTreeMap::new(),
+                    responses: BTreeMap::new(),
+                    active_responses: BTreeSet::new(),
+                    missions: BTreeMap::new(),
+                    response_counts: BTreeMap::new(),
+                    reserve_target_power: 0,
+                    reserve_available_power: 0,
+                    counterattack_reason: DefensiveCounterattackReason::NoLocalOpportunity,
+                    suspended: false,
+                    revision: 1,
+                    next_response: 1,
+                    manual_units: BTreeSet::new(),
+                    retained_until: BTreeMap::new(),
+                    losses: BTreeMap::new(),
+                    replenish_after: 0,
+                    last_inputs: None,
+                },
+            );
+        }
+        self.defensive.pending.insert(source);
+        DefensiveCommandResult::Updated(source)
+    }
+
+    pub(super) fn release_defensive_operation(&mut self, source: FrontLineOrderId) {
+        if let Some(record) = self.defensive.records.remove(&source) {
+            for response in record.responses.values() {
+                if let Some(id) = response.offensive_plan.filter(|id| {
+                    self.offensive_plan(*id)
+                        .is_some_and(|p| p.participant_scope.is_some())
+                }) {
+                    self.delete_offensive_plan(record.faction, id);
+                }
+            }
+            for unit in record.participants {
+                self.clear_defensive_movement(source, unit);
+                self.mark_assigned_front_line_pending(unit);
+            }
+        }
+        self.clear_defensive_watches(source);
+        self.defensive.pending.remove(&source);
+        self.defensive.due.retain(|_, sources| {
+            sources.remove(&source);
+            !sources.is_empty()
+        });
+    }
+
+    fn clear_defensive_watches(&mut self, source: FrontLineOrderId) {
+        if let Some(cells) = self.defensive.coordinates.remove(&source) {
+            for cell in cells {
+                if let Some(sources) = self.defensive.watched.get_mut(&cell) {
+                    sources.remove(&source);
+                    if sources.is_empty() {
+                        self.defensive.watched.remove(&cell);
+                    }
+                }
+            }
+        }
+    }
+
+    pub(crate) fn wake_defensive_source(&mut self, source: FrontLineOrderId) {
+        if self.defensive.records.contains_key(&source) {
+            self.defensive.pending.insert(source);
+        }
+        if let Some(id) = self.fallback.by_source.get(&source) {
+            self.fallback.pending.insert(*id);
+        }
+    }
+
+    pub(super) fn wake_defensive_at(&mut self, coordinates: &[MicroHexCoord]) {
+        self.wake_fallback_at(coordinates);
+        for cell in coordinates {
+            if let Some(sources) = self.defensive.watched.get(cell) {
+                self.defensive.pending.extend(sources);
+            }
+        }
+    }
+
+    pub(super) fn note_defensive_control_change(
+        &mut self,
+        cell: MicroHexCoord,
+        before: TerritorialControl,
+        after: TerritorialControl,
+    ) {
+        let sources = self
+            .defensive
+            .watched
+            .get(&cell)
+            .cloned()
+            .unwrap_or_default();
+        for source in sources {
+            if let Some(record) = self.defensive.records.get_mut(&source) {
+                if before == TerritorialControl::Controlled(record.faction)
+                    && matches!(after, TerritorialControl::Controlled(f) if f != record.faction)
+                {
+                    record.losses.insert(cell, self.clock.elapsed().value());
+                } else if after == TerritorialControl::Controlled(record.faction) {
+                    record.losses.remove(&cell);
+                }
+                self.defensive.pending.insert(source);
+            }
+        }
+    }
+
+    pub(super) fn defensive_manual(&self, unit: UnitId) -> bool {
+        let manual_attack = self
+            .engagement_for_unit(unit)
+            .and_then(|id| self.combat(id))
+            .is_some_and(|combat| combat.attackers().any(|p| p.unit_id() == unit))
+            && !self.destination_intents.get(&unit).is_some_and(|intent| {
+                intent.status().is_active()
+                    && matches!(
+                        intent.source(),
+                        DestinationIntentSource::OffensivePlan { .. }
+                    )
+            });
+        manual_attack
+            || self.destination_intents.get(&unit).is_some_and(|i| {
+                i.status().is_active()
+                    && matches!(
+                        i.source(),
+                        DestinationIntentSource::Direct | DestinationIntentSource::GroupArea
+                    )
+            })
+            || self.orders.get(&unit).is_some_and(|o| {
+                o.status().is_active()
+                    && matches!(
+                        o.source(),
+                        MovementPlanSource::Direct | MovementPlanSource::GroupArea
+                    )
+            })
+    }
+
+    pub(super) fn defensive_holds_unit(&self, source: FrontLineOrderId, unit: UnitId) -> bool {
+        self.coherent_reserve_holds(unit)
+            || self.fallback_holds_unit(source, unit)
+            || self.defensive.records.get(&source).is_some_and(|r| {
+                !r.suspended
+                    && (r.reserves.contains_key(&unit)
+                        || r.coverage_assignments.contains_key(&unit)
+                        || r.retained_until.contains_key(&unit)
+                        || r.missions.contains_key(&unit))
+            })
+    }
+
+    pub(super) fn defensive_positions(
+        &self,
+        source: FrontLineOrderId,
+        component: &crate::FrontComponent,
+    ) -> Vec<MicroHexCoord> {
+        if let Some(plan) = self
+            .fallback_for_source(source)
+            .filter(|p| p.phase == crate::FallbackPhase::Complete)
+        {
+            return plan
+                .segments
+                .iter()
+                .flat_map(|s| s.cells.iter().copied())
+                .collect();
+        }
+        component.positions()
+    }
+
+    pub(super) fn defensive_available(&self, record: &DefensiveOperation, unit: UnitId) -> bool {
+        self.reserve_authority_permits(record.owner, unit)
+            && (!self.fallback_holds_unit(record.source, unit)
+                || self
+                    .fallback_for_source(record.source)
+                    .is_some_and(|p| p.phase == crate::FallbackPhase::Complete))
+            && !self.player_offensive_reserves(record.source)
+            && record.participants.contains(&unit)
+            && self.front_line_assignment_by_unit.get(&unit) == Some(&record.source)
+            && self
+                .units
+                .get(&unit)
+                .is_some_and(Unit::is_organised_combat_unit)
+            && !self.defensive_manual(unit)
+            && !record.retained_until.contains_key(&unit)
+            && !self.offensive.controllers.contains_key(&unit)
+            && self.engagement_for_unit(unit).is_none()
+            && !record.missions.contains_key(&unit)
+    }
+
+    pub(super) fn clear_defensive_movement(&mut self, source: FrontLineOrderId, unit: UnitId) {
+        if self.orders.get(&unit).is_some_and(|order| {
+            order.source() == (MovementPlanSource::DefensiveResponse { source })
+        }) {
+            self.clear_order_for_engagement(unit);
+        }
+    }
+
+    /// Friendly-only bounded route search. No manual order is replaced even if
+    /// a previously assessed candidate became unavailable before admission.
+    pub(super) fn defensive_move(
+        &mut self,
+        record: &DefensiveOperation,
+        unit: UnitId,
+        target: MicroHexCoord,
+    ) -> bool {
+        if !self.defensive_available(record, unit) {
+            return false;
+        }
+        let Some(position) = self.unit(unit).map(Unit::position) else {
+            return false;
+        };
+        if position == target {
+            self.clear_defensive_movement(record.source, unit);
+            self.clear_owned_front_line_movement_plan(unit, record.source);
+            return true;
+        }
+        if self.orders.get(&unit).is_some_and(|o| {
+            o.status().is_active()
+                && o.source()
+                    == (MovementPlanSource::DefensiveResponse {
+                        source: record.source,
+                    })
+                && o.destination() == Some(target)
+        }) {
+            return true;
+        }
+        self.record_work(crate::WorkMetric::DefensiveRoutes, 1);
+        let Ok(RoutePlan::Found(route)) = crate::movement::plan_friendly_route_from(
+            self,
+            unit,
+            position,
+            target,
+            TravelTicks::new(u64::from(record.intent.posture.rules().route_horizon_ticks)),
+        ) else {
+            return false;
+        };
+        let revision = self
+            .orders
+            .get(&unit)
+            .map_or(1, |o| o.revision().saturating_add(1));
+        self.orders.insert(
+            unit,
+            MovementOrder::new(
+                unit,
+                target,
+                route,
+                self.clock.elapsed(),
+                revision,
+                UnitEntryCause::FrontlineDeployment,
+                MovementPlanSource::DefensiveResponse {
+                    source: record.source,
+                },
+            ),
+        );
+        self.active_movement_order_ids.insert(unit);
+        self.recovery_candidates.remove(&unit);
+        true
+    }
+
+    /// Faction-aware observation adapter, reusing actual Strength-scaled combat
+    /// values. Local concentration is distinct from attack admission/axis odds.
+    fn defensive_local_power(&self, faction: FactionId, cell: MicroHexCoord) -> (u64, u64, bool) {
+        let ids = local_cells(cell, 1)
+            .into_iter()
+            .flat_map(|c| self.occupants_at(c).iter().copied())
+            .collect::<BTreeSet<_>>();
+        let mut friends = Vec::new();
+        let mut enemies = Vec::new();
+        let mut depleted = false;
+        for id in ids {
+            let Some(unit) = self.unit(id) else {
+                continue;
+            };
+            if !unit.is_organised_combat_unit() {
+                continue;
+            }
+            if unit.faction() == faction {
+                if !self.defensive_manual(id) {
+                    friends.push(id);
+                    depleted |= u32::from(unit.organisation().value()) * 100
+                        < u32::from(unit.maximum_organisation().value()) * 30;
+                }
+            } else {
+                enemies.push(id);
+            }
+        }
+        (
+            u64::from(aggregate_combat_value(&self.units, &friends, false)),
+            u64::from(aggregate_combat_value(&self.units, &enemies, true)),
+            depleted,
+        )
+    }
+
+    pub(super) fn process_defensive_operations(&mut self) -> Vec<UnitId> {
+        let now = self.clock.elapsed().value();
+        let mut timed = BTreeSet::new();
+        while self
+            .defensive
+            .due
+            .first_key_value()
+            .is_some_and(|(&tick, _)| tick <= now)
+        {
+            if let Some((_, sources)) = self.defensive.due.pop_first() {
+                timed.extend(sources.iter().copied());
+                self.defensive.pending.extend(sources);
+            }
+        }
+        let pending = std::mem::take(&mut self.defensive.pending);
+        let mut changed = Vec::new();
+        for source in pending {
+            let Some(mut record) = self.defensive.records.get(&source).cloned() else {
+                continue;
+            };
+            if self.is_army(record.owner) {
+                continue;
+            }
+            let previous = record.clone();
+            let topology = self.committed_frontage_topology(source).cloned();
+            let valid = self.offensive_source_eligibility(source, record.faction)
+                == Ok(record.owner)
+                && topology
+                    .as_ref()
+                    .is_some_and(|t| t.unresolved.is_none() && !t.components.is_empty());
+            record.suspended = !valid;
+            record.conflict = (!valid).then_some(DefensiveConflict::SourceUnresolved);
+            if !valid {
+                for &unit in &record.participants {
+                    self.clear_defensive_movement(source, unit);
+                }
+                self.defensive.records.insert(source, record);
+                continue;
+            }
+            let Some(topology) = topology else {
+                continue;
+            };
+            let inputs = self.defensive_inputs(&record, &topology);
+            if !timed.contains(&source)
+                && !previous.suspended
+                && record.last_inputs.as_ref() == Some(&inputs)
+            {
+                continue;
+            }
+            self.record_work(crate::WorkMetric::DefensiveReconsiderations, 1);
+            let members = self
+                .effective_operational_manoeuvre_battalion_ids(record.owner)
+                .into_iter()
+                .collect::<BTreeSet<_>>();
+            let removed = record
+                .participants
+                .iter()
+                .copied()
+                .filter(|id| {
+                    !members.contains(id)
+                        || self.front_line_assignment_by_unit.get(id) != Some(&source)
+                })
+                .collect::<Vec<_>>();
+            for unit in removed {
+                record.participants.remove(&unit);
+                record.reserves.remove(&unit);
+                self.clear_defensive_movement(source, unit);
+            }
+            for unit in record
+                .retained_until
+                .iter()
+                .filter_map(|(&id, &until)| (until <= now).then_some(id))
+                .collect::<Vec<_>>()
+            {
+                self.request_operational_reintegration(unit);
+            }
+            record
+                .retained_until
+                .retain(|unit, until| record.participants.contains(unit) && *until > now);
+            let manual = record
+                .participants
+                .iter()
+                .copied()
+                .filter(|id| self.defensive_manual(*id))
+                .collect::<BTreeSet<_>>();
+            for unit in record.manual_units.difference(&manual) {
+                record.retained_until.insert(
+                    *unit,
+                    now.saturating_add(record.intent.posture.rules().manual_retention_ticks),
+                );
+                if let Some(reserve) = record.reserves.get_mut(unit) {
+                    reserve.destination = None;
+                }
+            }
+            record.manual_units = manual;
+            record.losses.retain(|_, tick| {
+                now.saturating_sub(*tick) < record.intent.posture.rules().loss_memory_ticks
+            });
+            self.update_defensive_responses(&mut record, &topology);
+            self.refresh_coverage_assignments(&mut record, &topology);
+            self.assess_defensive_threats(&mut record, &topology, now);
+            self.assess_continuity(&mut record, &topology, now);
+            if self.player_offensive_reserves(source)
+                || self.fallback_for_source(source).is_some_and(|p| {
+                    p.phase.holds_responsibility() && p.phase != crate::FallbackPhase::Complete
+                })
+            {
+                record.conflict = Some(if self.player_offensive_reserves(source) {
+                    DefensiveConflict::PlayerOffensivePlan
+                } else {
+                    DefensiveConflict::FallbackResponsibility
+                });
+                for &unit in &record.participants {
+                    self.clear_defensive_movement(source, unit);
+                }
+            } else {
+                // A direct recapture which restores a severed local connection
+                // is itself emergency coverage work, ahead of ordinary staging.
+                self.repair_critical_continuity(&mut record, &topology);
+                self.repair_frontage_coverage(&mut record, now);
+                self.select_defensive_reserves(&mut record, &topology, now);
+                self.respond_defensively(&mut record, &topology, now);
+                self.consider_automatic_fallback(&record, &topology, now);
+            }
+            record.reserve_available_power = record
+                .reserves
+                .keys()
+                .copied()
+                .filter(|id| self.defensive_available(&record, *id))
+                .map(|id| u64::from(aggregate_combat_value(&self.units, &[id], false)))
+                .sum();
+            self.register_defensive_inputs(&record, &topology, now);
+            record.last_inputs = Some(self.defensive_inputs(&record, &topology));
+            if record != previous {
+                record.revision = previous.revision.saturating_add(1);
+                changed.extend(record.participants.iter().copied());
+            }
+            self.defensive.records.insert(source, record);
+            self.dirty_command_source(source);
+        }
+        changed
+    }
+
+    fn defensive_inputs(
+        &self,
+        record: &DefensiveOperation,
+        topology: &crate::EffectiveFrontageTopology,
+    ) -> DefensiveInputs {
+        let cells = topology
+            .components
+            .iter()
+            .flat_map(|c| self.defensive_positions(record.source, c))
+            .flat_map(|cell| local_cells(cell, record.intent.posture.rules().continuity_radius + 2))
+            .chain(
+                record
+                    .participants
+                    .iter()
+                    .filter_map(|id| self.unit(*id))
+                    .flat_map(|u| local_cells(u.position(), 1)),
+            )
+            .chain(record.losses.keys().flat_map(|c| local_cells(*c, 2)))
+            .filter(|c| self.map.get(*c).is_some())
+            .collect::<BTreeSet<_>>();
+        let units = cells
+            .iter()
+            .flat_map(|c| self.occupants_at(*c).iter().copied())
+            .chain(record.participants.iter().copied())
+            .collect::<BTreeSet<_>>();
+        DefensiveInputs {
+            formation_reserves: self.reserve_input_revisions(record.participants.iter().copied()),
+            deployment_revision: self
+                .front_line_order(record.source)
+                .map_or(0, |line| line.deployment().revision()),
+            fallback_revision: self.fallback_for_source(record.source).map(|p| p.revision),
+            losses: record
+                .losses
+                .iter()
+                .map(|(&cell, &tick)| (cell, tick))
+                .collect(),
+            intent: record.intent,
+            generation: topology.generation,
+            responsibility_revision: topology.responsibility_revision,
+            movement_rule_revision: self.movement_rule_revision,
+            cells: cells
+                .into_iter()
+                .map(|cell| (cell, self.control_at(cell)))
+                .collect(),
+            units: units
+                .into_iter()
+                .filter_map(|id| {
+                    self.unit(id).map(|unit| DefensiveUnitInput {
+                        id,
+                        faction: unit.faction(),
+                        position: unit.position(),
+                        movement_profile: unit.movement_profile(),
+                        organised: unit.is_organised_combat_unit(),
+                        organisation: unit.organisation().value(),
+                        maximum_organisation: unit.maximum_organisation().value(),
+                        attack_power: aggregate_combat_value(&self.units, &[id], true),
+                        defence_power: aggregate_combat_value(&self.units, &[id], false),
+                        manual: self.defensive_manual(id),
+                        engagement: self.engagement_for_unit(id),
+                    })
+                })
+                .collect(),
+            members: self.effective_operational_manoeuvre_battalion_ids(record.owner),
+            orders: record
+                .participants
+                .iter()
+                .map(|&unit| DefensiveOrderInput {
+                    unit,
+                    assigned: self.front_line_assignment_by_unit.get(&unit).copied(),
+                    movement: self
+                        .orders
+                        .get(&unit)
+                        .map(|o| (o.revision(), o.status(), o.source())),
+                    intent: self
+                        .destination_intents
+                        .get(&unit)
+                        .map(|i| (i.revision(), i.status())),
+                })
+                .collect(),
+            offensive_revision: self
+                .offensive_plan_for_source(record.source)
+                .map(|p| p.revision),
+        }
+    }
+
+    fn register_defensive_inputs(
+        &mut self,
+        record: &DefensiveOperation,
+        topology: &crate::EffectiveFrontageTopology,
+        now: u64,
+    ) {
+        self.clear_defensive_watches(record.source);
+        let cells = topology
+            .components
+            .iter()
+            .flat_map(|c| self.defensive_positions(record.source, c))
+            .flat_map(|cell| local_cells(cell, record.intent.posture.rules().continuity_radius + 2))
+            .chain(
+                record
+                    .participants
+                    .iter()
+                    .filter_map(|id| self.unit(*id))
+                    .flat_map(|u| local_cells(u.position(), 1)),
+            )
+            .chain(record.losses.keys().flat_map(|c| local_cells(*c, 2)))
+            .filter(|cell| self.map.get(*cell).is_some())
+            .collect::<BTreeSet<_>>();
+        for cell in &cells {
+            self.defensive
+                .watched
+                .entry(*cell)
+                .or_default()
+                .insert(record.source);
+        }
+        self.defensive.coordinates.insert(record.source, cells);
+        // Replace due work, so repeated local events cannot accumulate timer entries.
+        self.defensive.due.retain(|_, sources| {
+            sources.remove(&record.source);
+            !sources.is_empty()
+        });
+        let rules = record.intent.posture.rules();
+        let next = record
+            .retained_until
+            .values()
+            .copied()
+            .chain(record.continuity.values().filter_map(|t| {
+                t.quiet_since
+                    .map(|tick| tick.saturating_add(rules.quiet_ticks))
+            }))
+            .chain(
+                record
+                    .continuity
+                    .values()
+                    .filter(|t| t.severity == DefensiveSeverity::Critical)
+                    .map(|t| t.started_at.saturating_add(rules.quiet_ticks)),
+            )
+            .chain(record.threats.values().filter_map(|t| {
+                t.quiet_since
+                    .map(|tick| tick.saturating_add(rules.quiet_ticks))
+            }))
+            .chain(
+                record
+                    .losses
+                    .values()
+                    .map(|tick| tick.saturating_add(rules.loss_memory_ticks)),
+            )
+            .chain([record.replenish_after])
+            .filter(|tick| *tick > now)
+            .min();
+        if let Some(tick) = next {
+            self.defensive
+                .due
+                .entry(tick)
+                .or_default()
+                .insert(record.source);
+        }
+    }
+
+    fn assess_defensive_threats(
+        &self,
+        record: &mut DefensiveOperation,
+        topology: &crate::EffectiveFrontageTopology,
+        now: u64,
+    ) {
+        let rules = record.intent.posture.rules();
+        let mut observations = BTreeMap::new();
+        for component in &topology.components {
+            for cell in self.defensive_positions(record.source, component) {
+                self.record_work(crate::WorkMetric::DefensiveCellsAssessed, 1);
+                let (friendly, enemy, depleted) = self.defensive_local_power(record.faction, cell);
+                let losses = record
+                    .losses
+                    .keys()
+                    .filter(|c| c.distance_to(cell) <= 3)
+                    .count();
+                let severity = if losses >= 2
+                    || (enemy > 0 && enemy * 100 > friendly * rules.critical_percent)
+                {
+                    DefensiveSeverity::Critical
+                } else if losses > 0
+                    || (enemy > 0 && (depleted || enemy * 100 > friendly * rules.pressure_percent))
+                {
+                    DefensiveSeverity::Serious
+                } else {
+                    DefensiveSeverity::Watch
+                };
+                let kind = if losses > 0 {
+                    DefensiveThreatKind::Penetration
+                } else if friendly == 0 && enemy > 0 {
+                    DefensiveThreatKind::CoverageGap
+                } else if depleted {
+                    DefensiveThreatKind::Depleted
+                } else {
+                    DefensiveThreatKind::Pressure
+                };
+                // Retain the closest existing local reference through elastic movement.
+                let anchor = record
+                    .threats
+                    .values()
+                    .filter(|t| {
+                        t.anchor.distance_to(cell) <= 2
+                            && component_descends(topology, component.id, t.component)
+                    })
+                    .min_by_key(|t| (t.anchor.distance_to(cell), t.anchor))
+                    .map_or(cell, |t| t.anchor);
+                let depth = record
+                    .losses
+                    .keys()
+                    .filter(|c| c.distance_to(anchor) <= 4)
+                    .map(|c| c.distance_to(anchor))
+                    .max()
+                    .unwrap_or(0);
+                let candidate = DefensiveThreat {
+                    started_at: now,
+                    anchor,
+                    component: component.id,
+                    kind,
+                    severity,
+                    friendly_power: friendly,
+                    enemy_power: enemy,
+                    recent_losses: losses,
+                    peak_depth: depth,
+                    quiet_since: None,
+                };
+                let entry = observations
+                    .entry(anchor)
+                    .or_insert_with(|| candidate.clone());
+                if (severity, enemy, Reverse(friendly))
+                    > (
+                        entry.severity,
+                        entry.enemy_power,
+                        Reverse(entry.friendly_power),
+                    )
+                {
+                    *entry = candidate;
+                }
+            }
+        }
+        for (&anchor, old) in &record.threats {
+            observations.entry(anchor).or_insert_with(|| {
+                let mut quiet = old.clone();
+                quiet.severity = DefensiveSeverity::Watch;
+                quiet.enemy_power = 0;
+                quiet.recent_losses = 0;
+                quiet
+            });
+        }
+        for (anchor, mut threat) in observations {
+            if let Some(old) = record.threats.get(&anchor) {
+                if old.severity == DefensiveSeverity::Watch
+                    && threat.severity > DefensiveSeverity::Watch
+                {
+                    // A genuinely quiet interval ended the previous crisis.
+                    // Its historical response budget must not block a new one.
+                    threat.started_at = now;
+                } else {
+                    threat.started_at = old.started_at;
+                    threat.peak_depth = threat.peak_depth.max(old.peak_depth);
+                }
+                if threat.severity < old.severity {
+                    let since = old.quiet_since.unwrap_or(now);
+                    if now.saturating_sub(since) < rules.quiet_ticks {
+                        threat.severity = old.severity;
+                        threat.quiet_since = Some(since);
+                    }
+                }
+            }
+            if threat.severity == DefensiveSeverity::Watch
+                && threat.enemy_power == 0
+                && threat.recent_losses == 0
+            {
+                record.threats.remove(&anchor);
+            } else {
+                record.threats.insert(anchor, threat);
+            }
+        }
+    }
+
+    /// Donor removal must preserve nearby coverage and locally observed power.
+    /// This deliberately rejects risky donors even for a critical emergency.
+    pub(super) fn defensive_safe_donor(
+        &self,
+        record: &DefensiveOperation,
+        unit: UnitId,
+        topology: &crate::EffectiveFrontageTopology,
+    ) -> bool {
+        if !self.coverage_removal_safe(record.source, Some(record), &BTreeSet::from([unit])) {
+            return false;
+        }
+        let Some(component) = topology.responsibilities.get(&unit) else {
+            return false;
+        };
+        let Some(position) = self.unit(unit).map(Unit::position) else {
+            return false;
+        };
+        if self.fallback_for_source(record.source).is_some_and(|p| {
+            p.phase == crate::FallbackPhase::Complete && p.cells.contains(&position)
+        }) && !self.occupants_at(position).iter().any(|id| {
+            *id != unit
+                && record.participants.contains(id)
+                && self.unit(*id).is_some_and(Unit::is_organised_combat_unit)
+                && !self.defensive_manual(*id)
+        }) {
+            return false;
+        }
+        let remaining = local_cells(position, 2)
+            .into_iter()
+            .flat_map(|c| self.occupants_at(c).iter().copied())
+            .filter(|id| {
+                record.participants.contains(id)
+                    && *id != unit
+                    && !record.reserves.contains_key(id)
+                    && self.defensive_available(record, *id)
+                    && topology.responsibilities.get(id) == Some(component)
+                    && self
+                        .unit(*id)
+                        .is_some_and(|u| u.position().distance_to(position) <= 2)
+            })
+            .collect::<Vec<_>>();
+        if remaining.is_empty() {
+            return false;
+        }
+        let (_, enemy, _) = self.defensive_local_power(record.faction, position);
+        u64::from(aggregate_combat_value(&self.units, &remaining, false)) >= enemy
+    }
+
+    fn select_defensive_reserves(
+        &mut self,
+        record: &mut DefensiveOperation,
+        topology: &crate::EffectiveFrontageTopology,
+        now: u64,
+    ) {
+        record.reserves.retain(|id, reserve| {
+            if !record.participants.contains(id)
+                || !self.unit(*id).is_some_and(Unit::is_organised_combat_unit)
+            {
+                return false;
+            }
+            if let Some(component) = migrated_component(topology, reserve.component, reserve.anchor)
+            {
+                reserve.component = component;
+                true
+            } else {
+                false
+            }
+        });
+        let total: u64 = record
+            .participants
+            .iter()
+            .filter(|id| self.unit(**id).is_some_and(Unit::is_organised_combat_unit))
+            .map(|id| u64::from(aggregate_combat_value(&self.units, &[*id], false)))
+            .sum();
+        let percent = record
+            .intent
+            .reserve_policy
+            .percentage(record.intent.posture.offensive_posture());
+        record.reserve_target_power = total * u64::from(percent) / 100;
+        let mut selected: u64 = record
+            .reserves
+            .keys()
+            .map(|id| u64::from(aggregate_combat_value(&self.units, &[*id], false)))
+            .sum();
+        let crisis = self
+            .derive_frontage_coverage(record.source, Some(record), &BTreeSet::new())
+            .is_some_and(|o| o.windows.iter().any(|w| w.present_power < w.required_power))
+            || record
+                .threats
+                .values()
+                .any(|t| t.severity >= DefensiveSeverity::Serious);
+        if !crisis && selected > record.reserve_target_power + total / 10 {
+            for id in record.reserves.keys().copied().rev().collect::<Vec<_>>() {
+                if selected <= record.reserve_target_power + total / 10 {
+                    break;
+                }
+                if !self.defensive_available(record, id) {
+                    continue;
+                }
+                record.reserves.remove(&id);
+                selected = selected.saturating_sub(u64::from(aggregate_combat_value(
+                    &self.units,
+                    &[id],
+                    false,
+                )));
+                self.clear_defensive_movement(record.source, id);
+                self.mark_assigned_front_line_pending(id);
+            }
+        }
+        if percent == 0 {
+            let units = std::mem::take(&mut record.reserves);
+            for id in units.keys() {
+                self.clear_defensive_movement(record.source, *id);
+                self.mark_assigned_front_line_pending(*id);
+            }
+            return;
+        }
+        if !crisis
+            && now >= record.replenish_after
+            && selected < record.reserve_target_power.saturating_sub(total / 20)
+        {
+            let mut candidates = record
+                .participants
+                .iter()
+                .copied()
+                .filter(|id| {
+                    !record.reserves.contains_key(id)
+                        && !self.coherent_reserve_holds(*id)
+                        && self.defensive_available(record, *id)
+                })
+                .collect::<Vec<_>>();
+            candidates.sort_by_key(|id| {
+                let distance = self.unit(*id).map_or(0, |u| {
+                    topology
+                        .components
+                        .iter()
+                        .flat_map(|c| c.edges.iter())
+                        .map(|edge| u.position().distance_to(edge.friendly()))
+                        .min()
+                        .unwrap_or(0)
+                });
+                (Reverse(distance), *id)
+            });
+            let required = topology
+                .components
+                .iter()
+                .flat_map(|c| self.defensive_positions(record.source, c))
+                .collect::<BTreeSet<_>>()
+                .len();
+            let usable = record
+                .participants
+                .iter()
+                .filter(|id| {
+                    self.unit(**id).is_some_and(Unit::is_organised_combat_unit)
+                        && !self.defensive_manual(**id)
+                })
+                .count();
+            for id in candidates {
+                let power = u64::from(aggregate_combat_value(&self.units, &[id], false));
+                if record.reserves.len() >= usable.saturating_sub(required)
+                    || selected >= record.reserve_target_power
+                    || selected + power > record.reserve_target_power + total / 10
+                {
+                    continue;
+                }
+                if !self.defensive_safe_donor(record, id, topology) {
+                    continue;
+                }
+                let Some(component) = topology.responsibilities.get(&id).copied() else {
+                    continue;
+                };
+                let Some(anchor) = self.unit(id).map(Unit::position) else {
+                    continue;
+                };
+                record.reserves.insert(
+                    id,
+                    DefensiveReserve {
+                        unit: id,
+                        component,
+                        anchor,
+                        destination: None,
+                    },
+                );
+                record.coverage_assignments.remove(&id);
+                self.clear_owned_front_line_movement_plan(id, record.source);
+                self.mark_assigned_front_line_pending(id);
+                selected += power;
+            }
+        }
+        for id in record.reserves.keys().copied().collect::<Vec<_>>() {
+            if !self.defensive_available(record, id) {
+                continue;
+            }
+            let Some(reserve) = record.reserves.get(&id).cloned() else {
+                continue;
+            };
+            let Some(unit) = self.unit(id) else {
+                continue;
+            };
+            let position = unit.position();
+            let rear = |cell| {
+                self.control_at(cell) == Some(TerritorialControl::Controlled(record.faction))
+                    && local_cells(cell, 1).iter().all(|c| {
+                        self.control_at(*c).is_none_or(|control| {
+                            control == TerritorialControl::Controlled(record.faction)
+                        })
+                    })
+            };
+            if rear(position) && position.distance_to(reserve.anchor) <= 4 {
+                continue;
+            }
+            if reserve.destination.is_some_and(|cell| {
+                rear(cell)
+                    && self
+                        .orders
+                        .get(&id)
+                        .is_some_and(|o| o.status().is_active() && o.destination() == Some(cell))
+            }) {
+                continue;
+            }
+            let mut candidates = local_cells(reserve.anchor, 3)
+                .into_iter()
+                .filter(|cell| {
+                    rear(*cell)
+                        && self.map.get(*cell).is_some_and(|t| t.is_traversable())
+                        && self.blocking_occupant_for(id, *cell).is_none()
+                })
+                .collect::<Vec<_>>();
+            candidates.sort_by_key(|cell| {
+                (
+                    position.distance_to(*cell),
+                    cell.distance_to(reserve.anchor),
+                    *cell,
+                )
+            });
+            for cell in candidates
+                .into_iter()
+                .take(record.intent.posture.rules().candidate_limit)
+            {
+                if self.defensive_move(record, id, cell) {
+                    if let Some(reserve) = record.reserves.get_mut(&id) {
+                        reserve.destination = Some(cell);
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    fn update_defensive_responses(
+        &mut self,
+        record: &mut DefensiveOperation,
+        topology: &crate::EffectiveFrontageTopology,
+    ) {
+        let mut reliefs = Vec::new();
+        for response_id in record.active_responses.clone() {
+            let Some(response) = record.responses.get_mut(&response_id) else {
+                continue;
+            };
+            if !matches!(
+                response.status,
+                DefensiveResponseStatus::Moving | DefensiveResponseStatus::Committed
+            ) {
+                continue;
+            }
+            if response
+                .offensive_plan
+                .and_then(|id| self.offensive_plan(id))
+                .is_some_and(|p| p.participant_scope.is_none())
+            {
+                response.status = DefensiveResponseStatus::Cancelled;
+                continue;
+            }
+            let component = migrated_component(topology, response.component, response.target);
+            if let Some(component) = component {
+                response.component = component;
+            }
+            let cancelled = component.is_none()
+                || (response.offensive_plan.is_some() && !record.intent.counterattacks)
+                || (response.offensive_plan.is_none()
+                    && self.control_at(response.target)
+                        != Some(TerritorialControl::Controlled(record.faction)))
+                || response
+                    .units
+                    .iter()
+                    .any(|id| !record.participants.contains(id) || self.defensive_manual(*id));
+            if cancelled {
+                response.status = DefensiveResponseStatus::Cancelled;
+                // Offensive cancellation releases only its own actions; manual
+                // orders and unrelated shared-combat participants survive.
+                if let Some(id) = response.offensive_plan {
+                    self.set_offensive_execution(
+                        record.faction,
+                        id,
+                        crate::OffensiveExecutionAction::Pause,
+                    );
+                }
+                for &id in &response.units {
+                    self.clear_defensive_movement(record.source, id);
+                }
+            } else if let Some(id) = response.offensive_plan {
+                response.status = match self.offensive_plan(id) {
+                    Some(plan) if plan.execution.phase == OffensiveExecutionPhase::Completed => {
+                        DefensiveResponseStatus::Satisfied
+                    }
+                    Some(plan)
+                        if plan.execution.phase == OffensiveExecutionPhase::Active
+                            && plan.execution.failed_contacts.is_empty() =>
+                    {
+                        DefensiveResponseStatus::Committed
+                    }
+                    _ => DefensiveResponseStatus::Failed,
+                };
+                if response.status == DefensiveResponseStatus::Failed {
+                    self.set_offensive_execution(
+                        record.faction,
+                        id,
+                        crate::OffensiveExecutionAction::Pause,
+                    );
+                }
+            } else if response.units.iter().all(|id| {
+                self.unit(*id).is_some_and(|u| {
+                    u.position() == response.target && u.is_organised_combat_unit()
+                })
+            }) {
+                response.status = DefensiveResponseStatus::Satisfied;
+                reliefs.push((response.id, response.target, response.component));
+                for &id in &response.units {
+                    record.retained_until.insert(
+                        id,
+                        self.clock
+                            .elapsed()
+                            .value()
+                            .saturating_add(record.intent.posture.rules().quiet_ticks),
+                    );
+                }
+            } else if response.units.iter().any(|id| {
+                !self.unit(*id).is_some_and(Unit::is_organised_combat_unit)
+                    || !self.orders.get(id).is_some_and(|o| o.status().is_active())
+            }) {
+                response.status = DefensiveResponseStatus::Failed;
+            }
+        }
+        for id in record.active_responses.clone() {
+            if let Some(response) = record.responses.get(&id)
+                && !matches!(
+                    response.status,
+                    DefensiveResponseStatus::Moving | DefensiveResponseStatus::Committed
+                )
+            {
+                record.active_responses.remove(&id);
+                for unit in &response.units {
+                    record.missions.remove(unit);
+                    if response.offensive_plan.is_none() {
+                        self.clear_defensive_movement(record.source, *unit);
+                    }
+                    self.mark_assigned_front_line_pending(*unit);
+                }
+                if response.status == DefensiveResponseStatus::Cancelled
+                    && let Some(count) = record
+                        .response_counts
+                        .get_mut(&(response.threat, response.threat_started_at))
+                {
+                    *count = count.saturating_sub(1);
+                }
+            }
+        }
+        for (response_id, target, component) in reliefs {
+            let candidate = self
+                .occupants_at(target)
+                .iter()
+                .copied()
+                .filter(|id| {
+                    self.defensive_available(record, *id)
+                        && !record.reserves.contains_key(id)
+                        && self.unit(*id).is_some_and(|u| {
+                            u32::from(u.organisation().value()) * 100
+                                < u32::from(u.maximum_organisation().value()) * 30
+                        })
+                })
+                .min_by_key(|id| {
+                    (
+                        self.unit(*id)
+                            .map_or(u16::MAX, |u| u.organisation().value()),
+                        *id,
+                    )
+                });
+            if let Some(id) = candidate {
+                // The replacement has physically arrived before any withdrawal.
+                record.coverage_assignments.remove(&id);
+                record.reserves.insert(
+                    id,
+                    DefensiveReserve {
+                        unit: id,
+                        component,
+                        anchor: target,
+                        destination: None,
+                    },
+                );
+                self.clear_owned_front_line_movement_plan(id, record.source);
+                self.mark_assigned_front_line_pending(id);
+                if let Some(response) = record.responses.get_mut(&response_id) {
+                    response.kind = DefensiveResponseKind::Relief;
+                    response.relieved_unit = Some(id);
+                }
+            }
+        }
+    }
+
+    fn repair_critical_continuity(
+        &mut self,
+        record: &mut DefensiveOperation,
+        topology: &crate::EffectiveFrontageTopology,
+    ) {
+        if !record.intent.counterattacks || self.offensive_plan_for_source(record.source).is_some()
+        {
+            return;
+        }
+        let threats = record
+            .threats
+            .values()
+            .filter(|t| {
+                t.kind == DefensiveThreatKind::Continuity
+                    && t.severity == DefensiveSeverity::Critical
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        for threat in threats {
+            let mut candidates =
+                local_cells(threat.anchor, record.intent.posture.rules().response_radius)
+                    .into_iter()
+                    .flat_map(|cell| self.occupants_at(cell).iter().copied())
+                    .filter(|id| {
+                        record.participants.contains(id)
+                            && self.defensive_available(record, *id)
+                            && self.coverage_power_removal_safe(
+                                record.source,
+                                Some(record),
+                                &BTreeSet::from([*id]),
+                            )
+                    })
+                    .collect::<Vec<_>>();
+            candidates.sort_unstable();
+            candidates.dedup();
+            candidates.truncate(record.intent.posture.rules().candidate_limit);
+            if !self.coverage_power_removal_safe(
+                record.source,
+                Some(record),
+                &candidates.iter().copied().collect(),
+            ) {
+                continue;
+            }
+            if self.try_defensive_counterattack(record, topology, &threat, &candidates, true) {
+                break;
+            }
+        }
+    }
+
+    fn respond_defensively(
+        &mut self,
+        record: &mut DefensiveOperation,
+        topology: &crate::EffectiveFrontageTopology,
+        now: u64,
+    ) {
+        let critical_open = self
+            .derive_frontage_coverage(record.source, Some(record), &BTreeSet::new())
+            .is_some_and(|o| {
+                o.windows
+                    .iter()
+                    .any(|w| w.condition == crate::FrontageCoverageCondition::CriticalGap)
+            });
+        let mut threats = record
+            .threats
+            .values()
+            .filter(|t| t.severity >= DefensiveSeverity::Serious)
+            .cloned()
+            .collect::<Vec<_>>();
+        threats.sort_by_key(|t| {
+            (
+                Reverse(t.severity),
+                Reverse(t.kind == DefensiveThreatKind::Continuity),
+                Reverse(t.recent_losses),
+                t.anchor,
+            )
+        });
+        let mut responded_here = Vec::<MicroHexCoord>::new();
+        record.counterattack_reason = if critical_open {
+            DefensiveCounterattackReason::CriticalCoverage
+        } else if record.intent.counterattacks {
+            DefensiveCounterattackReason::NoLocalOpportunity
+        } else {
+            DefensiveCounterattackReason::Disabled
+        };
+        for threat in threats {
+            if responded_here
+                .iter()
+                .any(|c| c.distance_to(threat.anchor) <= 2)
+            {
+                continue;
+            }
+            if record.next_response == u64::MAX {
+                break;
+            }
+            let responses: usize = local_cells(threat.anchor, 2)
+                .iter()
+                .filter_map(|cell| record.response_counts.get(&(*cell, threat.started_at)))
+                .sum();
+            let limit = if threat.severity == DefensiveSeverity::Critical {
+                2
+            } else {
+                1
+            };
+            if responses >= limit {
+                continue;
+            }
+            let Some(component) = topology.component(threat.component) else {
+                continue;
+            };
+            let target = self
+                .defensive_positions(record.source, component)
+                .into_iter()
+                .min_by_key(|c| (c.distance_to(threat.anchor), *c));
+            let Some(target) = target else {
+                continue;
+            };
+            let mut candidates = record
+                .reserves
+                .keys()
+                .copied()
+                .filter(|id| {
+                    self.defensive_available(record, *id)
+                        && (!self.coherent_reserve_holds(*id)
+                            || threat.severity == DefensiveSeverity::Critical)
+                        && self.unit(*id).is_some_and(|u| {
+                            u.position().distance_to(target)
+                                <= u64::from(record.intent.posture.rules().response_radius)
+                        })
+                })
+                .collect::<Vec<_>>();
+            candidates.sort_by_key(|id| {
+                (
+                    record
+                        .reserves
+                        .get(id)
+                        .is_none_or(|r| r.component != threat.component),
+                    self.unit(*id)
+                        .map_or(u64::MAX, |u| u.position().distance_to(target)),
+                    *id,
+                )
+            });
+            // Safe local surplus is a fallback, never authority over neighbours.
+            candidates.extend(
+                local_cells(target, 2)
+                    .into_iter()
+                    .flat_map(|c| self.occupants_at(c).iter().copied())
+                    .filter(|id| {
+                        record.participants.contains(id)
+                            && !record.reserves.contains_key(id)
+                            && self.defensive_available(record, *id)
+                            && self.defensive_safe_donor(record, *id, topology)
+                            && self.unit(*id).is_some_and(|u| {
+                                u.position().distance_to(target) <= 2 && u.position() != target
+                            })
+                    }),
+            );
+            candidates.truncate(record.intent.posture.rules().candidate_limit);
+            if record.intent.counterattacks
+                && (threat.kind != DefensiveThreatKind::Continuity
+                    || responses > 0
+                    || candidates.is_empty())
+                && self.try_defensive_counterattack(
+                    record,
+                    topology,
+                    &threat,
+                    &candidates,
+                    critical_open,
+                )
+            {
+                responded_here.push(threat.anchor);
+                continue;
+            }
+            for id in candidates {
+                if self.defensive_move(record, id, target) {
+                    self.commit_reserve_unit(record.owner, id);
+                    record.coverage_assignments.remove(&id);
+                    record.reserves.remove(&id);
+                    responded_here.push(threat.anchor);
+                    let response = DefensiveResponse {
+                        relieved_unit: None,
+                        threat_started_at: threat.started_at,
+                        id: record.next_response,
+                        threat: threat.anchor,
+                        component: threat.component,
+                        kind: if threat.kind == DefensiveThreatKind::CoverageGap {
+                            DefensiveResponseKind::EmergencyPlug
+                        } else {
+                            DefensiveResponseKind::Reinforce
+                        },
+                        target,
+                        units: BTreeSet::from([id]),
+                        status: DefensiveResponseStatus::Moving,
+                        offensive_plan: None,
+                    };
+                    record.next_response = record.next_response.saturating_add(1);
+                    record.active_responses.insert(response.id);
+                    for &unit in &response.units {
+                        record.missions.insert(unit, response.id);
+                    }
+                    *record
+                        .response_counts
+                        .entry((response.threat, response.threat_started_at))
+                        .or_default() += 1;
+                    record.responses.insert(response.id, response);
+                    record.replenish_after =
+                        now.saturating_add(record.intent.posture.rules().quiet_ticks);
+                    break;
+                }
+            }
+        }
+    }
+
+    fn try_defensive_counterattack(
+        &mut self,
+        record: &mut DefensiveOperation,
+        topology: &crate::EffectiveFrontageTopology,
+        threat: &DefensiveThreat,
+        candidates: &[UnitId],
+        critical_open: bool,
+    ) -> bool {
+        let completed = self
+            .offensive_plan_for_source(record.source)
+            .filter(|plan| {
+                plan.participant_scope.is_some()
+                    && plan.execution.phase == OffensiveExecutionPhase::Completed
+                    && record.responses.values().any(|r| {
+                        r.offensive_plan == Some(plan.id)
+                            && r.status == DefensiveResponseStatus::Satisfied
+                    })
+            })
+            .map(|plan| plan.id);
+        if let Some(id) = completed {
+            self.delete_offensive_plan(record.faction, id);
+        }
+        if self.offensive_plan_for_source(record.source).is_some() {
+            record.counterattack_reason = DefensiveCounterattackReason::ExistingOffensivePlan;
+            return false;
+        }
+        // Existing offensive authority is explicitly primary-lineage only.
+        if topology.primary != Some(threat.component)
+            || (threat.recent_losses == 0 && threat.kind != DefensiveThreatKind::Continuity)
+        {
+            return false;
+        }
+        let Some(component) = topology.primary_component() else {
+            return false;
+        };
+        let mut objectives = component
+            .edges
+            .iter()
+            .filter(|edge| {
+                ((!critical_open && record.losses.contains_key(&edge.opposing()))
+                    || ((critical_open || threat.kind == DefensiveThreatKind::Continuity)
+                        && self.restores_local_continuity(record.faction, edge.opposing())))
+                    && edge.opposing().distance_to(threat.anchor) <= 3
+            })
+            .map(|edge| (edge.opposing(), edge.friendly()))
+            .collect::<Vec<_>>();
+        objectives.sort_unstable();
+        objectives.dedup();
+        // Local shoulders are actual friendly territorial neighbours. No map
+        // flood fill, original-authored-front comparison or topology mutation.
+        objectives.sort_by_key(|(target, _)| {
+            (
+                Reverse(
+                    local_cells(*target, 1)
+                        .iter()
+                        .filter(|c| {
+                            self.control_at(**c)
+                                == Some(TerritorialControl::Controlled(record.faction))
+                        })
+                        .count(),
+                ),
+                *target,
+            )
+        });
+        for (target, anchor) in objectives
+            .into_iter()
+            .take(record.intent.posture.rules().candidate_limit)
+        {
+            let shoulders = local_cells(target, 1)
+                .iter()
+                .filter(|c| {
+                    self.control_at(**c) == Some(TerritorialControl::Controlled(record.faction))
+                })
+                .count();
+            if shoulders < 2 {
+                continue;
+            }
+            let participants = candidates
+                .iter()
+                .copied()
+                .filter(|id| {
+                    self.defensive_available(record, *id)
+                        && self
+                            .unit(*id)
+                            .is_some_and(|u| u.position().distance_to(target) == 1)
+                })
+                .collect::<Vec<_>>();
+            let friendly = self.estimate_friendly_attack(&participants, target);
+            let enemy = self.estimate_enemy_strength(record.faction, target);
+            let threshold = record.intent.posture.rules().counterattack_ratio_percent;
+            if friendly.active_attackers == 0
+                || u64::from(friendly.attack_power) * 100
+                    < u64::from(enemy.defence_power) * threshold
+            {
+                record.counterattack_reason = DefensiveCounterattackReason::InsufficientOdds;
+                continue;
+            }
+            let OffensivePlanCommandResult::Created(plan_id) =
+                self.create_offensive_plan(record.faction, record.source, &[anchor, target])
+            else {
+                continue;
+            };
+            if let Some(plan) = self.offensive.records.get_mut(&plan_id) {
+                plan.participant_scope =
+                    Some(participants.iter().map(|id| (*id, anchor)).collect());
+                plan.execution.posture = record.intent.posture.offensive_posture();
+                plan.execution.reserve_policy = crate::OffensiveReservePolicy::None;
+                plan.execution.exploitation_policy = crate::OffensiveExploitationPolicy::None;
+            }
+            if self.set_offensive_execution(
+                record.faction,
+                plan_id,
+                crate::OffensiveExecutionAction::Execute,
+            ) != OffensivePlanCommandResult::ExecutionChanged(plan_id)
+            {
+                self.delete_offensive_plan(record.faction, plan_id);
+                continue;
+            }
+            for id in &participants {
+                self.commit_reserve_unit(record.owner, *id);
+                self.clear_defensive_movement(record.source, *id);
+                record.reserves.remove(id);
+                record.coverage_assignments.remove(id);
+            }
+            let response = DefensiveResponse {
+                relieved_unit: None,
+                threat_started_at: threat.started_at,
+                id: record.next_response,
+                threat: threat.anchor,
+                component: threat.component,
+                kind: DefensiveResponseKind::Counterattack,
+                target,
+                units: participants.into_iter().collect(),
+                status: DefensiveResponseStatus::Committed,
+                offensive_plan: Some(plan_id),
+            };
+            record.next_response = record.next_response.saturating_add(1);
+            record.active_responses.insert(response.id);
+            for &unit in &response.units {
+                record.missions.insert(unit, response.id);
+            }
+            *record
+                .response_counts
+                .entry((response.threat, response.threat_started_at))
+                .or_default() += 1;
+            record.responses.insert(response.id, response);
+            record.counterattack_reason = DefensiveCounterattackReason::Issued;
+            return true;
+        }
+        false
+    }
+}
+
+/// Checked local enumeration also works at the signed coordinate boundary.
+pub(super) fn local_cells(centre: MicroHexCoord, radius: u32) -> Vec<MicroHexCoord> {
+    let radius = i32::try_from(radius.min(16)).unwrap_or(16);
+    let mut cells = Vec::new();
+    for dq in -radius..=radius {
+        for dr in (-radius).max(-dq - radius)..=radius.min(-dq + radius) {
+            if let (Some(q), Some(r)) = (centre.q().checked_add(dq), centre.r().checked_add(dr)) {
+                cells.push(MicroHexCoord::new(q, r));
+            }
+        }
+    }
+    cells
+}
+
+fn component_descends(
+    topology: &crate::EffectiveFrontageTopology,
+    current: FrontComponentId,
+    previous: FrontComponentId,
+) -> bool {
+    current == previous || topology.component(current).is_some_and(|c| c.parents.contains(&previous))
+        || topology.changes.iter().any(|change| matches!(change,
+            crate::FrontTopologyChange::Merged { survivor, retired } if *survivor == current && retired.contains(&previous)))
+}
+
+pub(super) fn migrated_component(
+    topology: &crate::EffectiveFrontageTopology,
+    previous: FrontComponentId,
+    anchor: MicroHexCoord,
+) -> Option<FrontComponentId> {
+    topology
+        .components
+        .iter()
+        .filter(|c| component_descends(topology, c.id, previous))
+        .min_by_key(|c| {
+            (
+                c.edges
+                    .iter()
+                    .map(|e| e.friendly().distance_to(anchor))
+                    .min()
+                    .unwrap_or(u64::MAX),
+                c.id,
+            )
+        })
+        .map(|c| c.id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn defensive_local_windows_are_bounded_at_negative_and_extreme_coordinates() {
+        for centre in [
+            MicroHexCoord::new(-8, -9),
+            MicroHexCoord::new(i32::MIN, i32::MAX),
+            MicroHexCoord::new(i32::MAX, i32::MIN),
+        ] {
+            let cells = local_cells(centre, 4);
+            assert!(cells.len() <= 61);
+            assert!(cells.contains(&centre));
+            assert!(cells.iter().all(|c| c.distance_to(centre) <= 4));
+            assert_eq!(cells.iter().collect::<BTreeSet<_>>().len(), cells.len());
+        }
+    }
+}

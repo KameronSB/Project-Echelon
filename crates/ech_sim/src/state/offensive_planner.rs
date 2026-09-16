@@ -213,9 +213,22 @@ impl GameState {
                 std::iter::once(cell).chain(cell.checked_neighbours().into_iter().flatten())
             })
             .chain(execution.breakthroughs.watched_cells())
+            .chain(self.enemy_handling_watched_cells(execution))
+            .chain(self.offensive_safety_cells(plan, execution))
             .filter(|cell| self.map.get(*cell).is_some())
             .collect::<BTreeSet<_>>();
         OffensivePlannerInputs {
+            formation_reserves: self
+                .reserve_input_revisions(execution.participants.iter().map(|p| p.unit_id)),
+            coverage: self.derive_coverage_with_offensive_holds(
+                plan.source,
+                self.defensive.records.get(&plan.source),
+                &BTreeSet::new(),
+                Some(&execution.safety.holds),
+            ),
+            enemy_handling: plan.enemy_handling,
+            local_task_revision: execution.local_tasks.revision,
+            rejoin_cells: execution.local_tasks.rejoin_cells.clone(),
             posture: execution.posture,
             reserve_policy: execution.reserve_policy,
             exploitation_policy: execution.exploitation_policy,
@@ -380,7 +393,6 @@ impl GameState {
         inputs: &OffensivePlannerInputs,
     ) {
         let rules = execution.posture.rules();
-        self.refresh_operational_reserves(plan, execution, inputs);
         // Preserve contact failure before defeated participants are permanently
         // removed and their local role/target diagnostics are cleared.
         execution.failed_contacts.extend(
@@ -403,7 +415,48 @@ impl GameState {
                 })
                 .filter_map(|p| p.decision.target),
         );
-        let operational = self.coordinate_offensive_breakthroughs(plan, execution, inputs);
+        let groups = self.separated_enemy_groups(plan, execution);
+        self.reconcile_enemy_task_endings(plan, execution, &groups);
+        let mut safety = self.coordinate_offensive_safety(plan, execution);
+        for p in &mut execution.participants {
+            if self.coherent_reserve_holds(p.unit_id) {
+                safety.insert(p.unit_id);
+                p.decision.role = Role::Reserve;
+                p.decision.reason = Reason::OperationalReserve;
+            }
+        }
+        self.refresh_operational_reserves(plan, execution, inputs);
+        for p in &mut execution.participants {
+            if safety.contains(&p.unit_id) && execution.reserves.selected.contains(&p.unit_id) {
+                p.decision.role = Role::Reserve;
+            }
+        }
+        if self.offensive_reorganising(plan, execution) {
+            for (index, p) in execution.participants.iter_mut().enumerate() {
+                if !self.refresh_offensive_role(
+                    plan,
+                    p,
+                    inputs.units.get(index).is_some_and(|u| u.member),
+                ) {
+                    continue;
+                }
+                if !safety.contains(&p.unit_id)
+                    && !self.offensive_hard_commitment(plan, p.unit_id)
+                    && !matches!(p.status, Status::Removed | Status::Failed)
+                {
+                    p.decision.role = Role::Hold;
+                    p.decision.reason = Reason::InsufficientOrganisation;
+                    self.refresh_recovery_candidate(p.unit_id);
+                }
+            }
+            self.record_work(crate::WorkMetric::OffensivePlannerRevisions, 1);
+            execution.planner_revision = execution.planner_revision.saturating_add(1);
+            return;
+        }
+        let mut operational = self.coordinate_offensive_breakthroughs(plan, execution, inputs);
+        operational.extend(safety);
+        let local = self.coordinate_enemy_handling(plan, execution, &operational, groups);
+        operational.extend(local);
         let mut available = BTreeSet::new();
         let mut steps = Vec::new();
         let previous_inputs = execution.last_inputs.as_ref();
@@ -437,17 +490,40 @@ impl GameState {
                 continue;
             }
             available.insert(index);
-            let Some(destination) = p.objectives.iter().copied().find(|cell| {
-                self.control_at(*cell) != Some(TerritorialControl::Controlled(plan.faction))
-            }) else {
-                p.status = Status::Satisfied;
-                p.decision.reason = Reason::ObjectiveSatisfied;
-                continue;
-            };
             let Some(unit) = self.units.get(&p.unit_id) else {
                 continue;
             };
-            if Self::offensive_route_inputs_unchanged(previous_inputs, inputs, p, index) {
+            let rejoin = execution.local_tasks.rejoin_cells.get(&p.unit_id);
+            let mut destinations = if let Some(bridge) = rejoin {
+                p.lane
+                    .intersection(bridge)
+                    .copied()
+                    .filter(|cell| self.coverage_friendly_cell(plan.faction, *cell))
+                    .collect::<Vec<_>>()
+            } else {
+                p.objectives
+                    .iter()
+                    .copied()
+                    .find(|cell| {
+                        self.control_at(*cell) != Some(TerritorialControl::Controlled(plan.faction))
+                    })
+                    .into_iter()
+                    .collect()
+            };
+            destinations.sort_by_key(|cell| (unit.position().distance_to(*cell), *cell));
+            if destinations.is_empty() {
+                if rejoin.is_some() {
+                    p.decision.reason = Reason::OutsideLocalResponsibility;
+                } else {
+                    p.status = Status::Satisfied;
+                    p.decision.reason = Reason::ObjectiveSatisfied;
+                }
+                continue;
+            }
+            if rejoin.is_none()
+                && previous_decision.reason != Reason::FrontageSafety
+                && Self::offensive_route_inputs_unchanged(previous_inputs, inputs, p, index)
+            {
                 self.record_work(crate::WorkMetric::OffensiveRouteProposalsReused, 1);
                 if let Some(target) = previous_decision.target {
                     steps.push(LocalStep {
@@ -464,21 +540,56 @@ impl GameState {
                 *self.destination_intent_route_search_count += 1;
             }
             self.record_work(crate::WorkMetric::OffensivePathRequests, 1);
-            let permitted_lane = (!inputs.excluded_frontage_cells.is_empty()).then(|| {
-                p.lane
-                    .difference(&inputs.excluded_frontage_cells)
+            let rejoin = execution.local_tasks.rejoin_cells.get(&p.unit_id);
+            let permitted_lane = (!inputs.excluded_frontage_cells.is_empty() || rejoin.is_some())
+                .then(|| {
+                    p.lane
+                        .iter()
+                        .copied()
+                        .chain(
+                            rejoin
+                                .into_iter()
+                                .flat_map(|cells| cells.iter().copied())
+                                .filter(|cell| {
+                                    self.control_at(*cell)
+                                        == Some(TerritorialControl::Controlled(plan.faction))
+                                        && !self
+                                            .coordinate_has_hostile_occupant_for(p.unit_id, *cell)
+                                }),
+                        )
+                        .filter(|cell| !inputs.excluded_frontage_cells.contains(cell))
+                        .collect()
+                });
+            // Rejoin is friendly-only and bounded by the retained local domain.
+            // A blocked nearest lane cell must not hide another reachable join.
+            let friendly_bridge = rejoin.map(|bridge| {
+                bridge
+                    .iter()
                     .copied()
-                    .collect()
+                    .filter(|cell| {
+                        self.coverage_friendly_cell(plan.faction, *cell)
+                            && !inputs.excluded_frontage_cells.contains(cell)
+                    })
+                    .collect::<BTreeSet<_>>()
             });
-            let route = crate::movement::plan_advance_route_in_cells(
-                self,
-                p.unit_id,
-                unit.position(),
-                destination,
-                crate::UNBOUNDED_ROUTE_HORIZON,
-                Some(permitted_lane.as_ref().unwrap_or(&p.lane)),
-            );
-            if let Ok(AdvanceRoutePlan::Found(route)) = route {
+            let allowed = friendly_bridge
+                .as_ref()
+                .or(permitted_lane.as_ref())
+                .unwrap_or(&p.lane);
+            let route = destinations.into_iter().find_map(|destination| {
+                match crate::movement::plan_advance_route_in_cells(
+                    self,
+                    p.unit_id,
+                    unit.position(),
+                    destination,
+                    crate::UNBOUNDED_ROUTE_HORIZON,
+                    Some(allowed),
+                ) {
+                    Ok(AdvanceRoutePlan::Found(route)) => Some(route),
+                    _ => None,
+                }
+            });
+            if let Some(route) = route {
                 if let Some(target) = route
                     .peaceful_route()
                     .path()
@@ -627,11 +738,15 @@ impl GameState {
                 required_ratio_percent: rules.required_ratio_percent,
                 ..Decision::default()
             };
-            if !self.offensive_exposure_allowed(plan.faction, p, step.target, execution.posture) {
+            let rejoining = execution.local_tasks.rejoin_cells.contains_key(&p.unit_id)
+                && self.coverage_friendly_cell(plan.faction, step.target);
+            if !rejoining
+                && !self.offensive_exposure_allowed(plan.faction, p, step.target, execution.posture)
+            {
                 p.decision.reason = Reason::ExposedAdvance;
                 continue;
             }
-            if remaining == 0 {
+            if remaining == 0 && !rejoining {
                 p.decision.reason = Reason::FrontageHold;
                 continue;
             }
@@ -656,7 +771,11 @@ impl GameState {
                 );
                 p.status = Status::Advancing;
                 p.decision.role = Role::Attack;
-                p.decision.reason = Reason::Favourable;
+                p.decision.reason = if execution.local_tasks.rejoin_cells.contains_key(&p.unit_id) {
+                    Reason::RejoiningObjective
+                } else {
+                    Reason::Favourable
+                };
                 remaining = remaining.saturating_sub(1);
             } else {
                 p.decision.reason = Reason::NoLegalApproach;
@@ -709,7 +828,9 @@ impl GameState {
         else {
             return false;
         };
-        if previous.movement_rule_revision != current.movement_rule_revision
+        if previous.rejoin_cells.get(&participant.unit_id)
+            != current.rejoin_cells.get(&participant.unit_id)
+            || previous.movement_rule_revision != current.movement_rule_revision
             || previous
                 .excluded_frontage_cells
                 .intersection(&participant.lane)
@@ -860,6 +981,7 @@ impl GameState {
         }
         self.synchronize_destination_intent_index(unit_id);
         self.mark_assigned_front_line_pending(unit_id);
+        self.request_operational_reintegration(unit_id);
         vec![unit_id]
     }
 }

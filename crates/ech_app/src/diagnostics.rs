@@ -303,7 +303,7 @@ mod tests {
             ..
         }) = simulation.apply_command(&GameCommand::CreateFrontLineOrder {
             issuing_faction: FactionId::SideA,
-            commanding_formation: FormationId::new(100),
+            commanding_formation: FormationId::new(110),
             edges: vec![edge],
         })
         else {

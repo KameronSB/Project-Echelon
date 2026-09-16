@@ -531,8 +531,25 @@ impl From<OobValidationError> for ProvisionalScenarioError {
 
 /// Builds symmetric standard Divisions, independent Regiments and independent Brigades.
 pub fn build_provisional_scenario(map: MicroHexMap) -> Result<GameState, ProvisionalScenarioError> {
+    build_scenario_divisions(map, true)
+}
+
+#[cfg(test)]
+pub(crate) fn build_two_division_fixture(
+    map: MicroHexMap,
+) -> Result<GameState, ProvisionalScenarioError> {
+    build_scenario_divisions(map, false)
+}
+
+fn build_scenario_divisions(
+    map: MicroHexMap,
+    third_division: bool,
+) -> Result<GameState, ProvisionalScenarioError> {
     let mut state = GameState::new(map);
     for provisional in PROVISIONAL_UNITS {
+        if third_division && matches!(provisional.id, 1091 | 2091) {
+            continue;
+        }
         state.insert_unit(Unit::new_with_role(
             UnitId::new(provisional.id),
             provisional.faction,
@@ -542,7 +559,60 @@ pub fn build_provisional_scenario(map: MicroHexMap) -> Result<GameState, Provisi
             provisional.role,
         ))?;
     }
-    state.install_order_of_battle(provisional_oob_definition())?;
+    // The third Division uses symmetric free rear cells and preserves all existing placements.
+    for offset in 0..if third_division { 10u32 } else { 0 } {
+        let position = state
+            .map()
+            .iter()
+            .map(|tile| tile.coordinate())
+            .filter(|cell| {
+                let opposite = MicroHexCoord::new(-cell.q(), -cell.r());
+                cell.q() <= -3
+                    // Preserve existing third-Division placements when removing
+                    // the old Force HQ seed from standard startup.
+                    && *cell != MicroHexCoord::new(-6, -1)
+                    && state.occupants_at(*cell).is_empty()
+                    && state.occupants_at(opposite).is_empty()
+                    && state.map().get(*cell).is_some_and(|t| t.is_traversable())
+                    && state
+                        .map()
+                        .get(opposite)
+                        .is_some_and(|t| t.is_traversable())
+            })
+            .min_by_key(|cell| (cell.distance_to(MicroHexCoord::new(-6, 3)), *cell))
+            .ok_or(ProvisionalScenarioError::OrderOfBattle(
+                OobValidationError::InvalidPolicy("third Division placement"),
+            ))?;
+        for (faction, base, cell) in [
+            (FactionId::SideA, 0, position),
+            (
+                FactionId::SideB,
+                1000,
+                MicroHexCoord::new(-position.q(), -position.r()),
+            ),
+        ] {
+            let (id, role) = if offset == 9 {
+                (1590 + base, UnitRole::Headquarters)
+            } else {
+                (1040 + base + offset, UnitRole::Battalion)
+            };
+            state.insert_unit(Unit::new_with_role(
+                UnitId::new(id),
+                faction,
+                format!("{} 3rd Division {}", faction.technical_label(), offset + 1),
+                cell,
+                MovementProfile::ProvisionalGround,
+                role,
+            ))?;
+        }
+    }
+    let mut definition = provisional_oob_definition(!third_division);
+    if !third_division {
+        definition.formations.retain(
+            |f| !matches!(f.id().value(), 140..=143 | 240..=243 | 10040..=10048 | 20040..=20048),
+        );
+    }
+    state.install_order_of_battle(definition)?;
     state.install_provisional_control();
     Ok(state)
 }
@@ -550,8 +620,7 @@ pub fn build_provisional_scenario(map: MicroHexMap) -> Result<GameState, Provisi
 /// Installs two optional deterministic Division-owned demonstration frontlines.
 ///
 /// This is separate from map/control construction so headless rule tests can
-/// choose whether their fixture begins with scenario-owned orders. Corps remain
-/// unassigned so the demonstration data does not consume their one-order slot.
+/// opt into scenario-owned orders. Standard application startup does not call this.
 pub fn install_provisional_front_lines(
     state: &mut GameState,
 ) -> Result<[FrontLineOrderId; 2], FrontLineRejection> {
@@ -643,7 +712,7 @@ fn reverse_front_line_chain(edges: &[FrontLineEdge]) -> Vec<FrontLineEdge> {
         .collect()
 }
 
-fn provisional_oob_definition() -> OrderOfBattleDefinition {
+fn provisional_oob_definition(legacy_hierarchy: bool) -> OrderOfBattleDefinition {
     let mut formations = Vec::with_capacity(80);
     add_side_oob(
         &mut formations,
@@ -686,6 +755,7 @@ fn provisional_oob_definition() -> OrderOfBattleDefinition {
         [1013, 1014, 1015, 1016],
         1290,
         "A",
+        legacy_hierarchy,
     );
     add_side_oob(
         &mut formations,
@@ -728,7 +798,28 @@ fn provisional_oob_definition() -> OrderOfBattleDefinition {
         [2013, 2014, 2015, 2016],
         2290,
         "B",
+        legacy_hierarchy,
     );
+    for (faction, side, base, unit_base, leaf_base) in [
+        (FactionId::SideA, "A", 0, 0, 0),
+        (FactionId::SideB, "B", 100, 1000, 10000),
+    ] {
+        add_standard_division(
+            &mut formations,
+            faction,
+            legacy_hierarchy.then_some(FormationId::new(102 + base)),
+            side,
+            StandardDivisionSpec {
+                division: 140 + base,
+                regiments: [141 + base, 142 + base, 143 + base],
+                leaves: std::array::from_fn(|i| 10040 + leaf_base + i as u32),
+                battalions: std::array::from_fn(|i| 1040 + unit_base + i as u32),
+                hq: 1590 + unit_base,
+                designation: "3rd",
+                display_order: if legacy_hierarchy { 4 } else { 2 },
+            },
+        );
+    }
     OrderOfBattleDefinition {
         policy: OobStructuralPolicy::provisional(),
         formations,
@@ -766,56 +857,60 @@ fn add_side_oob(
     brigade_battalions: [u32; 4],
     brigade_hq: u32,
     side: &str,
+    legacy_hierarchy: bool,
 ) {
     let force_id = FormationId::new(force);
     let army_id = FormationId::new(army);
     let corps_id = FormationId::new(corps);
-    records.push(
-        FormationRecord::new(
-            force_id,
-            FormationKind::Force,
-            faction,
-            format!("{side} Force"),
-            None,
-            0,
-            None,
-            None,
-            true,
-        )
-        .with_capabilities(FormationCapabilities::INDEPENDENTLY_COMMANDABLE)
-        .with_command_host(corps_id),
-    );
-    records.push(
-        FormationRecord::new(
-            army_id,
-            FormationKind::Army,
-            faction,
-            format!("{side} Army"),
-            Some(force_id),
-            0,
-            None,
-            None,
-            true,
-        )
-        .with_capabilities(FormationCapabilities::INDEPENDENTLY_COMMANDABLE)
-        .with_command_host(corps_id),
-    );
-    records.push(
-        FormationRecord::new(
-            corps_id,
-            FormationKind::ArmyCorps,
-            faction,
-            format!("{side} Corps"),
-            Some(army_id),
-            0,
-            None,
-            Some(UnitId::new(corps_hq)),
-            true,
-        )
-        .with_capabilities(FormationCapabilities::INDEPENDENTLY_COMMANDABLE),
-    );
+    if legacy_hierarchy {
+        records.push(
+            FormationRecord::new(
+                force_id,
+                FormationKind::Force,
+                faction,
+                format!("{side} Force"),
+                None,
+                0,
+                None,
+                None,
+                true,
+            )
+            .with_capabilities(FormationCapabilities::INDEPENDENTLY_COMMANDABLE)
+            .with_command_host(corps_id),
+        );
+        records.push(
+            FormationRecord::new(
+                army_id,
+                FormationKind::Army,
+                faction,
+                format!("{side} Army"),
+                Some(force_id),
+                0,
+                None,
+                None,
+                true,
+            )
+            .with_capabilities(FormationCapabilities::INDEPENDENTLY_COMMANDABLE)
+            .with_command_host(corps_id),
+        );
+        records.push(
+            FormationRecord::new(
+                corps_id,
+                FormationKind::ArmyCorps,
+                faction,
+                format!("{side} Corps"),
+                Some(army_id),
+                0,
+                None,
+                Some(UnitId::new(corps_hq)),
+                true,
+            )
+            .with_capabilities(FormationCapabilities::INDEPENDENTLY_COMMANDABLE),
+        );
+    }
+    let parent_id = legacy_hierarchy.then_some(corps_id);
     for division in divisions {
-        add_standard_division(records, faction, corps_id, side, division);
+        add_standard_division(records, faction, parent_id, side, division);
     }
 
     let independent_regiment_id = FormationId::new(independent_regiment);
@@ -825,8 +920,8 @@ fn add_side_oob(
             FormationKind::Regiment,
             faction,
             format!("{side} Independent Regiment"),
-            Some(corps_id),
-            2,
+            parent_id,
+            if legacy_hierarchy { 2 } else { 4 },
             None,
             Some(UnitId::new(independent_regiment_hq)),
             true,
@@ -854,7 +949,7 @@ fn add_side_oob(
             FormationKind::Brigade,
             faction,
             format!("{side} Independent Brigade"),
-            Some(corps_id),
+            parent_id,
             3,
             None,
             Some(UnitId::new(brigade_hq)),
@@ -895,7 +990,7 @@ fn add_side_oob(
 fn add_standard_division(
     records: &mut Vec<FormationRecord>,
     faction: FactionId,
-    corps_id: FormationId,
+    parent: Option<FormationId>,
     side: &str,
     division: StandardDivisionSpec,
 ) {
@@ -906,7 +1001,7 @@ fn add_standard_division(
             FormationKind::Division,
             faction,
             format!("{side} {} Infantry Division", division.designation),
-            Some(corps_id),
+            parent,
             division.display_order,
             None,
             Some(UnitId::new(division.hq)),
@@ -959,8 +1054,8 @@ mod tests {
         AttackUnitFailureReason, CommandResult, CorpsCreationRejection, CorpsCreationResult,
         DEFAULT_PLANNING_HORIZON, FactionId, FormationId, FormationKind, FormationProvenance,
         FormationRecord, FrontLineCommandResult, FrontLineSectorPartitionPolicy,
-        FrontLineSubordinateStrength, GameCommand, MovementProfile, Organisation, SimTick,
-        Strength, TerritorialControl, TravelTicks, Unit, UnitDisposition, UnitId, UnitRole,
+        FrontLineSubordinateStrength, GameCommand, MovementProfile, Organisation, Strength,
+        TerritorialControl, TravelTicks, Unit, UnitDisposition, UnitId, UnitRole,
         partition_front_line_frontage, reachable_area,
     };
     use ech_core::{MicroHexCoord, SyntheticMapConfig, generate_synthetic_map};
@@ -974,9 +1069,67 @@ mod tests {
     }
 
     #[test]
+    fn startup_has_no_operations_or_dangling_higher_command_owners() {
+        let mut state = scenario();
+        let control = state.control().collect::<Vec<_>>();
+        for _ in 0..20 {
+            assert_eq!(state.front_line_orders().count(), 0);
+            assert_eq!(state.offensive_plans().count(), 0);
+            assert_eq!(state.fallback_plans().count(), 0);
+            assert!(
+                state
+                    .oob()
+                    .formations()
+                    .all(|f| state.reserve_formation(f.id()).is_none())
+            );
+            assert!(state.units().all(
+                |u| state.order(u.id()).is_none() && state.destination_intent(u.id()).is_none()
+            ));
+            for removed in [100, 101, 102, 200, 201, 202] {
+                assert!(state.oob().formation(FormationId::new(removed)).is_none());
+            }
+            state.advance_one_tick();
+        }
+        assert_eq!(state.control().collect::<Vec<_>>(), control);
+        assert!(
+            !state
+                .territorial_boundary(FactionId::SideA)
+                .edges()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn removed_force_cannot_take_operational_execution() {
+        let mut state = scenario();
+        let edge = state.territorial_boundary(FactionId::SideA).edges()[0];
+        let before = state.clone();
+        assert_eq!(
+            state.apply_command(&GameCommand::CreateDefensiveFrontLineOrder {
+                issuing_faction: FactionId::SideA,
+                commanding_formation: FormationId::new(100),
+                edges: vec![edge]
+            }),
+            CommandResult::FrontLineOrder(FrontLineCommandResult::Rejected(
+                crate::FrontLineRejection::UnknownFormation
+            ))
+        );
+        assert!(matches!(
+            state.apply_command(&GameCommand::SetReserveFormation {
+                issuing_faction: FactionId::SideA,
+                owner: FormationId::new(100),
+                formation: FormationId::new(115),
+                designated: true
+            }),
+            CommandResult::ReserveFormation(crate::ReserveFormationResult::Rejected(_))
+        ));
+        assert_eq!(state, before);
+    }
+
+    #[test]
     fn all_provisional_units_occupy_existing_traversable_tiles() {
         let state = scenario();
-        assert_eq!(state.units().len(), 60);
+        assert_eq!(state.units().len(), 78);
         for unit in state.units() {
             assert!(state.map().get(unit.position()).unwrap().is_traversable());
             assert_eq!(state.occupant_at(unit.position()), Some(unit.id()));
@@ -997,7 +1150,7 @@ mod tests {
                 .map(|unit| unit.id())
                 .collect::<BTreeSet<_>>()
                 .len(),
-            60
+            78
         );
         assert_eq!(
             state
@@ -1005,7 +1158,7 @@ mod tests {
                 .map(|unit| unit.position())
                 .collect::<BTreeSet<_>>()
                 .len(),
-            60
+            78
         );
         assert_eq!(
             state
@@ -1033,7 +1186,7 @@ mod tests {
                 .formations()
                 .filter(|record| record.kind() == FormationKind::BattalionFormation)
                 .count(),
-            50
+            68
         );
     }
 
@@ -1054,7 +1207,7 @@ mod tests {
     }
 
     #[test]
-    fn direct_to_corps_regiments_have_stable_own_headquarters() {
+    fn independent_regiments_have_stable_own_headquarters() {
         let state = scenario();
         for (regiment, hq, coordinate) in [
             (
@@ -1079,19 +1232,14 @@ mod tests {
     }
 
     #[test]
-    fn corps_and_independent_brigades_have_symmetric_physical_structure() {
+    fn independent_brigades_have_symmetric_structure_without_force_hqs() {
         let state = scenario();
         for (corps, corps_hq, brigade, brigade_hq, battalions) in [
-            (102, 1091, 115, 1290, 1013..=1016),
-            (202, 2091, 215, 2290, 2013..=2016),
+            (100, 1091, 115, 1290, 1013..=1016),
+            (200, 2091, 215, 2290, 2013..=2016),
         ] {
-            let corps = state.oob().formation(FormationId::new(corps)).unwrap();
-            assert_eq!(corps.hq_unit(), Some(UnitId::new(corps_hq)));
-            assert_eq!(corps.command_host(), None);
-            assert_eq!(
-                state.unit(UnitId::new(corps_hq)).unwrap().role(),
-                UnitRole::Headquarters
-            );
+            assert!(state.oob().formation(FormationId::new(corps)).is_none());
+            assert!(state.unit(UnitId::new(corps_hq)).is_none());
 
             let brigade = state.oob().formation(FormationId::new(brigade)).unwrap();
             assert_eq!(brigade.kind(), FormationKind::Brigade);
@@ -1117,11 +1265,13 @@ mod tests {
             (112, 1190),
             (115, 1290),
             (110, 1090),
-            (102, 1091),
+            (130, 1490),
+            (140, 1590),
             (212, 2190),
             (215, 2290),
             (210, 2090),
-            (202, 2091),
+            (230, 2490),
+            (240, 2590),
         ] {
             let formation_id = FormationId::new(formation_id);
             let headquarters_unit = UnitId::new(headquarters_unit);
@@ -1132,7 +1282,7 @@ mod tests {
                 FormationKind::Regiment
                     | FormationKind::Brigade
                     | FormationKind::Division
-                    | FormationKind::ArmyCorps
+                    | FormationKind::Force
             ));
             let unit = baseline.unit(headquarters_unit).unwrap();
             assert_eq!(unit.role(), UnitRole::Headquarters);
@@ -1266,10 +1416,9 @@ mod tests {
 
     #[test]
     fn each_second_division_can_join_a_runtime_corps_without_changing_administration() {
-        for (faction, division, companion, administrative_parent) in [
-            (FactionId::SideA, 130, 112, 102),
-            (FactionId::SideB, 230, 212, 202),
-        ] {
+        for (faction, division, companion) in
+            [(FactionId::SideA, 130, 112), (FactionId::SideB, 230, 212)]
+        {
             let mut state = scenario();
             let result = state.apply_command(&GameCommand::CreateCorps {
                 issuing_faction: faction,
@@ -1288,7 +1437,7 @@ mod tests {
                     .oob()
                     .administrative_parent(FormationId::new(division))
                     .map(FormationRecord::id),
-                Some(FormationId::new(administrative_parent))
+                None
             );
             assert_eq!(
                 state
@@ -1301,16 +1450,27 @@ mod tests {
     }
 
     #[test]
-    fn prototype_corps_frontage_integrates_two_divisions_brigade_and_regiment_as_twenty_five() {
+    fn prototype_corps_frontage_integrates_three_divisions_brigade_and_regiment_as_thirty_four() {
         let mut side_a_roster = None;
-        for (faction, corps, second_division) in
-            [(FactionId::SideA, 102, 130), (FactionId::SideB, 202, 230)]
+        for (faction, base, second_division) in
+            [(FactionId::SideA, 0, 130), (FactionId::SideB, 100, 230)]
         {
             let mut state = scenario();
+            let CommandResult::CorpsCreation(CorpsCreationResult::Created {
+                corps_id: corps, ..
+            }) = state.apply_command(&GameCommand::CreateCorps {
+                issuing_faction: faction,
+                subordinate_formations: [110, 130, 140, 115, 112]
+                    .map(|id| FormationId::new(id + base))
+                    .to_vec(),
+            })
+            else {
+                panic!("explicit Corps creation");
+            };
             let edge = state.territorial_boundary(faction).edges()[0];
             let result = state.apply_command(&GameCommand::CreateFrontLineOrder {
                 issuing_faction: faction,
-                commanding_formation: FormationId::new(corps),
+                commanding_formation: corps,
                 edges: vec![edge],
             });
             let CommandResult::FrontLineOrder(FrontLineCommandResult::Created { order_id, .. }) =
@@ -1323,7 +1483,7 @@ mod tests {
                 .unwrap();
             assert_eq!(
                 roster.iter().map(|(_, units)| units.len()).sum::<usize>(),
-                25
+                34
             );
             assert_eq!(
                 roster
@@ -1349,7 +1509,7 @@ mod tests {
             .map()
             .iter()
             .map(|tile| tile.coordinate())
-            .take(25)
+            .take(34)
             .collect::<Vec<_>>();
         let first = partition_front_line_frontage(
             &frontage,
@@ -1373,6 +1533,7 @@ mod tests {
             BTreeSet::from([
                 (FormationId::new(110), 9),
                 (FormationId::new(130), 9),
+                (FormationId::new(140), 9),
                 (FormationId::new(112), 3),
                 (FormationId::new(115), 4),
             ])
@@ -1445,7 +1606,7 @@ mod tests {
         };
 
         assert_eq!(command_host, corps_id);
-        assert_eq!(headquarters_unit, UnitId::new(2491));
+        assert_eq!(headquarters_unit, UnitId::new(2591));
         assert_eq!(
             direct_subordinates,
             vec![FormationId::new(110), FormationId::new(112)]
@@ -1481,7 +1642,7 @@ mod tests {
                 .oob()
                 .administrative_parent(corps_id)
                 .map(|parent| parent.id()),
-            Some(FormationId::new(101))
+            None
         );
         assert_eq!(
             first
@@ -1497,14 +1658,14 @@ mod tests {
                 .oob()
                 .administrative_parent(FormationId::new(110))
                 .map(|parent| parent.id()),
-            Some(FormationId::new(102))
+            None
         );
         assert_eq!(
             first
                 .oob()
                 .administrative_parent(FormationId::new(112))
                 .map(|parent| parent.id()),
-            Some(FormationId::new(102))
+            None
         );
         assert_eq!(first.units().len(), unit_count + 1);
         let mut expected_hq_ids = hq_ids.into_iter().collect::<BTreeSet<_>>();
@@ -1698,75 +1859,55 @@ mod tests {
     #[test]
     fn provisional_command_hierarchy_and_assignments_are_deterministic() {
         let state = scenario();
-        for (
-            force,
-            army,
-            corps,
-            first_division,
-            second_division,
-            independent_regiment,
-            independent_brigade,
-        ) in [
-            (100, 101, 102, 110, 130, 112, 115),
-            (200, 201, 202, 210, 230, 212, 215),
-        ] {
-            for command_formation in [force, army, corps, first_division, second_division] {
-                let record = state
-                    .oob()
-                    .formation(FormationId::new(command_formation))
-                    .unwrap();
-                assert!(record.capabilities().is_independently_commandable());
-                assert!(record.hq_unit().is_some() || record.command_host().is_some());
-            }
+        assert_eq!(state.oob(), scenario().oob());
+        assert!(state.oob().definition().operational_assignments.is_empty());
+        assert!(state.oob().formations().all(|r| !matches!(
+            r.kind(),
+            FormationKind::Force | FormationKind::Army | FormationKind::ArmyCorps
+        )));
+        for (base, hq) in [(100, 1091), (200, 2091)] {
+            assert!(state.oob().formation(FormationId::new(base)).is_none());
+            assert!(state.unit(UnitId::new(hq)).is_none());
+            let faction = if base == 100 {
+                FactionId::SideA
+            } else {
+                FactionId::SideB
+            };
             assert_eq!(
                 state
                     .oob()
-                    .children(FormationId::new(force))
-                    .map(|record| record.id())
+                    .roots()
+                    .filter(|f| f.faction() == faction)
+                    .map(FormationRecord::id)
                     .collect::<Vec<_>>(),
-                vec![FormationId::new(army)]
+                [10, 30, 40, 15, 12].map(|offset| FormationId::new(base + offset))
             );
             assert_eq!(
                 state
                     .oob()
-                    .children(FormationId::new(army))
-                    .map(|record| record.id())
-                    .collect::<Vec<_>>(),
-                vec![FormationId::new(corps)]
+                    .formations()
+                    .filter(|f| f.faction() == faction
+                        && f.kind() == FormationKind::Force
+                        && f.hq_unit().is_some())
+                    .count(),
+                0
             );
             assert_eq!(
                 state
                     .oob()
-                    .children(FormationId::new(corps))
-                    .map(|record| record.id())
-                    .collect::<Vec<_>>(),
-                vec![
-                    FormationId::new(first_division),
-                    FormationId::new(second_division),
-                    FormationId::new(independent_regiment),
-                    FormationId::new(independent_brigade),
-                ]
-            );
-            let regiment = state
-                .oob()
-                .formation(FormationId::new(independent_regiment))
-                .unwrap();
-            assert!(regiment.capabilities().is_independently_commandable());
-            assert_eq!(
-                state
-                    .oob()
-                    .administrative_parent(regiment.id())
-                    .map(|parent| parent.id()),
-                Some(FormationId::new(corps))
-            );
-            assert_eq!(
-                state
-                    .oob()
-                    .effective_parent(regiment.id(), SimTick::ZERO)
-                    .map(|parent| parent.id()),
-                Some(FormationId::new(corps))
+                    .formations()
+                    .filter(|f| f.faction() == faction && f.kind() == FormationKind::Division)
+                    .count(),
+                3
             );
         }
+        assert_eq!(
+            state
+                .units()
+                .filter(|u| u.role() == UnitRole::Headquarters)
+                .count(),
+            10
+        );
     }
 
     #[test]
@@ -1801,14 +1942,14 @@ mod tests {
     #[test]
     fn non_spatial_formations_add_no_map_occupancy() {
         let state = scenario();
-        assert_eq!(state.units().len(), 60);
-        assert_eq!(state.oob().formations().count(), 80);
+        assert_eq!(state.units().len(), 78);
+        assert_eq!(state.oob().formations().count(), 100);
         let regiments = state
             .oob()
             .formations()
             .filter(|record| record.kind() == FormationKind::Regiment)
             .collect::<Vec<_>>();
-        assert_eq!(regiments.len(), 18);
+        assert_eq!(regiments.len(), 24);
         assert!(regiments.iter().all(|record| record.unit().is_none()));
         assert!(
             regiments

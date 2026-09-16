@@ -183,6 +183,24 @@ impl Plugin for SimulationPlugin {
     }
 }
 
+/// Creates a Corps explicitly for tests which exercise operational ownership.
+#[cfg(test)]
+pub(crate) fn create_test_corps(state: &mut GameState, faction: FactionId) -> ech_sim::FormationId {
+    let base = if faction == FactionId::SideA { 0 } else { 100 };
+    let result = state.apply_command(&GameCommand::CreateCorps {
+        issuing_faction: faction,
+        subordinate_formations: [110, 130, 140, 115, 112]
+            .map(|id| ech_sim::FormationId::new(id + base))
+            .to_vec(),
+    });
+    match result {
+        CommandResult::CorpsCreation(ech_sim::CorpsCreationResult::Created {
+            corps_id, ..
+        }) => corps_id,
+        other => panic!("explicit fixture Corps creation failed: {other:?}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use ech_sim::{CommandResult, GameCommand, UnitId};

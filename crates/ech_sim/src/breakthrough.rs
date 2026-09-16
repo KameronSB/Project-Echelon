@@ -68,6 +68,7 @@ pub enum OffensiveExploitationState {
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum OffensiveExploitationHaltReason {
+    FrontageSafety,
     Paused,
     Cancelled,
     Completed,

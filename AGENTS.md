@@ -66,7 +66,7 @@ The first vertical slice does not include:
 - Imported terrain models.
 - Detailed graphics.
 - Multiplayer.
-- Network transport, save files, runtime Army/Army Group creation, and arbitrary ad hoc command-group creation.
+- Network transport, save files, runtime Army Group creation, and arbitrary ad hoc command-group creation.
 - Command bonuses and formation-derived combat effects.
 - General operational/strategic AI and battle-plan automation beyond explicit bounded offensive local coordination, formation operational reserves and shallow secured-breach exploitation, and defensive frontline deployment/redeployment.
 - Final public branding.
@@ -123,6 +123,7 @@ ech_mapgen -> ech_core
 - Keep authoritative game logic independent from Bevy ECS.
 - Wrap important external-library types behind project-owned types.
 - Prefer deterministic algorithms and stable iteration order.
+- Armies delegate ordinary operational intent through Corps. Army creation preserves selected Corps and creates missing Corps; an Army source never owns Battalion execution. Structural changes remain explicit transactions.
 - Keep formation execution capability-based: use stable `FormationId`, effective operational membership, and explicit participant snapshots rather than nominal echelon or administrative ancestry. Do not silently absorb later attachments into active operations.
 - Retain planner decisions, failed-contact latches, and retry inputs that affect future outcomes in authoritative state and equality/serialization. Disposable caches, frontend polling, render timing, and unordered iteration must never change planning results; preserve the future multiplayer command/state boundary without speculative networking infrastructure.
 - Keep operational reserve identity, breach provenance, commitment envelopes and depth history authoritative. Limited exploitation stays pinned to its original breach; later captures or reactivation must not reset its depth budget. Preserve local responsibility, friendly connection and failed-contact latches.

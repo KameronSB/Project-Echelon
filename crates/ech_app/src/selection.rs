@@ -1384,6 +1384,7 @@ fn queue_movement_commands(
         Some(
             crate::toolbar::ActiveMapTool::OffensiveDraw
                 | crate::toolbar::ActiveMapTool::OffensiveEdit
+                | crate::toolbar::ActiveMapTool::FallbackDraw
         )
     ) {
         return;
@@ -1421,6 +1422,7 @@ fn queue_movement_commands(
             match mode {
                 crate::toolbar::ActiveMapTool::OffensiveDraw
                 | crate::toolbar::ActiveMapTool::OffensiveEdit
+                | crate::toolbar::ActiveMapTool::FallbackDraw
                 | crate::toolbar::ActiveMapTool::FrontLineDraw
                 | crate::toolbar::ActiveMapTool::FrontLineEdit => {}
                 crate::toolbar::ActiveMapTool::None => {
@@ -1590,7 +1592,8 @@ mod tests {
             (UnitId::new(1190), ech_sim::FormationId::new(112), 3),
             (UnitId::new(1290), ech_sim::FormationId::new(115), 4),
             (UnitId::new(1090), ech_sim::FormationId::new(110), 9),
-            (UnitId::new(1091), ech_sim::FormationId::new(102), 25),
+            (UnitId::new(1490), ech_sim::FormationId::new(130), 9),
+            (UnitId::new(1590), ech_sim::FormationId::new(140), 9),
         ] {
             let mut selection = MapSelection::default();
             assert_eq!(
@@ -1861,6 +1864,7 @@ mod tests {
             crate::toolbar::ActiveMapTool::Attack,
             crate::toolbar::ActiveMapTool::FrontLineDraw,
             crate::toolbar::ActiveMapTool::FrontLineEdit,
+            crate::toolbar::ActiveMapTool::FallbackDraw,
         ] {
             let mut formation = crate::operational_ui::FormationSelection::default();
             formation.select(ech_sim::FormationId::new(110));
@@ -2133,6 +2137,7 @@ mod tests {
             match tool {
                 crate::toolbar::ActiveMapTool::OffensiveDraw
                 | crate::toolbar::ActiveMapTool::OffensiveEdit
+                | crate::toolbar::ActiveMapTool::FallbackDraw
                 | crate::toolbar::ActiveMapTool::FrontLineDraw
                 | crate::toolbar::ActiveMapTool::FrontLineEdit => assert!(commands.is_empty()),
                 crate::toolbar::ActiveMapTool::None => assert!(matches!(

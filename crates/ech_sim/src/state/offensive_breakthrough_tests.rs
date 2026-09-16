@@ -450,7 +450,11 @@ fn v3_sustained_corps_workload_measurement() {
                 <= posture.operational_rules().maximum_active_breaches
         );
         assert!(state.work_diagnostics().offensive_reserve_selections < 250);
-        assert!(state.work_diagnostics().offensive_breach_evaluations < 400);
+        assert!(
+            state.work_diagnostics().offensive_breach_evaluations
+                <= state.work_diagnostics().offensive_planner_revisions
+                    * posture.operational_rules().maximum_active_breaches as u64
+        );
         assert!(
             state
                 .work_diagnostics()
@@ -462,6 +466,13 @@ fn v3_sustained_corps_workload_measurement() {
             measured.offensive_breach_connection_nodes
                 <= measured.offensive_breach_connection_searches * 61
         );
+        // Coverage reassignment changes the last recovery threshold's timing.
+        // Let that material readiness event settle before measuring idle work.
+        for _ in 0..200 {
+            state.advance_one_tick();
+            clone.advance_one_tick();
+            assert_eq!(state, clone);
+        }
         let before = state.work_diagnostics();
         for _ in 0..200 {
             state.advance_one_tick();

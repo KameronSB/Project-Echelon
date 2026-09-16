@@ -6,6 +6,22 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// too, so keep frontend queries outside a measured simulation-only interval.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct SimulationWorkDiagnostics {
+    pub army_child_summaries: u64,
+    pub army_reconsiderations: u64,
+    pub command_summary_children: u64,
+    pub command_summary_units: u64,
+    pub coverage_evaluations: u64,
+    pub coverage_repairs: u64,
+    pub operational_reintegrations: u64,
+    pub defensive_reconsiderations: u64,
+    pub defensive_cells_assessed: u64,
+    pub continuity_evaluations: u64,
+    pub fallback_candidates: u64,
+    pub fallback_routes: u64,
+    pub fallback_reconsiderations: u64,
+    pub fallback_responsibilities: u64,
+    pub defensive_routes: u64,
+
     pub front_topology_boundary_edges: u64,
     pub front_topology_control_edge_checks: u64,
     pub front_topology_frontier_writes: u64,
@@ -65,6 +81,49 @@ impl SimulationWorkDiagnostics {
     #[must_use]
     pub fn since(self, earlier: Self) -> Self {
         Self {
+            army_child_summaries: self
+                .army_child_summaries
+                .saturating_sub(earlier.army_child_summaries),
+            army_reconsiderations: self
+                .army_reconsiderations
+                .saturating_sub(earlier.army_reconsiderations),
+            command_summary_children: self
+                .command_summary_children
+                .saturating_sub(earlier.command_summary_children),
+            command_summary_units: self
+                .command_summary_units
+                .saturating_sub(earlier.command_summary_units),
+            coverage_evaluations: self
+                .coverage_evaluations
+                .saturating_sub(earlier.coverage_evaluations),
+            coverage_repairs: self
+                .coverage_repairs
+                .saturating_sub(earlier.coverage_repairs),
+            operational_reintegrations: self
+                .operational_reintegrations
+                .saturating_sub(earlier.operational_reintegrations),
+            defensive_reconsiderations: self
+                .defensive_reconsiderations
+                .saturating_sub(earlier.defensive_reconsiderations),
+            defensive_cells_assessed: self
+                .defensive_cells_assessed
+                .saturating_sub(earlier.defensive_cells_assessed),
+            continuity_evaluations: self
+                .continuity_evaluations
+                .saturating_sub(earlier.continuity_evaluations),
+            fallback_candidates: self
+                .fallback_candidates
+                .saturating_sub(earlier.fallback_candidates),
+            fallback_routes: self.fallback_routes.saturating_sub(earlier.fallback_routes),
+            fallback_reconsiderations: self
+                .fallback_reconsiderations
+                .saturating_sub(earlier.fallback_reconsiderations),
+            fallback_responsibilities: self
+                .fallback_responsibilities
+                .saturating_sub(earlier.fallback_responsibilities),
+            defensive_routes: self
+                .defensive_routes
+                .saturating_sub(earlier.defensive_routes),
             front_topology_boundary_edges: self
                 .front_topology_boundary_edges
                 .saturating_sub(earlier.front_topology_boundary_edges),
@@ -221,6 +280,22 @@ impl SimulationWorkDiagnostics {
 }
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum WorkMetric {
+    ArmyChildSummaries,
+    ArmyReconsiderations,
+    CommandSummaryChildren,
+    CommandSummaryUnits,
+    CoverageEvaluations,
+    CoverageRepairs,
+    OperationalReintegrations,
+    DefensiveReconsiderations,
+    DefensiveCellsAssessed,
+    ContinuityEvaluations,
+    FallbackCandidates,
+    FallbackRoutes,
+    FallbackReconsiderations,
+    FallbackResponsibilities,
+    DefensiveRoutes,
+
     FrontTopologyBoundaryEdges,
     FrontTopologyControlEdgeChecks,
     FrontTopologyFrontierWrites,
@@ -302,6 +377,37 @@ impl WorkCounters {
     }
     pub(crate) fn snapshot(&self) -> SimulationWorkDiagnostics {
         SimulationWorkDiagnostics {
+            army_child_summaries: self.counts[WorkMetric::ArmyChildSummaries as usize]
+                .load(Ordering::Relaxed),
+            army_reconsiderations: self.counts[WorkMetric::ArmyReconsiderations as usize]
+                .load(Ordering::Relaxed),
+            command_summary_children: self.counts[WorkMetric::CommandSummaryChildren as usize]
+                .load(Ordering::Relaxed),
+            command_summary_units: self.counts[WorkMetric::CommandSummaryUnits as usize]
+                .load(Ordering::Relaxed),
+            coverage_evaluations: self.counts[WorkMetric::CoverageEvaluations as usize]
+                .load(Ordering::Relaxed),
+            coverage_repairs: self.counts[WorkMetric::CoverageRepairs as usize]
+                .load(Ordering::Relaxed),
+            operational_reintegrations: self.counts[WorkMetric::OperationalReintegrations as usize]
+                .load(Ordering::Relaxed),
+            defensive_reconsiderations: self.counts[WorkMetric::DefensiveReconsiderations as usize]
+                .load(Ordering::Relaxed),
+            defensive_cells_assessed: self.counts[WorkMetric::DefensiveCellsAssessed as usize]
+                .load(Ordering::Relaxed),
+            continuity_evaluations: self.counts[WorkMetric::ContinuityEvaluations as usize]
+                .load(Ordering::Relaxed),
+            fallback_candidates: self.counts[WorkMetric::FallbackCandidates as usize]
+                .load(Ordering::Relaxed),
+            fallback_routes: self.counts[WorkMetric::FallbackRoutes as usize]
+                .load(Ordering::Relaxed),
+            fallback_reconsiderations: self.counts[WorkMetric::FallbackReconsiderations as usize]
+                .load(Ordering::Relaxed),
+            fallback_responsibilities: self.counts[WorkMetric::FallbackResponsibilities as usize]
+                .load(Ordering::Relaxed),
+            defensive_routes: self.counts[WorkMetric::DefensiveRoutes as usize]
+                .load(Ordering::Relaxed),
+
             front_topology_boundary_edges: self.counts
                 [WorkMetric::FrontTopologyBoundaryEdges as usize]
                 .load(Ordering::Relaxed),

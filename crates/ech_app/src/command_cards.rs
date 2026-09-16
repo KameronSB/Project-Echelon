@@ -54,6 +54,7 @@ struct CorpsCommandCard(FormationId);
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct CorpsCommandCardModel {
+    kind: FormationKind,
     id: FormationId,
     label: String,
     direct_subordinates: usize,
@@ -87,7 +88,7 @@ impl CardRect {
 
 fn setup_command_card_track(mut commands: Commands) {
     commands.spawn((
-        Name::new("Created Corps command-card track"),
+        Name::new("Created command formations"),
         CorpsCommandCardTrack,
         Node {
             position_type: PositionType::Absolute,
@@ -111,10 +112,14 @@ fn runtime_corps_cards(simulation: &SimulationResource) -> Vec<CorpsCommandCardM
         .formations()
         .filter(|record| {
             record.is_active()
-                && record.kind() == FormationKind::ArmyCorps
+                && matches!(
+                    record.kind(),
+                    FormationKind::ArmyCorps | FormationKind::Army
+                )
                 && record.is_runtime_created()
         })
         .map(|record| CorpsCommandCardModel {
+            kind: record.kind(),
             id: record.id(),
             label: record.technical_label().to_owned(),
             direct_subordinates: state
@@ -171,7 +176,7 @@ fn rebuild_command_cards(
         for model in &cache.cards {
             track
                 .spawn((
-                    Name::new(format!("{} Corps command card", model.label)),
+                    Name::new(format!("{} command card", model.label)),
                     CorpsCommandCard(model.id),
                     Button,
                     Node {
@@ -198,8 +203,10 @@ fn rebuild_command_cards(
 
 fn command_card_text(model: &CorpsCommandCardModel) -> String {
     format!(
-        "{}\nARMY CORPS | {} commands",
-        model.label, model.direct_subordinates
+        "{}\n{} | {} commands",
+        model.label,
+        model.kind.technical_label().to_uppercase(),
+        model.direct_subordinates
     )
 }
 

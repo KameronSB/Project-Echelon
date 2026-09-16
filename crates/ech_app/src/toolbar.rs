@@ -1,3 +1,5 @@
+#[cfg(debug_assertions)]
+mod stabilisation_probe;
 use bevy::{prelude::*, window::PrimaryWindow};
 use ech_sim::{CommandResult, FrontLineCommandResult, GameCommand, UnitRole};
 
@@ -12,9 +14,9 @@ use crate::{
 #[path = "toolbar_icons.rs"]
 mod icons;
 
-const COMPACT_TOOLBAR_WIDTH: f32 = 280.0;
+const COMPACT_TOOLBAR_WIDTH: f32 = 380.0;
 const OFFENSIVE_TOOLBAR_WIDTH: f32 = 424.0;
-const OFFENSIVE_TOOLBAR_HEIGHT: f32 = 192.0;
+const OFFENSIVE_TOOLBAR_HEIGHT: f32 = 228.0;
 const ICON_BUTTON_WIDTH: f32 = 44.0;
 
 const TOOLBAR_LEFT: f32 = 404.0;
@@ -28,6 +30,15 @@ pub(crate) struct ContextualToolbarPlugin;
 
 impl Plugin for ContextualToolbarPlugin {
     fn build(&self, app: &mut App) {
+        #[cfg(debug_assertions)]
+        if std::env::var_os("ECH_COMMAND_STABILISATION_PROBE").is_some() {
+            app.add_systems(
+                Update,
+                stabilisation_probe::run
+                    .after(crate::clock::AuthoritativeTick)
+                    .before(crate::clock::GameplayCommandCollection::Toolbar),
+            );
+        }
         app.init_resource::<ToolbarState>()
             .init_resource::<ToolbarPointerCapture>()
             .init_resource::<ActiveMapTool>()
@@ -46,6 +57,23 @@ impl Plugin for ContextualToolbarPlugin {
                     .chain()
                     .in_set(crate::clock::GameplayCommandCollection::Toolbar),
             );
+        #[cfg(debug_assertions)]
+        if matches!(
+            std::env::var("ECH_COMMAND_UI_PROBE").as_deref(),
+            Ok("1" | "startup")
+        ) {
+            app.add_systems(
+                Update,
+                native_command_probe.before(crate::clock::GameplayCommandCollection::Toolbar),
+            );
+        }
+        #[cfg(debug_assertions)]
+        if std::env::var("ECH_COHESION_UI_PROBE").as_deref() == Ok("1") {
+            app.add_systems(
+                Update,
+                native_cohesion_probe.before(crate::clock::GameplayCommandCollection::Toolbar),
+            );
+        }
     }
 }
 
@@ -72,6 +100,7 @@ pub(crate) enum ActiveMapTool {
     FrontLineEdit,
     OffensiveDraw,
     OffensiveEdit,
+    FallbackDraw,
 }
 
 #[derive(Clone, Copy, Debug, Default, Resource)]
@@ -184,6 +213,9 @@ enum ToolbarAction {
     SelectCombatUnits,
     SelectCommandedFormation,
     CreateCorps,
+    FormArmy,
+    ToggleReserveFormation,
+    CommitReserveFormation,
     FrontLine,
     OffensiveLine,
     CautiousPosture,
@@ -194,6 +226,9 @@ enum ToolbarAction {
     TenPercentReserve,
     TwentyPercentReserve,
     ThirtyPercentReserve,
+    ObjectiveEnemyHandling,
+    BalancedEnemyHandling,
+    ReductionEnemyHandling,
     NoExploitation,
     LimitedExploitation,
     HighlightAll,
@@ -225,13 +260,16 @@ enum ToolbarAction {
     CloseCombat,
 }
 
-const ACTIONS: [ToolbarAction; 44] = [
+const ACTIONS: [ToolbarAction; 50] = [
     ToolbarAction::Move,
     ToolbarAction::Attack,
     ToolbarAction::Halt,
     ToolbarAction::SelectCombatUnits,
     ToolbarAction::SelectCommandedFormation,
     ToolbarAction::CreateCorps,
+    ToolbarAction::FormArmy,
+    ToolbarAction::ToggleReserveFormation,
+    ToolbarAction::CommitReserveFormation,
     ToolbarAction::FrontLine,
     ToolbarAction::OffensiveLine,
     ToolbarAction::CautiousPosture,
@@ -242,6 +280,9 @@ const ACTIONS: [ToolbarAction; 44] = [
     ToolbarAction::TenPercentReserve,
     ToolbarAction::TwentyPercentReserve,
     ToolbarAction::ThirtyPercentReserve,
+    ToolbarAction::ObjectiveEnemyHandling,
+    ToolbarAction::BalancedEnemyHandling,
+    ToolbarAction::ReductionEnemyHandling,
     ToolbarAction::NoExploitation,
     ToolbarAction::LimitedExploitation,
     ToolbarAction::HighlightAll,
@@ -311,6 +352,25 @@ impl ToolbarAction {
         }
     }
 
+    const fn enemy_handling(self) -> Option<ech_sim::OffensiveEnemyHandling> {
+        use ech_sim::OffensiveEnemyHandling as Policy;
+        match self {
+            Self::ObjectiveEnemyHandling => Some(Policy::ObjectivePriority),
+            Self::BalancedEnemyHandling => Some(Policy::Balanced),
+            Self::ReductionEnemyHandling => Some(Policy::ReductionPriority),
+            _ => None,
+        }
+    }
+
+    const fn enemy_handling_slot(self) -> Option<u16> {
+        match self {
+            Self::ObjectiveEnemyHandling => Some(0),
+            Self::BalancedEnemyHandling => Some(1),
+            Self::ReductionEnemyHandling => Some(2),
+            _ => None,
+        }
+    }
+
     const fn exploitation_policy(self) -> Option<ech_sim::OffensiveExploitationPolicy> {
         use ech_sim::OffensiveExploitationPolicy as Policy;
         match self {
@@ -352,6 +412,9 @@ impl ToolbarAction {
             Self::SelectCombatUnits => "Select combat units",
             Self::SelectCommandedFormation => "^ Select commanded formation",
             Self::CreateCorps => "Create Corps",
+            Self::FormArmy => "Form Army",
+            Self::ToggleReserveFormation => "Designate / remove Operational Reserve",
+            Self::CommitReserveFormation => "Commit reserve formation",
             Self::CautiousPosture => "Cautious",
             Self::BalancedPosture => "Balanced",
             Self::AggressivePosture => "Aggressive",
@@ -360,6 +423,9 @@ impl ToolbarAction {
             Self::TenPercentReserve => "Reserve: 10%",
             Self::TwentyPercentReserve => "Reserve: 20%",
             Self::ThirtyPercentReserve => "Reserve: 30%",
+            Self::ObjectiveEnemyHandling => "Objective",
+            Self::BalancedEnemyHandling => "Balanced",
+            Self::ReductionEnemyHandling => "Reduction",
             Self::NoExploitation => "Exploitation: None",
             Self::LimitedExploitation => "Exploitation: Limited",
             Self::HighlightAll => "Highlight All participants",
@@ -398,7 +464,9 @@ impl ToolbarAction {
         use icons::CommandIcon as Icon;
         Some(match self {
             Self::SelectCombatUnits => Icon::Units,
-            Self::CreateCorps => Icon::Corps,
+            Self::CreateCorps | Self::FormArmy => Icon::Corps,
+            Self::ToggleReserveFormation => Icon::SelectReserves,
+            Self::CommitReserveFormation => Icon::Execute,
             Self::FrontLine => Icon::Front,
             Self::OffensiveLine => Icon::Offensive,
             Self::CautiousPosture => Icon::Cautious,
@@ -469,6 +537,15 @@ impl ToolbarAction {
             }
             Self::SelectCombatUnits => "Select the formation's combat-capable descendants.",
             Self::SelectCommandedFormation => "Open the formation commanded by this HQ unit.",
+            Self::FormArmy => {
+                "Form an Army, preserve selected Corps and create missing Corps using combat power and locality. The resulting structure appears in the command tree."
+            }
+            Self::ToggleReserveFormation => {
+                "Designate this capable formation as its parent command's coherent reserve, or remove its designation."
+            }
+            Self::CommitReserveFormation => {
+                "Release the designated formation to its current command responsibility as an operational package."
+            }
             Self::CreateCorps => {
                 "Create one Corps from the canonical selected Division and independent Regiment/Brigade commands."
             }
@@ -495,6 +572,15 @@ impl ToolbarAction {
             }
             Self::ThirtyPercentReserve => {
                 "Withhold an operational reserve target of 30% of eligible participants, rounded down while leaving one available."
+            }
+            Self::ObjectiveEnemyHandling => {
+                "Enemy Handling: prioritise the main authored objective and retain bounded necessary local containment."
+            }
+            Self::BalancedEnemyHandling => {
+                "Enemy Handling: continue the main objective and reduce nearby separated enemies only when local cost and odds permit."
+            }
+            Self::ReductionEnemyHandling => {
+                "Enemy Handling: give local reduction greater priority within the operation's bounds. Temporary tasks never replace the main objective."
             }
             Self::NoExploitation => {
                 "Keep normal coordinated local attacks and the chosen operational reserve. Do not deliberately commit reserves through breakthroughs."
@@ -574,7 +660,7 @@ enum ToolbarMark {
 }
 
 #[derive(Component)]
-struct ToolbarRoot;
+pub(crate) struct ToolbarRoot;
 
 #[derive(Component)]
 struct ToolbarInstruction;
@@ -636,31 +722,40 @@ fn setup_toolbar(mut commands: Commands, theme: Res<crate::ui_theme::Operational
                     Node {
                         position_type: if action.policy_slot().is_some()
                             || action.role_slot().is_some()
+                            || action.enemy_handling_slot().is_some()
                         {
                             PositionType::Absolute
                         } else {
                             PositionType::Relative
                         },
-                        left: action.policy_slot().or(action.role_slot()).map_or(
-                            Val::Auto,
-                            |slot| {
-                                px(8.0
-                                    + f32::from(slot) * (ICON_BUTTON_WIDTH + 7.0)
-                                    + if action.policy_slot().is_some() && slot >= 5 {
-                                        6.0
-                                    } else {
-                                        0.0
-                                    })
-                            },
-                        ),
-                        top: if action.role_slot().is_some() {
-                            px(84.0)
-                        } else if action.policy_slot().is_some() {
+                        left: if let Some(slot) = action.enemy_handling_slot() {
+                            px(8.0 + f32::from(slot) * 137.0)
+                        } else {
+                            action
+                                .policy_slot()
+                                .or(action.role_slot())
+                                .map_or(Val::Auto, |slot| {
+                                    px(8.0
+                                        + f32::from(slot) * (ICON_BUTTON_WIDTH + 7.0)
+                                        + if action.policy_slot().is_some() && slot >= 5 {
+                                            6.0
+                                        } else {
+                                            0.0
+                                        })
+                                })
+                        },
+                        top: if action.enemy_handling_slot().is_some() {
                             px(32.0)
+                        } else if action.role_slot().is_some() {
+                            px(120.0)
+                        } else if action.policy_slot().is_some() {
+                            px(68.0)
                         } else {
                             Val::Auto
                         },
-                        width: px(if action.icon().is_some() {
+                        width: px(if action.enemy_handling_slot().is_some() {
+                            132.0
+                        } else if action.icon().is_some() {
                             ICON_BUTTON_WIDTH
                         } else {
                             if matches!(
@@ -674,7 +769,11 @@ fn setup_toolbar(mut commands: Commands, theme: Res<crate::ui_theme::Operational
                         }),
                         flex_shrink: 0.0,
                         border: UiRect::all(px(2.0)),
-                        height: px(42.0),
+                        height: px(if action.enemy_handling_slot().is_some() {
+                            28.0
+                        } else {
+                            42.0
+                        }),
                         align_items: AlignItems::Center,
                         justify_content: JustifyContent::Center,
                         ..default()
@@ -846,9 +945,12 @@ fn offensive_action_state(
     let Some(plan) = plan else {
         return (false, false, None);
     };
-    let shown = action.posture().is_some()
+    let shown = (action == ToolbarAction::EditOffensive
+        && state.corps_can_receive_objective(plan.owner))
+        || action.posture().is_some()
         || action.policy_slot().is_some()
         || action.role_slot().is_some()
+        || action.enemy_handling().is_some()
         || action == ToolbarAction::CloseOffensive
         || matches!(
             (plan.execution.phase, action),
@@ -907,6 +1009,9 @@ fn action_state(
             ToolbarContext::FormationSelection,
             ToolbarAction::SelectCombatUnits
                 | ToolbarAction::CreateCorps
+                | ToolbarAction::FormArmy
+                | ToolbarAction::ToggleReserveFormation
+                | ToolbarAction::CommitReserveFormation
                 | ToolbarAction::FrontLine
                 | ToolbarAction::OffensiveLine
         ) | (
@@ -970,6 +1075,8 @@ fn action_state(
         ToolbarAction::SelectCommandedFormation => commanded_formation(simulation, units)
             .is_none()
             .then(|| "The selected unit does not command a formation.".to_owned()),
+        ToolbarAction::FormArmy => formations.is_empty().then(|| "Select eligible formations or Corps.".to_owned()),
+        ToolbarAction::ToggleReserveFormation | ToolbarAction::CommitReserveFormation => formations.selected().and_then(|id| simulation.state().oob().effective_parent(id, simulation.clock().elapsed())).is_none().then(|| "Select a subordinate command formation.".to_owned()),
         ToolbarAction::CreateCorps => {
             let candidates = formations.corps_candidates(
                 simulation.state().oob(),
@@ -1288,6 +1395,11 @@ fn update_toolbar_nodes(
                     .and_then(|tool| tool.selected)
                     .and_then(|id| simulation.state().offensive_plan(id))
                     .is_some_and(|plan| Some(plan.execution.posture) == action.posture()),
+                action if action.enemy_handling().is_some() => offensive
+                    .as_deref()
+                    .and_then(|tool| tool.selected)
+                    .and_then(|id| simulation.state().offensive_plan(id))
+                    .is_some_and(|plan| Some(plan.enemy_handling) == action.enemy_handling()),
                 action if action.reserve_policy().is_some() => offensive
                     .as_deref()
                     .and_then(|tool| tool.selected)
@@ -1319,7 +1431,7 @@ fn update_toolbar_nodes(
             }
             ToolbarContext::FormationSelection => "FORMATION COMMANDS",
             ToolbarContext::FrontLineSelection => "FRONTLINE COMMANDS",
-            ToolbarContext::OffensivePlan => "OFFENSIVE OBJECTIVE",
+            ToolbarContext::OffensivePlan => "OFFENSIVE / ENEMY HANDLING",
             ToolbarContext::FrontLineDrawing => {
                 "Draw along a valid territorial boundary. Release to finish. Enter confirms. Escape cancels."
             }
@@ -1343,7 +1455,10 @@ fn update_toolbar_nodes(
                         ),
                         None => "PENDING: awaiting frontline reconciliation".to_owned(),
                     };
-                    let coverage_status = effective.as_ref().and_then(|effective| simulation
+                    let coverage_status = if let Some(delegation) = simulation.state().army_delegation(id) {
+                        let summary = simulation.state().operational_summary(delegation.army);
+                        format!("Delegated to {} Corps; CoverageGap {} | Critical {}", delegation.children.len(), summary.map_or(0, |s| s.coverage_gaps), summary.map_or(0, |s| s.critical_gaps))
+                    } else { effective.as_ref().and_then(|effective| simulation
                         .state()
                         .front_line_coverage_for_effective(id, effective))
                         .and_then(|coverage| coverage.level().map(|level| (coverage, level)))
@@ -1358,7 +1473,7 @@ fn update_toolbar_nodes(
                                     coverage.aligned_unit_count(),
                                 )
                             },
-                        );
+                        ) };
                     let eligible = simulation.state().front_line_eligible_subordinates(id);
                     let participation_roster = eligible
                         .iter()
@@ -1409,7 +1524,7 @@ fn update_toolbar_nodes(
                     || "DRAW OBJECTIVE".to_owned(),
                     |plan| {
                         format!(
-                            "OFFENSIVE / {}",
+                            "OFFENSIVE / {} | ENEMY HANDLING",
                             match plan.execution.phase {
                                 ech_sim::OffensiveExecutionPhase::Planned => "PLANNED",
                                 ech_sim::OffensiveExecutionPhase::Active => "ACTIVE",
@@ -1478,6 +1593,47 @@ fn handle_toolbar_buttons(
         toolbar.activate(ToolbarContext::FormationSelection);
         *input_mode = ActiveMapTool::None;
     }
+    if outcome.is_changed()
+        && let Some(CommandResult::ArmyFormation(ech_sim::ArmyFormationResult::Created {
+            army,
+            corps,
+            created_corps,
+        })) = outcome.result.as_ref()
+    {
+        feedback.set(format!(
+            "Army formed: {} Corps ({} new). Select its card to command.",
+            corps.len(),
+            created_corps.len()
+        ));
+        formations.select(*army);
+        inspector.focus_formation();
+        front_line.cancel();
+        front_line.select_order(None);
+        combat.close();
+        toolbar.activate(ToolbarContext::FormationSelection);
+        *input_mode = ActiveMapTool::None;
+    }
+    if outcome.is_changed() {
+        match outcome.result.as_ref() {
+            Some(
+                CommandResult::HierarchyRejected(reason)
+                | CommandResult::ArmyFormation(ech_sim::ArmyFormationResult::Rejected(reason)),
+            ) => feedback.set(format!("Command rejected: {reason:?}")),
+            Some(CommandResult::ReserveFormation(result)) => feedback.set(match result {
+                ech_sim::ReserveFormationResult::Updated(_) => {
+                    "Operational reserve updated. See formation inspector.".to_owned()
+                }
+                ech_sim::ReserveFormationResult::Removed(_) => {
+                    "Operational reserve designation removed.".to_owned()
+                }
+                ech_sim::ReserveFormationResult::Rejected(_) => {
+                    "Reserve command rejected: check command ownership and active operations."
+                        .to_owned()
+                }
+            }),
+            _ => {}
+        }
+    }
     for (interaction, action, state) in &interactions {
         if *interaction != Interaction::Pressed || !state.enabled {
             continue;
@@ -1539,6 +1695,15 @@ fn handle_toolbar_buttons(
                     (offensive.as_deref_mut(), action.reserve_policy())
                 {
                     tool.set_reserve_policy(simulation.state(), &mut queue, policy);
+                }
+            }
+            ToolbarAction::ObjectiveEnemyHandling
+            | ToolbarAction::BalancedEnemyHandling
+            | ToolbarAction::ReductionEnemyHandling => {
+                if let (Some(tool), Some(policy)) =
+                    (offensive.as_deref_mut(), action.enemy_handling())
+                {
+                    tool.set_enemy_handling(simulation.state(), &mut queue, policy);
                 }
             }
             ToolbarAction::NoExploitation | ToolbarAction::LimitedExploitation => {
@@ -1639,6 +1804,44 @@ fn handle_toolbar_buttons(
                     inspector.focus_formation();
                     toolbar.activate(ToolbarContext::FormationSelection);
                     *input_mode = ActiveMapTool::None;
+                }
+            }
+            ToolbarAction::FormArmy => {
+                let subordinate_formations = formations.iter().collect::<Vec<_>>();
+                if let Some(issuing_faction) = subordinate_formations
+                    .first()
+                    .and_then(|id| simulation.state().oob().formation(*id))
+                    .map(ech_sim::FormationRecord::faction)
+                {
+                    queue.push(GameCommand::FormArmy {
+                        issuing_faction,
+                        subordinate_formations,
+                    });
+                }
+            }
+            ToolbarAction::ToggleReserveFormation | ToolbarAction::CommitReserveFormation => {
+                if let Some(formation) = formations.selected()
+                    && let Some(parent) = simulation
+                        .state()
+                        .oob()
+                        .effective_parent(formation, simulation.clock().elapsed())
+                {
+                    let issuing_faction = parent.faction();
+                    let owner = parent.id();
+                    if *action == ToolbarAction::ToggleReserveFormation {
+                        queue.push(GameCommand::SetReserveFormation {
+                            issuing_faction,
+                            owner,
+                            formation,
+                            designated: simulation.state().reserve_formation(formation).is_none(),
+                        });
+                    } else {
+                        queue.push(GameCommand::CommitReserveFormation {
+                            issuing_faction,
+                            owner,
+                            formation,
+                        });
+                    }
                 }
             }
             ToolbarAction::CreateCorps => {
@@ -1845,20 +2048,36 @@ fn update_button_visuals(
 }
 
 fn update_toolbar_pointer_capture(
+    defence: Option<Res<crate::defensive::DefensivePanel>>,
+    army_legend: Query<
+        (&ComputedNode, &UiGlobalTransform, &Visibility),
+        With<crate::frontline::army_sectors::SectorLegend>,
+    >,
     toolbar: Res<ToolbarState>,
     windows: Query<&Window, With<PrimaryWindow>>,
     ui_scale: Option<Res<bevy::ui::UiScale>>,
     mut capture: ResMut<ToolbarPointerCapture>,
 ) {
     capture.active = windows.single().ok().is_some_and(|window| {
-        cursor_over_toolbar(
-            window.cursor_position(),
-            crate::ui_theme::UiScaleContext::from_window(
-                window,
-                ui_scale.as_deref().map_or(1.0, |scale| scale.0),
-            ),
-            toolbar.context,
-        )
+        army_legend
+            .single()
+            .ok()
+            .is_some_and(|(node, transform, visibility)| {
+                crate::frontline::army_sectors::SectorLegend::captures(
+                    window, node, transform, visibility,
+                )
+            })
+            || defence.as_ref().is_some_and(|panel| {
+                panel.captures(window, ui_scale.as_deref().map_or(1.0, |s| s.0))
+            })
+            || cursor_over_toolbar(
+                window.cursor_position(),
+                crate::ui_theme::UiScaleContext::from_window(
+                    window,
+                    ui_scale.as_deref().map_or(1.0, |scale| scale.0),
+                ),
+                toolbar.context,
+            )
     });
 }
 
@@ -1874,6 +2093,200 @@ fn offensive_source(
                 .map(ech_sim::FrontLineOrder::id)
         })
     })
+}
+
+/// Development-only native render probe: invokes the real toolbar buttons and
+/// observes queued authoritative policies without adding gameplay automation.
+#[cfg(debug_assertions)]
+#[allow(clippy::too_many_arguments)]
+fn native_cohesion_probe(
+    mut frame: Local<u32>,
+    mut commands: Commands,
+    mut simulation: ResMut<SimulationResource>,
+    mut formations: ResMut<FormationSelection>,
+    mut toolbar: ResMut<ToolbarState>,
+    mut tool: ResMut<crate::offensive::OffensiveTool>,
+    mut interactions: Query<(&ToolbarAction, &mut Interaction)>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
+    use ech_core::MicroHexCoord;
+    *frame += 1;
+    if *frame == 5 {
+        let edge = simulation
+            .state()
+            .territorial_boundary(ech_sim::FactionId::SideA)
+            .edges()
+            .iter()
+            .min_by_key(|edge| edge.friendly().distance_to(MicroHexCoord::new(0, 0)))
+            .copied();
+        if let Some(edge) = edge {
+            let created = simulation.apply_command(&GameCommand::CreateDefensiveFrontLineOrder {
+                issuing_faction: ech_sim::FactionId::SideA,
+                commanding_formation: ech_sim::FormationId::new(110),
+                edges: vec![edge],
+            });
+            if let CommandResult::FrontLineOrder(FrontLineCommandResult::Created {
+                order_id, ..
+            }) = created
+            {
+                let result = simulation.apply_command(&GameCommand::CreateOffensivePlan {
+                    issuing_faction: ech_sim::FactionId::SideA,
+                    source: order_id,
+                    objective_cells: vec![MicroHexCoord::new(4, 0), MicroHexCoord::new(4, 1)],
+                });
+                eprintln!("Project Echelon cohesion probe objective: {result:?}");
+                tool.open(simulation.state(), order_id);
+                formations.select(ech_sim::FormationId::new(110));
+                toolbar.activate(ToolbarContext::OffensivePlan);
+            }
+        }
+    }
+    let press = match *frame {
+        40 => Some(ToolbarAction::ObjectiveEnemyHandling),
+        60 => Some(ToolbarAction::ReductionEnemyHandling),
+        80 => Some(ToolbarAction::BalancedEnemyHandling),
+        _ => None,
+    };
+    if let Some(press) = press {
+        for (action, mut interaction) in &mut interactions {
+            if *action == press {
+                *interaction = Interaction::Pressed;
+            }
+        }
+    }
+    if [30, 50, 70, 90].contains(&*frame) {
+        let path = format!("target/cohesion-v12-verification/offensive-{}.ppm", *frame);
+        commands.spawn(Screenshot::primary_window()).observe(
+            move |event: On<ScreenshotCaptured>| {
+                if let Ok(image) = event.image.clone().try_into_dynamic() {
+                    let rgb = image.to_rgb8();
+                    let mut bytes =
+                        format!("P6\n{} {}\n255\n", rgb.width(), rgb.height()).into_bytes();
+                    bytes.extend_from_slice(rgb.as_raw());
+                    if let Err(error) = std::fs::write(&path, bytes) {
+                        eprintln!("Project Echelon cohesion native capture failed: {error}");
+                    }
+                }
+            },
+        );
+        eprintln!(
+            "Project Echelon cohesion UI frame {}: {:?}",
+            *frame,
+            tool.selected
+                .and_then(|id| simulation.state().offensive_plan(id))
+                .map(|plan| (plan.id, plan.enemy_handling, &plan.objective_cells))
+        );
+    }
+    if *frame == 110 {
+        exit.write(AppExit::Success);
+    }
+}
+
+/// Bounded native UI verification, enabled only by an explicit development flag.
+#[cfg(debug_assertions)]
+#[allow(clippy::too_many_arguments)]
+fn native_command_probe(
+    mut frame: Local<u32>,
+    mut commands: Commands,
+    simulation: Res<SimulationResource>,
+    mut formations: ResMut<FormationSelection>,
+    mut inspector: ResMut<InspectorState>,
+    mut toolbar: ResMut<ToolbarState>,
+    mut interactions: Query<(&ToolbarAction, &mut Interaction)>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
+    let startup = std::env::var("ECH_COMMAND_UI_PROBE").as_deref() == Ok("startup");
+    *frame += 1;
+    if *frame == 5 && !startup {
+        formations.clear();
+        for id in [110, 130, 140, 112, 115] {
+            formations.toggle_corps_candidate(
+                ech_sim::FormationId::new(id),
+                simulation.state().oob(),
+                simulation.clock().elapsed(),
+            );
+        }
+        inspector.focus_formation();
+        toolbar.activate(ToolbarContext::FormationSelection);
+    }
+    if *frame == 180 && !startup {
+        formations.select(ech_sim::FormationId::new(115));
+        inspector.focus_formation();
+        toolbar.activate(ToolbarContext::FormationSelection);
+    }
+    let press = if startup {
+        None
+    } else {
+        match *frame {
+            20 => Some(ToolbarAction::FormArmy),
+            200 => Some(ToolbarAction::ToggleReserveFormation),
+            _ => None,
+        }
+    };
+    for (action, mut interaction) in &mut interactions {
+        if Some(*action) == press {
+            *interaction = Interaction::Pressed;
+        } else if [21, 201].contains(&*frame) {
+            *interaction = Interaction::None;
+        }
+    }
+    if [150, 250].contains(&*frame) {
+        eprintln!(
+            "Project Echelon V1.3 native frame {}: selected={:?}; runtime={:?}; reserve={:?}",
+            *frame,
+            formations.selected(),
+            simulation
+                .state()
+                .oob()
+                .formations()
+                .filter(|f| f.is_runtime_created())
+                .map(|f| (f.id(), f.kind()))
+                .collect::<Vec<_>>(),
+            simulation
+                .state()
+                .reserve_formation(ech_sim::FormationId::new(115))
+        );
+        let path = if startup {
+            "target/oob-start-verification/startup.ppm".to_owned()
+        } else {
+            format!("target/oob-start-verification/created-{}.ppm", *frame)
+        };
+        if startup {
+            eprintln!(
+                "Project Echelon starting higher commands: {:?}",
+                simulation
+                    .state()
+                    .oob()
+                    .formations()
+                    .filter(|f| matches!(
+                        f.kind(),
+                        ech_sim::FormationKind::Force
+                            | ech_sim::FormationKind::Army
+                            | ech_sim::FormationKind::ArmyCorps
+                    ))
+                    .map(|f| (f.id(), f.kind(), f.hq_unit(), f.command_host()))
+                    .collect::<Vec<_>>()
+            );
+        }
+        commands.spawn(Screenshot::primary_window()).observe(
+            move |event: On<ScreenshotCaptured>| {
+                if let Ok(image) = event.image.clone().try_into_dynamic() {
+                    let rgb = image.to_rgb8();
+                    let mut bytes =
+                        format!("P6\n{} {}\n255\n", rgb.width(), rgb.height()).into_bytes();
+                    bytes.extend_from_slice(rgb.as_raw());
+                    if let Err(error) = std::fs::write(&path, bytes) {
+                        eprintln!("Project Echelon native capture: {error}");
+                    }
+                }
+            },
+        );
+    }
+    if *frame == 280 || (startup && *frame == 180) {
+        exit.write(AppExit::Success);
+    }
 }
 
 #[cfg(test)]
@@ -1958,6 +2371,210 @@ mod tests {
         app.add_systems(Startup, setup_toolbar);
         app.add_systems(Update, update_toolbar_nodes);
         app
+    }
+
+    #[test]
+    fn enemy_handling_buttons_queue_policy_without_mutating_objective_or_authority() {
+        use ech_sim::OffensiveEnemyHandling as Policy;
+        let mut state = simulation().state().clone();
+        let edge = state.territorial_boundary(FactionId::SideA).edges()[0];
+        let CommandResult::FrontLineOrder(FrontLineCommandResult::Created { order_id, .. }) = state
+            .apply_command(&GameCommand::CreateFrontLineOrder {
+                issuing_faction: FactionId::SideA,
+                commanding_formation: FormationId::new(110),
+                edges: vec![edge],
+            })
+        else {
+            panic!("source");
+        };
+        let CommandResult::OffensivePlan(ech_sim::OffensivePlanCommandResult::Created(plan_id)) =
+            state.apply_command(&GameCommand::CreateOffensivePlan {
+                issuing_faction: FactionId::SideA,
+                source: order_id,
+                objective_cells: vec![MicroHexCoord::new(4, 0), MicroHexCoord::new(4, 1)],
+            })
+        else {
+            panic!("objective");
+        };
+        let mut tool = crate::offensive::OffensiveTool::default();
+        assert!(tool.open(&state, order_id));
+        let mut app = App::new();
+        app.insert_resource(SimulationResource::new(state.clone()))
+            .insert_resource(tool)
+            .init_resource::<InspectorState>()
+            .init_resource::<MapSelection>()
+            .init_resource::<FormationSelection>()
+            .init_resource::<FrontLineToolState>()
+            .init_resource::<CombatPanelState>()
+            .init_resource::<ToolbarState>()
+            .init_resource::<ActiveMapTool>()
+            .init_resource::<CommandQueue>()
+            .init_resource::<crate::selection::ContextualOrderFeedback>()
+            .init_resource::<CommandOutcome>()
+            .add_systems(Update, handle_toolbar_buttons);
+        for (action, policy) in [
+            (
+                ToolbarAction::ObjectiveEnemyHandling,
+                Policy::ObjectivePriority,
+            ),
+            (ToolbarAction::BalancedEnemyHandling, Policy::Balanced),
+            (
+                ToolbarAction::ReductionEnemyHandling,
+                Policy::ReductionPriority,
+            ),
+        ] {
+            let entity = app
+                .world_mut()
+                .spawn((
+                    Interaction::Pressed,
+                    action,
+                    ToolbarButtonState {
+                        enabled: true,
+                        selected: false,
+                        disabled_reason: None,
+                    },
+                ))
+                .id();
+            app.update();
+            assert_eq!(app.world().resource::<SimulationResource>().state(), &state);
+            assert_eq!(
+                app.world_mut().resource_mut::<CommandQueue>().drain(),
+                vec![GameCommand::SetOffensiveEnemyHandling {
+                    issuing_faction: FactionId::SideA,
+                    plan_id,
+                    policy,
+                }]
+            );
+            app.world_mut().despawn(entity);
+        }
+    }
+
+    #[test]
+    fn enemy_handling_row_has_generous_nonoverlapping_scaled_hit_bounds() {
+        let mut app = App::new();
+        app.init_resource::<crate::ui_theme::OperationalUiTheme>()
+            .add_systems(Startup, setup_toolbar);
+        app.update();
+        let mut query = app.world_mut().query::<(&ToolbarAction, &Node)>();
+        let mut rows = query
+            .iter(app.world())
+            .filter_map(|(action, node)| {
+                let slot = action.enemy_handling_slot()?;
+                let (Val::Px(left), Val::Px(top), Val::Px(width), Val::Px(height)) =
+                    (node.left, node.top, node.width, node.height)
+                else {
+                    panic!("pixel row");
+                };
+                Some((slot, left, top, width, height))
+            })
+            .collect::<Vec<_>>();
+        rows.sort_by_key(|row| row.0);
+        assert_eq!(rows.len(), 3);
+        for (_, left, top, width, height) in &rows {
+            assert!(*width >= 120.0 && *height >= 28.0);
+            assert!(*left >= 0.0 && left + width <= OFFENSIVE_TOOLBAR_WIDTH);
+            assert!(*top >= 0.0 && top + height < 68.0);
+            for scale in [0.75, 1.0, 1.5] {
+                let ui = crate::ui_theme::UiScaleContext::new(Vec2::new(1920.0, 1080.0), scale);
+                let point = ui
+                    .ui_to_screen(Vec2::new(
+                        TOOLBAR_LEFT + left + width / 2.0,
+                        ui.logical_size().y - TOOLBAR_BOTTOM - OFFENSIVE_TOOLBAR_HEIGHT
+                            + top
+                            + height / 2.0,
+                    ))
+                    .unwrap();
+                assert!(cursor_over_toolbar(
+                    Some(point),
+                    ui,
+                    ToolbarContext::OffensivePlan
+                ));
+            }
+        }
+        assert!(
+            rows.windows(2)
+                .all(|pair| pair[0].1 + pair[0].3 < pair[1].1)
+        );
+    }
+
+    #[test]
+    fn army_sector_legend_captures_actual_layout_and_releases_hidden_or_empty_panels() {
+        for (viewport, ui_scale, dpi) in [
+            (UVec2::new(1280, 720), 0.75, 1.0),
+            (UVec2::new(1920, 1080), 1.0, 1.5),
+            (UVec2::new(3840, 2160), 2.0, 2.0),
+        ] {
+            for text_height in [140.0, 320.0] {
+                let scale = ui_scale * dpi;
+                let size = Vec2::new(370.0, text_height) * scale;
+                let bottom_right = viewport.as_vec2() - Vec2::new(12.0, 18.0) * scale;
+                let center = bottom_right - size * 0.5;
+                let mut app = App::new();
+                app.init_resource::<ToolbarState>()
+                    .init_resource::<ToolbarPointerCapture>()
+                    .insert_resource(bevy::ui::UiScale(ui_scale))
+                    .add_systems(Update, update_toolbar_pointer_capture);
+                let mut window = Window::default();
+                window
+                    .resolution
+                    .set_physical_resolution(viewport.x, viewport.y);
+                window.resolution.set_scale_factor_override(Some(dpi));
+                let window_entity = app.world_mut().spawn((window, PrimaryWindow)).id();
+                let legend = app
+                    .world_mut()
+                    .spawn((
+                        crate::frontline::army_sectors::SectorLegend,
+                        ComputedNode { size, ..default() },
+                        UiGlobalTransform::from_translation(center),
+                        Visibility::Visible,
+                    ))
+                    .id();
+                for (cursor, captured) in [
+                    (center, true),
+                    (bottom_right - Vec2::ONE, true),
+                    (bottom_right - size + Vec2::ONE, true),
+                    (Vec2::new(bottom_right.x - size.x - 1.0, center.y), false),
+                    (Vec2::new(center.x, bottom_right.y - size.y - 1.0), false),
+                ] {
+                    app.world_mut()
+                        .entity_mut(window_entity)
+                        .get_mut::<Window>()
+                        .unwrap()
+                        .set_physical_cursor_position(Some(cursor.as_dvec2()));
+                    app.update();
+                    assert_eq!(
+                        app.world()
+                            .resource::<ToolbarPointerCapture>()
+                            .blocks_map_pointer(),
+                        captured,
+                        "viewport {viewport:?}, UI {ui_scale}, DPI {dpi}, height {text_height}, cursor {cursor:?}"
+                    );
+                }
+                app.world_mut()
+                    .entity_mut(window_entity)
+                    .get_mut::<Window>()
+                    .unwrap()
+                    .set_physical_cursor_position(Some(center.as_dvec2()));
+                app.world_mut()
+                    .entity_mut(legend)
+                    .insert(Visibility::Hidden);
+                app.update();
+                assert!(
+                    !app.world()
+                        .resource::<ToolbarPointerCapture>()
+                        .blocks_map_pointer()
+                );
+                app.world_mut()
+                    .entity_mut(legend)
+                    .insert((Visibility::Visible, ComputedNode::default()));
+                app.update();
+                assert!(
+                    !app.world()
+                        .resource::<ToolbarPointerCapture>()
+                        .blocks_map_pointer()
+                );
+            }
+        }
     }
 
     #[test]
@@ -2159,6 +2776,8 @@ mod tests {
         };
         let state = ech_sim::GameState::new(ech_core::MicroHexMap::new());
         let mut plan = OffensivePlan {
+            participant_scope: None,
+            enemy_handling: ech_sim::OffensiveEnemyHandling::default(),
             id: OffensivePlanId::new(1),
             owner: ech_sim::FormationId::new(1),
             faction: ech_sim::FactionId::SideA,
@@ -2199,6 +2818,16 @@ mod tests {
                 matches!(phase, Phase::Active | Phase::Paused)
             );
             assert!(!offensive_action_state(primary, true, Some(&plan), &state, false).0);
+            for action in [
+                ToolbarAction::ObjectiveEnemyHandling,
+                ToolbarAction::BalancedEnemyHandling,
+                ToolbarAction::ReductionEnemyHandling,
+            ] {
+                let (shown, enabled, _) =
+                    offensive_action_state(action, false, Some(&plan), &state, false);
+                assert!(shown && enabled);
+                assert!(!offensive_action_state(action, true, Some(&plan), &state, false).0);
+            }
         }
     }
 
@@ -2457,9 +3086,12 @@ mod tests {
             .state()
             .territorial_boundary(ech_sim::FactionId::SideA)
             .edges()[0];
+        let mut state = simulation.state().clone();
+        let corps = crate::simulation::create_test_corps(&mut state, FactionId::SideA);
+        simulation = SimulationResource::new(state);
         let result = simulation.apply_command(&GameCommand::CreateFrontLineOrder {
             issuing_faction: ech_sim::FactionId::SideA,
-            commanding_formation: FormationId::new(102),
+            commanding_formation: corps,
             edges: vec![edge],
         });
         let CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::Created {
@@ -2683,7 +3315,7 @@ mod tests {
             ToolbarContext::Hidden
         );
 
-        formation.select(FormationId::new(102));
+        formation.select(FormationId::new(130));
         assert_eq!(
             action_state(
                 ToolbarAction::FrontLine,
@@ -2697,6 +3329,21 @@ mod tests {
         );
 
         formation.select(FormationId::new(100));
+        assert!(
+            simulation
+                .state()
+                .oob()
+                .formation(FormationId::new(100))
+                .is_none()
+        );
+        assert!(!activate_formation_front_line(
+            simulation.state(),
+            FormationId::new(100),
+            &mut tool,
+            &mut toolbar,
+            &mut input_mode,
+        ));
+        formation.select(FormationId::new(130));
         assert_eq!(
             action_state(
                 ToolbarAction::FrontLine,
@@ -2710,7 +3357,7 @@ mod tests {
         );
         assert!(activate_formation_front_line(
             simulation.state(),
-            FormationId::new(100),
+            FormationId::new(130),
             &mut tool,
             &mut toolbar,
             &mut input_mode,

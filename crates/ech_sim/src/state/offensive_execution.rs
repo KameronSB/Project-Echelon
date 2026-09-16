@@ -72,6 +72,15 @@ impl GameState {
                         self.mark_assigned_front_line_pending(participant.unit_id);
                     }
                 }
+                let returning = execution
+                    .participants
+                    .iter()
+                    .filter(|p| p.status != ParticipantStatus::Removed)
+                    .map(|p| p.unit_id)
+                    .collect::<Vec<_>>();
+                for unit in returning {
+                    self.prepare_offensive_rejoin(&plan, &mut execution, unit);
+                }
                 self.offensive.active.insert(id);
                 self.offensive.pending_lifecycle.insert(id);
             }
@@ -80,6 +89,10 @@ impl GameState {
                 execution
                     .breakthroughs
                     .release_all(crate::OffensiveExploitationHaltReason::Paused);
+                execution.safety = Default::default();
+                execution.local_tasks.active.clear();
+                execution.local_tasks.rejoin_cells.clear();
+                execution.local_tasks.revision = execution.local_tasks.revision.saturating_add(1);
                 execution.phase = Phase::Paused;
                 for participant in &mut execution.participants {
                     participant.decision.role = crate::OffensiveLocalRole::Hold;
@@ -95,6 +108,11 @@ impl GameState {
                     posture: execution.posture,
                     reserve_policy: execution.reserve_policy,
                     exploitation_policy: execution.exploitation_policy,
+                    local_tasks: crate::OffensiveLocalTasks {
+                        next_id: execution.local_tasks.next_id,
+                        revision: execution.local_tasks.revision.saturating_add(1),
+                        ..Default::default()
+                    },
                     ..OffensiveExecution::default()
                 };
             }
@@ -111,27 +129,68 @@ impl GameState {
         let Some(preview) = self.offensive_plan_preview(plan.id) else {
             return Vec::new();
         };
+        // Snapshot the whole eligible source roster, including rear surplus. A
+        // physical primary assignment is not a prerequisite for an explicit mission.
         let mut assignments = line
             .deployment()
-            .assignments()
+            .unit_ids()
             .iter()
-            .filter_map(|assignment| {
-                let unit = self.units.get(&assignment.unit_id())?;
+            .filter_map(|id| {
+                let unit = self.unit(*id)?;
+                let assigned = line
+                    .deployment()
+                    .assignments()
+                    .iter()
+                    .find(|a| a.unit_id() == *id);
+                let anchor = preview
+                    .source_cells
+                    .contains(&unit.position())
+                    .then_some(unit.position())
+                    .or_else(|| assigned.map(|a| a.target()))
+                    .or_else(|| {
+                        let topology = self.committed_frontage_topology(plan.source)?;
+                        let component = topology.responsibilities.get(id)?;
+                        let component = topology.component(*component)?;
+                        preview
+                            .source_cells
+                            .iter()
+                            .copied()
+                            .filter(|cell| component.edges.iter().any(|e| e.friendly() == *cell))
+                            .min_by_key(|cell| (unit.position().distance_to(*cell), *cell))
+                    })?;
                 let index = preview
                     .source_cells
                     .iter()
-                    .position(|cell| *cell == assignment.target())?;
-                (unit.is_organised_combat_unit()
-                    && !self.offensive.controllers.contains_key(&unit.id()))
-                .then_some((
-                    index,
-                    assignment.stack_slot(),
-                    unit.id(),
-                    assignment.target(),
-                    unit.position(),
-                ))
+                    .position(|cell| *cell == anchor)?;
+                (unit.is_organised_combat_unit() && !self.offensive.controllers.contains_key(id))
+                    .then_some((
+                        index,
+                        self.occupants_at(unit.position())
+                            .iter()
+                            .position(|other| other == id)
+                            .unwrap_or(0) as u16,
+                        *id,
+                        anchor,
+                        unit.position(),
+                    ))
             })
             .collect::<Vec<_>>();
+        if let Some(scope) = &plan.participant_scope {
+            assignments = scope
+                .iter()
+                .filter_map(|(&id, &anchor)| {
+                    let unit = self.unit(id)?;
+                    let index = preview
+                        .source_cells
+                        .iter()
+                        .position(|cell| *cell == anchor)?;
+                    (unit.is_organised_combat_unit()
+                        && self.front_line_assignment_by_unit.get(&id) == Some(&plan.source)
+                        && !self.offensive.controllers.contains_key(&id))
+                    .then_some((index, 0, id, anchor, unit.position()))
+                })
+                .collect();
+        }
         assignments.sort_unstable();
         let mut objective = plan.objective_cells.clone();
         // Stroke direction is not a tactical left/right choice. Pair endpoints
@@ -155,7 +214,11 @@ impl GameState {
                 let end = ((index + 1) * objective.len() / count)
                     .max(start + 1)
                     .min(objective.len());
-                let objectives = objective[start..end].to_vec();
+                let objectives = if plan.participant_scope.is_some() {
+                    objective.last().copied().into_iter().collect()
+                } else {
+                    objective[start..end].to_vec()
+                };
                 // Exact integer centre lines: no lateral detour or map-wide search.
                 // The initial friendly deployment leg joins the source anchor.
                 let mut lane = BTreeSet::new();
@@ -195,6 +258,13 @@ impl GameState {
         id: OffensivePlanId,
         execution: OffensiveExecution,
     ) {
+        if let Some(source) = self
+            .offensive_plan(id)
+            .filter(|p| p.execution != execution)
+            .map(|p| p.source)
+        {
+            self.dirty_command_source(source);
+        }
         if let Some(plan) = self.offensive.records.get_mut(&id)
             && plan.execution != execution
         {
@@ -250,6 +320,7 @@ impl GameState {
         }
         self.refresh_recovery_candidate(unit_id);
         self.mark_assigned_front_line_pending(unit_id);
+        self.request_operational_reintegration(unit_id);
     }
 
     pub(super) fn withdraw_offensive_attacker(&mut self, combat_id: CombatId, unit_id: UnitId) {
@@ -309,13 +380,7 @@ impl GameState {
         if plan.execution.phase == Phase::Planned
             && let Some(source) = self.front_line_order(plan.source)
         {
-            units.extend(
-                source
-                    .deployment()
-                    .assignments()
-                    .iter()
-                    .map(|a| a.unit_id()),
-            );
+            units.extend(source.deployment().unit_ids().iter().copied());
         }
         let combats = units
             .iter()
@@ -351,6 +416,10 @@ impl GameState {
                 changed.extend(self.offensive_execution_affected_units(id));
                 self.release_offensive_execution(id);
                 let mut execution = plan.execution;
+                execution.safety = Default::default();
+                execution.local_tasks.active.clear();
+                execution.local_tasks.rejoin_cells.clear();
+                execution.local_tasks.revision = execution.local_tasks.revision.saturating_add(1);
                 execution.phase = if complete {
                     Phase::Completed
                 } else {
@@ -471,7 +540,17 @@ impl GameState {
                     execution.reserves.last_inputs = Some(reserve_inputs);
                 }
             }
-            execution.last_inputs = (!reserve_selection_invalidated).then_some(committed_inputs);
+            // Safety consumed the pre-command physical coverage. A movement or
+            // release can alter a minimum window during this pass; do not label
+            // that unconsumed threshold as already planned.
+            let coverage_changed = inputs.coverage != committed_inputs.coverage;
+            if coverage_changed {
+                self.offensive
+                    .pending
+                    .extend(execution.participants.iter().map(|p| p.unit_id));
+            }
+            execution.last_inputs =
+                (!reserve_selection_invalidated && !coverage_changed).then_some(committed_inputs);
             changed.extend(affected);
             changed.extend(execution.participants.iter().map(|p| p.unit_id));
             self.store_offensive_execution(id, execution);
@@ -481,12 +560,37 @@ impl GameState {
     }
 
     pub(super) fn wake_offensives_at(&mut self, coordinates: &[MicroHexCoord]) {
+        self.wake_reserves_at(coordinates);
+        self.wake_defensive_at(coordinates);
         for id in &self.offensive.active {
             if let Some(plan) = self.offensive.records.get(id) {
                 let operational_cells = plan.execution.breakthroughs.watched_cells();
                 if coordinates
                     .iter()
                     .any(|cell| operational_cells.contains(cell))
+                    || self.enemy_handling_wakes_at(&plan.execution, coordinates)
+                    || plan.execution.safety.holds.keys().any(|unit| {
+                        self.orders.get(unit).is_some_and(|o| {
+                            coordinates
+                                .iter()
+                                .any(|cell| o.remaining_path().contains(cell))
+                        })
+                    })
+                    || coordinates.iter().any(|cell| {
+                        self.committed_frontage_topology(plan.source)
+                            .is_some_and(|t| {
+                                t.components.iter().any(|c| {
+                                    c.positions().iter().any(|anchor| {
+                                        anchor.distance_to(*cell)
+                                            <= u64::from(
+                                                crate::DefensivePosture::default()
+                                                    .rules()
+                                                    .response_radius,
+                                            )
+                                    })
+                                })
+                            })
+                    })
                 {
                     self.offensive
                         .pending

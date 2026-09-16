@@ -55,6 +55,13 @@ fn v2_fixture(defenders: usize) -> (GameState, OffensivePlanId) {
     state.install_order_of_battle(definition).unwrap();
     let source = create_front_line(&mut state);
     advance_execution_ticks(&mut state, 60);
+    for unit_id in [BATTALION_A, BATTALION_B, UnitId::new(4), UnitId::new(5)] {
+        state.apply_command(&GameCommand::ReplaceMovementPlan {
+            unit_id,
+            destination: MicroHexCoord::new(0, 0),
+        });
+    }
+    advance_execution_ticks(&mut state, 60);
     let id = create_objective(&mut state, source);
     use_v2_reserve_baseline(&mut state, id);
     for n in 0..defenders {
@@ -693,6 +700,7 @@ fn v2_recovery_wakes_at_posture_threshold_without_retrying_every_recovery_point(
             .iter()
             .all(|p| p.decision.reason == LocalReason::InsufficientOrganisation)
     );
+    advance_execution_ticks(&mut state, 1); // Culminated -> Reorganising is one explicit lifecycle wakeup.
     let revision = state.offensive_plan(id).unwrap().execution.planner_revision;
     advance_execution_ticks(&mut state, 4); // First hostile-adjacent pulse: 38 -> 39.
     assert!(state.combats.is_empty());
@@ -701,6 +709,8 @@ fn v2_recovery_wakes_at_posture_threshold_without_retrying_every_recovery_point(
         revision
     );
     advance_execution_ticks(&mut state, 4); // Second pulse crosses Balanced's 40%.
+    assert!(state.active_combat_at(MicroHexCoord::new(1, 0)).is_none());
+    advance_execution_ticks(&mut state, 8); // Minimum reorganisation dwell also gates restart.
     assert!(state.active_combat_at(MicroHexCoord::new(1, 0)).is_some());
 }
 

@@ -198,6 +198,9 @@ impl GameState {
                 .map(|(unit, _)| *unit)
                 .collect::<Vec<_>>();
             for unit in units {
+                if execution.safety.holds.contains_key(&unit) {
+                    continue;
+                }
                 self.halt_exploitation_unit(plan, execution, unit, Halt::PolicyDisabled);
             }
             return handled;
@@ -216,6 +219,8 @@ impl GameState {
         for breach in unsecured {
             let unit = breach.unit_id;
             if handled.contains(&unit)
+                || execution.safety.holds.contains_key(&unit)
+                || execution.safety.critical_deficit > 0
                 || !members.contains(&unit)
                 || self.has_offensive_manual_override(plan.id, unit)
                 || !self.offensive_ready(unit, execution.posture)
@@ -361,6 +366,7 @@ impl GameState {
                 .iter()
                 .filter(|p| {
                     p.responsibility == breach.responsibility
+                        && execution.safety.critical_deficit == 0
                         && execution.reserves.selected.contains(&p.unit_id)
                         && !execution.breakthroughs.commitments.contains_key(&p.unit_id)
                         && members.contains(&p.unit_id)
@@ -458,6 +464,10 @@ impl GameState {
             .copied()
             .collect::<Vec<_>>();
         for unit in committed {
+            if execution.safety.holds.contains_key(&unit) {
+                handled.insert(unit);
+                continue;
+            }
             if execution.breakthroughs.commitments[&unit].state == ExploitState::Released {
                 continue;
             }
@@ -942,6 +952,9 @@ impl GameState {
             return;
         }
         let active_action = self.has_active_offensive_action(plan.id, unit);
+        if !active_action && execution.safety.critical_deficit > 0 {
+            return; // Retain breach/depth; the same controller is repairing its front.
+        }
         let remaining_budget = if active_action {
             0
         } else {
@@ -1122,6 +1135,9 @@ impl GameState {
             responsibility,
             exploitation,
         } = step;
+        if execution.safety.holds.contains_key(&primary) || execution.safety.critical_deficit > 0 {
+            return Err(Halt::NoLegalApproach);
+        }
         if self
             .secondary_frontage_contact_cells(plan.source)
             .contains(&target)
@@ -1151,6 +1167,7 @@ impl GameState {
                 .iter()
                 .filter(|p| {
                     p.responsibility == responsibility
+                        && !execution.safety.holds.contains_key(&p.unit_id)
                         && members.contains(&p.unit_id)
                         && p.status != Status::Removed
                         && p.status != Status::Failed

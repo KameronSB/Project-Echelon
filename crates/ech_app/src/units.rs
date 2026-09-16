@@ -16,8 +16,8 @@ use crate::{
 
 const BATTALION_MARKER_WIDTH: f32 = 1.2;
 const BATTALION_MARKER_DEPTH: f32 = 0.9;
-const HQ_MARKER_WIDTH: f32 = 0.9;
-const HQ_MARKER_DEPTH: f32 = 0.9;
+const HQ_MARKER_WIDTH: f32 = 1.12;
+const HQ_MARKER_DEPTH: f32 = 1.02;
 const UNIT_MARKER_HEIGHT: f32 = 0.22;
 const UNIT_MARKER_CLEARANCE: f32 = 0.11;
 const COUNTER_MARKING_RAISE: f32 = 0.02;
@@ -54,8 +54,8 @@ const HEADQUARTERS_ROLE_REGION: CounterRegion = CounterRegion {
     max: Vec2::new(0.41, 0.35),
 };
 const ECHELON_REGION: CounterRegion = CounterRegion {
-    min: Vec2::new(-0.35, -0.41),
-    max: Vec2::new(0.35, -0.13),
+    min: Vec2::new(-0.45, -0.43),
+    max: Vec2::new(0.45, -0.13),
 };
 const BATTALION_ECHELON_REGION: CounterRegion = CounterRegion {
     min: Vec2::new(-0.13, -0.33),
@@ -87,6 +87,7 @@ impl Plugin for UnitPresentationPlugin {
                     sync_stack_badges,
                     apply_unit_highlighting,
                     update_selected_unit_readout,
+                    update_headquarters_hover,
                 )
                     .chain()
                     .after(SelectionResolved)
@@ -133,7 +134,7 @@ struct StackBadgeSyncCache {
 ///
 /// Position, faction, and gameplay data remain in `ech_sim::GameState`.
 #[derive(Clone, Copy, Debug, Component, Eq, PartialEq)]
-struct UnitMarker(UnitId);
+pub(crate) struct UnitMarker(pub(crate) UnitId);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CounterRoleSymbol {
@@ -147,12 +148,15 @@ struct CounterRoleMark(CounterRoleSymbol);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CounterEchelon {
+    Unspecified,
+    Force,
     Battalion,
     Regiment,
     Brigade,
     Division,
     Corps,
     Army,
+    ArmyGroup,
 }
 
 impl CounterEchelon {
@@ -164,9 +168,30 @@ impl CounterEchelon {
             FormationKind::Division => Some(Self::Division),
             FormationKind::ArmyCorps => Some(Self::Corps),
             FormationKind::Army => Some(Self::Army),
-            FormationKind::Force | FormationKind::ArmyGroup | FormationKind::AdHocGroup => None,
+            FormationKind::Force => Some(Self::Force),
+            FormationKind::ArmyGroup => Some(Self::ArmyGroup),
+            FormationKind::AdHocGroup => Some(Self::Unspecified),
         }
     }
+
+    const fn marker(self) -> Option<&'static str> {
+        match self {
+            Self::Battalion => Some("II"),
+            Self::Regiment => Some("III"),
+            Self::Brigade => Some("X"),
+            Self::Division => Some("XX"),
+            Self::Corps => Some("XXX"),
+            Self::Army => Some("XXXX"),
+            Self::ArmyGroup => Some("XXXXX"),
+            Self::Force | Self::Unspecified => None,
+        }
+    }
+}
+
+/// NATO-style annotation derived only from authoritative echelon metadata.
+/// Its spelling is presentation data and is never stored in GameState.
+pub(crate) fn formation_echelon_marker(kind: FormationKind) -> Option<&'static str> {
+    CounterEchelon::for_formation(kind).and_then(CounterEchelon::marker)
 }
 
 #[derive(Component)]
@@ -190,6 +215,8 @@ struct CounterSymbolMeshes {
     brigade: Handle<Mesh>,
     division: Handle<Mesh>,
     corps: Handle<Mesh>,
+    army: Handle<Mesh>,
+    army_group: Handle<Mesh>,
     stack_badge_backing: Handle<Mesh>,
 }
 
@@ -215,7 +242,9 @@ impl CounterSymbolMeshes {
             CounterEchelon::Brigade => Some(self.brigade.clone()),
             CounterEchelon::Division => Some(self.division.clone()),
             CounterEchelon::Corps => Some(self.corps.clone()),
-            CounterEchelon::Army => None,
+            CounterEchelon::Army => Some(self.army.clone()),
+            CounterEchelon::ArmyGroup => Some(self.army_group.clone()),
+            CounterEchelon::Force | CounterEchelon::Unspecified => None,
         }
     }
 }
@@ -228,6 +257,7 @@ struct UnitMaterials {
     side_b_hq: Handle<StandardMaterial>,
     selected: Handle<StandardMaterial>,
     marking: Handle<StandardMaterial>,
+    headquarters_ink: Handle<StandardMaterial>,
     badge_text: Handle<StandardMaterial>,
     badge_backing: Handle<StandardMaterial>,
 }
@@ -289,6 +319,8 @@ fn setup_unit_presentation(
         brigade: meshes.add(echelon_mesh(CounterEchelon::Brigade)),
         division: meshes.add(echelon_mesh(CounterEchelon::Division)),
         corps: meshes.add(echelon_mesh(CounterEchelon::Corps)),
+        army: meshes.add(echelon_mesh(CounterEchelon::Army)),
+        army_group: meshes.add(echelon_mesh(CounterEchelon::ArmyGroup)),
         stack_badge_backing: meshes.add(Cuboid::new(0.28, 0.015, 0.19)),
     };
     let unit_materials = UnitMaterials {
@@ -322,6 +354,11 @@ fn setup_unit_presentation(
             unlit: true,
             ..default()
         }),
+        headquarters_ink: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.025, 0.045, 0.065),
+            unlit: true,
+            ..default()
+        }),
         badge_text: materials.add(StandardMaterial {
             base_color: Color::BLACK,
             unlit: true,
@@ -348,6 +385,26 @@ fn setup_unit_presentation(
         }
     }
 
+    commands.spawn((
+        Name::new("Headquarters hover identity"),
+        Text::default(),
+        TextFont {
+            font_size: FontSize::Px(15.0),
+            ..default()
+        },
+        TextColor(Color::srgb(0.95, 0.96, 0.98)),
+        BackgroundColor(Color::srgba(0.025, 0.04, 0.065, 0.92)),
+        Node {
+            position_type: PositionType::Absolute,
+            top: px(86),
+            left: px(404),
+            max_width: px(360),
+            padding: UiRect::all(px(6)),
+            ..default()
+        },
+        Visibility::Hidden,
+        HeadquartersHover,
+    ));
     commands.insert_resource(presentation_index);
     commands.insert_resource(symbol_meshes);
     commands.insert_resource(unit_materials);
@@ -411,29 +468,27 @@ fn spawn_unit_presentation(
     let mut badge_entity = None;
     let mut backing_entity = None;
     marker.with_children(|parent| {
-        let symbol_scale = match unit.role() {
-            UnitRole::Battalion => Vec3::ONE,
-            UnitRole::Headquarters => Vec3::splat(0.78),
+        let marking = match unit.role() {
+            UnitRole::Battalion => unit_materials.marking.clone(),
+            UnitRole::Headquarters => unit_materials.headquarters_ink.clone(),
         };
         parent.spawn((
             Name::new(format!("Counter role {role:?}")),
             Mesh3d(symbol_meshes.role(role)),
-            MeshMaterial3d(unit_materials.marking.clone()),
-            Transform::from_xyz(0.0, UNIT_MARKER_HEIGHT * 0.5 + COUNTER_MARKING_RAISE, 0.0)
-                .with_scale(symbol_scale),
+            MeshMaterial3d(marking.clone()),
+            Transform::from_xyz(0.0, UNIT_MARKER_HEIGHT * 0.5 + COUNTER_MARKING_RAISE, 0.0),
             CounterRoleMark(role),
         ));
         if let Some(mesh) = symbol_meshes.echelon(echelon) {
             parent.spawn((
                 Name::new(format!("Counter echelon {echelon:?}")),
                 Mesh3d(mesh),
-                MeshMaterial3d(unit_materials.marking.clone()),
+                MeshMaterial3d(marking.clone()),
                 Transform::from_xyz(
                     0.0,
                     UNIT_MARKER_HEIGHT * 0.5 + COUNTER_MARKING_RAISE * 1.5,
                     0.0,
-                )
-                .with_scale(symbol_scale),
+                ),
                 CounterEchelonMark(echelon),
             ));
         }
@@ -546,35 +601,25 @@ fn echelon_mesh(echelon: CounterEchelon) -> Mesh {
             (Vec2::new(0.0, y0), Vec2::new(0.0, y1)),
             (Vec2::new(0.17, y0), Vec2::new(0.17, y1)),
         ],
-        CounterEchelon::Division => vec![
-            (Vec2::new(-0.25, y0), Vec2::new(-0.03, y1)),
-            (Vec2::new(-0.25, y1), Vec2::new(-0.03, y0)),
-            (Vec2::new(0.03, y0), Vec2::new(0.25, y1)),
-            (Vec2::new(0.03, y1), Vec2::new(0.25, y0)),
-        ],
-        // Higher-level mappings are centralized here for later on-map counters.
-        CounterEchelon::Brigade => vec![
-            (Vec2::new(-0.13, y0), Vec2::new(0.13, y1)),
-            (Vec2::new(-0.13, y1), Vec2::new(0.13, y0)),
-        ],
-        CounterEchelon::Corps => (0..3)
-            .flat_map(|index| {
-                let x = -0.25 + index as f32 * 0.25;
-                [
-                    (Vec2::new(x - 0.10, y0), Vec2::new(x + 0.10, y1)),
-                    (Vec2::new(x - 0.10, y1), Vec2::new(x + 0.10, y0)),
-                ]
-            })
-            .collect(),
-        CounterEchelon::Army => (0..4)
-            .flat_map(|index| {
-                let x = -0.29 + index as f32 * 0.20;
-                [
-                    (Vec2::new(x - 0.07, y0), Vec2::new(x + 0.07, y1)),
-                    (Vec2::new(x - 0.07, y1), Vec2::new(x + 0.07, y0)),
-                ]
-            })
-            .collect(),
+        CounterEchelon::Force | CounterEchelon::Unspecified => Vec::new(),
+        CounterEchelon::Brigade
+        | CounterEchelon::Division
+        | CounterEchelon::Corps
+        | CounterEchelon::Army
+        | CounterEchelon::ArmyGroup => {
+            let count = echelon.marker().map_or(0, str::len);
+            let pitch = (0.90 / count as f32).min(0.27);
+            let half_width = (pitch * 0.36).min(0.13);
+            (0..count)
+                .flat_map(|index| {
+                    let x = (index as f32 - (count as f32 - 1.0) * 0.5) * pitch;
+                    [
+                        (Vec2::new(x - half_width, y0), Vec2::new(x + half_width, y1)),
+                        (Vec2::new(x - half_width, y1), Vec2::new(x + half_width, y0)),
+                    ]
+                })
+                .collect()
+        }
     };
     stroke_symbol_mesh(&segments)
 }
@@ -1093,6 +1138,49 @@ fn update_selected_unit_readout(
         selection.units().len(),
         selection.units().faction(),
     );
+}
+
+#[derive(Component)]
+struct HeadquartersHover;
+
+fn headquarters_hover_text(state: &GameState, coordinate: MicroHexCoord) -> String {
+    state
+        .occupants_at(coordinate)
+        .iter()
+        .filter_map(|id| {
+            let formation = state.oob().hq_formation_for_unit(*id)?;
+            let marker = formation_echelon_marker(formation.kind()).unwrap_or("");
+            Some(format!(
+                "{marker} HQ | {} [{}]",
+                formation.technical_label(),
+                formation.id()
+            ))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn update_headquarters_hover(
+    simulation: Res<SimulationResource>,
+    selection: Res<MapSelection>,
+    mut readouts: Query<(&mut Text, &mut Visibility), With<HeadquartersHover>>,
+) {
+    let output = selection.hovered().map_or_else(String::new, |coordinate| {
+        headquarters_hover_text(simulation.state(), coordinate)
+    });
+    if let Ok((mut text, mut visibility)) = readouts.single_mut() {
+        let next_visibility = if output.is_empty() {
+            Visibility::Hidden
+        } else {
+            Visibility::Visible
+        };
+        if *visibility != next_visibility {
+            *visibility = next_visibility;
+        }
+        if text.as_str() != output {
+            **text = output;
+        }
+    }
 }
 
 fn selected_unit_readout(
@@ -1704,7 +1792,7 @@ mod tests {
                 .iter()
                 .filter(|&&echelon| echelon == super::CounterEchelon::Division)
                 .count(),
-            4
+            6
         );
         assert_eq!(
             echelon_marks
@@ -1718,7 +1806,7 @@ mod tests {
                 .iter()
                 .filter(|&&echelon| echelon == super::CounterEchelon::Corps)
                 .count(),
-            2
+            0
         );
 
         let role_handles = app
@@ -1772,14 +1860,170 @@ mod tests {
     }
 
     #[test]
-    fn brigade_and_corps_echelon_meshes_encode_x_and_xxx() {
+    fn authoritative_echelons_map_to_nato_markers_and_shared_mesh_strokes() {
+        for (kind, echelon, label, segments) in [
+            (FormationKind::Regiment, CounterEchelon::Regiment, "III", 3),
+            (FormationKind::Brigade, CounterEchelon::Brigade, "X", 2),
+            (FormationKind::Division, CounterEchelon::Division, "XX", 4),
+            (FormationKind::ArmyCorps, CounterEchelon::Corps, "XXX", 6),
+            (FormationKind::Army, CounterEchelon::Army, "XXXX", 8),
+            (
+                FormationKind::ArmyGroup,
+                CounterEchelon::ArmyGroup,
+                "XXXXX",
+                10,
+            ),
+        ] {
+            assert_eq!(CounterEchelon::for_formation(kind), Some(echelon));
+            assert_eq!(super::formation_echelon_marker(kind), Some(label));
+            assert_eq!(super::echelon_mesh(echelon).count_vertices(), segments * 4);
+        }
+        assert_eq!(super::formation_echelon_marker(FormationKind::Force), None);
         assert_eq!(
-            super::echelon_mesh(CounterEchelon::Brigade).count_vertices(),
-            8
+            super::formation_echelon_marker(FormationKind::AdHocGroup),
+            None
+        );
+    }
+
+    #[test]
+    fn startup_hqs_are_authoritative_unique_and_never_army_or_corps() {
+        let state = build_provisional_scenario(
+            ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration())
+                .unwrap(),
+        )
+        .unwrap();
+        let expected = state
+            .units()
+            .filter(|u| u.role() == ech_sim::UnitRole::Headquarters)
+            .map(|u| u.id())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(expected.len(), 10);
+        assert!(!state.oob().formations().any(|f| matches!(
+            f.kind(),
+            ech_sim::FormationKind::Force
+                | ech_sim::FormationKind::Army
+                | ech_sim::FormationKind::ArmyCorps
+        )));
+        let mut app = App::new();
+        app.insert_resource(SimulationResource::new(state));
+        app.init_resource::<Assets<Mesh>>();
+        app.init_resource::<Assets<StandardMaterial>>();
+        app.add_systems(Startup, super::setup_unit_presentation);
+        app.add_systems(Update, super::reconcile_unit_presentation);
+        app.update();
+        let markers = app
+            .world_mut()
+            .query::<&super::UnitMarker>()
+            .iter(app.world())
+            .map(|m| m.0)
+            .collect::<Vec<_>>();
+        let state = app.world().resource::<SimulationResource>().state();
+        assert_eq!(
+            markers.len(),
+            markers.iter().copied().collect::<BTreeSet<_>>().len()
+        );
+        for id in &markers {
+            assert!(state.unit(*id).is_some());
+        }
+        let rendered = markers
+            .into_iter()
+            .filter(|id| expected.contains(id))
+            .collect::<BTreeSet<_>>();
+        assert_eq!(rendered, expected);
+        for id in rendered {
+            let unit = state.unit(id).unwrap();
+            let owner = state.oob().hq_formation_for_unit(id).unwrap();
+            assert_eq!(owner.hq_unit(), Some(id));
+            assert!(!matches!(
+                owner.kind(),
+                ech_sim::FormationKind::Force
+                    | ech_sim::FormationKind::Army
+                    | ech_sim::FormationKind::ArmyCorps
+            ));
+            println!(
+                "STARTUP HQ {id} {} {:?} {} {:?} authoritative=true rendered=true",
+                owner.id(),
+                owner.kind(),
+                owner.technical_label(),
+                unit.position()
+            );
+        }
+    }
+
+    #[test]
+    fn runtime_army_and_corps_keep_physical_hqs_with_correct_visible_markers() {
+        let map = ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration())
+            .unwrap();
+        let state = build_provisional_scenario(map).unwrap();
+        let mut app = App::new();
+        app.insert_resource(SimulationResource::new(state));
+        app.insert_resource(Assets::<Mesh>::default());
+        app.insert_resource(Assets::<StandardMaterial>::default());
+        app.add_systems(Startup, super::setup_unit_presentation);
+        app.add_systems(Update, super::reconcile_unit_presentation);
+        app.update();
+        let result = app
+            .world_mut()
+            .resource_mut::<SimulationResource>()
+            .apply_command(&GameCommand::FormArmy {
+                issuing_faction: FactionId::SideA,
+                subordinate_formations: [110, 130, 140, 112, 115].map(FormationId::new).to_vec(),
+            });
+        let CommandResult::ArmyFormation(ech_sim::ArmyFormationResult::Created {
+            army, corps, ..
+        }) = result
+        else {
+            panic!("{result:?}");
+        };
+        app.update();
+        let meshes = app.world().resource::<super::CounterSymbolMeshes>();
+        assert!(meshes.echelon(CounterEchelon::Army).is_some());
+        assert!(meshes.echelon(CounterEchelon::ArmyGroup).is_some());
+        let state = app.world().resource::<SimulationResource>().state();
+        let before = state.clone();
+        for (formation, expected) in std::iter::once((army, CounterEchelon::Army))
+            .chain(corps.iter().map(|id| (*id, CounterEchelon::Corps)))
+        {
+            let record = state.oob().formation(formation).unwrap();
+            let unit = state.unit(record.hq_unit().unwrap()).unwrap();
+            assert_eq!(
+                counter_symbols(unit, state),
+                Some((CounterRoleSymbol::Headquarters, expected))
+            );
+            assert!(
+                app.world()
+                    .resource::<super::UnitPresentationIndex>()
+                    .0
+                    .contains_key(&unit.id())
+            );
+            let text = super::headquarters_hover_text(state, unit.position());
+            assert!(
+                text.contains(&format!(
+                    "{} HQ | {} [{}]",
+                    expected.marker().unwrap(),
+                    record.technical_label(),
+                    formation
+                )),
+                "{text}"
+            );
+        }
+        assert_eq!(state, &before);
+        let marks = app
+            .world_mut()
+            .query::<&super::CounterEchelonMark>()
+            .iter(app.world())
+            .map(|m| m.0)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            marks.iter().filter(|m| **m == CounterEchelon::Army).count(),
+            1
         );
         assert_eq!(
-            super::echelon_mesh(CounterEchelon::Corps).count_vertices(),
-            24
+            marks
+                .iter()
+                .filter(|m| **m == CounterEchelon::Corps)
+                .count(),
+            corps.len()
         );
     }
 

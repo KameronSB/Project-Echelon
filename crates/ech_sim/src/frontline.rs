@@ -629,7 +629,7 @@ impl FrontLineUnitAssignment {
 pub struct FrontLineDeploymentPolicyVersion(u16);
 
 impl FrontLineDeploymentPolicyVersion {
-    pub const CURRENT: Self = Self(1);
+    pub const CURRENT: Self = Self(2);
 
     #[must_use]
     pub const fn new(value: u16) -> Self {
@@ -1405,7 +1405,7 @@ pub(crate) fn validate_owner(
     if !record.is_active() {
         return Err(FrontLineRejection::InactiveFormation);
     }
-    if !record.capabilities().is_independently_commandable() {
+    if !record.capabilities().can_execute_operations() {
         return Err(FrontLineRejection::FormationNotIndependentlyCommandable);
     }
     if record.hq_unit().is_none() && record.command_host().is_none() {
@@ -2600,7 +2600,7 @@ mod tests {
         CombatStatus, CommandResult, CorpsCreationResult, FormationCapabilities, FormationKind,
         FormationRecord, FrontLineCommandResult, GameCommand, MovementProfile, OobStructuralPolicy,
         OrderOfBattleDefinition, Organisation, OrganisationRecoveryRules, RoutePlan, Strength,
-        Unit, UnitDisposition, UnitEntryCause, UnitId, UnitRole, build_provisional_scenario,
+        Unit, UnitDisposition, UnitEntryCause, UnitId, UnitRole,
     };
 
     #[test]
@@ -2636,7 +2636,8 @@ mod tests {
     }
 
     fn state() -> GameState {
-        build_provisional_scenario(
+        // Retain this established two-Division geometry fixture; V1.3 tests cover the larger prototype.
+        crate::scenario::build_two_division_fixture(
             generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap(),
         )
         .unwrap()
@@ -5066,7 +5067,6 @@ mod tests {
         let edge = edges[0];
         for formation in [
             FormationId::new(100),
-            FormationId::new(101),
             FormationId::new(102),
             FormationId::new(110),
         ] {
@@ -5347,7 +5347,7 @@ mod tests {
             .deployment()
             .assignments();
 
-        assert_eq!(assignments.len(), 4);
+        assert_eq!(assignments.len(), 1);
         assert!(
             assignments
                 .iter()
@@ -5358,7 +5358,7 @@ mod tests {
                 .iter()
                 .map(|assignment| assignment.stack_slot())
                 .collect::<BTreeSet<_>>(),
-            BTreeSet::from([0, 1, 2, 3])
+            BTreeSet::from([0])
         );
         assert_eq!(
             state.front_line_coverage(order_id).unwrap().level(),
@@ -5493,21 +5493,21 @@ mod tests {
         let deployment = state.front_line_order(order_id).unwrap().deployment();
 
         assert_eq!(deployment.unit_ids().len(), 25);
-        assert_eq!(deployment.assignments().len(), 3);
+        assert_eq!(deployment.assignments().len(), 1);
         assert_eq!(
             deployment
                 .assignments()
                 .iter()
                 .map(|assignment| assignment.stack_slot())
                 .collect::<BTreeSet<_>>(),
-            BTreeSet::from([1, 2, 3])
+            BTreeSet::from([1])
         );
         let no_capacity = state
             .front_line_deployment_units(order_id)
             .into_iter()
             .filter(|deployment| deployment.status() == FrontLineUnitDeploymentStatus::NoCapacity)
             .collect::<Vec<_>>();
-        assert_eq!(no_capacity.len(), 22);
+        assert_eq!(no_capacity.len(), 24);
         assert!(
             no_capacity
                 .iter()
@@ -5555,7 +5555,7 @@ mod tests {
                     deployment.status() == FrontLineUnitDeploymentStatus::NoCapacity
                 })
                 .count(),
-            22
+            24
         );
 
         let destination = origin
@@ -5600,12 +5600,9 @@ mod tests {
                 .deployment()
                 .assignments()
                 .len(),
-            4
+            1
         );
-        assert_eq!(
-            state.front_line_route_search_count(),
-            searches_before_retry + 1
-        );
+        assert_eq!(state.front_line_route_search_count(), searches_before_retry);
     }
 
     #[test]
@@ -5694,7 +5691,7 @@ mod tests {
         let parent_id = create_front_line(
             &mut state,
             FactionId::SideA,
-            FormationId::new(101),
+            FormationId::new(100),
             edges.clone(),
         );
         let division_id =
@@ -5707,7 +5704,7 @@ mod tests {
             .deployment()
             .assignments()
             .len();
-        assert_eq!(parent_assignments_before, 2);
+        assert_eq!(parent_assignments_before, 3);
         assert_eq!(
             state
                 .front_line_order(division_id)
@@ -5715,7 +5712,7 @@ mod tests {
                 .deployment()
                 .assignments()
                 .len(),
-            9
+            3
         );
         let manual_unit = state
             .front_line_order(division_id)
@@ -5760,7 +5757,7 @@ mod tests {
                 .deployment()
                 .assignments()
                 .len(),
-            8
+            3
         );
         state.advance_one_tick();
 
@@ -5771,7 +5768,7 @@ mod tests {
                 .deployment()
                 .assignments()
                 .len(),
-            parent_assignments_before + 1
+            parent_assignments_before
         );
     }
 
@@ -5910,11 +5907,12 @@ mod tests {
             Some(assignment_before)
         );
         assert!(
-            assignments
+            !assignments
                 .iter()
-                .any(|assignment| assignment.unit_id() == newly_ready)
+                .any(|assignment| assignment.unit_id() == newly_ready),
+            "recovered surplus must not displace a valid primary"
         );
-        assert_eq!(state.front_line_route_search_count(), searches_before + 1);
+        assert_eq!(state.front_line_route_search_count(), searches_before);
     }
 
     #[test]
@@ -6132,7 +6130,10 @@ mod tests {
             .find(|deployment| deployment.unit_id() == isolated)
             .unwrap();
         assert_ne!(deployment.status(), FrontLineUnitDeploymentStatus::NoRoute);
-        assert!(deployment.assigned_target().is_some());
+        assert!(
+            deployment.assigned_target().is_none(),
+            "other primaries already cover the short line"
+        );
     }
 
     #[test]
@@ -6732,12 +6733,10 @@ mod tests {
             .into_iter()
             .find(|deployment| deployment.unit_id() == unit_id)
             .unwrap();
-        assert!(deployment.assigned_target().is_some());
+        assert!(deployment.assigned_target().is_none());
         assert!(matches!(
             deployment.status(),
-            FrontLineUnitDeploymentStatus::Aligned
-                | FrontLineUnitDeploymentStatus::Moving
-                | FrontLineUnitDeploymentStatus::Waiting
+            FrontLineUnitDeploymentStatus::NoCapacity
         ));
     }
 
@@ -6894,12 +6893,10 @@ mod tests {
             .into_iter()
             .find(|deployment| deployment.unit_id() == routed)
             .unwrap();
-        assert!(after.assigned_target().is_some());
+        assert!(after.assigned_target().is_none());
         assert!(matches!(
             after.status(),
-            FrontLineUnitDeploymentStatus::Aligned
-                | FrontLineUnitDeploymentStatus::Moving
-                | FrontLineUnitDeploymentStatus::Waiting
+            FrontLineUnitDeploymentStatus::NoCapacity
         ));
     }
 

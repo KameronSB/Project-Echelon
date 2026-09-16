@@ -40,6 +40,7 @@ impl Plugin for OffensivePresentationPlugin {
                 PostUpdate,
                 objective_pointer
                     .after(crate::selection::MapHoverResolved)
+                    .after(crate::defensive::DefensivePointerResolved)
                     .before(crate::selection::FrontLineAssignmentResolved),
             )
             .add_systems(
@@ -90,10 +91,13 @@ impl OffensiveTool {
     }
     pub(crate) fn begin_edit(&mut self, state: &GameState) {
         if let Some(plan) = self.selected.and_then(|id| state.offensive_plan(id)) {
-            if matches!(
-                plan.execution.phase,
-                ech_sim::OffensiveExecutionPhase::Active | ech_sim::OffensiveExecutionPhase::Paused
-            ) {
+            if !state.corps_can_receive_objective(plan.owner)
+                && matches!(
+                    plan.execution.phase,
+                    ech_sim::OffensiveExecutionPhase::Active
+                        | ech_sim::OffensiveExecutionPhase::Paused
+                )
+            {
                 return;
             }
             self.source = Some(plan.source);
@@ -147,10 +151,18 @@ impl OffensiveTool {
             return;
         };
         queue.push(if let Some(plan_id) = self.selected {
-            GameCommand::EditOffensivePlan {
-                issuing_faction: line.owning_faction(),
-                plan_id,
-                objective_cells: self.draft.clone(),
+            if state.corps_can_receive_objective(line.commanding_formation()) {
+                GameCommand::SetCorpsObjective {
+                    issuing_faction: line.owning_faction(),
+                    corps: line.commanding_formation(),
+                    objective_cells: self.draft.clone(),
+                }
+            } else {
+                GameCommand::EditOffensivePlan {
+                    issuing_faction: line.owning_faction(),
+                    plan_id,
+                    objective_cells: self.draft.clone(),
+                }
             }
         } else {
             GameCommand::CreateOffensivePlan {
@@ -185,6 +197,22 @@ impl OffensiveTool {
     ) {
         if let Some(plan) = self.selected.and_then(|id| state.offensive_plan(id)) {
             queue.push(GameCommand::SetOffensiveReservePolicy {
+                issuing_faction: plan.faction,
+                plan_id: plan.id,
+                policy,
+            });
+            self.error = None;
+        }
+    }
+
+    pub(crate) fn set_enemy_handling(
+        &mut self,
+        state: &GameState,
+        queue: &mut CommandQueue,
+        policy: ech_sim::OffensiveEnemyHandling,
+    ) {
+        if let Some(plan) = self.selected.and_then(|id| state.offensive_plan(id)) {
+            queue.push(GameCommand::SetOffensiveEnemyHandling {
                 issuing_faction: plan.faction,
                 plan_id: plan.id,
                 policy,
@@ -317,13 +345,33 @@ impl PreviewCache {
             };
             let lifecycle = match plan.execution.phase {
                 ech_sim::OffensiveExecutionPhase::Planned => "PLANNED",
-                ech_sim::OffensiveExecutionPhase::Active => "ACTIVE",
+                ech_sim::OffensiveExecutionPhase::Active => {
+                    match plan.execution.reorganisation.lifecycle {
+                        ech_sim::OffensiveLifecycle::Executing => "EXECUTING",
+                        ech_sim::OffensiveLifecycle::Culminated => "CULMINATED",
+                        ech_sim::OffensiveLifecycle::Reorganising => "REORGANISING",
+                        ech_sim::OffensiveLifecycle::Ready => "READY",
+                    }
+                }
                 ech_sim::OffensiveExecutionPhase::Paused => "PAUSED",
                 ech_sim::OffensiveExecutionPhase::Completed => "COMPLETED",
             };
-            let suspension = plan.execution.suspended.map_or(String::new(), |reason| {
+            let mut suspension = plan.execution.suspended.map_or(String::new(), |reason| {
                 format!("\nSUSPENDED: {}", block_reason_text(reason))
             });
+            if let Some(reason) = plan.execution.reorganisation.reason {
+                suspension.push_str(match reason {
+                    ech_sim::CulminationReason::InsufficientReadyPower => {
+                        "\nRecovering: insufficient ready combat power"
+                    }
+                    ech_sim::CulminationReason::FailedContactRequiresReactivation => {
+                        "\nFailed contact: explicit reactivation required"
+                    }
+                    ech_sim::CulminationReason::FrontageSafety => {
+                        "\nHolding gains while Critical frontage is repaired"
+                    }
+                });
+            }
             use ech_sim::OffensiveParticipantStatus as Participant;
             let count = |status| {
                 plan.execution
@@ -362,33 +410,75 @@ impl PreviewCache {
                     )
                 })
                 .count();
+            let local_tasks = state.offensive_enemy_handling_summary(plan.id);
+            let task_summary = local_tasks.map_or_else(String::new, |summary| {
+                format!(
+                    "Enemy Handling: {}\nLocal tasks: {} contain / {} reduce\nMain objective participants: {}",
+                    enemy_handling_label(plan.enemy_handling),
+                    summary.containment_tasks,
+                    summary.reduction_tasks,
+                    summary.main_participants,
+                )
+            });
+            let safety = &plan.execution.safety;
+            let safety_text = format!(
+                "Frontage Hold {} | Critical deficit {} (power {}){}",
+                safety.holds.len(),
+                safety.critical_deficit,
+                safety.missing_power,
+                if safety.critical_deficit > 0 {
+                    "\nOffensive constrained by frontage safety"
+                } else {
+                    ""
+                }
+            );
             let inspector = format!(
-                "OFFENSIVE #{} | {lifecycle}{suspension}\n{} [{}] | source {}\nPosture: {} | Revision {}\nParticipants: {}\nHold: {} | Attack: {} | Support: {}\nReserve policy: {}\nReserve cohort: {} / target {}\nReserve waiting: {waiting}\nReserve committed/exploiting: {committed}\nExploitation: {}{}\nFailed contacts: {} | Manual: {}\nObjective: {} fixed cells\n{}\nDetails button: reasons, breaches, reserves",
-                plan.id,
-                owner,
-                plan.owner,
-                plan.source,
-                match plan.execution.posture {
+                "OFFENSIVE #{id} | {lifecycle}{suspension}\n{owner} [{owner_id}] | source {source}\nMain objective: {objective_cells} fixed cells\n{task_summary}\n{safety_text}\nPosture: {posture} | Revision {revision}\nParticipants: {participants} | H/A/S {hold}/{attack}/{support}\nReserve policy: {reserve} | target {target}\nReserve cohort: {cohort} | waiting {waiting}\nCommitted/exploiting: {committed}\nExploitation: {exploitation}\nFailed contacts: {failed} | Manual: {manual}\n{status}\nDetails: Hold reasons, breaches and reserves",
+                id = plan.id,
+                owner_id = plan.owner,
+                source = plan.source,
+                objective_cells = plan.objective_cells.len(),
+                posture = match plan.execution.posture {
                     ech_sim::OffensivePosture::Cautious => "Cautious",
                     ech_sim::OffensivePosture::Balanced => "Balanced",
                     ech_sim::OffensivePosture::Aggressive => "Aggressive",
                 },
-                plan.execution.planner_revision,
-                plan.execution.participants.len(),
-                role_count(ech_sim::OffensiveLocalRole::Hold),
-                role_count(ech_sim::OffensiveLocalRole::Attack),
-                role_count(ech_sim::OffensiveLocalRole::Support),
-                reserve_policy_label(plan.execution.reserve_policy),
-                plan.execution.reserves.selected.len(),
-                plan.execution.reserves.target,
-                exploitation_policy_label(plan.execution.exploitation_policy),
-                breakthrough_counts_text(&plan.execution),
-                plan.execution.failed_contacts.len(),
-                count(Participant::ManualOverride),
-                plan.objective_cells.len(),
-                status
+                revision = plan.execution.planner_revision,
+                participants = plan.execution.participants.len(),
+                hold = role_count(ech_sim::OffensiveLocalRole::Hold),
+                attack = role_count(ech_sim::OffensiveLocalRole::Attack),
+                support = role_count(ech_sim::OffensiveLocalRole::Support),
+                reserve = reserve_policy_label(plan.execution.reserve_policy),
+                cohort = plan.execution.reserves.selected.len(),
+                target = plan.execution.reserves.target,
+                exploitation = exploitation_policy_label(plan.execution.exploitation_policy),
+                failed = plan.execution.failed_contacts.len(),
+                manual = count(Participant::ManualOverride),
             );
-            let details = operational_detail_pages(&plan.execution);
+            let mut details = operational_detail_pages(&plan.execution);
+            details.push(format!("OPERATIONAL RESERVE\nReserve waiting: {waiting}\nReserve committed/exploiting: {committed}{}", breakthrough_counts_text(&plan.execution)));
+            for task in plan.execution.local_tasks.active.values() {
+                let ids = task
+                    .participants
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                details.push(format!(
+                    "LOCAL TASK #{} | {}\nSeparated enemy: {} cells\nContainment power: {} / {} required\nParticipants: {}\nUnitIds: {}\nMain objective: {} fixed cells retained",
+                    task.id.0,
+                    match task.kind {
+                        ech_sim::OffensiveLocalTaskKind::Contain => "Contain",
+                        ech_sim::OffensiveLocalTaskKind::Reduce => "Reduce",
+                    },
+                    task.cells.len(),
+                    task.assigned_containment_power,
+                    task.required_containment_power,
+                    task.participants.len(),
+                    if ids.is_empty() { "none" } else { &ids },
+                    plan.objective_cells.len(),
+                ));
+            }
             self.plans.insert(
                 plan.id,
                 CachedPreview {
@@ -401,6 +491,14 @@ impl PreviewCache {
             );
             self.revision = self.revision.saturating_add(1);
         }
+    }
+}
+
+pub(crate) const fn enemy_handling_label(policy: ech_sim::OffensiveEnemyHandling) -> &'static str {
+    match policy {
+        ech_sim::OffensiveEnemyHandling::ObjectivePriority => "Objective Priority",
+        ech_sim::OffensiveEnemyHandling::Balanced => "Balanced",
+        ech_sim::OffensiveEnemyHandling::ReductionPriority => "Reduction Priority",
     }
 }
 
@@ -603,6 +701,8 @@ fn participant_decision_label(reason: ech_sim::OffensiveDecisionReason) -> &'sta
         Reason::FailedContact => "failed contact; Pause/Resume required",
         Reason::ObjectiveSatisfied => "objective reached",
         Reason::Removed => "participant removed",
+        Reason::FrontageSafety => "offensive constrained by frontage safety",
+        Reason::RejoiningObjective => "rejoining main objective lane",
         Reason::OperationalReserve => "withheld operational reserve",
     }
 }
@@ -636,6 +736,7 @@ const fn exploitation_halt_reason_label(
 ) -> &'static str {
     use ech_sim::OffensiveExploitationHaltReason as Reason;
     match reason {
+        Reason::FrontageSafety => "reassigned to minimum frontage safety",
         Reason::Paused => "plan paused",
         Reason::Cancelled => "execution cancelled",
         Reason::Completed => "execution completed",
@@ -922,6 +1023,12 @@ fn objective_pointer(
     cache: Res<PreviewCache>,
     mut context: PointerContext,
 ) {
+    if *context.map_tool == ActiveMapTool::FallbackDraw {
+        return;
+    }
+    if context.capture.blocks_map_pointer() && !context.tool.drawing {
+        return;
+    }
     if context.tool.drawing {
         context.capture.consume_objective_pointer();
     }
@@ -989,7 +1096,7 @@ fn objective_pointer(
     }
 }
 
-fn world_cell(state: &GameState, cell: MicroHexCoord) -> Option<Vec3> {
+pub(crate) fn world_cell(state: &GameState, cell: MicroHexCoord) -> Option<Vec3> {
     let p = crate::map_layout::micro_hex_center_xz(cell);
     Some(Vec3::new(
         p.x,
@@ -1041,7 +1148,7 @@ struct ObjectiveLayers {
     stamp: Option<(u64, u64)>,
 }
 
-fn ribbon(data: &mut MeshData, a: Vec3, b: Vec3, width: f32) {
+pub(crate) fn ribbon(data: &mut MeshData, a: Vec3, b: Vec3, width: f32) {
     let direction = Vec2::new(b.x - a.x, b.z - a.z).normalize_or_zero();
     if direction == Vec2::ZERO {
         return;
@@ -1056,7 +1163,7 @@ fn ribbon(data: &mut MeshData, a: Vec3, b: Vec3, width: f32) {
     data.indices
         .extend([index, index + 1, index + 2, index, index + 2, index + 3]);
 }
-fn diamond(data: &mut MeshData, p: Vec3, radius: f32, crossed: bool) {
+pub(crate) fn diamond(data: &mut MeshData, p: Vec3, radius: f32, crossed: bool) {
     let points = [
         p + Vec3::X * radius,
         p + Vec3::Z * radius,
@@ -1215,7 +1322,7 @@ mod tests {
             .unwrap();
         let result = state.apply_command(&GameCommand::CreateFrontLineOrder {
             issuing_faction: FactionId::SideA,
-            commanding_formation: FormationId::new(100),
+            commanding_formation: FormationId::new(110),
             edges: vec![edge],
         });
         let CommandResult::FrontLineOrder(FrontLineCommandResult::Created { order_id, .. }) =
@@ -1288,9 +1395,9 @@ mod tests {
             .resource_mut::<ToolbarState>()
             .activate(ToolbarContext::OffensivePlan);
         for (action, label) in [
-            (None, "ACTIVE"),
+            (None, "EXECUTING"),
             (Some(Action::Pause), "PAUSED"),
-            (Some(Action::Resume), "ACTIVE"),
+            (Some(Action::Resume), "EXECUTING"),
             (Some(Action::Cancel), "PLANNED"),
         ] {
             if let Some(action) = action {
@@ -1402,6 +1509,53 @@ mod tests {
             &baseline
         );
         assert!(app.world().resource::<CommandQueue>().is_empty());
+    }
+
+    #[test]
+    fn enemy_handling_inspection_reports_main_objective_and_tasks_without_planning() {
+        let (mut state, source) = fixture();
+        let id = install_plan(&mut state, source);
+        let objective = state.offensive_plan(id).unwrap().objective_cells.clone();
+        let mut app = app_for(state);
+        app.world_mut()
+            .resource_mut::<ToolbarState>()
+            .activate(ToolbarContext::OffensivePlan);
+        {
+            let mut tool = app.world_mut().resource_mut::<OffensiveTool>();
+            tool.source = Some(source);
+            tool.selected = Some(id);
+        }
+        for policy in [
+            ech_sim::OffensiveEnemyHandling::ObjectivePriority,
+            ech_sim::OffensiveEnemyHandling::Balanced,
+            ech_sim::OffensiveEnemyHandling::ReductionPriority,
+        ] {
+            app.world_mut()
+                .resource_mut::<SimulationResource>()
+                .apply_command(&GameCommand::SetOffensiveEnemyHandling {
+                    issuing_faction: FactionId::SideA,
+                    plan_id: id,
+                    policy,
+                });
+            let before = app.world().resource::<SimulationResource>().state().clone();
+            let work = before.work_diagnostics();
+            app.update();
+            let inspector = &app.world().resource::<OffensiveTool>().inspector;
+            assert!(
+                inspector.contains(&format!("Enemy Handling: {}", enemy_handling_label(policy)))
+            );
+            assert!(inspector.contains("Main objective: 2 fixed cells"));
+            assert!(inspector.contains("Local tasks: 0 contain / 0 reduce"));
+            let revision = app.world().resource::<PreviewCache>().revision;
+            for _ in 0..8 {
+                app.update();
+            }
+            let after = app.world().resource::<SimulationResource>().state();
+            assert_eq!(after, &before);
+            assert_eq!(after.work_diagnostics(), work);
+            assert_eq!(after.offensive_plan(id).unwrap().objective_cells, objective);
+            assert_eq!(app.world().resource::<PreviewCache>().revision, revision);
+        }
     }
 
     #[test]

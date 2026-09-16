@@ -12,6 +12,71 @@ use crate::{
 /// Authoritative movement intent shared by human and future AI callers.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum GameCommand {
+    /// Bounded explicit redistribution; never transfers Battalion command membership.
+    ReconsiderArmyResponsibility {
+        issuing_faction: FactionId,
+        source: FrontLineOrderId,
+    },
+    SetReserveFormation {
+        issuing_faction: FactionId,
+        owner: FormationId,
+        formation: FormationId,
+        designated: bool,
+    },
+    CommitReserveFormation {
+        issuing_faction: FactionId,
+        owner: FormationId,
+        formation: FormationId,
+    },
+    SetCorpsObjective {
+        issuing_faction: FactionId,
+        corps: FormationId,
+        objective_cells: Vec<MicroHexCoord>,
+    },
+    /// Forms an Army through preserved and automatically allocated Corps.
+    FormArmy {
+        issuing_faction: FactionId,
+        subordinate_formations: Vec<FormationId>,
+    },
+    /// Explicit Standard Defence default for new interactive frontage. Legacy creation stays passive.
+    CreateDefensiveFrontLineOrder {
+        issuing_faction: FactionId,
+        commanding_formation: FormationId,
+        edges: Vec<FrontLineEdge>,
+    },
+    CreateFallbackLine {
+        issuing_faction: FactionId,
+        owner: FormationId,
+        source: FrontLineOrderId,
+        cells: Vec<MicroHexCoord>,
+    },
+    EditFallbackLine {
+        issuing_faction: FactionId,
+        plan_id: crate::FallbackPlanId,
+        cells: Vec<MicroHexCoord>,
+    },
+    /// Transactionally replaces current rear intent with a new stable plan ID.
+    SupersedeFallbackLine {
+        issuing_faction: FactionId,
+        plan_id: crate::FallbackPlanId,
+        cells: Vec<MicroHexCoord>,
+    },
+    SetOffensiveEnemyHandling {
+        issuing_faction: FactionId,
+        plan_id: crate::OffensivePlanId,
+        policy: crate::OffensiveEnemyHandling,
+    },
+    SetFallbackExecution {
+        issuing_faction: FactionId,
+        plan_id: crate::FallbackPlanId,
+        action: crate::FallbackAction,
+    },
+    /// Enables/updates retained defence; None releases only its automatic work.
+    SetDefensiveIntent {
+        issuing_faction: FactionId,
+        source: FrontLineOrderId,
+        intent: Option<crate::DefensiveIntent>,
+    },
     SetOffensiveReservePolicy {
         issuing_faction: FactionId,
         plan_id: crate::OffensivePlanId,
@@ -158,6 +223,15 @@ pub enum InvalidWaypointReason {
 /// Explicit deterministic command outcome.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum CommandResult {
+    ArmyResponsibility {
+        source: FrontLineOrderId,
+        changed: bool,
+    },
+    ReserveFormation(crate::ReserveFormationResult),
+    HierarchyRejected(crate::CommandHierarchyRejection),
+    ArmyFormation(crate::ArmyFormationResult),
+    Fallback(crate::FallbackCommandResult),
+    Defensive(crate::DefensiveCommandResult),
     OffensivePlan(crate::OffensivePlanCommandResult),
     DestinationIntentSet {
         unit_id: UnitId,
@@ -523,6 +597,15 @@ impl DestinationIntent {
 /// movement it issued while direct player commands remain explicit overrides.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub enum MovementPlanSource {
+    OperationalReserve {
+        formation: FormationId,
+    },
+    Fallback {
+        plan_id: crate::FallbackPlanId,
+    },
+    DefensiveResponse {
+        source: FrontLineOrderId,
+    },
     #[default]
     Direct,
     GroupArea,

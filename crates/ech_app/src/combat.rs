@@ -1453,9 +1453,10 @@ mod tests {
         )
         .unwrap();
         let edge = state.territorial_boundary(FactionId::SideA).edges()[0];
+        let corps = crate::simulation::create_test_corps(&mut state, FactionId::SideA);
         let order_id = match state.apply_command(&GameCommand::CreateFrontLineOrder {
             issuing_faction: FactionId::SideA,
-            commanding_formation: ech_sim::FormationId::new(102),
+            commanding_formation: corps,
             edges: vec![edge],
         }) {
             ech_sim::CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::Created {

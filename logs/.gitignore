@@ -1,0 +1,3 @@
+# Local build, test, and native-run output. Keep this policy in version control.
+*
+!.gitignore

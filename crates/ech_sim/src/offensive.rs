@@ -35,6 +35,10 @@ impl std::fmt::Display for OffensivePlanId {
 /// objective cell, in stroke order. No projection or route interpretation applies.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct OffensivePlan {
+    /// Optional explicit local participant/anchor snapshot for a bounded
+    /// operational response. None uses ordinary authored frontage allocation.
+    #[serde(default)]
+    pub participant_scope: Option<BTreeMap<crate::UnitId, MicroHexCoord>>,
     pub id: OffensivePlanId,
     pub owner: FormationId,
     pub faction: FactionId,
@@ -43,6 +47,8 @@ pub struct OffensivePlan {
     #[serde(default)]
     pub source_component: Option<crate::FrontComponentId>,
     pub objective_cells: Vec<MicroHexCoord>,
+    #[serde(default)]
+    pub enemy_handling: OffensiveEnemyHandling,
     pub revision: u64,
     pub execution: OffensiveExecution,
 }
@@ -86,6 +92,99 @@ pub struct OffensiveParticipant {
     pub lane: BTreeSet<MicroHexCoord>,
     pub status: OffensiveParticipantStatus,
     pub decision: OffensiveLocalDecision,
+}
+
+/// Local enemy handling never changes the authored objective or combat values.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub enum OffensiveEnemyHandling {
+    ObjectivePriority,
+    #[default]
+    Balanced,
+    ReductionPriority,
+}
+
+/// Versioned bounded locality; geometric separation has no logistical meaning.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EnemyHandlingRules {
+    pub version: u16,
+    pub discovery_radius: u32,
+    pub maximum_group_cells: usize,
+    pub maximum_tasks: usize,
+    pub maximum_rejoin_radius: u32,
+    pub objective_diversion_divisor: usize,
+    pub balanced_maximum_participants: usize,
+    pub negligible_reduction_ratio_percent: u16,
+    pub balanced_reduction_ratio_percent: u16,
+}
+
+impl Default for EnemyHandlingRules {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            discovery_radius: 2,
+            maximum_group_cells: 7,
+            maximum_tasks: 2,
+            maximum_rejoin_radius: 2,
+            objective_diversion_divisor: 3,
+            balanced_maximum_participants: 2,
+            negligible_reduction_ratio_percent: 400,
+            balanced_reduction_ratio_percent: 175,
+        }
+    }
+}
+
+/// Monotonic identity scoped by the owning OffensivePlanId.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+pub struct OffensiveLocalTaskId(pub u64);
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum OffensiveLocalTaskKind {
+    Contain,
+    Reduce,
+}
+
+/// Temporary subordinate work; the main participant objective and lane stay intact.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct OffensiveLocalTask {
+    pub id: OffensiveLocalTaskId,
+    pub kind: OffensiveLocalTaskKind,
+    pub component: Option<crate::FrontComponentId>,
+    pub cells: BTreeSet<MicroHexCoord>,
+    pub participants: BTreeSet<crate::UnitId>,
+    pub required_containment_power: u32,
+    pub assigned_containment_power: u32,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct OffensiveLocalTasks {
+    /// Last ended task per participant, retained for native lifecycle diagnosis.
+    #[serde(default)]
+    pub last_completed: BTreeMap<crate::UnitId, OffensiveLocalTaskId>,
+    pub active: BTreeMap<OffensiveLocalTaskId, OffensiveLocalTask>,
+    pub revision: u64,
+    pub(crate) next_id: Option<u64>,
+    /// Friendly local bridges back to immutable main-objective lanes.
+    pub(crate) rejoin_cells: BTreeMap<crate::UnitId, BTreeSet<MicroHexCoord>>,
+}
+
+impl Default for OffensiveLocalTasks {
+    fn default() -> Self {
+        Self {
+            last_completed: BTreeMap::new(),
+            active: BTreeMap::new(),
+            revision: 0,
+            next_id: Some(1),
+            rejoin_cells: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct OffensiveEnemyHandlingSummary {
+    pub containment_tasks: usize,
+    pub reduction_tasks: usize,
+    pub task_participants: usize,
+    pub main_participants: usize,
 }
 
 /// Selection policy only; never a modifier to actual combat resolution.
@@ -164,6 +263,8 @@ pub enum OffensiveDecisionReason {
     ObjectiveSatisfied,
     Removed,
     OperationalReserve,
+    FrontageSafety,
+    RejoiningObjective,
 }
 
 /// Narrow intelligence replacement boundary. Today the sandbox observes all
@@ -197,6 +298,15 @@ pub struct OffensiveLocalDecision {
 /// Retry memory is authoritative. No frame counters or global combat revision.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub(crate) struct OffensivePlannerInputs {
+    #[serde(default)]
+    pub formation_reserves: Vec<(FormationId, u64)>,
+    pub coverage: Option<crate::FrontageCoverageObservation>,
+    #[serde(default)]
+    pub enemy_handling: OffensiveEnemyHandling,
+    #[serde(default)]
+    pub local_task_revision: u64,
+    #[serde(default)]
+    pub rejoin_cells: BTreeMap<crate::UnitId, BTreeSet<MicroHexCoord>>,
     pub posture: OffensivePosture,
     pub reserve_policy: crate::OffensiveReservePolicy,
     pub exploitation_policy: crate::OffensiveExploitationPolicy,
@@ -248,6 +358,11 @@ pub(crate) struct OffensivePlannerCombatInput {
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct OffensiveExecution {
+    #[serde(default)]
+    pub reorganisation: crate::OffensiveReorganisation,
+    /// Duties belong to this offensive controller, never a competing defence.
+    #[serde(default)]
+    pub safety: crate::cohesion::OffensiveFrontageSafety,
     pub phase: OffensiveExecutionPhase,
     pub suspended: Option<OffensivePlanBlockReason>,
     pub participants: Vec<OffensiveParticipant>,
@@ -256,6 +371,8 @@ pub struct OffensiveExecution {
     pub exploitation_policy: crate::OffensiveExploitationPolicy,
     pub reserves: crate::OffensiveReserves,
     pub breakthroughs: crate::OffensiveBreakthroughs,
+    #[serde(default)]
+    pub local_tasks: OffensiveLocalTasks,
     pub planner_revision: u64,
     /// Failed local contacts cannot be recycled through previously holding units.
     /// Only explicit reactivation clears this plan-owned safety latch.
@@ -267,7 +384,7 @@ pub struct OffensiveExecution {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct OffensivePlans {
     pub(crate) records: BTreeMap<OffensivePlanId, OffensivePlan>,
-    by_source: BTreeMap<FrontLineOrderId, OffensivePlanId>,
+    pub(crate) by_source: BTreeMap<FrontLineOrderId, OffensivePlanId>,
     next_id: Option<u64>,
     pub(crate) revision: u64,
     pub(crate) active: BTreeSet<OffensivePlanId>,
@@ -492,6 +609,7 @@ impl GameState {
             self.offensive.records.insert(
                 id,
                 OffensivePlan {
+                    participant_scope: None,
                     id,
                     owner,
                     faction,
@@ -500,11 +618,13 @@ impl GameState {
                         .committed_frontage_topology(source)
                         .and_then(|t| t.primary),
                     objective_cells: cells.to_vec(),
+                    enemy_handling: OffensiveEnemyHandling::default(),
                     revision: 1,
                     execution: OffensiveExecution::default(),
                 },
             );
             self.offensive.by_source.insert(source, id);
+            self.wake_defensive_source(source);
             self.offensive.next_id = value.checked_add(1);
             self.offensive.revision = self.offensive.revision.saturating_add(1);
             Ok(id)
@@ -543,6 +663,7 @@ impl GameState {
                 && plan.objective_cells != cells
             {
                 plan.objective_cells = cells.to_vec();
+                plan.participant_scope = None; // An accepted player edit takes ownership.
                 plan.execution = OffensiveExecution {
                     posture: plan.execution.posture,
                     ..OffensiveExecution::default()
@@ -553,7 +674,12 @@ impl GameState {
             Ok(id)
         })();
         match result {
-            Ok(id) => OffensivePlanCommandResult::Edited(id),
+            Ok(id) => {
+                if let Some(source) = self.offensive_plan(id).map(|p| p.source) {
+                    self.wake_defensive_source(source);
+                }
+                OffensivePlanCommandResult::Edited(id)
+            }
             Err(e) => OffensivePlanCommandResult::Rejected(e),
         }
     }
@@ -571,7 +697,13 @@ impl GameState {
         }
         let source = plan.source;
         self.release_offensive_execution(id);
-        self.offensive.remove_source(source);
+        if self.offensive.by_source.get(&source) == Some(&id) {
+            self.offensive.remove_source(source);
+        } else {
+            self.offensive.records.remove(&id);
+            self.offensive.revision = self.offensive.revision.saturating_add(1);
+        }
+        self.wake_defensive_source(source);
         OffensivePlanCommandResult::Deleted(id)
     }
 
@@ -719,17 +851,24 @@ mod tests {
 
     #[test]
     fn every_current_capable_echelon_uses_one_plan_and_execution_model_and_invalid_owners_reject() {
-        let scenario = build_provisional_scenario(
+        let mut scenario = build_provisional_scenario(
             generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap(),
         )
         .unwrap();
+        assert!(matches!(
+            scenario.apply_command(&GameCommand::FormArmy {
+                issuing_faction: FactionId::SideA,
+                subordinate_formations: [110, 130].map(FormationId::new).to_vec()
+            }),
+            CommandResult::ArmyFormation(crate::ArmyFormationResult::Created { .. })
+        ));
         let owners = scenario
             .oob()
             .definition()
             .formations
             .iter()
             .filter(|f| {
-                f.faction() == FactionId::SideA && f.capabilities().is_independently_commandable()
+                f.faction() == FactionId::SideA && f.capabilities().can_execute_operations()
             })
             .map(|f| (f.id(), f.kind()))
             .collect::<Vec<_>>();
@@ -772,18 +911,35 @@ mod tests {
                 CommandResult::OffensivePlan(OffensivePlanCommandResult::ExecutionChanged(id)),
                 "{kind:?}"
             );
-            assert!(
-                !state
-                    .offensive_plan(id)
-                    .unwrap()
-                    .execution
-                    .participants
-                    .is_empty()
-            );
+            if kind == FormationKind::Army {
+                assert!(
+                    state
+                        .offensive_plan(id)
+                        .unwrap()
+                        .execution
+                        .participants
+                        .is_empty()
+                );
+                assert!(
+                    !state
+                        .army_delegation(order_id)
+                        .unwrap()
+                        .child_objectives
+                        .is_empty()
+                );
+            } else {
+                assert!(
+                    !state
+                        .offensive_plan(id)
+                        .unwrap()
+                        .execution
+                        .participants
+                        .is_empty()
+                );
+            }
             kinds.insert(kind);
         }
         for kind in [
-            FormationKind::Force,
             FormationKind::Army,
             FormationKind::ArmyCorps,
             FormationKind::Division,

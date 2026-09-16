@@ -4,6 +4,7 @@ mod combat;
 mod command_cards;
 mod command_lines;
 mod control_presentation;
+mod defensive;
 mod diagnostics;
 mod frontline;
 mod generated_mesh;
@@ -63,6 +64,7 @@ fn main() {
         .add_plugins(command_cards::CorpsCommandCardsPlugin)
         .add_plugins(frontline::FrontLinePresentationPlugin)
         .add_plugins(offensive::OffensivePresentationPlugin)
+        .add_plugins(defensive::DefensivePresentationPlugin)
         .add_plugins(diagnostics::WorkDiagnosticsPlugin)
         .run();
 }

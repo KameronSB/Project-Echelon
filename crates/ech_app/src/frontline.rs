@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+pub(crate) mod army_sectors;
 pub(crate) mod contact_audit;
 
 use bevy::{ecs::system::SystemParam, prelude::*, window::PrimaryWindow};
@@ -94,11 +95,16 @@ impl Plugin for FrontLinePresentationPlugin {
             .init_resource::<FrontLineLayers>()
             .init_resource::<EffectiveFrontLineCache>()
             .init_resource::<FrontLineRenderCache>()
+            .init_resource::<army_sectors::ArmySectorOverlay>()
             .init_resource::<FrontLineRenderDiagnostics>()
             .init_resource::<contact_audit::FrontContactPresentationAudit>()
             .add_systems(
                 Startup,
-                (setup_front_line_materials, setup_front_line_hover_tooltip),
+                (
+                    setup_front_line_materials,
+                    setup_front_line_hover_tooltip,
+                    army_sectors::setup,
+                ),
             )
             .add_systems(
                 Update,
@@ -128,6 +134,15 @@ impl Plugin for FrontLinePresentationPlugin {
                 PostUpdate,
                 update_front_line_rendering
                     .after(SelectionResolved)
+                    .before(bevy::asset::AssetEventSystems)
+                    .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate)
+                    .before(bevy::camera::visibility::VisibilitySystems::CalculateBounds),
+            )
+            .add_systems(
+                PostUpdate,
+                (army_sectors::update, army_sectors::position_labels)
+                    .chain()
+                    .after(update_front_line_rendering)
                     .before(bevy::asset::AssetEventSystems)
                     .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate)
                     .before(bevy::camera::visibility::VisibilitySystems::CalculateBounds),
@@ -1141,6 +1156,7 @@ fn front_line_responsible_formation(
 
 #[allow(clippy::too_many_arguments)]
 fn handle_front_line_keyboard(
+    defence_panel: Option<Res<crate::defensive::DefensivePanel>>,
     keyboard: Res<ButtonInput<KeyCode>>,
     mut tool: ResMut<FrontLineToolState>,
     mut queue: ResMut<CommandQueue>,
@@ -1148,6 +1164,65 @@ fn handle_front_line_keyboard(
     mut map_tool: ResMut<crate::toolbar::ActiveMapTool>,
     simulation: Res<SimulationResource>,
 ) {
+    if !tool.blocks_map_orders()
+        && let Some(source) = defence_panel
+            .as_ref()
+            .and_then(|p| p.source)
+            .or(tool.selected_order())
+        && let Some(line) = simulation.state().front_line_order(source)
+    {
+        let current = simulation
+            .state()
+            .defensive_operation(source)
+            .map(|r| r.intent);
+        if keyboard.just_pressed(KeyCode::F9)
+            && let Some(record) = simulation.state().defensive_operation(source)
+        {
+            info!(
+                "Project Echelon defence {}: {:?}; threats {:?}; responses {:?}",
+                source, record.intent, record.threats, record.responses
+            );
+        }
+        let mut intent = current.unwrap_or_default();
+        let next = if keyboard.just_pressed(KeyCode::F5) {
+            Some(if current.is_some() {
+                None
+            } else {
+                Some(intent)
+            })
+        } else if current.is_some() && keyboard.just_pressed(KeyCode::F6) {
+            intent.posture = match intent.posture {
+                ech_sim::DefensivePosture::Conservative => ech_sim::DefensivePosture::Balanced,
+                ech_sim::DefensivePosture::Balanced => ech_sim::DefensivePosture::Active,
+                ech_sim::DefensivePosture::Active => ech_sim::DefensivePosture::Conservative,
+            };
+            Some(Some(intent))
+        } else if current.is_some() && keyboard.just_pressed(KeyCode::F7) {
+            intent.reserve_policy = match intent.reserve_policy {
+                ech_sim::OffensiveReservePolicy::Auto => ech_sim::OffensiveReservePolicy::Percent10,
+                ech_sim::OffensiveReservePolicy::Percent10 => {
+                    ech_sim::OffensiveReservePolicy::Percent20
+                }
+                ech_sim::OffensiveReservePolicy::Percent20 => {
+                    ech_sim::OffensiveReservePolicy::Percent30
+                }
+                _ => ech_sim::OffensiveReservePolicy::Auto,
+            };
+            Some(Some(intent))
+        } else if current.is_some() && keyboard.just_pressed(KeyCode::F8) {
+            intent.counterattacks = !intent.counterattacks;
+            Some(Some(intent))
+        } else {
+            None
+        };
+        if let Some(intent) = next {
+            queue.push(GameCommand::SetDefensiveIntent {
+                issuing_faction: line.owning_faction(),
+                source,
+                intent,
+            });
+        }
+    }
     if tool.selected_component.is_some_and(|component| {
         tool.selected_order
             .and_then(|id| simulation.state().last_committed_frontage_presentation(id))
@@ -1208,7 +1283,7 @@ fn cycle_front_component(
 
 pub(crate) fn formation_is_eligible(record: &ech_sim::FormationRecord) -> bool {
     record.is_active()
-        && record.capabilities().is_independently_commandable()
+        && record.capabilities().can_execute_operations()
         && (record.hq_unit().is_some() || record.command_host().is_some())
 }
 
@@ -1217,7 +1292,7 @@ fn confirm_front_line(tool: &mut FrontLineToolState, queue: &mut CommandQueue) {
         return;
     };
     let command = match tool.mode {
-        ToolMode::Create => GameCommand::CreateFrontLineOrder {
+        ToolMode::Create => GameCommand::CreateDefensiveFrontLineOrder {
             issuing_faction: faction,
             commanding_formation: formation,
             edges: tool.preview.clone(),
@@ -1281,10 +1356,9 @@ pub(crate) fn front_line_participation_command(
         .oob()
         .formation(order.commanding_formation())
         .is_none_or(|owner| owner.kind() != FormationKind::ArmyCorps)
-        || state
+        || !state
             .front_line_eligible_subordinates(order_id)
-            .binary_search(&formation)
-            .is_err()
+            .contains(&formation)
     {
         return None;
     }
@@ -2034,10 +2108,13 @@ fn update_front_line_rendering(
                         .copied()
                         .flatten()
                         .unwrap_or(FrontLineCoverageLevel::Red);
-                    grouped
-                        .entry(coverage_layer(coverage))
-                        .or_default()
-                        .extend(segments.iter().copied());
+                    // Army has no Battalion roster: its child Corps supply coverage.
+                    if simulation.state().army_delegation(order.id()).is_none() {
+                        grouped
+                            .entry(coverage_layer(coverage))
+                            .or_default()
+                            .extend(segments.iter().copied());
+                    }
                     if tool.selected_order == Some(order.id()) {
                         if projections
                             .entries
@@ -3057,6 +3134,42 @@ mod tests {
         .unwrap()
     }
 
+    #[test]
+    fn defensive_keyboard_queues_intent_without_mutating_simulation() {
+        let mut state = state();
+        let edges = four_edge_boundary_chain(&state);
+        let source = create_front_line(&mut state, edges);
+        let before = state.clone();
+        let mut app = App::new();
+        app.insert_resource(SimulationResource::new(state))
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<CommandQueue>()
+            .init_resource::<FrontLineToolState>()
+            .init_resource::<crate::toolbar::ToolbarState>()
+            .init_resource::<crate::toolbar::ActiveMapTool>()
+            .add_systems(Update, handle_front_line_keyboard);
+        app.world_mut()
+            .resource_mut::<FrontLineToolState>()
+            .selected_order = Some(source);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::F5);
+        app.update();
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
+        let commands = app.world_mut().resource_mut::<CommandQueue>().drain();
+        assert_eq!(
+            commands,
+            vec![GameCommand::SetDefensiveIntent {
+                issuing_faction: FactionId::SideA,
+                source,
+                intent: Some(ech_sim::DefensiveIntent::default()),
+            }]
+        );
+    }
+
     fn boundary_edge_midpoint(state: &ech_sim::GameState, edge: FrontLineEdge) -> Vec2 {
         let segment = front_line_world_edge(state, edge, 0.0)
             .expect("a territorial-boundary edge has presentation geometry");
@@ -3196,10 +3309,11 @@ mod tests {
     }
 
     fn create_corps_front_line(state: &mut ech_sim::GameState) -> FrontLineOrderId {
+        let corps = crate::simulation::create_test_corps(state, FactionId::SideA);
         let edges = four_edge_boundary_chain(state);
         match state.apply_command(&GameCommand::CreateFrontLineOrder {
             issuing_faction: FactionId::SideA,
-            commanding_formation: FormationId::new(102),
+            commanding_formation: corps,
             edges,
         }) {
             ech_sim::CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::Created {
@@ -3574,7 +3688,7 @@ mod tests {
         confirm_front_line(&mut tool, &mut queue);
         assert!(matches!(
             queue.drain().as_slice(),
-            [GameCommand::CreateFrontLineOrder { commanding_formation, edges, .. }]
+            [GameCommand::CreateDefensiveFrontLineOrder { commanding_formation, edges, .. }]
                 if *commanding_formation == FormationId::new(110) && edges == &vec![edge]
         ));
     }
@@ -3895,9 +4009,10 @@ mod tests {
     fn corps_frontline_assignment_inverts_only_eligible_direct_subordinate() {
         let mut state = state();
         let edge = state.territorial_boundary(FactionId::SideA).edges()[0];
+        let corps = crate::simulation::create_test_corps(&mut state, FactionId::SideA);
         let order_id = match state.apply_command(&GameCommand::CreateFrontLineOrder {
             issuing_faction: FactionId::SideA,
-            commanding_formation: FormationId::new(102),
+            commanding_formation: corps,
             edges: vec![edge],
         }) {
             ech_sim::CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::Created {
@@ -3933,7 +4048,10 @@ mod tests {
                 &state,
                 order_id,
                 coordinate,
-                &[(ech_sim::UnitId::new(1091), FormationId::new(102))],
+                &[(
+                    state.oob().formation(corps).unwrap().hq_unit().unwrap(),
+                    corps
+                )],
                 &mut cycle,
             ),
             None,
@@ -3975,9 +4093,10 @@ mod tests {
     fn stacked_assignment_hqs_cycle_in_stable_order_and_wrap() {
         let mut state = state();
         let edge = state.territorial_boundary(FactionId::SideA).edges()[0];
+        let corps = crate::simulation::create_test_corps(&mut state, FactionId::SideA);
         let order_id = match state.apply_command(&GameCommand::CreateFrontLineOrder {
             issuing_faction: FactionId::SideA,
-            commanding_formation: FormationId::new(102),
+            commanding_formation: corps,
             edges: vec![edge],
         }) {
             ech_sim::CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::Created {
@@ -4141,9 +4260,10 @@ mod tests {
     fn migrated_corps_frontline_updates_render_hit_hover_without_reselection() {
         let (_, _, reference) = captured_single_edge_fixture();
         let mut initial = state();
+        let corps = crate::simulation::create_test_corps(&mut initial, FactionId::SideA);
         let order_id = match initial.apply_command(&GameCommand::CreateFrontLineOrder {
             issuing_faction: FactionId::SideA,
-            commanding_formation: FormationId::new(102),
+            commanding_formation: corps,
             edges: vec![reference],
         }) {
             ech_sim::CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::Created {
@@ -4972,7 +5092,8 @@ mod tests {
         tool.cancel();
         assert!(!tool.begin_create(&state, FormationId::new(10001)));
         assert!(!tool.begin_create(&state, FormationId::new(110)));
-        assert!(tool.begin_create(&state, FormationId::new(102)));
+        assert!(!tool.begin_create(&state, FormationId::new(100)));
+        assert!(tool.begin_create(&state, FormationId::new(130)));
     }
 
     #[test]
@@ -5019,9 +5140,9 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(output.contains("A Corps Front (Corps)"));
+        assert!(output.contains("A Corps 1 Front (Corps)"));
         assert!(output.contains("Sector:"));
-        assert!(output.contains("Command: A Corps →"));
+        assert!(output.contains("Command: A Corps 1 →"));
         assert_ne!(first_formation, second_formation);
         assert_eq!(state, before, "hover derivation is presentation-only");
 

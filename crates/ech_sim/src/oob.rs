@@ -71,15 +71,30 @@ pub enum HeadquartersRequirement {
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct FormationCapabilities {
     independently_commandable: bool,
+    #[serde(default)]
+    container_only: bool,
 }
 
 impl FormationCapabilities {
     pub const ORGANIC: Self = Self {
         independently_commandable: false,
+        container_only: false,
     };
     pub const INDEPENDENTLY_COMMANDABLE: Self = Self {
         independently_commandable: true,
+        container_only: false,
     };
+
+    /// An independent command context/HQ without ordinary operational execution.
+    pub const COMMAND_CONTAINER: Self = Self {
+        independently_commandable: true,
+        container_only: true,
+    };
+
+    #[must_use]
+    pub const fn can_execute_operations(self) -> bool {
+        self.independently_commandable && !self.container_only
+    }
 
     #[must_use]
     pub const fn is_independently_commandable(self) -> bool {
@@ -303,6 +318,7 @@ pub struct OperationalAssignment {
 /// Typed deterministic rejection from narrow runtime Corps creation.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum CorpsCreationRejection {
+    OperationalConflict(FormationId),
     TooFewFormations {
         minimum: usize,
         actual: usize,
@@ -322,7 +338,7 @@ pub enum CorpsCreationRejection {
         formation: FormationId,
         kind: FormationKind,
     },
-    NoCommonAdministrativeArmy,
+    NoCommonAdministrativeCommand,
     MissingCommandHost,
     UnitIdExhausted,
     NoHeadquartersPlacement,
@@ -331,7 +347,7 @@ pub enum CorpsCreationRejection {
     OperationalAssignmentIdExhausted,
     OperationalSequenceExhausted,
     AdministrativeDisplaySlotExhausted {
-        parent: FormationId,
+        parent: Option<FormationId>,
     },
     InvalidResultingOrderOfBattle,
 }
@@ -1114,8 +1130,17 @@ fn validate_structure(
                 for &child in direct {
                     if !matches!(
                         records[child].kind,
-                        FormationKind::ArmyGroup | FormationKind::Army | FormationKind::Division
-                    ) {
+                        FormationKind::ArmyGroup
+                            | FormationKind::Army
+                            | FormationKind::ArmyCorps
+                            | FormationKind::Division
+                    ) && !(matches!(
+                        records[child].kind,
+                        FormationKind::Brigade
+                            | FormationKind::Regiment
+                            | FormationKind::AdHocGroup
+                    ) && records[child].capabilities.is_independently_commandable())
+                    {
                         return Err(OobValidationError::InvalidAdministrativeChildKind {
                             formation: record.id,
                             child: records[child].id,
@@ -1143,14 +1168,16 @@ fn validate_structure(
                         FormationKind::ArmyCorps => child_record.kind == FormationKind::Division,
                         _ => false,
                     };
-                    let independent_subordinate =
-                        matches!(
+                    let independent_subordinate = record.kind == FormationKind::ArmyCorps
+                        && matches!(
                             child_record.kind,
                             FormationKind::Division
                                 | FormationKind::Brigade
                                 | FormationKind::Regiment
                                 | FormationKind::BattalionFormation
-                        ) && child_record.capabilities.is_independently_commandable();
+                                | FormationKind::AdHocGroup
+                        )
+                        && child_record.capabilities.is_independently_commandable();
                     if !normal_child && !independent_subordinate {
                         return Err(OobValidationError::InvalidAdministrativeChildKind {
                             formation: record.id,
@@ -1191,6 +1218,14 @@ fn validate_assignments(
                 "unknown operational parent",
             ));
         };
+        if definition.formations[parent].kind == FormationKind::Army
+            && definition.formations[assignee].kind != FormationKind::ArmyCorps
+        {
+            return Err(OobValidationError::InvalidOperationalAssignment(
+                assignment.assignment_id,
+                "Army operational children must be Corps",
+            ));
+        }
         if assignee == parent {
             return Err(OobValidationError::InvalidOperationalAssignment(
                 assignment.assignment_id,

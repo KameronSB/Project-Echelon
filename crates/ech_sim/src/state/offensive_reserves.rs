@@ -86,7 +86,9 @@ impl GameState {
             .iter()
             .zip(&planner.units)
             .map(|(p, input)| {
-                let eligible = input.member
+                let eligible = !self.coherent_reserve_holds(p.unit_id)
+                    && self.reserve_authority_permits(plan.owner, p.unit_id)
+                    && input.member
                     && input.organised
                     && !matches!(
                         p.status,
@@ -115,6 +117,13 @@ impl GameState {
                     committed: execution.breakthroughs.is_committed(p.unit_id)
                         || execution.breakthroughs.is_halted(p.unit_id),
                     selectable: eligible
+                        && !execution.safety.holds.contains_key(&p.unit_id)
+                        && !execution
+                            .local_tasks
+                            .active
+                            .values()
+                            .any(|task| task.participants.contains(&p.unit_id))
+                        && !execution.local_tasks.rejoin_cells.contains_key(&p.unit_id)
                         && !execution
                             .breakthroughs
                             .commitments

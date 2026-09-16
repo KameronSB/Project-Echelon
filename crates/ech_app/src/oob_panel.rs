@@ -619,6 +619,10 @@ fn flatten_rows(
         })
         .map(|record| (record.id(), 0usize))
         .collect::<Vec<_>>();
+    stack.sort_by_key(|(id, _)| {
+        oob.formation(*id)
+            .map(|f| (f.faction(), f.display_slot(), *id))
+    });
     stack.reverse();
     while let Some((id, depth)) = stack.pop() {
         let Some(record) = oob.formation(id) else {
@@ -831,11 +835,7 @@ mod tests {
             generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap(),
         )
         .unwrap();
-        let expanded = BTreeSet::from([
-            FormationId::new(100),
-            FormationId::new(101),
-            FormationId::new(102),
-        ]);
+        let expanded = BTreeSet::new();
         assert_eq!(
             flatten_rows(
                 state.oob(),
@@ -848,14 +848,16 @@ mod tests {
             .map(|row| row.formation)
             .collect::<Vec<_>>(),
             vec![
-                FormationId::new(100),
-                FormationId::new(101),
-                FormationId::new(102),
                 FormationId::new(110),
                 FormationId::new(130),
-                FormationId::new(112),
+                FormationId::new(140),
                 FormationId::new(115),
-                FormationId::new(200)
+                FormationId::new(112),
+                FormationId::new(210),
+                FormationId::new(230),
+                FormationId::new(240),
+                FormationId::new(215),
+                FormationId::new(212),
             ]
         );
         assert_eq!(
@@ -930,11 +932,7 @@ mod tests {
         .unwrap();
         let rows = flatten_rows(
             state.oob(),
-            &BTreeSet::from([
-                FormationId::new(100),
-                FormationId::new(101),
-                FormationId::new(102),
-            ]),
+            &BTreeSet::from([FormationId::new(100)]),
             OobViewMode::Command,
             ech_sim::SimTick::ZERO,
             None,
@@ -964,12 +962,7 @@ mod tests {
         .unwrap();
         let rows = flatten_rows(
             state.oob(),
-            &BTreeSet::from([
-                FormationId::new(100),
-                FormationId::new(101),
-                FormationId::new(102),
-                FormationId::new(110),
-            ]),
+            &BTreeSet::from([FormationId::new(110)]),
             OobViewMode::Detailed,
             ech_sim::SimTick::ZERO,
             None,
@@ -977,17 +970,19 @@ mod tests {
         assert_eq!(
             rows.iter().map(|row| row.formation).collect::<Vec<_>>(),
             vec![
-                FormationId::new(100),
-                FormationId::new(101),
-                FormationId::new(102),
                 FormationId::new(110),
                 FormationId::new(111),
                 FormationId::new(113),
                 FormationId::new(114),
                 FormationId::new(130),
-                FormationId::new(112),
+                FormationId::new(140),
                 FormationId::new(115),
-                FormationId::new(200),
+                FormationId::new(112),
+                FormationId::new(210),
+                FormationId::new(230),
+                FormationId::new(240),
+                FormationId::new(215),
+                FormationId::new(212),
             ]
         );
     }
@@ -1001,11 +996,7 @@ mod tests {
         let simulation = SimulationResource::new(state);
         let rows = flatten_rows(
             simulation.state().oob(),
-            &BTreeSet::from([
-                FormationId::new(100),
-                FormationId::new(101),
-                FormationId::new(102),
-            ]),
+            &BTreeSet::from([FormationId::new(100)]),
             OobViewMode::Command,
             ech_sim::SimTick::ZERO,
             None,

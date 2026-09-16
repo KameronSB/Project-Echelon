@@ -207,6 +207,62 @@ impl GameState {
         }
     }
 
+    /// A delegated child inherits only its exact ordinary parent contact span.
+    /// Complete admission and stable primary lineage are identical to ordinary topology;
+    /// no local discovery may extend ownership across a sibling boundary.
+    pub(crate) fn rebuild_delegated_frontage_topology(
+        &self,
+        order_id: FrontLineOrderId,
+        projection: &EffectiveFrontLineResult,
+        previous: &EffectiveFrontageTopology,
+        audit: &mut FrontContactAudit,
+    ) -> EffectiveFrontageTopology {
+        self.record_work(crate::WorkMetric::FrontTopologyRebuilds, 1);
+        let mut next = previous.clone();
+        if previous.policy_version != TOPOLOGY_POLICY_VERSION {
+            next.unresolved = Some(
+                EffectiveFrontLineUnresolvedReason::UnsupportedTopologyPolicy(
+                    previous.policy_version,
+                ),
+            );
+            next.primary = None;
+            next.components.clear();
+            next.responsibilities.clear();
+            next.sectors.clear();
+            next.generation = next.generation.saturating_add(1);
+            return next;
+        }
+        next.unresolved = projection.unresolved_reason();
+        let Some(edges) = projection.edges() else {
+            next.primary = None;
+            next.components.clear();
+            next.responsibilities.clear();
+            next.sectors.clear();
+            if next != *previous {
+                next.generation = next.generation.saturating_add(1);
+            }
+            return next;
+        };
+        let mut component = component_from_chain(edges);
+        anchor_component(self, &mut component);
+        let Some(candidates) = admit_generation(self, order_id, &mut next, vec![component], audit)
+        else {
+            return next;
+        };
+        let mut history = previous.clone();
+        if history.components.is_empty() {
+            history.components = history.continuation.clone();
+            history.primary = history.continuation_primary;
+        }
+        assign_lineage_with_source(self, &history, &mut next, candidates, true);
+        if next.unresolved.is_none() {
+            next.continuation = next.components.clone();
+            next.continuation_primary = next.primary;
+            next.commit_contact_frontier();
+        }
+        next
+    }
+
     pub(crate) fn rebuild_frontage_topology(
         &self,
         order_id: FrontLineOrderId,

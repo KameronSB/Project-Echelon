@@ -1,0 +1,172 @@
+//! Incremental direct-child reduction. Graph rebuilding is a structural event.
+use super::*;
+use crate::{OffensiveLifecycle, OperationalSummary};
+
+impl GameState {
+    pub fn operational_summary(&self, formation: FormationId) -> Option<&OperationalSummary> {
+        self.command.summaries.get(&formation)
+    }
+
+    pub(super) fn refresh_command_graph(&mut self) {
+        if self.command.graph_revision == Some(self.operational_membership_revision) {
+            return;
+        }
+        self.command.children.clear();
+        self.command.parents.clear();
+        self.command.unit_formations.clear();
+        for record in self.oob.formations() {
+            self.command.dirty.insert(record.id());
+            if let Some(parent) = self.oob.effective_parent(record.id(), self.clock.elapsed()) {
+                self.command.parents.insert(record.id(), parent.id());
+                self.command
+                    .children
+                    .entry(parent.id())
+                    .or_default()
+                    .push(record.id());
+            }
+            if let Some(unit) = record.unit() {
+                self.command.unit_formations.insert(unit, record.id());
+            }
+        }
+        self.command.depths.clear();
+        for record in self.oob.formations() {
+            let mut cursor = record.id();
+            let mut depth = 0;
+            while let Some(parent) = self.command.parents.get(&cursor) {
+                cursor = *parent;
+                depth += 1;
+            }
+            self.command.depths.insert(record.id(), depth);
+        }
+        self.command
+            .summaries
+            .retain(|id, _| self.oob.formation(*id).is_some());
+        self.command.graph_revision = Some(self.operational_membership_revision);
+    }
+
+    pub(super) fn note_command_unit_changes(&mut self, units: &[UnitId]) {
+        for id in units {
+            if let Some(formation) = self.command.unit_formations.get(id) {
+                self.command.dirty.insert(*formation);
+            }
+            if let Some(formation) = self.command.reserve_by_unit.get(id) {
+                self.command.reserve_pending.insert(*formation);
+            }
+        }
+    }
+
+    pub(super) fn dirty_command_source(&mut self, source: FrontLineOrderId) {
+        if self.command.graph_revision.is_none() {
+            return;
+        }
+        if let Some(line) = self.front_line_orders.get(&source) {
+            self.command.dirty.insert(line.commanding_formation());
+        }
+    }
+
+    pub(super) fn refresh_operational_summaries(&mut self) {
+        // Deepest dirty nodes first; a parent is visited only after its children.
+        let mut pending = std::mem::take(&mut self.command.dirty)
+            .into_iter()
+            .map(|id| {
+                (
+                    Reverse(self.command.depths.get(&id).copied().unwrap_or(0)),
+                    id,
+                )
+            })
+            .collect::<BTreeSet<_>>();
+        while let Some((_, id)) = pending.pop_first() {
+            let Some(record) = self.oob.formation(id) else {
+                continue;
+            };
+            let mut summary = OperationalSummary::default();
+            if let Some(unit) = record.unit().and_then(|u| self.unit(u)) {
+                self.record_work(crate::WorkMetric::CommandSummaryUnits, 1);
+                summary.power = if unit_represents_manoeuvre_strength(unit) {
+                    u64::from(aggregate_combat_value(&self.units, &[unit.id()], false))
+                } else {
+                    0
+                };
+                summary.ready_power =
+                    if self.offensive_ready(unit.id(), crate::OffensivePosture::Balanced) {
+                        summary.power
+                    } else {
+                        0
+                    };
+                summary.line_units = usize::from(unit.is_organised_combat_unit());
+                summary.anchor = Some(unit.position());
+                if self.coherent_reserve_holds(unit.id()) {
+                    summary.reserve_power = summary.ready_power;
+                }
+            } else {
+                let children = self
+                    .command
+                    .children
+                    .get(&id)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                for child in children {
+                    self.record_work(crate::WorkMetric::CommandSummaryChildren, 1);
+                    if let Some(s) = self.command.summaries.get(child) {
+                        summary.line_units += s.line_units;
+                        summary.power = summary.power.saturating_add(s.power);
+                        summary.ready_power = summary.ready_power.saturating_add(s.ready_power);
+                        summary.reserve_power =
+                            summary.reserve_power.saturating_add(s.reserve_power);
+                        summary.frontage += s.frontage;
+                        summary.critical_gaps += s.critical_gaps;
+                        summary.coverage_gaps += s.coverage_gaps;
+                        summary.coverage_required_power += s.coverage_required_power;
+                        summary.coverage_assigned_power += s.coverage_assigned_power;
+                        summary.thin += s.thin;
+                        summary.anchor = summary.anchor.or(s.anchor);
+                    }
+                }
+            }
+            if let Some(source) = self.front_line_by_formation.get(&id).copied() {
+                if !self.is_army(id) {
+                    if let Some(coverage) = self.frontage_coverage_observation(source) {
+                        summary.frontage = coverage.windows.len();
+                        summary.coverage_required_power =
+                            coverage.windows.iter().map(|w| w.required_power).sum();
+                        summary.coverage_assigned_power =
+                            coverage.windows.iter().map(|w| w.assigned_power).sum();
+                        summary.critical_gaps =
+                            coverage.count(crate::FrontageCoverageCondition::CriticalGap);
+                        summary.thin = coverage.count(crate::FrontageCoverageCondition::Thin);
+                        summary.coverage_gaps = summary.critical_gaps
+                            + coverage.count(crate::FrontageCoverageCondition::Gap);
+                    }
+                    if let Some(defence) = self.defensive_operation(source) {
+                        summary.reserve_power = defence.reserve_available_power;
+                    }
+                }
+                summary.fallback_phase = self.fallback_for_source(source).map(|p| p.phase);
+                if let Some(plan) = self.offensive_plan_for_source(source) {
+                    summary.objective_complete =
+                        plan.execution.phase == crate::OffensiveExecutionPhase::Completed;
+                    summary.lifecycle = plan.execution.reorganisation.lifecycle;
+                } else {
+                    summary.lifecycle = OffensiveLifecycle::Ready;
+                }
+            }
+            summary.revision = self.command.summaries.get(&id).map_or(0, |s| s.revision);
+            if self.command.summaries.get(&id) == Some(&summary) {
+                continue;
+            }
+            summary.revision = summary.revision.saturating_add(1);
+            self.command.summaries.insert(id, summary);
+            if let Some(parent) = self.command.parents.get(&id).copied() {
+                pending.insert((
+                    Reverse(self.command.depths.get(&parent).copied().unwrap_or(0)),
+                    parent,
+                ));
+                if self.is_army(parent)
+                    && let Some(source) = self.front_line_by_formation.get(&parent)
+                {
+                    self.command.army_pending.insert(*source);
+                }
+            }
+        }
+    }
+}

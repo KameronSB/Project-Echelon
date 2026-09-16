@@ -1,5 +1,47 @@
 # Prototype scope
 
+V1.3 includes explicit Army formation with mandatory Corps, stable strength/locality allocation, Army operational delegation, bounded Corps objectives, capable formation reserve designation, Critical-gap priority and explanations, and offensive reorganisation on the retained objective. Each side gains one standard Division. See the [V1.3 report](operational-command-reserve-v1.3.md) for boundaries and verification; these additions supersede the earlier Army exclusions below.
+
+## Operational Cohesion V1.2
+
+The slice now includes bounded actual-coverage observations and local gap duties,
+reserve targets subordinate to minimum coverage, and event-driven reintegration
+after temporary ownership ends. Existing fallback lines support forgiving map
+selection and transactional successor plans; relevant local changes can suspend
+compromised destinations and routes. Per-offensive-plan Enemy Handling controls
+bounded containment/reduction tasks without replacing the main objective.
+
+These additions preserve committed topology, capability-based authority, manual
+queues and existing movement/combat. They introduce no logistical isolation,
+surrender, strategic pocket doctrine or global idle-unit planning. The original
+playtest state was not supplied, so specific visual holes are not claimed to have
+been reproduced. See the [V1.2 guide and report](operational-cohesion-v1.2.md).
+
+## Defensive Operations V1.1
+
+The slice includes the V1 retained threats, physical reserves, reinforcement,
+arrival-before-relief rotation and scoped counterattacks. V1.1 adds mouse controls,
+Standard Defence for new interactive frontage, Hold / Preserve Line policy,
+local continuity observations, corridor-widening/restoration counterattacks,
+and parent-owned coordinated fallback positions with physical staged movement.
+
+Fallback authority follows the owning FormationId and current operational
+responsibility. Participant snapshots do not absorb later attachments. There is
+one parent plan with ordered subordinate segments, with manual orders and player
+offensives retaining priority. The existing HQ solver follows established rear
+responsibility. Contact topology and territorial capture remain independent.
+
+This first version admits fallback only for a resolved single component and
+stops at frontage-owner authority: no subordinate approval/negotiation framework.
+Automatic candidates are at most two cells deep; larger manual lines remain
+bounded. Logistics, supply isolation, surrender, strategic retreat, sophisticated
+bounding doctrine and networking remain excluded. See the
+[V1.1 guide and report](defensive-operations-v1.1.md).
+
+The earlier topology/offensive milestone descriptions below retain their original
+scope; the explicit defensive-operation extension supersedes their blanket
+statements excluding defensive AI and planned withdrawal.
+
 ## Frontage Topology V1
 
 Earlier stabilisation added passive selected-front coverage audits (`F3`, exact edge dump
@@ -36,7 +78,7 @@ mechanics. See the [completion report](frontage-topology-v1-completion-report.md
   receive bounded local defensive cohorts and component-relative subordinate
   sectors through the existing friendly-only deployment engine. Unavailable
   strength can leave a component uncovered; manual and offensive ownership take
-  priority. No pocket-reduction or defensive-counterattack AI is added.
+  priority. The topology milestone itself adds no pocket-reduction or defensive-counterattack AI.
 - Offensive plans bind their primary component identity. Secondary contact cells
   cannot become automatic attack, advance or exploitation targets. Invalid primary
   continuation suspends safely; objectives, failed-contact history and breach depth
@@ -77,7 +119,7 @@ See [architecture](architecture.md#effective-frontage-topology) and the
 - An authoritative `MicroHexMap` in `ech_core`, with unique coordinate ownership, stable iteration, absent-coordinate lookup, minimal terrain classes, traversability, and integer fixed-point elevation.
 - A deterministic `ech_core` synthetic generator for the existing radius-10, 331-tile demonstration map.
 - A pure-Rust `ech_sim` crate containing stable unit and formation IDs, two provisional faction IDs, one small provisional movement profile, validated deterministic unit storage, bounded sorted authoritative occupancy stacks, and a flat authoritative OOB.
-- A deterministic provisional scenario per faction with two standard Infantry Divisions, each containing three three-Battalion manoeuvre Regiments (`3 × 3 = 9`), one separate independently commandable three-Battalion Regiment, one independently commandable four-Battalion Brigade formed from two two-Battalion Regiments, one scenario Corps, one Army, and one Force. The independent Regiment, Brigade, both Divisions, and Corps each have a distinct physical movable HQ. Each faction therefore has twenty-five combat Battalions and five HQs. Nine/four describe available prototype manoeuvre strength rather than permanent all-forward layouts; HQs do not count, and support elements are not yet modelled.
+- A deterministic provisional scenario per faction with three independent standard nine-Battalion Infantry Divisions, a four-Battalion independent Brigade and a three-Battalion independent Regiment. These five root formations own physical HQs, giving thirty-four combat Battalions and five HQs per faction. No Force, Army or Corps grouping or HQ is pre-created. Player commands create Corps or form an Army with required Corps before higher-command operational intent is assigned.
 - Contiguous canonical formation records, private dense parent/child caches, stable-ID lookup, deterministic hierarchy traversal, a UnitId-to-leaf index, and no pointer graph or Bevy types.
 - A central serializable structural policy with provisional regiment, brigade, and division limits; comprehensive ID, parent, cycle, faction, unit, HQ, display-slot, and structure validation.
 - A serializable independent-command capability separate from formation echelon, plus validated operational assignments with inclusive effective/expiry ticks, unique active parentage, deterministic resolution, and preserved administrative membership. One narrow transactional `CreateCorps` command accepts canonical sorted stable formation IDs, allocates a stable runtime Corps plus its own stable physical HQ `UnitId`, prefers a deterministic friendly traversable capacity-safe rear coordinate in the Corps band, falls back to stable subordinate-HQ centrality when no boundary/rear candidate exists, and makes the selected formations direct operational children without changing their administrative parents or consuming their HQs. Rejections leave no leaked formation, HQ, assignment, or card.
@@ -163,7 +205,7 @@ See [architecture](architecture.md#effective-frontage-topology) and the
 - Normal adjacent attack admission, estimation, shared combat, SupportOnly behavior, movement and capture remain authoritative. Temporary commitment saturation waits. Failure/unsafe connection/depth/source/manual/member/lifecycle transitions stop matching actions with typed reasons and preserve shared-combat index integrity. A neighbouring breach never clears a failed frontal contact latch.
 - Local consumed-input equality suppresses reserve/breach/exploitation work in settled intervals. New work counters and selected-plan diagnostics are read-only observations. Stable identities, responsibility snapshots, integer rules and authoritative historical inputs preserve multiplayer and future ad-hoc compatibility without networking or formation creation.
 - Both Front Line and Offensive Line use the same pure-Rust exact-identity loop erasure during provisional drawing. Retracing removes the suffix, `A-B-C-D-E-F-C` becomes `A-B-C`, and drawing continues from C. Confirm submits canonical geometry; cancel preserves the original. Effective projection and final authoritative validators remain separate and unchanged.
-- No deep pursuit, strategic analysis, encirclement/pocket logic, counterattack AI, new combat/retreat rules, reconnaissance overhaul, supply, save/load or replay is implemented. Native pointer feel, compact UI appearance and sustained graphical responsiveness still require manual playtesting.
+- No deep pursuit, strategic analysis, encirclement/pocket logic, broader counterattack AI, new combat/retreat rules, reconnaissance overhaul, supply, save/load or replay is implemented. Native pointer feel, compact UI appearance and sustained graphical responsiveness still require manual playtesting.
 
 ## V3 stabilisation and operational observation
 
@@ -190,7 +232,7 @@ work counts and settled behavior. See [the report](offensive-v3-stabilisation-re
 
 ## Deferred and out of scope
 
-- General runtime OOB editing, arbitrary operational reassignment, assignment of unrelated/non-direct formations to a line, runtime Army or Army Group creation, arbitrary ad hoc command-group creation, Corps deletion/management, command effects/range, independent player support-attack orders, player withdrawal, joint ownership, advanced offensive/battle-plan automation beyond coordinated local execution v2, detailed frontage combat effects, smooth interpolation, alternating turns, zones of control, roads/rail, weather modifiers, objectives, equipment inventories, supply, AI, economics, technology, and diplomacy. Move-to-contact remains a per-unit/group-area execution primitive for explicit geographic destinations, composed by bounded local formation coordination without general operational/strategic AI. Only narrow selected-formation-to-Corps creation and direct-subordinate participation on that Corps's own line are implemented.
+- General runtime OOB editing, arbitrary operational reassignment, assignment of unrelated/non-direct formations to a line, runtime Army Group creation, arbitrary ad hoc command-group creation, Corps deletion/management, command effects/range, independent player support-attack orders, player withdrawal, joint ownership, advanced offensive/battle-plan automation beyond coordinated local execution v2, detailed frontage combat effects, smooth interpolation, alternating turns, zones of control, roads/rail, weather modifiers, objectives, equipment inventories, supply, AI, economics, technology, and diplomacy. Move-to-contact remains a per-unit/group-area execution primitive for explicit geographic destinations, composed by bounded local formation coordination without general operational/strategic AI. Selected-formation Corps/Army creation, mandatory Army-to-Corps delegation and direct-subordinate participation on a Corps's own line are implemented.
 - Naval and air systems.
 - GIS ingestion, real-world map imports, and map-generation output formats.
 - Physics, a separate UI framework, and third-party picking plugins.
@@ -205,7 +247,7 @@ work counts and settled behavior. See [the report](offensive-v3-stabilisation-re
 - Contextual None-mode gives each selected combat unit a stable destination intent separate from its current movement plan and any combat. Normal accepted right-click replaces its remaining geographic queue; Shift appends, except that a defensive frontline-owned Battalion leg is overridden rather than promoted into the queue. Planning evaluates current authoritative state, commits only the peaceful prefix before first hostile occupancy, and treats hostile-controlled empty terrain as ordinary capturable entry. At live contact it creates or joins the existing indexed `CombatId` exactly once. Victory causes a fresh route search toward the still-current destination from the unit's actual coordinate, after which later appended destinations continue in order. Rejection, attacker failure, cancellation, routing, defeat, or a permanently invalid or unrouteable continuation clears the remaining queue, becomes terminal, and is not retried. Temporary friendly stack-capacity blockage on the current executable leg retains ordinary wait/retry behavior without replanning. Group-area commands allocate independently progressing per-unit intents. Explicit Move remains move-only and replaces destination intent; explicit Attack remains the compatible adjacent-only sorted-snapshot workflow through the same combat rules. HQ contextual/manual/automatic movement remains friendly-control-only and non-capturing; frontline deployment likewise remains friendly-only. Neither creates destination contact or attacks. Generic strategic rerouting, sophisticated battle-plan automation, and AI remain deferred; coordinated offensive execution uses restricted lanes, local estimates/roles and the same contact primitive.
 - The 12h/24h reachability bands are informational only and belong to explicit Move. Explicit replacement and Shift-right-click append commands may target any reachable valid coordinate on the finite loaded map; a contextual destination intent instead owns its finite-map geographic objective and derives each legal leg when processed.
 - Occupancy uses typed stack cost, load, and capacity. The provisional maximum is four same-faction stack points per micro hex; occupants are sorted by stable `UnitId`, hostile co-occupancy is forbidden, and both planning and edge completion check remaining capacity. One centred representative counter prioritises selected, primary, combat, HQ, then stable ID, with a black `load/capacity` badge on a pale backing. The tray exposes every stable occupant.
-- OOB policy values and the Force/Army/Corps hierarchy are provisional scenario data. Each represented independently commandable Regiment/Brigade, Division, and Corps owns a distinct physical HQ; a runtime Corps allocates its own HQ and never borrows a subordinate command host. Force/Army may resolve high-command authority through the physical scenario Corps node. Runtime Corps receive bottom cards and use the same capability-based toolbar/frontline path. Physical HQ automatic positioning is plausible rear movement only, not command range, bonuses, staff, radio, supply, or formation-derived combat effects.
+- OOB policy values and the Force/Army/Corps hierarchy are provisional scenario data. Each represented independently commandable Regiment/Brigade, Division, and Corps owns a distinct physical HQ; a runtime Corps allocates its own HQ and never borrows a subordinate command host. The starting Force owns its existing physical HQ directly. Army and Corps HQs appear only after successful runtime creation. Runtime Corps receive bottom cards and use the same capability-based toolbar/frontline path. Physical HQ automatic positioning is plausible rear movement only, not command range, bonuses, staff, radio, supply, or formation-derived combat effects.
 - The contact-friction penalty (default 8 ticks) and hostile-adjacency index are provisional first-pass rules reused by retreat and advance; their constants and adjacency semantics may change when zones of control are designed.
 - Territorial control is a separate ordered authoritative map keyed by every present coordinate; absent coordinates remain distinct from neutral control. The synthetic scenario uses a documented `q`-axis split. Focused control revision changes only when ownership actually changes, while ordinary movement, group movement, combat advance, and retreat report deterministic structured entry results.
 - A frontline stores stable order/formation IDs, owning faction, creation metadata, and versioned sector intent: the player-authored directed reference chain plus exact canonical boundary-endpoint anchors. Effective geometry is a separate integer-only result over exact shared-edge connectivity and current control. Its authoritative last-valid seed lets the line migrate locally through successive coherent steps without rewriting authored geometry; explicit editing resets the seed to the new intent. The union of seed-local and authored-recovery dependency regions provides focused invalidation for both factions. Exact local contact continuation can preserve a valid open main and secondary components after the single-chain projector rejects a large split or authored-length limit. If both continuation and safe projection fail, the order remains intact, last valid history is retained only for recovery, deployment-derived state is released, and the full authored chain becomes a selectable warning rail. Owner/reference/policy invalidity, ambiguous primary and unsafe local jumps are not repaired with stale geometry. A resolved line never cold-jumps to authored geometry on its first seed-local failure; once unresolved is committed, a later authored-region invalidation may recover through the cold authored projection when that result is safe.
@@ -216,3 +258,9 @@ work counts and settled behavior. See [the report](offensive-v3-stabilisation-re
 - The provisional `1935-01-01 00:00` epoch is a development default; a future scenario definition will supply the starting date and time without replacing the clock architecture.
 - `ech_mapgen` reports that GIS generation is unimplemented and creates no files.
 - Successful automated tests validate geometry and clock invariants but cannot replace visual inspection on every graphics driver and platform.
+
+## V1.3 command/frontage stabilisation
+
+HQ counters derive Regiment `III`, Brigade `X`, Division `XX`, Corps `XXX`, Army `XXXX` and Army Group `XXXXX` markers from authoritative formation kind; Army Group creation remains deferred. Selected Army/Corps overlays show delegated spans, boundaries and stable IDs, with separate DelegationGap and CoverageGap/Critical diagnostics. Explicit bounded sector reconsideration uses Corps summary power and local safety validation; Army never allocates individual Corps Battalions. Coherent reserve inspection exposes owner, state, available power and committed subordinate count.
+
+Army ordinary delegation currently requires one resolved open component. Pending/unresolved/multi-component responsibility is labelled incomplete, and fallback relinquishment is respected. This work adds no continuous Army reinforcement transfer, strategic AI, combat bonus, new scenario units or per-tick global repartition. See [the completion report](command-presentation-frontage-v1.3.md).

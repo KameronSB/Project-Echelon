@@ -4,16 +4,32 @@
 
 mod breakthrough;
 mod clock;
+mod cohesion;
+pub use cohesion::{
+    CoverageAssignment, FrontageCoverageCondition, FrontageCoverageObservation,
+    FrontageCoverageRules, FrontageCoverageWindow, OffensiveFrontageSafety,
+    OperationalReintegrationDecision, OperationalUnitDiagnostic, PhysicalFrontageObservation,
+    PhysicalFrontagePosition, PhysicalFrontageReason,
+};
 mod combat;
 mod contact;
 mod control;
+mod defensive;
+mod fallback;
+pub use fallback::*;
 mod diagnostics;
 mod frontline;
 mod headquarters;
 mod movement;
 mod offensive;
+pub use offensive::{
+    EnemyHandlingRules, OffensiveEnemyHandling, OffensiveEnemyHandlingSummary, OffensiveLocalTask,
+    OffensiveLocalTaskId, OffensiveLocalTaskKind, OffensiveLocalTasks,
+};
 mod offensive_reserves;
 mod oob;
+mod operational_command;
+pub use operational_command::*;
 mod orders;
 mod recovery;
 mod scenario;
@@ -37,6 +53,12 @@ pub use combat::{
 };
 pub use contact::{ContactFrictionRule, ContactIndex, PROVISIONUAL_CONTACT_FRICTION_TICKS};
 pub use control::{AbsentControlCoordinate, TerritorialControl};
+pub use defensive::{
+    ContinuityRisk, DefensiveCommandResult, DefensiveConflict, DefensiveCounterattackReason,
+    DefensiveIntent, DefensiveOperation, DefensivePolicy, DefensivePosture, DefensiveReserve,
+    DefensiveResponse, DefensiveResponseKind, DefensiveResponseStatus, DefensiveRules,
+    DefensiveSeverity, DefensiveThreat, DefensiveThreatKind,
+};
 pub use diagnostics::SimulationWorkDiagnostics;
 pub(crate) use diagnostics::WorkMetric;
 pub use frontline::boundary_anchor::{FrontBoundaryAnchor, FrontSealingBoundary};

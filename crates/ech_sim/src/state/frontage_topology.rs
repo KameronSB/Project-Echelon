@@ -57,7 +57,9 @@ impl GameState {
                         && i.status().is_active()
                 })
                 .and_then(DestinationIntent::current_destination)
-                .is_some_and(|p| excluded.contains(&p));
+                .is_some_and(|p| {
+                    excluded.contains(&p) && !self.explicit_reduction_target(&plan, unit, p)
+                });
             if !affected {
                 continue;
             }

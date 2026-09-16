@@ -109,9 +109,10 @@ fn rectangular_topology_app_fixture(maximum_r: i32) -> (ech_sim::GameState, Fron
             ]
         })
         .collect();
+    let corps = crate::simulation::create_test_corps(&mut state, FactionId::SideA);
     let id = match state.apply_command(&GameCommand::CreateFrontLineOrder {
         issuing_faction: FactionId::SideA,
-        commanding_formation: FormationId::new(102),
+        commanding_formation: corps,
         edges,
     }) {
         ech_sim::CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::Created {
@@ -1221,9 +1222,10 @@ fn frontline_geometry_conversion_never_publishes_a_partial_chain() {
 fn accumulated_frontline_generations_keep_authority_render_hit_and_sector_edges_equal() {
     let mut state = state();
     let reference = central_frontline_chain(&state);
+    let corps = crate::simulation::create_test_corps(&mut state, FactionId::SideA);
     let result = state.apply_command(&GameCommand::CreateFrontLineOrder {
         issuing_faction: FactionId::SideA,
-        commanding_formation: FormationId::new(102),
+        commanding_formation: corps,
         edges: reference.clone(),
     });
     let ech_sim::CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::Created {

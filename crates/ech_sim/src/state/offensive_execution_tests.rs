@@ -16,6 +16,13 @@ fn execution_fixture() -> (GameState, FrontLineOrderId, OffensivePlanId) {
     let mut state = line_state(-2);
     let source = create_front_line(&mut state);
     advance_execution_ticks(&mut state, 40);
+    for unit_id in [BATTALION_A, BATTALION_B] {
+        state.apply_command(&GameCommand::ReplaceMovementPlan {
+            unit_id,
+            destination: MicroHexCoord::new(0, 0),
+        });
+    }
+    advance_execution_ticks(&mut state, 60);
     let plan = create_objective(&mut state, source);
     use_v2_reserve_baseline(&mut state, plan);
     (state, source, plan)

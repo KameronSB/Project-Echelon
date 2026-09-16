@@ -252,26 +252,26 @@ fn command_line_target_unit_ids(state: &GameState, command: FormationId) -> Vec<
     let Some(record) = state.oob().formation(command) else {
         return Vec::new();
     };
-    if record.kind() == FormationKind::ArmyCorps {
-        return direct_corps_subordinate_hq_ids(state.oob(), command, state.clock().elapsed());
+    if record.kind() == FormationKind::ArmyCorps
+        || record.kind() == FormationKind::Army
+        || (record.capabilities().is_independently_commandable()
+            && !record.capabilities().can_execute_operations())
+    {
+        return direct_subordinate_hq_ids(state.oob(), command, state.clock().elapsed());
     }
     reporting_battalion_ids(state.oob(), command, state.clock().elapsed())
 }
 
-fn direct_corps_subordinate_hq_ids(
+fn direct_subordinate_hq_ids(
     oob: &OrderOfBattle,
-    corps: FormationId,
+    command: FormationId,
     tick: SimTick,
 ) -> Vec<UnitId> {
     let mut headquarters = oob
-        .effective_children(corps, tick)
+        .effective_children(command, tick)
         .into_iter()
         .filter(|record| record.is_active())
-        .filter(|record| match record.kind() {
-            FormationKind::Division | FormationKind::Brigade => true,
-            FormationKind::Regiment => record.capabilities().is_independently_commandable(),
-            _ => false,
-        })
+        .filter(|record| record.capabilities().is_independently_commandable())
         .filter_map(ech_sim::FormationRecord::hq_unit)
         .collect::<Vec<_>>();
     headquarters.sort_unstable();
@@ -461,6 +461,23 @@ mod tests {
         .unwrap()
     }
 
+    fn corps_scenario() -> (ech_sim::GameState, FormationId, UnitId) {
+        let mut state = scenario();
+        let result = state.apply_command(&ech_sim::GameCommand::CreateCorps {
+            issuing_faction: ech_sim::FactionId::SideA,
+            subordinate_formations: [110, 130, 140, 115, 112].map(FormationId::new).to_vec(),
+        });
+        let ech_sim::CommandResult::CorpsCreation(ech_sim::CorpsCreationResult::Created {
+            corps_id,
+            headquarters_unit,
+            ..
+        }) = result
+        else {
+            panic!("{result:?}");
+        };
+        (state, corps_id, headquarters_unit)
+    }
+
     #[test]
     fn formation_hq_links_only_its_reporting_manoeuvre_battalions() {
         let state = scenario();
@@ -476,8 +493,7 @@ mod tests {
 
     #[test]
     fn corps_links_its_own_hq_to_direct_effective_command_headquarters() {
-        let state = scenario();
-        let corps = FormationId::new(102);
+        let (state, corps, hq) = corps_scenario();
         assert_eq!(
             command_line_target_unit_ids(&state, corps),
             vec![
@@ -485,6 +501,7 @@ mod tests {
                 UnitId::new(1190),
                 UnitId::new(1290),
                 UnitId::new(1490),
+                UnitId::new(1590),
             ]
         );
 
@@ -497,7 +514,7 @@ mod tests {
                 &formation_selection,
                 InspectorFocus::Formation,
             ),
-            (Some(UnitId::new(1091)), Some(corps))
+            (Some(hq), Some(corps))
         );
     }
 
@@ -593,9 +610,8 @@ mod tests {
 
     #[test]
     fn corps_cache_ignores_non_endpoint_invalidations_without_rebuilding_its_roster() {
-        let state = scenario();
-        let formation = FormationId::new(102);
-        let hq = Some(UnitId::new(1091));
+        let (state, formation, headquarters) = corps_scenario();
+        let hq = Some(headquarters);
         let mut cache = CommandLineCache::default();
 
         assert!(refresh_command_line_cache(
@@ -613,6 +629,7 @@ mod tests {
                 UnitId::new(1190),
                 UnitId::new(1290),
                 UnitId::new(1490),
+                UnitId::new(1590),
             ]
         );
         assert_eq!(cache.roster_rebuild_count, 1);
@@ -634,9 +651,8 @@ mod tests {
 
     #[test]
     fn moved_corps_endpoint_rebuilds_geometry_without_rebuilding_its_roster() {
-        let state = scenario();
-        let formation = FormationId::new(102);
-        let hq = Some(UnitId::new(1091));
+        let (state, formation, headquarters) = corps_scenario();
+        let hq = Some(headquarters);
         let endpoint = UnitId::new(1090);
         let mut cache = CommandLineCache::default();
         assert!(refresh_command_line_cache(
