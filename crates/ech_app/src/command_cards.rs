@@ -178,6 +178,7 @@ fn rebuild_command_cards(
                 .spawn((
                     Name::new(format!("{} command card", model.label)),
                     CorpsCommandCard(model.id),
+                    crate::ui_theme::UiPointerSurface,
                     Button,
                     Node {
                         width: px(CARD_WIDTH),

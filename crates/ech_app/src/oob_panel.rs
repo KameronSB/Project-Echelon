@@ -1,1089 +1,1245 @@
+//! Retained, client-local command browser. No input here queues game commands.
+use crate::{
+    operational_ui::{FormationSelection, InspectorFocus, InspectorState},
+    selection::MapSelection,
+    simulation::SimulationResource,
+    ui_theme::{OperationalUiTheme, UiScaleContext},
+};
+use bevy::{
+    ecs::system::SystemParam,
+    input::{ButtonState, keyboard::KeyboardInput, mouse::AccumulatedMouseScroll},
+    prelude::*,
+    window::PrimaryWindow,
+};
+use ech_sim::FactionId;
 use std::collections::{BTreeMap, BTreeSet};
 
-use bevy::{
-    input::mouse::AccumulatedMouseScroll, prelude::*, text::LineHeight, window::PrimaryWindow,
-};
-use ech_sim::{FormationId, FormationKind, FormationRecord, OrderOfBattle, SimTick, UnitId};
+mod model;
+use model::{Catalog, Entry, Filter, Key, Summary, VisibleRow};
+#[cfg(test)]
+mod tests;
 
-use crate::{
-    operational_ui::{FormationSelection, InspectorState},
-    readiness::derive_readiness,
-    selection::MapSelection,
-    simulation::{PresentationInvalidations, SimulationResource},
-};
+const LEFT: f32 = 12.0;
+const TOP: f32 = 12.0;
+const LIST_TOP: f32 = 168.0;
+const ROW_HEIGHT: f32 = 48.0;
+const FOOTER: f32 = 38.0;
+const MAX_ROWS: usize = 12;
 
-const PANEL_LEFT: f32 = 12.0;
-const PANEL_TOP: f32 = 12.0;
-const PANEL_WIDTH: f32 = 380.0;
-const PANEL_HEIGHT: f32 = 360.0;
-const HEADER_HEIGHT: f32 = 42.0;
-const ROW_HEIGHT: f32 = 24.0;
-const INDENT_WIDTH: f32 = 18.0;
-const EXPAND_HIT_WIDTH: f32 = 34.0;
-const HQ_HIT_WIDTH: f32 = 58.0;
-const VIEWPORT_ROWS: usize = ((PANEL_HEIGHT - HEADER_HEIGHT) / ROW_HEIGHT) as usize;
+#[derive(Resource)]
+pub(crate) struct BrowserFont(pub(crate) Handle<Font>);
+impl FromWorld for BrowserFont {
+    fn from_world(world: &mut World) -> Self {
+        Self(world.resource_mut::<Assets<Font>>().add(Font::from_bytes(
+            include_bytes!("../../../assets/fonts/NotoSans.ttf").to_vec(),
+        )))
+    }
+}
 
 pub(crate) struct OobPanelPlugin;
-
 impl Plugin for OobPanelPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<OobPanelState>()
-            .init_resource::<OobPanelCache>()
-            .add_systems(Startup, setup_oob_panel)
+        app.init_resource::<Assets<Font>>()
+            .init_resource::<BrowserFont>()
+            .init_resource::<OobPanelState>()
+            .init_resource::<BrowserCache>()
+            .add_systems(Startup, setup)
+            .add_systems(
+                PreUpdate,
+                browser_input
+                    .after(bevy::input::InputSystems)
+                    .before(crate::ui_theme::route_ui_input),
+            )
             .add_systems(
                 Update,
-                (
-                    toggle_panel,
-                    scroll_panel,
-                    handle_panel_click,
-                    rebuild_panel,
-                )
-                    .chain()
-                    .after(crate::clock::AuthoritativeTick),
+                update_browser.after(crate::clock::AuthoritativeTick),
             );
     }
 }
 
-/// Client-local OOB panel state. It is never copied into `GameState`.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+enum Focus {
+    #[default]
+    None,
+    Search,
+    Tree,
+}
+#[derive(Clone, Copy, Debug)]
+enum Action {
+    Select(Key, bool),
+    Locate,
+    Reveal,
+}
+
 #[derive(Clone, Debug, Resource)]
 pub(crate) struct OobPanelState {
     visible: bool,
-    expanded: BTreeSet<FormationId>,
-    scroll_row: usize,
-    mode: OobViewMode,
+    width: f32,
+    expanded: BTreeSet<Key>,
+    filter_collapsed: BTreeSet<Key>,
+    scroll: usize,
+    scope: Option<FactionId>,
+    search: String,
+    filter: Filter,
+    focus: Focus,
+    focused_row: Option<Key>,
+    pending: Vec<Action>,
+    dirty: bool,
+    last_selection: Option<Key>,
+    selection_hidden: bool,
 }
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-enum OobViewMode {
-    #[default]
-    Command,
-    Detailed,
-}
-
 impl Default for OobPanelState {
     fn default() -> Self {
         Self {
             visible: true,
+            width: 380.0,
             expanded: BTreeSet::new(),
-            scroll_row: 0,
-            mode: OobViewMode::Command,
+            filter_collapsed: BTreeSet::new(),
+            scroll: 0,
+            scope: Some(FactionId::SideA),
+            search: String::new(),
+            filter: Filter::All,
+            focus: Focus::None,
+            focused_row: None,
+            pending: Vec::new(),
+            dirty: true,
+            last_selection: None,
+            selection_hidden: false,
         }
     }
 }
 
-#[derive(Clone, Debug)]
-struct OobRow {
-    formation: FormationId,
-    depth: usize,
-    expandable: bool,
-    expanded: bool,
-    hq: Option<UnitId>,
-    label: String,
-    personnel_bps: u16,
-    organisation_bps: u16,
+#[derive(Clone, Copy)]
+struct Layout {
+    width: f32,
+    height: f32,
+    rows: usize,
 }
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct OobHierarchyStamp {
-    oob_version: u64,
-    operational_revision: u64,
-    expanded: BTreeSet<FormationId>,
-    mode: OobViewMode,
-}
-
-#[derive(Default, Resource)]
-struct OobPanelCache {
-    hierarchy_stamp: Option<OobHierarchyStamp>,
-    selection_revision: u64,
-    scroll_row: usize,
-    visible: bool,
-    rows: Vec<OobRow>,
-    visible_rows: Vec<OobRow>,
-    status_dependencies: BTreeSet<UnitId>,
-    status_dirty: bool,
-    #[cfg(test)]
-    hierarchy_rebuild_count: u64,
-    #[cfg(test)]
-    status_refresh_count: u64,
-}
-
-fn hierarchy_needs_rebuild(cache: &OobPanelCache, stamp: &OobHierarchyStamp) -> bool {
-    cache.hierarchy_stamp.as_ref() != Some(stamp)
-}
-
-fn status_dependencies_changed(
-    cache: &OobPanelCache,
-    invalidations: &PresentationInvalidations,
-) -> bool {
-    invalidations
-        .changed_units()
-        .iter()
-        .any(|unit_id| cache.status_dependencies.contains(unit_id))
-}
-
-#[derive(Component)]
-struct OobPanelRoot;
-
-#[derive(Component)]
-struct OobPanelText;
-
-#[derive(Component)]
-struct OobPanelHeader;
-
-fn row_index_at_ui_point(point: Vec2, row_count: usize) -> Option<usize> {
-    if !point.is_finite()
-        || point.y < PANEL_TOP + HEADER_HEIGHT
-        || point.y >= PANEL_TOP + HEADER_HEIGHT + row_count as f32 * ROW_HEIGHT
-    {
-        return None;
+impl Layout {
+    fn new(state: &OobPanelState, ui: UiScaleContext) -> Self {
+        let viewport = ui.logical_size();
+        let width = state.width.min((viewport.x - 24.0).max(200.0));
+        // The existing inspector occupies the bottom 342 logical pixels.
+        let height = (viewport.y - 366.0).clamp(0.0, 700.0);
+        let rows = ((height - LIST_TOP - FOOTER).max(0.0) / ROW_HEIGHT).floor() as usize;
+        Self {
+            width,
+            height,
+            rows: rows.min(MAX_ROWS),
+        }
     }
-    Some(((point.y - PANEL_TOP - HEADER_HEIGHT) / ROW_HEIGHT).floor() as usize)
+    fn contains(self, p: Vec2) -> bool {
+        p.x >= LEFT && p.x <= LEFT + self.width && p.y >= TOP && p.y <= TOP + self.height
+    }
+    fn row(self, p: Vec2) -> Option<usize> {
+        let y = p.y - TOP - LIST_TOP;
+        (y >= 0.0 && y < self.rows as f32 * ROW_HEIGHT).then(|| (y / ROW_HEIGHT) as usize)
+    }
 }
 
-#[must_use]
 pub(crate) fn cursor_over_oob_panel(
     cursor: Option<Vec2>,
     state: &OobPanelState,
-    ui: crate::ui_theme::UiScaleContext,
+    ui: UiScaleContext,
 ) -> bool {
-    state.visible && ui.contains_top_left(cursor, PANEL_LEFT, PANEL_TOP, PANEL_WIDTH, PANEL_HEIGHT)
+    let layout = Layout::new(state, ui);
+    state.visible && ui.contains_top_left(cursor, LEFT, TOP, layout.width, layout.height)
 }
 
-fn setup_oob_panel(
-    mut commands: Commands,
-    simulation: Res<SimulationResource>,
-    mut state: ResMut<OobPanelState>,
-    theme: Res<crate::ui_theme::OperationalUiTheme>,
-) {
-    for record in simulation.state().oob().formations().filter(|record| {
-        matches!(
-            record.kind(),
-            FormationKind::Force | FormationKind::Army | FormationKind::ArmyCorps
-        )
-    }) {
-        state.expanded.insert(record.id());
-    }
+#[derive(Default, Resource)]
+struct BrowserCache {
+    structure: Option<(u64, u64)>,
+    catalog: Catalog,
+    summaries: BTreeMap<Key, Summary>,
+    rows: Vec<VisibleRow>,
+    structure_builds: u64,
+    summary_builds: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Component)]
+enum Widget {
+    Root,
+    Title,
+    Hide,
+    Scope,
+    Narrow,
+    Widen,
+    Search,
+    All,
+    Combat,
+    Attention,
+    Notice,
+    Locate,
+    Previous,
+    Next,
+    Position,
+    Empty,
+    Scrollbar,
+    Row(usize),
+    Symbol(usize),
+    Chevron(usize),
+    Name(usize),
+    Count(usize),
+    Condition(usize),
+    Badge(usize),
+    Tooltip,
+}
+
+fn setup(mut commands: Commands, theme: Res<OperationalUiTheme>, mut fonts: ResMut<Assets<Font>>) {
+    let font = fonts.add(Font::from_bytes(
+        include_bytes!("../../../assets/fonts/NotoSans.ttf").to_vec(),
+    ));
+    // Embedded for reproducibility: never resolve an installed OS font.
     commands
         .spawn((
-            Name::new("Order of battle panel"),
-            OobPanelRoot,
+            Name::new("Order of Battle command browser"),
+            Widget::Root,
+            crate::ui_theme::UiPointerSurface,
+            GlobalZIndex(20),
             Node {
                 position_type: PositionType::Absolute,
-                top: px(PANEL_TOP),
-                left: px(PANEL_LEFT),
-                width: px(PANEL_WIDTH),
-                height: px(PANEL_HEIGHT),
+                overflow: Overflow::clip(),
+                border: UiRect::all(px(1)),
                 ..default()
             },
-            BorderColor::all(Color::srgba(0.34, 0.42, 0.54, 0.9)),
+            theme.panel_border(),
             BackgroundColor(theme.panel_background),
         ))
         .with_children(|panel| {
-            panel.spawn((
-                Name::new("Order of battle header"),
-                OobPanelHeader,
-                Text::new("ORDER OF BATTLE   Command | O: hide"),
-                TextFont {
-                    font_size: FontSize::Px(theme.heading_size),
-                    ..default()
-                },
-                TextColor(Color::WHITE),
-                Node {
-                    position_type: PositionType::Absolute,
-                    top: px(8.0),
-                    left: px(10.0),
-                    ..default()
-                },
-            ));
-            panel.spawn((
-                Name::new("Order of battle rows"),
-                OobPanelText,
-                Text::new(""),
-                TextFont {
-                    font_size: FontSize::Px(theme.body_size),
-                    ..default()
-                },
-                LineHeight::Px(ROW_HEIGHT),
-                TextColor(Color::WHITE),
-                Node {
-                    position_type: PositionType::Absolute,
-                    top: px(HEADER_HEIGHT),
-                    left: px(10.0),
-                    right: px(8.0),
-                    height: px(PANEL_HEIGHT - HEADER_HEIGHT),
-                    overflow: Overflow::clip(),
-                    ..default()
-                },
-            ));
+            for widget in [
+                Widget::Title,
+                Widget::Hide,
+                Widget::Scope,
+                Widget::Narrow,
+                Widget::Widen,
+                Widget::Search,
+                Widget::All,
+                Widget::Combat,
+                Widget::Attention,
+                Widget::Notice,
+                Widget::Locate,
+                Widget::Previous,
+                Widget::Next,
+                Widget::Position,
+                Widget::Empty,
+                Widget::Scrollbar,
+            ] {
+                spawn_text(panel, widget, &font, &theme);
+            }
+            for slot in 0..MAX_ROWS {
+                panel
+                    .spawn((
+                        Widget::Row(slot),
+                        Node {
+                            position_type: PositionType::Absolute,
+                            border: UiRect::all(px(1)),
+                            overflow: Overflow::clip(),
+                            ..default()
+                        },
+                        theme.panel_border(),
+                        BackgroundColor(theme.panel_background),
+                    ))
+                    .with_children(|row| {
+                        for widget in [
+                            Widget::Chevron(slot),
+                            Widget::Symbol(slot),
+                            Widget::Name(slot),
+                            Widget::Count(slot),
+                            Widget::Condition(slot),
+                            Widget::Badge(slot),
+                        ] {
+                            spawn_text(row, widget, &font, &theme);
+                        }
+                    });
+            }
         });
+    commands.spawn((
+        Widget::Tooltip,
+        GlobalZIndex(45),
+        Text::default(),
+        TextFont {
+            font: font.into(),
+            font_size: FontSize::Px(14.0),
+            ..default()
+        },
+        TextColor(theme.text),
+        BackgroundColor(theme.tooltip_background),
+        theme.panel_border(),
+        Visibility::Hidden,
+        Node {
+            position_type: PositionType::Absolute,
+            padding: UiRect::all(px(10)),
+            border: UiRect::all(px(1)),
+            max_width: px(460),
+            ..default()
+        },
+    ));
 }
-
-fn toggle_panel(keyboard: Res<ButtonInput<KeyCode>>, mut state: ResMut<OobPanelState>) {
-    if keyboard.just_pressed(KeyCode::KeyO) {
-        state.visible = !state.visible;
-    }
-}
-
-fn scroll_panel(
-    scroll: Res<AccumulatedMouseScroll>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    ui_scale: Option<Res<bevy::ui::UiScale>>,
-    cache: Res<OobPanelCache>,
-    mut state: ResMut<OobPanelState>,
+fn spawn_text(
+    parent: &mut ChildSpawnerCommands,
+    widget: Widget,
+    font: &Handle<Font>,
+    theme: &OperationalUiTheme,
 ) {
-    let over = windows.single().ok().is_some_and(|window| {
-        cursor_over_oob_panel(
-            window.cursor_position(),
-            &state,
-            crate::ui_theme::UiScaleContext::from_window(
-                window,
-                ui_scale.as_deref().map_or(1.0, |scale| scale.0),
-            ),
-        )
-    });
-    if !over || scroll.delta.y == 0.0 {
-        return;
+    parent.spawn((
+        widget,
+        Text::default(),
+        TextFont {
+            font: font.into(),
+            font_size: FontSize::Px(if matches!(widget, Widget::Title) {
+                19.0
+            } else if matches!(widget, Widget::Name(_)) {
+                16.0
+            } else {
+                14.0
+            }),
+            ..default()
+        },
+        TextColor(theme.text),
+        TextLayout::no_wrap(),
+        Node {
+            position_type: PositionType::Absolute,
+            overflow: Overflow::clip(),
+            ..default()
+        },
+        BackgroundColor(Color::NONE),
+        theme.panel_border(),
+    ));
+}
+
+fn control_rect(widget: Widget, l: Layout) -> (f32, f32, f32, f32) {
+    let w = l.width;
+    match widget {
+        Widget::Title => (8.0, 5.0, w - 58.0, 30.0),
+        Widget::Hide => (w - 46.0, 5.0, 38.0, 28.0),
+        Widget::Scope => (8.0, 40.0, w - 84.0, 26.0),
+        Widget::Narrow => (w - 70.0, 40.0, 28.0, 26.0),
+        Widget::Widen => (w - 38.0, 40.0, 28.0, 26.0),
+        Widget::Search => (8.0, 73.0, w - 16.0, 30.0),
+        Widget::All => (8.0, 110.0, 60.0, 26.0),
+        Widget::Combat => (74.0, 110.0, 98.0, 26.0),
+        Widget::Attention => (178.0, 110.0, w - 186.0, 26.0),
+        Widget::Notice => (8.0, 140.0, w - 16.0, 23.0),
+        Widget::Locate => (8.0, l.height - 32.0, 100.0, 26.0),
+        Widget::Previous => (w - 66.0, l.height - 32.0, 26.0, 26.0),
+        Widget::Next => (w - 36.0, l.height - 32.0, 26.0, 26.0),
+        Widget::Position => (116.0, l.height - 29.0, w - 188.0, 24.0),
+        Widget::Empty => (16.0, LIST_TOP + 12.0, w - 32.0, 72.0),
+        _ => (0.0, 0.0, 0.0, 0.0),
     }
-    let maximum = cache.rows.len().saturating_sub(VIEWPORT_ROWS);
-    let next = if scroll.delta.y > 0.0 {
-        state.scroll_row.saturating_sub(3)
-    } else {
-        state.scroll_row.saturating_add(3).min(maximum)
-    };
-    if next != state.scroll_row {
-        state.scroll_row = next;
-    }
+}
+fn in_rect(p: Vec2, r: (f32, f32, f32, f32)) -> bool {
+    p.x >= r.0 && p.x < r.0 + r.2 && p.y >= r.1 && p.y < r.1 + r.3
 }
 
 #[allow(clippy::too_many_arguments)]
-fn handle_panel_click(
-    mouse: Res<ButtonInput<MouseButton>>,
-    keyboard: Res<ButtonInput<KeyCode>>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    ui_scale: Option<Res<bevy::ui::UiScale>>,
-    simulation: Res<SimulationResource>,
-    cache: Res<OobPanelCache>,
+fn browser_input(
     mut state: ResMut<OobPanelState>,
-    mut selection: ResMut<MapSelection>,
-    mut formation_selection: ResMut<FormationSelection>,
-    mut inspector: ResMut<InspectorState>,
-    mut toolbar: ResMut<crate::toolbar::ToolbarState>,
-    mut map_tool: ResMut<crate::toolbar::ActiveMapTool>,
-    mut front_line: ResMut<crate::frontline::FrontLineToolState>,
-    mut combat: ResMut<crate::combat::CombatPanelState>,
+    cache: Res<BrowserCache>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    scale: Res<UiScale>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    scroll: Res<AccumulatedMouseScroll>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut text: MessageReader<KeyboardInput>,
+    mut capture: ResMut<crate::ui_theme::UiInputCapture>,
+    battle: Res<crate::combat::CombatPanelState>,
 ) {
-    if !mouse.just_pressed(MouseButton::Left) {
+    let Ok(window) = windows.single() else {
+        text.clear();
         return;
+    };
+    let ui = UiScaleContext::from_window(window, scale.0);
+    let l = Layout::new(&state, ui);
+    let cursor = ui.cursor_to_ui(window.cursor_position());
+    let over = state.visible
+        && cursor.is_some_and(|p| l.contains(p))
+        && !battle.contains_pointer(window.cursor_position(), ui);
+    let was_focused = state.focus != Focus::None;
+    if mouse.just_pressed(MouseButton::Left) {
+        state.focus = Focus::None;
+        if over && let Some(point) = cursor {
+            let local = point - Vec2::new(LEFT, TOP);
+            let control = [
+                Widget::Hide,
+                Widget::Scope,
+                Widget::Narrow,
+                Widget::Widen,
+                Widget::Search,
+                Widget::All,
+                Widget::Combat,
+                Widget::Attention,
+                Widget::Notice,
+                Widget::Locate,
+                Widget::Previous,
+                Widget::Next,
+            ]
+            .into_iter()
+            .find(|w| in_rect(local, control_rect(*w, l)));
+            match control {
+                Some(Widget::Hide) => state.visible = false,
+                Some(Widget::Scope) => {
+                    state.scope = match state.scope {
+                        Some(FactionId::SideA) => Some(FactionId::SideB),
+                        Some(FactionId::SideB) => None,
+                        None => Some(FactionId::SideA),
+                    };
+                    state.scroll = 0;
+                    state.filter_collapsed.clear();
+                    state.dirty = true;
+                }
+                Some(Widget::Narrow) => state.width = (state.width - 20.0).max(340.0),
+                Some(Widget::Widen) => state.width = (state.width + 20.0).min(380.0),
+                Some(Widget::Search) => state.focus = Focus::Search,
+                Some(Widget::All | Widget::Combat | Widget::Attention) => {
+                    state.filter = match control {
+                        Some(Widget::Combat) => Filter::Combat,
+                        Some(Widget::Attention) => Filter::Attention,
+                        _ => Filter::All,
+                    };
+                    state.scroll = 0;
+                    state.filter_collapsed.clear();
+                    state.dirty = true;
+                }
+                Some(Widget::Notice) if state.selection_hidden => {
+                    state.pending.push(Action::Reveal)
+                }
+                Some(Widget::Locate) => state.pending.push(Action::Locate),
+                Some(Widget::Previous) => state.scroll = state.scroll.saturating_sub(l.rows.max(1)),
+                Some(Widget::Next) => {
+                    state.scroll =
+                        (state.scroll + l.rows.max(1)).min(cache.rows.len().saturating_sub(l.rows))
+                }
+                _ => {
+                    if let Some(row) = l.row(point).and_then(|i| cache.rows.get(state.scroll + i)) {
+                        state.focus = Focus::Tree;
+                        state.focused_row = Some(row.key);
+                        if let Some(entry) = cache.catalog.entries.get(&row.key) {
+                            if local.x < 32.0 + indent(entry) && !entry.children.is_empty() {
+                                toggle_expansion(&mut state, row.key);
+                            } else {
+                                state.pending.push(Action::Select(
+                                    row.key,
+                                    keys.pressed(KeyCode::ControlLeft)
+                                        || keys.pressed(KeyCode::ControlRight),
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
+    if over && scroll.delta.y != 0.0 {
+        state.scroll = if scroll.delta.y > 0.0 {
+            state.scroll.saturating_sub(3)
+        } else {
+            (state.scroll + 3).min(cache.rows.len().saturating_sub(l.rows))
+        };
+    }
+    if state.focus != Focus::Search
+        && keys.just_pressed(KeyCode::KeyO)
+        && (!capture.keyboard_focused() || was_focused)
+    {
+        state.visible = !state.visible;
+        state.focus = if state.visible {
+            Focus::Tree
+        } else {
+            Focus::None
+        };
+    }
+    let input_focus = state.focus;
+    if state.visible && input_focus == Focus::Search {
+        for event in text.read().filter(|e| e.state == ButtonState::Pressed) {
+            if event.key_code == KeyCode::Backspace {
+                if keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight) {
+                    state.search.clear();
+                    state.filter_collapsed.clear();
+                } else {
+                    state.search.pop();
+                }
+                state.dirty = true;
+                state.filter_collapsed.clear();
+                state.scroll = 0;
+            } else if !keys.pressed(KeyCode::ControlLeft)
+                && !keys.pressed(KeyCode::ControlRight)
+                && let Some(value) = &event.text
+            {
+                for ch in value.chars().filter(|c| !c.is_control()) {
+                    if state.search.chars().count() < 80 {
+                        state.search.push(ch);
+                    }
+                }
+                state.dirty = true;
+                state.filter_collapsed.clear();
+                state.scroll = 0;
+            }
+        }
+        if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Tab) {
+            state.focus = Focus::Tree;
+            state.focused_row = cache.rows.first().map(|r| r.key);
+        }
+    } else {
+        text.clear();
+    }
+    if state.visible && input_focus == Focus::Tree {
+        navigate_tree(&mut state, &cache, &keys, l.rows);
+        if keys.just_pressed(KeyCode::Tab) {
+            state.focus = Focus::Search;
+        }
+    }
+    if keys.just_pressed(KeyCode::Escape) {
+        state.focus = Focus::None;
+    }
+    if !state.visible {
+        state.focus = Focus::None;
+    }
+    let owns_keyboard = was_focused || state.focus != Focus::None;
+    capture.set_browser_keyboard(owns_keyboard);
+    if owns_keyboard {
+        keys.clear();
+    }
+}
+fn indent(entry: &Entry) -> f32 {
+    entry.depth.min(6) as f32 * 12.0
+}
+impl OobPanelState {
+    fn filtering(&self) -> bool {
+        !self.search.trim().is_empty() || self.filter != Filter::All
+    }
+    fn expanded_for_view(&self, key: Key) -> bool {
+        if self.filtering() {
+            !self.filter_collapsed.contains(&key)
+        } else {
+            self.expanded.contains(&key)
+        }
+    }
+}
+fn toggle_expansion(state: &mut OobPanelState, key: Key) {
+    if state.filtering() {
+        if !state.filter_collapsed.insert(key) {
+            state.filter_collapsed.remove(&key);
+        }
+    } else if !state.expanded.insert(key) {
+        state.expanded.remove(&key);
+    }
+    state.dirty = true;
+}
+
+fn navigate_tree(
+    state: &mut OobPanelState,
+    cache: &BrowserCache,
+    keys: &ButtonInput<KeyCode>,
+    count: usize,
+) {
+    let Some(mut index) = state
+        .focused_row
+        .and_then(|key| cache.rows.iter().position(|r| r.key == key))
+        .or((!cache.rows.is_empty()).then_some(0))
+    else {
+        return;
+    };
+    if keys.just_pressed(KeyCode::ArrowDown) {
+        index = (index + 1).min(cache.rows.len() - 1);
+    }
+    if keys.just_pressed(KeyCode::ArrowUp) {
+        index = index.saturating_sub(1);
+    }
+    let key = cache.rows[index].key;
+    state.focused_row = Some(key);
+    if let Some(entry) = cache.catalog.entries.get(&key) {
+        if keys.just_pressed(KeyCode::ArrowRight) && !entry.children.is_empty() {
+            if !state.expanded_for_view(key) {
+                toggle_expansion(state, key);
+            } else {
+                state.focused_row = cache
+                    .rows
+                    .iter()
+                    .skip(index + 1)
+                    .find(|r| {
+                        cache
+                            .catalog
+                            .entries
+                            .get(&r.key)
+                            .is_some_and(|e| e.parent == Some(key))
+                    })
+                    .map(|r| r.key)
+                    .or(Some(key));
+            }
+        }
+        if keys.just_pressed(KeyCode::ArrowLeft) {
+            if !entry.children.is_empty() && state.expanded_for_view(key) {
+                toggle_expansion(state, key);
+            } else {
+                state.focused_row = entry.parent;
+            }
+        }
+    }
+    if keys.just_pressed(KeyCode::Enter) {
+        state.pending.push(Action::Select(key, false));
+    }
+    if keys.get_just_pressed().any(|k| {
+        matches!(
+            k,
+            KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::ArrowLeft | KeyCode::ArrowRight
+        )
+    }) {
+        scroll_to(state, &cache.rows, state.focused_row, count);
+    }
+}
+fn scroll_to(state: &mut OobPanelState, rows: &[VisibleRow], key: Option<Key>, count: usize) {
+    if let Some(index) = key.and_then(|k| rows.iter().position(|r| r.key == k)) {
+        if index < state.scroll {
+            state.scroll = index;
+        } else if index >= state.scroll + count.max(1) {
+            state.scroll = index + 1 - count.max(1);
+        }
+    }
+}
+
+#[derive(SystemParam)]
+struct Selection<'w> {
+    units: ResMut<'w, MapSelection>,
+    formations: ResMut<'w, FormationSelection>,
+    inspector: ResMut<'w, InspectorState>,
+    toolbar: ResMut<'w, crate::toolbar::ToolbarState>,
+    tool: ResMut<'w, crate::toolbar::ActiveMapTool>,
+    camera: ResMut<'w, crate::camera::CameraFocusRequest>,
+    front: ResMut<'w, crate::frontline::FrontLineToolState>,
+}
+impl Selection<'_> {
+    fn key(&self, catalog: &Catalog) -> Option<Key> {
+        if self.inspector.focus() == InspectorFocus::Formation {
+            self.formations.selected().map(Key::Formation)
+        } else {
+            self.units
+                .units()
+                .primary()
+                .and_then(|id| catalog.unit_keys.get(&id).copied())
+        }
+    }
+    fn select(&mut self, entry: &Entry, toggle: bool, sim: &SimulationResource) {
+        *self.tool = crate::toolbar::ActiveMapTool::None;
+        let context = if let Some(id) = entry.unit {
+            let Some(unit) = sim.unit(id) else {
+                return;
+            };
+            self.units.select_unit(id, unit.faction(), false);
+            self.units
+                .set_selected(unit.is_on_map().then_some(unit.position()));
+            self.formations.clear();
+            self.inspector.focus_unit();
+            crate::toolbar::ToolbarContext::UnitSelection
+        } else if let Key::Formation(id) = entry.key {
+            if toggle {
+                self.formations.toggle_corps_candidate(
+                    id,
+                    sim.state().oob(),
+                    sim.clock().elapsed(),
+                );
+            } else {
+                self.formations.select(id);
+            }
+            self.inspector.focus_formation();
+            // Deliberately do not select all descendant units or issue orders.
+            crate::toolbar::ToolbarContext::FormationSelection
+        } else {
+            return;
+        };
+        let preserve = matches!(entry.key, Key::Formation(id) if crate::frontline::selected_front_line_accepts_formation(&self.front, sim.state(), id));
+        if !preserve {
+            self.front.cancel();
+            self.front.select_order(None);
+        }
+        self.toolbar.activate(if preserve {
+            crate::toolbar::ToolbarContext::FrontLineSelection
+        } else {
+            context
+        });
+    }
+}
+
+type Widgets<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static Widget,
+        &'static ComputedNode,
+        &'static mut Node,
+        Option<&'static mut Text>,
+        &'static mut Visibility,
+        &'static mut BackgroundColor,
+        &'static mut BorderColor,
+        Option<&'static mut TextColor>,
+    ),
+>;
+
+#[allow(clippy::too_many_arguments)]
+fn update_browser(
+    sim: Res<SimulationResource>,
+    mut state: ResMut<OobPanelState>,
+    mut cache: ResMut<BrowserCache>,
+    mut selection: Selection,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    scale: Res<UiScale>,
+    theme: Res<OperationalUiTheme>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    battle: Res<crate::combat::CombatPanelState>,
+    mut widgets: Widgets,
+) {
     let Ok(window) = windows.single() else {
         return;
     };
-    let Some(cursor) = window.cursor_position() else {
-        return;
-    };
-    let ui = crate::ui_theme::UiScaleContext::from_window(
-        window,
-        ui_scale.as_deref().map_or(1.0, |scale| scale.0),
+    let ui = UiScaleContext::from_window(window, scale.0);
+    let l = Layout::new(&state, ui);
+    let stamp = (
+        sim.oob_version(),
+        sim.state().operational_membership_revision(),
     );
-    if !cursor_over_oob_panel(Some(cursor), &state, ui) {
-        return;
+    let structural = cache.structure != Some(stamp);
+    if structural {
+        cache.catalog = Catalog::build(sim.state());
+        cache.structure = Some(stamp);
+        cache.structure_builds += 1;
+        state
+            .expanded
+            .retain(|key| cache.catalog.entries.contains_key(key));
+        state.dirty = true;
     }
-    let Some(cursor) = ui.screen_to_ui(cursor) else {
-        return;
-    };
-    if cursor.y < PANEL_TOP + HEADER_HEIGHT {
-        if cursor.x >= PANEL_LEFT + PANEL_WIDTH - 110.0 {
-            state.mode = match state.mode {
-                OobViewMode::Command => OobViewMode::Detailed,
-                OobViewMode::Detailed => OobViewMode::Command,
-            };
+    if structural || sim.is_changed() {
+        cache.summaries = model::summaries(sim.state(), &cache.catalog);
+        cache.summary_builds += 1;
+        if state.filter != Filter::All {
+            state.dirty = true;
         }
-        return;
     }
-    let Some(row_index) = row_index_at_ui_point(cursor, cache.visible_rows.len()) else {
-        return;
-    };
-    let Some(row) = cache.visible_rows.get(row_index).cloned() else {
-        return;
-    };
-    let local_x = cursor.x - PANEL_LEFT;
-    let expand_boundary = EXPAND_HIT_WIDTH + row.depth as f32 * INDENT_WIDTH;
-    if row.expandable && local_x <= expand_boundary {
-        if !state.expanded.insert(row.formation) {
-            state.expanded.remove(&row.formation);
+    let mut reveal = false;
+    for action in std::mem::take(&mut state.pending) {
+        match action {
+            Action::Select(key, toggle) => {
+                if let Some(entry) = cache.catalog.entries.get(&key) {
+                    selection.select(entry, toggle, &sim);
+                }
+            }
+            Action::Locate => {
+                if let Some(entry) = selection
+                    .key(&cache.catalog)
+                    .and_then(|k| cache.catalog.entries.get(&k))
+                    && let Some(unit) = entry
+                        .unit
+                        .or(entry.host)
+                        .and_then(|id| sim.unit(id))
+                        .filter(|u| u.is_on_map())
+                {
+                    selection.camera.0 = crate::units::unit_world_position(unit, sim.state());
+                }
+            }
+            Action::Reveal => {
+                state.search.clear();
+                state.filter_collapsed.clear();
+                state.filter = Filter::All;
+                if let Some(entry) = selection
+                    .key(&cache.catalog)
+                    .and_then(|k| cache.catalog.entries.get(&k))
+                {
+                    state.scope = Some(entry.faction);
+                }
+                state.dirty = true;
+                reveal = true;
+            }
         }
-        return;
     }
-
-    let preserve_front_line = crate::frontline::selected_front_line_accepts_formation(
-        &front_line,
-        simulation.state(),
-        row.formation,
-    );
-    let context = select_oob_row(
-        &row,
-        local_x >= PANEL_WIDTH - HQ_HIT_WIDTH,
-        keyboard.pressed(KeyCode::ControlLeft) || keyboard.pressed(KeyCode::ControlRight),
-        &simulation,
-        OobRowSelection {
-            units: &mut selection,
-            formations: &mut formation_selection,
-            inspector: &mut inspector,
-            map_tool: &mut map_tool,
-        },
-    );
-    if !preserve_front_line {
-        front_line.cancel();
-        front_line.select_order(None);
+    // Remove only stale client references; legitimate defeated records stay inspectable.
+    selection.formations.retain_existing(sim.state().oob());
+    let valid_units = selection
+        .units
+        .units()
+        .iter()
+        .filter(|id| sim.unit(*id).is_some())
+        .collect::<Vec<_>>();
+    if valid_units.len() != selection.units.units().len() {
+        selection.units.select_units(&valid_units, &sim, false);
     }
-    combat.close();
-    toolbar.activate(if preserve_front_line {
-        crate::toolbar::ToolbarContext::FrontLineSelection
-    } else {
-        context
-    });
-}
-
-struct OobRowSelection<'a> {
-    units: &'a mut MapSelection,
-    formations: &'a mut FormationSelection,
-    inspector: &'a mut InspectorState,
-    map_tool: &'a mut crate::toolbar::ActiveMapTool,
-}
-
-fn select_oob_row(
-    row: &OobRow,
-    select_hq: bool,
-    toggle: bool,
-    simulation: &SimulationResource,
-    selection: OobRowSelection<'_>,
-) -> crate::toolbar::ToolbarContext {
-    *selection.map_tool = crate::toolbar::ActiveMapTool::None;
-    if select_hq
-        && let Some(hq) = row.hq
-        && let Some(unit) = simulation.unit(hq)
-    {
-        selection.units.select_unit(hq, unit.faction(), false);
-        selection.inspector.focus_unit();
-        selection.formations.clear();
-        return crate::toolbar::ToolbarContext::UnitSelection;
+    let selected = selection.key(&cache.catalog);
+    let changed_selection = selected != state.last_selection;
+    if changed_selection || structural || reveal {
+        if let Some(key) = selected {
+            for ancestor in cache.catalog.ancestors(key) {
+                state.expanded.insert(ancestor);
+                state.filter_collapsed.remove(&ancestor);
+            }
+        }
+        state.last_selection = selected;
+        state.dirty = true;
     }
-    if toggle {
-        selection.formations.toggle_corps_candidate(
-            row.formation,
-            simulation.state().oob(),
-            simulation.clock().elapsed(),
+    if state.dirty {
+        cache.rows = model::visible_rows(
+            &cache.catalog,
+            &cache.summaries,
+            &state.expanded,
+            state.scope,
+            &state.search,
+            state.filter,
         );
-    } else {
-        selection.formations.select(row.formation);
+        if state.filtering() {
+            let rows = cache
+                .rows
+                .iter()
+                .filter(|r| {
+                    !cache
+                        .catalog
+                        .ancestors(r.key)
+                        .iter()
+                        .any(|key| state.filter_collapsed.contains(key))
+                })
+                .cloned()
+                .collect();
+            cache.rows = rows;
+        }
+        state.dirty = false;
     }
-    selection.inspector.focus_formation();
-    if selection.formations.is_empty() {
-        crate::toolbar::ToolbarContext::Hidden
-    } else {
-        crate::toolbar::ToolbarContext::FormationSelection
+    state.selection_hidden = selected.is_some_and(|key| !cache.rows.iter().any(|r| r.key == key));
+    if changed_selection || structural || reveal {
+        scroll_to(&mut state, &cache.rows, selected, l.rows);
     }
-}
-
-#[allow(clippy::type_complexity)]
-fn rebuild_panel(
-    simulation: Res<SimulationResource>,
-    invalidations: Res<PresentationInvalidations>,
-    state: Res<OobPanelState>,
-    formation_selection: Res<FormationSelection>,
-    mut cache: ResMut<OobPanelCache>,
-    mut roots: Query<&mut Visibility, With<OobPanelRoot>>,
-    mut texts: ParamSet<(
-        Query<&mut Text, With<OobPanelHeader>>,
-        Query<&mut Text, (With<OobPanelText>, Without<OobPanelHeader>)>,
-    )>,
-) {
-    let tick = simulation.clock().elapsed();
-    let operational_revision = simulation.state().operational_membership_revision();
-    let hierarchy_stamp = OobHierarchyStamp {
-        oob_version: simulation.oob_version(),
-        operational_revision,
-        expanded: state.expanded.clone(),
-        mode: state.mode,
-    };
-    let hierarchy_changed = hierarchy_needs_rebuild(&cache, &hierarchy_stamp);
-    let status_changed = hierarchy_changed
-        || cache.status_dirty
-        || status_dependencies_changed(&cache, &invalidations);
-    let selection_changed = cache.selection_revision != formation_selection.revision();
-    let scroll_changed = hierarchy_changed || cache.scroll_row != state.scroll_row;
-    let visibility_changed = cache.visible != state.visible;
-    if !hierarchy_changed
-        && !status_changed
-        && !selection_changed
-        && !scroll_changed
-        && !visibility_changed
+    state.scroll = state.scroll.min(cache.rows.len().saturating_sub(l.rows));
+    if state
+        .focused_row
+        .is_some_and(|key| !cache.rows.iter().any(|r| r.key == key))
     {
-        return;
+        state.focused_row = cache.rows.first().map(|r| r.key);
     }
-    if visibility_changed && let Ok(mut visibility) = roots.single_mut() {
+    let cursor = if battle.contains_pointer(window.cursor_position(), ui) {
+        None
+    } else {
+        ui.cursor_to_ui(window.cursor_position())
+    };
+    let local = cursor.map(|p| p - Vec2::new(LEFT, TOP));
+    let hovered_row = cursor
+        .filter(|p| l.contains(*p))
+        .and_then(|p| l.row(p))
+        .and_then(|i| cache.rows.get(state.scroll + i));
+    let locate = selected
+        .and_then(|k| cache.catalog.entries.get(&k))
+        .and_then(|e| e.unit.or(e.host))
+        .and_then(|id| sim.unit(id))
+        .is_some_and(|u| u.is_on_map());
+    for (widget, computed, mut node, text, mut visibility, mut background, mut border, color) in
+        &mut widgets
+    {
+        let mut label = String::new();
+        let mut tint = theme.text;
         *visibility = if state.visible {
-            Visibility::Visible
+            Visibility::Inherited
         } else {
             Visibility::Hidden
         };
-    }
-    cache.visible = state.visible;
-    if !state.visible {
-        cache.status_dirty |= status_changed;
-        return;
-    }
-
-    if hierarchy_changed {
-        cache.rows = flatten_rows(
-            simulation.state().oob(),
-            &state.expanded,
-            state.mode,
-            tick,
-            formation_selection.selected(),
-        );
-        cache.hierarchy_stamp = Some(hierarchy_stamp);
-        #[cfg(test)]
-        {
-            cache.hierarchy_rebuild_count = cache.hierarchy_rebuild_count.saturating_add(1);
-        }
-    }
-    if hierarchy_changed || scroll_changed {
-        let maximum = cache.rows.len().saturating_sub(VIEWPORT_ROWS);
-        let start = state.scroll_row.min(maximum);
-        cache.visible_rows = cache
-            .rows
-            .iter()
-            .skip(start)
-            .take(VIEWPORT_ROWS)
-            .cloned()
-            .collect();
-        cache.scroll_row = state.scroll_row;
-    }
-    if hierarchy_changed || status_changed || scroll_changed {
-        // Only visible rows need presentation aggregates. This keeps a
-        // readiness pulse from traversing every descendant set in a large,
-        // expanded hierarchy; scrolling computes the newly visible slice.
-        let readiness_ids = readiness_unit_ids_for_rows(
-            simulation.state().oob(),
-            &cache.visible_rows,
-            state.mode,
-            tick,
-        );
-        let mut dependencies = BTreeSet::new();
-        for row in &mut cache.visible_rows {
-            let ids = readiness_ids
-                .get(&row.formation)
-                .cloned()
-                .unwrap_or_default();
-            dependencies.extend(ids.iter().copied());
-            let readiness = derive_readiness(simulation.state(), ids);
-            row.personnel_bps = readiness.personnel_strength_bps;
-            row.organisation_bps = readiness.organisation_bps;
-        }
-        cache.status_dependencies = dependencies;
-        cache.status_dirty = false;
-        #[cfg(test)]
-        {
-            cache.status_refresh_count = cache.status_refresh_count.saturating_add(1);
-        }
-    }
-    cache.selection_revision = formation_selection.revision();
-    let header = format!(
-        "ORDER OF BATTLE   {} | {}",
-        if state.mode == OobViewMode::Command {
-            "Command"
-        } else {
-            "Details"
-        },
-        "O: hide",
-    );
-    let mut output = String::new();
-    for row in &cache.visible_rows {
-        let indent = "  ".repeat(row.depth);
-        let marker = if row.expandable {
-            if row.expanded { "v" } else { ">" }
-        } else {
-            "-"
-        };
-        let hq = if row.hq.is_some() { "  [HQ]" } else { "" };
-        let selected = if formation_selection.selected() == Some(row.formation) {
-            "*"
-        } else if formation_selection.contains(row.formation) {
-            "+"
-        } else {
-            " "
-        };
-        output.push_str(&format!(
-            "{selected}{indent}{marker} {}{hq}  S{} O{}\n",
-            row.label,
-            readiness_meter(row.personnel_bps),
-            readiness_meter(row.organisation_bps),
-        ));
-    }
-    if let Ok(mut text) = texts.p0().single_mut() {
-        **text = header;
-    }
-    if let Ok(mut text) = texts.p1().single_mut() {
-        **text = output;
-    }
-}
-
-#[cfg(test)]
-fn readiness_unit_ids(
-    oob: &OrderOfBattle,
-    formation: FormationId,
-    hq: Option<UnitId>,
-    mode: OobViewMode,
-    tick: SimTick,
-) -> Vec<UnitId> {
-    let row = OobRow {
-        formation,
-        depth: 0,
-        expandable: false,
-        expanded: false,
-        hq,
-        label: String::new(),
-        personnel_bps: 0,
-        organisation_bps: 0,
-    };
-    readiness_unit_ids_for_rows(oob, &[row], mode, tick)
-        .remove(&formation)
-        .unwrap_or_default()
-}
-
-/// Builds readiness membership for every visible row in one formation pass.
-/// Parent and child rows frequently overlap, so calling a descendant traversal
-/// for each row would revisit a large subtree many times.
-fn readiness_unit_ids_for_rows(
-    oob: &OrderOfBattle,
-    rows: &[OobRow],
-    mode: OobViewMode,
-    tick: SimTick,
-) -> BTreeMap<FormationId, Vec<UnitId>> {
-    let requested = rows
-        .iter()
-        .map(|row| row.formation)
-        .collect::<BTreeSet<_>>();
-    let mut result = requested
-        .iter()
-        .copied()
-        .map(|formation| (formation, Vec::new()))
-        .collect::<BTreeMap<_, _>>();
-
-    for record in oob.formations() {
-        let Some(unit_id) = record.unit() else {
+        background.0 = Color::NONE;
+        *border = theme.panel_border();
+        if *widget == Widget::Root {
+            node.left = px(LEFT);
+            node.top = px(TOP);
+            node.width = px(l.width);
+            node.height = px(l.height);
+            background.0 = theme.panel_background;
             continue;
-        };
-        let mut cursor = Some(record);
-        while let Some(current) = cursor {
-            if mode == OobViewMode::Command && !current.is_active() {
-                break;
+        }
+        if *widget == Widget::Tooltip {
+            if state.visible
+                && let Some(point) = cursor
+                && let Some(tip) = tooltip(hovered_row, local, l, &cache, locate)
+            {
+                label = tip;
+                node.left = px((LEFT + l.width + 8.0).min((ui.logical_size().x - 460.0).max(0.0)));
+                let measured_height =
+                    (computed.size.y * computed.inverse_scale_factor()).max(290.0);
+                node.top = px(point
+                    .y
+                    .min((ui.logical_size().y - measured_height - 12.0).max(12.0)));
+                node.max_height = px((ui.logical_size().y - 24.0).max(0.0));
+                node.overflow = Overflow::clip();
+                node.width = px(460.0_f32.min(ui.logical_size().x));
+                background.0 = theme.tooltip_background;
+            } else {
+                *visibility = Visibility::Hidden;
             }
-            if let Some(ids) = result.get_mut(&current.id()) {
-                ids.push(unit_id);
-            }
-            cursor = match mode {
-                OobViewMode::Command => oob.effective_parent(current.id(), tick),
-                OobViewMode::Detailed => oob.administrative_parent(current.id()),
+        } else if let Some((slot, part)) = row_part(*widget) {
+            let row = (slot < l.rows)
+                .then(|| cache.rows.get(state.scroll + slot))
+                .flatten();
+            let Some(row) = row else {
+                *visibility = Visibility::Hidden;
+                continue;
             };
-        }
-    }
-    for row in rows {
-        if let Some(hq) = row.hq
-            && let Some(ids) = result.get_mut(&row.formation)
-        {
-            ids.push(hq);
-        }
-    }
-    for ids in result.values_mut() {
-        ids.sort_unstable();
-        ids.dedup();
-    }
-    result
-}
-
-fn flatten_rows(
-    oob: &OrderOfBattle,
-    expanded: &BTreeSet<FormationId>,
-    mode: OobViewMode,
-    tick: SimTick,
-    _selected: Option<FormationId>,
-) -> Vec<OobRow> {
-    let mut rows = Vec::new();
-    let mut stack = oob
-        .formations()
-        .filter(|record| match mode {
-            OobViewMode::Command => oob.effective_parent(record.id(), tick).is_none(),
-            OobViewMode::Detailed => record.administrative_parent().is_none(),
-        })
-        .map(|record| (record.id(), 0usize))
-        .collect::<Vec<_>>();
-    stack.sort_by_key(|(id, _)| {
-        oob.formation(*id)
-            .map(|f| (f.faction(), f.display_slot(), *id))
-    });
-    stack.reverse();
-    while let Some((id, depth)) = stack.pop() {
-        let Some(record) = oob.formation(id) else {
-            continue;
-        };
-        let children = visible_children(oob, record, mode, tick);
-        let is_expanded = expanded.contains(&id);
-        rows.push(OobRow {
-            formation: id,
-            depth,
-            expandable: !children.is_empty(),
-            expanded: is_expanded,
-            hq: record.hq_unit(),
-            label: format!(
-                "{} ({})",
-                record.technical_label(),
-                record.kind().technical_label()
-            ),
-            personnel_bps: 0,
-            organisation_bps: 0,
-        });
-        if is_expanded {
-            stack.extend(children.into_iter().rev().map(|child| (child, depth + 1)));
-        }
-    }
-    rows
-}
-
-fn readiness_meter(basis_points: u16) -> String {
-    let filled = usize::from(basis_points.min(10_000)) / 2_000;
-    format!("[{}{}]", "#".repeat(filled), "-".repeat(5 - filled))
-}
-
-fn visible_children(
-    oob: &OrderOfBattle,
-    parent: &FormationRecord,
-    mode: OobViewMode,
-    tick: SimTick,
-) -> Vec<FormationId> {
-    match mode {
-        OobViewMode::Detailed => oob.children(parent.id()).map(FormationRecord::id).collect(),
-        OobViewMode::Command => {
-            let direct = oob.effective_children(parent.id(), tick);
-            if matches!(
-                parent.kind(),
-                FormationKind::Division | FormationKind::Brigade | FormationKind::Regiment
-            ) {
-                return direct.into_iter().map(FormationRecord::id).collect();
-            }
-            let mut visible = Vec::new();
-            let mut stack = direct
-                .into_iter()
-                .rev()
-                .map(FormationRecord::id)
-                .collect::<Vec<_>>();
-            while let Some(id) = stack.pop() {
-                let Some(record) = oob.formation(id) else {
-                    continue;
-                };
-                if command_visible(record) {
-                    visible.push(id);
-                } else {
-                    stack.extend(
-                        oob.effective_children(id, tick)
-                            .into_iter()
-                            .rev()
-                            .map(FormationRecord::id),
+            let Some(entry) = cache.catalog.entries.get(&row.key) else {
+                *visibility = Visibility::Hidden;
+                continue;
+            };
+            let summary = cache.summaries.get(&row.key).cloned().unwrap_or_default();
+            let x = indent(entry);
+            let matching_selected = selected == Some(row.key);
+            let hovered = hovered_row.is_some_and(|r| r.key == row.key);
+            let focused = state.focus == Focus::Tree && state.focused_row == Some(row.key);
+            let (left, top, width, height) = match part {
+                0 => (
+                    5.0,
+                    LIST_TOP + slot as f32 * ROW_HEIGHT,
+                    l.width - 10.0,
+                    ROW_HEIGHT - 2.0,
+                ),
+                1 => (26.0 + x, 7.0, 44.0, 24.0),
+                2 => (4.0 + x, 6.0, 22.0, 25.0),
+                3 => (74.0 + x, 4.0, (l.width - 144.0 - x).max(40.0), 25.0),
+                4 => (l.width - 64.0, 7.0, 50.0, 22.0),
+                5 => (74.0, 27.0, 134.0, 18.0),
+                _ => (l.width - 127.0, 27.0, 110.0, 18.0),
+            };
+            node.left = px(left);
+            node.top = px(top);
+            node.width = px(width);
+            node.height = px(height);
+            match part {
+                0 => {
+                    background.0 = theme.button_color(
+                        if hovered && mouse.pressed(MouseButton::Left) {
+                            Interaction::Pressed
+                        } else if hovered {
+                            Interaction::Hovered
+                        } else {
+                            Interaction::None
+                        },
+                        true,
+                        matching_selected,
                     );
+                    node.border = UiRect::all(px(if focused { 2.0 } else { 1.0 }));
+                    if focused {
+                        *border = BorderColor::all(theme.focus);
+                    }
+                }
+                1 => label = entry.symbol.into(),
+                2 => {
+                    label = if entry.children.is_empty() {
+                        ""
+                    } else if state.expanded_for_view(row.key) {
+                        "v"
+                    } else {
+                        ">"
+                    }
+                    .into()
+                }
+                3 => {
+                    let name = model::display_name(&entry.name);
+                    let name = entry.unit_name.as_ref().map_or_else(
+                        || name.clone(),
+                        |designation| format!("{designation} | {name}"),
+                    );
+                    label = elide(&name, ((width / 8.0) as usize).max(10));
+                    if row.context && !matching_selected && !hovered {
+                        tint = theme.accent;
+                    }
+                }
+                4 => {
+                    if entry.unit.is_none() {
+                        label = format!("{} bn", summary.battalions);
+                    }
+                }
+                5 => {
+                    label = if row.context {
+                        "Context ancestor".into()
+                    } else if entry.symbol == "HQ" {
+                        "Physical HQ".into()
+                    } else if entry.unit.is_some() {
+                        "Battalion".into()
+                    } else {
+                        summary.condition()
+                    }
+                }
+                _ => {
+                    label = if entry.symbol == "HQ" {
+                        "".into()
+                    } else {
+                        summary.badge()
+                    }
                 }
             }
-            visible
+        } else {
+            let r = control_rect(*widget, l);
+            node.left = px(r.0);
+            node.top = px(r.1);
+            node.width = px(r.2);
+            node.height = px(r.3);
+            let selected_control = matches!(
+                (*widget, state.filter),
+                (Widget::All, Filter::All)
+                    | (Widget::Combat, Filter::Combat)
+                    | (Widget::Attention, Filter::Attention)
+            );
+            let hovered = local.is_some_and(|p| in_rect(p, r));
+            let interactive = matches!(
+                widget,
+                Widget::Hide
+                    | Widget::Scope
+                    | Widget::Narrow
+                    | Widget::Widen
+                    | Widget::Search
+                    | Widget::All
+                    | Widget::Combat
+                    | Widget::Attention
+                    | Widget::Locate
+                    | Widget::Previous
+                    | Widget::Next
+            ) || (*widget == Widget::Notice && state.selection_hidden);
+            if interactive {
+                node.padding = UiRect::axes(px(5), px(3));
+                background.0 = theme.button_color(
+                    if hovered && mouse.pressed(MouseButton::Left) {
+                        Interaction::Pressed
+                    } else if hovered {
+                        Interaction::Hovered
+                    } else {
+                        Interaction::None
+                    },
+                    *widget != Widget::Locate || locate,
+                    selected_control,
+                );
+            }
+            match widget {
+                Widget::Title => {
+                    label = "Order of Battle".into();
+                    background.0 = theme.title_background;
+                }
+                Widget::Hide => label = "Hide".into(),
+                Widget::Scope => {
+                    label = match state.scope {
+                        Some(FactionId::SideA) => "Side A | command tree",
+                        Some(FactionId::SideB) => "Side B | command tree",
+                        None => "All sides - DEBUG",
+                    }
+                    .into()
+                }
+                Widget::Narrow => label = "-".into(),
+                Widget::Widen => label = "+".into(),
+                Widget::Search => {
+                    label = if state.search.is_empty() {
+                        "Search names...".into()
+                    } else {
+                        format!(
+                            "{}{}",
+                            elide(&state.search, 38),
+                            if state.focus == Focus::Search {
+                                "|"
+                            } else {
+                                ""
+                            }
+                        )
+                    };
+                    node.border = UiRect::all(px(1));
+                    if state.focus == Focus::Search {
+                        *border = BorderColor::all(theme.focus);
+                    }
+                }
+                Widget::All => label = "All".into(),
+                Widget::Combat => label = "In combat".into(),
+                Widget::Attention => label = "Needs attention".into(),
+                Widget::Notice => {
+                    label = if state.selection_hidden {
+                        "Selection hidden - click to reveal".into()
+                    } else {
+                        "Totals: full command roster, not search results".into()
+                    }
+                }
+                Widget::Locate => {
+                    label = if selected
+                        .and_then(|k| cache.catalog.entries.get(&k))
+                        .is_some_and(|e| e.unit.is_some())
+                    {
+                        "Centre unit"
+                    } else {
+                        "Locate HQ"
+                    }
+                    .into();
+                    if !locate {
+                        tint = theme.disabled_tint;
+                    }
+                }
+                Widget::Previous => label = "<".into(),
+                Widget::Next => label = ">".into(),
+                Widget::Position => {
+                    label = format!(
+                        "{}-{} / {} rows",
+                        if cache.rows.is_empty() {
+                            0
+                        } else {
+                            state.scroll + 1
+                        },
+                        (state.scroll + l.rows).min(cache.rows.len()),
+                        cache.rows.len()
+                    )
+                }
+                Widget::Empty => {
+                    label = "No matching entries".into();
+                    if !cache.rows.is_empty() {
+                        *visibility = Visibility::Hidden;
+                    }
+                }
+                Widget::Scrollbar => {
+                    if cache.rows.len() <= l.rows {
+                        *visibility = Visibility::Hidden;
+                    }
+                    let track = l.rows as f32 * ROW_HEIGHT;
+                    let fraction = (l.rows as f32 / cache.rows.len().max(1) as f32).min(1.0);
+                    node.left = px(l.width - 4.0);
+                    node.width = px(3);
+                    node.top =
+                        px(LIST_TOP + track * state.scroll as f32 / cache.rows.len().max(1) as f32);
+                    node.height = px((track * fraction).max(6.0));
+                    background.0 = theme.accent;
+                }
+                _ => {}
+            }
+        }
+        if let Some(mut text) = text
+            && **text != label
+        {
+            **text = label;
+        }
+        if let Some(mut color) = color {
+            color.0 = tint;
         }
     }
 }
-
-fn command_visible(record: &FormationRecord) -> bool {
-    matches!(
-        record.kind(),
-        FormationKind::Force
-            | FormationKind::ArmyGroup
-            | FormationKind::Army
-            | FormationKind::ArmyCorps
-    ) || record.capabilities().is_independently_commandable()
+fn row_part(widget: Widget) -> Option<(usize, u8)> {
+    match widget {
+        Widget::Row(i) => Some((i, 0)),
+        Widget::Symbol(i) => Some((i, 1)),
+        Widget::Chevron(i) => Some((i, 2)),
+        Widget::Name(i) => Some((i, 3)),
+        Widget::Count(i) => Some((i, 4)),
+        Widget::Condition(i) => Some((i, 5)),
+        Widget::Badge(i) => Some((i, 6)),
+        _ => None,
+    }
 }
-
-#[cfg(test)]
-mod tests {
-    use bevy::prelude::{App, Vec2};
-
-    use super::{
-        OobHierarchyStamp, OobPanelCache, OobPanelState, OobRowSelection, OobViewMode,
-        flatten_rows, hierarchy_needs_rebuild, readiness_unit_ids, readiness_unit_ids_for_rows,
-        rebuild_panel, row_index_at_ui_point, select_oob_row, setup_oob_panel,
-        status_dependencies_changed,
-    };
-    use crate::{
-        operational_ui::{FormationSelection, InspectorState},
-        selection::MapSelection,
-        simulation::{PresentationInvalidations, SimulationResource},
-    };
-    use ech_core::{SyntheticMapConfig, generate_synthetic_map};
-    use ech_sim::{FormationId, UnitId, build_provisional_scenario};
-    use std::collections::BTreeSet;
-
-    #[test]
-    fn readiness_and_position_revisions_do_not_rebuild_hierarchy_geometry() {
-        let stamp = OobHierarchyStamp {
-            oob_version: 4,
-            operational_revision: 9,
-            expanded: BTreeSet::from([FormationId::new(100)]),
-            mode: OobViewMode::Command,
-        };
-        let cache = OobPanelCache {
-            hierarchy_stamp: Some(stamp.clone()),
-            ..Default::default()
-        };
-        assert!(!hierarchy_needs_rebuild(&cache, &stamp));
-
-        let mut expanded = stamp.clone();
-        expanded.expanded.insert(FormationId::new(110));
-        assert!(hierarchy_needs_rebuild(&cache, &expanded));
+fn elide(label: &str, count: usize) -> String {
+    let chars = label.chars().collect::<Vec<_>>();
+    if chars.len() <= count {
+        return label.into();
     }
-
-    #[test]
-    fn visible_status_dependencies_refresh_only_for_relevant_units() {
-        let cache = OobPanelCache {
-            status_dependencies: BTreeSet::from([UnitId::new(2), UnitId::new(7)]),
-            ..Default::default()
-        };
-        let mut invalidations = crate::simulation::PresentationInvalidations::default();
-        invalidations.mark_unit(UnitId::new(99));
-        assert!(!status_dependencies_changed(&cache, &invalidations));
-
-        invalidations.mark_unit(UnitId::new(7));
-        assert!(status_dependencies_changed(&cache, &invalidations));
-    }
-
-    #[test]
-    fn hidden_status_invalidation_is_refreshed_when_the_panel_reopens() {
-        let mut app = App::new();
-        app.insert_resource(SimulationResource::new(
-            build_provisional_scenario(
-                generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap(),
-            )
-            .unwrap(),
+    let tail = 8.min(count / 2);
+    format!(
+        "{}\u{2026}{}",
+        chars.iter().take(count - tail - 1).collect::<String>(),
+        chars.iter().skip(chars.len() - tail).collect::<String>()
+    )
+}
+fn tooltip(
+    row: Option<&VisibleRow>,
+    local: Option<Vec2>,
+    l: Layout,
+    cache: &BrowserCache,
+    locate: bool,
+) -> Option<String> {
+    if let Some(row) = row {
+        let entry = cache.catalog.entries.get(&row.key)?;
+        let s = cache.summaries.get(&row.key)?;
+        let full_name = entry.unit_name.as_ref().map_or_else(
+            || entry.name.clone(),
+            |designation| format!("{designation} | {}", entry.name),
+        );
+        if entry.symbol == "HQ" {
+            return Some(format!(
+                "{}\nPhysical headquarters, not a combat battalion.\nShared command hosts refer to this same unit; no duplicate HQ is created.\nClick to inspect; Centre unit moves the camera.",
+                entry.name
+            ));
+        }
+        return Some(format!(
+            "{}\n{} | {}\nFull effective roster: {} unique battalions. HQs excluded.\nSTR: current / maximum personnel of surviving battalions.\nORG: maximum-strength-weighted organisation ratios.\nEngaged {} | moving {} | blocked {} | routed {} | defeated {}\nPhysically idle {} | manual/protected {}\nAvailable within current owner {}\nOperational reserves: available {} / committed {}\nActivity and availability overlap; idle is not reserve.\nClick selects only. Chevron expands. Arrows / Enter browse.",
+            full_name,
+            s.condition(),
+            if row.context {
+                "Context ancestor of a match"
+            } else {
+                "Effective command tree"
+            },
+            s.battalions,
+            s.readiness.engaged_count,
+            s.readiness.moving_count,
+            s.readiness.blocked_count,
+            s.readiness.routed_count,
+            s.readiness.defeated_count,
+            s.holding,
+            s.manual,
+            s.available,
+            s.reserve_available,
+            s.reserve_committed
         ));
-        app.insert_resource(crate::ui_theme::OperationalUiTheme::default());
-        app.insert_resource(PresentationInvalidations::default());
-        app.insert_resource(FormationSelection::default());
-        app.insert_resource(OobPanelState::default());
-        app.insert_resource(OobPanelCache::default());
-        app.add_systems(bevy::prelude::Startup, setup_oob_panel);
-        app.add_systems(bevy::prelude::Update, rebuild_panel);
-        app.update();
-
-        let dependency = app
-            .world()
-            .resource::<OobPanelCache>()
-            .status_dependencies
-            .iter()
-            .next()
-            .copied()
-            .expect("the visible provisional OOB has readiness dependencies");
-        let refreshes_before = app.world().resource::<OobPanelCache>().status_refresh_count;
-        app.world_mut().resource_mut::<OobPanelState>().visible = false;
-        app.world_mut()
-            .resource_mut::<PresentationInvalidations>()
-            .mark_unit(dependency);
-        app.update();
-        assert!(app.world().resource::<OobPanelCache>().status_dirty);
-
-        app.insert_resource(PresentationInvalidations::default());
-        app.world_mut().resource_mut::<OobPanelState>().visible = true;
-        app.update();
-
-        let cache = app.world().resource::<OobPanelCache>();
-        assert!(!cache.status_dirty);
-        assert_eq!(cache.status_refresh_count, refreshes_before + 1);
     }
+    let p = local?;
+    if in_rect(p, control_rect(Widget::Locate, l)) {
+        return Some(if locate { "Centre on the existing unit or authoritative command host. Browsing never moves the camera." } else { "No on-map HQ/command host or unit is available for this selection." }.into());
+    }
+    if in_rect(p, control_rect(Widget::Scope, l)) {
+        return Some("Sandbox viewing scope: click to cycle Side A, Side B, All sides (debug). This is not fog of war or new command authority.".into());
+    }
+    if in_rect(p, control_rect(Widget::Search, l)) {
+        return Some("Search full names. Backspace edits; Ctrl+Backspace clears. Tab enters the tree; arrows navigate, Enter selects. Escape releases keyboard focus.".into());
+    }
+    if in_rect(p, control_rect(Widget::Attention, l)) {
+        return Some("Existing blocked movement, routed/defeated battalions or critical frontage gaps. Holding alone is not a warning. Counts describe the full roster.".into());
+    }
+    None
+}
 
-    #[test]
-    fn scaled_720p_row_centres_match_authored_visual_line_height() {
-        let ui = crate::ui_theme::UiScaleContext::new(Vec2::new(1280.0, 720.0), 0.75);
-        for row in 0..4 {
-            let point_ui = Vec2::new(
-                super::PANEL_LEFT + 100.0,
-                super::PANEL_TOP + super::HEADER_HEIGHT + (row as f32 + 0.5) * super::ROW_HEIGHT,
-            );
-            let point_window = ui.ui_to_screen(point_ui).unwrap();
-            assert_eq!(
-                row_index_at_ui_point(ui.screen_to_ui(point_window).unwrap(), 4),
-                Some(row)
-            );
+impl OobPanelState {
+    /// Native probe changes presentation only; the probe checks exact GameState equality.
+    pub(crate) fn configure_probe(&mut self, stage: usize) {
+        self.search = match stage {
+            1 => "Battalion 1",
+            2 => "zzzz no matches",
+            _ => "",
         }
-        assert_eq!(
-            row_index_at_ui_point(
-                Vec2::new(
-                    super::PANEL_LEFT + 100.0,
-                    super::PANEL_TOP + super::HEADER_HEIGHT - 0.5,
-                ),
-                4,
-            ),
+        .into();
+        self.filter = if stage == 4 {
+            Filter::Combat
+        } else {
+            Filter::All
+        };
+        self.scope = if stage == 5 {
             None
-        );
-    }
-
-    #[test]
-    fn command_rows_hide_organic_details_and_follow_operational_parentage() {
-        let state = build_provisional_scenario(
-            generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap(),
-        )
-        .unwrap();
-        let expanded = BTreeSet::new();
-        assert_eq!(
-            flatten_rows(
-                state.oob(),
-                &expanded,
-                OobViewMode::Command,
-                ech_sim::SimTick::ZERO,
-                None,
-            )
-            .iter()
-            .map(|row| row.formation)
-            .collect::<Vec<_>>(),
-            vec![
-                FormationId::new(110),
-                FormationId::new(130),
-                FormationId::new(140),
-                FormationId::new(115),
-                FormationId::new(112),
-                FormationId::new(210),
-                FormationId::new(230),
-                FormationId::new(240),
-                FormationId::new(215),
-                FormationId::new(212),
-            ]
-        );
-        assert_eq!(
-            state.oob().descendant_unit_ids(FormationId::new(110)),
-            (1001..=1009).map(UnitId::new).collect::<Vec<_>>()
-        );
-    }
-
-    #[test]
-    fn hq_is_explicit_and_not_implicitly_in_descendant_battalions() {
-        let state = build_provisional_scenario(
-            generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(
-            state
-                .oob()
-                .formation(FormationId::new(110))
-                .unwrap()
-                .hq_unit(),
-            Some(UnitId::new(1090))
-        );
-        assert!(
-            !state
-                .oob()
-                .descendant_unit_ids(FormationId::new(110))
-                .contains(&UnitId::new(1090))
-        );
-    }
-
-    #[test]
-    fn command_readiness_uses_effective_descendants_while_details_remain_administrative() {
-        let state = build_provisional_scenario(
-            generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap(),
-        )
-        .unwrap();
-        let formation = FormationId::new(110);
-        let hq = Some(UnitId::new(1090));
-        assert_eq!(
-            readiness_unit_ids(
-                state.oob(),
-                formation,
-                hq,
-                OobViewMode::Command,
-                ech_sim::SimTick::ZERO,
-            ),
-            (1001..=1009)
-                .map(UnitId::new)
-                .chain([UnitId::new(1090)])
-                .collect::<Vec<_>>()
-        );
-        assert_eq!(
-            readiness_unit_ids(
-                state.oob(),
-                formation,
-                hq,
-                OobViewMode::Detailed,
-                ech_sim::SimTick::ZERO,
-            ),
-            (1001..=1009)
-                .map(UnitId::new)
-                .chain([UnitId::new(1090)])
-                .collect::<Vec<_>>()
-        );
-    }
-
-    #[test]
-    fn one_pass_visible_readiness_matches_individual_descendant_queries() {
-        let state = build_provisional_scenario(
-            generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap(),
-        )
-        .unwrap();
-        let rows = flatten_rows(
-            state.oob(),
-            &BTreeSet::from([FormationId::new(100)]),
-            OobViewMode::Command,
-            ech_sim::SimTick::ZERO,
-            None,
-        );
-        let batched = readiness_unit_ids_for_rows(
-            state.oob(),
-            &rows,
-            OobViewMode::Command,
-            ech_sim::SimTick::ZERO,
-        );
-        for row in rows {
-            let mut expected = state
-                .oob()
-                .effective_descendant_unit_ids(row.formation, ech_sim::SimTick::ZERO);
-            expected.extend(row.hq);
-            expected.sort_unstable();
-            expected.dedup();
-            assert_eq!(batched.get(&row.formation), Some(&expected));
+        } else {
+            Some(FactionId::SideA)
+        };
+        self.dirty = true;
+        self.scroll = 0;
+        self.focus = if stage == 1 {
+            Focus::Search
+        } else {
+            Focus::None
+        };
+        if stage == 0 {
+            self.expanded
+                .extend([110, 111].map(|id| Key::Formation(ech_sim::FormationId::new(id))));
+            self.focus = Focus::Tree;
+            self.focused_row = Some(Key::Formation(ech_sim::FormationId::new(10001)));
+            self.pending.push(Action::Select(
+                Key::Formation(ech_sim::FormationId::new(110)),
+                false,
+            ));
         }
     }
+}
 
-    #[test]
-    fn detailed_expansion_reveals_administrative_children() {
-        let state = build_provisional_scenario(
-            generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap(),
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct BrowserDiagnostics<'w> {
+    cache: Res<'w, BrowserCache>,
+}
+impl BrowserDiagnostics<'_> {
+    pub(crate) fn counts(&self) -> (usize, usize, u64, u64) {
+        (
+            self.cache.catalog.entries.len(),
+            self.cache.rows.len(),
+            self.cache.structure_builds,
+            self.cache.summary_builds,
         )
-        .unwrap();
-        let rows = flatten_rows(
-            state.oob(),
-            &BTreeSet::from([FormationId::new(110)]),
-            OobViewMode::Detailed,
-            ech_sim::SimTick::ZERO,
-            None,
-        );
-        assert_eq!(
-            rows.iter().map(|row| row.formation).collect::<Vec<_>>(),
-            vec![
-                FormationId::new(110),
-                FormationId::new(111),
-                FormationId::new(113),
-                FormationId::new(114),
-                FormationId::new(130),
-                FormationId::new(140),
-                FormationId::new(115),
-                FormationId::new(112),
-                FormationId::new(210),
-                FormationId::new(230),
-                FormationId::new(240),
-                FormationId::new(215),
-                FormationId::new(212),
-            ]
-        );
-    }
-
-    #[test]
-    fn formation_and_hq_row_selection_have_distinct_results() {
-        let state = build_provisional_scenario(
-            generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap(),
-        )
-        .unwrap();
-        let simulation = SimulationResource::new(state);
-        let rows = flatten_rows(
-            simulation.state().oob(),
-            &BTreeSet::from([FormationId::new(100)]),
-            OobViewMode::Command,
-            ech_sim::SimTick::ZERO,
-            None,
-        );
-        let division = rows
-            .iter()
-            .find(|row| row.formation == FormationId::new(110))
-            .unwrap();
-        let independent_regiment = rows
-            .iter()
-            .find(|row| row.formation == FormationId::new(112))
-            .unwrap();
-        let mut selection = MapSelection::default();
-        selection.select_unit(UnitId::new(1001), ech_sim::FactionId::SideA, false);
-        let mut formation_selection = FormationSelection::default();
-        let mut inspector = InspectorState::default();
-        let mut map_tool = crate::toolbar::ActiveMapTool::Attack;
-
-        select_oob_row(
-            division,
-            false,
-            false,
-            &simulation,
-            OobRowSelection {
-                units: &mut selection,
-                formations: &mut formation_selection,
-                inspector: &mut inspector,
-                map_tool: &mut map_tool,
-            },
-        );
-        assert_eq!(formation_selection.selected(), Some(FormationId::new(110)));
-        assert_eq!(map_tool, crate::toolbar::ActiveMapTool::None);
-        assert_eq!(
-            selection.units().iter().collect::<Vec<_>>(),
-            vec![UnitId::new(1001)]
-        );
-
-        select_oob_row(
-            independent_regiment,
-            false,
-            true,
-            &simulation,
-            OobRowSelection {
-                units: &mut selection,
-                formations: &mut formation_selection,
-                inspector: &mut inspector,
-                map_tool: &mut map_tool,
-            },
-        );
-        assert_eq!(
-            formation_selection.iter().collect::<Vec<_>>(),
-            vec![FormationId::new(110), FormationId::new(112)]
-        );
-        select_oob_row(
-            independent_regiment,
-            false,
-            true,
-            &simulation,
-            OobRowSelection {
-                units: &mut selection,
-                formations: &mut formation_selection,
-                inspector: &mut inspector,
-                map_tool: &mut map_tool,
-            },
-        );
-        assert_eq!(
-            formation_selection.iter().collect::<Vec<_>>(),
-            vec![FormationId::new(110)]
-        );
-
-        map_tool = crate::toolbar::ActiveMapTool::Move;
-        select_oob_row(
-            division,
-            true,
-            false,
-            &simulation,
-            OobRowSelection {
-                units: &mut selection,
-                formations: &mut formation_selection,
-                inspector: &mut inspector,
-                map_tool: &mut map_tool,
-            },
-        );
-        assert_eq!(
-            selection.units().iter().collect::<Vec<_>>(),
-            vec![UnitId::new(1090)]
-        );
-        assert_eq!(map_tool, crate::toolbar::ActiveMapTool::None);
     }
 }

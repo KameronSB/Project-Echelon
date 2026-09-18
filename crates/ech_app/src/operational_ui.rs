@@ -39,6 +39,7 @@ impl Plugin for OperationalUiPlugin {
                     update_inspector,
                     update_inspector_bars,
                     update_inspector_layout,
+                    scroll_inspector,
                 )
                     .chain(),
             );
@@ -146,6 +147,17 @@ impl FormationSelection {
         }
     }
 
+    pub(crate) fn retain_existing(&mut self, oob: &OrderOfBattle) {
+        let before = self.selected.len();
+        self.selected.retain(|id| oob.formation(*id).is_some());
+        if self.primary.is_some_and(|id| !self.selected.contains(&id)) {
+            self.primary = self.selected.last().copied();
+        }
+        if before != self.selected.len() {
+            self.revision = self.revision.saturating_add(1);
+        }
+    }
+
     pub(crate) const fn revision(&self) -> u64 {
         self.revision
     }
@@ -229,6 +241,9 @@ impl InspectorState {
 struct InspectorText;
 
 #[derive(Component)]
+struct InspectorViewport;
+
+#[derive(Component)]
 pub(crate) struct InspectorPanel;
 
 #[derive(Component)]
@@ -259,6 +274,9 @@ struct FormationSummary {
     kind: FormationKind,
     administrative_parent: Option<String>,
     operational_parent: Option<String>,
+    command_chain: String,
+    command_host: Option<String>,
+    effective_battalions: usize,
     hq: Option<(UnitId, ech_core::MicroHexCoord, Option<OrderStatus>)>,
     organic_units: usize,
     attached_units: usize,
@@ -467,11 +485,17 @@ pub(crate) fn cursor_over_operational_ui(
         || cursor_over_inspector(cursor, ui)
 }
 
-fn setup_operational_ui(mut commands: Commands, theme: Res<crate::ui_theme::OperationalUiTheme>) {
+fn setup_operational_ui(
+    mut commands: Commands,
+    theme: Res<crate::ui_theme::OperationalUiTheme>,
+    browser_font: Option<Res<crate::oob_panel::BrowserFont>>,
+) {
     commands
         .spawn((
             Name::new("Operational inspector panel"),
             InspectorPanel,
+            crate::ui_theme::UiPointerSurface,
+            ZIndex(10),
             Node {
                 position_type: PositionType::Absolute,
                 left: px(INSPECTOR_LEFT),
@@ -482,7 +506,7 @@ fn setup_operational_ui(mut commands: Commands, theme: Res<crate::ui_theme::Oper
                 border: UiRect::all(px(1.0)),
                 ..default()
             },
-            BorderColor::all(Color::srgba(0.34, 0.42, 0.54, 0.9)),
+            theme.panel_border(),
             BackgroundColor(theme.panel_background),
         ))
         .with_children(|panel| {
@@ -528,21 +552,50 @@ fn setup_operational_ui(mut commands: Commands, theme: Res<crate::ui_theme::Oper
                         BackgroundColor(Color::srgb(0.5, 0.52, 0.56)),
                     ));
                 });
+            panel
+                .spawn((
+                    InspectorViewport,
+                    ScrollPosition::default(),
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: px(76.0),
+                        top: px(9.0),
+                        width: px(INSPECTOR_WIDTH - 86.0),
+                        height: px(245.0),
+                        max_height: px(245.0),
+                        overflow: Overflow::scroll_y(),
+                        ..default()
+                    },
+                ))
+                .with_child((
+                    InspectorText,
+                    Text::new("INSPECTOR\n\nSelect a unit, formation, frontline, or combat"),
+                    TextFont {
+                        font: browser_font
+                            .as_ref()
+                            .map(|f| f.0.clone().into())
+                            .unwrap_or_default(),
+                        font_size: FontSize::Px(15.0),
+                        ..default()
+                    },
+                    TextColor(theme.text),
+                    Node {
+                        width: percent(100.0),
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                ));
             panel.spawn((
-                InspectorText,
-                Text::new("INSPECTOR\n\nSelect a unit, formation, frontline, or combat"),
+                Text::new("Scroll for details"),
                 TextFont {
-                    font_size: FontSize::Px(theme.body_size),
+                    font_size: FontSize::Px(11.0),
                     ..default()
                 },
-                TextColor(Color::WHITE),
+                TextColor(theme.accent),
                 Node {
                     position_type: PositionType::Absolute,
-                    left: px(76.0),
-                    top: px(9.0),
-                    width: px(312.0),
-                    max_height: px(245.0),
-                    overflow: Overflow::clip(),
+                    right: px(10.0),
+                    bottom: px(4.0),
                     ..default()
                 },
             ));
@@ -593,7 +646,7 @@ fn spawn_inspector_bar<M: Component>(
             InspectorReadinessDecoration,
             Node {
                 position_type: PositionType::Absolute,
-                left: px(112.0),
+                left: px(140.0),
                 right: px(10.0),
                 top: px(top),
                 height: px(theme.bar_height),
@@ -659,7 +712,8 @@ fn update_summary_cache(
     let needs_rebuild = cache.selection_revision != selection.revision()
         || cache.oob_version != simulation.oob_version()
         || cache.operational_revision != operational_revision
-        || dependencies_changed;
+        || dependencies_changed
+        || simulation.is_changed();
     if !needs_rebuild {
         return;
     }
@@ -725,8 +779,22 @@ fn build_formation_summary(
     let effective_ids = oob
         .effective_descendant_unit_ids(formation, tick)
         .into_iter()
+        .filter(|id| {
+            simulation
+                .unit(*id)
+                .is_some_and(|u| u.role() == ech_sim::UnitRole::Battalion)
+        })
         .collect::<BTreeSet<_>>();
-    let mut operational_counts = [0_usize; 6];
+    let effective_battalions = effective_ids.len();
+    let mut path = vec![record.technical_label().to_owned()];
+    let mut cursor = oob.effective_parent(formation, tick);
+    while let Some(parent) = cursor {
+        path.push(parent.technical_label().to_owned());
+        cursor = oob.effective_parent(parent.id(), tick);
+    }
+    path.reverse();
+    let command_chain = path.join(" > ");
+    let mut operational_counts = [0_usize; 8];
     for id in &effective_ids {
         if simulation
             .unit(*id)
@@ -736,6 +804,9 @@ fn build_formation_summary(
         }
         if let Some(d) = simulation.state().operational_unit_diagnostic(*id) {
             operational_counts[0] += usize::from(d.available);
+            if d.role == "Reserve" {
+                operational_counts[if d.available { 6 } else { 7 }] += 1;
+            }
             let bucket = if d.role == "Manual" {
                 Some(5)
             } else if d.role == "Hold/coverage" {
@@ -753,13 +824,15 @@ fn build_formation_summary(
         }
     }
     let operational_summary = format!(
-        "Available within owner {}\nOffensive active {}  Waiting {}\nHold/coverage {}  Reserve {}  Manual {}",
+        "Available within owner {}\nOffensive active {}  Waiting {}\nHold/coverage {}  Reserve {}  Manual {}\nReserve available {} / committed {}\nActivity and availability overlap. Idle is not reserve.",
         operational_counts[0],
         operational_counts[1],
         operational_counts[2],
         operational_counts[3],
         operational_counts[4],
-        operational_counts[5]
+        operational_counts[5],
+        operational_counts[6],
+        operational_counts[7]
     );
     let mut idle_units = 0;
     let mut moving_units = 0;
@@ -770,6 +843,9 @@ fn build_formation_summary(
     let mut current_organisation = 0_u32;
     let mut maximum_organisation = 0_u32;
     for unit in &effective_ids {
+        if simulation.unit(*unit).is_none_or(|u| !u.is_on_map()) {
+            continue;
+        }
         if let Some(record) = simulation.unit(*unit) {
             current_strength =
                 current_strength.saturating_add(u32::from(record.strength().value()));
@@ -799,17 +875,23 @@ fn build_formation_summary(
         .filter(|assignment| record.administrative_parent() != Some(assignment.operational_parent))
         .and_then(|assignment| oob.formation(assignment.operational_parent))
         .map(|parent| parent.technical_label().to_owned());
+    let command_host = oob
+        .command_node_formation(formation)
+        .map(|host| host.technical_label().to_owned());
     let hq = oob
         .command_node_formation(formation)
         .and_then(ech_sim::FormationRecord::hq_unit)
         .and_then(|id| {
-            simulation.unit(id).map(|unit| {
-                (
-                    id,
-                    unit.position(),
-                    simulation.order(id).map(|order| order.status()),
-                )
-            })
+            simulation
+                .unit(id)
+                .filter(|unit| unit.is_on_map())
+                .map(|unit| {
+                    (
+                        id,
+                        unit.position(),
+                        simulation.order(id).map(|order| order.status()),
+                    )
+                })
         });
     let readiness = derive_readiness(
         simulation.state(),
@@ -830,6 +912,9 @@ fn build_formation_summary(
         kind: record.kind(),
         administrative_parent,
         operational_parent,
+        command_chain,
+        command_host,
+        effective_battalions,
         hq,
         organic_units: organic_ids.len(),
         attached_units: attached_ids.len(),
@@ -935,12 +1020,15 @@ fn update_inspector(
         cache.summary.as_ref().map_or_else(
             || "FORMATION INSPECTOR\n\nSelect a formation".to_owned(),
             |summary| {
-                let mut text = if summary.kind == FormationKind::Army || simulation.state().reserve_formation(summary.formation).is_some() {
-                    format!("FORMATION | F10: ownership\n{} [{}] {}\nCommand: {}\nOrganic {}  Attached {}  Detached {}\nIdle {}  Moving {}  Engaged {}", summary.label, summary.formation, crate::units::formation_echelon_marker(summary.kind).unwrap_or(""), summary.operational_parent.as_deref().unwrap_or("Administrative"), summary.organic_units, summary.attached_units, summary.detached_units, summary.idle_units, summary.moving_units, summary.engaged_units)
-                } else { formation_summary_text(summary, selection.units().len()) };
+                let mut text = formation_summary_text(summary, selection.units().len());
                 {
                     let id = summary.formation;
-                    if let Some(reserve) = reserve_inspector_text(simulation.state(), id, &invalidations, &mut reserve_cache) {
+                    if let Some(reserve) = reserve_inspector_text(
+                        simulation.state(),
+                        id,
+                        &invalidations,
+                        &mut reserve_cache,
+                    ) {
                         text.push('\n');
                         text.push_str(reserve);
                     }
@@ -994,8 +1082,9 @@ fn update_inspector(
                 &selection,
                 map_tool.as_deref().copied().unwrap_or_default(),
             );
+            let hierarchy = crate::units::unit_hierarchy_text(unit, simulation.state());
             format!(
-                "UNIT INSPECTOR | F10: ownership\n\n{} [{}]\nFaction: {:?}\nLocation: ({}, {})\nOrder: {status}\nStrength: {}/{}\nOrganisation: {}/{}\nDisposition: {:?}\nCommands: {commanded_formation}\nAttack readiness: {attack_readiness}\nSelected units: {}\n{}",
+                "UNIT INSPECTOR | F10: ownership\n\n{} [{}]\nFaction: {:?}\nLocation: ({}, {})\nOrder: {status}\nStrength: {}/{}\nOrganisation: {}/{}\nDisposition: {:?}\nCommands: {commanded_formation}\n{hierarchy}\nAttack readiness: {attack_readiness}\nSelected units: {}\n{}",
                 unit.technical_label(),
                 id,
                 unit.faction(),
@@ -1201,7 +1290,7 @@ fn cached_front_line_sector_text(
 fn update_inspector_layout(
     focus: Option<Res<InspectorState>>,
     toolbar: Option<Res<crate::toolbar::ToolbarState>>,
-    mut text: Query<&mut Node, With<InspectorText>>,
+    mut text: Query<&mut Node, With<InspectorViewport>>,
     mut decorations: Query<
         &mut Visibility,
         Or<(
@@ -1227,7 +1316,7 @@ fn update_inspector_layout(
         let (left, width, height) = if expanded {
             (10.0, INSPECTOR_WIDTH - 20.0, 310.0)
         } else {
-            (76.0, 312.0, 245.0)
+            (76.0, INSPECTOR_WIDTH - 86.0, 245.0)
         };
         if node.left != px(left) {
             node.left = px(left);
@@ -1237,6 +1326,7 @@ fn update_inspector_layout(
         }
         if node.max_height != px(height) {
             node.max_height = px(height);
+            node.height = px(height);
         }
     }
     for mut visibility in &mut decorations {
@@ -1245,6 +1335,38 @@ fn update_inspector_layout(
         } else {
             Visibility::Inherited
         });
+    }
+}
+
+fn scroll_inspector(
+    wheel: Option<Res<bevy::input::mouse::AccumulatedMouseScroll>>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    mut viewports: Query<
+        (&ComputedNode, &UiGlobalTransform, &mut ScrollPosition),
+        With<InspectorViewport>,
+    >,
+) {
+    let Some(wheel) = wheel.filter(|wheel| wheel.delta.y != 0.0) else {
+        return;
+    };
+    let Some(cursor) = windows
+        .single()
+        .ok()
+        .and_then(Window::physical_cursor_position)
+    else {
+        return;
+    };
+    for (computed, transform, mut scroll) in &mut viewports {
+        if computed.contains_point(*transform, cursor) {
+            let step = match wheel.unit {
+                bevy::input::mouse::MouseScrollUnit::Line => 36.0,
+                bevy::input::mouse::MouseScrollUnit::Pixel => 1.0,
+            };
+            let max = ((computed.content_size().y - computed.size().y)
+                * computed.inverse_scale_factor())
+            .max(0.0);
+            scroll.0.y = (scroll.0.y - wheel.delta.y * step).clamp(0.0, max);
+        }
     }
 }
 
@@ -1688,47 +1810,57 @@ pub(crate) fn attack_rejection_text(reason: AttackUnitFailureReason) -> String {
     }
 }
 
-fn formation_summary_text(summary: &FormationSummary, selection_count: usize) -> String {
-    let admin = summary.administrative_parent.as_deref().unwrap_or("None");
-    let operational = summary
+fn formation_summary_text(summary: &FormationSummary, _selection_count: usize) -> String {
+    let admin = summary
+        .administrative_parent
+        .as_deref()
+        .unwrap_or("Independent root");
+    let attachment = summary
         .operational_parent
         .as_deref()
-        .unwrap_or("Administrative");
+        .unwrap_or("No separate operational assignment");
     let hq = summary.hq.map_or_else(
-        || "None".to_owned(),
-        |(id, coordinate, status)| {
+        || "Unavailable: no on-map command host".to_owned(),
+        |(_, coordinate, status)| {
             format!(
-                "{} at ({}, {}) - {}",
-                id,
+                "({}, {}) - {}",
                 coordinate.q(),
                 coordinate.r(),
-                status.map_or("Idle", order_status_label)
+                status.map_or("Holding", order_status_label)
             )
         },
     );
+    let host = summary.command_host.as_deref().unwrap_or("No command host");
+    let routed = summary.readiness.routed_count;
+    let defeated = summary.readiness.defeated_count;
+    let condition = if summary.readiness.maximum_personnel == 0 {
+        "Strength unavailable | Organisation unavailable".to_owned()
+    } else {
+        format!(
+            "Strength {}% | Organisation {}%",
+            summary.readiness.personnel_strength_bps / 100,
+            summary.readiness.organisation_bps / 100
+        )
+    };
     format!(
-        "FORMATION INSPECTOR | F10: ownership\n\n{} [{}] ({} {})\nAdmin: {admin}\nOperational: {operational}\nHQ: {hq}\nOrganic {}  Attached {}  Detached {}\nPhysically idle {}  Moving {}  Blocked {}  Engaged {}\n{operational_summary}\nStrength {}/{}  Organisation {}/{}\n{}\nSelected units: {}\nOrganic: {}\nAttached: {}\nDetached: {}",
-        summary.label,
-        summary.formation,
-        summary.kind.technical_label(),
+        "FORMATION\n{} {}\n{}\n{} unique battalions in effective command\n\nCommand chain: {}\nAdministrative parent: {admin}\nOperational attachment: {attachment}\nHQ host: {host}\n{hq}\n\nOrganic {} | attached {} | detached {}\nPhysically idle {} | moving {}\nEngaged {} | blocked {}\nRouted {routed} | defeated {defeated}\n{}\n\nCondition scope: surviving combat battalions in the full effective roster; physical HQs excluded.\nSTR = total current / maximum personnel.\nORG = individual ratios weighted by maximum personnel, not child averages.\n\nOrganic: {}\nAttached: {}\nDetached: {}\nDiagnostic formation ID: {}",
         crate::units::formation_echelon_marker(summary.kind).unwrap_or(""),
+        summary.label,
+        condition,
+        summary.effective_battalions,
+        summary.command_chain,
         summary.organic_units,
         summary.attached_units,
         summary.detached_units,
         summary.idle_units,
         summary.moving_units,
-        summary.blocked_units,
         summary.engaged_units,
-        summary.current_strength,
-        summary.maximum_strength,
-        summary.current_organisation,
-        summary.maximum_organisation,
-        readiness_text(summary.readiness),
-        selection_count,
+        summary.blocked_units,
+        summary.operational_summary,
         composition_label(&summary.organic),
         composition_label(&summary.attached),
         composition_label(&summary.detached),
-        operational_summary = summary.operational_summary,
+        summary.formation
     )
 }
 
@@ -1962,7 +2094,7 @@ mod tests {
         app.update();
         let node = app
             .world_mut()
-            .query_filtered::<&Node, With<InspectorText>>()
+            .query_filtered::<&Node, With<InspectorViewport>>()
             .single(app.world())
             .unwrap();
         assert_eq!(node.left, px(10.));
@@ -2027,7 +2159,7 @@ mod tests {
         app.update();
         let text = app
             .world_mut()
-            .query_filtered::<&Node, With<InspectorText>>()
+            .query_filtered::<&Node, With<InspectorViewport>>()
             .single(app.world())
             .unwrap();
         assert_eq!(text.left, px(10.));
@@ -2050,11 +2182,11 @@ mod tests {
         app.update();
         let text = app
             .world_mut()
-            .query_filtered::<&Node, With<InspectorText>>()
+            .query_filtered::<&Node, With<InspectorViewport>>()
             .single(app.world())
             .unwrap();
         assert_eq!(text.left, px(76.));
-        assert_eq!(text.width, px(312.));
+        assert_eq!(text.width, px(INSPECTOR_WIDTH - 86.));
         assert_eq!(text.max_height, px(245.));
         assert_eq!(
             app.world_mut()

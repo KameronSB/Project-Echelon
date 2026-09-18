@@ -22,8 +22,13 @@ const MIN_ZOOM_SCALE: f32 = 0.01;
 
 pub(crate) struct OperationalCameraPlugin;
 
+/// A client-local camera request; never a unit movement or simulation command.
+#[derive(Default, Resource)]
+pub(crate) struct CameraFocusRequest(pub(crate) Option<Vec3>);
+
 #[derive(SystemParam)]
 struct CameraPointerBlockers<'w> {
+    shared: Option<Res<'w, crate::ui_theme::UiInputCapture>>,
     oob_panel: Option<Res<'w, crate::oob_panel::OobPanelState>>,
     stack_tray: Option<Res<'w, crate::selection::StackTrayState>>,
     combat: Option<Res<'w, crate::combat::CombatPointerCapture>>,
@@ -33,6 +38,7 @@ struct CameraPointerBlockers<'w> {
     selection: Option<Res<'w, crate::selection::MapSelection>>,
     simulation: Option<Res<'w, crate::simulation::SimulationResource>>,
     combat_policy: Option<Res<'w, crate::combat::CombatVisibilityPolicy>>,
+    combat_overlay: Option<Res<'w, crate::combat::CombatOverlaySettings>>,
     combat_panel: Option<Res<'w, crate::combat::CombatPanelState>>,
     map_tool: Option<Res<'w, crate::toolbar::ActiveMapTool>>,
 }
@@ -60,23 +66,30 @@ impl CameraPointerBlockers<'_> {
                 )
             });
         let current_combat = self
-            .simulation
+            .combat_overlay
             .as_deref()
-            .zip(self.combat_policy.as_deref())
-            .zip(self.combat_panel.as_deref())
-            .is_some_and(|((simulation, policy), panel)| {
-                crate::combat::cursor_over_current_combat_ui(
-                    cursor,
-                    ui,
-                    camera,
-                    camera_transform,
-                    simulation,
-                    *policy,
-                    panel,
-                    self.map_tool.as_deref().copied().unwrap_or_default(),
-                )
-            });
-        current_stack
+            .is_none_or(|overlay| overlay.enabled)
+            && self
+                .simulation
+                .as_deref()
+                .zip(self.combat_policy.as_deref())
+                .zip(self.combat_panel.as_deref())
+                .is_some_and(|((simulation, policy), panel)| {
+                    crate::combat::cursor_over_current_combat_ui(
+                        cursor,
+                        ui,
+                        camera,
+                        camera_transform,
+                        simulation,
+                        *policy,
+                        panel,
+                        self.map_tool.as_deref().copied().unwrap_or_default(),
+                    )
+                });
+        self.shared
+            .as_deref()
+            .is_some_and(crate::ui_theme::UiInputCapture::blocks_map_pointer)
+            || current_stack
             || current_combat
             || camera_pointer_blocked(
                 cursor,
@@ -117,6 +130,7 @@ fn camera_pointer_blocked(
 impl Plugin for OperationalCameraPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<OperationalCameraSettings>()
+            .init_resource::<CameraFocusRequest>()
             .add_systems(Startup, spawn_operational_camera)
             .add_systems(
                 Update,
@@ -302,6 +316,7 @@ fn spawn_operational_camera(mut commands: Commands, settings: Res<OperationalCam
 
 #[allow(clippy::too_many_arguments)]
 fn update_operational_camera(
+    mut focus: Option<ResMut<CameraFocusRequest>>,
     settings: Res<OperationalCameraSettings>,
     time: Res<Time>,
     keyboard: Res<ButtonInput<KeyCode>>,
@@ -328,7 +343,15 @@ fn update_operational_camera(
         return;
     };
 
-    if keyboard.just_pressed(KeyCode::Home) {
+    let keyboard_enabled = !blockers
+        .shared
+        .as_deref()
+        .is_some_and(crate::ui_theme::UiInputCapture::keyboard_focused);
+    if let Some(target) = focus.as_deref_mut().and_then(|request| request.0.take()) {
+        controller.target = settings.sanitize_target(target);
+        controller.local_pan_velocity = Vec2::ZERO;
+    }
+    if keyboard_enabled && keyboard.just_pressed(KeyCode::Home) {
         *controller = settings.initial_state();
         orthographic.scale = settings.clamp_zoom(settings.default_zoom_scale);
     } else {
@@ -342,10 +365,14 @@ fn update_operational_camera(
 
         let delta_seconds = time.delta_secs();
 
-        let rotation_input = key_axis(
-            keyboard.pressed(KeyCode::KeyE),
-            keyboard.pressed(KeyCode::KeyQ),
-        );
+        let rotation_input = if keyboard_enabled {
+            key_axis(
+                keyboard.pressed(KeyCode::KeyE),
+                keyboard.pressed(KeyCode::KeyQ),
+            )
+        } else {
+            0.0
+        };
         let yaw_before_rotation = controller.yaw;
         let (yaw, yaw_velocity, yaw_delta) = keyboard_rotation_step(
             controller.yaw,
@@ -360,22 +387,30 @@ fn update_operational_camera(
 
         controller.pitch = keyboard_pitch_step(
             controller.pitch,
-            keyboard_pitch_input(&keyboard),
+            if keyboard_enabled {
+                keyboard_pitch_input(&keyboard)
+            } else {
+                0.0
+            },
             settings.keyboard_pitch_speed,
             delta_seconds,
             &settings,
         );
 
-        let pan_input = Vec2::new(
-            key_axis(
-                keyboard.pressed(KeyCode::KeyD),
-                keyboard.pressed(KeyCode::KeyA),
-            ),
-            key_axis(
-                keyboard.pressed(KeyCode::KeyW),
-                keyboard.pressed(KeyCode::KeyS),
-            ),
-        );
+        let pan_input = if keyboard_enabled {
+            Vec2::new(
+                key_axis(
+                    keyboard.pressed(KeyCode::KeyD),
+                    keyboard.pressed(KeyCode::KeyA),
+                ),
+                key_axis(
+                    keyboard.pressed(KeyCode::KeyW),
+                    keyboard.pressed(KeyCode::KeyS),
+                ),
+            )
+        } else {
+            Vec2::ZERO
+        };
         let movement_yaw = normalized_yaw(yaw_before_rotation + yaw_delta * 0.5);
         let (pan_velocity, keyboard_delta) = keyboard_pan_step(
             movement_yaw,

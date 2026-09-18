@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 use bevy::{
     asset::RenderAssetUsages, mesh::Indices, prelude::*,
-    render::render_resource::PrimitiveTopology, transform::TransformSystems,
+    render::render_resource::PrimitiveTopology, transform::TransformSystems, window::PrimaryWindow,
 };
 use ech_core::MicroHexCoord;
 use ech_sim::{FactionId, FormationKind, GameState, Unit, UnitId, UnitRole};
@@ -22,6 +22,10 @@ const UNIT_MARKER_HEIGHT: f32 = 0.22;
 const UNIT_MARKER_CLEARANCE: f32 = 0.11;
 const COUNTER_MARKING_RAISE: f32 = 0.02;
 const SYMBOL_STROKE_WIDTH: f32 = 0.06;
+const MAX_COUNTER_LABELS: usize = 24;
+const WIDE_COUNTER_LABELS: usize = 12;
+const COUNTER_LABEL_SIZE: Vec2 = Vec2::new(158.0, 36.0);
+const COUNTER_TOOLTIP_WIDTH: f32 = 420.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct CounterRegion {
@@ -88,10 +92,13 @@ impl Plugin for UnitPresentationPlugin {
                     apply_unit_highlighting,
                     update_selected_unit_readout,
                     update_headquarters_hover,
+                    update_counter_labels,
                 )
                     .chain()
                     .after(SelectionResolved)
-                    .after(sync_unit_marker_positions),
+                    .after(sync_unit_marker_positions)
+                    .after(bevy::camera::CameraUpdateSystems)
+                    .before(bevy::ui::UiSystems::Layout),
             );
     }
 }
@@ -276,12 +283,24 @@ impl UnitMaterials {
 #[derive(Component)]
 struct SelectedUnitReadout;
 
+/// Bounded, retained label slots annotate existing physical counters. These do
+/// not create selection identity, HQs, or authoritative aggregation.
+#[derive(Component)]
+struct CounterIdentityLabel(usize);
+
+/// Screen-space annotations such as battle markers reserve label space without
+/// taking over the map's input or creating another unit-selection path.
+#[derive(Component)]
+pub(crate) struct CounterLabelObstacle;
+
 fn setup_unit_presentation(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     simulation: Res<SimulationResource>,
+    theme: Option<Res<crate::ui_theme::OperationalUiTheme>>,
 ) {
+    let theme = theme.as_deref().cloned().unwrap_or_default();
     debug_assert!(!HEADQUARTERS_ROLE_REGION.overlaps(ECHELON_REGION));
     debug_assert!(INFANTRY_ROLE_REGION.contains(BATTALION_ECHELON_REGION));
     debug_assert!(!INFANTRY_ROLE_REGION.overlaps(STACK_BADGE_REGION));
@@ -386,25 +405,55 @@ fn setup_unit_presentation(
     }
 
     commands.spawn((
-        Name::new("Headquarters hover identity"),
+        Name::new("Unit identity and command hierarchy tooltip"),
         Text::default(),
         TextFont {
-            font_size: FontSize::Px(15.0),
+            font_size: FontSize::Px(theme.body_size),
             ..default()
         },
-        TextColor(Color::srgb(0.95, 0.96, 0.98)),
-        BackgroundColor(Color::srgba(0.025, 0.04, 0.065, 0.92)),
+        TextColor(Color::WHITE),
+        BackgroundColor(theme.tooltip_background),
+        bevy::text::LineHeight::Px(20.0),
+        GlobalZIndex(45),
         Node {
             position_type: PositionType::Absolute,
             top: px(86),
             left: px(404),
-            max_width: px(360),
+            max_width: px(COUNTER_TOOLTIP_WIDTH),
             padding: UiRect::all(px(6)),
+            overflow: Overflow::clip(),
             ..default()
         },
         Visibility::Hidden,
         HeadquartersHover,
     ));
+    for slot in 0..MAX_COUNTER_LABELS {
+        commands.spawn((
+            Name::new("Counter identity label"),
+            CounterIdentityLabel(slot),
+            Text::default(),
+            TextFont {
+                font_size: FontSize::Px(12.0),
+                ..default()
+            },
+            TextLayout::no_wrap(),
+            bevy::text::LineHeight::Px(15.0),
+            TextColor(Color::WHITE),
+            BackgroundColor(theme.panel_background),
+            BorderColor::all(theme.button_hovered),
+            Node {
+                position_type: PositionType::Absolute,
+                width: px(COUNTER_LABEL_SIZE.x),
+                height: px(COUNTER_LABEL_SIZE.y),
+                border: UiRect::all(px(1.0)),
+                padding: UiRect::axes(px(4.0), px(2.0)),
+                overflow: Overflow::clip(),
+                ..default()
+            },
+            GlobalZIndex(-1),
+            Visibility::Hidden,
+        ));
+    }
     commands.insert_resource(presentation_index);
     commands.insert_resource(symbol_meshes);
     commands.insert_resource(unit_materials);
@@ -1143,6 +1192,7 @@ fn update_selected_unit_readout(
 #[derive(Component)]
 struct HeadquartersHover;
 
+#[cfg(test)]
 fn headquarters_hover_text(state: &GameState, coordinate: MicroHexCoord) -> String {
     state
         .occupants_at(coordinate)
@@ -1163,12 +1213,23 @@ fn headquarters_hover_text(state: &GameState, coordinate: MicroHexCoord) -> Stri
 fn update_headquarters_hover(
     simulation: Res<SimulationResource>,
     selection: Res<MapSelection>,
-    mut readouts: Query<(&mut Text, &mut Visibility), With<HeadquartersHover>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    ui_scale: Option<Res<bevy::ui::UiScale>>,
+    policy: Option<Res<crate::combat::CombatVisibilityPolicy>>,
+    mut readouts: Query<(&mut Text, &mut Node, &mut Visibility), With<HeadquartersHover>>,
 ) {
-    let output = selection.hovered().map_or_else(String::new, |coordinate| {
-        headquarters_hover_text(simulation.state(), coordinate)
-    });
-    if let Ok((mut text, mut visibility)) = readouts.single_mut() {
+    let state = simulation.state();
+    let output = selection
+        .hovered()
+        .and_then(|coordinate| visible_stack_unit(state, &selection, &BTreeSet::new(), coordinate))
+        .and_then(|id| state.unit(id))
+        .filter(|unit| {
+            policy
+                .as_deref()
+                .is_none_or(|policy| policy.permits(unit.faction()))
+        })
+        .map_or_else(String::new, |unit| unit_hover_text(unit, state));
+    if let Ok((mut text, mut node, mut visibility)) = readouts.single_mut() {
         let next_visibility = if output.is_empty() {
             Visibility::Hidden
         } else {
@@ -1179,6 +1240,21 @@ fn update_headquarters_hover(
         }
         if text.as_str() != output {
             **text = output;
+        }
+        if let Ok(window) = windows.single() {
+            let ui = crate::ui_theme::UiScaleContext::from_window(
+                window,
+                ui_scale.as_deref().map_or(1.0, |scale| scale.0),
+            );
+            if let Some(cursor) = ui.cursor_to_ui(window.cursor_position()) {
+                let size = ui.logical_size();
+                let height = (text.lines().count() as f32 * 20.0 + 12.0).min(size.y);
+                let width = COUNTER_TOOLTIP_WIDTH.min(size.x);
+                node.left = px((cursor.x + 24.0).clamp(0.0, (size.x - width).max(0.0)));
+                node.top = px((cursor.y + 24.0).clamp(0.0, (size.y - height).max(0.0)));
+                node.width = px(width);
+                node.height = px(height);
+            }
         }
     }
 }
@@ -1199,6 +1275,349 @@ fn selected_unit_readout(
         position.q(),
         position.r()
     )
+}
+
+/// Avoid slicing a UTF-8 name mid-codepoint; the full identity remains in the
+/// inspector and hover details rather than widening every map label.
+pub(crate) fn bounded_unit_label(label: &str, limit: usize) -> String {
+    let mut chars = label.chars();
+    let text = chars.by_ref().take(limit).collect::<String>();
+    if chars.next().is_some() {
+        format!("{text}...")
+    } else {
+        text
+    }
+}
+
+pub(crate) fn unit_activity(unit: &Unit, state: &GameState) -> &'static str {
+    use ech_sim::{OrderStatus, UnitDisposition};
+    match unit.disposition() {
+        UnitDisposition::Defeated => "Defeated",
+        UnitDisposition::Routed => "Routed",
+        UnitDisposition::Active if state.engagement_for_unit(unit.id()).is_some() => "Engaged",
+        UnitDisposition::Active => match state.order(unit.id()).map(|order| order.status()) {
+            Some(OrderStatus::Moving | OrderStatus::Waiting) => "Moving",
+            Some(OrderStatus::Blocked) => "Blocked",
+            _ => "Holding",
+        },
+    }
+}
+
+pub(crate) fn unit_hierarchy_text(unit: &Unit, state: &GameState) -> String {
+    let oob = state.oob();
+    let formation = oob
+        .hq_formation_for_unit(unit.id())
+        .or_else(|| oob.battalion_formation_for_unit(unit.id()));
+    let Some(formation) = formation else {
+        return "Command hierarchy unavailable".to_owned();
+    };
+    let mut chain = vec![formation];
+    let mut seen = BTreeSet::from([formation.id()]);
+    let mut cursor = formation.id();
+    while let Some(parent) = oob.effective_parent(cursor, state.clock().elapsed()) {
+        if !seen.insert(parent.id()) {
+            break;
+        }
+        chain.push(parent);
+        cursor = parent.id();
+    }
+    let mut output = String::from("Effective command:");
+    for entry in chain.iter().rev() {
+        output.push_str(&format!(
+            "\n  {} {} [{}]",
+            formation_echelon_marker(entry.kind()).unwrap_or(""),
+            bounded_unit_label(entry.technical_label(), 36),
+            entry.id()
+        ));
+    }
+    let administrative = oob.administrative_parent(formation.id());
+    let effective = oob.effective_parent(formation.id(), state.clock().elapsed());
+    if administrative.map(|entry| entry.id()) != effective.map(|entry| entry.id()) {
+        output.push_str(&format!(
+            "\nAdministrative parent: {}",
+            administrative.map_or_else(
+                || "Independent root".to_owned(),
+                |entry| bounded_unit_label(entry.technical_label(), 32)
+            )
+        ));
+    }
+    output
+}
+
+fn unit_hover_text(unit: &Unit, state: &GameState) -> String {
+    let occupants = state.occupants_at(unit.position());
+    let mut text = format!(
+        "{} [{}] | {}\nORG {}/{} | STR {}/{} | {}\n{}",
+        bounded_unit_label(unit.technical_label(), 38),
+        unit.id(),
+        match unit.role() {
+            UnitRole::Battalion => "INF II",
+            UnitRole::Headquarters => "HQ",
+        },
+        unit.organisation().value(),
+        unit.maximum_organisation().value(),
+        unit.strength().value(),
+        unit.maximum_strength().value(),
+        unit_activity(unit, state),
+        unit_hierarchy_text(unit, state)
+    );
+    if occupants.len() > 1 {
+        text.push_str(&format!(
+            "\n{} units here | click to open stack list",
+            occupants.len()
+        ));
+    }
+    text
+}
+
+#[derive(Clone, Copy)]
+struct CounterLabelCandidate {
+    unit: UnitId,
+    point: Vec2,
+    selected: bool,
+    wide: bool,
+    count: usize,
+    headquarters: bool,
+}
+
+fn label_rect(point: Vec2, viewport: Vec2) -> Option<CounterRegion> {
+    if !point.is_finite()
+        || viewport.x < COUNTER_LABEL_SIZE.x
+        || viewport.y < COUNTER_LABEL_SIZE.y
+        || point.x < 0.0
+        || point.y < 0.0
+        || point.x > viewport.x
+        || point.y > viewport.y
+    {
+        return None;
+    }
+    let min = Vec2::new(
+        (point.x - COUNTER_LABEL_SIZE.x * 0.5)
+            .clamp(0.0, (viewport.x - COUNTER_LABEL_SIZE.x).max(0.0)),
+        (point.y + 16.0).clamp(0.0, (viewport.y - COUNTER_LABEL_SIZE.y).max(0.0)),
+    );
+    Some(CounterRegion {
+        min,
+        max: min + COUNTER_LABEL_SIZE,
+    })
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn update_counter_labels(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    ui_scale: Option<Res<bevy::ui::UiScale>>,
+    simulation: Res<SimulationResource>,
+    selection: Res<MapSelection>,
+    formations: Res<crate::operational_ui::FormationSelection>,
+    cache: Res<UnitMarkerSyncCache>,
+    policy: Option<Res<crate::combat::CombatVisibilityPolicy>>,
+    theme: Option<Res<crate::ui_theme::OperationalUiTheme>>,
+    surfaces: Query<
+        (
+            &ComputedNode,
+            &UiGlobalTransform,
+            &InheritedVisibility,
+            &Visibility,
+            &Node,
+        ),
+        (
+            Or<(
+                With<crate::ui_theme::UiPointerSurface>,
+                With<CounterLabelObstacle>,
+            )>,
+            Without<CounterIdentityLabel>,
+        ),
+    >,
+    mut labels: Query<(
+        &CounterIdentityLabel,
+        &mut Text,
+        &mut Node,
+        &mut Visibility,
+        &mut BorderColor,
+    )>,
+) {
+    let Some((window, (camera, transform))) = windows.single().ok().zip(cameras.single().ok())
+    else {
+        return;
+    };
+    let ui = crate::ui_theme::UiScaleContext::from_window(
+        window,
+        ui_scale.as_deref().map_or(1.0, |scale| scale.0),
+    );
+    let viewport = ui.logical_size();
+    let state = simulation.state();
+    let selected_hqs = selected_formation_hq_ids(state, &formations);
+    let mut candidates = Vec::new();
+    for coordinate in cache.occupants.keys() {
+        let Some(unit) = visible_stack_unit(state, &selection, &selected_hqs, *coordinate)
+            .and_then(|id| state.unit(id))
+        else {
+            continue;
+        };
+        if policy
+            .as_deref()
+            .is_some_and(|policy| !policy.permits(unit.faction()))
+        {
+            continue;
+        }
+        let Some(world) = unit_world_position(unit, state) else {
+            continue;
+        };
+        let Ok(screen) = camera.world_to_viewport(transform, world) else {
+            continue;
+        };
+        let Some(point) = ui.screen_to_ui(screen) else {
+            continue;
+        };
+        if label_rect(point, viewport).is_none() {
+            continue;
+        }
+        let width = camera
+            .world_to_viewport(transform, world + Vec3::X * BATTALION_MARKER_WIDTH)
+            .ok()
+            .and_then(|edge| ui.screen_to_ui(edge))
+            .map_or(0.0, |edge| edge.distance(point));
+        let wide = width < 14.0;
+        let selected = selection.units().contains(unit.id()) || selected_hqs.contains(&unit.id());
+        let count = state.occupants_at(*coordinate).len();
+        if wide && !selected && count < 2 && unit.role() != UnitRole::Headquarters {
+            continue;
+        }
+        candidates.push(CounterLabelCandidate {
+            unit: unit.id(),
+            point,
+            selected,
+            wide,
+            count,
+            headquarters: unit.role() == UnitRole::Headquarters,
+        });
+    }
+    candidates.sort_by(|a, b| {
+        (!a.selected)
+            .cmp(&!b.selected)
+            .then_with(|| (!a.headquarters).cmp(&!b.headquarters))
+            .then_with(|| {
+                a.point
+                    .distance_squared(viewport * 0.5)
+                    .total_cmp(&b.point.distance_squared(viewport * 0.5))
+            })
+            .then_with(|| a.unit.cmp(&b.unit))
+    });
+    let surface_regions = surfaces
+        .iter()
+        .filter_map(|(computed, transform, inherited, visibility, node)| {
+            if *visibility == Visibility::Hidden
+                || !inherited.get()
+                || node.display == Display::None
+            {
+                return None;
+            }
+            let half = computed.size() * 0.5;
+            let corners = [
+                -half,
+                half,
+                Vec2::new(-half.x, half.y),
+                Vec2::new(half.x, -half.y),
+            ]
+            .map(|point| transform.affine().transform_point2(point));
+            Some(CounterRegion {
+                min: corners
+                    .into_iter()
+                    .fold(Vec2::splat(f32::INFINITY), Vec2::min),
+                max: corners
+                    .into_iter()
+                    .fold(Vec2::splat(f32::NEG_INFINITY), Vec2::max),
+            })
+        })
+        .collect::<Vec<_>>();
+    let mut accepted = Vec::<(CounterLabelCandidate, CounterRegion)>::new();
+    for candidate in candidates {
+        let limit = if candidate.wide {
+            WIDE_COUNTER_LABELS
+        } else {
+            MAX_COUNTER_LABELS
+        };
+        if accepted.len() >= limit && !candidate.selected {
+            continue;
+        }
+        let Some(rect) = label_rect(candidate.point, viewport) else {
+            continue;
+        };
+        let breathing_room = CounterRegion {
+            min: rect.min - Vec2::new(10.0, 9.0),
+            max: rect.max + Vec2::new(10.0, 9.0),
+        };
+        if accepted
+            .iter()
+            .any(|(_, other)| breathing_room.overlaps(*other))
+        {
+            continue;
+        }
+        let physical_rect = CounterRegion {
+            min: ui.ui_to_screen(rect.min).unwrap_or(rect.min) * window.scale_factor(),
+            max: ui.ui_to_screen(rect.max).unwrap_or(rect.max) * window.scale_factor(),
+        };
+        let covered = surface_regions
+            .iter()
+            .any(|surface| physical_rect.overlaps(*surface));
+        if covered {
+            continue;
+        }
+        accepted.push((candidate, rect));
+        if accepted.len() >= MAX_COUNTER_LABELS {
+            break;
+        }
+    }
+    let theme = theme.as_deref().cloned().unwrap_or_default();
+    for (slot, mut text, mut node, mut visibility, mut border) in &mut labels {
+        let Some((candidate, rect)) = accepted.get(slot.0) else {
+            *visibility = Visibility::Hidden;
+            continue;
+        };
+        let Some(unit) = state.unit(candidate.unit) else {
+            *visibility = Visibility::Hidden;
+            continue;
+        };
+        let role = match unit.role() {
+            UnitRole::Battalion => "II  INF".to_owned(),
+            UnitRole::Headquarters => format!(
+                "{}  HQ",
+                state
+                    .oob()
+                    .hq_formation_for_unit(unit.id())
+                    .and_then(|formation| formation_echelon_marker(formation.kind()))
+                    .unwrap_or("")
+            ),
+        };
+        let name = if unit.technical_label().chars().count() > 12 {
+            format!("#{}", unit.id())
+        } else {
+            unit.technical_label().to_owned()
+        };
+        let identity = if candidate.wide && !candidate.selected {
+            format!("{} | {} units", role, candidate.count)
+        } else {
+            format!("{} | {}", role, name)
+        };
+        let output = format!(
+            "{identity}\n{}{} | {} units",
+            if candidate.selected { "* " } else { "" },
+            unit_activity(unit, state),
+            candidate.count
+        );
+        if text.as_str() != output {
+            **text = output;
+        }
+        node.left = px(rect.min.x);
+        node.top = px(rect.min.y);
+        *border = BorderColor::all(if candidate.selected {
+            theme.selection_highlight
+        } else {
+            theme.button_hovered
+        });
+        *visibility = Visibility::Visible;
+    }
 }
 
 #[cfg(test)]
@@ -1222,6 +1641,90 @@ mod tests {
         selected_unit_readout, unit_world_position,
     };
     use crate::{map_layout::micro_hex_center_xz, terrain::elevation_to_world_height};
+
+    #[test]
+    fn counter_label_culling_and_clamping_use_authored_ui_coordinates() {
+        for (size, scale) in [
+            (Vec2::new(1366.0, 768.0), 1.0),
+            (Vec2::new(1920.0, 1080.0), 1.5),
+        ] {
+            let ui = crate::ui_theme::UiScaleContext::new(size, scale);
+            let viewport = ui.logical_size();
+            for point in [Vec2::ZERO, viewport, viewport * 0.5] {
+                let rect = super::label_rect(point, viewport).unwrap();
+                assert!(rect.min.cmpge(Vec2::ZERO).all());
+                assert!(rect.max.cmple(viewport).all());
+            }
+            assert!(super::label_rect(Vec2::new(-1.0, 50.0), viewport).is_none());
+            assert!(super::label_rect(viewport + Vec2::ONE, viewport).is_none());
+            assert!(super::label_rect(Vec2::splat(f32::NAN), viewport).is_none());
+        }
+        assert_eq!(super::bounded_unit_label("第七歩兵大隊", 3), "第七歩...");
+    }
+
+    #[test]
+    fn unit_tooltip_has_real_independent_hierarchy_and_does_not_change_simulation() {
+        let map = ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration())
+            .unwrap();
+        let state = build_provisional_scenario(map).unwrap();
+        let before = state.clone();
+        let unit = state
+            .units()
+            .find(|unit| unit.role() == UnitRole::Battalion)
+            .unwrap();
+        let text = super::unit_hover_text(unit, &state);
+        assert!(text.contains("Effective command:"));
+        assert!(text.contains("ORG"));
+        assert!(text.contains("STR"));
+        let formation = state.oob().battalion_formation_for_unit(unit.id()).unwrap();
+        assert!(text.contains(formation.technical_label()));
+        assert!(!text.contains("Army"));
+        assert!(!text.contains("Corps"));
+        assert!(!text.contains("Force"));
+        assert_eq!(state, before);
+    }
+
+    #[test]
+    fn identity_labels_are_a_bounded_retained_pool_without_authoritative_units() {
+        let map = ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration())
+            .unwrap();
+        let state = build_provisional_scenario(map).unwrap();
+        let before = state.clone();
+        let mut app = App::new();
+        app.insert_resource(SimulationResource::new(state));
+        app.insert_resource(Assets::<Mesh>::default());
+        app.insert_resource(Assets::<StandardMaterial>::default());
+        app.init_resource::<MapSelection>();
+        app.init_resource::<crate::operational_ui::FormationSelection>();
+        app.init_resource::<UnitMarkerSyncCache>();
+        app.add_systems(Startup, super::setup_unit_presentation);
+        app.add_systems(Update, super::update_counter_labels);
+        app.world_mut()
+            .spawn((Window::default(), bevy::window::PrimaryWindow));
+        app.world_mut().spawn((
+            Camera3d::default(),
+            Camera::default(),
+            GlobalTransform::default(),
+        ));
+        app.update();
+        let first = app
+            .world_mut()
+            .query_filtered::<Entity, With<super::CounterIdentityLabel>>()
+            .iter(app.world())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(first.len(), super::MAX_COUNTER_LABELS);
+        app.update();
+        let second = app
+            .world_mut()
+            .query_filtered::<Entity, With<super::CounterIdentityLabel>>()
+            .iter(app.world())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(first, second);
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
+    }
     use crate::{
         selection::MapSelection,
         simulation::{PresentationInvalidations, SimulationResource},

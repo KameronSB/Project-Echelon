@@ -47,6 +47,10 @@ impl Plugin for ContextualToolbarPlugin {
             .add_systems(Startup, setup_toolbar)
             .add_systems(
                 Update,
+                clamp_toolbar.after(crate::clock::GameplayCommandCollection::Toolbar),
+            )
+            .add_systems(
+                Update,
                 (
                     derive_toolbar_state,
                     update_toolbar_nodes,
@@ -182,11 +186,34 @@ pub(crate) fn cursor_over_toolbar(
     context != ToolbarContext::Hidden
         && ui.contains_bottom_left(
             cursor,
-            TOOLBAR_LEFT,
+            toolbar_left(ui, context),
             TOOLBAR_BOTTOM,
             toolbar_width(context),
             toolbar_height(context),
         )
+}
+
+fn toolbar_left(ui: crate::ui_theme::UiScaleContext, context: ToolbarContext) -> f32 {
+    TOOLBAR_LEFT.min((ui.logical_size().x - toolbar_width(context) - 12.0).max(12.0))
+}
+
+fn clamp_toolbar(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    scale: Res<bevy::ui::UiScale>,
+    toolbar: Res<ToolbarState>,
+    mut roots: Query<&mut Node, With<ToolbarRoot>>,
+) {
+    if let Ok(window) = windows.single()
+        && let Ok(mut node) = roots.single_mut()
+    {
+        let left = px(toolbar_left(
+            crate::ui_theme::UiScaleContext::from_window(window, scale.0),
+            toolbar.context,
+        ));
+        if node.left != left {
+            node.left = left;
+        }
+    }
 }
 
 fn toolbar_width(context: ToolbarContext) -> f32 {
@@ -410,7 +437,7 @@ impl ToolbarAction {
             Self::Attack => ">> Attack",
             Self::Halt => "[] Halt",
             Self::SelectCombatUnits => "Select combat units",
-            Self::SelectCommandedFormation => "^ Select commanded formation",
+            Self::SelectCommandedFormation => "Select formation",
             Self::CreateCorps => "Create Corps",
             Self::FormArmy => "Form Army",
             Self::ToggleReserveFormation => "Designate / remove Operational Reserve",
@@ -679,6 +706,8 @@ fn setup_toolbar(mut commands: Commands, theme: Res<crate::ui_theme::Operational
         .spawn((
             Name::new("Contextual command toolbar"),
             ToolbarRoot,
+            crate::ui_theme::UiPointerSurface,
+            ZIndex(10),
             Node {
                 position_type: PositionType::Absolute,
                 left: px(TOOLBAR_LEFT),
@@ -687,10 +716,12 @@ fn setup_toolbar(mut commands: Commands, theme: Res<crate::ui_theme::Operational
                 height: px(TOOLBAR_HEIGHT),
                 padding: UiRect::all(px(8.0)),
                 column_gap: px(7.0),
+                border: UiRect::all(px(1.0)),
                 align_items: AlignItems::FlexEnd,
                 ..default()
             },
             BackgroundColor(theme.panel_background),
+            theme.panel_border(),
             Visibility::Hidden,
         ))
         .with_children(|root| {
@@ -706,6 +737,7 @@ fn setup_toolbar(mut commands: Commands, theme: Res<crate::ui_theme::Operational
                     position_type: PositionType::Absolute,
                     left: px(9.0),
                     top: px(5.0),
+                    max_width: percent(96.0),
                     ..default()
                 },
             ));
@@ -714,6 +746,7 @@ fn setup_toolbar(mut commands: Commands, theme: Res<crate::ui_theme::Operational
                     Name::new(format!("{} toolbar button", action.label())),
                     Button,
                     action,
+                    crate::ui_theme::UiButtonEnabled(true),
                     ToolbarButtonState {
                         enabled: true,
                         selected: false,
@@ -779,7 +812,7 @@ fn setup_toolbar(mut commands: Commands, theme: Res<crate::ui_theme::Operational
                         ..default()
                     },
                     BackgroundColor(theme.button_normal),
-                    BorderColor::all(Color::NONE),
+                    theme.panel_border(),
                     Visibility::Hidden,
                 ))
                 .with_children(|button| {
@@ -1427,7 +1460,7 @@ fn update_toolbar_nodes(
     if let Ok(mut text) = instructions.single_mut() {
         let instruction = match toolbar.context {
             ToolbarContext::UnitSelection => {
-                "UNIT COMMANDS - right-click to advance to a destination, or choose an explicit Move/Attack mode."
+                "UNIT COMMANDS | Right-click: advance | Shift: append | H: halt"
             }
             ToolbarContext::FormationSelection => "FORMATION COMMANDS",
             ToolbarContext::FrontLineSelection => "FRONTLINE COMMANDS",
@@ -1962,6 +1995,7 @@ fn update_button_visuals(
             &Visibility,
             &mut BackgroundColor,
             &mut BorderColor,
+            &mut crate::ui_theme::UiButtonEnabled,
         ),
         With<Button>,
     >,
@@ -1980,24 +2014,20 @@ fn update_button_visuals(
 ) {
     let mut hovered_action = None;
     // Typed action order resolves simultaneous headless/pointer interactions.
-    for (_, interaction, action, state, visibility, mut colour, mut border) in &mut buttons {
-        let background = if !state.enabled {
-            theme.button_disabled
+    for (_, interaction, action, state, visibility, mut colour, mut border, mut enabled) in
+        &mut buttons
+    {
+        enabled.0 = state.enabled;
+        colour.set_if_neq(BackgroundColor(theme.button_color(
+            *interaction,
+            state.enabled,
+            state.selected,
+        )));
+        border.set_if_neq(BorderColor::all(if state.selected {
+            theme.accent
         } else {
-            match interaction {
-                Interaction::None => theme.button_normal,
-                Interaction::Hovered => theme.button_hovered,
-                Interaction::Pressed => theme.button_pressed,
-            }
-        };
-        colour.set_if_neq(BackgroundColor(background));
-        border.set_if_neq(BorderColor::all(
-            if *interaction != Interaction::None || state.selected {
-                Color::WHITE
-            } else {
-                Color::NONE
-            },
-        ));
+            theme.border
+        }));
         if *visibility == Visibility::Visible
             && *interaction != Interaction::None
             && hovered_action
@@ -2008,16 +2038,15 @@ fn update_button_visuals(
         }
     }
     for (parent, mark, mut visibility) in &mut marks {
-        let show =
-            buttons
-                .get(parent.parent())
-                .is_ok_and(|(_, _, _, state, parent_visibility, _, _)| {
-                    *parent_visibility == Visibility::Visible
-                        && match mark {
-                            ToolbarMark::Selected => state.selected,
-                            ToolbarMark::Disabled => !state.enabled,
-                        }
-                });
+        let show = buttons.get(parent.parent()).is_ok_and(
+            |(_, _, _, state, parent_visibility, _, _, _)| {
+                *parent_visibility == Visibility::Visible
+                    && match mark {
+                        ToolbarMark::Selected => state.selected,
+                        ToolbarMark::Disabled => !state.enabled,
+                    }
+            },
+        );
         visibility.set_if_neq(if show {
             Visibility::Inherited
         } else {

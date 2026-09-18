@@ -312,6 +312,8 @@ fn setup(mut commands: Commands, theme: Res<crate::ui_theme::OperationalUiTheme>
         .spawn((
             Name::new("Defensive Operations panel"),
             PanelRoot,
+            crate::ui_theme::UiPointerSurface,
+            ZIndex(10),
             Node {
                 position_type: PositionType::Absolute,
                 right: px(RIGHT),
@@ -322,7 +324,6 @@ fn setup(mut commands: Commands, theme: Res<crate::ui_theme::OperationalUiTheme>
             },
             BackgroundColor(theme.panel_background),
             Visibility::Hidden,
-            ZIndex(10),
         ))
         .with_children(|root| {
             root.spawn((
@@ -353,11 +354,13 @@ fn setup(mut commands: Commands, theme: Res<crate::ui_theme::OperationalUiTheme>
                         top: px(top),
                         width: px(width),
                         height: px(27.),
+                        border: UiRect::all(px(1.0)),
                         justify_content: JustifyContent::Center,
                         align_items: AlignItems::Center,
                         ..default()
                     },
-                    BackgroundColor(Color::srgb(0.16, 0.22, 0.28)),
+                    BackgroundColor(theme.button_normal),
+                    theme.panel_border(),
                 ))
                 .with_child((
                     Text::new(action.label()),
@@ -397,7 +400,10 @@ fn maintain(
     mut map_tool: ResMut<ActiveMapTool>,
     mut root: Query<&mut Visibility, With<PanelRoot>>,
     mut text: Query<&mut Text, With<PanelText>>,
-    mut actions: Query<(&Action, &mut Visibility, &mut BackgroundColor), Without<PanelRoot>>,
+    mut actions: Query<
+        (&Action, &Interaction, &mut Visibility, &mut BackgroundColor),
+        Without<PanelRoot>,
+    >,
 ) {
     let state = simulation.state();
     if panel.drawing && *map_tool != ActiveMapTool::FallbackDraw {
@@ -650,7 +656,7 @@ fn maintain(
     {
         **text = output;
     }
-    for (action, mut visible, mut color) in &mut actions {
+    for (action, interaction, mut visible, mut color) in &mut actions {
         let shown = match action {
             Action::NextGap => panel.coverage_overlay,
             Action::Reconsider => !panel.drawing && state.army_delegation(line.id()).is_some(),
@@ -681,11 +687,11 @@ fn maintain(
                         && plan.is_some_and(|p| panel.selected_plan == Some(p.id)))
                     || *action == Action::Toggle
                     || (*action == Action::Counter && intent.counterattacks));
-        color.0 = if selected {
-            Color::srgb(0.16, 0.40, 0.39)
-        } else {
-            Color::srgb(0.16, 0.22, 0.28)
-        };
+        color.0 = crate::ui_theme::OperationalUiTheme::default().button_color(
+            *interaction,
+            true,
+            selected,
+        );
     }
 }
 fn buttons(
