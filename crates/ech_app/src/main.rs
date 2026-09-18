@@ -1,3 +1,4 @@
+mod battle_probe;
 mod camera;
 mod clock;
 mod combat;
@@ -66,5 +67,6 @@ fn main() {
         .add_plugins(offensive::OffensivePresentationPlugin)
         .add_plugins(defensive::DefensivePresentationPlugin)
         .add_plugins(diagnostics::WorkDiagnosticsPlugin)
+        .add_plugins(battle_probe::BattleProbePlugin)
         .run();
 }

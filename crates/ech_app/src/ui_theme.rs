@@ -4,10 +4,24 @@ use bevy::{prelude::*, ui::UiScale, window::PrimaryWindow};
 
 pub(crate) struct OperationalUiThemePlugin;
 
+#[cfg(test)]
+#[path = "ui_theme_input_tests.rs"]
+mod input_tests;
+
 impl Plugin for OperationalUiThemePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<OperationalUiTheme>()
-            .add_systems(PreUpdate, update_ui_scale);
+            .init_resource::<UiInputCapture>()
+            .add_systems(
+                PreUpdate,
+                (update_ui_scale, route_ui_input)
+                    .chain()
+                    .after(bevy::ui::UiSystems::Focus),
+            )
+            .add_systems(
+                PostUpdate,
+                show_keyboard_focus.after(bevy::ui::UiSystems::Layout),
+            );
     }
 }
 
@@ -115,6 +129,12 @@ impl UiScaleContext {
 #[derive(Clone, Resource)]
 #[allow(dead_code)]
 pub(crate) struct OperationalUiTheme {
+    pub(crate) title_background: Color,
+    pub(crate) border: Color,
+    pub(crate) text: Color,
+    pub(crate) accent: Color,
+    pub(crate) focus: Color,
+    pub(crate) row_alternate: Color,
     pub(crate) panel_background: Color,
     pub(crate) tooltip_background: Color,
     pub(crate) button_normal: Color,
@@ -137,23 +157,237 @@ pub(crate) struct OperationalUiTheme {
 impl Default for OperationalUiTheme {
     fn default() -> Self {
         Self {
-            panel_background: Color::srgba(0.035, 0.045, 0.06, 0.95),
-            tooltip_background: Color::srgba(0.015, 0.02, 0.03, 0.98),
-            button_normal: Color::srgba(0.16, 0.19, 0.24, 0.98),
-            button_hovered: Color::srgba(0.25, 0.32, 0.41, 0.98),
-            button_pressed: Color::srgba(0.36, 0.48, 0.61, 0.98),
-            button_disabled: Color::srgba(0.08, 0.09, 0.11, 0.82),
+            title_background: Color::srgb(0.13, 0.17, 0.20),
+            border: Color::srgb(0.32, 0.39, 0.42),
+            text: Color::srgb(0.94, 0.95, 0.92),
+            accent: Color::srgb(0.57, 0.76, 0.70),
+            focus: Color::srgb(1.0, 0.81, 0.38),
+            row_alternate: Color::srgb(0.095, 0.12, 0.14),
+            panel_background: Color::srgb(0.055, 0.07, 0.085),
+            tooltip_background: Color::srgb(0.025, 0.035, 0.045),
+            button_normal: Color::srgb(0.18, 0.23, 0.26),
+            button_hovered: Color::srgb(0.28, 0.36, 0.39),
+            button_pressed: Color::srgb(0.40, 0.54, 0.53),
+            button_disabled: Color::srgb(0.10, 0.12, 0.14),
             heading_size: 18.0,
             body_size: 14.0,
             row_height: 26.0,
             spacing: 8.0,
-            selection_highlight: Color::srgba(0.18, 0.54, 0.86, 0.72),
+            selection_highlight: Color::srgb(0.18, 0.39, 0.38),
             disabled_tint: Color::srgb(0.48, 0.5, 0.54),
             bar_height: 8.0,
             portrait_size: 54.0,
             icon_size: 18.0,
             tooltip_delay: Duration::from_millis(180),
             configured_scale: 1.0,
+        }
+    }
+}
+
+impl OperationalUiTheme {
+    pub(crate) fn button_color(
+        &self,
+        interaction: Interaction,
+        enabled: bool,
+        selected: bool,
+    ) -> Color {
+        if !enabled {
+            self.button_disabled
+        } else {
+            match interaction {
+                Interaction::Pressed => self.button_pressed,
+                Interaction::Hovered => self.button_hovered,
+                Interaction::None if selected => self.selection_highlight,
+                Interaction::None => self.button_normal,
+            }
+        }
+    }
+
+    pub(crate) fn panel_border(&self) -> BorderColor {
+        BorderColor::all(self.border)
+    }
+}
+
+/// Only visible, occupied panel surfaces opt in. Empty full-screen roots never do.
+#[derive(Component)]
+pub(crate) struct UiPointerSurface;
+
+/// Button admission is shared with keyboard traversal; commands still validate authority.
+#[derive(Component)]
+pub(crate) struct UiButtonEnabled(pub(crate) bool);
+
+/// Client-local focus and press-origin capture. Release frames remain consumed even
+/// when a button closed its parent or a title drag left the panel's rectangle.
+#[derive(Default, Resource)]
+pub(crate) struct UiInputCapture {
+    captured: bool,
+    blocked: bool,
+    focused: Option<Entity>,
+    keyboard_pressed: Option<Entity>,
+    keyboard_consumed: bool,
+    external_keyboard: bool,
+}
+
+impl UiInputCapture {
+    pub(crate) const fn blocks_map_pointer(&self) -> bool {
+        self.blocked
+    }
+    pub(crate) const fn keyboard_focused(&self) -> bool {
+        self.focused.is_some() || self.keyboard_consumed || self.external_keyboard
+    }
+
+    pub(crate) fn set_browser_keyboard(&mut self, active: bool) {
+        self.external_keyboard = active;
+        if active {
+            self.focused = None;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn activate_for_test(&mut self) {
+        self.captured = true;
+        self.blocked = true;
+    }
+
+    fn pointer_frame(&mut self, over: bool, pressed: bool, held: bool) {
+        if over && pressed {
+            self.captured = true;
+        }
+        self.blocked = over || self.captured;
+        if !held {
+            self.captured = false;
+        }
+    }
+}
+
+#[allow(clippy::type_complexity)]
+pub(crate) fn route_ui_input(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    surfaces: Query<
+        (
+            &ComputedNode,
+            &UiGlobalTransform,
+            &Node,
+            &InheritedVisibility,
+            &Visibility,
+        ),
+        With<UiPointerSurface>,
+    >,
+    mut buttons: Query<
+        (
+            Entity,
+            &Node,
+            &ComputedNode,
+            &UiGlobalTransform,
+            &InheritedVisibility,
+            &Visibility,
+            Option<&UiButtonEnabled>,
+            &mut Interaction,
+        ),
+        With<Button>,
+    >,
+    mut capture: ResMut<UiInputCapture>,
+) {
+    capture.keyboard_consumed = capture.focused.is_some() && keys.just_pressed(KeyCode::Escape);
+    let cursor = windows
+        .single()
+        .ok()
+        .and_then(|window| window.physical_cursor_position());
+    let over = cursor.is_some_and(|point| {
+        surfaces
+            .iter()
+            .any(|(computed, transform, node, inherited, visible)| {
+                node.display != Display::None
+                    && *visible != Visibility::Hidden
+                    && inherited.get()
+                    && computed.contains_point(*transform, point)
+            })
+    });
+    capture.pointer_frame(
+        over,
+        mouse.get_just_pressed().next().is_some(),
+        mouse.get_pressed().next().is_some(),
+    );
+    if let Some(entity) = capture.keyboard_pressed.take()
+        && let Ok((.., mut interaction)) = buttons.get_mut(entity)
+    {
+        interaction.set_if_neq(Interaction::None);
+    }
+    if mouse.get_just_pressed().next().is_some() || keys.just_pressed(KeyCode::Escape) {
+        capture.focused = None;
+    }
+    if capture.external_keyboard {
+        return;
+    }
+    let mut eligible = buttons
+        .iter()
+        .filter(|(_, node, _, _, inherited, visible, enabled, _)| {
+            node.display != Display::None
+                && *visible != Visibility::Hidden
+                && inherited.get()
+                && enabled.is_none_or(|value| value.0)
+        })
+        .map(|(entity, _, _, transform, ..)| (entity, transform.translation))
+        .collect::<Vec<_>>();
+    eligible.sort_by(|(a, pa), (b, pb)| {
+        pa.y.total_cmp(&pb.y)
+            .then_with(|| pa.x.total_cmp(&pb.x))
+            .then_with(|| a.cmp(b))
+    });
+    if capture
+        .focused
+        .is_some_and(|id| !eligible.iter().any(|(entity, _)| *entity == id))
+    {
+        capture.focused = None;
+    }
+    if keys.just_pressed(KeyCode::Tab) && !eligible.is_empty() {
+        let reverse = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+        let current = eligible
+            .iter()
+            .position(|(entity, _)| Some(*entity) == capture.focused);
+        let next = match (current, reverse) {
+            (Some(index), true) => (index + eligible.len() - 1) % eligible.len(),
+            (Some(index), false) => (index + 1) % eligible.len(),
+            (None, true) => eligible.len() - 1,
+            (None, false) => 0,
+        };
+        capture.focused = eligible.get(next).map(|(entity, _)| *entity);
+    }
+    if (keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Space))
+        && let Some(entity) = capture.focused
+        && let Ok((.., mut interaction)) = buttons.get_mut(entity)
+    {
+        *interaction = Interaction::Pressed;
+        capture.keyboard_pressed = Some(entity);
+    }
+}
+
+fn show_keyboard_focus(
+    mut commands: Commands,
+    capture: Res<UiInputCapture>,
+    theme: Res<OperationalUiTheme>,
+    mut previous: Local<Option<Entity>>,
+    mut buttons: Query<(&mut Node, Option<&mut BorderColor>), With<Button>>,
+) {
+    if *previous != capture.focused
+        && let Some(old) = *previous
+        && let Ok((_, Some(mut border))) = buttons.get_mut(old)
+    {
+        *border = theme.panel_border();
+    }
+    *previous = capture.focused;
+    if let Some(entity) = capture.focused
+        && let Ok((mut node, border)) = buttons.get_mut(entity)
+    {
+        node.border = UiRect::all(px(2.0));
+        if let Some(mut border) = border {
+            *border = BorderColor::all(theme.focus);
+        } else {
+            commands
+                .entity(entity)
+                .insert(BorderColor::all(theme.focus));
         }
     }
 }
@@ -183,6 +417,58 @@ fn responsive_scale(width: f32, height: f32, configured: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn panel_drag_owns_motion_and_release_outside_even_after_closing() {
+        let mut capture = UiInputCapture::default();
+        capture.pointer_frame(true, true, true);
+        assert!(capture.blocks_map_pointer());
+        capture.pointer_frame(false, false, true);
+        assert!(capture.blocks_map_pointer());
+        capture.pointer_frame(false, false, false);
+        assert!(capture.blocks_map_pointer(), "release is consumed");
+        capture.pointer_frame(false, false, false);
+        assert!(!capture.blocks_map_pointer());
+    }
+
+    #[test]
+    fn empty_map_and_map_origin_drags_are_not_captured_by_empty_ui_roots() {
+        let mut capture = UiInputCapture::default();
+        capture.pointer_frame(false, true, true);
+        assert!(!capture.blocks_map_pointer());
+        capture.pointer_frame(true, false, true);
+        assert!(capture.blocks_map_pointer());
+        capture.pointer_frame(false, false, true);
+        assert!(!capture.blocks_map_pointer());
+    }
+
+    #[test]
+    fn shared_surfaces_are_opaque_and_all_button_states_are_distinct() {
+        let theme = OperationalUiTheme::default();
+        for color in [
+            theme.panel_background,
+            theme.tooltip_background,
+            theme.title_background,
+            theme.button_normal,
+            theme.button_hovered,
+            theme.button_pressed,
+            theme.button_disabled,
+            theme.selection_highlight,
+        ] {
+            assert_eq!(color.alpha(), 1.0);
+        }
+        let states = [
+            theme.button_color(Interaction::None, true, false),
+            theme.button_color(Interaction::Hovered, true, false),
+            theme.button_color(Interaction::Pressed, true, false),
+            theme.button_color(Interaction::None, false, false),
+            theme.button_color(Interaction::None, true, true),
+            theme.focus,
+        ];
+        for (index, color) in states.iter().enumerate() {
+            assert!(!states[..index].contains(color));
+        }
+    }
 
     #[test]
     fn supported_resolutions_produce_bounded_readable_scales() {

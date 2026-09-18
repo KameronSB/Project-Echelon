@@ -974,6 +974,7 @@ fn maintain_objectives(
 }
 
 fn objective_keyboard(
+    capture: Option<Res<crate::ui_theme::UiInputCapture>>,
     keyboard: Res<ButtonInput<KeyCode>>,
     simulation: Res<SimulationResource>,
     mut tool: ResMut<OffensiveTool>,
@@ -981,6 +982,12 @@ fn objective_keyboard(
     mut toolbar: ResMut<ToolbarState>,
     mut map_tool: ResMut<ActiveMapTool>,
 ) {
+    if capture
+        .as_deref()
+        .is_some_and(crate::ui_theme::UiInputCapture::keyboard_focused)
+    {
+        return;
+    }
     if toolbar.context() != ToolbarContext::OffensivePlan {
         return;
     }

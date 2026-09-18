@@ -42,8 +42,6 @@ const CLOCK_PANEL_HEIGHT: f32 = 120.0;
 const BUTTON_ROW_TOP: f32 = 66.0;
 const BUTTON_HEIGHT: f32 = 32.0;
 
-const BUTTON_BACKGROUND: Color = Color::srgb(0.13, 0.15, 0.19);
-const PANEL_BACKGROUND: Color = Color::srgba(0.04, 0.05, 0.07, 0.78);
 const READOUT_COLOR: Color = Color::WHITE;
 const STATUS_COLOR: Color = Color::srgb(0.86, 0.86, 0.88);
 const PAUSED_COLOR: Color = Color::srgb(0.92, 0.34, 0.30);
@@ -93,6 +91,7 @@ impl Plugin for ClockPlugin {
                     handle_clock_click,
                     advance_simulation_clock,
                     update_clock_ui,
+                    update_clock_button_surfaces,
                 )
                     .chain()
                     .in_set(AuthoritativeTick)
@@ -345,6 +344,8 @@ fn setup_clock_ui(mut commands: Commands) {
         .spawn((
             Name::new("Simulation clock"),
             ClockPanel,
+            crate::ui_theme::UiPointerSurface,
+            ZIndex(10),
             Node {
                 position_type: PositionType::Absolute,
                 top: px(CLOCK_PANEL_TOP),
@@ -353,7 +354,7 @@ fn setup_clock_ui(mut commands: Commands) {
                 height: px(CLOCK_PANEL_HEIGHT),
                 ..default()
             },
-            BackgroundColor(PANEL_BACKGROUND),
+            BackgroundColor(crate::ui_theme::OperationalUiTheme::default().panel_background),
         ))
         .with_children(|panel| {
             panel.spawn((
@@ -488,7 +489,7 @@ fn spawn_clock_button<M: Component>(
                 justify_content: JustifyContent::Center,
                 ..default()
             },
-            BackgroundColor(BUTTON_BACKGROUND),
+            BackgroundColor(crate::ui_theme::OperationalUiTheme::default().button_normal),
         ))
         .with_children(|button| {
             button.spawn((
@@ -503,7 +504,17 @@ fn spawn_clock_button<M: Component>(
         });
 }
 
-fn handle_clock_keyboard(keyboard: Res<ButtonInput<KeyCode>>, mut control: ResMut<ClockControl>) {
+fn handle_clock_keyboard(
+    keyboard: Res<ButtonInput<KeyCode>>,
+    mut control: ResMut<ClockControl>,
+    capture: Option<Res<crate::ui_theme::UiInputCapture>>,
+) {
+    if capture
+        .as_deref()
+        .is_some_and(crate::ui_theme::UiInputCapture::keyboard_focused)
+    {
+        return;
+    }
     if keyboard.just_pressed(KeyCode::Space) {
         control.toggle_pause();
     }
@@ -801,6 +812,22 @@ fn update_clock_ui(
         if *color != TextColor(target) {
             *color = TextColor(target);
         }
+    }
+}
+
+fn update_clock_button_surfaces(
+    control: Res<ClockControl>,
+    theme: Res<crate::ui_theme::OperationalUiTheme>,
+    mut buttons: Query<(&ClockButtonAction, &Interaction, &mut BackgroundColor), With<Button>>,
+) {
+    for (action, interaction, mut background) in &mut buttons {
+        let selected =
+            matches!(action, ClockButtonAction::SelectSpeed(speed) if *speed == control.speed());
+        background.set_if_neq(BackgroundColor(theme.button_color(
+            *interaction,
+            true,
+            selected,
+        )));
     }
 }
 

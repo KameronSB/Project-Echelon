@@ -1156,6 +1156,7 @@ fn front_line_responsible_formation(
 
 #[allow(clippy::too_many_arguments)]
 fn handle_front_line_keyboard(
+    capture: Option<Res<crate::ui_theme::UiInputCapture>>,
     defence_panel: Option<Res<crate::defensive::DefensivePanel>>,
     keyboard: Res<ButtonInput<KeyCode>>,
     mut tool: ResMut<FrontLineToolState>,
@@ -1164,6 +1165,12 @@ fn handle_front_line_keyboard(
     mut map_tool: ResMut<crate::toolbar::ActiveMapTool>,
     simulation: Res<SimulationResource>,
 ) {
+    if capture
+        .as_deref()
+        .is_some_and(crate::ui_theme::UiInputCapture::keyboard_focused)
+    {
+        return;
+    }
     if !tool.blocks_map_orders()
         && let Some(source) = defence_panel
             .as_ref()

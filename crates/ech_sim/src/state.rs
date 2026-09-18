@@ -9255,6 +9255,7 @@ mod elastic_front_line_state_tests {
     include!("state/offensive_reserve_tests.rs");
     include!("state/offensive_breakthrough_tests.rs");
     include!("state/offensive_v3_sustained_tests.rs");
+    include!("state/first_playable_battle_tests.rs");
     include!("state/frontage_topology_tests.rs");
     include!("state/frontage_completion_tests.rs");
     include!("state/offensive_observation_tests.rs");
