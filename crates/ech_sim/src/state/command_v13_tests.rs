@@ -1,4 +1,141 @@
 // Uses the existing physical frontline and combat fixtures.
+#[test]
+fn deployment_coherent_reserve_watches_a_blocked_intermediate_corridor() {
+    let mut state = command_v13_scenario();
+    let formation = FormationId::new(115);
+    let CommandResult::CorpsCreation(crate::CorpsCreationResult::Created {
+        corps_id: owner, ..
+    }) = state.apply_command(&GameCommand::CreateCorps {
+        issuing_faction: FactionId::SideA,
+        subordinate_formations: [112, 115].map(FormationId::new).to_vec(),
+    })
+    else {
+        panic!("reserve owner");
+    };
+    state.apply_command(&GameCommand::SetReserveFormation {
+        issuing_faction: FactionId::SideA,
+        owner,
+        formation,
+        designated: true,
+    });
+    state.apply_command(&GameCommand::CreateFrontLineOrder {
+        issuing_faction: FactionId::SideA,
+        commanding_formation: owner,
+        edges: vec![edge(0)],
+    });
+    for r in -10..=10 {
+        state
+            .set_control(MicroHexCoord::new(-4, r), TerritorialControl::Neutral)
+            .unwrap();
+    }
+    state.advance_ticks(30);
+    let gap = MicroHexCoord::new(-4, 0);
+    assert!(
+        state
+            .reserve_formation(formation)
+            .unwrap()
+            .destinations
+            .is_empty()
+    );
+    assert!(
+        state
+            .command
+            .reserve_watched
+            .get(&gap)
+            .is_some_and(|watched| watched.contains(&formation))
+    );
+    state
+        .set_control(gap, TerritorialControl::Controlled(FactionId::SideA))
+        .unwrap();
+    assert!(state.command.reserve_pending.contains(&formation));
+    state.advance_ticks(180);
+    let reserve = state.reserve_formation(formation).unwrap();
+    assert_eq!(reserve.owner, owner);
+    assert!(!reserve.destinations.is_empty(), "{reserve:?}");
+    for (unit, destination) in &reserve.destinations {
+        assert_eq!(state.unit(*unit).unwrap().position(), *destination);
+    }
+}
+
+#[test]
+fn deployment_coherent_reserve_stages_against_owner_front_and_retains_arrivals() {
+    let mut state = command_v13_scenario();
+    let formation = FormationId::new(115);
+    let CommandResult::CorpsCreation(crate::CorpsCreationResult::Created {
+        corps_id: owner, ..
+    }) = state.apply_command(&GameCommand::CreateCorps {
+        issuing_faction: FactionId::SideA,
+        subordinate_formations: [110, 112, 115].map(FormationId::new).to_vec(),
+    })
+    else {
+        panic!("reserve owner");
+    };
+    assert!(matches!(
+        state.apply_command(&GameCommand::SetReserveFormation {
+            issuing_faction: FactionId::SideA,
+            owner,
+            formation,
+            designated: true,
+        }),
+        CommandResult::ReserveFormation(crate::ReserveFormationResult::Updated(_))
+    ));
+    let CommandResult::FrontLineOrder(FrontLineCommandResult::Created {
+        order_id: source, ..
+    }) = state.apply_command(&GameCommand::CreateFrontLineOrder {
+        issuing_faction: FactionId::SideA,
+        commanding_formation: owner,
+        edges: vec![edge(0)],
+    })
+    else {
+        panic!("owner front");
+    };
+    let participants = state
+        .reserve_formation(formation)
+        .unwrap()
+        .participants
+        .clone();
+    let mut previous = participants
+        .iter()
+        .map(|unit| (*unit, state.unit(*unit).unwrap().position()))
+        .collect::<BTreeMap<_, _>>();
+    for _ in 0..160 {
+        state.advance_one_tick();
+        for unit in &participants {
+            let position = state.unit(*unit).unwrap().position();
+            assert!(position.distance_to(previous[unit]) <= 1);
+            previous.insert(*unit, position);
+        }
+    }
+    let reserve = state.reserve_formation(formation).unwrap();
+    assert_eq!(reserve.owner, owner);
+    assert_eq!(
+        reserve.state,
+        crate::ReserveFormationState::Coherent,
+        "{reserve:?}"
+    );
+    assert!(reserve.committed.is_empty());
+    assert_eq!(reserve.destinations.len(), participants.len());
+    for unit in &participants {
+        assert_eq!(
+            state.unit(*unit).unwrap().position(),
+            reserve.destinations[unit]
+        );
+        assert!(
+            (1..=4).contains(&reserve.destinations[unit].distance_to(MicroHexCoord::new(0, 0)))
+        );
+        assert!(
+            !state
+                .order(*unit)
+                .is_some_and(|order| order.status().is_active())
+        );
+        assert_eq!(state.front_line_assignment_by_unit.get(unit), Some(&source));
+    }
+    let settled = reserve.clone();
+    state.advance_ticks(80);
+    assert_eq!(state.reserve_formation(formation), Some(&settled));
+    assert_eq!(state.validate_movement_order_index(), Ok(()));
+}
+
 fn command_v13_scenario() -> GameState {
     let mut map = MicroHexMap::new();
     for q in -10..=10 {
@@ -708,8 +845,35 @@ fn command_v13_army_reserve_requires_explicit_commitment_and_keeps_corps_authori
     assert!(
         units
             .iter()
-            .all(|u| !state.order(*u).is_some_and(|o| o.status().is_active()))
+            .all(|u| state.order(*u).is_none_or(|o| !o.status().is_active()
+                || o.source() == (MovementPlanSource::OperationalReserve { formation: corps })))
     );
+    assert!(
+        units
+            .iter()
+            .all(|unit| !state.reserve_authority_permits(corps, *unit))
+    );
+    assert!(
+        units
+            .iter()
+            .all(|unit| !state.offensive.controllers.contains_key(unit))
+    );
+    state.advance_ticks(100);
+    let reserve = state.reserve_formation(corps).unwrap();
+    assert_eq!(reserve.owner, army);
+    assert!(reserve.committed.is_empty());
+    assert_eq!(
+        reserve.state,
+        crate::ReserveFormationState::Coherent,
+        "{reserve:?}"
+    );
+    for unit in &units {
+        assert_eq!(
+            reserve.destinations.get(unit).copied(),
+            state.unit(*unit).map(Unit::position)
+        );
+        assert_eq!(state.unit_duty(*unit).unwrap().controller, Some(corps));
+    }
     let result = state.apply_command(&GameCommand::CreateOffensivePlan {
         issuing_faction: FactionId::SideA,
         source,

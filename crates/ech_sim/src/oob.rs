@@ -501,6 +501,7 @@ pub struct OrderOfBattle {
     root_indices: Vec<usize>,
     unit_to_formation_index: BTreeMap<UnitId, usize>,
     hq_unit_to_formation_index: BTreeMap<UnitId, usize>,
+    hq_supported_formation_indices: BTreeMap<UnitId, Vec<usize>>,
     assignment_offsets: Vec<usize>,
     assignment_indices: Vec<usize>,
     operational_boundary_ticks: Vec<SimTick>,
@@ -693,6 +694,23 @@ impl OrderOfBattle {
             child_offsets.push(child_indices.len());
         }
 
+        let mut hq_supported_formation_indices = BTreeMap::<UnitId, Vec<usize>>::new();
+        for (index, record) in definition.formations.iter().enumerate() {
+            let hq = record.hq_unit.or_else(|| {
+                record
+                    .command_host
+                    .and_then(|host| id_to_index.get(&host))
+                    .and_then(|host| definition.formations.get(*host))
+                    .and_then(|host| host.hq_unit)
+            });
+            if let Some(hq) = hq {
+                hq_supported_formation_indices
+                    .entry(hq)
+                    .or_default()
+                    .push(index);
+            }
+        }
+
         Ok(Self {
             definition,
             id_to_index,
@@ -702,6 +720,7 @@ impl OrderOfBattle {
             root_indices: roots,
             unit_to_formation_index,
             hq_unit_to_formation_index,
+            hq_supported_formation_indices,
             assignment_offsets,
             assignment_indices,
             operational_boundary_ticks,
@@ -753,6 +772,18 @@ impl OrderOfBattle {
         self.hq_unit_to_formation_index
             .get(&unit)
             .map(|&index| &self.definition.formations[index])
+    }
+    /// Physical HQ owner and formations explicitly sharing that command host.
+    /// The index rebuilds with the OOB, never during ordinary statistic reads.
+    pub fn headquarters_supported_formations(
+        &self,
+        unit: UnitId,
+    ) -> impl Iterator<Item = &FormationRecord> {
+        self.hq_supported_formation_indices
+            .get(&unit)
+            .into_iter()
+            .flatten()
+            .filter_map(|index| self.definition.formations.get(*index))
     }
     /// Resolves the formation that supplies an independently commandable
     /// formation's physical command node.

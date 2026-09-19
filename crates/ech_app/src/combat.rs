@@ -87,6 +87,14 @@ impl Default for CombatVisibilityPolicy {
 }
 
 impl CombatVisibilityPolicy {
+    #[cfg(test)]
+    pub(crate) const fn for_factions(side_a_visible: bool, side_b_visible: bool) -> Self {
+        Self {
+            side_a_visible,
+            side_b_visible,
+        }
+    }
+
     pub(crate) fn permits(self, faction: FactionId) -> bool {
         match faction {
             FactionId::SideA => self.side_a_visible,

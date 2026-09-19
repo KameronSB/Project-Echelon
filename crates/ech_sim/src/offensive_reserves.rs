@@ -1,5 +1,5 @@
 //! Formation operational reserve policy and retained selection identity.
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ech_core::MicroHexCoord;
 use serde::{Deserialize, Serialize};
@@ -33,6 +33,7 @@ pub struct OffensiveOperationalRules {
     pub version: u16,
     pub auto_reserve_percent: u16,
     pub maximum_reserve_front_distance: u64,
+    pub reserve_staging_radius: u32,
     pub maximum_active_breaches: usize,
     pub maximum_exploitation_depth: u64,
     pub maximum_local_breach_radius: u64,
@@ -45,13 +46,14 @@ impl OffensivePosture {
     #[must_use]
     pub const fn operational_rules(self) -> OffensiveOperationalRules {
         OffensiveOperationalRules {
-            version: 3,
+            version: 4,
             auto_reserve_percent: match self {
                 Self::Cautious => 30,
                 Self::Balanced => 20,
                 Self::Aggressive => 10,
             },
             maximum_reserve_front_distance: 3,
+            reserve_staging_radius: 3,
             maximum_active_breaches: 4,
             maximum_exploitation_depth: 2,
             maximum_local_breach_radius: 4,
@@ -96,6 +98,8 @@ impl OffensiveReservePolicy {
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct OffensiveReserves {
     pub selected: BTreeSet<UnitId>,
+    /// Stable rear destinations, retained through arrival and Pause/Resume.
+    pub staging: BTreeMap<UnitId, MicroHexCoord>,
     pub target: usize,
     pub revision: u64,
     pub(crate) last_inputs: Option<ReserveSelectionInputs>,

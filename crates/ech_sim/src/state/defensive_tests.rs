@@ -1,4 +1,358 @@
 // Uses the existing real OOB/frontline/movement fixture, without Bevy.
+#[test]
+fn deployment_long_local_reserve_route_retries_an_intermediate_control_change() {
+    let (mut state, offensive) = v2_fixture(0);
+    let source = state.offensive_plan(offensive).unwrap().source;
+    state.delete_offensive_plan(FactionId::SideA, offensive);
+    for q in -12..=-6 {
+        for r in -1..=1 {
+            let cell = MicroHexCoord::new(q, r);
+            state
+                .map
+                .insert(MicroHexTile::new(
+                    cell,
+                    TerrainClass::Plains,
+                    Elevation::new(0),
+                    true,
+                ))
+                .unwrap();
+            state
+                .control
+                .insert(cell, TerritorialControl::Controlled(FactionId::SideA));
+        }
+    }
+    for unit_id in [BATTALION_A, BATTALION_B] {
+        assert!(matches!(
+            state.apply_command(&GameCommand::ReplaceMovementPlan {
+                unit_id,
+                destination: MicroHexCoord::new(-12, 0),
+            }),
+            CommandResult::MovementPlanReplaced { .. }
+        ));
+    }
+    state.advance_ticks(100);
+    for r in -1..=1 {
+        state
+            .set_control(MicroHexCoord::new(-7, r), TerritorialControl::Neutral)
+            .unwrap();
+    }
+    state.apply_command(&GameCommand::SetDefensiveIntent {
+        issuing_faction: FactionId::SideA,
+        source,
+        intent: Some(crate::DefensiveIntent::default()),
+    });
+    state.advance_ticks(30);
+    let gap = MicroHexCoord::new(-7, 0);
+    let record = state.defensive_operation(source).unwrap();
+    assert!(state.defensive_available(record, BATTALION_A));
+    assert_eq!(record.reserves[&BATTALION_A].destination, None);
+    assert!(
+        record.participants.iter().all(|unit| state
+            .unit(*unit)
+            .unwrap()
+            .position()
+            .distance_to(gap)
+            > 1)
+    );
+    assert!(
+        state
+            .committed_frontage_topology(source)
+            .unwrap()
+            .components
+            .iter()
+            .flat_map(|component| component.positions())
+            .all(|cell| cell.distance_to(gap) > 5)
+    );
+    assert!(
+        state
+            .defensive
+            .watched
+            .get(&gap)
+            .is_some_and(|sources| sources.contains(&source))
+    );
+    assert!(
+        record
+            .last_inputs
+            .as_ref()
+            .unwrap()
+            .cells
+            .iter()
+            .any(|(cell, _)| *cell == gap)
+    );
+    state.reset_work_diagnostics();
+    state.advance_ticks(50);
+    assert_eq!(state.work_diagnostics().defensive_reconsiderations, 0);
+    state
+        .set_control(gap, TerritorialControl::Controlled(FactionId::SideA))
+        .unwrap();
+    assert!(state.defensive.pending.contains(&source));
+    let mut previous = state.unit(BATTALION_A).unwrap().position();
+    for _ in 0..150 {
+        state.advance_one_tick();
+        let position = state.unit(BATTALION_A).unwrap().position();
+        assert!(previous.distance_to(position) <= 1);
+        previous = position;
+    }
+    let duty = state.unit_duty(BATTALION_A).unwrap();
+    assert_eq!(duty.role, crate::UnitDutyRole::Reserve);
+    assert_eq!(
+        duty.execution,
+        crate::UnitDutyExecution::AtAssignedPosition,
+        "{duty:?}"
+    );
+    assert_eq!(duty.destination, Some(previous));
+    assert!(previous.distance_to(MicroHexCoord::new(0, 0)) <= 4);
+    assert_eq!(state.validate_movement_order_index(), Ok(()));
+}
+
+#[test]
+fn deployment_native_synthetic_rear_surplus_arrives_beyond_response_horizon() {
+    let mut state = crate::build_provisional_scenario(
+        ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration()).unwrap(),
+    )
+    .unwrap();
+    let CommandResult::ArmyFormation(crate::ArmyFormationResult::Created { army, .. }) = state
+        .apply_command(&GameCommand::FormArmy {
+            issuing_faction: FactionId::SideA,
+            subordinate_formations: [110, 130, 140, 112, 115].map(FormationId::new).to_vec(),
+        })
+    else {
+        panic!("native scenario army");
+    };
+    // Author the exact complete boundary used by the native verification probe.
+    // Reconstruct the ordered chain using physical graph identity, not coordinates.
+    let boundary = state.territorial_boundary(FactionId::SideA);
+    let mut incident = BTreeMap::<crate::BoundaryEndpoint, Vec<usize>>::new();
+    for (index, edge) in boundary.edges().iter().enumerate() {
+        if let Some(physical) = edge.physical_edge() {
+            for end in physical.endpoints() {
+                incident.entry(end).or_default().push(index);
+            }
+        }
+    }
+    let mut longest = Vec::new();
+    for start in incident
+        .iter()
+        .filter(|(_, edges)| edges.len() == 1)
+        .map(|(end, _)| *end)
+    {
+        let mut point = start;
+        let mut seen = BTreeSet::new();
+        let mut path = Vec::new();
+        while let Some(index) = incident
+            .get(&point)
+            .and_then(|ids| ids.iter().find(|id| !seen.contains(*id)))
+            .copied()
+        {
+            seen.insert(index);
+            let edge = boundary.edges()[index];
+            let Some(physical) = edge.physical_edge() else {
+                break;
+            };
+            let ends = physical.endpoints();
+            point = if ends[0] == point { ends[1] } else { ends[0] };
+            path.push(edge);
+        }
+        if path.len() > longest.len()
+            && crate::validate_front_line_edges(&state, FactionId::SideA, &path).is_ok()
+        {
+            longest = path;
+        }
+    }
+    assert!(!longest.is_empty());
+    assert!(matches!(
+        state.apply_command(&GameCommand::CreateDefensiveFrontLineOrder {
+            issuing_faction: FactionId::SideA,
+            commanding_formation: army,
+            edges: longest,
+        }),
+        CommandResult::FrontLineOrder(FrontLineCommandResult::Created { .. })
+    ));
+    // Formation selection now keeps 1026 on the front. These two remote
+    // battalions are actual surplus, outside the selected reserve-power target.
+    let reserves = [1027, 1028].map(UnitId::new);
+    let mut previous = reserves.map(|unit| state.unit(unit).unwrap().position());
+    let mut saw_staging = BTreeSet::new();
+    for _ in 0..400 {
+        state.advance_one_tick();
+        for (index, unit) in reserves.into_iter().enumerate() {
+            let position = state.unit(unit).unwrap().position();
+            assert!(previous[index].distance_to(position) <= 1);
+            previous[index] = position;
+            if state.order(unit).is_some_and(|order| {
+                order.status().is_active()
+                    && matches!(order.source(), MovementPlanSource::DefensiveResponse { .. })
+            }) {
+                saw_staging.insert(unit);
+            }
+        }
+    }
+    assert_eq!(saw_staging, reserves.into());
+    let mut destinations = BTreeMap::new();
+    for unit in reserves {
+        let duty = state.unit_duty(unit).unwrap();
+        assert_eq!(duty.role, crate::UnitDutyRole::RearSupport);
+        assert_eq!(
+            duty.execution,
+            crate::UnitDutyExecution::AtAssignedPosition,
+            "{duty:?}"
+        );
+        assert_eq!(duty.destination, state.unit(unit).map(Unit::position));
+        assert!(duty.controller.is_some());
+        assert_eq!(duty.reserve_owner, None);
+        assert_ne!(duty.controller, Some(army));
+        assert!(!duty.committed);
+        destinations.insert(unit, duty.destination);
+    }
+    state.advance_ticks(100);
+    for unit in reserves {
+        assert_eq!(
+            state.unit_duty(unit).unwrap().destination,
+            destinations[&unit]
+        );
+    }
+    assert_eq!(state.validate_movement_order_index(), Ok(()));
+    assert_eq!(
+        crate::DefensivePosture::Balanced
+            .rules()
+            .route_horizon_ticks,
+        32
+    );
+}
+
+#[test]
+fn deployment_remote_local_reserve_arrives_behind_current_responsibility() {
+    let (mut state, source, distant) = deployment_remote_reserve_fixture(false);
+    state.advance_ticks(20);
+    let reserve = state
+        .defensive_operation(source)
+        .unwrap()
+        .reserves
+        .get(&distant)
+        .unwrap_or_else(|| {
+            panic!(
+                "actual surplus remote battalion should be selected as reserve: {:?}",
+                state.defensive_operation(source)
+            )
+        });
+    assert!(
+        reserve.destination.is_some(),
+        "remote reserve has no staging destination: {reserve:?}"
+    );
+    let destination = reserve.destination.unwrap();
+    assert!(destination.distance_to(MicroHexCoord::new(0, 0)) <= 3);
+    assert!(
+        matches!(state.order(distant).unwrap().source(), MovementPlanSource::DefensiveResponse { source: id } if id == source)
+    );
+    let mut previous = state.unit(distant).unwrap().position();
+    for _ in 0..100 {
+        state.advance_one_tick();
+        let position = state.unit(distant).unwrap().position();
+        assert!(
+            previous.distance_to(position) <= 1,
+            "movement must execute every edge"
+        );
+        previous = position;
+    }
+    assert_eq!(previous, destination);
+    let duty = state.unit_duty(distant).unwrap();
+    assert_eq!(duty.destination, Some(destination));
+    assert_eq!(duty.execution, crate::UnitDutyExecution::AtAssignedPosition);
+    assert_eq!(duty.reserve_owner, Some(OWNER));
+    assert!(!state.order(distant).unwrap().status().is_active());
+    let settled = state.order(distant).unwrap().clone();
+    state.advance_ticks(100);
+    assert_eq!(state.order(distant), Some(&settled));
+    assert_eq!(state.validate_movement_order_index(), Ok(()));
+}
+
+fn deployment_remote_reserve_fixture(blocked: bool) -> (GameState, FrontLineOrderId, UnitId) {
+    let (mut state, offensive) = v2_fixture(0);
+    let source = state.offensive_plan(offensive).unwrap().source;
+    state.delete_offensive_plan(FactionId::SideA, offensive);
+    let distant = BATTALION_A;
+    state.apply_command(&GameCommand::ReplaceMovementPlan {
+        unit_id: distant,
+        destination: MicroHexCoord::new(-5, 0),
+    });
+    state.apply_command(&GameCommand::ReplaceMovementPlan {
+        unit_id: BATTALION_B,
+        destination: MicroHexCoord::new(-5, 0),
+    });
+    state.advance_ticks(50);
+    assert_eq!(
+        state.unit(distant).unwrap().position(),
+        MicroHexCoord::new(-5, 0)
+    );
+    if blocked {
+        for r in -1..=1 {
+            state
+                .set_control(MicroHexCoord::new(-3, r), TerritorialControl::Neutral)
+                .unwrap();
+        }
+    }
+    state.apply_command(&GameCommand::SetDefensiveIntent {
+        issuing_faction: FactionId::SideA,
+        source,
+        intent: Some(crate::DefensiveIntent::default()),
+    });
+    (state, source, distant)
+}
+
+#[test]
+fn deployment_blocked_reserve_retries_then_follows_material_front_change() {
+    let (mut state, source, distant) = deployment_remote_reserve_fixture(true);
+    state.advance_ticks(40);
+    assert_eq!(
+        state.unit(distant).unwrap().position(),
+        MicroHexCoord::new(-5, 0)
+    );
+    assert_eq!(
+        state.defensive_operation(source).unwrap().reserves[&distant].destination,
+        None
+    );
+    for r in -1..=1 {
+        state
+            .set_control(
+                MicroHexCoord::new(-3, r),
+                TerritorialControl::Controlled(FactionId::SideA),
+            )
+            .unwrap();
+    }
+    state.advance_ticks(100);
+    let first = state.unit(distant).unwrap().position();
+    assert_eq!(
+        Some(first),
+        state.defensive_operation(source).unwrap().reserves[&distant].destination
+    );
+    for q in 1..=5 {
+        for r in -1..=1 {
+            state
+                .set_control(
+                    MicroHexCoord::new(q, r),
+                    TerritorialControl::Controlled(FactionId::SideA),
+                )
+                .unwrap();
+        }
+        state.advance_ticks(30);
+    }
+    state.advance_ticks(120);
+    let final_position = state.unit(distant).unwrap().position();
+    assert_ne!(
+        first,
+        final_position,
+        "reserve {:?}; topology {:?}; order {:?}",
+        state.defensive_operation(source).unwrap().reserves,
+        state.committed_effective_front_line_result(source),
+        state.order(distant)
+    );
+    assert_eq!(
+        Some(final_position),
+        state.defensive_operation(source).unwrap().reserves[&distant].destination
+    );
+    assert!(final_position.distance_to(MicroHexCoord::new(5, 0)) <= 4);
+}
+
 fn defensive_fixture() -> (GameState, FrontLineOrderId) {
     let (mut state, offensive) = v2_fixture(0);
     let source = state.offensive_plan(offensive).unwrap().source;
@@ -336,10 +690,19 @@ fn defensive_shoulder_fixture(strength: u16) -> (GameState, FrontLineOrderId) {
         MicroHexCoord::new(0, 1),
         MicroHexCoord::new(-1, 1),
     ]) {
-        let origin = state.unit(id).unwrap().position();
-        state
-            .enter_unit_coordinate(id, origin, target, UnitEntryCause::OrdinaryMovement)
-            .unwrap();
+        // Rear support now stages before this combat fixture is constructed.
+        // Walk a legal path instead of assuming its old position is adjacent.
+        let crate::RoutePlan::Found(route) =
+            crate::movement::plan_front_line_deployment_route(&state, id, target).unwrap()
+        else {
+            panic!("fixture route");
+        };
+        for cell in route.path().iter().copied().skip(1) {
+            let origin = state.unit(id).unwrap().position();
+            state
+                .enter_unit_coordinate(id, origin, cell, UnitEntryCause::OrdinaryMovement)
+                .unwrap();
+        }
     }
     let enemy = UnitId::new(99);
     state
@@ -680,13 +1043,13 @@ fn defensive_replacement_arrives_before_depleted_unit_becomes_reserve() {
         .keys()
         .next()
         .unwrap();
-    let tired = *state
-        .defensive_operation(source)
+    // Surplus now has rear duties; exhaust the actual frontage holder.
+    let tired = state
+        .front_line_order(source)
         .unwrap()
-        .participants
-        .iter()
-        .find(|id| **id != original)
-        .unwrap();
+        .deployment()
+        .assignments()[0]
+        .unit_id();
     state
         .units
         .get_mut(&tired)

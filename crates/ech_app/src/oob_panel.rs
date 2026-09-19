@@ -87,6 +87,8 @@ pub(crate) struct OobPanelState {
     dirty: bool,
     last_selection: Option<Key>,
     selection_hidden: bool,
+    follow_selection: bool,
+    revealed: Option<Key>,
 }
 impl Default for OobPanelState {
     fn default() -> Self {
@@ -105,6 +107,8 @@ impl Default for OobPanelState {
             dirty: true,
             last_selection: None,
             selection_hidden: false,
+            follow_selection: true,
+            revealed: None,
         }
     }
 }
@@ -148,7 +152,7 @@ pub(crate) fn cursor_over_oob_panel(
 
 #[derive(Default, Resource)]
 struct BrowserCache {
-    structure: Option<(u64, u64)>,
+    structure: Option<(u64, u64, crate::combat::CombatVisibilityPolicy)>,
     catalog: Catalog,
     summaries: BTreeMap<Key, Summary>,
     rows: Vec<VisibleRow>,
@@ -167,7 +171,9 @@ enum Widget {
     Search,
     All,
     Combat,
+    Reserve,
     Attention,
+    Follow,
     Notice,
     Locate,
     Previous,
@@ -215,7 +221,9 @@ fn setup(mut commands: Commands, theme: Res<OperationalUiTheme>, mut fonts: ResM
                 Widget::Search,
                 Widget::All,
                 Widget::Combat,
+                Widget::Reserve,
                 Widget::Attention,
+                Widget::Follow,
                 Widget::Notice,
                 Widget::Locate,
                 Widget::Previous,
@@ -316,10 +324,12 @@ fn control_rect(widget: Widget, l: Layout) -> (f32, f32, f32, f32) {
         Widget::Narrow => (w - 70.0, 40.0, 28.0, 26.0),
         Widget::Widen => (w - 38.0, 40.0, 28.0, 26.0),
         Widget::Search => (8.0, 73.0, w - 16.0, 30.0),
-        Widget::All => (8.0, 110.0, 60.0, 26.0),
-        Widget::Combat => (74.0, 110.0, 98.0, 26.0),
-        Widget::Attention => (178.0, 110.0, w - 186.0, 26.0),
-        Widget::Notice => (8.0, 140.0, w - 16.0, 23.0),
+        Widget::All => (8.0, 110.0, 42.0, 26.0),
+        Widget::Combat => (56.0, 110.0, 78.0, 26.0),
+        Widget::Reserve => (140.0, 110.0, 80.0, 26.0),
+        Widget::Attention => (226.0, 110.0, w - 234.0, 26.0),
+        Widget::Follow => (8.0, 140.0, 108.0, 23.0),
+        Widget::Notice => (122.0, 140.0, w - 130.0, 23.0),
         Widget::Locate => (8.0, l.height - 32.0, 100.0, 26.0),
         Widget::Previous => (w - 66.0, l.height - 32.0, 26.0, 26.0),
         Widget::Next => (w - 36.0, l.height - 32.0, 26.0, 26.0),
@@ -368,7 +378,9 @@ fn browser_input(
                 Widget::Search,
                 Widget::All,
                 Widget::Combat,
+                Widget::Reserve,
                 Widget::Attention,
+                Widget::Follow,
                 Widget::Notice,
                 Widget::Locate,
                 Widget::Previous,
@@ -385,24 +397,38 @@ fn browser_input(
                         None => Some(FactionId::SideA),
                     };
                     state.scroll = 0;
+                    state.revealed = None;
                     state.filter_collapsed.clear();
                     state.dirty = true;
                 }
                 Some(Widget::Narrow) => state.width = (state.width - 20.0).max(340.0),
                 Some(Widget::Widen) => state.width = (state.width + 20.0).min(380.0),
                 Some(Widget::Search) => state.focus = Focus::Search,
-                Some(Widget::All | Widget::Combat | Widget::Attention) => {
+                Some(Widget::All | Widget::Combat | Widget::Reserve | Widget::Attention) => {
                     state.filter = match control {
                         Some(Widget::Combat) => Filter::Combat,
+                        Some(Widget::Reserve) => Filter::Reserve,
                         Some(Widget::Attention) => Filter::Attention,
                         _ => Filter::All,
                     };
                     state.scroll = 0;
                     state.filter_collapsed.clear();
+                    state.revealed = None;
                     state.dirty = true;
                 }
-                Some(Widget::Notice) if state.selection_hidden => {
-                    state.pending.push(Action::Reveal)
+                Some(Widget::Follow) => {
+                    state.follow_selection = !state.follow_selection;
+                    if state.follow_selection {
+                        state.last_selection = None;
+                    }
+                }
+                Some(Widget::Notice) => {
+                    if state.revealed.is_some() {
+                        state.revealed = None;
+                        state.dirty = true;
+                    } else {
+                        state.pending.push(Action::Reveal);
+                    }
                 }
                 Some(Widget::Locate) => state.pending.push(Action::Locate),
                 Some(Widget::Previous) => state.scroll = state.scroll.saturating_sub(l.rows.max(1)),
@@ -459,6 +485,7 @@ fn browser_input(
                     state.search.pop();
                 }
                 state.dirty = true;
+                state.revealed = None;
                 state.filter_collapsed.clear();
                 state.scroll = 0;
             } else if !keys.pressed(KeyCode::ControlLeft)
@@ -471,6 +498,7 @@ fn browser_input(
                     }
                 }
                 state.dirty = true;
+                state.revealed = None;
                 state.filter_collapsed.clear();
                 state.scroll = 0;
             }
@@ -504,6 +532,12 @@ fn indent(entry: &Entry) -> f32 {
     entry.depth.min(6) as f32 * 12.0
 }
 impl OobPanelState {
+    /// Reveals the current inspection target without changing filters or authority.
+    pub(crate) fn request_reveal_selected(&mut self) {
+        self.visible = true;
+        self.pending.push(Action::Reveal);
+    }
+
     fn filtering(&self) -> bool {
         !self.search.trim().is_empty() || self.filter != Filter::All
     }
@@ -610,7 +644,10 @@ struct Selection<'w> {
 impl Selection<'_> {
     fn key(&self, catalog: &Catalog) -> Option<Key> {
         if self.inspector.focus() == InspectorFocus::Formation {
-            self.formations.selected().map(Key::Formation)
+            self.formations
+                .selected()
+                .map(Key::Formation)
+                .filter(|key| catalog.entries.contains_key(key))
         } else {
             self.units
                 .units()
@@ -685,6 +722,7 @@ fn update_browser(
     theme: Res<OperationalUiTheme>,
     mouse: Res<ButtonInput<MouseButton>>,
     battle: Res<crate::combat::CombatPanelState>,
+    visibility_policy: Option<Res<crate::combat::CombatVisibilityPolicy>>,
     mut widgets: Widgets,
 ) {
     let Ok(window) = windows.single() else {
@@ -692,13 +730,15 @@ fn update_browser(
     };
     let ui = UiScaleContext::from_window(window, scale.0);
     let l = Layout::new(&state, ui);
+    let policy = visibility_policy.as_deref().copied().unwrap_or_default();
     let stamp = (
         sim.oob_version(),
         sim.state().operational_membership_revision(),
+        policy,
     );
     let structural = cache.structure != Some(stamp);
     if structural {
-        cache.catalog = Catalog::build(sim.state());
+        cache.catalog = Catalog::build(sim.state(), policy);
         cache.structure = Some(stamp);
         cache.structure_builds += 1;
         state
@@ -735,9 +775,6 @@ fn update_browser(
                 }
             }
             Action::Reveal => {
-                state.search.clear();
-                state.filter_collapsed.clear();
-                state.filter = Filter::All;
                 if let Some(entry) = selection
                     .key(&cache.catalog)
                     .and_then(|k| cache.catalog.entries.get(&k))
@@ -762,16 +799,29 @@ fn update_browser(
     }
     let selected = selection.key(&cache.catalog);
     let changed_selection = selected != state.last_selection;
-    if changed_selection || structural || reveal {
+    if changed_selection {
+        let had_reveal = state.revealed.take().is_some();
+        state.dirty |= had_reveal;
+    }
+    if reveal {
+        state.revealed = selected;
+    }
+    let follow = reveal || (state.follow_selection && (changed_selection || structural));
+    if follow {
         if let Some(key) = selected {
+            if let Some(entry) = cache.catalog.entries.get(&key)
+                && state.scope.is_some()
+            {
+                state.scope = Some(entry.faction);
+            }
             for ancestor in cache.catalog.ancestors(key) {
                 state.expanded.insert(ancestor);
                 state.filter_collapsed.remove(&ancestor);
             }
         }
-        state.last_selection = selected;
         state.dirty = true;
     }
+    state.last_selection = selected;
     if state.dirty {
         cache.rows = model::visible_rows(
             &cache.catalog,
@@ -780,6 +830,7 @@ fn update_browser(
             state.scope,
             &state.search,
             state.filter,
+            state.revealed,
         );
         if state.filtering() {
             let rows = cache
@@ -799,7 +850,7 @@ fn update_browser(
         state.dirty = false;
     }
     state.selection_hidden = selected.is_some_and(|key| !cache.rows.iter().any(|r| r.key == key));
-    if changed_selection || structural || reveal {
+    if follow {
         scroll_to(&mut state, &cache.rows, selected, l.rows);
     }
     state.scroll = state.scroll.min(cache.rows.len().saturating_sub(l.rows));
@@ -941,25 +992,28 @@ fn update_browser(
                 4 => {
                     if entry.unit.is_none() {
                         label = format!("{} bn", summary.battalions);
+                    } else if let Some(duty) = &summary.duty {
+                        label = [
+                            duty.manual_protected.then_some("M"),
+                            duty.committed.then_some("C"),
+                        ]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join(" ");
                     }
                 }
                 5 => {
-                    label = if row.context {
+                    label = if let Some(duty) = &summary.duty {
+                        duty.role.label().into()
+                    } else if row.context {
                         "Context ancestor".into()
-                    } else if entry.symbol == "HQ" {
-                        "Physical HQ".into()
-                    } else if entry.unit.is_some() {
-                        "Battalion".into()
                     } else {
                         summary.condition()
                     }
                 }
                 _ => {
-                    label = if entry.symbol == "HQ" {
-                        "".into()
-                    } else {
-                        summary.badge()
-                    }
+                    label = summary.badge();
                 }
             }
         } else {
@@ -972,8 +1026,9 @@ fn update_browser(
                 (*widget, state.filter),
                 (Widget::All, Filter::All)
                     | (Widget::Combat, Filter::Combat)
+                    | (Widget::Reserve, Filter::Reserve)
                     | (Widget::Attention, Filter::Attention)
-            );
+            ) || (*widget == Widget::Follow && state.follow_selection);
             let hovered = local.is_some_and(|p| in_rect(p, r));
             let interactive = matches!(
                 widget,
@@ -984,11 +1039,14 @@ fn update_browser(
                     | Widget::Search
                     | Widget::All
                     | Widget::Combat
+                    | Widget::Reserve
                     | Widget::Attention
+                    | Widget::Follow
+                    | Widget::Notice
                     | Widget::Locate
                     | Widget::Previous
                     | Widget::Next
-            ) || (*widget == Widget::Notice && state.selection_hidden);
+            );
             if interactive {
                 node.padding = UiRect::axes(px(5), px(3));
                 background.0 = theme.button_color(
@@ -1011,9 +1069,15 @@ fn update_browser(
                 Widget::Hide => label = "Hide".into(),
                 Widget::Scope => {
                     label = match state.scope {
+                        Some(faction) if !policy.permits(faction) => "Side not inspectable",
                         Some(FactionId::SideA) => "Side A | command tree",
                         Some(FactionId::SideB) => "Side B | command tree",
-                        None => "All sides - DEBUG",
+                        None if !policy.permits(FactionId::SideA)
+                            && !policy.permits(FactionId::SideB) =>
+                        {
+                            "No inspectable sides"
+                        }
+                        None => "Inspectable sides - DEBUG",
                     }
                     .into()
                 }
@@ -1040,12 +1104,23 @@ fn update_browser(
                 }
                 Widget::All => label = "All".into(),
                 Widget::Combat => label = "In combat".into(),
-                Widget::Attention => label = "Needs attention".into(),
-                Widget::Notice => {
-                    label = if state.selection_hidden {
-                        "Selection hidden - click to reveal".into()
+                Widget::Reserve => label = "Reserve".into(),
+                Widget::Attention => label = "Attention".into(),
+                Widget::Follow => {
+                    label = if state.follow_selection {
+                        "Follow: on"
                     } else {
-                        "Totals: full command roster, not search results".into()
+                        "Follow: off"
+                    }
+                    .into()
+                }
+                Widget::Notice => {
+                    label = if state.revealed.is_some() {
+                        "Clear reveal override".into()
+                    } else if state.selection_hidden {
+                        "Reveal selected (hidden)".into()
+                    } else {
+                        "Reveal selected".into()
                     }
                 }
                 Widget::Locate => {
@@ -1077,7 +1152,12 @@ fn update_browser(
                     )
                 }
                 Widget::Empty => {
-                    label = "No matching entries".into();
+                    label = if state.scope.is_some_and(|faction| !policy.permits(faction)) {
+                        "This side is not inspectable"
+                    } else {
+                        "No matching entries"
+                    }
+                    .into();
                     if !cache.rows.is_empty() {
                         *visibility = Visibility::Hidden;
                     }
@@ -1146,14 +1226,49 @@ fn tooltip(
             || entry.name.clone(),
             |designation| format!("{designation} | {}", entry.name),
         );
-        if entry.symbol == "HQ" {
+        if let Some(duty) = &s.duty {
+            let formation_name = |id: Option<ech_sim::FormationId>| {
+                id.and_then(|id| cache.catalog.entries.get(&Key::Formation(id)))
+                    .map_or("None assigned", |entry| entry.name.as_str())
+            };
+            let destination = duty.destination.map_or_else(
+                || "No destination assigned".into(),
+                |cell| format!("({}, {})", cell.q(), cell.r()),
+            );
+            let supported = if duty.role == ech_sim::UnitDutyRole::Headquarters {
+                format!(
+                    "\nSupports: {}\nPhysical HQ excluded from battalion and reserve totals.",
+                    duty.headquarters_formations
+                        .iter()
+                        .map(|id| formation_name(Some(*id)))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            } else {
+                String::new()
+            };
             return Some(format!(
-                "{}\nPhysical headquarters, not a combat battalion.\nShared command hosts refer to this same unit; no duplicate HQ is created.\nClick to inspect; Centre unit moves the camera.",
-                entry.name
+                "{full_name}\n{} | {}\n{}\nController: {}\nReserve owner: {}\n{} | {}\nDestination: {destination}\n{}{supported}\nM = protected player orders; C = retained commitment.\nNo commitment does not imply availability. Click to inspect.",
+                duty.role.label(),
+                duty.execution.label(),
+                s.condition(),
+                formation_name(duty.controller),
+                formation_name(duty.reserve_owner),
+                if duty.manual_protected {
+                    "Manual protection"
+                } else {
+                    "Automatic authority"
+                },
+                if duty.committed {
+                    "Committed"
+                } else {
+                    "No current commitment"
+                },
+                duty.reason,
             ));
         }
         return Some(format!(
-            "{}\n{} | {}\nFull effective roster: {} unique battalions. HQs excluded.\nSTR: current / maximum personnel of surviving battalions.\nORG: maximum-strength-weighted organisation ratios.\nEngaged {} | moving {} | blocked {} | routed {} | defeated {}\nPhysically idle {} | manual/protected {}\nAvailable within current owner {}\nOperational reserves: available {} / committed {}\nActivity and availability overlap; idle is not reserve.\nClick selects only. Chevron expands. Arrows / Enter browse.",
+            "{}\n{} | {}\nFull effective roster: {} unique battalions. HQs excluded.\nSTR: current / maximum personnel of surviving battalions.\nORG: maximum-strength-weighted organisation ratios.\nEngaged {} | moving {} | blocked {} | routed {} | defeated {}\nStationary {} | manual/protected {}\nReserves: uncommitted {} / committed {}\nReserve ownership: direct {} / descendant {} / higher or other {}\nCounts cover the full roster, including filtered-out units.\nStationary or uncommitted does not imply availability.\nClick selects only. Chevron expands. Arrows / Enter browse.",
             full_name,
             s.condition(),
             if row.context {
@@ -1169,9 +1284,11 @@ fn tooltip(
             s.readiness.defeated_count,
             s.holding,
             s.manual,
-            s.available,
-            s.reserve_available,
-            s.reserve_committed
+            s.reserve_uncommitted,
+            s.reserve_committed,
+            s.reserve_direct,
+            s.reserve_descendant,
+            s.reserve_other_owner,
         ));
     }
     let p = local?;
@@ -1179,7 +1296,7 @@ fn tooltip(
         return Some(if locate { "Centre on the existing unit or authoritative command host. Browsing never moves the camera." } else { "No on-map HQ/command host or unit is available for this selection." }.into());
     }
     if in_rect(p, control_rect(Widget::Scope, l)) {
-        return Some("Sandbox viewing scope: click to cycle Side A, Side B, All sides (debug). This is not fog of war or new command authority.".into());
+        return Some("Viewing scope: click to cycle Side A, Side B and inspectable sides (debug). Existing visibility restrictions still apply. Browsing never changes command authority.".into());
     }
     if in_rect(p, control_rect(Widget::Search, l)) {
         return Some("Search full names. Backspace edits; Ctrl+Backspace clears. Tab enters the tree; arrows navigate, Enter selects. Escape releases keyboard focus.".into());
@@ -1187,10 +1304,32 @@ fn tooltip(
     if in_rect(p, control_rect(Widget::Attention, l)) {
         return Some("Existing blocked movement, routed/defeated battalions or critical frontage gaps. Holding alone is not a warning. Counts describe the full roster.".into());
     }
+    if in_rect(p, control_rect(Widget::Follow, l)) {
+        return Some("Follow Selection reveals current command ancestry and changes the viewed side when necessary. It preserves search, filters, other expanded branches and command authority. It never moves the camera.".into());
+    }
+    if in_rect(p, control_rect(Widget::Notice, l)) {
+        return Some("Reveal Selected opens its actual command ancestry and scrolls to its row. If search or filters hide it, a temporary reveal override keeps those settings intact. Click again to clear the override.".into());
+    }
+    if in_rect(p, control_rect(Widget::Reserve, l)) {
+        return Some("Battalions with retained reserve identity, including staging, arrived, committed and manually protected reserves. Ancestors provide context. Physical HQs are excluded; full roster totals do not change with filters.".into());
+    }
     None
 }
 
 impl OobPanelState {
+    /// Native verification selects ordinary units; this configures only the view.
+    pub(crate) fn configure_unit_duty_probe(&mut self, stage: usize) {
+        self.filter = if matches!(stage, 0 | 3) {
+            Filter::Reserve
+        } else {
+            Filter::All
+        };
+        self.search.clear();
+        self.filter_collapsed.clear();
+        self.revealed = None;
+        self.dirty = true;
+    }
+
     /// Native probe changes presentation only; the probe checks exact GameState equality.
     pub(crate) fn configure_probe(&mut self, stage: usize) {
         self.search = match stage {

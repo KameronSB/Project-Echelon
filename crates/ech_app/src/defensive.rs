@@ -172,6 +172,7 @@ fn fallback_reason_label(reason: ech_sim::FallbackReason) -> &'static str {
         R::DestinationCompromised => "Enemy occupies or blocks rear destination",
         R::EnemyReachedLine => "Enemy reached behind the intended rear line",
         R::RouteLost => "Friendly route lost; Replan or Resume",
+        R::WaitingForCapacity => "Waiting for another friendly withdrawal wave to clear capacity",
         R::EngagedCover => "Insufficient ready, unengaged covering units",
         R::IdExhausted => "Fallback identity limit reached",
     }

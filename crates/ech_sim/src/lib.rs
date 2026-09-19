@@ -35,6 +35,8 @@ mod recovery;
 mod scenario;
 mod state;
 mod unit;
+mod unit_duty;
+pub use unit_duty::{UnitDuty, UnitDutyExecution, UnitDutyRole};
 
 pub use breakthrough::{
     OffensiveBreach, OffensiveBreachId, OffensiveBreachPhase, OffensiveBreachReason,

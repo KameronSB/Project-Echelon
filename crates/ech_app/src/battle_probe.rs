@@ -25,13 +25,20 @@ pub(crate) struct BattleProbePlugin;
 
 impl Plugin for BattleProbePlugin {
     fn build(&self, app: &mut App) {
+        let single_capture = std::env::var_os("ECH_COHERENT_RESERVE_PROBE").is_some();
+        let duty_probe = single_capture || std::env::var_os("ECH_UNIT_DUTY_PROBE").is_some();
         let oob_probe = std::env::var_os("ECH_OOB_PROBE").is_some();
-        let profiling = oob_probe || std::env::var_os("ECH_BATTLE_PROBE").is_some();
+        let profiling = duty_probe || oob_probe || std::env::var_os("ECH_BATTLE_PROBE").is_some();
         if !profiling && std::env::var_os("ECH_BATTLE_DEMO").is_none() {
             return;
         }
         let mut state = app.world().resource::<SimulationResource>().state().clone();
-        let battle = match prepare_battle(&mut state) {
+        let preparation = if duty_probe {
+            prepare_deployment(&mut state).map(|()| None)
+        } else {
+            prepare_battle(&mut state).map(Some)
+        };
+        let battle = match preparation {
             Ok(battle) => battle,
             Err(reason) => {
                 eprintln!("Project Echelon battle preparation failed: {reason}");
@@ -46,9 +53,11 @@ impl Plugin for BattleProbePlugin {
         app.world_mut()
             .resource_mut::<crate::camera::CameraFocusRequest>()
             .0 = focus;
-        app.world_mut()
-            .resource_mut::<CombatPanelState>()
-            .select(battle);
+        if let Some(battle) = battle {
+            app.world_mut()
+                .resource_mut::<CombatPanelState>()
+                .select(battle);
+        }
         app.world_mut()
             .resource_mut::<crate::selection::MapSelection>()
             .select_unit(UnitId::new(1001), ech_sim::FactionId::SideA, false);
@@ -56,12 +65,16 @@ impl Plugin for BattleProbePlugin {
             .resource_mut::<crate::selection::MapSelection>()
             .set_selected(Some(MicroHexCoord::new(0, 0)));
         eprintln!(
-            "Project Echelon battle demo ready: combat={battle}; target=(1,0); paused; Space resumes actual resolution"
+            "Project Echelon native verification ready: combat={battle:?}; paused; Space resumes actual resolution"
         );
         if !profiling {
             return;
         }
-        let output = PathBuf::from(if oob_probe {
+        let output = PathBuf::from(if single_capture {
+            "target/coherent-reserve-deployment"
+        } else if duty_probe {
+            "target/reserve-hq-inspector"
+        } else if oob_probe {
             "target/oob-command-browser"
         } else {
             "target/first-playable-battle"
@@ -74,6 +87,8 @@ impl Plugin for BattleProbePlugin {
             .insert_resource(Probe {
                 battle,
                 oob_probe,
+                duty_probe,
+                single_capture,
                 baseline,
                 output,
                 stage: 0,
@@ -84,6 +99,65 @@ impl Plugin for BattleProbePlugin {
             })
             .add_systems(Update, run_probe.after(crate::clock::AuthoritativeTick));
     }
+}
+
+/// Real formation commands and normal simulation ticks, with every inspector
+/// absent. The frozen result is used only to verify passive presentation.
+fn prepare_deployment(state: &mut GameState) -> Result<(), String> {
+    use ech_sim::{ArmyFormationResult, FactionId, FormationId, FrontLineCommandResult};
+    let result = state.apply_command(&GameCommand::FormArmy {
+        issuing_faction: FactionId::SideA,
+        subordinate_formations: [110, 130, 140, 112, 115].map(FormationId::new).to_vec(),
+    });
+    let CommandResult::ArmyFormation(ArmyFormationResult::Created { army, .. }) = result else {
+        return Err(format!("native deployment Army: {result:?}"));
+    };
+    let result = state.apply_command(&GameCommand::CreateDefensiveFrontLineOrder {
+        issuing_faction: FactionId::SideA,
+        commanding_formation: army,
+        edges: crate::frontline::army_sectors::verification_frontage(state),
+    });
+    if !matches!(
+        result,
+        CommandResult::FrontLineOrder(FrontLineCommandResult::Created { .. })
+    ) {
+        return Err(format!("native deployment front: {result:?}"));
+    }
+    state.advance_ticks(400);
+    for formation in state.oob().formations() {
+        if let Some(reserve) = state.reserve_formation(formation.id()) {
+            eprintln!("RESERVE-GROUP-AUDIT {reserve:?}");
+        }
+        if let Some(line) = state.front_line_order_for_formation(formation.id())
+            && let Some(defence) = state.defensive_operation(line.id())
+        {
+            eprintln!(
+                "ALLOCATION-AUDIT owner={} target={} available={} surplus={:?}",
+                formation.id(),
+                defence.reserve_target_power,
+                defence.reserve_available_power,
+                defence.surplus
+            );
+        }
+    }
+    for unit in state
+        .units()
+        .filter(|unit| unit.faction() == FactionId::SideA)
+    {
+        eprintln!(
+            "DEPLOYMENT-AUDIT unit={} position={:?} facts={:?}",
+            unit.id(),
+            unit.position(),
+            state.unit_duty(unit.id())
+        );
+    }
+    state
+        .validate_movement_order_index()
+        .map_err(|error| format!("{error:?}"))?;
+    state
+        .validate_combat_indexes()
+        .map_err(|error| format!("{error:?}"))?;
+    Ok(())
 }
 
 /// Uses unchanged starting units, paths, capacity and combat rules. No winner is
@@ -143,8 +217,10 @@ fn prepare_battle(state: &mut GameState) -> Result<CombatId, String> {
 
 #[derive(Resource)]
 struct Probe {
-    battle: CombatId,
+    single_capture: bool,
+    battle: Option<CombatId>,
     oob_probe: bool,
+    duty_probe: bool,
     baseline: GameState,
     output: PathBuf,
     stage: usize,
@@ -222,6 +298,15 @@ const CASES: [Case; 6] = [
     },
 ];
 
+#[derive(bevy::ecs::system::SystemParam)]
+struct ProbeUnitView<'w, 's> {
+    selection: ResMut<'w, crate::selection::MapSelection>,
+    inspector: ResMut<'w, crate::operational_ui::InspectorState>,
+    formations: ResMut<'w, crate::operational_ui::FormationSelection>,
+    viewport:
+        Query<'w, 's, &'static mut ScrollPosition, With<crate::operational_ui::InspectorViewport>>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_probe(
     mut commands: Commands,
@@ -239,13 +324,18 @@ fn run_probe(
     mut exit: MessageWriter<AppExit>,
     mut browser: ResMut<crate::oob_panel::OobPanelState>,
     browser_diagnostics: crate::oob_panel::BrowserDiagnostics,
+    mut unit_view: ProbeUnitView,
 ) {
     if probe.finished {
         return;
     }
-    let Some(mut case) = CASES.get(probe.stage).copied() else {
+    let Some(mut case) = CASES
+        .get(probe.stage)
+        .copied()
+        .filter(|_| !probe.single_capture || probe.stage == 0)
+    else {
         let unchanged = simulation.state() == &probe.baseline;
-        eprintln!("Project Echelon frozen battle authoritative equality: {unchanged}");
+        eprintln!("Project Echelon frozen probe authoritative equality: {unchanged}");
         eprintln!(
             "Project Echelon frozen work: {:?}",
             simulation.state().work_diagnostics()
@@ -281,9 +371,51 @@ fn run_probe(
         case.inspector = true;
         case.zoom = 0.7;
     }
+    if probe.duty_probe {
+        case.name = [
+            "01-reserve-1920",
+            "02-hq-1920",
+            "03-side-b-1920",
+            "04-reserve-1366",
+            "05-hq-1366-scale125",
+            "06-frontline-1920",
+        ][probe.stage];
+        case.overlay = true;
+        case.inspector = false;
+        case.zoom = 0.7;
+    }
     if probe.frame == 0 {
         if probe.oob_probe {
             browser.configure_probe(probe.stage);
+        }
+        if probe.duty_probe {
+            use ech_sim::{FactionId, UnitDutyRole};
+            browser.configure_unit_duty_probe(probe.stage);
+            let role = match probe.stage {
+                0 | 3 => UnitDutyRole::Reserve,
+                1 | 4 => UnitDutyRole::Headquarters,
+                2 => UnitDutyRole::Unassigned,
+                _ => UnitDutyRole::Frontline,
+            };
+            let faction = if probe.stage == 2 {
+                FactionId::SideB
+            } else {
+                FactionId::SideA
+            };
+            if let Some(unit) = simulation.state().units().find(|unit| {
+                unit.faction() == faction
+                    && simulation.state().unit_duty(unit.id()).is_some_and(|duty| {
+                        duty.role == role
+                            && (!probe.single_capture || duty.reserve_formation.is_some())
+                    })
+            }) {
+                unit_view
+                    .selection
+                    .select_unit(unit.id(), unit.faction(), false);
+                unit_view.selection.set_selected(Some(unit.position()));
+                unit_view.formations.clear();
+                unit_view.inspector.focus_unit();
+            }
         }
         if let Ok(mut window) = windows.single_mut() {
             window.present_mode = PresentMode::AutoNoVsync;
@@ -304,18 +436,27 @@ fn run_probe(
             }
         }
         overlay.enabled = case.overlay;
-        if case.inspector {
-            panel.select(probe.battle);
+        if case.inspector
+            && let Some(battle) = probe.battle
+        {
+            panel.select(battle);
         } else {
             panel.close();
         }
         probe.samples.clear();
         eprintln!(
-            "Project Echelon probe {}: {}x{}, UI {}, zoom {}, warmup={WARMUP}, samples={SAMPLES}, dense stack=4",
+            "Project Echelon probe {}: {}x{}, UI {}, zoom {}, warmup={WARMUP}, samples={SAMPLES}",
             case.name, case.width, case.height, case.scale, case.zoom
         );
     }
     probe.frame += 1;
+    if probe.duty_probe
+        && probe.frame == 30
+        && matches!(probe.stage, 3 | 4)
+        && let Ok(mut scroll) = unit_view.viewport.single_mut()
+    {
+        scroll.0.y = 220.0;
+    }
     if probe.frame > WARMUP && probe.frame <= WARMUP + SAMPLES {
         probe.samples.push(time.delta_secs_f64() * 1000.0);
     }
@@ -380,6 +521,34 @@ fn run_probe(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_deployment_probe_has_real_reserve_and_hq_arrivals() {
+        let mut state = SimulationResource::provisional().state().clone();
+        prepare_deployment(&mut state).unwrap();
+        for role in [
+            ech_sim::UnitDutyRole::Reserve,
+            ech_sim::UnitDutyRole::Headquarters,
+        ] {
+            let duties = state
+                .units()
+                .filter(|unit| unit.faction() == ech_sim::FactionId::SideA)
+                .filter_map(|unit| state.unit_duty(unit.id()).map(|duty| (unit.id(), duty)))
+                .filter(|(_, duty)| duty.role == role)
+                .collect::<Vec<_>>();
+            assert!(
+                duties.len() >= 2,
+                "native capture needs multiple {role:?} units"
+            );
+            for (id, duty) in duties {
+                assert_eq!(
+                    duty.execution,
+                    ech_sim::UnitDutyExecution::AtAssignedPosition,
+                    "native {role:?} {id} did not arrive: {duty:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn native_battle_demo_stages_real_units_without_rewriting_scenario_membership() {

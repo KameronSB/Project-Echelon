@@ -681,6 +681,30 @@ fn defensive_player_edit_takes_ownership_of_a_scoped_counterattack() {
 #[test]
 fn fallback_manual_attack_keeps_shared_combat_ownership_and_engagement_indexes() {
     let (mut state, _, id) = fallback_fixture();
+    // Build an actual adjacent multi-unit contact after normal rear deployment.
+    // This fixture still exercises the same shared-combat ownership assertions.
+    let ready = state
+        .fallback_plan(id)
+        .unwrap()
+        .segments
+        .iter()
+        .flat_map(|s| s.participants.iter().copied())
+        .take(2)
+        .collect::<Vec<_>>();
+    for unit in ready {
+        let target = MicroHexCoord::new(0, 0);
+        let crate::RoutePlan::Found(route) =
+            crate::movement::plan_front_line_deployment_route(&state, unit, target).unwrap()
+        else {
+            panic!("contact fixture route");
+        };
+        for cell in route.path().iter().copied().skip(1) {
+            let origin = state.unit(unit).unwrap().position();
+            state
+                .enter_unit_coordinate(unit, origin, cell, UnitEntryCause::OrdinaryMovement)
+                .unwrap();
+        }
+    }
     let attackers = state
         .fallback_plan(id)
         .unwrap()
@@ -947,12 +971,27 @@ fn fallback_one_manual_override_reassigns_only_surplus_inside_its_segment() {
         state.unit(unit).unwrap().position(),
         MicroHexCoord::new(-5, 0)
     );
-    assert!(plan.segments[0].cells.iter().all(|c| {
+    assert!(
+        plan.segments[0].cells.iter().all(|c| {
+            plan.segments[0]
+                .established
+                .iter()
+                .any(|id| state.unit(*id).unwrap().position() == *c)
+        }),
+        "segment={:?}; units={:?}",
+        plan.segments[0],
         plan.segments[0]
-            .established
+            .participants
             .iter()
-            .any(|id| state.unit(*id).unwrap().position() == *c)
-    }));
+            .map(|id| (
+                *id,
+                state.unit(*id).unwrap().position(),
+                state
+                    .order(*id)
+                    .map(|o| (o.source(), o.status(), o.destination()))
+            ))
+            .collect::<Vec<_>>(),
+    );
 }
 #[test]
 fn fallback_explicit_resume_restarts_cancelled_owned_routes_after_conflict_is_removed() {

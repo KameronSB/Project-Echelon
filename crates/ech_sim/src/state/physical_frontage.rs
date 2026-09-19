@@ -25,7 +25,11 @@ impl GameState {
         source: FrontLineOrderId,
         unit: UnitId,
     ) -> bool {
-        self.coherent_reserve_holds(unit)
+        self.command
+            .reserve_by_unit
+            .get(&unit)
+            .and_then(|id| self.command.reserves.get(id))
+            .is_some_and(|r| !r.committed.contains(&unit))
             || self
                 .defensive
                 .records

@@ -930,6 +930,9 @@ impl GameState {
             .iter()
             .map(|s| !s.established.is_empty())
             .collect::<Vec<_>>();
+        if plan.reason == Some(FallbackReason::WaitingForCapacity) {
+            plan.reason = None;
+        }
         for index in 0..plan.segments.len() {
             let segment = &plan.segments[index];
             if let Some(id) = segment.moving {
@@ -975,6 +978,8 @@ impl GameState {
                 .collect::<Vec<_>>();
             waiting.sort_by_key(|id| {
                 (
+                    self.blocking_occupant_for(*id, segment.targets[id])
+                        .is_some(),
                     self.defensive_operation(plan.source)
                         .is_none_or(|r| !r.reserves.contains_key(id)),
                     self.unit(*id)
@@ -986,6 +991,22 @@ impl GameState {
                 continue;
             };
             let target = segment.targets[&unit];
+            // Rear staging can already occupy another wave's destination.
+            // Let that wave vacate before admitting this one; no route failure
+            // has occurred and the existing target watches supply the retry.
+            if self.blocking_occupant_for(unit, target).is_some()
+                && self.occupants_at(target).iter().any(|other| {
+                    !unavailable.contains(other)
+                        && plan.segments.iter().any(|s| {
+                            s.targets
+                                .get(other)
+                                .is_some_and(|destination| *destination != target)
+                        })
+                })
+            {
+                plan.reason = Some(FallbackReason::WaitingForCapacity);
+                continue;
+            }
             if !self.issue_fallback_movement(plan, unit, target) {
                 plan.phase = FallbackPhase::Suspended;
                 plan.reason = Some(FallbackReason::RouteLost);

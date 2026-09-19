@@ -381,19 +381,11 @@ fn cohesion_ordinary_combat_completion_reintegrates_and_retains_objective_histor
 fn cohesion_finished_relief_replenishes_reserve_when_frontage_is_adequate() {
     let (mut state, source) = defensive_fixture();
     let line_unit = state
-        .defensive_operation(source)
+        .front_line_order(source)
         .unwrap()
-        .participants
-        .iter()
-        .copied()
-        .find(|id| {
-            !state
-                .defensive_operation(source)
-                .unwrap()
-                .reserves
-                .contains_key(id)
-        })
-        .unwrap();
+        .deployment()
+        .assignments()[0]
+        .unit_id();
     state
         .units
         .get_mut(&line_unit)

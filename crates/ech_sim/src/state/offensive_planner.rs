@@ -215,6 +215,7 @@ impl GameState {
             .chain(execution.breakthroughs.watched_cells())
             .chain(self.enemy_handling_watched_cells(execution))
             .chain(self.offensive_safety_cells(plan, execution))
+            .chain(self.offensive_reserve_staging_cells(plan, execution))
             .filter(|cell| self.map.get(*cell).is_some())
             .collect::<BTreeSet<_>>();
         OffensivePlannerInputs {
@@ -457,6 +458,8 @@ impl GameState {
         operational.extend(safety);
         let local = self.coordinate_enemy_handling(plan, execution, &operational, groups);
         operational.extend(local);
+        let staging = self.stage_offensive_reserves(plan, execution, &operational);
+        operational.extend(staging);
         let mut available = BTreeSet::new();
         let mut steps = Vec::new();
         let previous_inputs = execution.last_inputs.as_ref();
