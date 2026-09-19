@@ -2,7 +2,9 @@
 //! each summary uses unique UnitIds, never averages of child averages.
 use std::collections::{BTreeMap, BTreeSet};
 
-use ech_sim::{FactionId, FormationId, GameState, UnitId, UnitRole};
+use ech_sim::{
+    FactionId, FormationId, GameState, UnitDuty, UnitDutyExecution, UnitDutyRole, UnitId, UnitRole,
+};
 
 use crate::readiness::{ReadinessSummary, derive_readiness};
 
@@ -35,11 +37,14 @@ pub(super) struct Catalog {
 }
 
 impl Catalog {
-    pub fn build(state: &GameState) -> Self {
+    pub fn build(state: &GameState, visibility: crate::combat::CombatVisibilityPolicy) -> Self {
         let oob = state.oob();
         let tick = state.clock().elapsed();
         let mut result = Self::default();
-        for formation in oob.formations() {
+        for formation in oob
+            .formations()
+            .filter(|formation| visibility.permits(formation.faction()))
+        {
             let key = Key::Formation(formation.id());
             let parent = oob
                 .effective_parent(formation.id(), tick)
@@ -80,7 +85,10 @@ impl Catalog {
         }
         // Physical HQs occur exactly once under their actual owner. A command
         // host is only an action target, never a duplicated subordinate.
-        for unit in state.units() {
+        for unit in state
+            .units()
+            .filter(|unit| visibility.permits(unit.faction()))
+        {
             if result.unit_keys.contains_key(&unit.id()) {
                 continue;
             }
@@ -160,22 +168,40 @@ pub(super) struct Summary {
     pub readiness: ReadinessSummary,
     pub battalions: usize,
     pub manual: usize,
-    pub available: usize,
-    pub reserve_available: usize,
+    pub reserve_uncommitted: usize,
     pub reserve_committed: usize,
+    pub reserve_direct: usize,
+    pub reserve_descendant: usize,
+    pub reserve_other_owner: usize,
     pub holding: usize,
     pub warning: bool,
+    pub duty: Option<UnitDuty>,
 }
 
 impl Summary {
     pub fn attention(&self) -> bool {
         self.warning
+            || self
+                .duty
+                .as_ref()
+                .is_some_and(|duty| duty.execution == UnitDutyExecution::Blocked)
             || self.readiness.blocked_count > 0
             || self.readiness.routed_count > 0
             || self.readiness.defeated_count > 0
     }
 
     pub fn badge(&self) -> String {
+        if let Some(duty) = &self.duty {
+            return match duty.execution {
+                UnitDutyExecution::AtAssignedPosition => "At position",
+                UnitDutyExecution::AwaitingOrders => "No target",
+                UnitDutyExecution::AwaitingDeployment => "Awaiting deploy",
+                UnitDutyExecution::Recovering => "Recovering",
+                UnitDutyExecution::Holding => "Intentional hold",
+                execution => execution.label(),
+            }
+            .into();
+        }
         let r = self.readiness;
         if self.warning {
             "Critical gap".into()
@@ -191,14 +217,15 @@ impl Summary {
             format!("Moving {}", r.moving_count)
         } else if self.manual > 0 {
             format!("Manual {}", self.manual)
-        } else if self.reserve_available + self.reserve_committed > 0 {
-            format!(
-                "Reserve {}",
-                self.reserve_available + self.reserve_committed
-            )
+        } else if self.reserve_count() > 0 {
+            format!("Reserve {}", self.reserve_count())
         } else {
             "Holding".into()
         }
+    }
+
+    pub fn reserve_count(&self) -> usize {
+        self.reserve_uncommitted + self.reserve_committed
     }
 
     pub fn condition(&self) -> String {
@@ -215,10 +242,10 @@ impl Summary {
 }
 
 pub(super) fn summaries(state: &GameState, catalog: &Catalog) -> BTreeMap<Key, Summary> {
-    let diagnostics = catalog
+    let duties = catalog
         .unit_keys
         .keys()
-        .filter_map(|id| state.operational_unit_diagnostic(*id).map(|d| (*id, d)))
+        .filter_map(|id| state.unit_duty(*id).map(|d| (*id, d)))
         .collect::<BTreeMap<_, _>>();
     catalog
         .entries
@@ -237,18 +264,34 @@ pub(super) fn summaries(state: &GameState, catalog: &Catalog) -> BTreeMap<Key, S
             let mut summary = Summary {
                 battalions: combat_ids.len(),
                 readiness: derive_readiness(state, combat_ids.iter().copied()),
+                duty: entry.unit.and_then(|id| duties.get(&id).cloned()),
                 ..Default::default()
             };
             for id in combat_ids {
-                if state.unit(id).is_none_or(|u| !u.is_on_map()) {
-                    continue;
-                }
-                if let Some(d) = diagnostics.get(&id) {
-                    summary.manual += usize::from(d.role == "Manual");
-                    summary.available += usize::from(d.available);
-                    summary.reserve_available += usize::from(d.role == "Reserve" && d.available);
-                    summary.reserve_committed += usize::from(d.role == "Reserve" && !d.available);
-                    summary.holding += usize::from(d.physical == "Idle");
+                if let Some(d) = duties.get(&id) {
+                    summary.manual += usize::from(d.manual_protected);
+                    summary.holding += usize::from(
+                        state.unit(id).is_some_and(|unit| unit.is_on_map())
+                            && !matches!(
+                                d.execution,
+                                UnitDutyExecution::Moving
+                                    | UnitDutyExecution::Blocked
+                                    | UnitDutyExecution::Engaged
+                            ),
+                    );
+                    if d.role == UnitDutyRole::Reserve {
+                        summary.reserve_uncommitted += usize::from(!d.committed);
+                        summary.reserve_committed += usize::from(d.committed);
+                        if d.reserve_owner.map(Key::Formation) == Some(*key) {
+                            summary.reserve_direct += 1;
+                        } else if d.reserve_owner.is_some_and(|owner| {
+                            catalog.ancestors(Key::Formation(owner)).contains(key)
+                        }) {
+                            summary.reserve_descendant += 1;
+                        } else {
+                            summary.reserve_other_owner += 1;
+                        }
+                    }
                 }
             }
             if let Key::Formation(id) = key {
@@ -266,6 +309,7 @@ pub(super) enum Filter {
     #[default]
     All,
     Combat,
+    Reserve,
     Attention,
 }
 
@@ -282,6 +326,7 @@ pub(super) fn visible_rows(
     scope: Option<FactionId>,
     search: &str,
     filter: Filter,
+    revealed: Option<Key>,
 ) -> Vec<VisibleRow> {
     let query = search.trim().to_lowercase();
     let filtering = !query.is_empty() || filter != Filter::All;
@@ -298,6 +343,7 @@ pub(super) fn visible_rows(
                 && summaries.get(key).is_some_and(|s| match filter {
                     Filter::All => true,
                     Filter::Combat => s.readiness.engaged_count > 0,
+                    Filter::Reserve => s.reserve_count() > 0,
                     Filter::Attention => s.attention(),
                 })
         })
@@ -308,6 +354,15 @@ pub(super) fn visible_rows(
         for key in &matches {
             included.extend(catalog.ancestors(*key));
         }
+    }
+    if let Some(key) = revealed.filter(|key| {
+        catalog
+            .entries
+            .get(key)
+            .is_some_and(|entry| scope.is_none_or(|faction| faction == entry.faction))
+    }) {
+        included.insert(key);
+        included.extend(catalog.ancestors(key));
     }
     let mut result = Vec::new();
     let mut stack = catalog.roots.iter().rev().copied().collect::<Vec<_>>();

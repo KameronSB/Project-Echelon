@@ -15,6 +15,7 @@ mod offensive_safety;
 mod operational_diagnostics;
 mod physical_frontage;
 mod reserve_formations;
+mod unit_duty;
 
 use std::{
     cmp::Reverse,
@@ -575,6 +576,8 @@ pub struct GameState {
     pending_front_line_reconciliation: BTreeMap<FrontLineOrderId, FrontLineReconcileRequest>,
     pending_headquarters_positioning: BTreeSet<FormationId>,
     headquarters_manual_preferences: BTreeMap<FormationId, MicroHexCoord>,
+    /// Retained local failed-search wake regions; diagnostics never control retry.
+    headquarters_retry_regions: BTreeMap<FormationId, (MicroHexCoord, u64)>,
     headquarters_positioning_policy: HeadquartersPositioningPolicy,
     headquarters_positioning_outcomes:
         NonAuthoritative<BTreeMap<FormationId, crate::HeadquartersPositioningOutcome>>,
@@ -684,6 +687,7 @@ impl GameState {
             pending_front_line_reconciliation: BTreeMap::new(),
             pending_headquarters_positioning: BTreeSet::new(),
             headquarters_manual_preferences: BTreeMap::new(),
+            headquarters_retry_regions: BTreeMap::new(),
             headquarters_positioning_policy: HeadquartersPositioningPolicy::default(),
             headquarters_positioning_outcomes: NonAuthoritative::default(),
             work_diagnostics: NonAuthoritative::default(),
@@ -2544,6 +2548,16 @@ impl GameState {
 
     fn wake_front_lines_waiting_on_occupancy(&mut self, coordinates: &[MicroHexCoord]) {
         self.wake_offensives_at(coordinates);
+        self.pending_headquarters_positioning.extend(
+            self.headquarters_retry_regions
+                .iter()
+                .filter_map(|(formation, (center, radius))| {
+                    coordinates
+                        .iter()
+                        .any(|coordinate| center.distance_to(*coordinate) <= *radius)
+                        .then_some(*formation)
+                }),
+        );
         let mut order_ids = BTreeSet::new();
         for coordinate in coordinates {
             if let Some(waiting) = self.front_line_occupancy_dependencies.get(coordinate) {
@@ -3044,6 +3058,7 @@ impl GameState {
     }
 
     fn schedule_headquarters_for_order(&mut self, order_id: FrontLineOrderId) {
+        self.schedule_reserves_for_responsibility(order_id);
         let Some(order) = self.front_line_order(order_id) else {
             return;
         };
@@ -3053,9 +3068,10 @@ impl GameState {
     }
 
     fn headquarters_requires_projection_positioning(&self, formation_id: FormationId) -> bool {
-        let Some(record) = self.oob.formation(formation_id) else {
+        let Some(record) = self.oob.command_node_formation(formation_id) else {
             return false;
         };
+        let formation_id = record.id();
         let Some(unit) = record
             .hq_unit()
             .and_then(|unit_id| self.units.get(&unit_id))
@@ -3119,6 +3135,7 @@ impl GameState {
     }
 
     fn schedule_headquarters_affected_by_projection(&mut self, order_id: FrontLineOrderId) {
+        self.schedule_reserves_for_responsibility(order_id);
         let Some(order) = self.front_line_order(order_id) else {
             return;
         };
@@ -3134,6 +3151,13 @@ impl GameState {
     }
 
     fn schedule_headquarters_affected_by_control_coordinate(&mut self, coordinate: MicroHexCoord) {
+        self.pending_headquarters_positioning.extend(
+            self.headquarters_retry_regions
+                .iter()
+                .filter_map(|(formation, (center, radius))| {
+                    (center.distance_to(coordinate) <= *radius).then_some(*formation)
+                }),
+        );
         let affected = self
             .oob
             .formations()
@@ -3258,7 +3282,7 @@ impl GameState {
         true
     }
 
-    fn headquarters_responsibility_source(
+    fn formation_responsibility_source(
         &self,
         formation_id: FormationId,
     ) -> Option<(FrontLineOrderId, bool)> {
@@ -3275,6 +3299,39 @@ impl GameState {
         }
     }
 
+    /// A shared physical host has exactly one positioning authority. Its own
+    /// responsibility wins; otherwise use the first stable supported source.
+    fn headquarters_responsibility_formation(&self, formation: FormationId) -> FormationId {
+        if let Some(reserve) = self.command.reserves.get(&formation)
+            && reserve.committed.is_empty()
+            && reserve.withdrawing.is_empty()
+            && reserve.staging.is_some()
+        {
+            return reserve.owner;
+        }
+        if self.formation_responsibility_source(formation).is_some() {
+            return formation;
+        }
+        self.oob
+            .formation(formation)
+            .and_then(FormationRecord::hq_unit)
+            .and_then(|unit| {
+                self.oob
+                    .headquarters_supported_formations(unit)
+                    .filter(|record| self.formation_responsibility_source(record.id()).is_some())
+                    .map(FormationRecord::id)
+                    .min()
+            })
+            .unwrap_or(formation)
+    }
+
+    fn headquarters_responsibility_source(
+        &self,
+        formation: FormationId,
+    ) -> Option<(FrontLineOrderId, bool)> {
+        self.formation_responsibility_source(self.headquarters_responsibility_formation(formation))
+    }
+
     /// Explains current HQ responsibility and hysteresis without pathfinding, projection,
     /// scheduling, or mutation. Last solver observations are disposable diagnostics only.
     #[must_use]
@@ -3283,7 +3340,8 @@ impl GameState {
         formation_id: FormationId,
     ) -> Option<crate::HeadquartersPositioningDiagnostic> {
         use crate::{HeadquartersPositioningDecision as Decision, HeadquartersResponsibility};
-        let record = self.oob.formation(formation_id)?;
+        let record = self.oob.command_node_formation(formation_id)?;
+        let formation_id = record.id();
         let unit_id = record.hq_unit()?;
         let unit = self.units.get(&unit_id)?;
         let source = self.headquarters_responsibility_source(formation_id);
@@ -3389,9 +3447,10 @@ impl GameState {
             active_destination_acceptable,
             manual_destination,
             manual_destination_acceptable,
-            manual_suppresses_repositioning: manual_destination_acceptable
-                && (active_destination == manual_destination
-                    || manual_destination == Some(unit.position())),
+            manual_suppresses_repositioning: self.defensive_manual(unit_id)
+                || (manual_destination_acceptable
+                    && (active_destination == manual_destination
+                        || manual_destination == Some(unit.position()))),
             source_offensive: source
                 .and_then(|(order_id, _)| self.offensive_plan_for_source(order_id))
                 .map(|plan| plan.id),
@@ -3406,6 +3465,7 @@ impl GameState {
         &self,
         formation_id: FormationId,
     ) -> Option<(u64, Vec<crate::FrontLineEdge>)> {
+        let formation_id = self.headquarters_responsibility_formation(formation_id);
         let (order_id, subordinate_sector) =
             self.headquarters_responsibility_source(formation_id)?;
         if let Some(responsibility) =
@@ -3494,7 +3554,16 @@ impl GameState {
         edges: &[crate::FrontLineEdge],
         band: crate::HeadquartersDistanceBand,
     ) -> bool {
-        if !unit.is_on_map()
+        let reserve_anchor = self
+            .oob
+            .hq_formation_for_unit(unit.id())
+            .and_then(|f| self.command.reserves.get(&f.id()))
+            .filter(|r| r.committed.is_empty() && r.withdrawing.is_empty())
+            .and_then(|r| r.staging);
+        if reserve_anchor.is_some_and(|anchor| {
+            coordinate.distance_to(anchor)
+                > u64::from(crate::CommandCohesionRules::default().staging_radius)
+        }) || !unit.is_on_map()
             || edges.is_empty()
             || self.control_at(coordinate) != Some(TerritorialControl::Controlled(unit.faction()))
             || !self
@@ -3541,7 +3610,14 @@ impl GameState {
 
     fn process_pending_headquarters_positioning(&mut self) -> Vec<UnitId> {
         use crate::HeadquartersPositioningDecision as Decision;
-        let pending = std::mem::take(&mut self.pending_headquarters_positioning);
+        let pending = std::mem::take(&mut self.pending_headquarters_positioning)
+            .into_iter()
+            .filter_map(|formation| {
+                self.oob
+                    .command_node_formation(formation)
+                    .map(FormationRecord::id)
+            })
+            .collect::<BTreeSet<_>>();
         if pending.is_empty() {
             return Vec::new();
         }
@@ -3564,7 +3640,6 @@ impl GameState {
                 continue;
             };
             if unit.is_on_map()
-                && unit.role() == UnitRole::Headquarters
                 && !pending_units.contains(&unit.id())
                 && destination != unit.position()
             {
@@ -3574,6 +3649,7 @@ impl GameState {
         }
         let mut changed = Vec::new();
         for formation_id in pending {
+            self.headquarters_retry_regions.remove(&formation_id);
             self.record_work(crate::WorkMetric::HeadquartersSolves, 1);
             let mut outcome = crate::HeadquartersPositioningOutcome {
                 tick: self.clock.elapsed(),
@@ -3647,6 +3723,30 @@ impl GameState {
                 continue;
             };
             outcome.responsibility_revision = Some(responsibility_revision);
+            // A manual queue remains the player's authority even outside the
+            // preferred rear band. Automatic hysteresis only resumes on completion.
+            let manual_route_legal = self.order(unit_id).is_none_or(|order| {
+                order.remaining_path().iter().all(|cell| {
+                    *cell == unit.position()
+                        || self.control_at(*cell)
+                            == Some(TerritorialControl::Controlled(unit.faction()))
+                })
+            });
+            if (self.defensive_manual(unit_id) && manual_route_legal)
+                || self.engagement_for_unit(unit_id).is_some()
+            {
+                outcome.decision = Decision::RetainDestination;
+                outcome.preferred_destination =
+                    self.order(unit_id).and_then(MovementOrder::destination);
+                self.headquarters_positioning_outcomes
+                    .insert(formation_id, outcome);
+                if let Some(destination) = self.order(unit_id).and_then(MovementOrder::destination)
+                {
+                    let reserved = reservations.entry(destination).or_default();
+                    *reserved = reserved.saturating_add(unit.stack_cost().value());
+                }
+                continue;
+            }
             let manual = self
                 .headquarters_manual_preferences
                 .get(&formation_id)
@@ -3779,6 +3879,14 @@ impl GameState {
                 }
             }
             let Some((destination, route)) = selected else {
+                let radius = edges
+                    .iter()
+                    .map(|edge| unit.position().distance_to(edge.friendly()))
+                    .max()
+                    .unwrap_or(0)
+                    .saturating_add(acceptable_band.maximum());
+                self.headquarters_retry_regions
+                    .insert(formation_id, (unit.position(), radius));
                 outcome.decision = if outcome.route_searches == 0 {
                     Decision::NoLegalFriendlyDestination
                 } else {
@@ -7241,6 +7349,7 @@ impl GameState {
             .map(FormationRecord::id)
         {
             self.pending_headquarters_positioning.remove(&formation_id);
+            self.headquarters_retry_regions.remove(&formation_id);
             self.headquarters_manual_preferences.remove(&formation_id);
         }
         if represented_before {
@@ -9238,6 +9347,7 @@ mod order_tests {
 
 #[cfg(test)]
 mod elastic_front_line_state_tests {
+    include!("state/formation_reserve_tests.rs");
     include!("state/defensive_tests.rs");
     include!("state/fallback_tests.rs");
     include!("state/fallback_v12_tests.rs");
@@ -9246,6 +9356,7 @@ mod elastic_front_line_state_tests {
     include!("state/command_v13_tests.rs");
     include!("state/army_partition_tests.rs");
     include!("state/physical_frontage_tests.rs");
+    include!("state/unit_duty_tests.rs");
     include!("state/operational_ownership_tests.rs");
     include!("state/offensive_execution_tests.rs");
     include!("state/offensive_planner_tests.rs");

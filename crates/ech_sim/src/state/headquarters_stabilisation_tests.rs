@@ -1,6 +1,139 @@
 // Included in elastic_front_line_state_tests to reuse its authoritative geometry fixtures.
 
 #[test]
+fn deployment_hq_manual_order_outside_rear_band_remains_authoritative() {
+    let mut state = line_state(-2);
+    create_front_line(&mut state);
+    state.advance_one_tick();
+    state.apply_command(&GameCommand::ReplaceMovementPlan {
+        unit_id: HEADQUARTERS,
+        destination: MicroHexCoord::new(-5, 0),
+    });
+    state.advance_one_tick();
+    let order = state.order(HEADQUARTERS).unwrap();
+    assert_eq!(order.source(), MovementPlanSource::Direct);
+    assert_eq!(order.destination(), Some(MicroHexCoord::new(-5, 0)));
+    assert!(order.status().is_active());
+    assert!(
+        state
+            .headquarters_positioning_diagnostic(OWNER)
+            .unwrap()
+            .manual_suppresses_repositioning
+    );
+}
+
+#[test]
+fn deployment_hq_blocked_friendly_route_retries_after_corridor_reopens() {
+    let mut state = line_state(-5);
+    state
+        .set_control(MicroHexCoord::new(-4, 0), TerritorialControl::Neutral)
+        .unwrap();
+    create_front_line(&mut state);
+    state.advance_ticks(20);
+    assert_eq!(
+        state
+            .headquarters_positioning_diagnostic(OWNER)
+            .unwrap()
+            .decision,
+        crate::HeadquartersPositioningDecision::NoReachableFriendlyDestination
+    );
+    state
+        .set_control(
+            MicroHexCoord::new(-4, 0),
+            TerritorialControl::Controlled(FactionId::SideA),
+        )
+        .unwrap();
+    state.advance_ticks(80);
+    assert!(
+        state
+            .headquarters_positioning_diagnostic(OWNER)
+            .unwrap()
+            .current_position_acceptable
+    );
+    assert_eq!(state.validate_movement_order_index(), Ok(()));
+}
+
+#[test]
+fn deployment_shared_command_host_executes_one_hq_order_for_supported_front() {
+    let mut state = line_state(-5);
+    let host = FormationId::new(20);
+    let mut definition = state.oob().definition().clone();
+    definition.formations[0] = FormationRecord::new(
+        OWNER,
+        FormationKind::Regiment,
+        FactionId::SideA,
+        "Hosted regiment",
+        None,
+        0,
+        None,
+        None,
+        true,
+    )
+    .with_capabilities(FormationCapabilities::INDEPENDENTLY_COMMANDABLE)
+    .with_command_host(host);
+    definition.formations.push(
+        FormationRecord::new(
+            host,
+            FormationKind::Division,
+            FactionId::SideA,
+            "Physical command host",
+            None,
+            1,
+            None,
+            Some(HEADQUARTERS),
+            true,
+        )
+        .with_capabilities(FormationCapabilities::INDEPENDENTLY_COMMANDABLE),
+    );
+    state.install_order_of_battle(definition).unwrap();
+    let count = state.units.len();
+    for q in 1..=3 {
+        state
+            .set_control(
+                MicroHexCoord::new(q, 0),
+                TerritorialControl::Controlled(FactionId::SideA),
+            )
+            .unwrap();
+    }
+    let CommandResult::FrontLineOrder(FrontLineCommandResult::Created {
+        order_id: source, ..
+    }) = state.apply_command(&GameCommand::CreateFrontLineOrder {
+        issuing_faction: FactionId::SideA,
+        commanding_formation: OWNER,
+        edges: vec![edge(3)],
+    })
+    else {
+        panic!("hosted frontage creation");
+    };
+    state.advance_one_tick();
+    assert!(
+        state
+            .order(HEADQUARTERS)
+            .is_some_and(|o| o.status().is_active()),
+        "hosted source {source:?} must wake its actual physical command node"
+    );
+    let destination = state.order(HEADQUARTERS).unwrap().destination().unwrap();
+    assert!(matches!(state.order(HEADQUARTERS).unwrap().source(),
+        MovementPlanSource::HeadquartersPositioning { formation_id, .. } if formation_id == host));
+    let mut last = state.unit(HEADQUARTERS).unwrap().position();
+    for _ in 0..80 {
+        state.advance_one_tick();
+        let current = state.unit(HEADQUARTERS).unwrap().position();
+        assert!(last.distance_to(current) <= 1);
+        last = current;
+    }
+    assert_eq!(last, destination);
+    assert_eq!(state.units.len(), count);
+    assert!(
+        state
+            .headquarters_positioning_diagnostic(host)
+            .unwrap()
+            .current_position_acceptable
+    );
+    assert_eq!(state.validate_movement_order_index(), Ok(()));
+}
+
+#[test]
 fn headquarters_diagnostics_follow_current_generation_without_solver_or_authority_changes() {
     use crate::{HeadquartersPositioningDecision as Decision, HeadquartersResponsibility};
     let mut state = corps_line_state();

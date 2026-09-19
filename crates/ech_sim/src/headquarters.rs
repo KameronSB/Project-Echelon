@@ -116,22 +116,28 @@ impl HeadquartersDistanceBand {
 /// Code-owned deterministic HQ-positioning distances and hysteresis.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct HeadquartersPositioningPolicy {
+    version: u16,
     regiment_and_brigade_desired: HeadquartersDistanceBand,
     regiment_and_brigade_acceptable: HeadquartersDistanceBand,
     division_desired: HeadquartersDistanceBand,
     division_acceptable: HeadquartersDistanceBand,
     corps_desired: HeadquartersDistanceBand,
     corps_acceptable: HeadquartersDistanceBand,
+    army_and_force_desired: HeadquartersDistanceBand,
+    army_and_force_acceptable: HeadquartersDistanceBand,
 }
 
 impl HeadquartersPositioningPolicy {
     pub const PROVISIONAL: Self = Self {
+        version: 2,
         regiment_and_brigade_desired: HeadquartersDistanceBand::new(1, 2),
         regiment_and_brigade_acceptable: HeadquartersDistanceBand::new(1, 3),
         division_desired: HeadquartersDistanceBand::new(2, 4),
         division_acceptable: HeadquartersDistanceBand::new(1, 6),
         corps_desired: HeadquartersDistanceBand::new(4, 8),
         corps_acceptable: HeadquartersDistanceBand::new(2, 12),
+        army_and_force_desired: HeadquartersDistanceBand::new(6, 10),
+        army_and_force_acceptable: HeadquartersDistanceBand::new(3, 15),
     };
 
     #[must_use]
@@ -142,6 +148,7 @@ impl HeadquartersPositioningPolicy {
             }
             FormationKind::Division => Some(self.division_desired),
             FormationKind::ArmyCorps => Some(self.corps_desired),
+            FormationKind::Army | FormationKind::Force => Some(self.army_and_force_desired),
             _ => None,
         }
     }
@@ -154,6 +161,7 @@ impl HeadquartersPositioningPolicy {
             }
             FormationKind::Division => Some(self.division_acceptable),
             FormationKind::ArmyCorps => Some(self.corps_acceptable),
+            FormationKind::Army | FormationKind::Force => Some(self.army_and_force_acceptable),
             _ => None,
         }
     }
@@ -194,19 +202,23 @@ mod tests {
                 HeadquartersDistanceBand::new(4, 8),
                 HeadquartersDistanceBand::new(2, 12),
             ),
+            (
+                FormationKind::Army,
+                HeadquartersDistanceBand::new(6, 10),
+                HeadquartersDistanceBand::new(3, 15),
+            ),
+            (
+                FormationKind::Force,
+                HeadquartersDistanceBand::new(6, 10),
+                HeadquartersDistanceBand::new(3, 15),
+            ),
         ] {
             assert_eq!(policy.desired(kind), Some(desired));
             assert_eq!(policy.acceptable(kind), Some(acceptable));
             assert!(acceptable.contains(desired.minimum()));
             assert!(acceptable.contains(desired.maximum()));
         }
-        for kind in [
-            FormationKind::Force,
-            FormationKind::Army,
-            FormationKind::BattalionFormation,
-        ] {
-            assert_eq!(policy.desired(kind), None);
-            assert_eq!(policy.acceptable(kind), None);
-        }
+        assert_eq!(policy.desired(FormationKind::BattalionFormation), None);
+        assert_eq!(policy.acceptable(FormationKind::BattalionFormation), None);
     }
 }

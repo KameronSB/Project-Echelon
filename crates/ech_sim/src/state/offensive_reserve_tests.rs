@@ -1,4 +1,139 @@
 // Included with the existing 25-participant Corps and V2 command fixtures.
+#[test]
+fn selected_offensive_reserves_receive_rear_staging_orders() {
+    let (mut state, id) = sustained_v2_fixture(Posture::Balanced);
+    reserve_policy_command(&mut state, id, crate::OffensiveReservePolicy::Auto);
+    state.advance_one_tick();
+    let reserves = state
+        .offensive_plan(id)
+        .unwrap()
+        .execution
+        .reserves
+        .selected
+        .clone();
+    assert!(!reserves.is_empty());
+    for unit in &reserves {
+        let unit = *unit;
+        let order = state.order(unit);
+        assert!(
+            order.is_some_and(|order| order.status().is_active()
+                && order.source() == (MovementPlanSource::OffensivePlan { plan_id: id })),
+            "withheld battalion {unit} at {:?} has no rear staging order: {order:?}",
+            state.unit(unit).unwrap().position()
+        );
+    }
+    let mut arrivals = BTreeSet::new();
+    let mut clone = state.clone();
+    for _ in 0..40 {
+        state.advance_one_tick();
+        clone.advance_one_tick();
+        assert_eq!(state, clone);
+        for unit in &reserves {
+            let execution = &state.offensive_plan(id).unwrap().execution;
+            if execution
+                .reserves
+                .staging
+                .get(unit)
+                .is_some_and(|target| state.unit(*unit).unwrap().position() == *target)
+            {
+                arrivals.insert(*unit);
+                let duty = state.unit_duty(*unit).unwrap();
+                assert_eq!(duty.role, crate::UnitDutyRole::Reserve);
+                assert_eq!(
+                    duty.destination,
+                    execution.reserves.staging.get(unit).copied()
+                );
+                assert_eq!(duty.execution, crate::UnitDutyExecution::AtAssignedPosition);
+            }
+        }
+        assert_eq!(state.validate_combat_indexes(), Ok(()));
+    }
+    assert!(
+        !arrivals.is_empty(),
+        "no selected reserve reached a retained rear position through ordinary ticks"
+    );
+}
+
+#[test]
+fn offensive_reserve_blocked_rear_retries_and_preserves_intervening_coverage_duty() {
+    let (mut state, id) = sustained_v2_fixture(Posture::Balanced);
+    let rear = state
+        .map
+        .iter()
+        .map(|tile| tile.coordinate())
+        .filter(|cell| cell.q() < 0)
+        .collect::<Vec<_>>();
+    let mut blockers = Vec::new();
+    let mut next = 80_000;
+    for cell in rear {
+        while state.occupants_at(cell).len() < 4 {
+            let unit = UnitId::new(next);
+            next += 1;
+            state
+                .insert_unit(Unit::new_with_role(
+                    unit,
+                    FactionId::SideA,
+                    "Rear capacity blocker",
+                    cell,
+                    MovementProfile::ProvisionalGround,
+                    crate::UnitRole::Headquarters,
+                ))
+                .unwrap();
+            blockers.push(unit);
+        }
+    }
+    reserve_policy_command(&mut state, id, crate::OffensiveReservePolicy::Auto);
+    state.advance_one_tick();
+    let execution = &state.offensive_plan(id).unwrap().execution;
+    assert!(!execution.reserves.selected.is_empty());
+    assert!(execution.reserves.staging.is_empty());
+    let selected = execution.reserves.selected.clone();
+    for unit in &selected {
+        let duty = state.unit_duty(*unit).unwrap();
+        assert_eq!(duty.role, crate::UnitDutyRole::Reserve);
+        assert_eq!(duty.destination, None);
+        assert_ne!(duty.execution, crate::UnitDutyExecution::AtAssignedPosition);
+    }
+    // Drain the contact/coverage changes admitted by the same initial tick.
+    for _ in 0..10 {
+        state.process_offensive_executions();
+    }
+    let before = state.work_diagnostics();
+    for _ in 0..20 {
+        state.process_offensive_executions();
+    }
+    assert_eq!(
+        state
+            .work_diagnostics()
+            .since(before)
+            .offensive_path_requests,
+        0
+    );
+    let revision = state.offensive_plan(id).unwrap().execution.planner_revision;
+    for blocker in blockers {
+        state.defeat_unit(blocker);
+    }
+    state.advance_one_tick();
+    let execution = &state.offensive_plan(id).unwrap().execution;
+    assert_eq!(execution.reserves.selected, selected);
+    assert!(execution.planner_revision > revision);
+    // Ordinary attacking units have now vacated a minimum frontage window.
+    // Capacity reopening must not override that higher-priority protection.
+    assert!(execution.safety.critical_deficit > 0);
+    for unit in selected {
+        let participant = execution
+            .participants
+            .iter()
+            .find(|p| p.unit_id == unit)
+            .unwrap();
+        assert_eq!(participant.decision.reason, LocalReason::FrontageSafety);
+        assert_eq!(
+            state.unit_duty(unit).unwrap().execution,
+            crate::UnitDutyExecution::Holding
+        );
+    }
+}
+
 fn reserve_policy_command(
     state: &mut GameState,
     id: OffensivePlanId,
@@ -213,6 +348,13 @@ fn v3_reserve_pause_resume_preserves_identity_cancel_releases_it_and_keeps_polic
         .reserves
         .selected
         .clone();
+    let staging = state
+        .offensive_plan(id)
+        .unwrap()
+        .execution
+        .reserves
+        .staging
+        .clone();
     execution_command(&mut state, id, ExecutionAction::Pause);
     assert_eq!(
         state
@@ -228,6 +370,10 @@ fn v3_reserve_pause_resume_preserves_identity_cancel_releases_it_and_keeps_polic
     }
     execution_command(&mut state, id, ExecutionAction::Resume);
     state.advance_one_tick();
+    assert_eq!(
+        state.offensive_plan(id).unwrap().execution.reserves.staging,
+        staging
+    );
     assert_eq!(
         state
             .offensive_plan(id)

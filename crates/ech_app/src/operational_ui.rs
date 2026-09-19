@@ -18,6 +18,8 @@ const INSPECTOR_BOTTOM: f32 = 12.0;
 const INSPECTOR_WIDTH: f32 = 380.0;
 const INSPECTOR_HEIGHT: f32 = 330.0;
 
+mod unit_inspector;
+
 pub(crate) struct OperationalUiPlugin;
 
 impl Plugin for OperationalUiPlugin {
@@ -30,7 +32,14 @@ impl Plugin for OperationalUiPlugin {
             .init_resource::<ReserveInspectorCache>()
             .init_resource::<DebugOverlayState>()
             .add_systems(Startup, setup_operational_ui)
-            .add_systems(Update, (toggle_debug_overlay, toggle_ownership_details))
+            .add_systems(
+                Update,
+                (
+                    toggle_debug_overlay,
+                    toggle_ownership_details,
+                    unit_inspector::interact,
+                ),
+            )
             .add_systems(
                 PostUpdate,
                 (
@@ -39,6 +48,7 @@ impl Plugin for OperationalUiPlugin {
                     update_inspector,
                     update_inspector_bars,
                     update_inspector_layout,
+                    unit_inspector::update,
                     scroll_inspector,
                 )
                     .chain(),
@@ -241,7 +251,7 @@ impl InspectorState {
 struct InspectorText;
 
 #[derive(Component)]
-struct InspectorViewport;
+pub(crate) struct InspectorViewport;
 
 #[derive(Component)]
 pub(crate) struct InspectorPanel;
@@ -567,25 +577,29 @@ fn setup_operational_ui(
                         ..default()
                     },
                 ))
-                .with_child((
-                    InspectorText,
-                    Text::new("INSPECTOR\n\nSelect a unit, formation, frontline, or combat"),
-                    TextFont {
-                        font: browser_font
-                            .as_ref()
-                            .map(|f| f.0.clone().into())
-                            .unwrap_or_default(),
-                        font_size: FontSize::Px(15.0),
-                        ..default()
-                    },
-                    TextColor(theme.text),
-                    Node {
-                        width: percent(100.0),
-                        flex_shrink: 0.0,
-                        ..default()
-                    },
-                ));
+                .with_children(|viewport| {
+                    viewport.spawn((
+                        InspectorText,
+                        Text::new("INSPECTOR\n\nSelect a unit, formation, frontline, or combat"),
+                        TextFont {
+                            font: browser_font
+                                .as_ref()
+                                .map(|f| f.0.clone().into())
+                                .unwrap_or_default(),
+                            font_size: FontSize::Px(15.0),
+                            ..default()
+                        },
+                        TextColor(theme.text),
+                        Node {
+                            width: percent(100.0),
+                            flex_shrink: 0.0,
+                            ..default()
+                        },
+                    ));
+                    unit_inspector::spawn_sections(viewport, &theme, browser_font.as_deref());
+                });
             panel.spawn((
+                unit_inspector::LegacyHint,
                 Text::new("Scroll for details"),
                 TextFont {
                     font_size: FontSize::Px(11.0),
@@ -607,6 +621,7 @@ fn setup_operational_ui(
                 InspectorStrengthFill,
                 &theme,
             );
+            unit_inspector::spawn_controls(panel, &theme, browser_font.as_deref());
             spawn_inspector_bar(
                 panel,
                 "Organisation",
@@ -963,6 +978,7 @@ fn update_inspector(
             state.context()
         });
     let details = focus.ownership_details
+        && focus.focus == InspectorFocus::Formation
         && !matches!(
             context,
             crate::toolbar::ToolbarContext::OffensivePlan
@@ -1113,8 +1129,12 @@ fn update_inspector(
 
 fn toggle_ownership_details(
     keyboard: Option<Res<ButtonInput<KeyCode>>>,
+    capture: Option<Res<crate::ui_theme::UiInputCapture>>,
     mut focus: ResMut<InspectorState>,
 ) {
+    if capture.is_some_and(|capture| capture.keyboard_focused()) {
+        return;
+    }
     if keyboard.is_some_and(|keys| keys.just_pressed(KeyCode::F10)) {
         focus.ownership_details = !focus.ownership_details;
     }
@@ -1302,7 +1322,9 @@ fn update_inspector_layout(
     let offensive = toolbar
         .as_deref()
         .is_some_and(|toolbar| toolbar.context() == crate::toolbar::ToolbarContext::OffensivePlan);
-    let ownership = focus.is_some_and(|f| f.ownership_details)
+    let unit_view = unit_inspector::is_unit_view(focus.as_deref(), toolbar.as_deref());
+    let ownership = focus
+        .is_some_and(|f| f.ownership_details && f.focus == InspectorFocus::Formation)
         && toolbar.as_deref().is_none_or(|t| {
             !matches!(
                 t.context(),
@@ -1311,13 +1333,16 @@ fn update_inspector_layout(
                     | crate::toolbar::ToolbarContext::CombatSelection
             )
         });
-    let expanded = offensive || ownership;
+    let expanded = offensive || ownership || unit_view;
     if let Ok(mut node) = text.single_mut() {
-        let (left, width, height) = if expanded {
+        let (left, width, height) = if unit_view {
+            (10.0, INSPECTOR_WIDTH - 20.0, 240.0)
+        } else if expanded {
             (10.0, INSPECTOR_WIDTH - 20.0, 310.0)
         } else {
             (76.0, INSPECTOR_WIDTH - 86.0, 245.0)
         };
+        node.top = px(if unit_view { 40.0 } else { 9.0 });
         if node.left != px(left) {
             node.left = px(left);
         }
@@ -2086,8 +2111,8 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(crate::ui_theme::OperationalUiTheme::default())
             .insert_resource(InspectorState {
+                focus: InspectorFocus::Formation,
                 ownership_details: true,
-                ..Default::default()
             })
             .add_systems(Startup, setup_operational_ui)
             .add_systems(Update, update_inspector_layout);

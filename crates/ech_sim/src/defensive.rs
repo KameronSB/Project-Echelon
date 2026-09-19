@@ -29,6 +29,9 @@ pub struct DefensiveRules {
     pub response_radius: u32,
     pub route_horizon_ticks: u32,
     pub candidate_limit: usize,
+    pub reserve_staging_radius: u32,
+    pub reserve_acceptable_distance: u64,
+    pub reserve_staging_route_ticks: u32,
     pub counterattack_ratio_percent: u64,
     pub continuity_radius: u32,
     pub fallback_maximum_cells: usize,
@@ -46,7 +49,7 @@ impl DefensivePosture {
 
     pub const fn rules(self) -> DefensiveRules {
         DefensiveRules {
-            version: 2,
+            version: 5,
             pressure_percent: 150,
             critical_percent: 250,
             quiet_ticks: 12,
@@ -55,6 +58,9 @@ impl DefensivePosture {
             response_radius: 4,
             route_horizon_ticks: 32,
             candidate_limit: 4,
+            reserve_staging_radius: 3,
+            reserve_acceptable_distance: 4,
+            reserve_staging_route_ticks: 128,
             continuity_radius: 3,
             fallback_maximum_cells: 64,
             fallback_route_ticks: 128,
@@ -150,6 +156,17 @@ pub struct DefensiveReserve {
     pub destination: Option<MicroHexCoord>,
 }
 
+/// Retained reason automatic rear staging cannot currently take a participant.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum RearStagingHold {
+    ProtectedOrder,
+    Recovery,
+    Commitment,
+    Authority,
+    Replacement,
+    Reintegration,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum DefensiveResponseKind {
     Reinforce,
@@ -210,6 +227,11 @@ pub struct DefensiveOperation {
     /// Explicit admission snapshot. Later attachments require disable/enable.
     pub participants: BTreeSet<UnitId>,
     pub reserves: BTreeMap<UnitId, DefensiveReserve>,
+    /// Automated rear support beyond the selected reserve-power target.
+    #[serde(default)]
+    pub surplus: BTreeMap<UnitId, DefensiveReserve>,
+    #[serde(default)]
+    pub rear_holds: BTreeMap<UnitId, RearStagingHold>,
     #[serde(with = "ordered_pairs")]
     pub threats: BTreeMap<MicroHexCoord, DefensiveThreat>,
     pub responses: BTreeMap<u64, DefensiveResponse>,

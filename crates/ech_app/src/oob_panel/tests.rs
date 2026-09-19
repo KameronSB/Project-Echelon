@@ -4,7 +4,10 @@ use ech_sim::{FormationId, UnitId};
 #[test]
 fn real_tree_has_independent_roots_and_one_physical_hq() {
     let sim = SimulationResource::provisional();
-    let c = Catalog::build(sim.state());
+    let c = Catalog::build(
+        sim.state(),
+        crate::combat::CombatVisibilityPolicy::default(),
+    );
     assert_eq!(c.roots.len(), 10);
     assert_eq!(c.unit_keys.len(), 78);
     let d = &c.entries[&Key::Formation(FormationId::new(110))];
@@ -21,7 +24,10 @@ fn real_tree_has_independent_roots_and_one_physical_hq() {
 fn search_retains_context_and_full_totals_without_mutating_authority() {
     let sim = SimulationResource::provisional();
     let before = sim.state().clone();
-    let c = Catalog::build(sim.state());
+    let c = Catalog::build(
+        sim.state(),
+        crate::combat::CombatVisibilityPolicy::default(),
+    );
     let sums = model::summaries(sim.state(), &c);
     let key = c.unit_keys[&UnitId::new(1001)];
     let name = c.entries[&key].name.clone();
@@ -32,6 +38,7 @@ fn search_retains_context_and_full_totals_without_mutating_authority() {
         Some(FactionId::SideA),
         &name,
         Filter::All,
+        None,
     );
     assert!(rows.iter().any(|r| r.key == key && !r.context));
     assert!(
@@ -46,12 +53,22 @@ fn search_retains_context_and_full_totals_without_mutating_authority() {
             &BTreeSet::new(),
             None,
             "no such unit",
-            Filter::All
+            Filter::All,
+            None,
         )
         .is_empty()
     );
     assert!(
-        model::visible_rows(&c, &sums, &BTreeSet::new(), None, "", Filter::Attention).is_empty(),
+        model::visible_rows(
+            &c,
+            &sums,
+            &BTreeSet::new(),
+            None,
+            "",
+            Filter::Attention,
+            None
+        )
+        .is_empty(),
         "holding is not a warning"
     );
     let designation_matches = model::visible_rows(
@@ -61,6 +78,7 @@ fn search_retains_context_and_full_totals_without_mutating_authority() {
         Some(FactionId::SideA),
         "a-01",
         Filter::All,
+        None,
     );
     assert!(
         designation_matches
@@ -75,7 +93,7 @@ fn search_retains_context_and_full_totals_without_mutating_authority() {
 fn corps_attachments_are_unique_and_command_hosts_are_not_duplicate_hqs() {
     let mut state = SimulationResource::provisional().state().clone();
     let corps = crate::simulation::create_test_corps(&mut state, FactionId::SideA);
-    let c = Catalog::build(&state);
+    let c = Catalog::build(&state, crate::combat::CombatVisibilityPolicy::default());
     let s = model::summaries(&state, &c);
     assert_eq!(s[&Key::Formation(corps)].battalions, 34);
     assert_eq!(s[&Key::Formation(corps)].readiness.combat_unit_count, 34);
@@ -97,7 +115,10 @@ fn corps_attachments_are_unique_and_command_hosts_are_not_duplicate_hqs() {
 #[test]
 fn tree_navigation_and_scroll_keep_focus_separate_from_selection() {
     let sim = SimulationResource::provisional();
-    let catalog = Catalog::build(sim.state());
+    let catalog = Catalog::build(
+        sim.state(),
+        crate::combat::CombatVisibilityPolicy::default(),
+    );
     let summaries = model::summaries(sim.state(), &catalog);
     let mut state = OobPanelState::default();
     let mut cache = BrowserCache {
@@ -112,6 +133,7 @@ fn tree_navigation_and_scroll_keep_focus_separate_from_selection() {
         state.scope,
         "",
         Filter::All,
+        None,
     );
     let key = cache.rows[0].key;
     state.focused_row = Some(key);
@@ -330,6 +352,7 @@ fn map_selection_reveals_once_and_hidden_selection_requires_explicit_reveal() {
         .push(Action::Reveal);
     app.update();
     assert!(!app.world().resource::<OobPanelState>().selection_hidden);
+    assert_eq!(app.world().resource::<OobPanelState>().search, "not found");
     app.world_mut().resource_mut::<MapSelection>().select_unit(
         UnitId::new(2001),
         FactionId::SideB,
@@ -339,7 +362,7 @@ fn map_selection_reveals_once_and_hidden_selection_requires_explicit_reveal() {
     assert!(app.world().resource::<OobPanelState>().selection_hidden);
     assert_eq!(
         app.world().resource::<OobPanelState>().scope,
-        Some(FactionId::SideA)
+        Some(FactionId::SideB)
     );
     app.world_mut()
         .resource_mut::<OobPanelState>()
@@ -350,6 +373,7 @@ fn map_selection_reveals_once_and_hidden_selection_requires_explicit_reveal() {
         app.world().resource::<OobPanelState>().scope,
         Some(FactionId::SideB)
     );
+    assert_eq!(app.world().resource::<OobPanelState>().search, "not found");
 }
 
 #[test]
@@ -569,7 +593,7 @@ fn command_host_resolves_existing_hq_without_adding_a_physical_row() {
         .with_command_host(FormationId::new(110)),
     );
     state.install_order_of_battle(definition).unwrap();
-    let catalog = Catalog::build(&state);
+    let catalog = Catalog::build(&state, crate::combat::CombatVisibilityPolicy::default());
     assert_eq!(
         catalog.entries[&Key::Formation(force)].host,
         Some(UnitId::new(1090))
@@ -661,5 +685,307 @@ fn filtered_tree_enters_visible_child_and_supports_explicit_collapse() {
             .rows
             .iter()
             .any(|r| r.key == leaf)
+    );
+}
+
+#[test]
+fn follow_selection_pages_both_sides_without_changing_camera_or_authority() {
+    let mut app = browser_app();
+    let all_keys = app
+        .world()
+        .resource::<BrowserCache>()
+        .catalog
+        .entries
+        .keys()
+        .copied()
+        .collect();
+    {
+        let mut browser = app.world_mut().resource_mut::<OobPanelState>();
+        assert!(browser.follow_selection);
+        browser.expanded = all_keys;
+        browser.dirty = true;
+    }
+    let before = app.world().resource::<SimulationResource>().state().clone();
+    for faction in [FactionId::SideA, FactionId::SideB] {
+        let id = app
+            .world()
+            .resource::<BrowserCache>()
+            .catalog
+            .entries
+            .values()
+            .filter(|entry| entry.faction == faction && entry.symbol == "II")
+            .filter_map(|entry| entry.unit)
+            .max()
+            .unwrap();
+        app.world_mut()
+            .resource_mut::<MapSelection>()
+            .select_unit(id, faction, false);
+        app.update();
+        let cache = app.world().resource::<BrowserCache>();
+        let browser = app.world().resource::<OobPanelState>();
+        let key = cache.catalog.unit_keys[&id];
+        let index = cache.rows.iter().position(|row| row.key == key).unwrap();
+        let count = Layout::new(browser, UiScaleContext::new(Vec2::new(1920., 1080.), 1.)).rows;
+        assert_eq!(browser.scope, Some(faction));
+        assert_eq!(browser.last_selection, Some(key));
+        assert!(browser.scroll > 0, "deep selection changes pages");
+        assert!((browser.scroll..browser.scroll + count).contains(&index));
+        assert!(
+            cache
+                .catalog
+                .ancestors(key)
+                .iter()
+                .all(|ancestor| browser.expanded.contains(ancestor))
+        );
+        assert!(
+            app.world()
+                .resource::<crate::camera::CameraFocusRequest>()
+                .0
+                .is_none()
+        );
+    }
+    assert_eq!(
+        app.world().resource::<SimulationResource>().state(),
+        &before
+    );
+    assert!(
+        app.world()
+            .resource::<crate::simulation::CommandQueue>()
+            .is_empty()
+    );
+}
+
+#[test]
+fn follow_off_keeps_browsing_and_explicit_reveal_preserves_filters() {
+    let mut app = browser_app();
+    {
+        let mut browser = app.world_mut().resource_mut::<OobPanelState>();
+        browser.follow_selection = false;
+        browser.filter = Filter::Reserve;
+        browser.search = "unrelated search".into();
+        browser.dirty = true;
+    }
+    let expanded = app.world().resource::<OobPanelState>().expanded.clone();
+    app.world_mut().resource_mut::<MapSelection>().select_unit(
+        UnitId::new(2001),
+        FactionId::SideB,
+        false,
+    );
+    app.update();
+    let browser = app.world().resource::<OobPanelState>();
+    assert_eq!(browser.scope, Some(FactionId::SideA));
+    assert_eq!(browser.expanded, expanded);
+    assert!(browser.selection_hidden);
+    app.world_mut()
+        .resource_mut::<OobPanelState>()
+        .request_reveal_selected();
+    app.update();
+    let browser = app.world().resource::<OobPanelState>();
+    assert!(!browser.selection_hidden);
+    assert_eq!(browser.scope, Some(FactionId::SideB));
+    assert_eq!(browser.search, "unrelated search");
+    assert_eq!(browser.filter, Filter::Reserve);
+    assert!(!browser.follow_selection);
+    let cache = app.world().resource::<BrowserCache>();
+    let key = cache.catalog.unit_keys[&UnitId::new(2001)];
+    assert!(cache.rows.iter().any(|row| row.key == key && row.context));
+    let retained = browser.expanded.clone();
+    app.update();
+    assert_eq!(app.world().resource::<OobPanelState>().expanded, retained);
+}
+
+#[test]
+fn reserve_filter_and_counts_share_facts_and_preserve_higher_ownership() {
+    let mut sim = SimulationResource::provisional();
+    let result = sim.apply_command(&ech_sim::GameCommand::FormArmy {
+        issuing_faction: FactionId::SideA,
+        subordinate_formations: [110, 130, 140, 112, 115].map(FormationId::new).to_vec(),
+    });
+    let ech_sim::CommandResult::ArmyFormation(ech_sim::ArmyFormationResult::Created {
+        army, ..
+    }) = result
+    else {
+        panic!("{result:?}");
+    };
+    let reserve_formation = FormationId::new(115);
+    let owner = sim
+        .state()
+        .oob()
+        .effective_parent(reserve_formation, sim.clock().elapsed())
+        .unwrap()
+        .id();
+    assert_eq!(
+        sim.apply_command(&ech_sim::GameCommand::SetReserveFormation {
+            issuing_faction: FactionId::SideA,
+            owner,
+            formation: reserve_formation,
+            designated: true,
+        }),
+        ech_sim::CommandResult::ReserveFormation(ech_sim::ReserveFormationResult::Updated(
+            reserve_formation
+        ))
+    );
+    let unit = *sim
+        .state()
+        .reserve_formation(reserve_formation)
+        .unwrap()
+        .participants
+        .first()
+        .unwrap();
+    sim.apply_command(&ech_sim::GameCommand::ReplaceMovementPlan {
+        unit_id: unit,
+        destination: ech_core::MicroHexCoord::new(-8, 4),
+    });
+    let before = sim.state().clone();
+    let catalog = Catalog::build(
+        sim.state(),
+        crate::combat::CombatVisibilityPolicy::default(),
+    );
+    let summaries = model::summaries(sim.state(), &catalog);
+    let direct = &summaries[&Key::Formation(owner)];
+    assert_eq!(direct.reserve_count(), 4);
+    assert_eq!(direct.reserve_direct, 4);
+    assert_eq!(summaries[&Key::Formation(army)].reserve_descendant, 4);
+    assert_eq!(
+        summaries[&Key::Formation(reserve_formation)].reserve_other_owner,
+        4
+    );
+    let unit_summary = &summaries[&catalog.unit_keys[&unit]];
+    assert_eq!(unit_summary.duty, sim.state().unit_duty(unit));
+    let duty = unit_summary.duty.as_ref().unwrap();
+    assert_eq!(duty.role, ech_sim::UnitDutyRole::Reserve);
+    assert!(duty.manual_protected);
+    assert_eq!(duty.reserve_owner, Some(owner));
+    assert_eq!(unit_summary.reserve_count(), 1);
+    let rows = model::visible_rows(
+        &catalog,
+        &summaries,
+        &BTreeSet::new(),
+        Some(FactionId::SideA),
+        "",
+        Filter::Reserve,
+        None,
+    );
+    assert_eq!(
+        rows.iter()
+            .filter(|row| catalog.entries[&row.key].unit.is_some())
+            .count(),
+        4
+    );
+    assert!(
+        rows.iter()
+            .all(|row| catalog.entries[&row.key].symbol != "HQ")
+    );
+    for entry in catalog
+        .entries
+        .values()
+        .filter(|entry| entry.symbol == "HQ")
+    {
+        assert_eq!(summaries[&entry.key].reserve_count(), 0);
+        assert_eq!(summaries[&entry.key].battalions, 0);
+    }
+    assert_eq!(sim.state(), &before);
+}
+
+#[test]
+fn prohibited_side_has_no_catalog_facts_reveal_or_locate_and_keeps_authority() {
+    let mut app = browser_app();
+    let before = app.world().resource::<SimulationResource>().state().clone();
+    app.world_mut().resource_mut::<MapSelection>().select_unit(
+        UnitId::new(2001),
+        FactionId::SideB,
+        false,
+    );
+    app.update();
+    let prohibited_key =
+        app.world().resource::<BrowserCache>().catalog.unit_keys[&UnitId::new(2001)];
+    assert!(!app.world().resource::<OobPanelState>().selection_hidden);
+    // Changing the permission boundary invalidates even a paused catalog before
+    // queued actions can read a formerly visible row or its location.
+    app.insert_resource(crate::combat::CombatVisibilityPolicy::for_factions(
+        true, false,
+    ));
+    {
+        let mut browser = app.world_mut().resource_mut::<OobPanelState>();
+        browser.request_reveal_selected();
+        browser.pending.push(Action::Locate);
+        browser.pending.push(Action::Select(prohibited_key, false));
+    }
+    app.update();
+    {
+        let cache = app.world().resource::<BrowserCache>();
+        assert!(
+            cache
+                .catalog
+                .entries
+                .values()
+                .all(|entry| entry.faction == FactionId::SideA)
+        );
+        assert!(!cache.catalog.unit_keys.contains_key(&UnitId::new(2001)));
+        assert!(!cache.summaries.contains_key(&prohibited_key));
+        assert!(cache.rows.is_empty());
+    }
+    assert_eq!(
+        app.world().resource::<MapSelection>().selected_unit(),
+        Some(UnitId::new(2001))
+    );
+    assert!(app.world().resource::<OobPanelState>().revealed.is_none());
+    assert!(
+        app.world()
+            .resource::<crate::camera::CameraFocusRequest>()
+            .0
+            .is_none()
+    );
+    app.world_mut()
+        .resource_mut::<FormationSelection>()
+        .select(FormationId::new(210));
+    app.world_mut()
+        .resource_mut::<InspectorState>()
+        .focus_formation();
+    {
+        let mut browser = app.world_mut().resource_mut::<OobPanelState>();
+        browser.request_reveal_selected();
+        browser.pending.push(Action::Locate);
+    }
+    app.update();
+    assert!(
+        app.world()
+            .resource::<OobPanelState>()
+            .last_selection
+            .is_none()
+    );
+    assert!(
+        app.world()
+            .resource::<crate::camera::CameraFocusRequest>()
+            .0
+            .is_none()
+    );
+    app.insert_resource(crate::combat::CombatVisibilityPolicy::for_factions(
+        false, true,
+    ));
+    app.update();
+    let cache = app.world().resource::<BrowserCache>();
+    assert!(
+        cache
+            .catalog
+            .entries
+            .values()
+            .all(|entry| entry.faction == FactionId::SideB)
+    );
+    assert!(cache.catalog.unit_keys.contains_key(&UnitId::new(2001)));
+    assert!(
+        cache
+            .rows
+            .iter()
+            .any(|row| row.key == Key::Formation(FormationId::new(210)))
+    );
+    assert_eq!(
+        app.world().resource::<SimulationResource>().state(),
+        &before
+    );
+    assert!(
+        app.world()
+            .resource::<crate::simulation::CommandQueue>()
+            .is_empty()
     );
 }

@@ -53,6 +53,7 @@ pub enum FallbackReason {
     DestinationCompromised,
     EnemyReachedLine,
     RouteLost,
+    WaitingForCapacity,
     EngagedCover,
     IdExhausted,
 }

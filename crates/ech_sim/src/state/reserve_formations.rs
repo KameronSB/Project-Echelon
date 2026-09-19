@@ -6,6 +6,208 @@ use crate::{
 };
 
 impl GameState {
+    pub(super) fn rear_inbound_load(&self, unit: UnitId, cell: MicroHexCoord) -> u16 {
+        self.occupants_at(cell)
+            .iter()
+            .copied()
+            .chain(self.active_movement_order_ids.iter().copied().filter(|id| {
+                self.unit(*id).is_some_and(|u| u.position() != cell)
+                    && self
+                        .order(*id)
+                        .is_some_and(|o| o.destination() == Some(cell))
+            }))
+            .filter(|id| *id != unit)
+            .filter_map(|id| self.unit(id))
+            .map(|u| u.stack_cost().value())
+            .fold(0, u16::saturating_add)
+    }
+    /// Prefer intact effective subformations before frontage consumes the roster.
+    /// This extends defensive selection and uses the existing reserve admission,
+    /// ownership, commitment and staging records; no hierarchy is changed.
+    pub(super) fn select_defensive_reserve_formations(
+        &mut self,
+        record: &mut crate::DefensiveOperation,
+    ) {
+        let percent = record
+            .intent
+            .reserve_policy
+            .percentage(record.intent.posture.offensive_posture());
+        let total: u64 = record
+            .participants
+            .iter()
+            .filter(|id| self.unit(**id).is_some_and(Unit::is_organised_combat_unit))
+            .map(|id| u64::from(aggregate_combat_value(&self.units, &[*id], false)))
+            .sum();
+        record.reserve_target_power = total * u64::from(percent) / 100;
+        if percent == 0 {
+            let groups = self
+                .command
+                .reserves
+                .values()
+                .filter(|r| r.automatic_source == Some(record.source))
+                .map(|r| r.formation)
+                .collect::<Vec<_>>();
+            for group in groups {
+                self.set_reserve_formation(record.faction, record.owner, group, false);
+            }
+            return;
+        }
+        if record.suspended
+            || self.player_offensive_reserves(record.source)
+            || self.fallback_for_source(record.source).is_some()
+        {
+            return;
+        }
+        let Some(topology) = self.committed_frontage_topology(record.source).cloned() else {
+            return;
+        };
+        if topology.unresolved.is_some() {
+            return;
+        }
+        let required = topology
+            .components
+            .iter()
+            .flat_map(|c| c.positions())
+            .collect::<BTreeSet<_>>()
+            .len();
+        let usable = record
+            .participants
+            .iter()
+            .filter(|id| self.defensive_available(record, **id))
+            .count();
+        let mut selected = self
+            .command
+            .reserves
+            .values()
+            .filter(|r| r.owner == record.owner)
+            .flat_map(|r| r.participants.iter().copied())
+            .filter(|id| record.participants.contains(id))
+            .collect::<BTreeSet<_>>();
+        selected.extend(record.reserves.keys().copied());
+        let mut power: u64 = selected
+            .iter()
+            .map(|id| u64::from(aggregate_combat_value(&self.units, &[*id], false)))
+            .sum();
+        let mut candidates = Vec::new();
+        let mut pending = self
+            .oob
+            .effective_children(record.owner, self.clock.elapsed())
+            .iter()
+            .map(|f| (0_u32, f.id()))
+            .collect::<Vec<_>>();
+        while let Some((depth, formation)) = pending.pop() {
+            pending.extend(
+                self.oob
+                    .effective_children(formation, self.clock.elapsed())
+                    .iter()
+                    .map(|f| (depth + 1, f.id())),
+            );
+            let members = self
+                .effective_operational_manoeuvre_battalion_ids(formation)
+                .into_iter()
+                .collect::<BTreeSet<_>>();
+            if members.len() < 2
+                || members.iter().any(|id| {
+                    !self.defensive_available(record, *id)
+                        || record.coverage_assignments.contains_key(id)
+                        || selected.contains(id)
+                        || self.command.reserve_by_unit.contains_key(id)
+                })
+            {
+                continue;
+            }
+            let amount: u64 = members
+                .iter()
+                .map(|id| u64::from(aggregate_combat_value(&self.units, &[*id], false)))
+                .sum();
+            candidates.push((depth, Reverse(amount), formation, members));
+        }
+        candidates.sort();
+        for (_, Reverse(amount), formation, members) in candidates {
+            if amount == 0
+                || power + amount > record.reserve_target_power
+                || selected.len() + members.len() > usable.saturating_sub(required)
+                || !selected.is_disjoint(&members)
+            {
+                continue;
+            }
+            if topology.components.iter().any(|component| {
+                record
+                    .participants
+                    .iter()
+                    .filter(|id| {
+                        !members.contains(id)
+                            && !selected.contains(id)
+                            && self.defensive_available(record, **id)
+                            && topology.responsibilities.get(id) == Some(&component.id)
+                    })
+                    .count()
+                    < component.positions().len()
+            }) {
+                continue;
+            }
+            // Potential coverage admits a choice; staging still requires actual
+            // replacement arrival and the existing strict donor-safety audit.
+            self.admit_reserve_formation(
+                record.owner,
+                formation,
+                members.clone(),
+                Some(record.source),
+            );
+            selected.extend(members);
+            power += amount;
+        }
+    }
+    pub(super) fn schedule_reserves_for_responsibility(&mut self, source: FrontLineOrderId) {
+        let Some(line) = self.front_line_order(source) else {
+            return;
+        };
+        let affected = self
+            .command
+            .reserves
+            .values()
+            .filter(|reserve| {
+                reserve.owner == line.commanding_formation()
+                    || line.participating_formations().contains(&reserve.owner)
+            })
+            .map(|reserve| reserve.formation)
+            .collect::<Vec<_>>();
+        self.command.reserve_pending.extend(affected);
+    }
+
+    fn reserve_rear_cell(
+        &self,
+        faction: FactionId,
+        cell: MicroHexCoord,
+        edges: &[crate::FrontLineEdge],
+    ) -> bool {
+        if !self.coverage_friendly_cell(faction, cell)
+            || self.has_hostile_adjacent(faction, cell)
+            || super::defensive::local_cells(cell, 1)
+                .iter()
+                .any(|neighbor| {
+                    self.control_at(*neighbor)
+                        .is_some_and(|control| control != TerritorialControl::Controlled(faction))
+                })
+        {
+            return false;
+        }
+        if edges.is_empty() {
+            return true;
+        }
+        let distance = edges
+            .iter()
+            .map(|edge| cell.distance_to(edge.friendly()))
+            .min()
+            .unwrap_or(u64::MAX);
+        (1..=crate::CommandCohesionRules::default().staging_acceptable_distance).contains(&distance)
+            && edges
+                .iter()
+                .map(|edge| cell.distance_to(edge.opposing()))
+                .min()
+                .is_some_and(|opposing| distance < opposing)
+    }
+
     pub(super) fn reserve_input_revisions(
         &self,
         units: impl Iterator<Item = UnitId>,
@@ -44,6 +246,27 @@ impl GameState {
         for unit in &reserve.participants {
             if let Some(u) = self.unit(*unit) {
                 cells.extend(super::defensive::local_cells(u.position(), 1));
+                // A failed route has no remaining path to watch. Retain the
+                // bounded local corridor so reopening an intermediate cell can
+                // wake staging even when neither endpoint changed.
+                if !reserve.destinations.contains_key(unit)
+                    && !reserve.committed.contains(unit)
+                    && let Some(anchor) = reserve.staging
+                {
+                    let radius = u
+                        .position()
+                        .distance_to(anchor)
+                        .saturating_add(u64::from(
+                            crate::CommandCohesionRules::default().staging_radius,
+                        ))
+                        .min(crate::CommandCohesionRules::default().staging_route_ticks)
+                        as u32;
+                    cells.extend(
+                        super::defensive::local_cells(u.position(), radius)
+                            .into_iter()
+                            .filter(|cell| self.map.get(*cell).is_some()),
+                    );
+                }
             }
             if let Some(order) = self.order(*unit) {
                 cells.extend(order.remaining_path());
@@ -87,7 +310,7 @@ impl GameState {
             .reserve_by_unit
             .get(&unit)
             .and_then(|id| self.command.reserves.get(id))
-            .is_some_and(|r| !r.committed.contains(&unit))
+            .is_some_and(|r| !r.committed.contains(&unit) && !r.withdrawing.contains_key(&unit))
     }
 
     pub(super) fn commit_reserve_unit(&mut self, owner: FormationId, unit: UnitId) {
@@ -97,6 +320,8 @@ impl GameState {
         if let Some(r) = self.command.reserves.get_mut(&formation)
             && r.owner == owner
         {
+            r.withdrawing.remove(&unit);
+            r.destinations.remove(&unit);
             r.committed.insert(unit);
             r.state = if r.committed.len() == r.participants.len() {
                 Phase::Committed
@@ -191,7 +416,13 @@ impl GameState {
         {
             return Result::Rejected(Rejection::IneligibleFormation(formation));
         }
-        if self.command.reserves.contains_key(&formation) {
+        if let Some(existing) = self.command.reserves.get_mut(&formation) {
+            if existing.owner != owner {
+                return Result::Rejected(Rejection::InvalidHierarchy);
+            }
+            if existing.automatic_source.take().is_some() {
+                existing.revision = existing.revision.saturating_add(1);
+            }
             return Result::Updated(formation);
         }
         let participants = self
@@ -208,6 +439,27 @@ impl GameState {
         // Higher reserve authority cannot seize an executing Corps operation.
         if self.is_army(owner) && self.formation_has_operational_conflict(formation) {
             return Result::Rejected(Rejection::OperationalConflict(formation));
+        }
+        self.admit_reserve_formation(owner, formation, participants, None)
+    }
+
+    /// Shared admission after explicit-command or automatic-source validation.
+    fn admit_reserve_formation(
+        &mut self,
+        owner: FormationId,
+        formation: FormationId,
+        participants: BTreeSet<UnitId>,
+        automatic_source: Option<FrontLineOrderId>,
+    ) -> Result {
+        let mut withdrawing = BTreeMap::new();
+        if let Some(source) = automatic_source {
+            for id in &participants {
+                if let Some(unit) = self.unit(*id)
+                    && self.physical_component_contains(source, *id, unit.position())
+                {
+                    withdrawing.insert(*id, unit.position());
+                }
+            }
         }
         let staging = self
             .oob
@@ -239,12 +491,15 @@ impl GameState {
         self.command.reserves.insert(
             formation,
             ReserveFormation {
+                automatic_source,
+                withdrawing,
                 owner,
                 formation,
                 participants,
                 committed,
                 manual_units: BTreeSet::new(),
                 staging,
+                destinations: BTreeMap::new(),
                 state,
                 retain_until: 0,
                 revision: 1,
@@ -258,6 +513,7 @@ impl GameState {
                 .collect::<Vec<_>>(),
         );
         self.command.reserve_pending.insert(formation);
+        self.pending_headquarters_positioning.insert(formation);
         Result::Updated(formation)
     }
 
@@ -335,11 +591,74 @@ impl GameState {
             let Some(mut r) = self.command.reserves.get(&id).cloned() else {
                 continue;
             };
-            // Army reserves stay under their Corps; Army never stages their Battalions.
-            if self.is_army(r.owner) {
+            // An Army-owned reserve keeps its Corps as the staging execution
+            // authority (OperationalReserve::formation); designation does not
+            // grant the Army a Battalion controller or commit the reserve.
+            let previous = r.clone();
+            let faction = self.oob.formation(r.owner).map(FormationRecord::faction);
+            let Some(faction) = faction else {
+                continue;
+            };
+            let responsibility = self.headquarters_responsibility(r.owner);
+            // Pending/unresolved responsibility never grants a speculative rear area.
+            if responsibility.is_none()
+                && self.headquarters_responsibility_source(r.owner).is_some()
+            {
+                for unit in &r.participants {
+                    self.clear_reserve_staging(id, *unit);
+                }
+                r.destinations.clear();
+                r.staging = None;
+                r.state = if r.committed.len() == r.participants.len() && !r.committed.is_empty() {
+                    Phase::Committed
+                } else if !r.committed.is_empty() {
+                    Phase::PartiallyCommitted
+                } else {
+                    Phase::Staging
+                };
+                self.publish_reserve_formation(previous, r);
                 continue;
             }
-            let previous = r.clone();
+            let edges = responsibility.map_or_else(Vec::new, |(_, edges)| edges);
+            if edges.is_empty() {
+                r.staging = self
+                    .oob
+                    .command_node_formation(r.formation)
+                    .and_then(FormationRecord::hq_unit)
+                    .and_then(|unit| self.unit(unit))
+                    .map(Unit::position);
+            } else if r
+                .staging
+                .is_none_or(|cell| !self.reserve_rear_cell(faction, cell, &edges))
+            {
+                let candidates = edges
+                    .iter()
+                    .flat_map(|edge| {
+                        super::defensive::local_cells(
+                            edge.friendly(),
+                            crate::CommandCohesionRules::default().staging_front_radius,
+                        )
+                    })
+                    .filter(|cell| self.reserve_rear_cell(faction, *cell, &edges))
+                    .collect::<BTreeSet<_>>();
+                r.staging = candidates.into_iter().min_by_key(|cell| {
+                    let distance = edges
+                        .iter()
+                        .map(|edge| cell.distance_to(edge.friendly()))
+                        .min()
+                        .unwrap_or(0);
+                    (
+                        distance.abs_diff(
+                            crate::CommandCohesionRules::default().staging_desired_distance,
+                        ),
+                        edges
+                            .iter()
+                            .map(|edge| cell.distance_to(edge.friendly()))
+                            .sum::<u64>(),
+                        *cell,
+                    )
+                });
+            }
             let mut all_staged = true;
             for unit in r.participants.iter().copied().collect::<Vec<_>>() {
                 let member = self
@@ -355,11 +674,14 @@ impl GameState {
                 if !member {
                     r.participants.remove(&unit);
                     r.committed.remove(&unit);
+                    r.withdrawing.remove(&unit);
+                    r.destinations.remove(&unit);
                     self.command.reserve_by_unit.remove(&unit);
                     self.clear_reserve_staging(id, unit);
                     continue;
                 }
                 if self.defensive_manual(unit) {
+                    r.destinations.remove(&unit);
                     r.committed.insert(unit);
                     r.manual_units.insert(unit);
                     continue;
@@ -376,11 +698,35 @@ impl GameState {
                 }
                 if self.engagement_for_unit(unit).is_some()
                     || self.has_active_destination_intent(unit)
+                    || self.offensive.controllers.contains_key(&unit)
+                    || !self.unit(unit).is_some_and(Unit::is_organised_combat_unit)
+                    || self
+                        .front_line_assignment_by_unit
+                        .get(&unit)
+                        .is_some_and(|source| self.fallback_holds_unit(*source, unit))
                 {
                     all_staged = false;
                     continue;
                 }
                 let source = self.front_line_assignment_by_unit.get(&unit).copied();
+                if let Some(position) = r.withdrawing.get(&unit).copied() {
+                    let replaced = self.occupants_at(position).iter().any(|other| {
+                        !r.participants.contains(other)
+                            && self
+                                .unit(*other)
+                                .is_some_and(Unit::is_organised_combat_unit)
+                            && self.front_line_assignment_by_unit.get(other).copied() == source
+                            && !self.defensive_manual(*other)
+                            && self.order(*other).is_none_or(|o| {
+                                !o.status().is_active() || o.destination() == Some(position)
+                            })
+                    });
+                    if !replaced {
+                        all_staged = false;
+                        continue;
+                    }
+                    r.withdrawing.remove(&unit);
+                }
                 let safe = source.is_none_or(|source| {
                     self.coverage_donors_are_safe(source, &BTreeSet::from([unit]))
                 });
@@ -403,32 +749,84 @@ impl GameState {
                 let Some(position) = self.unit(unit).map(Unit::position) else {
                     continue;
                 };
-                let anchor = r.staging.unwrap_or(position);
-                if position.distance_to(anchor) <= 1
-                    && !self.has_hostile_adjacent(self.units[&unit].faction(), position)
+                let Some(anchor) = r.staging else {
+                    r.destinations.remove(&unit);
+                    self.clear_reserve_staging(id, unit);
+                    all_staged = false;
+                    continue;
+                };
+                let suitable = |cell| {
+                    self.reserve_rear_cell(faction, cell, &edges)
+                        && cell.distance_to(anchor)
+                            <= u64::from(crate::CommandCohesionRules::default().staging_radius)
+                };
+                if let Some(destination) = r
+                    .destinations
+                    .get(&unit)
+                    .copied()
+                    .filter(|cell| suitable(*cell))
                 {
+                    if position == destination {
+                        continue;
+                    }
+                    if self.order(unit).is_some_and(|order| {
+                        order.status().is_active()
+                            && order.status() != OrderStatus::Blocked
+                            && order
+                                .remaining_path()
+                                .iter()
+                                .all(|c| self.coverage_friendly_cell(faction, *c))
+                            && order.source()
+                                == (MovementPlanSource::OperationalReserve { formation: id })
+                            && order.destination() == Some(destination)
+                    }) {
+                        all_staged = false;
+                        continue;
+                    }
+                }
+                if suitable(position) {
+                    self.clear_reserve_staging(id, unit);
+                    r.destinations.insert(unit, position);
                     continue;
                 }
                 all_staged = false;
-                if self.orders.get(&unit).is_some_and(|o| {
-                    o.status().is_active()
-                        && o.source() == (MovementPlanSource::OperationalReserve { formation: id })
-                }) {
-                    continue;
-                }
-                let faction = self.units[&unit].faction();
+                r.destinations.remove(&unit);
+                self.clear_reserve_staging(id, unit);
                 let mut candidates = super::defensive::local_cells(
                     anchor,
                     crate::CommandCohesionRules::default().staging_radius,
                 )
                 .into_iter()
                 .filter(|c| {
-                    self.coverage_friendly_cell(faction, *c)
-                        && !self.has_hostile_adjacent(faction, *c)
+                    self.reserve_rear_cell(faction, *c, &edges)
                         && self.blocking_occupant_for(unit, *c).is_none()
+                        && self
+                            .remaining_capacity(*c, faction)
+                            .is_some_and(|capacity| {
+                                let incoming = r
+                                    .destinations
+                                    .iter()
+                                    .filter(|(other, target)| **other != unit && **target == *c)
+                                    .filter_map(|(other, _)| {
+                                        self.unit(*other).filter(|other| other.position() != *c)
+                                    })
+                                    .map(|other| other.stack_cost().value())
+                                    .sum::<u16>();
+                                self.unit(unit).is_some_and(|unit| {
+                                    capacity.value()
+                                        >= unit.stack_cost().value().saturating_add(incoming)
+                                })
+                            })
                 })
                 .collect::<Vec<_>>();
-                candidates.sort_by_key(|c| (c.distance_to(anchor), position.distance_to(*c), *c));
+                candidates.sort_by_key(|c| {
+                    (
+                        self.rear_inbound_load(unit, *c),
+                        c.distance_to(anchor),
+                        position.distance_to(*c),
+                        *c,
+                    )
+                });
                 for target in candidates
                     .into_iter()
                     .take(crate::CommandCohesionRules::default().staging_candidates)
@@ -462,6 +860,7 @@ impl GameState {
                     );
                     self.active_movement_order_ids.insert(unit);
                     self.recovery_candidates.remove(&unit);
+                    r.destinations.insert(unit, target);
                     break;
                 }
             }
@@ -476,18 +875,23 @@ impl GameState {
             } else {
                 Phase::Staging
             };
-            if r != previous {
-                r.revision = previous.revision.saturating_add(1);
-            }
-            self.register_reserve_coordinates(&r);
-            if r != previous {
-                for unit in &r.participants {
-                    if let Some(source) = self.front_line_assignment_by_unit.get(unit).copied() {
-                        self.wake_offensive_source(source);
-                    }
+            self.publish_reserve_formation(previous, r);
+        }
+    }
+
+    fn publish_reserve_formation(&mut self, previous: ReserveFormation, mut r: ReserveFormation) {
+        if r != previous {
+            self.pending_headquarters_positioning.insert(r.formation);
+            r.revision = previous.revision.saturating_add(1);
+        }
+        self.register_reserve_coordinates(&r);
+        if r != previous {
+            for unit in &r.participants {
+                if let Some(source) = self.front_line_assignment_by_unit.get(unit).copied() {
+                    self.wake_offensive_source(source);
                 }
             }
-            self.command.reserves.insert(id, r);
         }
+        self.command.reserves.insert(r.formation, r);
     }
 }

@@ -23,6 +23,26 @@ impl GameState {
             self.release_defensive_operation(source);
             return DefensiveCommandResult::Disabled(source);
         };
+        let changed_target = self.defensive.records.get(&source).is_some_and(|r| {
+            r.intent
+                .reserve_policy
+                .percentage(r.intent.posture.offensive_posture())
+                != intent
+                    .reserve_policy
+                    .percentage(intent.posture.offensive_posture())
+        });
+        if changed_target {
+            let groups = self
+                .command
+                .reserves
+                .values()
+                .filter(|r| r.automatic_source == Some(source) && r.committed.is_empty())
+                .map(|r| r.formation)
+                .collect::<Vec<_>>();
+            for group in groups {
+                self.set_reserve_formation(faction, owner, group, false);
+            }
+        }
         if let Some(record) = self.defensive.records.get_mut(&source) {
             if record.intent != intent {
                 record.intent = intent;
@@ -48,6 +68,8 @@ impl GameState {
                     intent,
                     participants,
                     reserves: BTreeMap::new(),
+                    surplus: BTreeMap::new(),
+                    rear_holds: BTreeMap::new(),
                     threats: BTreeMap::new(),
                     responses: BTreeMap::new(),
                     active_responses: BTreeSet::new(),
@@ -67,11 +89,27 @@ impl GameState {
                 },
             );
         }
+        if let Some(mut record) = self.defensive.records.get(&source).cloned() {
+            self.select_defensive_reserve_formations(&mut record);
+            self.defensive.records.insert(source, record);
+        }
         self.defensive.pending.insert(source);
         DefensiveCommandResult::Updated(source)
     }
 
     pub(super) fn release_defensive_operation(&mut self, source: FrontLineOrderId) {
+        let groups = self
+            .command
+            .reserves
+            .values()
+            .filter(|r| r.automatic_source == Some(source))
+            .map(|r| (r.owner, r.formation))
+            .collect::<Vec<_>>();
+        for (owner, group) in groups {
+            if let Some(faction) = self.oob.formation(owner).map(FormationRecord::faction) {
+                self.set_reserve_formation(faction, owner, group, false);
+            }
+        }
         if let Some(record) = self.defensive.records.remove(&source) {
             for response in record.responses.values() {
                 if let Some(id) = response.offensive_plan.filter(|id| {
@@ -246,6 +284,21 @@ impl GameState {
         unit: UnitId,
         target: MicroHexCoord,
     ) -> bool {
+        self.defensive_move_with_horizon(
+            record,
+            unit,
+            target,
+            record.intent.posture.rules().route_horizon_ticks,
+        )
+    }
+
+    fn defensive_move_with_horizon(
+        &mut self,
+        record: &DefensiveOperation,
+        unit: UnitId,
+        target: MicroHexCoord,
+        horizon_ticks: u32,
+    ) -> bool {
         if !self.defensive_available(record, unit) {
             return false;
         }
@@ -273,7 +326,7 @@ impl GameState {
             unit,
             position,
             target,
-            TravelTicks::new(u64::from(record.intent.posture.rules().route_horizon_ticks)),
+            TravelTicks::new(u64::from(horizon_ticks)),
         ) else {
             return false;
         };
@@ -462,6 +515,22 @@ impl GameState {
                 .reserves
                 .keys()
                 .copied()
+                .chain(
+                    self.command
+                        .reserves
+                        .values()
+                        .filter(|r| r.owner == record.owner)
+                        .flat_map(|r| {
+                            r.participants
+                                .iter()
+                                .filter(|id| {
+                                    !r.committed.contains(id) && !r.withdrawing.contains_key(id)
+                                })
+                                .copied()
+                        }),
+                )
+                .collect::<BTreeSet<_>>()
+                .into_iter()
                 .filter(|id| self.defensive_available(&record, *id))
                 .map(|id| u64::from(aggregate_combat_value(&self.units, &[id], false)))
                 .sum();
@@ -495,6 +564,7 @@ impl GameState {
                     .flat_map(|u| local_cells(u.position(), 1)),
             )
             .chain(record.losses.keys().flat_map(|c| local_cells(*c, 2)))
+            .chain(self.pending_reserve_route_cells(record))
             .filter(|c| self.map.get(*c).is_some())
             .collect::<BTreeSet<_>>();
         let units = cells
@@ -582,6 +652,7 @@ impl GameState {
                     .flat_map(|u| local_cells(u.position(), 1)),
             )
             .chain(record.losses.keys().flat_map(|c| local_cells(*c, 2)))
+            .chain(self.pending_reserve_route_cells(record))
             .filter(|cell| self.map.get(*cell).is_some())
             .collect::<BTreeSet<_>>();
         for cell in &cells {
@@ -633,6 +704,41 @@ impl GameState {
                 .or_default()
                 .insert(record.source);
         }
+    }
+
+    /// A failed staging attempt has no admitted path. Both retained input
+    /// equality and coordinate wakeups must cover the bounded route search,
+    /// including one neighbour beyond its maximum affordable edge count.
+    fn pending_reserve_route_cells(&self, record: &DefensiveOperation) -> Vec<MicroHexCoord> {
+        let horizon = record.intent.posture.rules().reserve_staging_route_ticks;
+        record
+            .reserves
+            .values()
+            .chain(record.surplus.values())
+            .filter(|reserve| {
+                reserve.destination.is_none() && self.defensive_available(record, reserve.unit)
+            })
+            .filter_map(|reserve| self.unit(reserve.unit))
+            .flat_map(|unit| {
+                let minimum = [
+                    ech_core::TerrainClass::Plains,
+                    ech_core::TerrainClass::Hills,
+                    ech_core::TerrainClass::Mountains,
+                ]
+                .into_iter()
+                .map(|terrain| {
+                    unit.movement_profile()
+                        .terrain_entry_duration(terrain)
+                        .value()
+                })
+                .min()
+                .unwrap_or(1)
+                .max(1);
+                // Elevation and contact friction only increase actual entry cost.
+                let radius = (u64::from(horizon) / minimum + 1).min(u64::from(u32::MAX)) as u32;
+                local_cells(unit.position(), radius)
+            })
+            .collect()
     }
 
     fn assess_defensive_threats(
@@ -809,6 +915,8 @@ impl GameState {
         topology: &crate::EffectiveFrontageTopology,
         now: u64,
     ) {
+        self.select_defensive_reserve_formations(record);
+        let previous_reserves = record.reserves.keys().copied().collect::<BTreeSet<_>>();
         record.reserves.retain(|id, reserve| {
             if !record.participants.contains(id)
                 || !self.unit(*id).is_some_and(Unit::is_organised_combat_unit)
@@ -823,6 +931,12 @@ impl GameState {
                 false
             }
         });
+        for removed in previous_reserves
+            .into_iter()
+            .filter(|unit| !record.reserves.contains_key(unit))
+        {
+            self.clear_defensive_movement(record.source, removed);
+        }
         let total: u64 = record
             .participants
             .iter()
@@ -834,11 +948,24 @@ impl GameState {
             .reserve_policy
             .percentage(record.intent.posture.offensive_posture());
         record.reserve_target_power = total * u64::from(percent) / 100;
-        let mut selected: u64 = record
+        let formation_units = self
+            .command
             .reserves
-            .keys()
+            .values()
+            .filter(|r| r.owner == record.owner)
+            .flat_map(|r| r.participants.iter().copied())
+            .filter(|id| record.participants.contains(id))
+            .collect::<BTreeSet<_>>();
+        let formation_power: u64 = formation_units
+            .iter()
             .map(|id| u64::from(aggregate_combat_value(&self.units, &[*id], false)))
             .sum();
+        let mut selected: u64 = formation_power
+            + record
+                .reserves
+                .keys()
+                .map(|id| u64::from(aggregate_combat_value(&self.units, &[*id], false)))
+                .sum::<u64>();
         let crisis = self
             .derive_frontage_coverage(record.source, Some(record), &BTreeSet::new())
             .is_some_and(|o| o.windows.iter().any(|w| w.present_power < w.required_power))
@@ -870,6 +997,9 @@ impl GameState {
                 self.clear_defensive_movement(record.source, *id);
                 self.mark_assigned_front_line_pending(*id);
             }
+            for id in std::mem::take(&mut record.surplus).keys() {
+                self.clear_defensive_movement(record.source, *id);
+            }
             return;
         }
         if !crisis
@@ -882,10 +1012,21 @@ impl GameState {
                 .copied()
                 .filter(|id| {
                     !record.reserves.contains_key(id)
-                        && !self.coherent_reserve_holds(*id)
+                        && !self.command.reserve_by_unit.contains_key(id)
                         && self.defensive_available(record, *id)
                 })
                 .collect::<Vec<_>>();
+            let parent = |id: UnitId| {
+                self.oob
+                    .battalion_formation_for_unit(id)
+                    .and_then(|leaf| self.oob.effective_parent(leaf.id(), self.clock.elapsed()))
+                    .map(FormationRecord::id)
+            };
+            let retained_parents = record
+                .reserves
+                .keys()
+                .filter_map(|id| parent(*id))
+                .collect::<BTreeSet<_>>();
             candidates.sort_by_key(|id| {
                 let distance = self.unit(*id).map_or(0, |u| {
                     topology
@@ -896,7 +1037,13 @@ impl GameState {
                         .min()
                         .unwrap_or(0)
                 });
-                (Reverse(distance), *id)
+                let formation = parent(*id);
+                (
+                    formation.is_none_or(|f| !retained_parents.contains(&f)),
+                    formation,
+                    Reverse(distance),
+                    *id,
+                )
             });
             let required = topology
                 .components
@@ -914,9 +1061,10 @@ impl GameState {
                 .count();
             for id in candidates {
                 let power = u64::from(aggregate_combat_value(&self.units, &[id], false));
-                if record.reserves.len() >= usable.saturating_sub(required)
+                if record.reserves.len() + formation_units.len() >= usable.saturating_sub(required)
                     || selected >= record.reserve_target_power
-                    || selected + power > record.reserve_target_power + total / 10
+                    || selected + power > record.reserve_target_power + (total / 10).min(power)
+                    || (formation_power > 0 && selected + power > record.reserve_target_power)
                 {
                     continue;
                 }
@@ -944,26 +1092,221 @@ impl GameState {
                 selected += power;
             }
         }
-        for id in record.reserves.keys().copied().collect::<Vec<_>>() {
+        let assigned = self
+            .front_line_order(record.source)
+            .into_iter()
+            .flat_map(|line| line.deployment().assignments().iter().map(|a| a.unit_id()))
+            .collect::<BTreeSet<_>>();
+        let old_surplus = std::mem::take(&mut record.surplus);
+        record.rear_holds.clear();
+        for id in record.participants.iter().copied() {
+            let exclusion = if self.defensive_manual(id) {
+                Some(RearStagingHold::ProtectedOrder)
+            } else if !self.unit(id).is_some_and(Unit::is_organised_combat_unit) {
+                Some(RearStagingHold::Recovery)
+            } else if !self.reserve_authority_permits(record.owner, id) {
+                Some(RearStagingHold::Authority)
+            } else if record.retained_until.contains_key(&id) {
+                Some(RearStagingHold::Reintegration)
+            } else if self.engagement_for_unit(id).is_some()
+                || record.missions.contains_key(&id)
+                || self.fallback_holds_unit(record.source, id)
+                || record.coverage_assignments.contains_key(&id)
+            {
+                Some(RearStagingHold::Commitment)
+            } else {
+                None
+            };
+            if let Some(reason) = exclusion {
+                record.rear_holds.insert(id, reason);
+            }
+            if assigned.contains(&id)
+                || record.reserves.contains_key(&id)
+                || self.command.reserve_by_unit.contains_key(&id)
+                || self.fallback_holds_unit(record.source, id)
+                || crisis
+                || !self.defensive_available(record, id)
+                || record.coverage_assignments.contains_key(&id)
+                || !self.coverage_removal_safe(record.source, Some(record), &BTreeSet::from([id]))
+            {
+                if !assigned.contains(&id)
+                    && exclusion.is_none()
+                    && !self.command.reserve_by_unit.contains_key(&id)
+                    && !record.reserves.contains_key(&id)
+                {
+                    record.rear_holds.insert(id, RearStagingHold::Replacement);
+                }
+                continue;
+            }
+            if let Some(unit) = self.unit(id)
+                && self.physical_component_contains(record.source, id, unit.position())
+                && !self.occupants_at(unit.position()).iter().any(|other| {
+                    *other != id
+                        && !record.reserves.contains_key(other)
+                        && !self.physical_reserve_candidate(record.source, *other)
+                        && self.front_line_assignment_by_unit.get(other) == Some(&record.source)
+                        && self
+                            .unit(*other)
+                            .is_some_and(Unit::is_organised_combat_unit)
+                        && !self.defensive_manual(*other)
+                        && self.order(*other).is_none_or(|o| {
+                            !o.status().is_active() || o.destination() == Some(unit.position())
+                        })
+                })
+            {
+                record.rear_holds.insert(id, RearStagingHold::Replacement);
+                continue;
+            }
+            if let (Some(component), Some(unit)) =
+                (topology.responsibilities.get(&id), self.unit(id))
+            {
+                let mut rear = old_surplus.get(&id).cloned().unwrap_or(DefensiveReserve {
+                    unit: id,
+                    component: *component,
+                    anchor: unit.position(),
+                    destination: None,
+                });
+                rear.component = *component;
+                record.surplus.insert(id, rear);
+            }
+        }
+        for id in old_surplus
+            .keys()
+            .filter(|id| !record.surplus.contains_key(id))
+        {
+            self.clear_defensive_movement(record.source, *id);
+        }
+        for id in record
+            .reserves
+            .keys()
+            .chain(record.surplus.keys())
+            .copied()
+            .collect::<Vec<_>>()
+        {
             if !self.defensive_available(record, id) {
                 continue;
             }
-            let Some(reserve) = record.reserves.get(&id).cloned() else {
+            // Orders admitted earlier in this batch count as departures. A
+            // physically present surplus holder waits for its replacement.
+            if record.surplus.contains_key(&id)
+                && let Some(unit) = self.unit(id)
+                && self.physical_component_contains(record.source, id, unit.position())
+                && !self.occupants_at(unit.position()).iter().any(|other| {
+                    *other != id
+                        && !record.reserves.contains_key(other)
+                        && !self.physical_reserve_candidate(record.source, *other)
+                        && self.front_line_assignment_by_unit.get(other) == Some(&record.source)
+                        && self
+                            .unit(*other)
+                            .is_some_and(Unit::is_organised_combat_unit)
+                        && !self.defensive_manual(*other)
+                        && self.order(*other).is_none_or(|o| {
+                            !o.status().is_active() || o.destination() == Some(unit.position())
+                        })
+                })
+            {
+                record.rear_holds.insert(id, RearStagingHold::Replacement);
+                continue;
+            }
+            let Some(reserve) = record
+                .reserves
+                .get(&id)
+                .or_else(|| record.surplus.get(&id))
+                .cloned()
+            else {
                 continue;
             };
+            let Some(component) = topology.component(reserve.component) else {
+                continue;
+            };
+            let completed_fallback = self
+                .fallback_for_source(record.source)
+                .filter(|plan| plan.phase == crate::FallbackPhase::Complete);
+            // Withdrawal may turn a previously surplus reserve into the sole
+            // holder of an established rear slot. Revalidate that retained duty
+            // before allowing ordinary reserve staging to take it away.
+            if completed_fallback.is_some_and(|plan| {
+                self.unit(id)
+                    .is_some_and(|unit| plan.cells.contains(&unit.position()))
+            }) && !self.defensive_safe_donor(record, id, topology)
+            {
+                record.reserves.remove(&id);
+                record.surplus.remove(&id);
+                self.clear_defensive_movement(record.source, id);
+                self.mark_assigned_front_line_pending(id);
+                continue;
+            }
+            // Responsibility follows the committed component/sector, never the
+            // coordinate where a surplus battalion happened to become reserve.
+            let positions = if completed_fallback.is_some() {
+                self.defensive_positions(record.source, component)
+            } else {
+                topology
+                    .sectors
+                    .iter()
+                    .find(|sector| {
+                        sector.component == reserve.component && sector.units.contains(&id)
+                    })
+                    .map_or_else(
+                        || self.defensive_positions(record.source, component),
+                        |sector| sector.positions.clone(),
+                    )
+            };
+            let Some(anchor) = positions
+                .iter()
+                .copied()
+                .min_by_key(|cell| (cell.distance_to(reserve.anchor), *cell))
+            else {
+                continue;
+            };
+            if let Some(retained) = record
+                .reserves
+                .get_mut(&id)
+                .or_else(|| record.surplus.get_mut(&id))
+            {
+                retained.anchor = anchor;
+            }
             let Some(unit) = self.unit(id) else {
                 continue;
             };
             let position = unit.position();
             let rear = |cell| {
-                self.control_at(cell) == Some(TerritorialControl::Controlled(record.faction))
+                self.coverage_friendly_cell(record.faction, cell)
+                    && !self.has_hostile_adjacent(record.faction, cell)
+                    && positions
+                        .iter()
+                        .map(|front| cell.distance_to(*front))
+                        .min()
+                        .is_some_and(|distance| {
+                            distance > 0
+                                && distance
+                                    <= record.intent.posture.rules().reserve_acceptable_distance
+                        })
+                    && positions.iter().map(|front| cell.distance_to(*front)).min()
+                        < component
+                            .edges
+                            .iter()
+                            .map(|edge| cell.distance_to(edge.opposing()))
+                            .min()
                     && local_cells(cell, 1).iter().all(|c| {
                         self.control_at(*c).is_none_or(|control| {
                             control == TerritorialControl::Controlled(record.faction)
                         })
                     })
             };
-            if rear(position) && position.distance_to(reserve.anchor) <= 4 {
+            if rear(position)
+                && reserve
+                    .destination
+                    .is_none_or(|cell| cell == position || !rear(cell))
+            {
+                self.clear_defensive_movement(record.source, id);
+                if let Some(retained) = record
+                    .reserves
+                    .get_mut(&id)
+                    .or_else(|| record.surplus.get_mut(&id))
+                {
+                    retained.destination = Some(position);
+                }
                 continue;
             }
             if reserve.destination.is_some_and(|cell| {
@@ -975,18 +1318,42 @@ impl GameState {
             }) {
                 continue;
             }
-            let mut candidates = local_cells(reserve.anchor, 3)
-                .into_iter()
-                .filter(|cell| {
-                    rear(*cell)
-                        && self.map.get(*cell).is_some_and(|t| t.is_traversable())
-                        && self.blocking_occupant_for(id, *cell).is_none()
-                })
-                .collect::<Vec<_>>();
+            let mut candidates =
+                local_cells(anchor, record.intent.posture.rules().reserve_staging_radius)
+                    .into_iter()
+                    .filter(|cell| {
+                        rear(*cell)
+                            && self.map.get(*cell).is_some_and(|t| t.is_traversable())
+                            && self.blocking_occupant_for(id, *cell).is_none()
+                    })
+                    .collect::<Vec<_>>();
+            self.clear_defensive_movement(record.source, id);
+            if let Some(retained) = record
+                .reserves
+                .get_mut(&id)
+                .or_else(|| record.surplus.get_mut(&id))
+            {
+                retained.destination = None;
+            }
             candidates.sort_by_key(|cell| {
                 (
+                    if record.surplus.contains_key(&id) {
+                        self.rear_inbound_load(id, *cell)
+                    } else {
+                        0
+                    },
+                    if record.surplus.contains_key(&id) {
+                        positions
+                            .iter()
+                            .map(|p| p.distance_to(*cell))
+                            .min()
+                            .unwrap_or(0)
+                            .abs_diff(2)
+                    } else {
+                        0
+                    },
                     position.distance_to(*cell),
-                    cell.distance_to(reserve.anchor),
+                    cell.distance_to(anchor),
                     *cell,
                 )
             });
@@ -994,8 +1361,17 @@ impl GameState {
                 .into_iter()
                 .take(record.intent.posture.rules().candidate_limit)
             {
-                if self.defensive_move(record, id, cell) {
-                    if let Some(reserve) = record.reserves.get_mut(&id) {
+                if self.defensive_move_with_horizon(
+                    record,
+                    id,
+                    cell,
+                    record.intent.posture.rules().reserve_staging_route_ticks,
+                ) {
+                    if let Some(reserve) = record
+                        .reserves
+                        .get_mut(&id)
+                        .or_else(|| record.surplus.get_mut(&id))
+                    {
                         reserve.destination = Some(cell);
                     }
                     break;

@@ -1,4 +1,4 @@
-//! Stable reserve selection; no rear-area or hostile staging planner.
+//! Stable reserve selection and bounded, friendly-only rear staging.
 use super::*;
 use crate::offensive::{OffensivePlan, OffensivePlannerInputs};
 use crate::offensive_reserves::{ReserveCandidateInput, ReserveSelectionInputs};
@@ -8,6 +8,38 @@ use crate::{
 };
 
 impl GameState {
+    pub(super) fn offensive_reserve_staging_cells(
+        &self,
+        plan: &OffensivePlan,
+        execution: &OffensiveExecution,
+    ) -> BTreeSet<MicroHexCoord> {
+        if execution.reserves.selected.is_empty() {
+            return BTreeSet::new();
+        }
+        let radius = execution
+            .posture
+            .operational_rules()
+            .reserve_staging_radius
+            .saturating_add(1);
+        self.committed_frontage_topology(plan.source)
+            .and_then(|topology| {
+                topology
+                    .primary
+                    .filter(|id| Some(*id) == plan.source_component)
+                    .and_then(|id| topology.component(id))
+            })
+            .into_iter()
+            .flat_map(|component| component.edges.iter())
+            .flat_map(|edge| super::defensive::local_cells(edge.friendly(), radius))
+            .chain(execution.reserves.selected.iter().flat_map(|id| {
+                self.order(*id)
+                    .into_iter()
+                    .flat_map(|order| order.remaining_path().iter().copied())
+            }))
+            .filter(|cell| self.map.get(*cell).is_some())
+            .collect()
+    }
+
     pub(crate) fn set_offensive_reserve_policy(
         &mut self,
         faction: FactionId,
@@ -81,64 +113,77 @@ impl GameState {
             .committed_effective_front_line_result(plan.source)
             .and_then(crate::EffectiveFrontLineResult::edges)
             .unwrap_or_default();
-        let candidates = execution
-            .participants
-            .iter()
-            .zip(&planner.units)
-            .map(|(p, input)| {
-                let eligible = !self.coherent_reserve_holds(p.unit_id)
-                    && self.reserve_authority_permits(plan.owner, p.unit_id)
-                    && input.member
-                    && input.organised
-                    && !matches!(
-                        p.status,
-                        crate::OffensiveParticipantStatus::Removed
-                            | crate::OffensiveParticipantStatus::Failed
-                    )
-                    && !self.has_offensive_manual_override(plan.id, p.unit_id);
-                let near_responsibility = input.position.is_some_and(|position| {
-                    p.lane.contains(&position)
-                        && self.control_at(position)
-                            == Some(TerritorialControl::Controlled(plan.faction))
-                        && edges
-                            .iter()
-                            .filter(|edge| p.lane.contains(&edge.friendly()))
-                            .any(|edge| {
-                                position.distance_to(edge.friendly())
-                                    <= execution
-                                        .posture
-                                        .operational_rules()
-                                        .maximum_reserve_front_distance
-                            })
-                });
-                ReserveCandidateInput {
-                    unit: p.unit_id,
-                    eligible,
-                    committed: execution.breakthroughs.is_committed(p.unit_id)
-                        || execution.breakthroughs.is_halted(p.unit_id),
-                    selectable: eligible
-                        && !execution.safety.holds.contains_key(&p.unit_id)
-                        && !execution
-                            .local_tasks
-                            .active
-                            .values()
-                            .any(|task| task.participants.contains(&p.unit_id))
-                        && !execution.local_tasks.rejoin_cells.contains_key(&p.unit_id)
-                        && !execution
-                            .breakthroughs
-                            .commitments
-                            .get(&p.unit_id)
-                            .is_some_and(|commitment| {
-                                commitment.state == crate::OffensiveExploitationState::Released
-                            })
-                        && near_responsibility
-                        && input.engagement.is_none()
-                        && !input.intent.is_some_and(|(_, status)| status.is_active())
-                        && !input.movement.is_some_and(|(_, status)| status.is_active()),
-                    position: input.position,
-                }
-            })
-            .collect::<Vec<_>>();
+        let candidates =
+            execution
+                .participants
+                .iter()
+                .zip(&planner.units)
+                .map(|(p, input)| {
+                    let eligible = !self.coherent_reserve_holds(p.unit_id)
+                        && self.reserve_authority_permits(plan.owner, p.unit_id)
+                        && input.member
+                        && input.organised
+                        && !matches!(
+                            p.status,
+                            crate::OffensiveParticipantStatus::Removed
+                                | crate::OffensiveParticipantStatus::Failed
+                        )
+                        && !self.has_offensive_manual_override(plan.id, p.unit_id);
+                    let near_responsibility = input.position.is_some_and(|position| {
+                        p.lane.contains(&position)
+                            && self.control_at(position)
+                                == Some(TerritorialControl::Controlled(plan.faction))
+                            && edges
+                                .iter()
+                                .filter(|edge| p.lane.contains(&edge.friendly()))
+                                .any(|edge| {
+                                    position.distance_to(edge.friendly())
+                                        <= execution
+                                            .posture
+                                            .operational_rules()
+                                            .maximum_reserve_front_distance
+                                })
+                    });
+                    ReserveCandidateInput {
+                        unit: p.unit_id,
+                        eligible,
+                        committed: execution.breakthroughs.is_committed(p.unit_id)
+                            || execution.breakthroughs.is_halted(p.unit_id),
+                        selectable: eligible
+                            && !execution.safety.holds.contains_key(&p.unit_id)
+                            && !execution
+                                .local_tasks
+                                .active
+                                .values()
+                                .any(|task| task.participants.contains(&p.unit_id))
+                            && !execution.local_tasks.rejoin_cells.contains_key(&p.unit_id)
+                            && !execution
+                                .breakthroughs
+                                .commitments
+                                .get(&p.unit_id)
+                                .is_some_and(|commitment| {
+                                    commitment.state == crate::OffensiveExploitationState::Released
+                                })
+                            && (near_responsibility
+                                || execution.reserves.selected.contains(&p.unit_id))
+                            && input.engagement.is_none()
+                            && !input.intent.is_some_and(|(_, status)| status.is_active())
+                            && (!input.movement.is_some_and(|(_, status)| status.is_active())
+                                || execution.reserves.staging.get(&p.unit_id).is_some_and(
+                                    |target| {
+                                        self.order(p.unit_id).is_some_and(|order| {
+                                            order.source()
+                                                == (MovementPlanSource::OffensivePlan {
+                                                    plan_id: plan.id,
+                                                })
+                                                && order.destination() == Some(*target)
+                                        })
+                                    },
+                                )),
+                        position: input.position,
+                    }
+                })
+                .collect::<Vec<_>>();
         ReserveSelectionInputs {
             policy: execution.reserve_policy,
             posture: execution.posture,
@@ -217,6 +262,207 @@ impl GameState {
             execution.reserves.target = target;
             execution.reserves.revision = execution.reserves.revision.saturating_add(1);
         }
+        execution
+            .reserves
+            .staging
+            .retain(|unit, _| execution.reserves.selected.contains(unit));
         execution.reserves.last_inputs = Some(inputs);
+    }
+
+    /// A reserve's supporting position follows its current local source sector.
+    /// This never creates contact intents or consumes an exploitation depth budget.
+    pub(super) fn stage_offensive_reserves(
+        &mut self,
+        plan: &OffensivePlan,
+        execution: &mut OffensiveExecution,
+        protected: &BTreeSet<UnitId>,
+    ) -> BTreeSet<UnitId> {
+        let mut handled = BTreeSet::new();
+        let rules = execution.posture.operational_rules();
+        let topology = self.committed_frontage_topology(plan.source).cloned();
+        let edges = topology
+            .as_ref()
+            .and_then(|topology| {
+                topology
+                    .primary
+                    .filter(|id| Some(*id) == plan.source_component)
+                    .and_then(|id| topology.component(id))
+            })
+            .map(|component| component.edges.clone())
+            .unwrap_or_default();
+        for participant in &mut execution.participants {
+            let id = participant.unit_id;
+            if !execution.reserves.selected.contains(&id)
+                || protected.contains(&id)
+                || execution.breakthroughs.is_committed(id)
+                || execution.breakthroughs.is_halted(id)
+                || self.has_offensive_manual_override(plan.id, id)
+                || self.engagement_for_unit(id).is_some()
+                || !self.offensive_ready(id, execution.posture)
+                || matches!(
+                    participant.status,
+                    crate::OffensiveParticipantStatus::Failed
+                        | crate::OffensiveParticipantStatus::Removed
+                )
+            {
+                continue;
+            }
+            let Some(unit) = self.unit(id) else { continue };
+            let position = unit.position();
+            let sector = topology.as_ref().and_then(|topology| {
+                topology.sectors.iter().find(|sector| {
+                    sector.formation == participant.responsibility
+                        && Some(sector.component) == plan.source_component
+                })
+            });
+            let edges = edges
+                .iter()
+                .filter(|edge| {
+                    sector.is_none_or(|sector| sector.positions.contains(&edge.friendly()))
+                })
+                .collect::<Vec<_>>();
+            let nearest = edges
+                .iter()
+                .map(|edge| edge.friendly().distance_to(participant.source_anchor))
+                .min();
+            let local = edges
+                .iter()
+                .filter(|edge| {
+                    participant.lane.contains(&edge.friendly())
+                        || Some(edge.friendly().distance_to(participant.source_anchor)) == nearest
+                })
+                .collect::<Vec<_>>();
+            let rear = |cell: MicroHexCoord| {
+                self.control_at(cell) == Some(TerritorialControl::Controlled(plan.faction))
+                    && self.map.get(cell).is_some_and(|tile| tile.is_traversable())
+                    && !self.coordinate_has_hostile_occupant_for(id, cell)
+                    && local
+                        .iter()
+                        .map(|edge| cell.distance_to(edge.friendly()))
+                        .min()
+                        .is_some_and(|distance| {
+                            distance > 0 && distance <= rules.maximum_reserve_front_distance
+                        })
+                    && local
+                        .iter()
+                        .map(|edge| cell.distance_to(edge.friendly()))
+                        .min()
+                        < local
+                            .iter()
+                            .map(|edge| cell.distance_to(edge.opposing()))
+                            .min()
+                    && cell.checked_neighbours().is_some_and(|neighbours| {
+                        neighbours.iter().all(|neighbour| {
+                            self.control_at(*neighbour).is_none_or(|control| {
+                                control == TerritorialControl::Controlled(plan.faction)
+                            })
+                        })
+                    })
+            };
+            let retained = execution
+                .reserves
+                .staging
+                .get(&id)
+                .copied()
+                .filter(|cell| rear(*cell) && self.blocking_occupant_for(id, *cell).is_none());
+            let owned_active = self.order(id).is_some_and(|order| {
+                order.status().is_active()
+                    && order.status() != OrderStatus::Blocked
+                    && order.source() == (MovementPlanSource::OffensivePlan { plan_id: plan.id })
+                    && order.destination() == retained
+                    && order.remaining_path().iter().all(|cell| {
+                        *cell == position
+                            || self.control_at(*cell)
+                                == Some(TerritorialControl::Controlled(plan.faction))
+                    })
+            });
+            let mut destination = None;
+            if owned_active {
+                destination = retained;
+            } else if rear(position) && retained.is_none_or(|target| target == position) {
+                if self.order(id).is_some_and(|order| {
+                    order.status().is_active()
+                        && order.source()
+                            == (MovementPlanSource::OffensivePlan { plan_id: plan.id })
+                        && execution.reserves.staging.contains_key(&id)
+                }) {
+                    self.clear_order_for_engagement(id);
+                }
+                destination = Some(position);
+            } else {
+                let mut candidates = local
+                    .iter()
+                    .flat_map(|edge| {
+                        super::defensive::local_cells(edge.friendly(), rules.reserve_staging_radius)
+                    })
+                    .filter(|cell| rear(*cell) && self.blocking_occupant_for(id, *cell).is_none())
+                    .collect::<Vec<_>>();
+                candidates.sort_by_key(|cell| {
+                    (Some(*cell) != retained, position.distance_to(*cell), *cell)
+                });
+                candidates.dedup();
+                for target in candidates
+                    .into_iter()
+                    .take(crate::DefensivePosture::default().rules().candidate_limit)
+                {
+                    self.record_work(crate::WorkMetric::OffensivePathRequests, 1);
+                    let Ok(RoutePlan::Found(route)) = crate::movement::plan_friendly_route_from(
+                        self,
+                        id,
+                        position,
+                        target,
+                        TravelTicks::new(u64::from(
+                            crate::DefensivePosture::default()
+                                .rules()
+                                .route_horizon_ticks,
+                        )),
+                    ) else {
+                        continue;
+                    };
+                    let revision = self
+                        .order(id)
+                        .map_or(1, |order| order.revision().saturating_add(1));
+                    self.orders.insert(
+                        id,
+                        MovementOrder::new(
+                            id,
+                            target,
+                            route,
+                            self.clock.elapsed(),
+                            revision,
+                            UnitEntryCause::FrontlineDeployment,
+                            MovementPlanSource::OffensivePlan { plan_id: plan.id },
+                        ),
+                    );
+                    self.active_movement_order_ids.insert(id);
+                    self.recovery_candidates.remove(&id);
+                    destination = Some(target);
+                    break;
+                }
+            }
+            if let Some(destination) = destination {
+                if execution.reserves.staging.insert(id, destination) != Some(destination) {
+                    execution.reserves.revision = execution.reserves.revision.saturating_add(1);
+                }
+            } else {
+                if self.orders.get(&id).is_some_and(|order| {
+                    order.status().is_active()
+                        && order.source()
+                            == (MovementPlanSource::OffensivePlan { plan_id: plan.id })
+                        && execution.reserves.staging.contains_key(&id)
+                }) {
+                    self.clear_order_for_engagement(id);
+                }
+                execution.reserves.staging.remove(&id);
+            }
+            participant.decision = crate::OffensiveLocalDecision {
+                role: crate::OffensiveLocalRole::Reserve,
+                reason: crate::OffensiveDecisionReason::OperationalReserve,
+                ..Default::default()
+            };
+            participant.status = crate::OffensiveParticipantStatus::Stalled;
+            handled.insert(id);
+        }
+        handled
     }
 }

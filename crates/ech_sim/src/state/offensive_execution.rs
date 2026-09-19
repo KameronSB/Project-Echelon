@@ -433,6 +433,7 @@ impl GameState {
                 });
                 if complete {
                     execution.reserves.selected.clear();
+                    execution.reserves.staging.clear();
                     execution.reserves.target = 0;
                     execution.reserves.last_inputs = None;
                 }
@@ -565,9 +566,11 @@ impl GameState {
         for id in &self.offensive.active {
             if let Some(plan) = self.offensive.records.get(id) {
                 let operational_cells = plan.execution.breakthroughs.watched_cells();
+                let staging_cells = self.offensive_reserve_staging_cells(plan, &plan.execution);
                 if coordinates
                     .iter()
                     .any(|cell| operational_cells.contains(cell))
+                    || coordinates.iter().any(|cell| staging_cells.contains(cell))
                     || self.enemy_handling_wakes_at(&plan.execution, coordinates)
                     || plan.execution.safety.holds.keys().any(|unit| {
                         self.orders.get(unit).is_some_and(|o| {

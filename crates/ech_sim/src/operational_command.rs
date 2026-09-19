@@ -188,12 +188,20 @@ pub enum ReserveFormationState {
 /// Explicit membership snapshot and ownership prevent ancestor/descendant borrowing.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ReserveFormation {
+    /// Automatic designation belongs to this admitted defensive source snapshot.
+    #[serde(default)]
+    pub automatic_source: Option<crate::FrontLineOrderId>,
+    /// Occupied frontage retained until a physical replacement has arrived.
+    #[serde(default)]
+    pub withdrawing: BTreeMap<UnitId, MicroHexCoord>,
     pub owner: FormationId,
     pub formation: FormationId,
     pub participants: BTreeSet<UnitId>,
     pub committed: BTreeSet<UnitId>,
     pub manual_units: BTreeSet<UnitId>,
     pub staging: Option<MicroHexCoord>,
+    /// Exact admitted staging destinations survive route completion for factual arrival reads.
+    pub destinations: BTreeMap<UnitId, MicroHexCoord>,
     pub state: ReserveFormationState,
     pub retain_until: u64,
     pub revision: u64,
@@ -265,17 +273,23 @@ pub struct CommandCohesionRules {
     pub staging_radius: u32,
     pub staging_candidates: usize,
     pub staging_route_ticks: u64,
+    pub staging_front_radius: u32,
+    pub staging_desired_distance: u64,
+    pub staging_acceptable_distance: u64,
     pub corps_objective_radius: u64,
 }
 impl Default for CommandCohesionRules {
     fn default() -> Self {
         Self {
-            version: 1,
+            version: 2,
             formations_per_new_corps: 3,
             reserve_retention_ticks: 24,
             staging_radius: 2,
             staging_candidates: 4,
-            staging_route_ticks: 32,
+            staging_route_ticks: 128,
+            staging_front_radius: 3,
+            staging_desired_distance: 2,
+            staging_acceptable_distance: 4,
             corps_objective_radius: 2,
         }
     }
