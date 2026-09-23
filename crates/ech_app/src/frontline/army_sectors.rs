@@ -845,7 +845,6 @@ pub(super) fn position_labels(
 
 /// Native/test authoring helper: traverse exact boundary identities, then use the
 /// ordinary command validator. Never runs in normal gameplay or a planner.
-#[cfg(any(test, debug_assertions))]
 pub(crate) fn verification_frontage(state: &ech_sim::GameState) -> Vec<FrontLineEdge> {
     let boundary = state.territorial_boundary(FactionId::SideA);
     let mut incident = BTreeMap::<BoundaryEndpoint, Vec<usize>>::new();

@@ -27,6 +27,7 @@ mod selection;
 mod session;
 mod simulation;
 mod terrain;
+mod timing_capture;
 mod toolbar;
 mod ui_theme;
 mod units;
@@ -77,5 +78,6 @@ fn main() {
         .add_plugins(defensive::DefensivePresentationPlugin)
         .add_plugins(diagnostics::WorkDiagnosticsPlugin)
         .add_plugins(battle_probe::BattleProbePlugin)
+        .add_plugins(timing_capture::TimingCapturePlugin)
         .run();
 }

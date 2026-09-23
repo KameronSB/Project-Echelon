@@ -755,14 +755,46 @@ fn advance_simulation_clock(
     mut control: ResMut<ClockControl>,
     mut simulation: ResMut<SimulationResource>,
     mut invalidations: Option<ResMut<PresentationInvalidations>>,
+    mut timing: Option<ResMut<crate::timing_capture::TimingCapture>>,
 ) {
+    let batch_started = timing.as_deref_mut().and_then(|capture| {
+        capture.begin_driver(
+            control.is_paused(),
+            control.speed(),
+            simulation.clock().elapsed().value(),
+        )
+    });
     let delta_ns = time.delta().as_nanos();
     let (ticks, new_accumulator) = simulation_ticks_for_frame(&control, delta_ns);
     for _ in 0..ticks {
+        let tick_started = batch_started.map(|_| std::time::Instant::now());
         let outcome = simulation.advance_one_tick();
+        if let (Some(started), Some(capture)) = (tick_started, timing.as_deref_mut()) {
+            capture.finish_tick(started);
+        }
         if let Some(invalidations) = invalidations.as_deref_mut() {
             invalidations.mark_units(outcome.changed_units());
         }
+    }
+    if let (Some(started), Some(capture)) = (batch_started, timing.as_deref_mut()) {
+        let discarded = if control.is_paused() {
+            0
+        } else {
+            control
+                .accumulator_ns
+                .saturating_add(delta_ns)
+                .saturating_sub(
+                    u128::from(ticks)
+                        * (NS_PER_SECOND / u128::from(control.speed().ticks_per_second())),
+                )
+                .saturating_sub(new_accumulator)
+        };
+        capture.finish_driver(
+            started,
+            simulation.clock().elapsed().value(),
+            new_accumulator,
+            discarded,
+        );
     }
     control.accumulator_ns = new_accumulator;
 }
@@ -771,6 +803,7 @@ fn advance_simulation_clock(
 fn update_clock_ui(
     simulation: Res<SimulationResource>,
     control: Res<ClockControl>,
+    mut timing: Option<ResMut<crate::timing_capture::TimingCapture>>,
     mut clock_widgets: ParamSet<(
         Query<&mut Text, With<ClockReadout>>,
         Query<&mut Text, With<ClockStatusReadout>>,
@@ -783,6 +816,9 @@ fn update_clock_ui(
         && text.as_str() != date_text
     {
         **text = date_text;
+        if let Some(capture) = timing.as_deref_mut() {
+            capture.clock_changed();
+        }
     }
 
     let status_text = clock_status_text(&control);
@@ -1790,5 +1826,191 @@ mod tests {
             app.world().resource::<ClockControl>().speed(),
             SpeedLevel::Five
         );
+    }
+
+    fn native_time_test_app(frame_delta: Duration) -> (App, Entity) {
+        use ech_core::{Elevation, MicroHexCoord, MicroHexMap, MicroHexTile, TerrainClass};
+        use ech_sim::{FactionId, GameState, MovementProfile, Unit, UnitId};
+
+        let mut map = MicroHexMap::new();
+        for q in -2..=1 {
+            map.insert(MicroHexTile::new(
+                MicroHexCoord::new(q, 0),
+                TerrainClass::Plains,
+                Elevation::new(0),
+                true,
+            ))
+            .expect("distinct line-map coordinates");
+        }
+        let mut state = GameState::new(map);
+        state
+            .insert_unit(Unit::new(
+                UnitId::new(1001),
+                FactionId::SideA,
+                "Clock test battalion",
+                MicroHexCoord::new(-2, 0),
+                MovementProfile::ProvisionalGround,
+            ))
+            .expect("valid line-map placement");
+        let mut app = App::new();
+        app.add_plugins(bevy::time::TimePlugin)
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(frame_delta))
+            .insert_resource(crate::simulation::SimulationResource::new(state))
+            .insert_resource(running_control(SpeedLevel::Three))
+            .init_resource::<crate::simulation::CommandQueue>()
+            .init_resource::<crate::simulation::CommandOutcome>()
+            .add_systems(PreUpdate, super::apply_queued_commands)
+            .add_systems(
+                Update,
+                (super::advance_simulation_clock, super::update_clock_ui).chain(),
+            );
+        let readout = app
+            .world_mut()
+            .spawn((super::ClockReadout, Text::new("initial")))
+            .id();
+        // Time<Real> initializes its reference instant on the first update.
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<crate::simulation::SimulationResource>()
+                .clock()
+                .elapsed(),
+            ech_sim::SimTick::ZERO
+        );
+        (app, readout)
+    }
+
+    #[test]
+    fn native_time_speed_three_batches_sequential_ticks_before_clock_refresh() {
+        use ech_sim::{CommandResult, GameCommand, UnitId};
+
+        for milliseconds in [250, 500] {
+            let frame_delta = Duration::from_millis(milliseconds);
+            let (mut app, readout) = native_time_test_app(frame_delta);
+            let mut sequential = app
+                .world()
+                .resource::<crate::simulation::SimulationResource>()
+                .state()
+                .clone();
+            let command = GameCommand::ReplaceMovementPlan {
+                unit_id: UnitId::new(1001),
+                destination: ech_core::MicroHexCoord::new(1, 0),
+            };
+            assert!(matches!(
+                sequential.apply_command(&command),
+                CommandResult::MovementPlanReplaced { .. }
+            ));
+            for _ in 0..3 {
+                sequential.advance_one_tick();
+            }
+            app.world_mut()
+                .resource_mut::<crate::simulation::CommandQueue>()
+                .push(command);
+            app.update();
+
+            assert_eq!(app.world().resource::<Time<Real>>().delta(), frame_delta);
+            assert_eq!(
+                app.world().resource::<Time>().delta(),
+                Duration::from_millis(250)
+            );
+            let simulation = app
+                .world()
+                .resource::<crate::simulation::SimulationResource>();
+            assert_eq!(simulation.clock().elapsed(), ech_sim::SimTick::new(3));
+            assert_eq!(simulation.state(), &sequential);
+            assert_eq!(
+                app.world()
+                    .get::<Text>(readout)
+                    .expect("clock readout")
+                    .as_str(),
+                "1 January 1935 - 00:45"
+            );
+            // The half-second frame loses time before the project accumulator;
+            // the retained value is only integer tick-period rounding residue.
+            assert_eq!(app.world().resource::<ClockControl>().accumulator_ns, 1);
+        }
+    }
+
+    #[test]
+    fn native_time_batches_preserve_authority_with_tick_stamped_manual_commands() {
+        use ech_core::MicroHexCoord;
+        use ech_sim::{CommandResult, GameCommand, UnitId};
+
+        fn run(frame_delta: Duration, ticks_per_frame: u64, capture: bool) -> ech_sim::GameState {
+            let (mut app, _) = native_time_test_app(frame_delta);
+            if capture {
+                app.insert_resource(crate::timing_capture::TimingCapture::for_test());
+            }
+            let unit_id = UnitId::new(1001);
+            for tick in (0..18).step_by(ticks_per_frame as usize) {
+                assert_eq!(
+                    app.world()
+                        .resource::<crate::simulation::SimulationResource>()
+                        .clock()
+                        .elapsed()
+                        .value(),
+                    tick
+                );
+                let command = match tick {
+                    0 | 9 => Some(GameCommand::ReplaceMovementPlan {
+                        unit_id,
+                        destination: MicroHexCoord::new(1, 0),
+                    }),
+                    3 => Some(GameCommand::AppendMovementWaypoint {
+                        unit_id,
+                        destination: MicroHexCoord::new(-2, 0),
+                    }),
+                    6 => Some(GameCommand::ClearMovementPlan { unit_id }),
+                    _ => None,
+                };
+                let issued = command.is_some();
+                if let Some(command) = command {
+                    app.world_mut()
+                        .resource_mut::<crate::simulation::CommandQueue>()
+                        .push(command);
+                }
+                app.update();
+                if issued {
+                    let outcome = &app
+                        .world()
+                        .resource::<crate::simulation::CommandOutcome>()
+                        .result;
+                    assert!(matches!(
+                        outcome,
+                        Some(
+                            CommandResult::MovementPlanReplaced { .. }
+                                | CommandResult::MovementWaypointAppended { .. }
+                                | CommandResult::MovementPlanCleared { .. }
+                        )
+                    ));
+                }
+            }
+            let state = app
+                .world()
+                .resource::<crate::simulation::SimulationResource>()
+                .state();
+            assert_eq!(state.clock().elapsed(), ech_sim::SimTick::new(18));
+            assert_ne!(
+                state.unit(unit_id).expect("test unit").position(),
+                MicroHexCoord::new(-2, 0)
+            );
+            if capture {
+                assert_eq!(
+                    app.world()
+                        .resource::<crate::timing_capture::TimingCapture>()
+                        .captured_tick_count_for_test(),
+                    18
+                );
+            }
+            state.clone()
+        }
+
+        let batched = run(Duration::from_millis(250), 3, false);
+        let single_ticks = run(Duration::from_nanos((NS_PER_SECOND / 12) as u64), 1, false);
+        let captured_batches = run(Duration::from_millis(250), 3, true);
+        let captured_single_ticks = run(Duration::from_nanos((NS_PER_SECOND / 12) as u64), 1, true);
+        assert_eq!(batched, single_ticks);
+        assert_eq!(batched, captured_batches);
+        assert_eq!(single_ticks, captured_single_ticks);
     }
 }
