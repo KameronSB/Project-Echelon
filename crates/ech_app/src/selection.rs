@@ -1,3 +1,4 @@
+use crate::session::SessionAppExt;
 use std::time::Duration;
 
 use bevy::{
@@ -81,11 +82,11 @@ pub(crate) const fn map_tool_owns_attack(tool: crate::toolbar::ActiveMapTool) ->
 
 impl Plugin for MapSelectionPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<MapSelection>()
-            .init_resource::<DragSelection>()
-            .init_resource::<StackTrayState>()
-            .init_resource::<HqDoubleClickState>()
-            .init_resource::<ContextualOrderFeedback>()
+        app.init_session_resource::<MapSelection>()
+            .init_session_resource::<DragSelection>()
+            .init_session_resource::<StackTrayState>()
+            .init_session_resource::<HqDoubleClickState>()
+            .init_session_resource::<ContextualOrderFeedback>()
             .configure_sets(
                 PostUpdate,
                 (
@@ -98,8 +99,8 @@ impl Plugin for MapSelectionPlugin {
                 )
                     .chain(),
             )
-            .add_systems(Startup, setup_selection)
-            .add_systems(
+            .add_session_systems(Startup, setup_selection)
+            .add_session_systems(
                 PostUpdate,
                 update_stack_tray
                     .after(bevy::camera::CameraUpdateSystems)
@@ -107,31 +108,31 @@ impl Plugin for MapSelectionPlugin {
                     .before(select_stack_tray_row)
                     .in_set(PointerUiGeometryResolved),
             )
-            .add_systems(
+            .add_session_systems(
                 PostUpdate,
                 update_drag_selection_box
                     .after(PointerUiGeometryResolved)
                     .before(MapHoverResolved)
                     .before(bevy::ui::UiSystems::Layout),
             )
-            .add_systems(
+            .add_session_systems(
                 PostUpdate,
                 select_stack_tray_row
                     .after(update_stack_tray)
                     .before(MapHoverResolved)
                     .in_set(PointerUiGeometryResolved),
             )
-            .add_systems(
+            .add_session_systems(
                 PostUpdate,
                 update_hovered_hex
                     .after(TransformSystems::Propagate)
                     .in_set(MapHoverResolved),
             )
-            .add_systems(
+            .add_session_systems(
                 PostUpdate,
                 resolve_pointer_selection.in_set(SelectionResolved),
             )
-            .add_systems(
+            .add_session_systems(
                 PostUpdate,
                 (queue_movement_commands, update_selection_readout)
                     .chain()
@@ -789,26 +790,58 @@ struct SelectionBox;
 fn setup_selection(
     mut commands: Commands,
     theme: Option<Res<crate::ui_theme::OperationalUiTheme>>,
+    imported: Option<Res<crate::session::ImportedTerrain>>,
+    font: Option<Res<crate::oob_panel::BrowserFont>>,
 ) {
     let theme = theme.as_deref().cloned().unwrap_or_default();
-    commands.spawn((
-        Name::new("Micro hex selection readout"),
-        Text::new(selection_readout(None, None)),
-        TextFont {
-            font_size: FontSize::Px(18.0),
-            ..default()
-        },
-        TextColor(Color::WHITE),
-        Node {
-            position_type: PositionType::Absolute,
-            top: px(12),
-            left: px(404),
-            ..default()
-        },
-        crate::operational_ui::DevelopmentReadout,
-        Visibility::Hidden,
-        SelectionReadout,
-    ));
+    let readout = commands
+        .spawn((
+            Name::new("Micro hex selection readout"),
+            Text::new(selection_readout(None, None)),
+            TextFont {
+                font_size: FontSize::Px(18.0),
+                ..default()
+            },
+            TextColor(Color::WHITE),
+            Node {
+                position_type: PositionType::Absolute,
+                top: px(12),
+                left: px(404),
+                ..default()
+            },
+            crate::operational_ui::DevelopmentReadout,
+            Visibility::Hidden,
+            SelectionReadout,
+        ))
+        .id();
+    if imported.as_deref().is_some_and(|i| i.0.is_some()) {
+        commands
+            .entity(readout)
+            .remove::<crate::operational_ui::DevelopmentReadout>()
+            .insert((
+                Visibility::Visible,
+                crate::overview::TerrainPanel,
+                Node {
+                    position_type: PositionType::Absolute,
+                    right: px(12),
+                    top: px(504),
+                    width: px(238),
+                    min_height: px(142),
+                    padding: UiRect::all(px(8)),
+                    ..default()
+                },
+                TextFont {
+                    font: font
+                        .as_deref()
+                        .map(|f| f.0.clone().into())
+                        .unwrap_or_default(),
+                    font_size: FontSize::Px(12.0),
+                    ..default()
+                },
+                BackgroundColor(theme.panel_background),
+                crate::ui_theme::UiPointerSurface,
+            ));
+    }
     commands.spawn((
         Name::new("Drag selection box"),
         Node {
@@ -1602,8 +1635,13 @@ fn update_selection_readout(
     selection: Res<MapSelection>,
     simulation: Res<SimulationResource>,
     mut readouts: Query<&mut Text, With<SelectionReadout>>,
+    imported: Option<Res<crate::session::ImportedTerrain>>,
+    overview: Option<Res<crate::overview::Overview>>,
 ) {
-    if !selection.is_changed() {
+    if !selection.is_changed()
+        && !overview.as_ref().is_some_and(|v| v.is_changed())
+        && !simulation.is_changed()
+    {
         return;
     }
     let Ok(mut text) = readouts.single_mut() else {
@@ -1614,6 +1652,26 @@ fn update_selection_readout(
         .and_then(|selected| simulation.tile(selected))
         .map(|tile| elevation_to_world_height(tile.elevation()));
     **text = selection_readout(selection.selected, elevation);
+    if let Some(data) = imported.as_deref().and_then(|i| i.0.as_ref()) {
+        **text = selection.selected.and_then(|c| data.cells.get(&c).map(|cell| (c, cell)))
+            .map_or_else(|| "Select a hex to inspect terrain.\nNorth is up at initial rotation.\nMicrohexes remain authoritative.".to_owned(), |(coord, cell)| {
+                let children = &data.macros[&cell.macro_id];
+                let mean = children.iter().map(|c| data.cells[c].mean_elevation_m()).sum::<f64>() / children.len() as f64;
+                let owned = children.iter().filter(|&&c| simulation.state().control_at(c) == Some(ech_sim::TerritorialControl::Controlled(ech_sim::FactionId::SideA))).count();
+                let details = if let Some(hybrid) = &cell.hybrid {
+                    let f = &hybrid.cover_fractions;
+                    let natural = ["Open", "Forest", "Wetland", "Bare / rocky"][usize::from(hybrid.natural_cover_id)];
+                    format!("{:.1} m (range {:.0}..{:.0})\n{} | {:?} rules\nForest {:.0}% | Crop {:.0}%\nBuilt {:.0}% | Water {:.0}%\nRelief {:.0} m{}", hybrid.elev_mean_m, hybrid.elev_min_m, hybrid.elev_max_m, natural, cell.terrain(), f[2]*100.0, f[1]*100.0, f[0]*100.0, f[5]*100.0, hybrid.relief_m, if hybrid.settlement_boundary_uncertain { " | crop uncertain" } else { "" })
+                } else {
+                    format!("{} m | relief {} m\n{:?} rules", cell.mean_m, cell.relief_m, cell.terrain())
+                };
+                let parent = data.macro_details.get(&cell.macro_id).map_or_else(
+                    || format!("Macro {} | {} children", cell.macro_id, children.len()),
+                    |m| format!("Macro ({},{}) | {}/217 {}", m.lattice_a, m.lattice_b, children.len(), if m.complete { "complete" } else { "partial" }),
+                );
+                format!("Hex {} | ({},{})\n{}\n{}\n{}\nMean {:.0} m | South {}/{}", cell.global_id, coord.q(), coord.r(), cell.terrain_label(), details, parent, mean, owned, children.len())
+            });
+    }
 }
 
 fn selection_readout(selected: Option<MicroHexCoord>, elevation: Option<f32>) -> String {

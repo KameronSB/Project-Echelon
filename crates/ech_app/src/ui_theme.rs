@@ -229,6 +229,10 @@ pub(crate) struct UiInputCapture {
 }
 
 impl UiInputCapture {
+    pub(crate) fn reset_session(&mut self) {
+        *self = Self::default();
+    }
+
     pub(crate) const fn blocks_map_pointer(&self) -> bool {
         self.blocked
     }

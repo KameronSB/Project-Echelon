@@ -1,3 +1,4 @@
+use crate::session::SessionAppExt;
 use bevy::{prelude::*, window::PrimaryWindow};
 use ech_sim::{FormationId, FormationKind};
 
@@ -18,10 +19,10 @@ pub(crate) struct CorpsCommandCardsPlugin;
 
 impl Plugin for CorpsCommandCardsPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<CorpsCommandCardCache>()
-            .init_resource::<CorpsCommandCardPointerCapture>()
-            .add_systems(Startup, setup_command_card_track)
-            .add_systems(
+        app.init_session_resource::<CorpsCommandCardCache>()
+            .init_session_resource::<CorpsCommandCardPointerCapture>()
+            .add_session_systems(Startup, setup_command_card_track)
+            .add_session_systems(
                 Update,
                 (
                     rebuild_command_cards,

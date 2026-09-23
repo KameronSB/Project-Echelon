@@ -617,6 +617,92 @@ fn build_scenario_divisions(
     Ok(state)
 }
 
+/// Fictional local battle on imported geography. Ownership and deployment are scenario data.
+/// The full regional split is visible; only a seven-edge sector receives formation orders.
+pub fn build_northern_italy_scenario(map: MicroHexMap) -> Result<GameState, String> {
+    let template = build_provisional_scenario(
+        ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration())
+            .map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    let mut state = GameState::new(map);
+    let coordinates = state
+        .map()
+        .iter()
+        .map(|t| t.coordinate())
+        .collect::<Vec<_>>();
+    for coord in coordinates {
+        let faction = if coord.q() <= 0 {
+            FactionId::SideA
+        } else {
+            FactionId::SideB
+        };
+        state
+            .set_control(coord, TerritorialControl::Controlled(faction))
+            .map_err(|e| format!("control: {e:?}"))?;
+    }
+    for unit in template.units() {
+        let position = state
+            .map()
+            .iter()
+            .filter(|t| t.is_traversable())
+            .map(|t| t.coordinate())
+            .filter(|&c| {
+                state.control_at(c) == Some(TerritorialControl::Controlled(unit.faction()))
+                    && state.occupants_at(c).is_empty()
+            })
+            .min_by_key(|c| (c.distance_to(unit.position()), *c))
+            .ok_or("no legal Italy deployment")?;
+        state
+            .insert_unit(Unit::new_with_role(
+                unit.id(),
+                unit.faction(),
+                unit.technical_label(),
+                position,
+                unit.movement_profile(),
+                unit.role(),
+            ))
+            .map_err(|e| e.to_string())?;
+    }
+    state
+        .install_order_of_battle(provisional_oob_definition(false))
+        .map_err(|e| e.to_string())?;
+    let mut edges = Vec::new();
+    for r in -3..=0 {
+        let friendly = MicroHexCoord::new(0, r);
+        for opposing in [MicroHexCoord::new(1, r - 1), MicroHexCoord::new(1, r)] {
+            let index = friendly
+                .checked_neighbours()
+                .ok_or("coordinate overflow")?
+                .iter()
+                .position(|c| *c == opposing)
+                .ok_or("nonadjacent Italy contact")?;
+            edges.push(FrontLineEdge::new(
+                friendly,
+                opposing,
+                HexDirection::ALL[index],
+            ));
+        }
+    }
+    edges.pop();
+    validate_front_line_edges(&state, FactionId::SideA, &edges)
+        .map_err(|e| format!("Italy sector: {e:?}"))?;
+    for (faction, formation, line) in [
+        (FactionId::SideA, 110, edges.clone()),
+        (FactionId::SideB, 210, reverse_front_line_chain(&edges)),
+    ] {
+        match state.apply_command(&GameCommand::CreateDefensiveFrontLineOrder {
+            issuing_faction: faction,
+            commanding_formation: FormationId::new(formation),
+            edges: line,
+        }) {
+            CommandResult::FrontLineOrder(FrontLineCommandResult::Created { .. }) => {}
+            other => return Err(format!("Italy deployment: {other:?}")),
+        }
+    }
+    Ok(state)
+}
+
 /// Installs two optional deterministic Division-owned demonstration frontlines.
 ///
 /// This is separate from map/control construction so headless rule tests can

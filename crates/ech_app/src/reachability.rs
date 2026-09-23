@@ -1,3 +1,4 @@
+use crate::session::SessionAppExt;
 use bevy::{
     asset::RenderAssetUsages, mesh::Indices, prelude::*, render::render_resource::PrimitiveTopology,
 };
@@ -20,9 +21,9 @@ pub(crate) struct ReachabilityPlugin;
 
 impl Plugin for ReachabilityPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<ReachabilityBands>()
-            .init_resource::<ReachabilityCache>()
-            .add_systems(
+        app.init_session_resource::<ReachabilityBands>()
+            .init_session_resource::<ReachabilityCache>()
+            .add_session_systems(
                 PostUpdate,
                 update_reachability_overlay.after(SelectionResolved),
             );

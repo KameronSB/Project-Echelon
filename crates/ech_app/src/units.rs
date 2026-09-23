@@ -1,3 +1,4 @@
+use crate::session::SessionAppExt;
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 use bevy::{
@@ -74,17 +75,19 @@ pub(crate) struct UnitPresentationPlugin;
 
 impl Plugin for UnitPresentationPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<UnitPresentationIndex>()
-            .init_resource::<UnitMarkerSyncCache>()
-            .init_resource::<StackBadgeSyncCache>()
-            .add_systems(Startup, setup_unit_presentation)
-            .add_systems(
+        app.session_asset::<CounterSymbolMeshes>();
+        app.session_asset::<UnitMaterials>();
+        app.init_session_resource::<UnitPresentationIndex>()
+            .init_session_resource::<UnitMarkerSyncCache>()
+            .init_session_resource::<StackBadgeSyncCache>()
+            .add_session_systems(Startup, setup_unit_presentation)
+            .add_session_systems(
                 PostUpdate,
                 (reconcile_unit_presentation, sync_unit_marker_positions)
                     .chain()
                     .before(TransformSystems::Propagate),
             )
-            .add_systems(
+            .add_session_systems(
                 PostUpdate,
                 (
                     sync_unit_marker_visibility,
@@ -96,8 +99,10 @@ impl Plugin for UnitPresentationPlugin {
                 )
                     .chain()
                     .after(SelectionResolved)
+                    .after(crate::overview::OverviewResolved)
                     .after(sync_unit_marker_positions)
                     .after(bevy::camera::CameraUpdateSystems)
+                    .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate)
                     .before(bevy::ui::UiSystems::Layout),
             );
     }
@@ -125,6 +130,7 @@ struct UnitMarkerSyncCache {
     occupants: BTreeMap<MicroHexCoord, BTreeSet<UnitId>>,
     selected_units: Vec<UnitId>,
     selected_formation_hqs: Vec<UnitId>,
+    visibility_stamp: Option<(bool, crate::combat::CombatVisibilityPolicy)>,
     affected_units: BTreeSet<UnitId>,
     #[cfg(test)]
     visited_units: Vec<UnitId>,
@@ -990,11 +996,14 @@ fn sync_unit_marker_positions(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sync_unit_marker_visibility(
     simulation: Res<SimulationResource>,
     selection: Res<MapSelection>,
     formation_selection: Res<crate::operational_ui::FormationSelection>,
     invalidations: Res<PresentationInvalidations>,
+    overview: Option<Res<crate::overview::Overview>>,
+    policy: Option<Res<crate::combat::CombatVisibilityPolicy>>,
     index: Res<UnitPresentationIndex>,
     mut cache: ResMut<UnitMarkerSyncCache>,
     mut markers: Query<(&UnitMarker, &mut Visibility)>,
@@ -1009,6 +1018,15 @@ fn sync_unit_marker_visibility(
         &mut cache,
     );
     cache.affected_units.extend(affected);
+    let overview_enabled = overview.as_deref().is_some_and(|overview| overview.enabled);
+    let policy = policy.as_deref().copied().unwrap_or_default();
+    let visibility_stamp = (overview_enabled, policy);
+    if cache.visibility_stamp != Some(visibility_stamp) {
+        // A scale transition or visibility change affects retained entities even
+        // when no authoritative position or selection has changed.
+        cache.affected_units.extend(index.0.keys().copied());
+        cache.visibility_stamp = Some(visibility_stamp);
+    }
     let affected = cache.affected_units.iter().copied().collect::<Vec<_>>();
     for unit_id in affected {
         let Some(entities) = index.0.get(&unit_id) else {
@@ -1025,6 +1043,10 @@ fn sync_unit_marker_visibility(
             continue;
         };
         let desired_visibility = if unit.is_on_map()
+            && policy.permits(unit.faction())
+            && (!overview_enabled
+                || selection.units().contains(unit_id)
+                || selected_formation_hqs.contains(&unit_id))
             && is_stack_representative(
                 unit,
                 simulation.state(),
@@ -1046,6 +1068,8 @@ fn sync_stack_badges(
     simulation: Res<SimulationResource>,
     selection: Res<MapSelection>,
     formation_selection: Res<crate::operational_ui::FormationSelection>,
+    overview: Option<Res<crate::overview::Overview>>,
+    policy: Option<Res<crate::combat::CombatVisibilityPolicy>>,
     marker_cache: Res<UnitMarkerSyncCache>,
     index: Res<UnitPresentationIndex>,
     mut cache: ResMut<StackBadgeSyncCache>,
@@ -1087,7 +1111,18 @@ fn sync_stack_badges(
             &selected_formation_hqs,
             unit.position(),
         ) == Some(badge.0);
-        if !is_top || occupants.len() < 2 {
+        let hidden_occupant = policy.as_deref().is_some_and(|policy| {
+            occupants.iter().any(|id| {
+                simulation
+                    .unit(*id)
+                    .is_some_and(|unit| !policy.permits(unit.faction()))
+            })
+        });
+        if overview.as_deref().is_some_and(|overview| overview.enabled)
+            || hidden_occupant
+            || !is_top
+            || occupants.len() < 2
+        {
             if *visibility != Visibility::Hidden {
                 *visibility = Visibility::Hidden;
             }
@@ -1210,19 +1245,32 @@ fn headquarters_hover_text(state: &GameState, coordinate: MicroHexCoord) -> Stri
         .join("\n")
 }
 
+#[allow(clippy::too_many_arguments)]
 fn update_headquarters_hover(
     simulation: Res<SimulationResource>,
     selection: Res<MapSelection>,
     windows: Query<&Window, With<PrimaryWindow>>,
     ui_scale: Option<Res<bevy::ui::UiScale>>,
+    overview: Option<Res<crate::overview::Overview>>,
+    formations: Option<Res<crate::operational_ui::FormationSelection>>,
     policy: Option<Res<crate::combat::CombatVisibilityPolicy>>,
     mut readouts: Query<(&mut Text, &mut Node, &mut Visibility), With<HeadquartersHover>>,
 ) {
     let state = simulation.state();
+    let selected_hqs = formations
+        .as_deref()
+        .map_or_else(BTreeSet::new, |formations| {
+            selected_formation_hq_ids(state, formations)
+        });
     let output = selection
         .hovered()
-        .and_then(|coordinate| visible_stack_unit(state, &selection, &BTreeSet::new(), coordinate))
+        .and_then(|coordinate| visible_stack_unit(state, &selection, &selected_hqs, coordinate))
         .and_then(|id| state.unit(id))
+        .filter(|unit| {
+            !overview.as_deref().is_some_and(|overview| overview.enabled)
+                || selection.units().contains(unit.id())
+                || selected_hqs.contains(&unit.id())
+        })
         .filter(|unit| {
             policy
                 .as_deref()
@@ -1411,6 +1459,7 @@ fn update_counter_labels(
     selection: Res<MapSelection>,
     formations: Res<crate::operational_ui::FormationSelection>,
     cache: Res<UnitMarkerSyncCache>,
+    overview: Option<Res<crate::overview::Overview>>,
     policy: Option<Res<crate::combat::CombatVisibilityPolicy>>,
     theme: Option<Res<crate::ui_theme::OperationalUiTheme>>,
     surfaces: Query<
@@ -1480,7 +1529,20 @@ fn update_counter_labels(
             .map_or(0.0, |edge| edge.distance(point));
         let wide = width < 14.0;
         let selected = selection.units().contains(unit.id()) || selected_hqs.contains(&unit.id());
-        let count = state.occupants_at(*coordinate).len();
+        if overview.as_deref().is_some_and(|overview| overview.enabled) && !selected {
+            continue;
+        }
+        let count = state
+            .occupants_at(*coordinate)
+            .iter()
+            .filter(|id| {
+                state.unit(**id).is_some_and(|occupant| {
+                    policy
+                        .as_deref()
+                        .is_none_or(|policy| policy.permits(occupant.faction()))
+                })
+            })
+            .count();
         if wide && !selected && count < 2 && unit.role() != UnitRole::Headquarters {
             continue;
         }
@@ -2600,6 +2662,110 @@ mod tests {
         assert!(!STACK_BADGE_REGION.overlaps(ECHELON_REGION));
         const { assert!(BATTALION_MARKER_WIDTH >= 1.2) };
         const { assert!(BATTALION_MARKER_DEPTH >= 0.9) };
+    }
+
+    #[test]
+    fn overview_hides_ordinary_counters_and_restores_them_without_simulation_changes() {
+        let map = ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration())
+            .unwrap();
+        let state = build_provisional_scenario(map).unwrap();
+        let before = state.clone();
+        let mut app = App::new();
+        app.insert_resource(SimulationResource::new(state));
+        app.init_resource::<MapSelection>();
+        app.init_resource::<crate::operational_ui::FormationSelection>();
+        app.init_resource::<crate::overview::Overview>();
+        app.init_resource::<crate::combat::CombatVisibilityPolicy>();
+        app.init_resource::<super::UnitMarkerSyncCache>();
+        app.init_resource::<super::StackBadgeSyncCache>();
+        app.init_resource::<PresentationInvalidations>();
+        app.insert_resource(Assets::<Mesh>::default());
+        app.insert_resource(Assets::<StandardMaterial>::default());
+        app.add_systems(Startup, super::setup_unit_presentation);
+        app.add_systems(
+            Update,
+            (
+                super::sync_unit_marker_positions,
+                super::sync_unit_marker_visibility,
+                super::sync_stack_badges,
+            )
+                .chain(),
+        );
+        let selected = UnitId::new(1001);
+        app.world_mut().resource_mut::<MapSelection>().select_unit(
+            selected,
+            FactionId::SideA,
+            false,
+        );
+        app.update();
+        let visible_ids = |app: &mut App| {
+            app.world_mut()
+                .query::<(&super::UnitMarker, &Visibility)>()
+                .iter(app.world())
+                .filter_map(|(marker, visibility)| {
+                    (*visibility == Visibility::Visible).then_some(marker.0)
+                })
+                .collect::<BTreeSet<_>>()
+        };
+        let close_ids = visible_ids(&mut app);
+        assert!(close_ids.len() > 1);
+        assert!(close_ids.contains(&selected));
+
+        app.world_mut()
+            .resource_mut::<crate::overview::Overview>()
+            .enabled = true;
+        app.update();
+        assert_eq!(visible_ids(&mut app), BTreeSet::from([selected]));
+        assert!(
+            app.world_mut()
+                .query_filtered::<&Visibility, With<super::StackCountMark>>()
+                .iter(app.world())
+                .all(|visibility| *visibility == Visibility::Hidden)
+        );
+
+        let (formation, hq) = before
+            .oob()
+            .formations()
+            .find_map(|formation| {
+                formation.hq_unit().and_then(|hq| {
+                    before
+                        .unit(hq)
+                        .filter(|unit| {
+                            unit.is_on_map()
+                                && unit.position() != before.unit(selected).unwrap().position()
+                        })
+                        .map(|_| (formation.id(), hq))
+                })
+            })
+            .unwrap();
+        app.world_mut()
+            .resource_mut::<crate::operational_ui::FormationSelection>()
+            .select(formation);
+        app.update();
+        assert_eq!(visible_ids(&mut app), BTreeSet::from([selected, hq]));
+        app.world_mut()
+            .resource_mut::<crate::operational_ui::FormationSelection>()
+            .clear();
+
+        app.world_mut()
+            .resource_mut::<crate::overview::Overview>()
+            .enabled = false;
+        app.update();
+        assert_eq!(visible_ids(&mut app), close_ids);
+
+        app.insert_resource(crate::combat::CombatVisibilityPolicy::for_factions(
+            true, false,
+        ));
+        app.update();
+        assert!(
+            visible_ids(&mut app)
+                .iter()
+                .all(|id| { before.unit(*id).unwrap().faction() == FactionId::SideA })
+        );
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
     }
 
     #[test]

@@ -1,4 +1,5 @@
 //! Retained, client-local command browser. No input here queues game commands.
+use crate::session::SessionAppExt;
 use crate::{
     operational_ui::{FormationSelection, InspectorFocus, InspectorState},
     selection::MapSelection,
@@ -41,16 +42,16 @@ impl Plugin for OobPanelPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Assets<Font>>()
             .init_resource::<BrowserFont>()
-            .init_resource::<OobPanelState>()
-            .init_resource::<BrowserCache>()
-            .add_systems(Startup, setup)
-            .add_systems(
+            .init_session_resource::<OobPanelState>()
+            .init_session_resource::<BrowserCache>()
+            .add_session_systems(Startup, setup)
+            .add_session_systems(
                 PreUpdate,
                 browser_input
                     .after(bevy::input::InputSystems)
                     .before(crate::ui_theme::route_ui_input),
             )
-            .add_systems(
+            .add_session_systems(
                 Update,
                 update_browser.after(crate::clock::AuthoritativeTick),
             );
@@ -632,7 +633,7 @@ fn scroll_to(state: &mut OobPanelState, rows: &[VisibleRow], key: Option<Key>, c
 }
 
 #[derive(SystemParam)]
-struct Selection<'w> {
+pub(crate) struct Selection<'w> {
     units: ResMut<'w, MapSelection>,
     formations: ResMut<'w, FormationSelection>,
     inspector: ResMut<'w, InspectorState>,
@@ -656,8 +657,39 @@ impl Selection<'_> {
         }
     }
     fn select(&mut self, entry: &Entry, toggle: bool, sim: &SimulationResource) {
+        self.select_identity(entry.unit, entry.key, toggle, sim);
+    }
+
+    /// Shared OOB/inspector selection, retaining the formation's complete membership.
+    pub(crate) fn select_formation(
+        &mut self,
+        id: ech_sim::FormationId,
+        toggle: bool,
+        sim: &SimulationResource,
+    ) {
+        let Some(formation) = sim.state().oob().formation(id) else {
+            return;
+        };
+        self.select_identity(formation.unit(), Key::Formation(id), toggle, sim);
+    }
+
+    pub(crate) fn select_unit(&mut self, id: ech_sim::UnitId, sim: &SimulationResource) {
+        self.select_identity(Some(id), Key::Unit(id), false, sim);
+    }
+
+    pub(crate) fn center_camera(&mut self, position: Vec3) {
+        self.camera.0 = Some(position);
+    }
+
+    fn select_identity(
+        &mut self,
+        unit: Option<ech_sim::UnitId>,
+        key: Key,
+        toggle: bool,
+        sim: &SimulationResource,
+    ) {
         *self.tool = crate::toolbar::ActiveMapTool::None;
-        let context = if let Some(id) = entry.unit {
+        let context = if let Some(id) = unit {
             let Some(unit) = sim.unit(id) else {
                 return;
             };
@@ -667,7 +699,7 @@ impl Selection<'_> {
             self.formations.clear();
             self.inspector.focus_unit();
             crate::toolbar::ToolbarContext::UnitSelection
-        } else if let Key::Formation(id) = entry.key {
+        } else if let Key::Formation(id) = key {
             if toggle {
                 self.formations.toggle_corps_candidate(
                     id,
@@ -683,7 +715,7 @@ impl Selection<'_> {
         } else {
             return;
         };
-        let preserve = matches!(entry.key, Key::Formation(id) if crate::frontline::selected_front_line_accepts_formation(&self.front, sim.state(), id));
+        let preserve = matches!(key, Key::Formation(id) if crate::frontline::selected_front_line_accepts_formation(&self.front, sim.state(), id));
         if !preserve {
             self.front.cancel();
             self.front.select_order(None);

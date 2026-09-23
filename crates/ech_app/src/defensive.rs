@@ -1,5 +1,6 @@
 //! Mouse-driven inspection and authoring. All execution intent crosses GameCommand.
 use crate::generated_mesh::{GeneratedGeometry, ManagedMeshChange, ManagedMeshLayer, MeshData};
+use crate::session::SessionAppExt;
 use crate::{
     simulation::{CommandOutcome, CommandQueue, SimulationResource},
     toolbar::{ActiveMapTool, ToolbarContext, ToolbarState},
@@ -22,26 +23,26 @@ impl Plugin for DefensivePresentationPlugin {
     fn build(&self, app: &mut App) {
         #[cfg(debug_assertions)]
         if std::env::var_os("ECH_DEFENCE_UI_PROBE").is_some() {
-            app.add_systems(Update, native_probe.after(maintain).before(buttons));
+            app.add_session_systems(Update, native_probe.after(maintain).before(buttons));
         }
-        app.init_resource::<DefensivePanel>()
-            .init_resource::<FallbackLayers>()
-            .add_systems(Startup, setup)
-            .add_systems(
+        app.init_session_resource::<DefensivePanel>()
+            .init_session_resource::<FallbackLayers>()
+            .add_session_systems(Startup, setup)
+            .add_session_systems(
                 Update,
                 (maintain, buttons)
                     .chain()
                     .after(crate::clock::AuthoritativeTick)
                     .before(crate::clock::GameplayCommandCollection::Toolbar),
             )
-            .add_systems(
+            .add_session_systems(
                 PostUpdate,
                 pointer
                     .in_set(DefensivePointerResolved)
                     .after(crate::selection::MapHoverResolved)
                     .before(crate::selection::FrontLineAssignmentResolved),
             )
-            .add_systems(
+            .add_session_systems(
                 PostUpdate,
                 render.after(crate::selection::SelectionResolved),
             );

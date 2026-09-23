@@ -1,4 +1,5 @@
 //! Optional F3 observations. Reading these never runs a simulation solver.
+use crate::session::SessionAppExt;
 use bevy::prelude::*;
 use ech_sim::{HeadquartersResponsibility, SimulationWorkDiagnostics};
 
@@ -11,7 +12,7 @@ pub(crate) struct WorkDiagnosticsPlugin;
 
 impl Plugin for WorkDiagnosticsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, setup).add_systems(
+        app.add_session_systems(Startup, setup).add_session_systems(
             PostUpdate,
             update
                 .after(crate::selection::SelectionResolved)

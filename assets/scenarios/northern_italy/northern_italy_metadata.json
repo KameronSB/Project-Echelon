@@ -1,0 +1,584 @@
+{
+  "active_micro_count": 2230,
+  "compiler_id": "northern-italy-map-v2",
+  "connected_networks_ready": false,
+  "coverage_tolerance": 0.005,
+  "crosswalk": {
+    "10": {
+      "forest": 1.0
+    },
+    "20": {
+      "grass_shrub": 1.0
+    },
+    "30": {
+      "grass_shrub": 1.0
+    },
+    "40": {
+      "cropland": 1.0
+    },
+    "50": {
+      "built": 1.0
+    },
+    "60": {
+      "bare": 1.0
+    },
+    "70": {
+      "snow": 1.0
+    },
+    "80": {
+      "water": 1.0
+    },
+    "90": {
+      "water": 0.1,
+      "wetland": 0.9
+    },
+    "95": {
+      "forest": 0.5,
+      "wetland": 0.5
+    },
+    "100": {
+      "bare": 0.3,
+      "grass_shrub": 0.7
+    }
+  },
+  "crosswalk_note": "Verified unchanged meaning from build_northern_italy_streaming.py; classes 90/95/100 contain heuristic mixtures.",
+  "format": "ECHMAP02",
+  "global_seam_ready": false,
+  "grid": {
+    "active_polygons": "whole hexagons; extend beyond centre-selection square",
+    "center_selection": "centres in 250km square in local spherical azimuthal equidistant projection",
+    "centre_latitude_deg": 45.25,
+    "centre_longitude_deg": 9.25,
+    "columns": 4952,
+    "coordinate_convention": "pointy-top odd-r",
+    "earth_radius_m": 6371008.8,
+    "global_seam_ready": false,
+    "grid_id": "echelon-spherical-mercator-odd-r-v1",
+    "height_m": 250000.0,
+    "hierarchy_id": "axial-r8-a9_8-b-8_17-v1",
+    "macro_axial_origin": [
+      0,
+      0
+    ],
+    "macro_basis_A": [
+      9,
+      8
+    ],
+    "macro_basis_B": [
+      -8,
+      17
+    ],
+    "macro_radius": 8,
+    "maximum_latitude_deg": 72.0,
+    "minimum_latitude_deg": -58.0,
+    "origin_x_m": -12865467.569798805,
+    "origin_y_m": -5115569.44164286,
+    "original_map_verified_records": 2230,
+    "original_metadata": {
+      "binary": {
+        "endianness": "little",
+        "header_size_bytes": 116,
+        "record_size_bytes": 32
+      },
+      "compiler": {
+        "cache_signature_note": "Size, mtime and sampled hashes, not full source checksums.",
+        "elapsed_seconds": 844.4680000000008,
+        "implementation": "streaming-osmium-v1",
+        "osm_imports": [
+          {
+            "counts": {
+              "degenerate_ways": 0,
+              "geometry_seconds": 460.4369999999981,
+              "intersecting_ways": 1714380,
+              "location_index_allocated_bytes": 1006351376,
+              "node_index": "disk",
+              "node_references_including_repeats": 70580529,
+              "processed_ways": 6075098,
+              "resolved_nodes": 62896961,
+              "select_seconds": 158.29699999999866,
+              "selected_ways": 6075098
+            },
+            "source": {
+              "bytes": 2225657605,
+              "mtime_ns": 1788563691127271100,
+              "path": "E:\\NorthernItaly\\data\\osm\\italy-latest.osm.pbf",
+              "sample_sha256": "49ac1470bf0fdf2edcc1b0b238130fdf5ec2c23698b1390b576f99979a89ca69"
+            }
+          },
+          {
+            "counts": {
+              "degenerate_ways": 0,
+              "geometry_seconds": 81.45300000000134,
+              "intersecting_ways": 73252,
+              "location_index_allocated_bytes": 222685456,
+              "node_index": "disk",
+              "node_references_including_repeats": 15680378,
+              "processed_ways": 1486866,
+              "resolved_nodes": 13917841,
+              "select_seconds": 38.18800000000192,
+              "selected_ways": 1486866
+            },
+            "source": {
+              "bytes": 544780368,
+              "mtime_ns": 1788563704690709300,
+              "path": "E:\\NorthernItaly\\data\\osm\\switzerland-latest.osm.pbf",
+              "sample_sha256": "3e83345fc10834f4ace19ba10bcf798aa7ca4ea9ee262924102800507398dfd2"
+            }
+          },
+          {
+            "counts": {
+              "degenerate_ways": 0,
+              "geometry_seconds": 64.95300000000134,
+              "intersecting_ways": 0,
+              "location_index_allocated_bytes": 201554096,
+              "node_index": "disk",
+              "node_references_including_repeats": 14090891,
+              "processed_ways": 1221571,
+              "resolved_nodes": 12597131,
+              "select_seconds": 33.04699999999866,
+              "selected_ways": 1221571
+            },
+            "source": {
+              "bytes": 527929938,
+              "mtime_ns": 1788563706983135200,
+              "path": "E:\\NorthernItaly\\data\\osm\\rhone-alpes-latest.osm.pbf",
+              "sample_sha256": "41fe87fe11a439dbda67b83b379dca8a397ad6646359da34c62ac09115cafa17"
+            }
+          }
+        ],
+        "osmium_version": "4.3.0",
+        "script_sha256": "a30a6570db96af1ba85e6b234e3aa0af351a1d30914efb66cd28cd2c62b6f273",
+        "source_signatures": [
+          {
+            "bytes": 35206589,
+            "mtime_ns": 1788563276109472600,
+            "path": "E:\\NorthernItaly\\data\\prepared\\dem_northern_italy.tif",
+            "sample_sha256": "0963b2b8a4dde8054d98dc334c0d15655b57457f4daa5c46851900652a00ca8b"
+          },
+          {
+            "bytes": 1298114,
+            "mtime_ns": 1788563312335231300,
+            "path": "E:\\NorthernItaly\\data\\prepared\\worldcover_northern_italy.tif",
+            "sample_sha256": "35e261ab53587a48a1e4e5bba92ada04d9e9949a2c522895a1dfe282cbdc85f5"
+          }
+        ]
+      },
+      "format": "ECHMAP01",
+      "global_grid": {
+        "columns": 4952,
+        "earth_radius_m": 6371008.8,
+        "maximum_latitude_deg": 72.0,
+        "micro_area_at_region_centre_km2": 28.048458060928436,
+        "micro_side_at_region_centre_m": 3285.7048773772485,
+        "minimum_latitude_deg": -58.0,
+        "projected_micro_side_m": 2999.952005118635,
+        "projection": "spherical Mercator",
+        "rows": 2814,
+        "true_scale_latitude_deg": 50.0
+      },
+      "limitations": [
+        "Original 32-byte cell format: infrastructure presence classes, not connected networks.",
+        "Original terrain mappings and macro-center assignment are retained.",
+        "Mode-downsampled land cover cannot recover minority classes lost in preprocessing.",
+        "Raster cells at a cropped TIFF edge summarize only the available samples.",
+        "This is a regional repair, not a planet-scale production compiler."
+      ],
+      "macro_grid": {
+        "area_ratio_vs_micro": 16,
+        "columns": 1238,
+        "note": "parent_macro_hexes includes partial macro cells around the 250 km regional boundary so every active micro cell has a parent.",
+        "projected_side_m": 11999.80802047454,
+        "side_multiplier": 4
+      },
+      "region": {
+        "active_micro_hexes": 2230,
+        "centre_latitude_deg": 45.25,
+        "centre_longitude_deg": 9.25,
+        "height_m": 250000.0,
+        "name": "Northern Italy MVP",
+        "parent_macro_hexes": 165,
+        "width_m": 250000.0
+      },
+      "sources": {
+        "clc_legacy": null,
+        "dem": "data\\prepared\\dem_northern_italy.tif",
+        "osm_gpkg_legacy": null,
+        "osm_pbf": [
+          "data\\osm\\italy-latest.osm.pbf",
+          "data\\osm\\switzerland-latest.osm.pbf",
+          "data\\osm\\rhone-alpes-latest.osm.pbf"
+        ],
+        "worldcover": "data\\prepared\\worldcover_northern_italy.tif"
+      },
+      "version": 1,
+      "warning": "ESA WorldCover 2021 and current OSM are modern data. For a historical scenario, retain physical terrain but replace/correct infrastructure and urbanisation with scenario-era overlays."
+    },
+    "projected_micro_side_m": 2999.952005118635,
+    "projection": "spherical Mercator",
+    "rows": 2814,
+    "true_scale_latitude_deg": 50.0,
+    "width_m": 250000.0
+  },
+  "limitations": [
+    "WorldCover 2021 and inherited OSM are modern sources, not surveyed historical scenario classes.",
+    "Classification thresholds are editable gameplay heuristics; cropland remains a separate measurement.",
+    "Native pixel centres select hex membership; spherical pixel areas weight measurements. Boundary pixels are not fractionally clipped.",
+    "DEM describes the supplied DSM at its actual native resolution; slope, ruggedness and water depth are not computed.",
+    "Road, rail and river classes are inherited cell summaries, not connected networks, measured river widths or crossing restrictions.",
+    "Water combines inland water and sea; no bathymetry or naval mechanics.",
+    "Dense settlement components are evaluated only within the active footprint; cropped qualifying boundaries are flagged uncertain.",
+    "Radius-8 hierarchy is an unwrapped plane; global seam periodicity is not proven and near-seam exports are refused.",
+    "Experimental river layers are neither read nor included; river candidates are not movement barriers.",
+    "Resume granularity is a completed full DEM or WorldCover stage; an interrupted raster stage restarts that stage."
+  ],
+  "macro_count": 16,
+  "river_movement_ready": false,
+  "rules": "terrain_rules_used.json",
+  "source_provenance": {
+    "config_sha256": "c3b93180036aeac2cf4270ff315764e4e19fb407928750ffcf1dedcf716a8e03",
+    "dem_sources": [
+      {
+        "files": [
+          {
+            "bytes": 5196747,
+            "mtime_ns": 1652101271000000000,
+            "path": "E:\\NorthernItaly\\data\\dem_tiles\\Copernicus_DSM_COG_30_N44_00_E007_00_DEM.tif",
+            "sample_sha256": "c4131affd249572404d7d266bed05e4d51f0e66e7b80a08cd7950aafd74b9d9a",
+            "signature_mode": "fast"
+          }
+        ],
+        "source": "E:\\NorthernItaly\\data\\dem_tiles\\Copernicus_DSM_COG_30_N44_00_E007_00_DEM.tif"
+      },
+      {
+        "files": [
+          {
+            "bytes": 4255878,
+            "mtime_ns": 1652101271000000000,
+            "path": "E:\\NorthernItaly\\data\\dem_tiles\\Copernicus_DSM_COG_30_N44_00_E008_00_DEM.tif",
+            "sample_sha256": "857023e92d9e4433d0a43a2e28048cae3ed0c1a6b00920463c7a21743e6b8724",
+            "signature_mode": "fast"
+          }
+        ],
+        "source": "E:\\NorthernItaly\\data\\dem_tiles\\Copernicus_DSM_COG_30_N44_00_E008_00_DEM.tif"
+      },
+      {
+        "files": [
+          {
+            "bytes": 4405659,
+            "mtime_ns": 1652101271000000000,
+            "path": "E:\\NorthernItaly\\data\\dem_tiles\\Copernicus_DSM_COG_30_N44_00_E009_00_DEM.tif",
+            "sample_sha256": "55a69e0eab813c23c969dd39eaea18a20721ff2d44a3c7ed6005deb7f1b30e59",
+            "signature_mode": "fast"
+          }
+        ],
+        "source": "E:\\NorthernItaly\\data\\dem_tiles\\Copernicus_DSM_COG_30_N44_00_E009_00_DEM.tif"
+      },
+      {
+        "files": [
+          {
+            "bytes": 5471608,
+            "mtime_ns": 1652101271000000000,
+            "path": "E:\\NorthernItaly\\data\\dem_tiles\\Copernicus_DSM_COG_30_N44_00_E010_00_DEM.tif",
+            "sample_sha256": "5b6fed1c342c423ccc3295bef22b554931216bc18d03300a91d42083b8617151",
+            "signature_mode": "fast"
+          }
+        ],
+        "source": "E:\\NorthernItaly\\data\\dem_tiles\\Copernicus_DSM_COG_30_N44_00_E010_00_DEM.tif"
+      },
+      {
+        "files": [
+          {
+            "bytes": 5244538,
+            "mtime_ns": 1652101324000000000,
+            "path": "E:\\NorthernItaly\\data\\dem_tiles\\Copernicus_DSM_COG_30_N45_00_E007_00_DEM.tif",
+            "sample_sha256": "8fd4d17708f812a2d24938aaaeaf08961e9559c91b23b53fce3188b6628d6025",
+            "signature_mode": "fast"
+          }
+        ],
+        "source": "E:\\NorthernItaly\\data\\dem_tiles\\Copernicus_DSM_COG_30_N45_00_E007_00_DEM.tif"
+      },
+      {
+        "files": [
+          {
+            "bytes": 5138554,
+            "mtime_ns": 1652101325000000000,
+            "path": "E:\\NorthernItaly\\data\\dem_tiles\\Copernicus_DSM_COG_30_N45_00_E008_00_DEM.tif",
+            "sample_sha256": "7a52155c096c11f0257fb3037459ef0186a434f14f2ff17470c2dfa80b9715b1",
+            "signature_mode": "fast"
+          }
+        ],
+        "source": "E:\\NorthernItaly\\data\\dem_tiles\\Copernicus_DSM_COG_30_N45_00_E008_00_DEM.tif"
+      },
+      {
+        "files": [
+          {
+            "bytes": 5212138,
+            "mtime_ns": 1652101325000000000,
+            "path": "E:\\NorthernItaly\\data\\dem_tiles\\Copernicus_DSM_COG_30_N45_00_E009_00_DEM.tif",
+            "sample_sha256": "f39ca10b0d23dc41d14fd835cea474b57ea3b1baf21231e964cc74557b77447a",
+            "signature_mode": "fast"
+          }
+        ],
+        "source": "E:\\NorthernItaly\\data\\dem_tiles\\Copernicus_DSM_COG_30_N45_00_E009_00_DEM.tif"
+      },
+      {
+        "files": [
+          {
+            "bytes": 5185518,
+            "mtime_ns": 1652101325000000000,
+            "path": "E:\\NorthernItaly\\data\\dem_tiles\\Copernicus_DSM_COG_30_N45_00_E010_00_DEM.tif",
+            "sample_sha256": "b0ab135544bc1a26d48d5d8f21fff885031e3cf235f29a24e176ace388690b21",
+            "signature_mode": "fast"
+          }
+        ],
+        "source": "E:\\NorthernItaly\\data\\dem_tiles\\Copernicus_DSM_COG_30_N45_00_E010_00_DEM.tif"
+      },
+      {
+        "files": [
+          {
+            "bytes": 5157813,
+            "mtime_ns": 1652101367000000000,
+            "path": "E:\\NorthernItaly\\data\\dem_tiles\\Copernicus_DSM_COG_30_N46_00_E007_00_DEM.tif",
+            "sample_sha256": "bc756edbf24a654d8612bca706fb6a3086e171a87eec013912d9e3bb73f67716",
+            "signature_mode": "fast"
+          }
+        ],
+        "source": "E:\\NorthernItaly\\data\\dem_tiles\\Copernicus_DSM_COG_30_N46_00_E007_00_DEM.tif"
+      },
+      {
+        "files": [
+          {
+            "bytes": 5230979,
+            "mtime_ns": 1652101367000000000,
+            "path": "E:\\NorthernItaly\\data\\dem_tiles\\Copernicus_DSM_COG_30_N46_00_E008_00_DEM.tif",
+            "sample_sha256": "f04b0fc067fc28af09b23cce285e509810677e3fc2a336b29ad721278d84feb9",
+            "signature_mode": "fast"
+          }
+        ],
+        "source": "E:\\NorthernItaly\\data\\dem_tiles\\Copernicus_DSM_COG_30_N46_00_E008_00_DEM.tif"
+      },
+      {
+        "files": [
+          {
+            "bytes": 5225729,
+            "mtime_ns": 1652101367000000000,
+            "path": "E:\\NorthernItaly\\data\\dem_tiles\\Copernicus_DSM_COG_30_N46_00_E009_00_DEM.tif",
+            "sample_sha256": "76fcaec7b0dab5a8722667421630beb7aadb7b7a2bb4280e2d611d9e1a1c1d52",
+            "signature_mode": "fast"
+          }
+        ],
+        "source": "E:\\NorthernItaly\\data\\dem_tiles\\Copernicus_DSM_COG_30_N46_00_E009_00_DEM.tif"
+      },
+      {
+        "files": [
+          {
+            "bytes": 5191807,
+            "mtime_ns": 1652101367000000000,
+            "path": "E:\\NorthernItaly\\data\\dem_tiles\\Copernicus_DSM_COG_30_N46_00_E010_00_DEM.tif",
+            "sample_sha256": "ab1b226afe59b1be7a77dcf93052db8ed1f0e04b6c3653861db927e400088b4d",
+            "signature_mode": "fast"
+          }
+        ],
+        "source": "E:\\NorthernItaly\\data\\dem_tiles\\Copernicus_DSM_COG_30_N46_00_E010_00_DEM.tif"
+      }
+    ],
+    "infrastructure": "road_class, rail_class, river_class inherited by unique matching global_id from verified original CSV; PBFs not parsed",
+    "inherited_original_metadata": {
+      "binary": {
+        "endianness": "little",
+        "header_size_bytes": 116,
+        "record_size_bytes": 32
+      },
+      "compiler": {
+        "cache_signature_note": "Size, mtime and sampled hashes, not full source checksums.",
+        "elapsed_seconds": 844.4680000000008,
+        "implementation": "streaming-osmium-v1",
+        "osm_imports": [
+          {
+            "counts": {
+              "degenerate_ways": 0,
+              "geometry_seconds": 460.4369999999981,
+              "intersecting_ways": 1714380,
+              "location_index_allocated_bytes": 1006351376,
+              "node_index": "disk",
+              "node_references_including_repeats": 70580529,
+              "processed_ways": 6075098,
+              "resolved_nodes": 62896961,
+              "select_seconds": 158.29699999999866,
+              "selected_ways": 6075098
+            },
+            "source": {
+              "bytes": 2225657605,
+              "mtime_ns": 1788563691127271100,
+              "path": "E:\\NorthernItaly\\data\\osm\\italy-latest.osm.pbf",
+              "sample_sha256": "49ac1470bf0fdf2edcc1b0b238130fdf5ec2c23698b1390b576f99979a89ca69"
+            }
+          },
+          {
+            "counts": {
+              "degenerate_ways": 0,
+              "geometry_seconds": 81.45300000000134,
+              "intersecting_ways": 73252,
+              "location_index_allocated_bytes": 222685456,
+              "node_index": "disk",
+              "node_references_including_repeats": 15680378,
+              "processed_ways": 1486866,
+              "resolved_nodes": 13917841,
+              "select_seconds": 38.18800000000192,
+              "selected_ways": 1486866
+            },
+            "source": {
+              "bytes": 544780368,
+              "mtime_ns": 1788563704690709300,
+              "path": "E:\\NorthernItaly\\data\\osm\\switzerland-latest.osm.pbf",
+              "sample_sha256": "3e83345fc10834f4ace19ba10bcf798aa7ca4ea9ee262924102800507398dfd2"
+            }
+          },
+          {
+            "counts": {
+              "degenerate_ways": 0,
+              "geometry_seconds": 64.95300000000134,
+              "intersecting_ways": 0,
+              "location_index_allocated_bytes": 201554096,
+              "node_index": "disk",
+              "node_references_including_repeats": 14090891,
+              "processed_ways": 1221571,
+              "resolved_nodes": 12597131,
+              "select_seconds": 33.04699999999866,
+              "selected_ways": 1221571
+            },
+            "source": {
+              "bytes": 527929938,
+              "mtime_ns": 1788563706983135200,
+              "path": "E:\\NorthernItaly\\data\\osm\\rhone-alpes-latest.osm.pbf",
+              "sample_sha256": "41fe87fe11a439dbda67b83b379dca8a397ad6646359da34c62ac09115cafa17"
+            }
+          }
+        ],
+        "osmium_version": "4.3.0",
+        "script_sha256": "a30a6570db96af1ba85e6b234e3aa0af351a1d30914efb66cd28cd2c62b6f273",
+        "source_signatures": [
+          {
+            "bytes": 35206589,
+            "mtime_ns": 1788563276109472600,
+            "path": "E:\\NorthernItaly\\data\\prepared\\dem_northern_italy.tif",
+            "sample_sha256": "0963b2b8a4dde8054d98dc334c0d15655b57457f4daa5c46851900652a00ca8b"
+          },
+          {
+            "bytes": 1298114,
+            "mtime_ns": 1788563312335231300,
+            "path": "E:\\NorthernItaly\\data\\prepared\\worldcover_northern_italy.tif",
+            "sample_sha256": "35e261ab53587a48a1e4e5bba92ada04d9e9949a2c522895a1dfe282cbdc85f5"
+          }
+        ]
+      },
+      "format": "ECHMAP01",
+      "global_grid": {
+        "columns": 4952,
+        "earth_radius_m": 6371008.8,
+        "maximum_latitude_deg": 72.0,
+        "micro_area_at_region_centre_km2": 28.048458060928436,
+        "micro_side_at_region_centre_m": 3285.7048773772485,
+        "minimum_latitude_deg": -58.0,
+        "projected_micro_side_m": 2999.952005118635,
+        "projection": "spherical Mercator",
+        "rows": 2814,
+        "true_scale_latitude_deg": 50.0
+      },
+      "limitations": [
+        "Original 32-byte cell format: infrastructure presence classes, not connected networks.",
+        "Original terrain mappings and macro-center assignment are retained.",
+        "Mode-downsampled land cover cannot recover minority classes lost in preprocessing.",
+        "Raster cells at a cropped TIFF edge summarize only the available samples.",
+        "This is a regional repair, not a planet-scale production compiler."
+      ],
+      "macro_grid": {
+        "area_ratio_vs_micro": 16,
+        "columns": 1238,
+        "note": "parent_macro_hexes includes partial macro cells around the 250 km regional boundary so every active micro cell has a parent.",
+        "projected_side_m": 11999.80802047454,
+        "side_multiplier": 4
+      },
+      "region": {
+        "active_micro_hexes": 2230,
+        "centre_latitude_deg": 45.25,
+        "centre_longitude_deg": 9.25,
+        "height_m": 250000.0,
+        "name": "Northern Italy MVP",
+        "parent_macro_hexes": 165,
+        "width_m": 250000.0
+      },
+      "sources": {
+        "clc_legacy": null,
+        "dem": "data\\prepared\\dem_northern_italy.tif",
+        "osm_gpkg_legacy": null,
+        "osm_pbf": [
+          "data\\osm\\italy-latest.osm.pbf",
+          "data\\osm\\switzerland-latest.osm.pbf",
+          "data\\osm\\rhone-alpes-latest.osm.pbf"
+        ],
+        "worldcover": "data\\prepared\\worldcover_northern_italy.tif"
+      },
+      "version": 1,
+      "warning": "ESA WorldCover 2021 and current OSM are modern data. For a historical scenario, retain physical terrain but replace/correct infrastructure and urbanisation with scenario-era overlays."
+    },
+    "original_csv_sha256": "58d2d6b307ec34652572429dcc5312aa969efb4dadf00693d07e06b600adbeeb",
+    "original_map_sha256": "1733d7ce9b9727fb8c27e857298dfe480cd6c2ac4ab4c59331ed8eb981ad0b23",
+    "original_metadata_sha256": "fd891d50528bee038957d42ad79651e98139b4d63f6dde39fa899ac57359c5bf",
+    "scenario": "Modern source baseline; future historical corrections require explicit scenario overlays.",
+    "signature_note": "Fast signatures are path, size, mtime and sampled hashes, NOT full source cryptographic checksums; sha256 mode reads full files.",
+    "terrain_rules_sha256": "7e920f18e2e3612020f48fccd60c3a027110f62bb9c242c3709f24d27e7291b7",
+    "worldcover_sources": [
+      {
+        "files": [
+          {
+            "bytes": 51160212,
+            "mtime_ns": 1666788668000000000,
+            "path": "E:\\NorthernItaly\\data\\worldcover_tiles\\ESA_WorldCover_10m_2021_v200_N42E006_Map.tif",
+            "sample_sha256": "6991b8d1a0fa3ca8d9515e28ab00495763d7beceac8a74d927ed26c46877c630",
+            "signature_mode": "fast"
+          }
+        ],
+        "source": "E:\\NorthernItaly\\data\\worldcover_tiles\\ESA_WorldCover_10m_2021_v200_N42E006_Map.tif"
+      },
+      {
+        "files": [
+          {
+            "bytes": 72420601,
+            "mtime_ns": 1666788759000000000,
+            "path": "E:\\NorthernItaly\\data\\worldcover_tiles\\ESA_WorldCover_10m_2021_v200_N42E009_Map.tif",
+            "sample_sha256": "6e6d31c4c77a7569130a242f2ca859528c5005d6d6758d8cd8ab0a2e4ff2f0ff",
+            "signature_mode": "fast"
+          }
+        ],
+        "source": "E:\\NorthernItaly\\data\\worldcover_tiles\\ESA_WorldCover_10m_2021_v200_N42E009_Map.tif"
+      },
+      {
+        "files": [
+          {
+            "bytes": 106497465,
+            "mtime_ns": 1666788807000000000,
+            "path": "E:\\NorthernItaly\\data\\worldcover_tiles\\ESA_WorldCover_10m_2021_v200_N45E006_Map.tif",
+            "sample_sha256": "dfd7a4be60b5a99c67d14103427d7a6dbe52eaf1d58c8c04d837a38ceeea366d",
+            "signature_mode": "fast"
+          }
+        ],
+        "source": "E:\\NorthernItaly\\data\\worldcover_tiles\\ESA_WorldCover_10m_2021_v200_N45E006_Map.tif"
+      },
+      {
+        "files": [
+          {
+            "bytes": 106906572,
+            "mtime_ns": 1666788754000000000,
+            "path": "E:\\NorthernItaly\\data\\worldcover_tiles\\ESA_WorldCover_10m_2021_v200_N45E009_Map.tif",
+            "sample_sha256": "60be827ad3c86e63d423837f74e7ae34ee65bd1c683045f58024c0dc333c2d7f",
+            "signature_mode": "fast"
+          }
+        ],
+        "source": "E:\\NorthernItaly\\data\\worldcover_tiles\\ESA_WorldCover_10m_2021_v200_N45E009_Map.tif"
+      }
+    ]
+  },
+  "terrain_catalogue": "terrain_catalogue.json",
+  "version": 2
+}

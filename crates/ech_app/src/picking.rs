@@ -311,3 +311,33 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod imported_tests {
+    use super::*;
+    #[test]
+    fn imported_centres_and_crop_absence_pick_exactly() {
+        let data = ech_core::imported_map::ImportedMap::load(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../assets/scenarios/northern_italy"),
+        )
+        .unwrap();
+        let simulation = SimulationResource::new(ech_sim::GameState::new(data.map.clone()));
+        for tile in data.map.iter() {
+            let c = crate::map_layout::micro_hex_center_xz(tile.coordinate());
+            assert_eq!(
+                pick_visible_micro_hex(Vec3::new(c.x, 20.0, c.y), Vec3::NEG_Y, &simulation),
+                Some(tile.coordinate())
+            );
+            for neighbour in tile.coordinate().checked_neighbours().unwrap() {
+                if data.map.get(neighbour).is_none() {
+                    let c = crate::map_layout::micro_hex_center_xz(neighbour);
+                    assert_eq!(
+                        pick_visible_micro_hex(Vec3::new(c.x, 20.0, c.y), Vec3::NEG_Y, &simulation),
+                        None
+                    );
+                }
+            }
+        }
+    }
+}

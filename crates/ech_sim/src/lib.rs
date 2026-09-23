@@ -117,7 +117,8 @@ pub use recovery::{
     RecoveryTerritorialModifier,
 };
 pub use scenario::{
-    ProvisionalScenarioError, build_provisional_scenario, install_provisional_front_lines,
+    ProvisionalScenarioError, build_northern_italy_scenario, build_provisional_scenario,
+    install_provisional_front_lines,
 };
 pub use state::{
     CombatIndexInvariantError, DestinationIntentIndexInvariantError, GameState,
@@ -146,3 +147,6 @@ mod tests {
         assert!(!include_str!("../Cargo.toml").contains("bevy"));
     }
 }
+
+#[cfg(test)]
+mod northern_italy_tests;

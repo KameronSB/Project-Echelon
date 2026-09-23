@@ -1,0 +1,15 @@
+﻿Starting Project Echelon with ech_core 0.1.0.
+Project Echelon session startup: Menu
+Project Echelon scenario probe: 01-menu, phase=Menu, tick=0
+Project Echelon: discarding session entities and caches
+Project Echelon scenario probe: 02-original, phase=Playing, tick=0
+Project Echelon: discarding session entities and caches
+Project Echelon scenario probe: 03-returned-menu, phase=Menu, tick=0
+Project Echelon: discarding session entities and caches
+Project Echelon scenario probe: 04-italy-local, phase=Playing, tick=0
+Project Echelon scenario probe: 05-italy-overview, phase=Playing, tick=0
+Project Echelon scenario probe: 06-italy-deployed, phase=Playing, tick=400
+Project Echelon: discarding session entities and caches
+Project Echelon: discarding session entities and caches
+Project Echelon scenario probe: 07-original-fresh, phase=Playing, tick=0
+

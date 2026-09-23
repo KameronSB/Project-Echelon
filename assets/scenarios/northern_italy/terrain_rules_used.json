@@ -1,0 +1,25 @@
+{
+  "hills": {
+    "mean_elevation_m": 450.0,
+    "relief_m": 180.0
+  },
+  "mountains": {
+    "mean_elevation_m": 1200.0,
+    "relief_m": 500.0
+  },
+  "natural_cover": {
+    "bare_nonwater": 0.5,
+    "forest_nonwater": 0.3,
+    "wetland_nonwater": 0.2
+  },
+  "special": {
+    "snow_nonwater": 0.5,
+    "water_total": 0.6
+  },
+  "urban": {
+    "city_min_component": 2,
+    "city_nonwater": 0.35,
+    "town_nonwater": 0.1
+  },
+  "version": 1
+}

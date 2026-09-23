@@ -9,16 +9,22 @@ mod defensive;
 mod diagnostics;
 mod frontline;
 mod generated_mesh;
+mod macro_overview_probe;
+mod macro_overview_ui;
+mod macro_units;
 mod map_layout;
 mod movement;
 mod offensive;
 mod oob_panel;
 mod operational_ui;
+mod overview;
 mod picking;
 mod product;
 mod reachability;
 mod readiness;
+mod rivers;
 mod selection;
+mod session;
 mod simulation;
 mod terrain;
 mod toolbar;
@@ -45,6 +51,7 @@ fn main() {
             }),
             ..Default::default()
         }))
+        .add_plugins(session::SessionPlugin)
         .add_plugins((
             simulation::SimulationPlugin,
             ui_theme::OperationalUiThemePlugin,
@@ -63,6 +70,8 @@ fn main() {
             command_lines::CommandLinesPlugin,
         ))
         .add_plugins(command_cards::CorpsCommandCardsPlugin)
+        .add_plugins(macro_overview_ui::MacroOverviewUiPlugin)
+        .add_plugins(macro_overview_probe::MacroOverviewProbePlugin)
         .add_plugins(frontline::FrontLinePresentationPlugin)
         .add_plugins(offensive::OffensivePresentationPlugin)
         .add_plugins(defensive::DefensivePresentationPlugin)

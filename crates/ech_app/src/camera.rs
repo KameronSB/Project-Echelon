@@ -1,3 +1,4 @@
+use crate::session::SessionAppExt;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 use bevy::{
@@ -129,10 +130,10 @@ fn camera_pointer_blocked(
 
 impl Plugin for OperationalCameraPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<OperationalCameraSettings>()
-            .init_resource::<CameraFocusRequest>()
-            .add_systems(Startup, spawn_operational_camera)
-            .add_systems(
+        app.init_session_resource::<OperationalCameraSettings>()
+            .init_session_resource::<CameraFocusRequest>()
+            .add_session_systems(Startup, spawn_operational_camera)
+            .add_session_systems(
                 Update,
                 (update_operational_camera, update_camera_pitch_readout)
                     .chain()
@@ -282,6 +283,7 @@ fn spawn_operational_camera(mut commands: Commands, settings: Res<OperationalCam
     commands.spawn((
         Name::new("Operational map camera"),
         Camera3d::default(),
+        IsDefaultUiCamera,
         Tonemapping::None,
         Projection::from(OrthographicProjection {
             scaling_mode: ScalingMode::FixedVertical {

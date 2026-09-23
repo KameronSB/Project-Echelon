@@ -1,3 +1,4 @@
+use crate::session::SessionAppExt;
 use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::prelude::*;
@@ -24,22 +25,24 @@ struct MovementPreviewResolved;
 
 impl Plugin for MovementPresentationPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<MovementPlanningSettings>()
-            .init_resource::<MovementPreview>()
-            .init_resource::<OrderPresentation>()
-            .init_resource::<RouteArrowConfig>()
-            .init_resource::<RouteArrowCache>()
-            .init_resource::<RouteDisplayPolicy>()
-            .init_resource::<RouteOwnershipPolicy>()
-            .init_resource::<RouteLayerAssets>()
-            .add_systems(Startup, setup_movement_presentation)
-            .add_systems(
+        app.session_asset::<MapHighlightMaterials>();
+        app.session_asset::<RouteArrowMaterials>();
+        app.init_session_resource::<MovementPlanningSettings>()
+            .init_session_resource::<MovementPreview>()
+            .init_session_resource::<OrderPresentation>()
+            .init_session_resource::<RouteArrowConfig>()
+            .init_session_resource::<RouteArrowCache>()
+            .init_session_resource::<RouteDisplayPolicy>()
+            .init_session_resource::<RouteOwnershipPolicy>()
+            .init_session_resource::<RouteLayerAssets>()
+            .add_session_systems(Startup, setup_movement_presentation)
+            .add_session_systems(
                 PostUpdate,
                 update_movement_preview
                     .after(SelectionResolved)
                     .in_set(MovementPreviewResolved),
             )
-            .add_systems(
+            .add_session_systems(
                 PostUpdate,
                 (
                     apply_map_highlighting,

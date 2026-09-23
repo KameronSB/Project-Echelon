@@ -1,3 +1,4 @@
+use crate::session::SessionAppExt;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub(crate) mod army_sectors;
@@ -87,18 +88,19 @@ fn focus_front_line_context(owner: FormationId, targets: FrontLineSelectionTarge
 
 impl Plugin for FrontLinePresentationPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<FrontLineToolState>()
-            .init_resource::<FrontLinePointerCapture>()
-            .init_resource::<FrontLineAssignmentCycle>()
-            .init_resource::<FrontLineHoverState>()
-            .init_resource::<FrontLineStrokeBoundaryCache>()
-            .init_resource::<FrontLineLayers>()
-            .init_resource::<EffectiveFrontLineCache>()
-            .init_resource::<FrontLineRenderCache>()
-            .init_resource::<army_sectors::ArmySectorOverlay>()
-            .init_resource::<FrontLineRenderDiagnostics>()
-            .init_resource::<contact_audit::FrontContactPresentationAudit>()
-            .add_systems(
+        app.session_asset::<FrontLineMaterials>();
+        app.init_session_resource::<FrontLineToolState>()
+            .init_session_resource::<FrontLinePointerCapture>()
+            .init_session_resource::<FrontLineAssignmentCycle>()
+            .init_session_resource::<FrontLineHoverState>()
+            .init_session_resource::<FrontLineStrokeBoundaryCache>()
+            .init_session_resource::<FrontLineLayers>()
+            .init_session_resource::<EffectiveFrontLineCache>()
+            .init_session_resource::<FrontLineRenderCache>()
+            .init_session_resource::<army_sectors::ArmySectorOverlay>()
+            .init_session_resource::<FrontLineRenderDiagnostics>()
+            .init_session_resource::<contact_audit::FrontContactPresentationAudit>()
+            .add_session_systems(
                 Startup,
                 (
                     setup_front_line_materials,
@@ -106,31 +108,31 @@ impl Plugin for FrontLinePresentationPlugin {
                     army_sectors::setup,
                 ),
             )
-            .add_systems(
+            .add_session_systems(
                 Update,
                 handle_front_line_keyboard
                     .after(crate::combat::maintain_combat_panel)
                     .in_set(crate::clock::GameplayCommandCollection::FrontLine),
             )
-            .add_systems(
+            .add_session_systems(
                 PostUpdate,
                 handle_front_line_assignment_input
                     .after(MapHoverResolved)
                     .in_set(FrontLineAssignmentResolved),
             )
-            .add_systems(
+            .add_session_systems(
                 PostUpdate,
                 update_front_line_hover
                     .after(MapHoverResolved)
                     .before(FrontLineAssignmentResolved),
             )
-            .add_systems(
+            .add_session_systems(
                 PostUpdate,
                 handle_front_line_map_input
                     .after(MapHoverResolved)
                     .in_set(MapToolInputResolved),
             )
-            .add_systems(
+            .add_session_systems(
                 PostUpdate,
                 update_front_line_rendering
                     .after(SelectionResolved)
@@ -138,7 +140,7 @@ impl Plugin for FrontLinePresentationPlugin {
                     .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate)
                     .before(bevy::camera::visibility::VisibilitySystems::CalculateBounds),
             )
-            .add_systems(
+            .add_session_systems(
                 PostUpdate,
                 (army_sectors::update, army_sectors::position_labels)
                     .chain()
@@ -147,7 +149,7 @@ impl Plugin for FrontLinePresentationPlugin {
                     .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate)
                     .before(bevy::camera::visibility::VisibilitySystems::CalculateBounds),
             )
-            .add_systems(
+            .add_session_systems(
                 PostUpdate,
                 contact_audit::update
                     .after(update_front_line_rendering)
@@ -156,11 +158,11 @@ impl Plugin for FrontLinePresentationPlugin {
                     .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate)
                     .before(bevy::camera::visibility::VisibilitySystems::CalculateBounds),
             )
-            .add_systems(
+            .add_session_systems(
                 PostUpdate,
                 contact_audit::dump.after(contact_audit::FrontContactAuditUpdated),
             )
-            .add_systems(
+            .add_session_systems(
                 PostUpdate,
                 observe_front_line_visibility.after(
                     bevy::camera::visibility::VisibilitySystems::MarkNewlyHiddenEntitiesInvisible,

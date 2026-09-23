@@ -2,6 +2,8 @@
 
 //! Authoritative, engine-independent domain code for Project Echelon.
 
+pub mod imported_map;
+pub mod imported_rivers;
 mod line_authoring;
 mod macro_hex;
 mod map;

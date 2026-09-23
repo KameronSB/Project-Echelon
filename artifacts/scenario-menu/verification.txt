@@ -1,0 +1,25 @@
+Required checks passed:
+cargo fmt --all -- --check
+cargo check --workspace --all-targets --locked
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo test --workspace --all-targets --locked
+
+Included-file formatting passed (29 files):
+rustfmt --edition 2024 --check crates\ech_app\src\frontline_authoring_tests.rs crates\ech_app\src\frontline_integrity_tests.rs crates\ech_app\src\offensive_authoring_tests.rs crates\ech_app\src\offensive_observability_tests.rs crates\ech_app\src\toolbar_icon_tests.rs crates\ech_sim\src\state\formation_reserve_tests.rs crates\ech_sim\src\state\defensive_tests.rs crates\ech_sim\src\state\fallback_tests.rs crates\ech_sim\src\state\fallback_v12_tests.rs crates\ech_sim\src\state\enemy_handling_tests.rs crates\ech_sim\src\state\cohesion_tests.rs crates\ech_sim\src\state\command_v13_tests.rs crates\ech_sim\src\state\army_partition_tests.rs crates\ech_sim\src\state\physical_frontage_tests.rs crates\ech_sim\src\state\unit_duty_tests.rs crates\ech_sim\src\state\operational_ownership_tests.rs crates\ech_sim\src\state\offensive_execution_tests.rs crates\ech_sim\src\state\offensive_planner_tests.rs crates\ech_sim\src\state\offensive_attack_override_tests.rs crates\ech_sim\src\state\offensive_locality_tests.rs crates\ech_sim\src\state\offensive_performance_tests.rs crates\ech_sim\src\state\offensive_reserve_tests.rs crates\ech_sim\src\state\offensive_breakthrough_tests.rs crates\ech_sim\src\state\offensive_v3_sustained_tests.rs crates\ech_sim\src\state\first_playable_battle_tests.rs crates\ech_sim\src\state\frontage_topology_tests.rs crates\ech_sim\src\state\frontage_completion_tests.rs crates\ech_sim\src\state\offensive_observation_tests.rs crates\ech_sim\src\state\headquarters_stabilisation_tests.rs
+
+Full workspace results:
+test result: ok. 399 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.01s
+test result: ok. 46 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+test result: ok. 603 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 28.42s
+
+Native ECH_SCENARIO_PROBE=1: exit 0.
+Legacy ECH_COHERENT_RESERVE_PROBE=1: exit 0.
+No manual desktop clicks claimed; native helper pipe unavailable.
+
+Read-only import audit:
+python tools/validate_northern_italy.py E:/NorthernItaly/generated/northern_italy
+2230 records, 165 parents, 1-18 active children; all CSV and GeoJSON records, attributes, centres, vertices and parent containment agree.
+
+Packaged binary, metadata and macro geometry match original source bytes. Actual streaming writer SHA-256 matches metadata compiler signature. Cargo.lock unchanged.

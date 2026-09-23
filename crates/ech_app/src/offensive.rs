@@ -1,4 +1,5 @@
 //! Client-local objective drawing, inspection and disposable planning geometry.
+use crate::session::SessionAppExt;
 use std::collections::BTreeMap;
 
 use bevy::{ecs::system::SystemParam, prelude::*, window::PrimaryWindow};
@@ -22,28 +23,28 @@ pub(crate) use roles::RoleFilter;
 pub(crate) struct OffensivePresentationPlugin;
 impl Plugin for OffensivePresentationPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<OffensiveTool>()
-            .init_resource::<PreviewCache>()
-            .init_resource::<ObjectiveLayers>()
-            .init_resource::<roles::RoleBadges>()
-            .add_systems(
+        app.init_session_resource::<OffensiveTool>()
+            .init_session_resource::<PreviewCache>()
+            .init_session_resource::<ObjectiveLayers>()
+            .init_session_resource::<roles::RoleBadges>()
+            .add_session_systems(
                 Update,
                 maintain_objectives
                     .before(crate::clock::GameplayCommandCollection::Toolbar)
                     .after(crate::clock::AuthoritativeTick),
             )
-            .add_systems(
+            .add_session_systems(
                 Update,
                 objective_keyboard.in_set(crate::clock::GameplayCommandCollection::FrontLine),
             )
-            .add_systems(
+            .add_session_systems(
                 PostUpdate,
                 objective_pointer
                     .after(crate::selection::MapHoverResolved)
                     .after(crate::defensive::DefensivePointerResolved)
                     .before(crate::selection::FrontLineAssignmentResolved),
             )
-            .add_systems(
+            .add_session_systems(
                 PostUpdate,
                 (render_objectives, roles::render_role_badges)
                     .after(crate::selection::SelectionResolved),

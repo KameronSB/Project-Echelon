@@ -1,0 +1,70 @@
+{
+  "catalogue_id": "echelon-hybrid-terrain-v2",
+  "component_ids": {
+    "landform_id": {
+      "0": "Plains",
+      "1": "Hills",
+      "2": "Mountains"
+    },
+    "natural_cover_id": {
+      "0": "Open",
+      "1": "Forest",
+      "2": "Wetland",
+      "3": "Bare/Rocky"
+    },
+    "special_surface_id": {
+      "0": "None",
+      "1": "Water",
+      "2": "Permanent Snow/Ice"
+    },
+    "urban_id": {
+      "0": "None",
+      "1": "Town/Light Urban",
+      "2": "City/Dense Urban"
+    }
+  },
+  "natural_cover_precedence": [
+    "Wetland",
+    "Forest",
+    "Bare/Rocky",
+    "Open"
+  ],
+  "notes": [
+    "Thresholds are editable gameplay heuristics, not surveyed historical classes.",
+    "Cropland is retained as a continuous channel; it is not a primary display label.",
+    "Natural cover and landform are retained beneath urban and special display labels.",
+    "Water covers sea and inland water without bathymetry or invented distinctions.",
+    "Urban labels require each cell's own built-up evidence; no artificial urban rings.",
+    "Components of dense cells use true six-neighbour hex adjacency within the active scenario."
+  ],
+  "precedence": [
+    "Water",
+    "Permanent Snow/Ice",
+    "City/Dense Urban",
+    "Town/Light Urban",
+    "natural cover plus landform"
+  ],
+  "terrain_ids": {
+    "0": "Plains",
+    "1": "Open Hills",
+    "10": "Rocky Hills",
+    "11": "Rocky Mountains",
+    "12": "Town Urban",
+    "13": "Hillside Town Urban",
+    "14": "Mountain Town Urban",
+    "15": "City Urban",
+    "16": "Hillside City Urban",
+    "17": "Mountain City Urban",
+    "18": "Water",
+    "19": "Permanent Snow/Ice",
+    "2": "Open Mountains",
+    "3": "Forested Plains",
+    "4": "Forested Hills",
+    "5": "Forested Mountains",
+    "6": "Marshland",
+    "7": "Wetland Hills",
+    "8": "Mountain Wetlands",
+    "9": "Barren Plains"
+  },
+  "version": 1
+}

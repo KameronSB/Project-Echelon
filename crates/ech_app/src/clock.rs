@@ -6,6 +6,7 @@
 //! execution-control state (paused/running, selected speed, the real-time
 //! accumulator) and presentation.
 
+use crate::session::SessionAppExt;
 use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::prelude::*;
@@ -69,7 +70,7 @@ pub(crate) enum GameplayCommandCollection {
 
 impl Plugin for ClockPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<ClockControl>()
+        app.init_session_resource::<ClockControl>()
             .configure_sets(
                 Update,
                 (
@@ -79,12 +80,12 @@ impl Plugin for ClockPlugin {
                     .chain(),
             )
             .configure_sets(PostUpdate, GameplayCommandCollection::Map)
-            .add_systems(Startup, setup_clock_ui)
-            .add_systems(
+            .add_session_systems(Startup, setup_clock_ui)
+            .add_session_systems(
                 PreUpdate,
                 apply_queued_commands.in_set(AuthoritativeFrameBoundary),
             )
-            .add_systems(
+            .add_session_systems(
                 Update,
                 (
                     handle_clock_keyboard,

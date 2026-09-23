@@ -1,3 +1,4 @@
+use crate::session::SessionAppExt;
 use std::{collections::BTreeMap, time::Duration};
 
 use bevy::{prelude::*, transform::helper::TransformHelper, window::PrimaryWindow};
@@ -32,21 +33,22 @@ pub(crate) struct CombatPresentationPlugin;
 
 impl Plugin for CombatPresentationPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<CombatVisibilityPolicy>()
-            .init_resource::<CombatPresentationCache>()
-            .init_resource::<CombatBatchLayer>()
-            .init_resource::<CombatPanelState>()
-            .init_resource::<CombatPanelSettings>()
-            .init_resource::<CombatPointerCapture>()
-            .init_resource::<CombatOverlaySettings>()
-            .init_resource::<inspector::BattleInspectorCache>()
-            .add_systems(Startup, setup_combat_presentation)
-            .add_systems(Startup, inspector::setup_battle_inspector)
-            .add_systems(
+        app.session_asset::<CombatArrowMaterial>();
+        app.init_session_resource::<CombatVisibilityPolicy>()
+            .init_session_resource::<CombatPresentationCache>()
+            .init_session_resource::<CombatBatchLayer>()
+            .init_session_resource::<CombatPanelState>()
+            .init_session_resource::<CombatPanelSettings>()
+            .init_session_resource::<CombatPointerCapture>()
+            .init_session_resource::<CombatOverlaySettings>()
+            .init_session_resource::<inspector::BattleInspectorCache>()
+            .add_session_systems(Startup, setup_combat_presentation)
+            .add_session_systems(Startup, inspector::setup_battle_inspector)
+            .add_session_systems(
                 Update,
                 maintain_combat_panel.after(crate::clock::AuthoritativeTick),
             )
-            .add_systems(
+            .add_session_systems(
                 PostUpdate,
                 (
                     sync_combat_markers,
@@ -59,7 +61,7 @@ impl Plugin for CombatPresentationPlugin {
                     .before(MapHoverResolved)
                     .in_set(PointerUiGeometryResolved),
             )
-            .add_systems(
+            .add_session_systems(
                 PostUpdate,
                 (
                     update_combat_presentation,

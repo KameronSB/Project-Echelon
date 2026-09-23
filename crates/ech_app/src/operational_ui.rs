@@ -1,3 +1,4 @@
+use crate::session::SessionAppExt;
 use std::collections::BTreeSet;
 
 use bevy::prelude::*;
@@ -24,15 +25,15 @@ pub(crate) struct OperationalUiPlugin;
 
 impl Plugin for OperationalUiPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<FormationSelection>()
-            .init_resource::<InspectorState>()
-            .init_resource::<FormationSummaryCache>()
-            .init_resource::<SelectionReadinessCache>()
-            .init_resource::<FrontLineInspectorCache>()
-            .init_resource::<ReserveInspectorCache>()
-            .init_resource::<DebugOverlayState>()
-            .add_systems(Startup, setup_operational_ui)
-            .add_systems(
+        app.init_session_resource::<FormationSelection>()
+            .init_session_resource::<InspectorState>()
+            .init_session_resource::<FormationSummaryCache>()
+            .init_session_resource::<SelectionReadinessCache>()
+            .init_session_resource::<FrontLineInspectorCache>()
+            .init_session_resource::<ReserveInspectorCache>()
+            .init_session_resource::<DebugOverlayState>()
+            .add_session_systems(Startup, setup_operational_ui)
+            .add_session_systems(
                 Update,
                 (
                     toggle_debug_overlay,
@@ -40,7 +41,7 @@ impl Plugin for OperationalUiPlugin {
                     unit_inspector::interact,
                 ),
             )
-            .add_systems(
+            .add_session_systems(
                 PostUpdate,
                 (
                     update_summary_cache,

@@ -1,0 +1,17 @@
+﻿    Finished `dev` profile [unoptimized + debuginfo] target(s) in 11.44s
+     Running `target\debug\ech_app.exe`
+Starting Project Echelon with ech_core 0.1.0.
+Project Echelon session startup: Menu
+Project Echelon scenario probe: 01-menu, zoom=None, phase=Menu, tick=0
+Project Echelon: discarding session entities and caches
+Project Echelon scenario probe: 02-original, zoom=Some(1.0), phase=Playing, tick=0
+Project Echelon: discarding session entities and caches
+Project Echelon scenario probe: 03-returned-menu, zoom=None, phase=Menu, tick=0
+Project Echelon: discarding session entities and caches
+Project Echelon scenario probe: 04-italy-local, zoom=Some(2.316367), phase=Playing, tick=0
+Project Echelon scenario probe: 05-italy-overview, zoom=Some(4.0), phase=Playing, tick=0
+Project Echelon scenario probe: 06-italy-deployed, zoom=Some(3.743421), phase=Playing, tick=400
+Project Echelon: discarding session entities and caches
+Project Echelon: discarding session entities and caches
+Project Echelon scenario probe: 07-original-fresh, zoom=Some(1.0), phase=Playing, tick=0
+

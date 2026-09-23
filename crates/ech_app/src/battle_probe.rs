@@ -97,7 +97,7 @@ impl Plugin for BattleProbePlugin {
                 csv: String::from("case,requested_width,requested_height,width,height,configured_ui_scale,ui_scale,zoom,overlay,inspector,frames,mean_ms,p50_ms,p95_ms,p99_ms,units,active_battles,ui_nodes,entities,tick\n"),
                 finished: false,
             })
-            .add_systems(Update, run_probe.after(crate::clock::AuthoritativeTick));
+            .add_systems(Update, run_probe.after(crate::clock::AuthoritativeTick).run_if(crate::session::playing));
     }
 }
 

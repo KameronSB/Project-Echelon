@@ -1,3 +1,4 @@
+use crate::session::SessionAppExt;
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
@@ -18,13 +19,21 @@ pub(crate) struct TerritorialControlPresentationPlugin;
 
 impl Plugin for TerritorialControlPresentationPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<ControlPresentationConfig>()
-            .init_resource::<ControlLayers>()
-            .init_resource::<ControlRenderCache>()
-            .add_systems(Startup, setup_control_materials)
-            .add_systems(
+        app.session_asset::<ControlMaterials>();
+        app.init_session_resource::<ControlPresentationConfig>()
+            .init_session_resource::<ControlLayers>()
+            .init_session_resource::<ControlRenderCache>()
+            .add_session_systems(Startup, setup_control_materials)
+            .add_session_systems(
                 Update,
                 update_control_rendering.after(crate::clock::AuthoritativeTick),
+            )
+            .add_session_systems(
+                PostUpdate,
+                (sync_control_layer_visibility, sync_control_materials)
+                    .chain()
+                    .after(crate::overview::OverviewResolved)
+                    .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
             );
     }
 }
@@ -81,7 +90,10 @@ struct ControlRenderCache {
 }
 
 #[derive(Component)]
-struct ControlLayer;
+struct ControlLayer {
+    kind: ControlLayerKind,
+    has_geometry: bool,
+}
 
 fn setup_control_materials(
     mut commands: Commands,
@@ -120,7 +132,7 @@ fn update_control_rendering(
     mut cache: ResMut<ControlRenderCache>,
     mut layers: ResMut<ControlLayers>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut query: Query<&mut Visibility, With<ControlLayer>>,
+    mut query: Query<(&mut ControlLayer, &mut Visibility)>,
 ) {
     let stamp = ControlRenderStamp {
         control_revision: simulation.state().control_revision(),
@@ -161,12 +173,14 @@ fn update_control_rendering(
         match change {
             ManagedMeshChange::None => {}
             ManagedMeshChange::Hide(entity) => {
-                if let Ok(mut visibility) = query.get_mut(entity) {
+                if let Ok((mut layer, mut visibility)) = query.get_mut(entity) {
+                    layer.has_geometry = false;
                     *visibility = Visibility::Hidden;
                 }
             }
             ManagedMeshChange::Show(entity) => {
-                if let Ok(mut visibility) = query.get_mut(entity) {
+                if let Ok((mut layer, mut visibility)) = query.get_mut(entity) {
+                    layer.has_geometry = true;
                     *visibility = Visibility::Visible;
                 }
             }
@@ -178,7 +192,10 @@ fn update_control_rendering(
                         MeshMaterial3d(materials.0[&kind].clone()),
                         Transform::IDENTITY,
                         Visibility::Visible,
-                        ControlLayer,
+                        ControlLayer {
+                            kind,
+                            has_geometry: true,
+                        },
                     ))
                     .id();
                 if let Some(layer) = layers.0.get_mut(&kind) {
@@ -191,6 +208,59 @@ fn update_control_rendering(
     #[cfg(test)]
     {
         cache.rebuild_count = cache.rebuild_count.saturating_add(1);
+    }
+}
+
+/// Hiding faction tint is a display choice. Retain its mesh, ownership and exact
+/// territorial boundary so restoring the overlay does not rebuild map data.
+fn sync_control_layer_visibility(
+    overview: Option<Res<crate::overview::Overview>>,
+    mut layers: Query<(&ControlLayer, &mut Visibility)>,
+) {
+    let terrain_only = overview
+        .as_deref()
+        .is_some_and(|overview| overview.terrain_only);
+    for (layer, mut visibility) in &mut layers {
+        let desired =
+            if layer.has_geometry && (!terrain_only || layer.kind == ControlLayerKind::Boundary) {
+                Visibility::Visible
+            } else {
+                Visibility::Hidden
+            };
+        if *visibility != desired {
+            *visibility = desired;
+        }
+    }
+}
+
+/// The inset per-microhex tint is the visible grid seam on this terrain. Lower
+/// its contrast at overview scale without changing relief or macro geometry.
+fn sync_control_materials(
+    overview: Option<Res<crate::overview::Overview>>,
+    config: Res<ControlPresentationConfig>,
+    handles: Res<ControlMaterials>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let opacity = if overview.as_deref().is_some_and(|overview| overview.enabled) {
+        config.opacity * 0.55
+    } else {
+        config.opacity
+    };
+    for (kind, colour) in [
+        (ControlLayerKind::SideA, config.side_a),
+        (ControlLayerKind::SideB, config.side_b),
+    ] {
+        let Some(handle) = handles.0.get(&kind) else {
+            continue;
+        };
+        let desired = colour.with_alpha(opacity.clamp(0.0, 1.0));
+        if materials
+            .get(handle)
+            .is_some_and(|material| material.base_color != desired)
+            && let Some(mut material) = materials.get_mut(handle)
+        {
+            material.base_color = desired;
+        }
     }
 }
 
@@ -311,6 +381,96 @@ mod tests {
             };
             assert_eq!(data.positions.len(), controlled * 7);
         }
+    }
+
+    #[test]
+    fn terrain_only_and_overview_style_reuse_meshes_and_preserve_authority() {
+        let state = state();
+        let before = state.clone();
+        let mut app = App::new();
+        app.insert_resource(SimulationResource::new(state));
+        app.init_resource::<crate::overview::Overview>();
+        app.init_resource::<ControlPresentationConfig>();
+        app.init_resource::<ControlLayers>();
+        app.init_resource::<ControlRenderCache>();
+        app.insert_resource(Assets::<Mesh>::default());
+        app.insert_resource(Assets::<StandardMaterial>::default());
+        app.add_systems(Startup, setup_control_materials);
+        app.add_systems(
+            Update,
+            (
+                update_control_rendering,
+                sync_control_layer_visibility,
+                sync_control_materials,
+            )
+                .chain(),
+        );
+        app.update();
+        let mesh_ids = app
+            .world()
+            .resource::<ControlLayers>()
+            .0
+            .values()
+            .filter_map(|layer| layer.mesh().map(Handle::id))
+            .collect::<Vec<_>>();
+        assert_eq!(mesh_ids.len(), 3);
+        app.world_mut()
+            .resource_mut::<crate::overview::Overview>()
+            .terrain_only = true;
+        app.update();
+        for (layer, visibility) in app
+            .world_mut()
+            .query::<(&ControlLayer, &Visibility)>()
+            .iter(app.world())
+        {
+            assert_eq!(
+                *visibility,
+                if layer.kind == ControlLayerKind::Boundary {
+                    Visibility::Visible
+                } else {
+                    Visibility::Hidden
+                }
+            );
+        }
+        {
+            let mut overview = app.world_mut().resource_mut::<crate::overview::Overview>();
+            overview.terrain_only = false;
+            overview.enabled = true;
+        }
+        app.update();
+        assert!(
+            app.world_mut()
+                .query::<&Visibility>()
+                .iter(app.world())
+                .all(|visibility| *visibility == Visibility::Visible)
+        );
+        assert_eq!(
+            app.world()
+                .resource::<ControlLayers>()
+                .0
+                .values()
+                .filter_map(|layer| layer.mesh().map(Handle::id))
+                .collect::<Vec<_>>(),
+            mesh_ids
+        );
+        assert_eq!(
+            app.world().resource::<ControlRenderCache>().rebuild_count,
+            1
+        );
+        let materials = app.world().resource::<Assets<StandardMaterial>>();
+        let handles = app.world().resource::<ControlMaterials>();
+        let config = app.world().resource::<ControlPresentationConfig>();
+        assert_eq!(
+            materials
+                .get(&handles.0[&ControlLayerKind::SideA])
+                .unwrap()
+                .base_color,
+            config.side_a.with_alpha(config.opacity * 0.55)
+        );
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
     }
 
     #[test]

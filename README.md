@@ -11,6 +11,16 @@ These candidates are provisional and are not used in package names, stable APIs,
 
 ## Current status
 
+The scenario menu now loads **Northern Italy V2**: hybrid terrain, native-source
+cover/elevation, stored radius-eight macro membership and optional fitted rivers
+along shared hex edges. Games start paused with a fresh local battle. Run
+`cargo run -p ech_app --locked` **from the repository root**, then choose Original
+Test Scenario or Northern Italy - Experimental. Return to Menu (or Esc) discards
+a battle with confirmation. Direct launches remain `-- --scenario=original` and
+`-- --scenario=italy`; existing probe paths remain available. See the
+[V2 import and verification report](docs/northern-italy-v2.md) and the
+[original menu/session report](docs/scenario-menu-northern-italy-v1.md).
+
 Operational Command & Reserve Cohesion V1.3 adds transactional **Form Army**, mandatory Corps delegation, formation reserve designation, Critical-gap repair explanations, and offensive culmination/reorganisation. The prototype now has three Infantry Divisions per side. See the [V1.3 implementation and verification report](docs/operational-command-reserve-v1.3.md).
 
 Operational Cohesion V1.2 distinguishes actual local coverage from frontline

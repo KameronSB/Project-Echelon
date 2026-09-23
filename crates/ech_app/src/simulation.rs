@@ -1,3 +1,4 @@
+use crate::session::SessionAppExt;
 use std::collections::BTreeSet;
 
 use bevy::prelude::*;
@@ -175,11 +176,15 @@ pub(crate) struct SimulationPlugin;
 
 impl Plugin for SimulationPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(SimulationResource::provisional())
-            .init_resource::<CommandQueue>()
-            .init_resource::<CommandOutcome>()
-            .init_resource::<PresentationInvalidations>()
-            .add_systems(First, clear_presentation_invalidations);
+        app.insert_resource(if crate::session::starts_in_menu(app) {
+            SimulationResource::new(GameState::new(ech_core::MicroHexMap::new()))
+        } else {
+            SimulationResource::provisional()
+        })
+        .init_session_resource::<CommandQueue>()
+        .init_session_resource::<CommandOutcome>()
+        .init_session_resource::<PresentationInvalidations>()
+        .add_session_systems(First, clear_presentation_invalidations);
     }
 }
 

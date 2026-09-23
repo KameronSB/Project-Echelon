@@ -1,3 +1,4 @@
+use crate::session::SessionAppExt;
 #[cfg(debug_assertions)]
 mod stabilisation_probe;
 use bevy::{prelude::*, window::PrimaryWindow};
@@ -32,24 +33,24 @@ impl Plugin for ContextualToolbarPlugin {
     fn build(&self, app: &mut App) {
         #[cfg(debug_assertions)]
         if std::env::var_os("ECH_COMMAND_STABILISATION_PROBE").is_some() {
-            app.add_systems(
+            app.add_session_systems(
                 Update,
                 stabilisation_probe::run
                     .after(crate::clock::AuthoritativeTick)
                     .before(crate::clock::GameplayCommandCollection::Toolbar),
             );
         }
-        app.init_resource::<ToolbarState>()
-            .init_resource::<ToolbarPointerCapture>()
-            .init_resource::<ActiveMapTool>()
-            .init_resource::<ToolbarUiCache>()
-            .init_resource::<ToolbarTooltipDelay>()
-            .add_systems(Startup, setup_toolbar)
-            .add_systems(
+        app.init_session_resource::<ToolbarState>()
+            .init_session_resource::<ToolbarPointerCapture>()
+            .init_session_resource::<ActiveMapTool>()
+            .init_session_resource::<ToolbarUiCache>()
+            .init_session_resource::<ToolbarTooltipDelay>()
+            .add_session_systems(Startup, setup_toolbar)
+            .add_session_systems(
                 Update,
                 clamp_toolbar.after(crate::clock::GameplayCommandCollection::Toolbar),
             )
-            .add_systems(
+            .add_session_systems(
                 Update,
                 (
                     derive_toolbar_state,
@@ -66,14 +67,14 @@ impl Plugin for ContextualToolbarPlugin {
             std::env::var("ECH_COMMAND_UI_PROBE").as_deref(),
             Ok("1" | "startup")
         ) {
-            app.add_systems(
+            app.add_session_systems(
                 Update,
                 native_command_probe.before(crate::clock::GameplayCommandCollection::Toolbar),
             );
         }
         #[cfg(debug_assertions)]
         if std::env::var("ECH_COHESION_UI_PROBE").as_deref() == Ok("1") {
-            app.add_systems(
+            app.add_session_systems(
                 Update,
                 native_cohesion_probe.before(crate::clock::GameplayCommandCollection::Toolbar),
             );

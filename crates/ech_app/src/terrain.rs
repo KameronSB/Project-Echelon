@@ -1,3 +1,4 @@
+use crate::session::SessionAppExt;
 use bevy::{
     asset::RenderAssetUsages, mesh::Indices, prelude::*, render::render_resource::PrimitiveTopology,
 };
@@ -30,7 +31,7 @@ impl Plugin for TerrainPlugin {
                 brightness: 250.0,
                 ..default()
             })
-            .add_systems(Startup, setup_terrain);
+            .add_session_systems(Startup, (setup_terrain, crate::rivers::setup_rivers));
     }
 }
 
@@ -78,6 +79,7 @@ fn setup_terrain(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     simulation: Res<SimulationResource>,
+    imported: Option<Res<crate::session::ImportedTerrain>>,
 ) {
     let hex_mesh = meshes.add(hex_column_mesh());
     let terrain_materials = TerrainMaterials {
@@ -98,10 +100,50 @@ fn setup_terrain(
         }),
     };
 
+    let cover_materials = ech_core::imported_map::LandCover::ALL.map(|cover| {
+        materials.add(StandardMaterial {
+            base_color: land_cover_color(cover),
+            perceptual_roughness: 0.95,
+            ..default()
+        })
+    });
+    let mut hybrid_materials = std::collections::BTreeMap::new();
     for tile in simulation.state().map().iter() {
         let center = micro_hex_center_xz(tile.coordinate());
         let height = elevation_to_world_height(tile.elevation());
-        let base_material = terrain_materials.for_kind(tile.terrain());
+        let base_material = imported
+            .as_deref()
+            .and_then(|i| i.0.as_ref())
+            .and_then(|i| i.cells.get(&tile.coordinate()))
+            .map_or_else(
+                || terrain_materials.for_kind(tile.terrain()),
+                |cell| {
+                    if let Some(hybrid) = &cell.hybrid {
+                        // Eight presentation bands retain the measured cropland channel
+                        // beneath open landforms without inventing field locations.
+                        let crop_band = if hybrid.terrain_id <= 2 {
+                            (hybrid.cover_fractions[1] * 8.0).round() as u8
+                        } else {
+                            0
+                        };
+                        hybrid_materials
+                            .entry((hybrid.terrain_id, crop_band))
+                            .or_insert_with(|| {
+                                materials.add(StandardMaterial {
+                                    base_color: hybrid_terrain_color(
+                                        hybrid.terrain_id,
+                                        f32::from(crop_band) / 8.0,
+                                    ),
+                                    perceptual_roughness: 0.95,
+                                    ..default()
+                                })
+                            })
+                            .clone()
+                    } else {
+                        cover_materials[cell.land_cover() as usize].clone()
+                    }
+                },
+            );
         commands.spawn((
             Mesh3d(hex_mesh.clone()),
             MeshMaterial3d(base_material.clone()),
@@ -118,6 +160,56 @@ fn setup_terrain(
         },
         Transform::from_xyz(24.0, 32.0, 28.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
+}
+
+pub(crate) fn land_cover_color(cover: ech_core::imported_map::LandCover) -> Color {
+    use ech_core::imported_map::LandCover::*;
+    match cover {
+        Built => Color::srgb(0.60, 0.43, 0.38),
+        Farmland => Color::srgb(0.64, 0.60, 0.27),
+        Forest => Color::srgb(0.16, 0.34, 0.20),
+        GrassShrub => Color::srgb(0.42, 0.52, 0.30),
+        Wetland => Color::srgb(0.27, 0.48, 0.47),
+        Water => Color::srgb(0.19, 0.40, 0.64),
+        Bare => Color::srgb(0.53, 0.49, 0.43),
+        Snow => Color::srgb(0.88, 0.91, 0.94),
+    }
+}
+
+/// Source catalogue IDs retain cover + landform + settlement distinctions.
+/// Cropland is a measured fraction, not an invented road or field network.
+pub(crate) fn hybrid_terrain_color(terrain_id: u8, cropland: f32) -> Color {
+    const PALETTE: [[f32; 3]; 20] = [
+        [0.43, 0.55, 0.30],
+        [0.50, 0.49, 0.28],
+        [0.57, 0.53, 0.45],
+        [0.20, 0.41, 0.24],
+        [0.17, 0.34, 0.21],
+        [0.12, 0.26, 0.18],
+        [0.30, 0.49, 0.46],
+        [0.25, 0.42, 0.41],
+        [0.21, 0.36, 0.36],
+        [0.62, 0.58, 0.49],
+        [0.57, 0.53, 0.48],
+        [0.50, 0.49, 0.47],
+        [0.64, 0.45, 0.32],
+        [0.57, 0.36, 0.26],
+        [0.49, 0.29, 0.23],
+        [0.55, 0.30, 0.34],
+        [0.48, 0.23, 0.29],
+        [0.40, 0.19, 0.25],
+        [0.19, 0.40, 0.64],
+        [0.88, 0.91, 0.94],
+    ];
+    let mut rgb = PALETTE[usize::from(terrain_id.min(19))];
+    if terrain_id <= 2 {
+        let farmland = [0.68, 0.61, 0.28];
+        let amount = cropland.clamp(0.0, 1.0) * 0.8;
+        for i in 0..3 {
+            rgb[i] = rgb[i] * (1.0 - amount) + farmland[i] * amount;
+        }
+    }
+    Color::srgb(rgb[0], rgb[1], rgb[2])
 }
 
 fn hex_column_mesh() -> Mesh {

@@ -1,3 +1,4 @@
+use crate::session::SessionAppExt;
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
@@ -24,10 +25,11 @@ pub(crate) struct CommandLinesPlugin;
 
 impl Plugin for CommandLinesPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<CommandLineCache>()
-            .init_resource::<CommandLineLayer>()
-            .add_systems(Startup, setup_command_line_material)
-            .add_systems(PostUpdate, update_command_lines.after(SelectionResolved));
+        app.session_asset::<CommandLineMaterial>();
+        app.init_session_resource::<CommandLineCache>()
+            .init_session_resource::<CommandLineLayer>()
+            .add_session_systems(Startup, setup_command_line_material)
+            .add_session_systems(PostUpdate, update_command_lines.after(SelectionResolved));
     }
 }
 
