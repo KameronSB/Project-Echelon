@@ -21,6 +21,14 @@ a battle with confirmation. Direct launches remain `-- --scenario=original` and
 [V2 import and verification report](docs/northern-italy-v2.md) and the
 [original menu/session report](docs/scenario-menu-northern-italy-v1.md).
 
+**Zoom-based Macro Unit Overview V1** replaces ordinary counters with cached,
+clickable faction summaries as the camera zooms out. It uses current V2 macro
+membership and effective formation membership, reports Battalions and physical
+HQs separately, and offers explicit Auto/Macro/Micro modes plus terrain-only
+display. A Division's `6/9` badge means six local Battalions out of nine current
+on-map members, including reserves, not strength or readiness. See the
+[overview guide, screenshots and verification report](docs/zoom-macro-unit-overview-v1.md).
+
 Operational Command & Reserve Cohesion V1.3 adds transactional **Form Army**, mandatory Corps delegation, formation reserve designation, Critical-gap repair explanations, and offensive culmination/reorganisation. The prototype now has three Infantry Divisions per side. See the [V1.3 implementation and verification report](docs/operational-command-reserve-v1.3.md).
 
 Operational Cohesion V1.2 distinguishes actual local coverage from frontline
@@ -57,7 +65,7 @@ The repository currently contains:
 
 - A four-crate Cargo workspace with a committed dependency lockfile.
 - Engine-independent micro-hex coordinates with full-range `u64` distance, checked and stably ordered neighbour/ring/radius enumeration, exact integer-rounded lines, and serialization.
-- An exact deterministic partition of micro hexes into 61-cell, radius-4 macro regions, with checked coordinate-producing APIs at `i32` boundaries.
+- An exact deterministic synthetic partition of micro hexes into 61-cell, radius-4 macro regions, with checked coordinate-producing APIs at `i32` boundaries. Northern Italy V2 uses its separate stored radius-eight membership: 16 parents with 23..217 active children, including clipped macros.
 - An authoritative `ech_core` micro-hex map with ordered unique tiles, minimal terrain classes, fixed-point elevation, traversability, and a deterministic radius-10 synthetic-map generator.
 - A pure-Rust `ech_sim` runtime layer with stable unit and formation identities, typed deterministic stack capacity/load/cost queries, a validated flat authoritative Order of Battle, deterministic weighted movement planning, and authoritative replace/append/clear/group-area waypoint commands with explicit results. Movement-plan history remains queryable while a separate ordered active-plan index keeps fixed-tick work proportional to live plans. Each faction has three standard Infantry Divisions, each built from three manoeuvre Regiments of three manoeuvre Battalions (`3 × 3 = 9`); each side also has a separate independently commandable three-Battalion Regiment and a separate independently commandable four-Battalion Brigade arranged as two Regiments of two Battalions. These are prototype templates: the nine Battalions in each Division and four Brigade Battalions are available manoeuvre strength, not permanent all-forward requirements, and no support-unit model is implied.
 - Authoritative `DestinationIntent` advance-to orders for contextual single-unit and group-area movement-to-contact. The durable record keeps stable unit IDs and geographic destinations separate from the current executable `MovementPlan` and any `Combat`; deterministic current-state planning commits only the peaceful prefix before first hostile occupancy, uses the existing combat implementation at contact, and derives a fresh route after victory instead of retaining speculative path state.
@@ -154,7 +162,7 @@ Core/simulation test binaries retain their normal debugging settings.
 cargo run -p ech_app
 ```
 
-This builds and runs the Bevy presentation application. It opens a window titled `Project Echelon` and renders the complete synthetic radius-10 micro-hex map plus fifty Battalion, two Regiment-HQ, two Brigade-HQ, four Division-HQ, and two Corps-HQ counters. Each accepted runtime Corps creation adds one dedicated Corps-HQ counter. The display includes deterministic elevation, plains/hills/mountains, lighting, and an angled orthographic camera.
+This builds and runs the Bevy presentation application with the `Project Echelon` scenario menu. Choose the synthetic radius-10 Original map or the checked-in Northern Italy V2 map; both start paused. The standard roster has 34 combat Battalions and five physical HQs per faction: three Divisions, one independent Regiment and one independent Brigade. No Corps or Army exists at startup; explicit runtime creation allocates its own HQs. The angled orthographic camera shows individual counters close up and bounded macro summaries when zoomed out. Direct launches use `cargo run -p ech_app -- --scenario=original` or `cargo run -p ech_app -- --scenario=italy`.
 
 For 4K graphical testing on Windows, prefer a native Windows checkout and a release build so Bevy can use the hardware GPU directly. Bevy/wgpu normally chooses an available hardware backend automatically; a normal native-Windows launch does not guarantee DX12:
 
@@ -185,6 +193,35 @@ Camera controls:
 - `Home`: restore the startup view.
 
 The optional `F3` development overlay reports camera pitch and other technical diagnostics. Pitch is clamped from 25 degrees to 75 degrees; startup and `Home` reset use the configured maximum.
+
+Macro overview controls:
+
+- The view button cycles `Auto -> Macro -> Micro -> Auto`. Auto enters overview
+  at a projected microhex diameter of 22 UI pixels or less and returns to close
+  view at 28 pixels or more. It uses the actual camera projection, not wheel
+  counts; changing the mode itself does not move the camera.
+- Overview suppresses ordinary counters/labels while retaining selected units,
+  selected formation HQs and clickable active-battle markers. It softens the
+  inset territorial-tint seams and preserves stored macro boundaries.
+- Up to 24 non-overlapping faction badges show total combat Battalions,
+  separate physical HQ counts and up to two formation fractions. `Browse` and
+  `Visible macros` expose summaries displaced by overlap or the badge limit;
+  local breakdowns have six rows per page.
+- Hover or click a badge to open its breakdown. Formation and individual-unit
+  rows reuse OOB/inspector selection. A formation retains its full current
+  command membership; opening a summary never issues orders or selects a local
+  command subset. `Center` and `Zoom in` are explicit camera actions.
+- `Terrain only` hides territorial faction tint without changing ownership,
+  terrain classification, the terrain legend or boundary geometry.
+
+Fractions include reserves and exclude HQs and off-map/removed units. Each
+Battalion belongs to one displayed effective Division or appropriate independent
+formation, rather than being counted again through every ancestor. Hidden
+factions are omitted; unknown totals show `?`. The current visibility policy is
+faction-wide, not contact-level fog of war. The overview cache refreshes on
+relevant occupancy/membership/visibility changes; zooming only projects cached
+summaries. Terrain-only display exposes some existing dark sea-level tiles at
+the lower edge of the V2 map; terrain geometry is unchanged.
 
 Selection controls:
 
@@ -287,6 +324,28 @@ These commands, in order:
 3. Run Clippy across all targets and fail on warnings.
 4. Run all workspace tests.
 
+Also run `rustfmt --edition 2024 --check` directly on Rust files loaded with
+`include!`, which Cargo formatting does not discover. Focused overview checks:
+
+```bash
+cargo test -p ech_app macro -- --nocapture
+cargo test -p ech_app overview -- --nocapture
+```
+
+For native close/overview/close screenshots and unchanged-state assertions:
+
+```powershell
+$env:ECH_OVERVIEW_CAPTURE = '1'
+cargo run -p ech_app -- --scenario=italy
+Remove-Item Env:ECH_OVERVIEW_CAPTURE
+```
+
+This writes renderer captures to `artifacts/zoom-macro-overview-v1/` and exits
+after verifying transitions, stable counts and an empty command queue. It does
+not regenerate the map. See the [verification report](docs/zoom-macro-unit-overview-v1.md)
+for the recorded 1,074-test workspace pass, native captures and an alternate
+output build when Windows locks an already running app executable.
+
 ### Test the pure-Rust simulation layer
 
 ```bash
@@ -310,7 +369,7 @@ This stages four existing attackers and two defenders using ordinary movement an
 
 ## Deliberately not implemented
 
-The current slice implements transactional runtime Corps and Army creation, mandatory Army-to-Corps delegation, and stable-`FormationId` participation toggles for a Corps's own frontline. It does not include a general OOB editor, runtime Army Group creation, arbitrary ad hoc battlegroups, general operational reassignment tools, Corps deletion/management, assignment of unrelated/non-direct formations to a line, command bonuses, independent player support-attack orders, joint authorship of one frontline order, offensive/battle-plan automation beyond local coordination, formation operational reserves, shallow secured-breach exploitation and bounded defensive responses, detailed frontage combat effects, artillery, armour modelling, entrenchment, leaders, fog of war, smooth interpolation, general AI, alternating turns, zones of control, roads, railways, weather, objectives, victory, supply, economics, technology, diplomacy, equipment inventories, naval or air systems, GIS ingestion, imported terrain, save files, physics, network transport, final artwork, or final public branding. Move-to-contact is a per-unit/group-area execution primitive toward explicit geographic destinations, used by deterministic local formation coordination; deep exploitation, broad encirclement/penetration-neck planning and strategic planning remain deferred. Frontline deployment remains deterministic defensive positioning through existing legal movement; a Corps line uses explicit participants and derived subordinate sectors rather than independent authored child orders.
+The current slice implements transactional runtime Corps and Army creation, mandatory Army-to-Corps delegation, and stable-`FormationId` participation toggles for a Corps's own frontline. It does not include a general OOB editor, runtime Army Group creation, arbitrary ad hoc battlegroups, general operational reassignment tools, Corps deletion/management, assignment of unrelated/non-direct formations to a line, command bonuses, independent player support-attack orders, joint authorship of one frontline order, offensive/battle-plan automation beyond local coordination, formation operational reserves, shallow secured-breach exploitation and bounded defensive responses, detailed frontage combat effects, artillery, armour modelling, entrenchment, leaders, fog of war, smooth interpolation, general AI, alternating turns, zones of control, roads, railways, weather, objectives, victory, supply, economics, technology, diplomacy, equipment inventories, naval or air systems, general GIS ingestion or additional imported terrain beyond the checked-in Northern Italy V2 scenario, save files, physics, network transport, final artwork, or final public branding. Move-to-contact is a per-unit/group-area execution primitive toward explicit geographic destinations, used by deterministic local formation coordination; deep exploitation, broad encirclement/penetration-neck planning and strategic planning remain deferred. Frontline deployment remains deterministic defensive positioning through existing legal movement; a Corps line uses explicit participants and derived subordinate sectors rather than independent authored child orders.
 
 The standard starting OOB has five independent roots per side: three Infantry Divisions, one Brigade and one Regiment. Players create all higher-command groupings through Create Corps or Form Army; there is no Force formation or Force HQ at startup. Army still requires Corps. See [independent startup correction](docs/independent-startup.md).
 

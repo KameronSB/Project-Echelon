@@ -30,7 +30,7 @@ Project Echelon is a top-down 3D operational wargame written in Rust.
 The game uses:
 
 - 3 km-side micro hexes.
-- Macro hexes containing exactly 61 micro hexes.
+- Synthetic radius-four macro hexes containing exactly 61 micro hexes. Northern Italy V2 instead uses its loaded radius-eight membership: 16 parents with 23..217 active children, including clipped macros. Never apply the synthetic partition or inherited V1 metadata to V2 terrain.
 - Battalion-level tactical simulation.
 - Division, corps, and army operational views.
 - Bevy 0.19 for presentation and rendering.
@@ -49,6 +49,8 @@ The first vertical slice includes:
 - A synthetic raised 3D hex map.
 - Operational-map camera controls.
 - Mouse hover and click selection.
+- A scenario menu with fresh paused Original and Northern Italy V2 sessions, checked-in experimental imported terrain, a preserved terrain legend, and optional display-only fitted rivers.
+- A presentation-only zoom-based macro unit overview with actual projected-size hysteresis, explicit Auto/Macro/Micro overrides, bounded faction-separated badges and paged breakdowns, accurate current formation presence fractions, selected-unit and battle discoverability, and a terrain-only tint toggle.
 - A compact flat authoritative Order of Battle whose standard prototype Infantry Division contains three manoeuvre Regiments of three manoeuvre Battalions each, alongside a separate independently commanded three-Battalion Regiment; the nine divisional Battalions are available manoeuvre strength, not a rule that all nine remain permanently forward.
 - A provisional Force, Army, Corps, Division command hierarchy with independent-command capability, non-destructive operational assignments, and one narrow transactional runtime command for creating a Corps from selected Division/Regiment-level formations without changing their administrative parentage.
 - Deterministic client-local unit selection, Ctrl-based independently commandable formation multi-selection, cached command-OOB browsing, formation-summary presentation, and bottom command cards for runtime-created Corps formations.
@@ -62,8 +64,8 @@ The first vertical slice does not include:
 - Diplomacy.
 - Supply.
 - Naval or air systems.
-- GIS ingestion.
-- Imported terrain models.
+- Further GIS ingestion or terrain regeneration beyond the checked-in Northern Italy V2 scenario.
+- Additional imported terrain models or changes to the existing terrain classification without an explicit task.
 - Detailed graphics.
 - Multiplayer.
 - Network transport, save files, runtime Army Group creation, and arbitrary ad hoc command-group creation.
@@ -96,7 +98,7 @@ The intended workspace structure is:
   - Offline map-generation tools.
   - May depend on `ech_core` when shared coordinate types are needed.
   - Must not contain runtime simulation logic.
-  - GIS support is not part of the first vertical slice.
+  - Existing Northern Italy offline compiler/reference tools are separate from runtime loading. Do not expand GIS support or regenerate the checked-in map without explicit instructions.
 
 Dependency direction must remain:
 
@@ -121,6 +123,11 @@ ech_mapgen -> ech_core
 ## Engineering rules
 
 - Keep authoritative game logic independent from Bevy ECS.
+- Keep macro overview aggregation, view policy, selection and tint settings in `ech_app`; never merge simulation units, create formations/HQs, or alter movement or command authority to implement zoom levels.
+- Derive imported macro membership from the current loaded cells and actual map footprint, including partial parents. Cache faction-separated counts on occupancy, OOB structure, effective membership, assignment time boundaries, map and visibility changes; camera motion must only project cached summaries, never rescan the world per badge.
+- Count each physical on-map Battalion once under its current effective Division, or the appropriate independent Brigade/Regiment/fallback formation. Presence `6/9` means six local Battalions out of nine known current on-map members, including reserves; it is not strength or readiness. Count physical HQs separately, exclude them from denominators, omit removed/off-map units and hidden factions, and never invent an unknown denominator.
+- Base automatic overview transitions on actual camera projection with distinct enter/exit thresholds and retain explicit overrides. Preserve selected-unit and active-battle discoverability, bound badges and local breakdown rows, and route overlap/overflow through the breakdown. Formation/unit rows reuse OOB/inspector selection; summary interaction must not issue orders, move the camera implicitly, or replace a formation command roster with its local occupants.
+- Terrain-only display hides faction tint without changing ownership, terrain data/classification, legend or boundary geometry. Preserve current Northern Italy V2 assets and keep river repair, urban-threshold changes, combat and AI changes outside overview work. See [Zoom-based macro unit overview V1](docs/zoom-macro-unit-overview-v1.md) for controls, cache boundaries, verification and known display limits.
 - Wrap important external-library types behind project-owned types.
 - Prefer deterministic algorithms and stable iteration order.
 - Armies delegate ordinary operational intent through Corps. Army creation preserves selected Corps and creates missing Corps; an Army source never owns Battalion execution. Structural changes remain explicit transactions.
@@ -182,6 +189,8 @@ cargo run -p ech_app
 ```
 
 Do not claim a command passed unless it was actually executed.
+
+For macro-overview changes, run the focused `cargo test -p ech_app macro -- --nocapture` and `cargo test -p ech_app overview -- --nocapture` filters as well. Cover split Divisions, independent formations, physical HQ exclusion, reserves, effective reassignment/expiry, movement/removal, partial V2 membership, visibility filtering, zoom hysteresis, selection and unchanged simulation state. When native execution is available, inspect dense overview and close views; `ECH_OVERVIEW_CAPTURE=1` with `cargo run -p ech_app -- --scenario=italy` enables the opt-in renderer capture probe. Do not regenerate map assets for this check.
 
 If the graphical application cannot be launched because the environment has no display, report that limitation clearly instead of claiming success.
 

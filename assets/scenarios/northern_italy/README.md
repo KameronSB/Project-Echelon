@@ -14,6 +14,31 @@ The 16 radius-eight macro parents have 23..217 active children; four are complet
 The supplied macro GeoJSON is the exact union boundary of each parent's active
 children, including partial crop parents. It is no longer V1's regular coarse grid.
 
+## Runtime macro overview
+
+The zoom-based unit overview reads the loaded V2
+`cells[coordinate].macro_id` and actual map members for its counts, bounds and
+badge anchors. It must not substitute the synthetic 61-cell partition or the
+legacy 165-parent description nested in inherited metadata. No asset or checksum
+changes are needed for overview display; do not regenerate this package for UI
+work.
+
+The view button cycles `Auto -> Macro -> Micro -> Auto`. Auto uses actual
+projected microhex size with separate 22/28-UI-pixel enter/exit thresholds.
+Faction-separated, bounded summaries show combat Battalions, separate physical
+HQs and current effective formation presence. `6/9` includes reserves and means
+six local on-map Battalions out of nine known current on-map members, not combat
+strength or readiness. HQs and off-map/removed units are excluded from fractions;
+hidden factions and unknown totals are not inferred.
+
+Hover/click opens a paged local breakdown. Formation selection retains global
+command membership; centring and zooming are explicit. Terrain-only display
+removes faction tint without changing ownership, terrain classes, legend or
+macro geometry. Existing very dark sea-level terrain can become visible when
+tint is removed. See the [overview report and captures](../../../docs/zoom-macro-unit-overview-v1.md).
+
+## Terrain provenance and validation
+
 Hybrid terrain components and continuous eight-channel cover fractions are
 preserved alongside the original elevations, quantized channels, infrastructure
 summaries and settlement uncertainty. `terrain_catalogue.json` names the stored

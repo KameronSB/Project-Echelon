@@ -1,6 +1,26 @@
 # Project Echelon — Northern Italy 250 km MVP map compiler
 
-## Recommendation
+## Current runtime and legacy compiler scope
+
+This document describes the legacy MVP compiler and its output/loader example.
+The shipped Northern Italy scenario now loads the checked-in **ECHMAP02 V2**
+package through `ech_core::imported_map::ImportedMap`; it does not run Python or
+regenerate terrain at startup. See the [runtime asset contract](../../../assets/scenarios/northern_italy/README.md).
+
+V2 retains 2,230 active microhexes but uses 16 radius-eight macro parents with
+23..217 active children, including clipped parents. The older macro-multiplier
+and approximately 165-parent descriptions below describe the legacy compiler,
+not current V2 membership. The synthetic map's 61-cell partition is also a
+separate layout.
+
+Zoom-based Macro Unit Overview V1 is entirely in `ech_app`: it reads V2 stored
+membership plus authoritative occupancy/effective formation membership and
+renders cached, bounded faction summaries. It introduces no compiler output,
+asset-format, terrain-classification or simulation changes. Terrain-only display
+only hides territorial tint. Do not run the legacy generation commands below to
+implement or verify overview UI; use the [overview checks and native capture probe](../../../docs/zoom-macro-unit-overview-v1.md).
+
+## Legacy recommendation
 
 Use **Python for the offline GIS compiler** and **Rust for the shipped game/runtime**.
 

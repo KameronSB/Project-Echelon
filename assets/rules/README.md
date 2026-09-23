@@ -2,6 +2,24 @@
 
 Reserved for Project Echelon rule definitions. The initial workspace contains no rule assets.
 
+## Macro overview is presentation policy
+
+Zoom-based Macro Unit Overview V1 introduces no simulation rule assets or
+combat/AI tuning. Its 22/28-UI-pixel projected-size hysteresis, Auto/Macro/Micro
+override, 24-badge limit and six-row breakdown pages are client-local settings
+in `ech_app`. Terrain-only display changes tint visibility, not territorial
+control or terrain classification.
+
+Presence fractions are physical occupancy and current effective-membership
+counts, not combat power, readiness or a reserve commitment target. A `6/9`
+Division includes reserve Battalions, excludes HQs and off-map/removed units,
+and counts each Battalion under one appropriate group. Hidden factions must
+stay hidden and unknown denominators must not be inferred. Selection reuses
+the OOB/inspector and cannot change a formation's authoritative command roster.
+See the [overview guide](../../docs/zoom-macro-unit-overview-v1.md).
+
+## Authoritative simulation rules
+
 Frontage topology and containment allocation remain versioned code-owned rules in
 `ech_sim`. Topology policy version two retains exact local contact ownership:
 each authoritative control change compares its six incident contacts before and
@@ -33,7 +51,7 @@ generations, retaining the previous display while replacement is pending.
 See the [completion report](../../docs/frontage-topology-v1-completion-report.md).
 
 The standard prototype Infantry Division and Independent Infantry Brigade are
-currently code-owned scenario conventions, with two standard Divisions per
+currently code-owned scenario conventions, with three standard Divisions per
 faction in the playable prototype. A Division has three manoeuvre
 Regiments of three manoeuvre Battalions; a Brigade has two manoeuvre Regiments
 of two manoeuvre Battalions. Thus a Division has `3 × 3 = 9` manoeuvre
