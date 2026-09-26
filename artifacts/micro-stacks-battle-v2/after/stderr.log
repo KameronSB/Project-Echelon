@@ -1,0 +1,15 @@
+Starting Project Echelon with ech_core 0.1.0.
+Project Echelon stack/battle probe: optimized=true, Speed 1, >=5 s/120 frozen warmup frames, capture, >=1 s/30 settling frames, then 5 s running per case; Update includes simulation, PostUpdate interval includes SpawnScene/UI/layout/transform/visibility.
+Project Echelon session startup: Playing
+Project Echelon stack/battle probe starting 01-1920-closed
+Project Echelon stack/battle result: 01-1920-closed,1920,1080,1920,1080,1,1,1,1409,5.003464,3.5511,3.4706,4.3344,5.0757,0.1726,0.2353,1.9573,2.4202,5,0.9993,983,3966,true
+Project Echelon stack/battle probe starting 02-1920-open
+Project Echelon stack/battle result: 02-1920-open,1920,1080,1920,1080,1,1,1,1281,5.003485,3.9059,3.7759,5.1166,6.0908,0.1844,0.2701,2.0395,2.6709,5,0.9993,983,3966,true
+Project Echelon stack/battle probe starting 03-1366-closed
+Project Echelon stack/battle result: 03-1366-closed,1366,768,1366,768,1,0.75,1,1456,5.000432,3.4344,3.3723,4.1146,4.5784,0.1594,0.2148,1.8740,2.2474,5,0.9999,983,3966,true
+Project Echelon stack/battle probe starting 04-1366-open
+Project Echelon stack/battle result: 04-1366-open,1366,768,1366,768,1,0.75,1,1385,5.001268,3.6110,3.5551,4.2989,4.9951,0.1619,0.2099,1.8705,2.2653,5,0.9997,983,3966,true
+Project Echelon stack/battle probe starting 05-1366-scale125-closed
+Project Echelon stack/battle result: 05-1366-scale125-closed,1366,768,1366,768,1.25,0.9375,1,1487,5.000998,3.3631,3.3198,3.9651,4.3247,0.1481,0.1924,1.7951,2.0857,5,0.9998,983,3966,true
+Project Echelon stack/battle probe starting 06-1366-scale125-open
+Project Echelon stack/battle result: 06-1366-scale125-open,1366,768,1366,768,1.25,0.9375,1,1504,5.003763,3.3270,3.3056,3.8217,4.0519,0.1423,0.1767,1.7463,1.9775,5,0.9992,983,3966,true

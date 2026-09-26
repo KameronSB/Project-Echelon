@@ -16,6 +16,8 @@ use crate::{
     simulation::SimulationResource,
 };
 
+mod performance;
+
 const TARGET: MicroHexCoord = MicroHexCoord::new(1, 0);
 const WARMUP: u32 = 120;
 const SAMPLES: u32 = 300;
@@ -25,6 +27,9 @@ pub(crate) struct BattleProbePlugin;
 
 impl Plugin for BattleProbePlugin {
     fn build(&self, app: &mut App) {
+        if performance::install(app) {
+            return;
+        }
         let single_capture = std::env::var_os("ECH_COHERENT_RESERVE_PROBE").is_some();
         let duty_probe = single_capture || std::env::var_os("ECH_UNIT_DUTY_PROBE").is_some();
         let oob_probe = std::env::var_os("ECH_OOB_PROBE").is_some();

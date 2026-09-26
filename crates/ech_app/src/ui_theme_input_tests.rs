@@ -208,3 +208,78 @@ fn empty_fullscreen_root_leaves_map_open_and_panel_drag_captures_through_release
             .blocks_map_pointer()
     );
 }
+
+#[test]
+fn battle_surface_retains_shortcut_focus_until_map_click_escape_or_close() {
+    let mut app = input_app();
+    let panel = app
+        .world_mut()
+        .spawn((
+            Node::default(),
+            ComputedNode {
+                size: Vec2::new(300.0, 200.0),
+                ..default()
+            },
+            UiGlobalTransform::from_xy(200.0, 150.0),
+            Visibility::Visible,
+            InheritedVisibility::VISIBLE,
+            UiPointerSurface,
+            UiKeyboardSurface,
+        ))
+        .id();
+    cursor(&mut app, Vec2::new(200.0, 150.0));
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+    app.update();
+    assert!(app.world().resource::<UiInputCapture>().keyboard_focused());
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .reset_all();
+    cursor(&mut app, Vec2::new(1000.0, 700.0));
+    keyboard_frame(&mut app, &[KeyCode::Space]);
+    assert!(
+        app.world().resource::<UiInputCapture>().keyboard_focused(),
+        "panel-origin Space must not change time"
+    );
+    keyboard_frame(&mut app, &[KeyCode::Escape]);
+    assert!(
+        app.world().resource::<UiInputCapture>().keyboard_focused(),
+        "escape release frame is consumed"
+    );
+    keyboard_frame(&mut app, &[]);
+    assert!(!app.world().resource::<UiInputCapture>().keyboard_focused());
+    cursor(&mut app, Vec2::new(200.0, 150.0));
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+    app.update();
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .reset_all();
+    app.world_mut().entity_mut(panel).insert(Visibility::Hidden);
+    app.update();
+    assert!(
+        !app.world().resource::<UiInputCapture>().keyboard_focused(),
+        "closed window releases shortcut focus"
+    );
+    app.world_mut()
+        .entity_mut(panel)
+        .insert(Visibility::Visible);
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+    app.update();
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .reset_all();
+    cursor(&mut app, Vec2::new(1000.0, 700.0));
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+    app.update();
+    assert!(
+        !app.world().resource::<UiInputCapture>().keyboard_focused(),
+        "explicit map click restores gameplay shortcuts"
+    );
+}

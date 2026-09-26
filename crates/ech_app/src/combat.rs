@@ -25,8 +25,8 @@ mod inspector;
 const MARKER_WIDTH: f32 = 82.0;
 const MARKER_HEIGHT: f32 = 42.0;
 const MARKER_WORLD_CLEARANCE: f32 = 1.15;
-const DETAIL_PANEL_WIDTH: f32 = 600.0;
-const DETAIL_PANEL_HEIGHT: f32 = 588.0;
+const DETAIL_PANEL_WIDTH: f32 = 760.0;
+const DETAIL_PANEL_HEIGHT: f32 = 680.0;
 const DETAIL_PANEL_TOP: f32 = 144.0;
 
 pub(crate) struct CombatPresentationPlugin;
@@ -225,13 +225,15 @@ struct CombatPresentationCache {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct CombatDetailCacheKey {
     selected: Option<CombatId>,
-    pinned: bool,
     visible: bool,
     combat_revision: u64,
     unit_revision: u64,
+    map_revision: u64,
+    occupancy_revision: u64,
+    structure_revision: u64,
     operational_revision: u64,
+    assignment_boundary: u64,
     policy: CombatVisibilityPolicy,
-    page: usize,
 }
 
 #[derive(Component)]
@@ -331,11 +333,7 @@ pub(crate) fn cursor_over_current_combat_ui(
     selected: &CombatPanelState,
     map_tool: crate::toolbar::ActiveMapTool,
 ) -> bool {
-    let panel_visible = selected.visible
-        && selected
-            .selected()
-            .and_then(|id| simulation.state().combat(id))
-            .is_some_and(|combat| policy.permits(combat.attacking_faction()));
+    let panel_visible = selected.visible && selected.selected().is_some();
     if panel_visible
         && (selected.drag_offset.is_some() || inspector::panel_contains(selected, cursor, ui))
     {
@@ -394,15 +392,22 @@ struct CombatParticipantView {
     state: ParticipantState,
     strength: Option<u16>,
     organisation: Option<u16>,
+    maximum_strength: Option<u16>,
+    maximum_organisation: Option<u16>,
+    type_symbol: &'static str,
     label: String,
     formation_id: Option<ech_sim::FormationId>,
     formation_label: String,
+    organic_formation_label: String,
+    duty_label: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct CombatDetailView {
     id: CombatId,
     target: MicroHexCoord,
+    terrain_label: String,
+    terrain_symbol: &'static str,
     started: String,
     attacking_faction: FactionId,
     defending_faction: FactionId,
@@ -452,9 +457,8 @@ pub(crate) fn maintain_combat_panel(
         .selected
         .and_then(|combat_id| simulation.state().combat(combat_id))
     else {
-        if panel.selected.is_some() {
-            panel.close();
-        }
+        // A stale stable ID is still the user's selected battle. The retained
+        // inspector shows an unavailable state until explicitly closed.
         return;
     };
     panel.advance_completed_retention(combat.status(), time.delta(), settings.completed_retention);
@@ -629,11 +633,7 @@ fn update_combat_marker_positions_and_input(
     capture.hovered = (marker_input_enabled && !capture.panel_hovered)
         .then(|| marker_at_cursor(window.cursor_position(), &regions))
         .flatten();
-    let selected_is_visible = selected.visible
-        && selected
-            .selected()
-            .and_then(|id| simulation.state().combat(id))
-            .is_some_and(|combat| policy.permits(combat.attacking_faction()));
+    let selected_is_visible = selected.visible && selected.selected().is_some();
     capture.panel_hovered = capture.panel_hovered
         || (selected_is_visible
             && inspector::panel_contains(&selected, window.cursor_position(), ui));
@@ -650,7 +650,7 @@ fn update_combat_marker_positions_and_input(
                 .filter(|p| {
                     simulation
                         .unit(p.unit_id())
-                        .is_some_and(|unit| unit.is_on_map())
+                        .is_some_and(|unit| unit.is_on_map() && policy.permits(unit.faction()))
                 })
                 .map(CombatParticipant::unit_id)
                 .collect::<Vec<_>>();
@@ -790,9 +790,17 @@ fn combat_marker_views(
             id: combat.id(),
             target: combat.target(),
             active_attackers: combat.active_attackers().count(),
-            active_defenders: combat.active_defenders().count(),
+            active_defenders: if policy.permits(combat.defending_faction()) {
+                combat.active_defenders().count()
+            } else {
+                0
+            },
             reserve_attackers: combat.reserve_attackers().count(),
-            reserve_defenders: combat.reserve_defenders().count(),
+            reserve_defenders: if policy.permits(combat.defending_faction()) {
+                combat.reserve_defenders().count()
+            } else {
+                0
+            },
             attackers_visible: policy.permits(combat.attacking_faction()),
             defenders_visible: policy.permits(combat.defending_faction()),
             revision: combat.revision(),
@@ -956,27 +964,54 @@ fn build_visible_combat_detail_view(
             continue;
         }
         let unit = simulation.unit(participant.unit_id());
+        let present = unit.filter(|unit| unit.is_on_map());
         let formation = relevant_formation(simulation, participant.unit_id());
+        let organic = simulation
+            .state()
+            .oob()
+            .battalion_formation_for_unit(participant.unit_id())
+            .or_else(|| {
+                simulation
+                    .state()
+                    .oob()
+                    .hq_formation_for_unit(participant.unit_id())
+            })
+            .and_then(|formation| {
+                simulation
+                    .state()
+                    .oob()
+                    .administrative_parent(formation.id())
+            });
         participants.push(CombatParticipantView {
             side,
             unit_id: participant.unit_id(),
             origin: participant.origin(),
             axis: participant.axis(),
             state: participant.state(),
-            strength: unit.map(|unit| unit.strength().value()),
-            organisation: unit.map(|unit| unit.organisation().value()),
+            strength: present.map(|unit| unit.strength().value()),
+            organisation: present.map(|unit| unit.organisation().value()),
+            maximum_strength: present.map(|unit| unit.maximum_strength().value()),
+            maximum_organisation: present.map(|unit| unit.maximum_organisation().value()),
+            type_symbol: unit.map_or("?", |unit| match unit.combat_profile_id() {
+                ech_sim::CombatProfileId::InfantryBattalion => "[X]",
+                ech_sim::CombatProfileId::Headquarters => "HQ",
+            }),
             label: unit.map_or_else(
                 || "Unavailable unit".to_owned(),
-                |unit| {
-                    format!(
-                        "{} | {:?}",
-                        unit.technical_label(),
-                        unit.combat_profile_id()
-                    )
-                },
+                |unit| unit.technical_label().to_owned(),
             ),
             formation_id: formation.map(ech_sim::FormationRecord::id),
             formation_label: immediate_formation_label(simulation, participant.unit_id()),
+            organic_formation_label: organic.map_or_else(
+                || "Unassigned".to_owned(),
+                |formation| formation.technical_label().to_owned(),
+            ),
+            duty_label: present
+                .and_then(|unit| simulation.state().unit_duty(unit.id()))
+                .map_or_else(
+                    || "Unavailable".to_owned(),
+                    |duty| format!("{} | {}", duty.role.label(), duty.execution.label()),
+                ),
         });
     }
     participants.sort_unstable_by_key(|participant| {
@@ -987,22 +1022,63 @@ fn build_visible_combat_detail_view(
         )
     });
     participants.dedup_by_key(|participant| (participant.side as u8, participant.unit_id));
-    let aggregate = |side: ParticipantSide, strength: bool| {
+    // Only participants still committed to this engagement contribute to its
+    // current condition. Formation reserves elsewhere and departed participants
+    // are not battle reserves or current battle strength.
+    let condition = |side: ParticipantSide, visible: bool| {
+        let current = participants
+            .iter()
+            .filter(|participant| {
+                participant.side == side
+                    && matches!(
+                        participant.state,
+                        ParticipantState::Active | ParticipantState::Reserve
+                    )
+            })
+            .collect::<Vec<_>>();
+        let known = visible
+            && !current.is_empty()
+            && current.iter().all(|participant| {
+                participant.strength.is_some() && participant.organisation.is_some()
+            });
+        let readiness = derive_readiness(
+            simulation.state(),
+            current.iter().map(|participant| participant.unit_id),
+        );
+        (readiness, known && readiness.combat_unit_count > 0)
+    };
+    let attackers_visible = policy.permits(combat.attacking_faction());
+    let defenders_visible = policy.permits(combat.defending_faction());
+    let (attacker_readiness, attacker_known) =
+        condition(ParticipantSide::Attacker, attackers_visible);
+    let (defender_readiness, defender_known) =
+        condition(ParticipantSide::Defender, defenders_visible);
+    let battalion_count = |side, state| {
         participants
             .iter()
-            .filter(|participant| participant.side == side)
-            .try_fold(0u32, |sum, participant| {
-                (if strength {
-                    participant.strength
-                } else {
-                    participant.organisation
-                })
-                .map(|value| sum.saturating_add(u32::from(value)))
+            .filter(|participant| {
+                participant.side == side
+                    && participant.state == state
+                    && simulation
+                        .unit(participant.unit_id)
+                        .is_some_and(|unit| unit.role() == ech_sim::UnitRole::Battalion)
             })
+            .count()
     };
+    let terrain = simulation.tile(combat.target()).map(|tile| tile.terrain());
     CombatDetailView {
         id: combat.id(),
         target: combat.target(),
+        terrain_label: terrain.map_or_else(
+            || "Terrain unavailable".to_owned(),
+            |terrain| format!("{terrain:?}"),
+        ),
+        terrain_symbol: match terrain {
+            Some(ech_core::TerrainClass::Plains) => "___",
+            Some(ech_core::TerrainClass::Hills) => "~^~",
+            Some(ech_core::TerrainClass::Mountains) => "/^\\",
+            None => "?",
+        },
         started: simulation
             .clock()
             .calendar_at(combat.started_at())
@@ -1011,33 +1087,47 @@ fn build_visible_combat_detail_view(
         defending_faction: combat.defending_faction(),
         status: combat.status(),
         completion_reason: combat.completion_reason(),
-        active_attackers: combat.active_attackers().count(),
-        active_defenders: combat.active_defenders().count(),
-        reserve_attackers: combat.reserve_attackers().count(),
-        reserve_defenders: combat.reserve_defenders().count(),
-        active_axes: combat.active_attack_axis_count(),
-        multi_axis_bonus_basis_points: simulation
-            .state()
-            .combat_rules()
-            .multi_axis_bonus(combat.active_attack_axis_count())
-            .value(),
-        attacker_strength: aggregate(ParticipantSide::Attacker, true),
-        defender_strength: aggregate(ParticipantSide::Defender, true),
-        attacker_organisation: aggregate(ParticipantSide::Attacker, false),
-        defender_organisation: aggregate(ParticipantSide::Defender, false),
-        attackers_visible: policy.permits(combat.attacking_faction()),
-        defenders_visible: policy.permits(combat.defending_faction()),
+        active_attackers: battalion_count(ParticipantSide::Attacker, ParticipantState::Active),
+        active_defenders: battalion_count(ParticipantSide::Defender, ParticipantState::Active),
+        reserve_attackers: battalion_count(ParticipantSide::Attacker, ParticipantState::Reserve),
+        reserve_defenders: battalion_count(ParticipantSide::Defender, ParticipantState::Reserve),
+        active_axes: if attackers_visible {
+            combat.active_attack_axis_count()
+        } else {
+            0
+        },
+        multi_axis_bonus_basis_points: if attackers_visible {
+            simulation
+                .state()
+                .combat_rules()
+                .multi_axis_bonus(combat.active_attack_axis_count())
+                .value()
+        } else {
+            0
+        },
+        attacker_strength: attacker_known
+            .then_some(u32::from(attacker_readiness.personnel_strength_bps)),
+        defender_strength: defender_known
+            .then_some(u32::from(defender_readiness.personnel_strength_bps)),
+        attacker_organisation: attacker_known
+            .then_some(u32::from(attacker_readiness.organisation_bps)),
+        defender_organisation: defender_known
+            .then_some(u32::from(defender_readiness.organisation_bps)),
+        attackers_visible,
+        defenders_visible,
         participants,
-        advanced: combat.advanced_attackers().to_vec(),
-        remaining: combat.remaining_attackers().to_vec(),
-        attacker_readiness: derive_readiness(
-            simulation.state(),
-            combat.attackers().map(CombatParticipant::unit_id),
-        ),
-        defender_readiness: derive_readiness(
-            simulation.state(),
-            combat.defenders().map(CombatParticipant::unit_id),
-        ),
+        advanced: if attackers_visible {
+            combat.advanced_attackers().to_vec()
+        } else {
+            Vec::new()
+        },
+        remaining: if attackers_visible {
+            combat.remaining_attackers().to_vec()
+        } else {
+            Vec::new()
+        },
+        attacker_readiness,
+        defender_readiness,
     }
 }
 
@@ -1429,7 +1519,7 @@ mod tests {
     }
 
     #[test]
-    fn participant_ids_are_unique_and_missing_battle_selection_cleans_up() {
+    fn participant_ids_are_unique_and_missing_battle_identity_is_retained() {
         let simulation = reserve_combat_fixture();
         let id = simulation.state().combats().next().unwrap().id();
         let ids = combat_detail_unit_ids(&simulation, Some(id));
@@ -1446,7 +1536,11 @@ mod tests {
         app.init_resource::<ButtonInput<KeyCode>>();
         app.add_systems(Update, maintain_combat_panel);
         app.update();
-        assert_eq!(app.world().resource::<CombatPanelState>().selected(), None);
+        assert_eq!(
+            app.world().resource::<CombatPanelState>().selected(),
+            Some(CombatId::new(u64::MAX))
+        );
+        assert!(app.world().resource::<CombatPanelState>().visible);
         assert_eq!(
             app.world().resource::<SimulationResource>().state(),
             &before
@@ -1636,6 +1730,125 @@ mod tests {
         }));
         assert_eq!(view.reserve_defenders, 0);
         assert_eq!(simulation.state(), &before);
+    }
+
+    #[test]
+    fn battle_condition_uses_ratios_and_exact_committed_participants() {
+        let simulation = reserve_combat_fixture();
+        let combat = simulation.state().combats().next().unwrap();
+        let view = build_combat_detail_view(&simulation, combat);
+        assert_eq!(view.attacker_strength, Some(10_000));
+        assert_eq!(view.attacker_organisation, Some(10_000));
+        assert_eq!(view.attacker_readiness.combat_unit_count, 7);
+        assert_eq!(view.defender_readiness.combat_unit_count, 1);
+        assert_eq!(
+            view.attacker_readiness.current_personnel,
+            view.attacker_readiness.maximum_personnel
+        );
+        for participant in &view.participants {
+            assert_eq!(participant.strength, participant.maximum_strength);
+            assert_eq!(participant.organisation, participant.maximum_organisation);
+            assert_eq!(participant.type_symbol, "[X]");
+        }
+        // A nearby idle nonparticipant is not an engagement reserve.
+        let simulation = active_combat_fixture();
+        let combat = simulation.state().combats().next().unwrap();
+        let view = build_combat_detail_view(&simulation, combat);
+        assert_eq!(view.attacker_readiness.combat_unit_count, 1);
+        assert_eq!(view.reserve_attackers, 0);
+    }
+
+    #[test]
+    fn hidden_battle_side_has_no_counts_condition_or_identity_in_view_data() {
+        let simulation = reserve_combat_fixture();
+        let combat = simulation.state().combats().next().unwrap();
+        let markers = combat_marker_views(
+            &simulation,
+            CombatVisibilityPolicy::for_factions(true, false),
+        );
+        assert_eq!(markers[0].active_defenders, 0);
+        assert_eq!(markers[0].reserve_defenders, 0);
+        assert!(combat_marker_label(&markers[0]).contains("D?"));
+        let view = build_visible_combat_detail_view(
+            &simulation,
+            combat,
+            CombatVisibilityPolicy::for_factions(true, false),
+        );
+        assert!(view.attackers_visible);
+        assert!(!view.defenders_visible);
+        assert_eq!(view.defender_strength, None);
+        assert_eq!(view.defender_organisation, None);
+        assert_eq!(view.defender_readiness, ReadinessSummary::default());
+        assert_eq!(view.active_defenders, 0);
+        assert_eq!(view.reserve_defenders, 0);
+        assert!(
+            view.participants
+                .iter()
+                .all(|p| p.side == ParticipantSide::Attacker)
+        );
+        let hidden = build_visible_combat_detail_view(
+            &simulation,
+            combat,
+            CombatVisibilityPolicy::for_factions(false, false),
+        );
+        assert!(hidden.participants.is_empty());
+        assert!(hidden.advanced.is_empty());
+        assert!(hidden.remaining.is_empty());
+        assert_eq!(hidden.attacker_strength, None);
+        assert_eq!(hidden.active_axes, 0);
+        assert_eq!(hidden.multi_axis_bonus_basis_points, 0);
+    }
+
+    #[test]
+    fn battle_grouping_follows_effective_attachment_and_expiry_without_reparenting() {
+        let simulation = SimulationResource::provisional();
+        let unit = UnitId::new(1001);
+        let original = relevant_formation(&simulation, unit).unwrap().id();
+        let mut state = simulation.state().clone();
+        let leaf = state.oob().battalion_formation_for_unit(unit).unwrap().id();
+        let attached = state
+            .oob()
+            .formations()
+            .find(|formation| {
+                formation.faction() == FactionId::SideA
+                    && formation.kind() == ech_sim::FormationKind::Regiment
+                    && formation.id() != original
+            })
+            .unwrap()
+            .id();
+        let mut definition = state.oob().definition().clone();
+        definition
+            .operational_assignments
+            .push(ech_sim::OperationalAssignment {
+                assignment_id: 999,
+                assignee: leaf,
+                operational_parent: attached,
+                effective_tick: ech_sim::SimTick::ZERO,
+                expiry_tick: Some(ech_sim::SimTick::new(1)),
+                sequence: 999,
+            });
+        state.install_order_of_battle(definition).unwrap();
+        let mut simulation = SimulationResource::new(state);
+        assert_eq!(
+            relevant_formation(&simulation, unit).unwrap().id(),
+            attached
+        );
+        assert_eq!(
+            simulation
+                .state()
+                .oob()
+                .administrative_parent(leaf)
+                .unwrap()
+                .id(),
+            original
+        );
+        simulation.advance_one_tick();
+        simulation.advance_one_tick();
+        assert_eq!(
+            relevant_formation(&simulation, unit).unwrap().id(),
+            original
+        );
+        assert_eq!(simulation.unit(unit).unwrap().id(), unit);
     }
 
     #[test]

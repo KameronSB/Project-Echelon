@@ -103,6 +103,7 @@ impl Plugin for MapSelectionPlugin {
             .add_session_systems(
                 PostUpdate,
                 update_stack_tray
+                    .after(crate::units::micro_stacks::MicroCountersResolved)
                     .after(bevy::camera::CameraUpdateSystems)
                     .before(bevy::ui::UiSystems::Layout)
                     .before(select_stack_tray_row)
@@ -526,7 +527,7 @@ fn current_stack_tray_rect(
 ) -> Option<StackTrayRect> {
     let coordinate = selection.selected?;
     let occupants = simulation.state().occupants_at(coordinate);
-    if occupants.len() < 2 {
+    if occupants.is_empty() {
         return None;
     }
     let representative = occupants.last().and_then(|id| simulation.unit(*id))?;
@@ -613,9 +614,20 @@ pub(crate) struct StackTrayState {
     readiness_ids: Vec<UnitId>,
     readiness: String,
     scroll_offset: usize,
+    inspected_group: Option<crate::units::micro_stacks::StackFilter>,
+    group_opened_this_frame: bool,
 }
 
 impl StackTrayState {
+    pub(crate) fn inspect_group(&mut self, filter: crate::units::micro_stacks::StackFilter) {
+        self.group_opened_this_frame = true;
+        if self.inspected_group != Some(filter) {
+            self.scroll_offset = 0;
+            self.readiness_coordinate = None;
+        }
+        self.inspected_group = Some(filter);
+    }
+
     pub(crate) fn blocks_map_pointer(
         &self,
         cursor: Option<Vec2>,
@@ -885,12 +897,19 @@ fn select_stack_tray_row(
     keyboard: Res<ButtonInput<KeyCode>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     ui_scale: SelectionUiInput,
-    tray: Res<StackTrayState>,
+    mut tray: ResMut<StackTrayState>,
+    policy: Option<Res<crate::combat::CombatVisibilityPolicy>>,
     simulation: Res<SimulationResource>,
     mut selection: ResMut<MapSelection>,
     mut inspector: Option<ResMut<crate::operational_ui::InspectorState>>,
     mut context: SelectionContext,
 ) {
+    // A projected counter can open a tray beneath the same cursor this frame.
+    // Browsing the group must not also activate its newly revealed member row.
+    if tray.group_opened_this_frame {
+        tray.group_opened_this_frame = false;
+        return;
+    }
     if !mouse.just_pressed(MouseButton::Left) {
         return;
     }
@@ -921,7 +940,12 @@ fn select_stack_tray_row(
     let Some(unit_id) = tray.rows.get(row).copied() else {
         return;
     };
-    let Some(unit) = simulation.unit(unit_id) else {
+    let Some(unit) = simulation.unit(unit_id).filter(|unit| {
+        unit.is_on_map()
+            && policy
+                .as_deref()
+                .is_none_or(|policy| policy.permits(unit.faction()))
+    }) else {
         return;
     };
     selection.selected = Some(unit.position());
@@ -959,6 +983,8 @@ fn update_stack_tray(
     ui_scale: SelectionUiInput,
     scroll: Option<Res<bevy::input::mouse::AccumulatedMouseScroll>>,
     combat_panel: Option<Res<crate::combat::CombatPanelState>>,
+    policy: Option<Res<crate::combat::CombatVisibilityPolicy>>,
+    micro_cache: Option<Res<crate::units::micro_stacks::MicroStackCache>>,
     mut tray: ResMut<StackTrayState>,
     mut displays: Query<(&mut Text, &mut Node, &mut Visibility), With<StackTray>>,
 ) {
@@ -966,11 +992,39 @@ fn update_stack_tray(
         return;
     };
     let Some(coordinate) = selection.selected else {
+        tray.inspected_group = None;
         hide_stack_tray(&mut tray, &mut visibility);
         return;
     };
-    let occupants = simulation.state().occupants_at(coordinate);
-    if occupants.len() < 2 {
+    if tray
+        .inspected_group
+        .is_some_and(|filter| filter.coordinate != coordinate)
+    {
+        tray.inspected_group = None;
+    }
+    let group_members = tray
+        .inspected_group
+        .and_then(|filter| micro_cache.as_deref().map(|cache| cache.members(filter)));
+    let occupants = simulation
+        .state()
+        .occupants_at(coordinate)
+        .iter()
+        .copied()
+        .filter(|id| {
+            simulation.unit(*id).is_some_and(|unit| {
+                unit.is_on_map()
+                    && policy
+                        .as_deref()
+                        .is_none_or(|policy| policy.permits(unit.faction()))
+            })
+        })
+        .filter(|id| {
+            group_members
+                .as_ref()
+                .is_none_or(|members| members.binary_search(id).is_ok())
+        })
+        .collect::<Vec<_>>();
+    if occupants.is_empty() {
         hide_stack_tray(&mut tray, &mut visibility);
         return;
     }
@@ -984,16 +1038,17 @@ fn update_stack_tray(
         return;
     };
     let ui = crate::ui_theme::UiScaleContext::from_window(window, ui_scale.scale());
-    let Some(rect) =
+    let Some(mut rect) =
         current_stack_tray_rect(camera, &camera_transform, ui, &selection, &simulation)
     else {
         hide_stack_tray(&mut tray, &mut visibility);
         return;
     };
+    let visible = stack_tray_visible_rows(occupants.len(), ui.logical_size().y);
+    rect.max.y = rect.min.y + stack_tray_height(visible);
     let left = rect.min.x;
     let top = rect.min.y;
     let height = rect.max.y - rect.min.y;
-    let visible = stack_tray_visible_rows(occupants.len(), ui.logical_size().y);
     if tray.readiness_coordinate != Some(coordinate) {
         tray.scroll_offset = 0;
     }
@@ -1029,7 +1084,12 @@ fn update_stack_tray(
         })
         .count();
     let mut output = format!(
-        "STACK  {} units | {} INF | {hqs} HQ\n",
+        "{}  {} units | {} INF | {hqs} HQ\n",
+        if tray.inspected_group.is_some() {
+            "GROUP"
+        } else {
+            "STACK"
+        },
         occupants.len(),
         occupants.len() - hqs
     );
@@ -1620,6 +1680,10 @@ fn queue_movement_commands(
         }
     }
     if keyboard.just_pressed(KeyCode::KeyH)
+        && !ui_scale
+            .capture
+            .as_deref()
+            .is_some_and(crate::ui_theme::UiInputCapture::keyboard_focused)
         && !front_line_tool
             .as_deref()
             .is_some_and(|tool| tool.blocks_map_orders())
@@ -2232,6 +2296,105 @@ mod tests {
     }
 
     #[test]
+    fn stack_tray_member_click_revalidates_hidden_and_removed_ids() {
+        for (id, policy) in [
+            (
+                UnitId::new(1),
+                crate::combat::CombatVisibilityPolicy::for_factions(false, true),
+            ),
+            (
+                UnitId::new(999),
+                crate::combat::CombatVisibilityPolicy::default(),
+            ),
+        ] {
+            let simulation = simulation();
+            let before = simulation.state().clone();
+            let mut app = App::new();
+            app.insert_resource(simulation);
+            app.insert_resource(policy);
+            let mut selection = MapSelection::default();
+            selection.select_unit(UnitId::new(3), FactionId::SideA, false);
+            app.insert_resource(selection);
+            app.init_resource::<ButtonInput<KeyCode>>();
+            let mut mouse = ButtonInput::<MouseButton>::default();
+            mouse.press(MouseButton::Left);
+            app.insert_resource(mouse);
+            app.insert_resource(StackTrayState {
+                rect: Some(StackTrayRect {
+                    min: Vec2::new(400.0, 100.0),
+                    max: Vec2::new(740.0, 275.0),
+                }),
+                rows: vec![id],
+                ..default()
+            });
+            let mut window = Window::default();
+            window.resolution.set(1366.0, 768.0);
+            window.set_physical_cursor_position(Some(bevy::math::DVec2::new(440.0, 140.0)));
+            app.world_mut().spawn((window, PrimaryWindow));
+            app.add_systems(Update, select_stack_tray_row);
+            app.update();
+            assert_eq!(
+                app.world().resource::<MapSelection>().selected_unit(),
+                Some(UnitId::new(3))
+            );
+            assert_eq!(
+                app.world().resource::<SimulationResource>().state(),
+                &before
+            );
+        }
+    }
+
+    #[test]
+    fn counter_opening_under_cursor_does_not_also_select_a_new_tray_row() {
+        let mut app = App::new();
+        app.insert_resource(simulation());
+        let before = app.world().resource::<SimulationResource>().state().clone();
+        let mut selection = MapSelection::default();
+        selection.select_unit(UnitId::new(3), FactionId::SideA, false);
+        app.insert_resource(selection);
+        app.init_resource::<ButtonInput<KeyCode>>();
+        let mut mouse = ButtonInput::<MouseButton>::default();
+        mouse.press(MouseButton::Left);
+        app.insert_resource(mouse);
+        app.insert_resource(StackTrayState {
+            rect: Some(StackTrayRect {
+                min: Vec2::new(400.0, 100.0),
+                max: Vec2::new(740.0, 275.0),
+            }),
+            rows: vec![UnitId::new(1)],
+            group_opened_this_frame: true,
+            ..default()
+        });
+        let mut window = Window::default();
+        window.resolution.set(1366.0, 768.0);
+        window.set_physical_cursor_position(Some(bevy::math::DVec2::new(440.0, 140.0)));
+        app.world_mut().spawn((window, PrimaryWindow));
+        app.add_systems(Update, select_stack_tray_row);
+        app.update();
+        assert_eq!(
+            app.world().resource::<MapSelection>().selected_unit(),
+            Some(UnitId::new(3))
+        );
+        // The next deliberate click uses the now-established row identity.
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .reset_all();
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.update();
+        assert_eq!(
+            app.world().resource::<MapSelection>().selected_unit(),
+            Some(UnitId::new(1))
+        );
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
+    }
+
+    #[test]
     fn stack_tray_text_metrics_match_manual_hit_regions_at_supported_scales() {
         let mut app = App::new();
         app.add_systems(Startup, setup_selection);
@@ -2723,6 +2886,48 @@ mod tests {
             .press(MouseButton::Right);
         app.update();
         assert!(app.world().resource::<CommandQueue>().is_empty());
+    }
+
+    #[test]
+    fn battle_keyboard_focus_prevents_halt_orders_and_preserves_selection() {
+        let simulation = simulation();
+        let before = simulation.state().clone();
+        let mut selection = MapSelection::default();
+        selection.select_unit(UnitId::new(1), FactionId::SideA, false);
+        let mut app = App::new();
+        app.insert_resource(simulation);
+        app.insert_resource(selection);
+        app.init_resource::<ButtonInput<MouseButton>>();
+        let mut keys = ButtonInput::<KeyCode>::default();
+        keys.press(KeyCode::KeyH);
+        app.insert_resource(keys);
+        app.init_resource::<crate::oob_panel::OobPanelState>();
+        app.init_resource::<CommandQueue>();
+        app.init_resource::<ContextualOrderFeedback>();
+        let mut capture = crate::ui_theme::UiInputCapture::default();
+        capture.set_browser_keyboard(true);
+        app.insert_resource(capture);
+        app.add_systems(Update, queue_movement_commands);
+        app.update();
+        assert!(app.world().resource::<CommandQueue>().is_empty());
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
+        assert_eq!(
+            app.world().resource::<MapSelection>().selected_unit(),
+            Some(UnitId::new(1))
+        );
+        app.world_mut()
+            .resource_mut::<crate::ui_theme::UiInputCapture>()
+            .set_browser_keyboard(false);
+        app.update();
+        assert_eq!(
+            app.world_mut().resource_mut::<CommandQueue>().drain(),
+            vec![GameCommand::ClearMovementPlan {
+                unit_id: UnitId::new(1)
+            }]
+        );
     }
 
     #[test]

@@ -23,9 +23,10 @@ const UNIT_MARKER_HEIGHT: f32 = 0.22;
 const UNIT_MARKER_CLEARANCE: f32 = 0.11;
 const COUNTER_MARKING_RAISE: f32 = 0.02;
 const SYMBOL_STROKE_WIDTH: f32 = 0.06;
-const MAX_COUNTER_LABELS: usize = 24;
-const WIDE_COUNTER_LABELS: usize = 12;
-const COUNTER_LABEL_SIZE: Vec2 = Vec2::new(158.0, 36.0);
+const MAX_COUNTER_LABELS: usize = 48;
+const COUNTER_LABEL_SIZE: Vec2 = Vec2::new(170.0, 36.0);
+
+pub(crate) mod micro_stacks;
 const COUNTER_TOOLTIP_WIDTH: f32 = 420.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -75,6 +76,7 @@ pub(crate) struct UnitPresentationPlugin;
 
 impl Plugin for UnitPresentationPlugin {
     fn build(&self, app: &mut App) {
+        micro_stacks::register(app);
         app.session_asset::<CounterSymbolMeshes>();
         app.session_asset::<UnitMaterials>();
         app.init_session_resource::<UnitPresentationIndex>()
@@ -95,7 +97,6 @@ impl Plugin for UnitPresentationPlugin {
                     apply_unit_highlighting,
                     update_selected_unit_readout,
                     update_headquarters_hover,
-                    update_counter_labels,
                 )
                     .chain()
                     .after(SelectionResolved)
@@ -435,7 +436,7 @@ fn setup_unit_presentation(
     ));
     for slot in 0..MAX_COUNTER_LABELS {
         commands.spawn((
-            Name::new("Counter identity label"),
+            Name::new("Microhex type/activity counter"),
             CounterIdentityLabel(slot),
             Text::default(),
             TextFont {
@@ -456,7 +457,8 @@ fn setup_unit_presentation(
                 overflow: Overflow::clip(),
                 ..default()
             },
-            GlobalZIndex(-1),
+            GlobalZIndex(8),
+            crate::ui_theme::UiPointerSurface,
             Visibility::Hidden,
         ));
     }
@@ -1254,6 +1256,7 @@ fn update_headquarters_hover(
     overview: Option<Res<crate::overview::Overview>>,
     formations: Option<Res<crate::operational_ui::FormationSelection>>,
     policy: Option<Res<crate::combat::CombatVisibilityPolicy>>,
+    counters: Option<Res<micro_stacks::MicroCounterHover>>,
     mut readouts: Query<(&mut Text, &mut Node, &mut Visibility), With<HeadquartersHover>>,
 ) {
     let state = simulation.state();
@@ -1262,9 +1265,14 @@ fn update_headquarters_hover(
         .map_or_else(BTreeSet::new, |formations| {
             selected_formation_hq_ids(state, formations)
         });
-    let output = selection
-        .hovered()
-        .and_then(|coordinate| visible_stack_unit(state, &selection, &selected_hqs, coordinate))
+    let output = counters
+        .as_deref()
+        .and_then(|hover| hover.unit)
+        .or_else(|| {
+            selection.hovered().and_then(|coordinate| {
+                visible_stack_unit(state, &selection, &selected_hqs, coordinate)
+            })
+        })
         .and_then(|id| state.unit(id))
         .filter(|unit| {
             !overview.as_deref().is_some_and(|overview| overview.enabled)
@@ -1276,7 +1284,13 @@ fn update_headquarters_hover(
                 .as_deref()
                 .is_none_or(|policy| policy.permits(unit.faction()))
         })
-        .map_or_else(String::new, |unit| unit_hover_text(unit, state));
+        .map_or_else(String::new, |unit| {
+            let mut output = unit_hover_text(unit, state);
+            if let Some(hover) = counters.as_deref().filter(|hover| hover.unit.is_some()) {
+                output.push_str(&hover.description);
+            }
+            output
+        });
     if let Ok((mut text, mut node, mut visibility)) = readouts.single_mut() {
         let next_visibility = if output.is_empty() {
             Visibility::Hidden
@@ -1289,6 +1303,9 @@ fn update_headquarters_hover(
         if text.as_str() != output {
             **text = output;
         }
+        if text.is_empty() {
+            return;
+        }
         if let Ok(window) = windows.single() {
             let ui = crate::ui_theme::UiScaleContext::from_window(
                 window,
@@ -1298,10 +1315,20 @@ fn update_headquarters_hover(
                 let size = ui.logical_size();
                 let height = (text.lines().count() as f32 * 20.0 + 12.0).min(size.y);
                 let width = COUNTER_TOOLTIP_WIDTH.min(size.x);
-                node.left = px((cursor.x + 24.0).clamp(0.0, (size.x - width).max(0.0)));
-                node.top = px((cursor.y + 24.0).clamp(0.0, (size.y - height).max(0.0)));
-                node.width = px(width);
-                node.height = px(height);
+                let left = px((cursor.x + 24.0).clamp(0.0, (size.x - width).max(0.0)));
+                let top = px((cursor.y + 24.0).clamp(0.0, (size.y - height).max(0.0)));
+                if node.left != left {
+                    node.left = left;
+                }
+                if node.top != top {
+                    node.top = top;
+                }
+                if node.width != px(width) {
+                    node.width = px(width);
+                }
+                if node.height != px(height) {
+                    node.height = px(height);
+                }
             }
         }
     }
@@ -1338,16 +1365,10 @@ pub(crate) fn bounded_unit_label(label: &str, limit: usize) -> String {
 }
 
 pub(crate) fn unit_activity(unit: &Unit, state: &GameState) -> &'static str {
-    use ech_sim::{OrderStatus, UnitDisposition};
-    match unit.disposition() {
-        UnitDisposition::Defeated => "Defeated",
-        UnitDisposition::Routed => "Routed",
-        UnitDisposition::Active if state.engagement_for_unit(unit.id()).is_some() => "Engaged",
-        UnitDisposition::Active => match state.order(unit.id()).map(|order| order.status()) {
-            Some(OrderStatus::Moving | OrderStatus::Waiting) => "Moving",
-            Some(OrderStatus::Blocked) => "Blocked",
-            _ => "Holding",
-        },
+    if unit.disposition() == ech_sim::UnitDisposition::Defeated {
+        "Defeated"
+    } else {
+        micro_stacks::activity(unit, state).label()
     }
 }
 
@@ -1393,7 +1414,6 @@ pub(crate) fn unit_hierarchy_text(unit: &Unit, state: &GameState) -> String {
 }
 
 fn unit_hover_text(unit: &Unit, state: &GameState) -> String {
-    let occupants = state.occupants_at(unit.position());
     let mut text = format!(
         "{} [{}] | {}\nORG {}/{} | STR {}/{} | {}\n{}",
         bounded_unit_label(unit.technical_label(), 38),
@@ -1409,23 +1429,8 @@ fn unit_hover_text(unit: &Unit, state: &GameState) -> String {
         unit_activity(unit, state),
         unit_hierarchy_text(unit, state)
     );
-    if occupants.len() > 1 {
-        text.push_str(&format!(
-            "\n{} units here | click to open stack list",
-            occupants.len()
-        ));
-    }
+    text.push_str("\nClick a counter to inspect its members");
     text
-}
-
-#[derive(Clone, Copy)]
-struct CounterLabelCandidate {
-    unit: UnitId,
-    point: Vec2,
-    selected: bool,
-    wide: bool,
-    count: usize,
-    headquarters: bool,
 }
 
 fn label_rect(point: Vec2, viewport: Vec2) -> Option<CounterRegion> {
@@ -1448,238 +1453,6 @@ fn label_rect(point: Vec2, viewport: Vec2) -> Option<CounterRegion> {
         min,
         max: min + COUNTER_LABEL_SIZE,
     })
-}
-
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
-fn update_counter_labels(
-    windows: Query<&Window, With<PrimaryWindow>>,
-    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
-    ui_scale: Option<Res<bevy::ui::UiScale>>,
-    simulation: Res<SimulationResource>,
-    selection: Res<MapSelection>,
-    formations: Res<crate::operational_ui::FormationSelection>,
-    cache: Res<UnitMarkerSyncCache>,
-    overview: Option<Res<crate::overview::Overview>>,
-    policy: Option<Res<crate::combat::CombatVisibilityPolicy>>,
-    theme: Option<Res<crate::ui_theme::OperationalUiTheme>>,
-    surfaces: Query<
-        (
-            &ComputedNode,
-            &UiGlobalTransform,
-            &InheritedVisibility,
-            &Visibility,
-            &Node,
-        ),
-        (
-            Or<(
-                With<crate::ui_theme::UiPointerSurface>,
-                With<CounterLabelObstacle>,
-            )>,
-            Without<CounterIdentityLabel>,
-        ),
-    >,
-    mut labels: Query<(
-        &CounterIdentityLabel,
-        &mut Text,
-        &mut Node,
-        &mut Visibility,
-        &mut BorderColor,
-    )>,
-) {
-    let Some((window, (camera, transform))) = windows.single().ok().zip(cameras.single().ok())
-    else {
-        return;
-    };
-    let ui = crate::ui_theme::UiScaleContext::from_window(
-        window,
-        ui_scale.as_deref().map_or(1.0, |scale| scale.0),
-    );
-    let viewport = ui.logical_size();
-    let state = simulation.state();
-    let selected_hqs = selected_formation_hq_ids(state, &formations);
-    let mut candidates = Vec::new();
-    for coordinate in cache.occupants.keys() {
-        let Some(unit) = visible_stack_unit(state, &selection, &selected_hqs, *coordinate)
-            .and_then(|id| state.unit(id))
-        else {
-            continue;
-        };
-        if policy
-            .as_deref()
-            .is_some_and(|policy| !policy.permits(unit.faction()))
-        {
-            continue;
-        }
-        let Some(world) = unit_world_position(unit, state) else {
-            continue;
-        };
-        let Ok(screen) = camera.world_to_viewport(transform, world) else {
-            continue;
-        };
-        let Some(point) = ui.screen_to_ui(screen) else {
-            continue;
-        };
-        if label_rect(point, viewport).is_none() {
-            continue;
-        }
-        let width = camera
-            .world_to_viewport(transform, world + Vec3::X * BATTALION_MARKER_WIDTH)
-            .ok()
-            .and_then(|edge| ui.screen_to_ui(edge))
-            .map_or(0.0, |edge| edge.distance(point));
-        let wide = width < 14.0;
-        let selected = selection.units().contains(unit.id()) || selected_hqs.contains(&unit.id());
-        if overview.as_deref().is_some_and(|overview| overview.enabled) && !selected {
-            continue;
-        }
-        let count = state
-            .occupants_at(*coordinate)
-            .iter()
-            .filter(|id| {
-                state.unit(**id).is_some_and(|occupant| {
-                    policy
-                        .as_deref()
-                        .is_none_or(|policy| policy.permits(occupant.faction()))
-                })
-            })
-            .count();
-        if wide && !selected && count < 2 && unit.role() != UnitRole::Headquarters {
-            continue;
-        }
-        candidates.push(CounterLabelCandidate {
-            unit: unit.id(),
-            point,
-            selected,
-            wide,
-            count,
-            headquarters: unit.role() == UnitRole::Headquarters,
-        });
-    }
-    candidates.sort_by(|a, b| {
-        (!a.selected)
-            .cmp(&!b.selected)
-            .then_with(|| (!a.headquarters).cmp(&!b.headquarters))
-            .then_with(|| {
-                a.point
-                    .distance_squared(viewport * 0.5)
-                    .total_cmp(&b.point.distance_squared(viewport * 0.5))
-            })
-            .then_with(|| a.unit.cmp(&b.unit))
-    });
-    let surface_regions = surfaces
-        .iter()
-        .filter_map(|(computed, transform, inherited, visibility, node)| {
-            if *visibility == Visibility::Hidden
-                || !inherited.get()
-                || node.display == Display::None
-            {
-                return None;
-            }
-            let half = computed.size() * 0.5;
-            let corners = [
-                -half,
-                half,
-                Vec2::new(-half.x, half.y),
-                Vec2::new(half.x, -half.y),
-            ]
-            .map(|point| transform.affine().transform_point2(point));
-            Some(CounterRegion {
-                min: corners
-                    .into_iter()
-                    .fold(Vec2::splat(f32::INFINITY), Vec2::min),
-                max: corners
-                    .into_iter()
-                    .fold(Vec2::splat(f32::NEG_INFINITY), Vec2::max),
-            })
-        })
-        .collect::<Vec<_>>();
-    let mut accepted = Vec::<(CounterLabelCandidate, CounterRegion)>::new();
-    for candidate in candidates {
-        let limit = if candidate.wide {
-            WIDE_COUNTER_LABELS
-        } else {
-            MAX_COUNTER_LABELS
-        };
-        if accepted.len() >= limit && !candidate.selected {
-            continue;
-        }
-        let Some(rect) = label_rect(candidate.point, viewport) else {
-            continue;
-        };
-        let breathing_room = CounterRegion {
-            min: rect.min - Vec2::new(10.0, 9.0),
-            max: rect.max + Vec2::new(10.0, 9.0),
-        };
-        if accepted
-            .iter()
-            .any(|(_, other)| breathing_room.overlaps(*other))
-        {
-            continue;
-        }
-        let physical_rect = CounterRegion {
-            min: ui.ui_to_screen(rect.min).unwrap_or(rect.min) * window.scale_factor(),
-            max: ui.ui_to_screen(rect.max).unwrap_or(rect.max) * window.scale_factor(),
-        };
-        let covered = surface_regions
-            .iter()
-            .any(|surface| physical_rect.overlaps(*surface));
-        if covered {
-            continue;
-        }
-        accepted.push((candidate, rect));
-        if accepted.len() >= MAX_COUNTER_LABELS {
-            break;
-        }
-    }
-    let theme = theme.as_deref().cloned().unwrap_or_default();
-    for (slot, mut text, mut node, mut visibility, mut border) in &mut labels {
-        let Some((candidate, rect)) = accepted.get(slot.0) else {
-            *visibility = Visibility::Hidden;
-            continue;
-        };
-        let Some(unit) = state.unit(candidate.unit) else {
-            *visibility = Visibility::Hidden;
-            continue;
-        };
-        let role = match unit.role() {
-            UnitRole::Battalion => "II  INF".to_owned(),
-            UnitRole::Headquarters => format!(
-                "{}  HQ",
-                state
-                    .oob()
-                    .hq_formation_for_unit(unit.id())
-                    .and_then(|formation| formation_echelon_marker(formation.kind()))
-                    .unwrap_or("")
-            ),
-        };
-        let name = if unit.technical_label().chars().count() > 12 {
-            format!("#{}", unit.id())
-        } else {
-            unit.technical_label().to_owned()
-        };
-        let identity = if candidate.wide && !candidate.selected {
-            format!("{} | {} units", role, candidate.count)
-        } else {
-            format!("{} | {}", role, name)
-        };
-        let output = format!(
-            "{identity}\n{}{} | {} units",
-            if candidate.selected { "* " } else { "" },
-            unit_activity(unit, state),
-            candidate.count
-        );
-        if text.as_str() != output {
-            **text = output;
-        }
-        node.left = px(rect.min.x);
-        node.top = px(rect.min.y);
-        *border = BorderColor::all(if candidate.selected {
-            theme.selection_highlight
-        } else {
-            theme.button_hovered
-        });
-        *visibility = Visibility::Visible;
-    }
 }
 
 #[cfg(test)]
@@ -1747,7 +1520,7 @@ mod tests {
     }
 
     #[test]
-    fn identity_labels_are_a_bounded_retained_pool_without_authoritative_units() {
+    fn micro_counters_are_a_bounded_retained_pool_without_authoritative_units() {
         let map = ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration())
             .unwrap();
         let state = build_provisional_scenario(map).unwrap();
@@ -1760,7 +1533,6 @@ mod tests {
         app.init_resource::<crate::operational_ui::FormationSelection>();
         app.init_resource::<UnitMarkerSyncCache>();
         app.add_systems(Startup, super::setup_unit_presentation);
-        app.add_systems(Update, super::update_counter_labels);
         app.world_mut()
             .spawn((Window::default(), bevy::window::PrimaryWindow));
         app.world_mut().spawn((
@@ -1814,7 +1586,7 @@ mod tests {
         (state, unit)
     }
 
-    fn presentation_combat_state() -> (GameState, UnitId, MicroHexCoord) {
+    pub(super) fn presentation_combat_state() -> (GameState, UnitId, MicroHexCoord) {
         let target = MicroHexCoord::new(0, 0);
         let attacker_origin = MicroHexCoord::new(-1, 0);
         let side_b_reserve = MicroHexCoord::new(3, 0);
@@ -1933,7 +1705,7 @@ mod tests {
         (state, defender_id, target)
     }
 
-    fn defeating_attack(target: MicroHexCoord) -> GameCommand {
+    pub(super) fn defeating_attack(target: MicroHexCoord) -> GameCommand {
         GameCommand::IssueAttackOrder {
             attacker_ids: (1..=4).map(UnitId::new).collect(),
             target,

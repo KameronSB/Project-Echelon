@@ -212,6 +212,11 @@ impl OperationalUiTheme {
 #[derive(Component)]
 pub(crate) struct UiPointerSurface;
 
+/// Windows that retain gameplay-shortcut focus after a pointer interaction.
+/// This is opt-in so ordinary map badges do not acquire keyboard ownership.
+#[derive(Component)]
+pub(crate) struct UiKeyboardSurface;
+
 /// Button admission is shared with keyboard traversal; commands still validate authority.
 #[derive(Component)]
 pub(crate) struct UiButtonEnabled(pub(crate) bool);
@@ -226,6 +231,7 @@ pub(crate) struct UiInputCapture {
     keyboard_pressed: Option<Entity>,
     keyboard_consumed: bool,
     external_keyboard: bool,
+    surface_focus: Option<Entity>,
 }
 
 impl UiInputCapture {
@@ -237,7 +243,16 @@ impl UiInputCapture {
         self.blocked
     }
     pub(crate) const fn keyboard_focused(&self) -> bool {
-        self.focused.is_some() || self.keyboard_consumed || self.external_keyboard
+        self.focused.is_some()
+            || self.surface_focus.is_some()
+            || self.keyboard_consumed
+            || self.external_keyboard
+    }
+
+    /// Claim a projected widget press discovered after the early UI focus pass.
+    pub(crate) fn capture_pointer(&mut self) {
+        self.blocked = true;
+        self.captured = true;
     }
 
     pub(crate) fn set_browser_keyboard(&mut self, active: bool) {
@@ -271,11 +286,13 @@ pub(crate) fn route_ui_input(
     keys: Res<ButtonInput<KeyCode>>,
     surfaces: Query<
         (
+            Entity,
             &ComputedNode,
             &UiGlobalTransform,
             &Node,
             &InheritedVisibility,
             &Visibility,
+            Option<&UiKeyboardSurface>,
         ),
         With<UiPointerSurface>,
     >,
@@ -294,7 +311,8 @@ pub(crate) fn route_ui_input(
     >,
     mut capture: ResMut<UiInputCapture>,
 ) {
-    capture.keyboard_consumed = capture.focused.is_some() && keys.just_pressed(KeyCode::Escape);
+    capture.keyboard_consumed = (capture.focused.is_some() || capture.surface_focus.is_some())
+        && keys.just_pressed(KeyCode::Escape);
     let cursor = windows
         .single()
         .ok()
@@ -302,13 +320,37 @@ pub(crate) fn route_ui_input(
     let over = cursor.is_some_and(|point| {
         surfaces
             .iter()
-            .any(|(computed, transform, node, inherited, visible)| {
+            .any(|(_, computed, transform, node, inherited, visible, _)| {
                 node.display != Display::None
                     && *visible != Visibility::Hidden
                     && inherited.get()
                     && computed.contains_point(*transform, point)
             })
     });
+    if capture.surface_focus.is_some_and(|entity| {
+        surfaces
+            .get(entity)
+            .ok()
+            .is_none_or(|(_, _, _, node, inherited, visible, _)| {
+                node.display == Display::None || *visible == Visibility::Hidden || !inherited.get()
+            })
+    }) {
+        capture.surface_focus = None;
+    }
+    if mouse.get_just_pressed().next().is_some() {
+        capture.surface_focus = cursor.and_then(|point| {
+            surfaces.iter().find_map(
+                |(entity, computed, transform, node, inherited, visible, keyboard)| {
+                    (keyboard.is_some()
+                        && node.display != Display::None
+                        && *visible != Visibility::Hidden
+                        && inherited.get()
+                        && computed.contains_point(*transform, point))
+                    .then_some(entity)
+                },
+            )
+        });
+    }
     capture.pointer_frame(
         over,
         mouse.get_just_pressed().next().is_some(),
@@ -321,6 +363,9 @@ pub(crate) fn route_ui_input(
     }
     if mouse.get_just_pressed().next().is_some() || keys.just_pressed(KeyCode::Escape) {
         capture.focused = None;
+    }
+    if keys.just_pressed(KeyCode::Escape) {
+        capture.surface_focus = None;
     }
     if capture.external_keyboard {
         return;

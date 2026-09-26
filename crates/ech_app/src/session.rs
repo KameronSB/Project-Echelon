@@ -288,9 +288,17 @@ fn interact(world: &mut World) {
         .filter_map(|(i, a)| (*i == Interaction::Pressed).then_some(*a))
         .collect::<Vec<_>>();
     let phase = world.resource::<Session>().phase;
+    let window_owns_escape = phase == Phase::Playing
+        && (world
+            .get_resource::<crate::ui_theme::UiInputCapture>()
+            .is_some_and(crate::ui_theme::UiInputCapture::keyboard_focused)
+            || world
+                .get_resource::<crate::combat::CombatPanelState>()
+                .is_some_and(|panel| panel.selected().is_some()));
     if world
         .resource::<ButtonInput<KeyCode>>()
         .just_pressed(KeyCode::Escape)
+        && !window_owns_escape
     {
         actions.push(if phase == Phase::Playing {
             Action::Return
@@ -683,6 +691,39 @@ fn button_surfaces(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn escape_owned_by_battle_does_not_open_session_confirmation() {
+        let mut app = App::new();
+        app.insert_resource(Session {
+            phase: Phase::Playing,
+            error: None,
+            dirty: false,
+            direct: true,
+        })
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<ButtonInput<MouseButton>>()
+        .init_resource::<crate::combat::CombatPanelState>();
+        app.world_mut()
+            .resource_mut::<crate::combat::CombatPanelState>()
+            .select(ech_sim::CombatId::new(999));
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Escape);
+        interact(app.world_mut());
+        assert_eq!(app.world().resource::<Session>().phase, Phase::Playing);
+        assert!(
+            app.world()
+                .resource::<ButtonInput<KeyCode>>()
+                .just_pressed(KeyCode::Escape),
+            "battle handler still receives the key"
+        );
+        app.world_mut()
+            .resource_mut::<crate::combat::CombatPanelState>()
+            .close();
+        interact(app.world_mut());
+        assert_eq!(app.world().resource::<Session>().phase, Phase::Confirm);
+    }
+
     #[derive(Resource, Default)]
     struct Sentinel(u32);
     #[test]
