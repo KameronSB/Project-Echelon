@@ -1,0 +1,6 @@
+# Source-inspector dependencies, not a full map-generator environment.
+# Compatible version ranges, NOT an exact reproducibility lockfile.
+# Install prebuilt wheels only; do not compile GDAL in the game checkout.
+numpy>=1.26,<3
+rasterio>=1.4.3,<2
+fiona>=1.10,<2
