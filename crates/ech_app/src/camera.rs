@@ -736,6 +736,51 @@ mod tests {
 
     const EPSILON: f32 = 0.000_01;
 
+    #[test]
+    fn geographic_registration_keeps_handedness_under_camera_rotation_and_pan() {
+        let imported_world = |row, col| {
+            let center = crate::map_layout::micro_hex_center_xz(
+                ech_core::imported_map::local_coordinate(row, col, 1939, 2604),
+            );
+            Vec3::new(center.x, 0.0, center.y)
+        };
+        let origin = imported_world(1939, 2604);
+        let east = imported_world(1939, 2605) - origin;
+        // Two rows preserve the odd-r parity and isolate true projected north.
+        let north = imported_world(1941, 2604) - origin;
+        for yaw in [-FRAC_PI_2, 0.0, FRAC_PI_2, PI, 0.39] {
+            for pitch in [25.0_f32.to_radians(), 75.0_f32.to_radians()] {
+                for target in [Vec3::ZERO, Vec3::new(17.0, 0.8, -31.0)] {
+                    let settings = OperationalCameraSettings::default();
+                    let controller = OperationalCamera {
+                        yaw,
+                        pitch,
+                        target,
+                        ..settings.initial_state()
+                    };
+                    let camera = camera_transform(controller, &settings);
+                    let east_view = camera.rotation.inverse() * east;
+                    let north_view = camera.rotation.inverse() * north;
+                    let determinant = east_view.x * north_view.y - east_view.y * north_view.x;
+                    assert!(
+                        determinant > 0.0,
+                        "camera yaw={yaw}, pitch={pitch} reflects E/N"
+                    );
+                    if yaw == -FRAC_PI_2 {
+                        assert!(
+                            east_view.x > 0.0,
+                            "east goes right in the ordinary Italy view"
+                        );
+                        assert!(
+                            north_view.y > 0.0,
+                            "north goes up in the ordinary Italy view"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     fn assert_vec3_close(actual: Vec3, expected: Vec3) {
         assert!(
             actual.distance(expected) <= EPSILON,

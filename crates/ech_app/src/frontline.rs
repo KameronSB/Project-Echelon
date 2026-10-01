@@ -15,7 +15,7 @@ use ech_sim::{
 
 use crate::{
     generated_mesh::{GeneratedGeometry, ManagedMeshChange, ManagedMeshLayer, MeshData},
-    map_layout::{SQRT_3, micro_hex_center_xz},
+    map_layout::{boundary_endpoint_xz, micro_hex_center_xz},
     oob_panel::OobPanelState,
     operational_ui::cursor_over_operational_ui,
     selection::{
@@ -2836,13 +2836,6 @@ fn front_line_world_edge(
     })
 }
 
-fn boundary_endpoint_xz(endpoint: ech_sim::BoundaryEndpoint) -> Vec2 {
-    Vec2::new(
-        endpoint.u() as f32 * 0.5,
-        endpoint.v() as f32 * SQRT_3 * 0.5,
-    )
-}
-
 fn point_segment_distance(point: Vec2, start: Vec2, end: Vec2) -> f32 {
     let segment = end - start;
     let length_squared = segment.length_squared();
@@ -3117,6 +3110,7 @@ fn append_triangle(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::map_layout::SQRT_3;
     use bevy::camera::{CameraProjection, ComputedCameraValues, RenderTargetInfo, ScalingMode};
     use ech_core::{SyntheticMapConfig, generate_synthetic_map};
     use ech_sim::{

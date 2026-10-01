@@ -11,11 +11,15 @@ These candidates are provisional and are not used in package names, stable APIs,
 
 ## Current status
 
-The scenario menu now loads **Northern Italy V2**: hybrid terrain, native-source
+The scenario menu retains **Northern Italy V2**: hybrid terrain, native-source
 cover/elevation, stored radius-eight macro membership and optional fitted rivers
 along shared hex edges. Games start paused with a fresh local battle. Run
 `cargo run -p ech_app --locked` **from the repository root**, then choose Original
-Test Scenario or Northern Italy - Experimental. Return to Menu (or Esc) discards
+Test Scenario, Northern Italy - Experimental (V2), or **Northern Italy V3**.
+V3 loads the separately generated modern map with a configurable experimental
+urban preset, major-city labels, lake names and per-cell 2020 population.
+See the [ ](docs/northern-italy-v3.md).
+Return to Menu (or Esc) discards
 a battle with confirmation. Direct launches remain `-- --scenario=original` and
 `-- --scenario=italy`; existing probe paths remain available. See the
 [V2 import and verification report](docs/northern-italy-v2.md) and the
@@ -156,13 +160,62 @@ For explicit app PDB generation on a toolchain that supports this build, set
 `Remove-Item Env:ECH_APP_PDB` to restore the default; Cargo tracks this setting.
 Core/simulation test binaries retain their normal debugging settings.
 
+### Windows `build-script-build.exe` access denied
+
+If Cargo reports that it cannot link or copy a dependency's
+`build_script_build-<hash>.exe` to `build-script-build.exe`, check antivirus
+quarantine/history before changing Rust or directory permissions. On the tested
+Windows machine, AVG's `FileSystemShield.txt` explicitly recorded `EvoGen`
+detections and successful quarantine of these generated files, including
+`proc-macro2`, `serde`, and `crossbeam-utils`. The same build failed outside the
+agent sandbox; leaving Python's virtual environment did not resolve it.
+
+For this confirmed AVG case, review a narrowly scoped File Shield exception for
+`<checkout>\target\debug\build` in AVG's Menu > Settings > General > Exceptions.
+The File/Folder exception's Advanced options can limit the affected shields.
+This is an antivirus configuration decision; it is not applied by this repository.
+Keep protection enabled elsewhere. See
+[AVG's exception instructions](https://support.avg.com/SupportArticleView?l=en&supportType=home&urlName=avg-antivirus-scan-exclusions).
+
+After approving the exception, retry the native command below. Cargo can recreate
+the missing generated executable; start without deleting the whole target cache,
+changing ACLs, or restoring unrelated quarantined files. If denial persists,
+check the latest quarantine entry and the exact path before expanding an exception.
+
+```powershell
+cargo run -p ech_app --locked
+```
+
 ### Launch the 3D map prototype
 
 ```bash
 cargo run -p ech_app
 ```
 
-This builds and runs the Bevy presentation application with the `Project Echelon` scenario menu. Choose the synthetic radius-10 Original map or the checked-in Northern Italy V2 map; both start paused. The standard roster has 34 combat Battalions and five physical HQs per faction: three Divisions, one independent Regiment and one independent Brigade. No Corps or Army exists at startup; explicit runtime creation allocates its own HQs. The angled orthographic camera shows individual counters close up and bounded macro summaries when zoomed out. Direct launches use `cargo run -p ech_app -- --scenario=original` or `cargo run -p ech_app -- --scenario=italy`.
+This builds and runs the Bevy presentation application with the `Project Echelon` scenario menu. Choose Original, checked-in Northern Italy V2, or separately generated Northern Italy V3; each starts paused. The standard roster has 34 combat Battalions and five physical HQs per faction: three Divisions, one independent Regiment and one independent Brigade. No Corps or Army exists at startup; explicit runtime creation allocates its own HQs. The angled orthographic camera shows individual counters close up and bounded macro summaries when zoomed out. Direct launches use `cargo run -p ech_app -- --scenario=original`, `--scenario=italy`, or `--scenario=italy-v3`.
+
+The separately generated Northern Italy candidate uses an explicit launch flag:
+
+```powershell
+cargo run -p ech_app --locked -- --scenario=italy-candidate
+```
+
+It loads `map-generation/output/northern-italy-candidate`; the menu's Northern
+Italy option continues to load checked-in V2. The candidate adds hybrid terrain,
+named settlements, unscaled 2020 population observations, and canonical shared-side
+rivers. Population has no recruitment/economic effects; rivers add no new combat
+or movement rules. See [candidate build instructions and validation limits](map-generation/README.md).
+
+**Northern Italy V3** has its own main-menu button and loads
+`map-generation/output/northern-italy-v3`. It uses a configurable **experimental**
+40% town / 60% city whole-hex combined-built proxy preset. This is a deliberate
+change from the candidate's 10% / 35% non-water thresholds. V2 stays unchanged.
+City/lake labels and selected-place outlines describe observed geography;
+urban associations are bounded approximations, not municipality boundaries.
+The [V3 guide](docs/northern-italy-v3.md) explains the metric, alternatives,
+cached reclassification and native Windows preview commands. Missing V3 output
+shows a loading error; the game never generates GIS data at startup.
+Missing generated output produces a loading error and never starts GIS processing.
 
 For 4K graphical testing on Windows, prefer a native Windows checkout and a release build so Bevy can use the hardware GPU directly. Bevy/wgpu normally chooses an available hardware backend automatically; a normal native-Windows launch does not guarantee DX12:
 

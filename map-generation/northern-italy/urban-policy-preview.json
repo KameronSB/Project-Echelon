@@ -1,0 +1,9 @@
+{
+  "policy_version": 1,
+  "metric": "combined-built-proxy-v1",
+  "denominator": "whole_hex",
+  "town_threshold": 0.4,
+  "city_threshold": 0.6,
+  "city_min_component": 2,
+  "missing_coverage": "reject"
+}

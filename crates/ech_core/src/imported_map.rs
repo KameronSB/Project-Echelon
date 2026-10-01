@@ -114,13 +114,16 @@ pub struct ImportedMap {
     /// V2 local macro indices resolve to stable signed lattice identities here.
     pub macro_details: BTreeMap<u32, ImportedMacro>,
     pub metadata: Value,
-    /// Optional validated display-only river edges; a failed layer never blocks terrain.
+    /// Required descriptive observations only for the separate candidate schema.
+    pub candidate_data: Option<crate::candidate_data::CandidateData>,
+    /// Optional legacy display edges; candidate shared-side topology is mandatory.
     pub rivers: crate::imported_rivers::ImportedRivers,
     pub origin_row: i32,
     pub origin_col: i32,
 }
-/// Rotate the pointy-top odd-r south-origin grid 90 degrees into Echelon's
-/// flat-top XZ layout: north is +X, east is -Z. Translation keeps local integers small.
+/// Convert the pointy-top odd-r south-origin grid to stable local axial IDs.
+/// North increases `q`; east decreases `r`. Translation keeps local integers
+/// small. The presentation layer alone embeds these IDs in the Bevy XZ plane.
 pub fn local_coordinate(row: i32, col: i32, origin_row: i32, origin_col: i32) -> MicroHexCoord {
     MicroHexCoord::new(
         row - origin_row,
@@ -143,6 +146,40 @@ fn number(v: &Value, key: &str) -> Result<u32, String> {
         .ok_or_else(|| format!("metadata: invalid {key}"))
 }
 impl ImportedMap {
+    /// Export the loaded lattice, including exact corners and the runtime neighbour
+    /// order, for cross-language checks. This never constructs a new grid or parent.
+    pub fn grid_contract(&self) -> Result<Value, String> {
+        let offsets = [(1_i64, 1_i64), (0, 2), (-1, 1), (-1, -1), (0, -2), (1, -1)];
+        let mut cells = Vec::with_capacity(self.cells.len());
+        for (&coord, cell) in &self.cells {
+            let hybrid = cell
+                .hybrid
+                .as_ref()
+                .ok_or("grid contract requires ECHMAP02")?;
+            let x = 2 * i64::from(hybrid.col) + i64::from(hybrid.row & 1);
+            let y = 3 * i64::from(hybrid.row);
+            let corners = offsets.map(|(dx, dy)| [x + dx, y + dy]);
+            let neighbors = coord.checked_neighbours().ok_or("grid coordinate overflow")?.map(|n| {
+                serde_json::json!({"q": n.q(), "r": n.r(), "global_id": self.cells.get(&n).map(|c| c.global_id)})
+            });
+            cells.push(serde_json::json!({
+                "global_id": cell.global_id, "macro_id": cell.macro_id,
+                "row": hybrid.row, "col": hybrid.col, "q": coord.q(), "r": coord.r(),
+                "center_x_m": hybrid.center_x_m, "center_y_m": hybrid.center_y_m,
+                "longitude": hybrid.longitude, "latitude": hybrid.latitude,
+                "corners": corners, "neighbors": neighbors
+            }));
+        }
+        cells.sort_by_key(|v| v["global_id"].as_u64());
+        Ok(serde_json::json!({
+            "schema_version": 1, "grid": self.metadata["grid"],
+            "origin_row": self.origin_row, "origin_col": self.origin_col,
+            "neighbor_axial_deltas": [[1,0],[0,1],[-1,1],[-1,0],[0,-1],[1,-1]],
+            "corner_offsets": offsets, "side_names": ["NE","NW","W","SW","SE","E"],
+            "cells": cells
+        }))
+    }
+
     pub fn load(directory: &Path) -> Result<Self, String> {
         let read = |name: &str| {
             std::fs::read(directory.join(name))
@@ -165,7 +202,15 @@ impl ImportedMap {
                 &json("terrain_rules_used.json")?,
             )?;
         }
-        map.rivers = crate::imported_rivers::ImportedRivers::load_optional(directory, &map);
+        map.rivers = if !map.metadata["candidate"].is_null() {
+            if map.metadata["candidate"]["schema_version"] != 1 {
+                return Err("unsupported Northern Italy candidate schema".into());
+            }
+            map.candidate_data = Some(crate::candidate_data::CandidateData::load(directory, &map)?);
+            crate::imported_rivers::ImportedRivers::load_candidate(directory, &map)?
+        } else {
+            crate::imported_rivers::ImportedRivers::load_optional(directory, &map)
+        };
         Ok(map)
     }
     pub fn decode(bytes: &[u8], metadata: Value, geometry: &Value) -> Result<Self, String> {
@@ -372,6 +417,7 @@ impl ImportedMap {
             macro_details: BTreeMap::new(),
             metadata,
             rivers: crate::imported_rivers::ImportedRivers::default(),
+            candidate_data: None,
             origin_row,
             origin_col,
         };

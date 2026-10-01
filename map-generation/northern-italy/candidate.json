@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "candidate_id": "northern-italy-candidate-v1",
+  "footprint": "all-loaded-v2-cells",
+  "grid_source": "assets/scenarios/northern_italy",
+  "expected_cells": 2230,
+  "expected_parents": 16,
+  "workspace_budget_bytes": 2000000000,
+  "minimum_free_bytes": 22000000000,
+  "population_epoch": 2020,
+  "historical_targets": [],
+  "population_allocation": "mollweide-overlap-v1",
+  "geometry_segment_max_m": 250,
+  "terrain_area_crs": "EPSG:3035",
+  "shoreline_segment_max_degrees": 0.002,
+  "terrain_conversion": "candidate-esa-ghsl-gshhg-v1",
+  "rivers": {"halo_cells": 7, "maximum_displacement_projected_m": 6000, "minimum_discharge_m3_s": 100}
+}

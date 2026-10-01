@@ -1,0 +1,11 @@
+Command: cargo test -p ech_app geographic_registration -- --nocapture
+Run: 2026-10-01, native Windows, default target/debug
+Result: FAILED, exit 1 (expected regression demonstration before repair)
+
+running 1 test
+thread 'map_layout::tests::imported_geographic_registration_preserves_north_and_east_independently' panicked at crates/ech_app/src/map_layout.rs:108:13:
+global_id=9510463 coord=MicroHexCoord { q: -19, r: -9 }: projected north/east=Vec2(0.0, -1.7320508), world X/Z=Vec2(0.0, 1.7320518)
+test map_layout::tests::imported_geographic_registration_preserves_north_and_east_independently ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 456 filtered out; finished in 0.12s
+
+Compilation completed in 43.91s. Two temporary dead-code warnings came from geographic_labels.rs while the concurrent diagnostic implementation was incomplete.

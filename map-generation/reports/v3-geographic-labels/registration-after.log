@@ -1,0 +1,29 @@
+Native Windows focused verification, 2026-10-01, default target/debug.
+All commands below were executed after the shared ground-plane repair.
+
+cargo test -p ech_app geographic_registration -- --nocapture
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 459 filtered out; finished in 0.11s
+
+cargo test -p ech_app map_layout -- --nocapture
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 451 filtered out; finished in 0.11s
+
+cargo test -p ech_app camera::tests -- --nocapture
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 441 filtered out; finished in 0.01s
+
+cargo test -p ech_app frontline -- --nocapture
+test result: ok. 87 passed; 0 failed; 0 ignored; 0 measured; 374 filtered out; finished in 6.12s
+
+cargo test -p ech_app picking -- --nocapture
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 453 filtered out; finished in 0.13s
+
+cargo test -p ech_app rivers -- --nocapture
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 459 filtered out; finished in 0.12s
+
+Each command exited 0. The first four invocations reported a temporary unused
+diagnostic_control_anchors helper while parallel diagnostic work was incomplete.
+The picking/rivers invocations compiled without that warning after it was removed.
+
+Coverage includes independent source projected-metre registration for all shipped
+cells, frozen settlement west-to-east controls, camera handedness across rotation
+and pan, negative/boundary coordinates, exact frontend boundary corners, raised
+frontline render/hit topology, imported centre/crop picking and river-side geometry.

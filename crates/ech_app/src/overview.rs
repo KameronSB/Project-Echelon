@@ -176,7 +176,7 @@ fn setup(
         ))
         .with_children(|root| {
             root.spawn((
-                Text::new("TERRAIN V2 | modern / experimental"),
+                Text::new(if data.metadata["candidate"]["scenario_version"] == 3 {"NORTHERN ITALY V3 | modern"} else if data.candidate_data.is_some() {"ITALY CANDIDATE | modern"} else {"TERRAIN V2 | modern / experimental"}),
                 TextFont {
                     font: font.0.clone().into(),
                     font_size: FontSize::Px(12.0),
@@ -222,14 +222,17 @@ fn setup(
             }
             root.spawn((
                 Text::new(
-                    format!(
+                    if data.candidate_data.is_some() {
+                        format!("Shade: plains / hills / mountains\nGold: loaded macro membership\nCyan: river sides; {} unresolved\nGMTED / ESA / GHSL / GSHHG\nHydroRIVERS / GeoNames\nPopulation: 2020 unscaled",
+                            data.rivers.metadata["unresolved_edges"].as_array().map_or(0,Vec::len))
+                    } else {format!(
                         "Shade: plains / hills / mountains\nGold: stored macro membership\n{}\nESA / Copernicus / \u{00a9} OSM contributors",
                         if data.rivers.warning.is_some() {
                             "River overlay unavailable"
                         } else {
                             "Cyan: fitted rivers (display only)"
                         }
-                    ),
+                    )},
                 ),
                 TextFont {
                     font: font.0.clone().into(),

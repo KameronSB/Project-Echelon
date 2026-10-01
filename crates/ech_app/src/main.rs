@@ -9,6 +9,8 @@ mod defensive;
 mod diagnostics;
 mod frontline;
 mod generated_mesh;
+mod geographic_labels;
+mod geographic_probe;
 mod macro_overview_probe;
 mod macro_overview_ui;
 mod macro_units;
@@ -72,6 +74,8 @@ fn main() {
         ))
         .add_plugins(command_cards::CorpsCommandCardsPlugin)
         .add_plugins(macro_overview_ui::MacroOverviewUiPlugin)
+        .add_plugins(geographic_labels::GeographicLabelsPlugin)
+        .add_plugins(geographic_probe::GeographicProbePlugin)
         .add_plugins(macro_overview_probe::MacroOverviewProbePlugin)
         .add_plugins(frontline::FrontLinePresentationPlugin)
         .add_plugins(offensive::OffensivePresentationPlugin)

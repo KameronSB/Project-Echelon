@@ -1,0 +1,163 @@
+{
+  "changed_records": [
+    {
+      "id": "gshhg:2.3.7:L2:180929",
+      "changed_fields": [
+        "anchor_lonlat",
+        "anchor_policy"
+      ]
+    },
+    {
+      "id": "gshhg:2.3.7:L2:181241",
+      "changed_fields": [
+        "anchor_lonlat",
+        "anchor_policy"
+      ]
+    },
+    {
+      "id": "gshhg:2.3.7:L2:181583",
+      "changed_fields": [
+        "anchor_lonlat",
+        "anchor_policy"
+      ]
+    },
+    {
+      "id": "gshhg:2.3.7:L2:182755",
+      "changed_fields": [
+        "anchor_lonlat",
+        "anchor_policy"
+      ]
+    },
+    {
+      "id": "gshhg:2.3.7:L2:182982",
+      "changed_fields": [
+        "anchor_lonlat",
+        "anchor_policy"
+      ]
+    },
+    {
+      "id": "gshhg:2.3.7:L2:184595",
+      "changed_fields": [
+        "anchor_lonlat",
+        "anchor_policy"
+      ]
+    },
+    {
+      "id": "gshhg:2.3.7:L2:184839",
+      "changed_fields": [
+        "anchor_lonlat",
+        "anchor_policy"
+      ]
+    },
+    {
+      "id": "gshhg:2.3.7:L2:184987",
+      "changed_fields": [
+        "anchor_lonlat",
+        "anchor_policy"
+      ]
+    }
+  ],
+  "unchanged_asset_files": [
+    "candidate-data.json",
+    "candidate-rivers.json",
+    "diagnostic-geographic-rivers.geojson",
+    "macro_membership.json",
+    "northern_italy.echmap",
+    "northern_italy_macrohexes.geojson",
+    "northern_italy_metadata.json",
+    "northern_italy_microhexes.csv",
+    "northern_italy_microhexes.geojson",
+    "preview-population.svg",
+    "preview-rivers.svg",
+    "preview-terrain.svg",
+    "terrain-audit.json",
+    "terrain_catalogue.json",
+    "terrain_rules_used.json",
+    "urban-observations.json",
+    "urban-policy-comparison.json",
+    "urban-policy-comparison.md",
+    "urban-policy-comparison.svg"
+  ],
+  "changed_asset_files": [
+    "build_complete.json",
+    "candidate-places.json",
+    "candidate-sources.json",
+    "preview-places.svg",
+    "validation.json",
+    "validation.md"
+  ],
+  "prior_directory_only_files": [
+    "preservation.json",
+    "verification.json"
+  ],
+  "raw_source_hashes_unchanged": true,
+  "city_records_unchanged": true,
+  "lake_cell_ids_membership_and_fractions_unchanged": true,
+  "protected_geographic_layers_unchanged": true,
+  "before_sha256": {
+    "build_complete.json": "c928cc38f74e9d1c6801b493df2e15cd90bfb3ddf52054199e87b3df7a681679",
+    "candidate-data.json": "81b750f761476cb5a2b0fc29dc12c80ba44966e37656e6230ca04f59a02d7cb9",
+    "candidate-places.json": "3ad157e64be6fc4c43cdac903fcea09315f7fcdaee0cb164232b9c5601317575",
+    "candidate-rivers.json": "6bcf94484968012247e00f3a13ad7a5a046e9d52d364e4f1606c267b8e4e61e5",
+    "candidate-sources.json": "f5001ed9c1938c9762a581fbaf996d65c3a81bd1efa871cfbc556b7fb977b786",
+    "diagnostic-geographic-rivers.geojson": "97c2a8e7caa2b0498b636d2fe91e9a5b17121f4c854cf55e0985c5ea79b7af5b",
+    "macro_membership.json": "62bcb056cea634714169f8bfbb2d2d31c97949b67d43b2786b4c9abe3d7de78f",
+    "northern_italy.echmap": "3b308e27b27e0a1d53fa4faba0e823193668a3b7d89199a032aecc1dc12e891c",
+    "northern_italy_macrohexes.geojson": "a435c9eef69c2d7012b20feae2d2f3b556739cd3c9e177f4b09b307ddec59799",
+    "northern_italy_metadata.json": "96e84d729b2715c43806d5c510ad7de5456c0da8aac43422d9c401cc2e5f73d3",
+    "northern_italy_microhexes.csv": "7c506f91a7a9107e7e167eafa4a1592b02e21f6ba81e3f21cd29e8d80f129ff0",
+    "northern_italy_microhexes.geojson": "d7ff02aa560e5ca7c7b42d950b8d62dade9de8a7e223c2be4e10d5b884b2768c",
+    "preservation.json": "e5b580facb4d6665d87c868470f0ef6719fce504eba6109d299dbc38f16d068a",
+    "preview-places.svg": "069739cdd4d5a911820ec846d0d0ac3a2cdcfe80c44239880f6fb1c48296e41c",
+    "preview-population.svg": "e729a358d633cf1f71bfd8b65881f8bf82c5a927d4f7f5f7bc54886418ca524e",
+    "preview-rivers.svg": "cd32e5fe73359d79055955299aa9cc8775e01cc7cd7537a011e945e6768ed0be",
+    "preview-terrain.svg": "6f2ac4d85cbe73ff75282cfae5e21775f3db4f5decffbdb26a89b2ba6bb97aca",
+    "terrain-audit.json": "d1ff348c22d978cc8fc1746545f50970358adb8ec3af030771b17048fddc72ea",
+    "terrain_catalogue.json": "f9bfa2adaa653e398c7069fc3c54f7ae374b8cf59f47d0250b2ae815bc261cc8",
+    "terrain_rules_used.json": "ef16c77b63839394abf92b1b854f62920d9237ea26a0e68763a4c2e4b8b1b87c",
+    "urban-observations.json": "e31aedb3d482d7cebd53e11944dd90f09d129934de2e67ada80788de3722fc64",
+    "urban-policy-comparison.json": "3358ae736e4a576acc58339b1b5c42855e685ed7f1bd8ff6f2ee48d74d01261f",
+    "urban-policy-comparison.md": "6dac5eba078a35c84b06b56112011770eeff17e5a1f863de5a5ca5fef5fa7fae",
+    "urban-policy-comparison.svg": "3d3503ae68ddb0db0e352b6d568dc2e547324db2bcb2e25fabc7a1a0d7331cf3",
+    "validation.json": "f99f7caf7b704b7f68d8c0d83d087a5075ea393604989c92a424c841341306d2",
+    "validation.md": "5dd59cd88eca1a0a3afa15853c3fed5ea470363f8178349bb751863eaecacb6b",
+    "verification.json": "9ad104df38d7973ae4ba9dde7dbb50176712a9f07e30763aa71dfd23fc5b83cd"
+  },
+  "after_sha256": {
+    "build_complete.json": "611ea334cb76bd20861514611dd407754a18b8cd50f8503bf303e71d9f85a776",
+    "candidate-data.json": "81b750f761476cb5a2b0fc29dc12c80ba44966e37656e6230ca04f59a02d7cb9",
+    "candidate-places.json": "a4067217cbdc2758aa74af46c0a7aba4ea56d995ef5ea8dc562b742ca7435ce6",
+    "candidate-rivers.json": "6bcf94484968012247e00f3a13ad7a5a046e9d52d364e4f1606c267b8e4e61e5",
+    "candidate-sources.json": "e8e7c7383ac0dfe18e5e4688d279b8a0cb8a6cf994a20ab02f0cfdb2bdb5eca5",
+    "diagnostic-geographic-rivers.geojson": "97c2a8e7caa2b0498b636d2fe91e9a5b17121f4c854cf55e0985c5ea79b7af5b",
+    "macro_membership.json": "62bcb056cea634714169f8bfbb2d2d31c97949b67d43b2786b4c9abe3d7de78f",
+    "northern_italy.echmap": "3b308e27b27e0a1d53fa4faba0e823193668a3b7d89199a032aecc1dc12e891c",
+    "northern_italy_macrohexes.geojson": "a435c9eef69c2d7012b20feae2d2f3b556739cd3c9e177f4b09b307ddec59799",
+    "northern_italy_metadata.json": "96e84d729b2715c43806d5c510ad7de5456c0da8aac43422d9c401cc2e5f73d3",
+    "northern_italy_microhexes.csv": "7c506f91a7a9107e7e167eafa4a1592b02e21f6ba81e3f21cd29e8d80f129ff0",
+    "northern_italy_microhexes.geojson": "d7ff02aa560e5ca7c7b42d950b8d62dade9de8a7e223c2be4e10d5b884b2768c",
+    "preview-places.svg": "e0f2a167475b2380b0b3bc8521b88269acffc1c9bfa2ee411c8563586d44bf42",
+    "preview-population.svg": "e729a358d633cf1f71bfd8b65881f8bf82c5a927d4f7f5f7bc54886418ca524e",
+    "preview-rivers.svg": "cd32e5fe73359d79055955299aa9cc8775e01cc7cd7537a011e945e6768ed0be",
+    "preview-terrain.svg": "6f2ac4d85cbe73ff75282cfae5e21775f3db4f5decffbdb26a89b2ba6bb97aca",
+    "terrain-audit.json": "d1ff348c22d978cc8fc1746545f50970358adb8ec3af030771b17048fddc72ea",
+    "terrain_catalogue.json": "f9bfa2adaa653e398c7069fc3c54f7ae374b8cf59f47d0250b2ae815bc261cc8",
+    "terrain_rules_used.json": "ef16c77b63839394abf92b1b854f62920d9237ea26a0e68763a4c2e4b8b1b87c",
+    "urban-observations.json": "e31aedb3d482d7cebd53e11944dd90f09d129934de2e67ada80788de3722fc64",
+    "urban-policy-comparison.json": "3358ae736e4a576acc58339b1b5c42855e685ed7f1bd8ff6f2ee48d74d01261f",
+    "urban-policy-comparison.md": "6dac5eba078a35c84b06b56112011770eeff17e5a1f863de5a5ca5fef5fa7fae",
+    "urban-policy-comparison.svg": "3d3503ae68ddb0db0e352b6d568dc2e547324db2bcb2e25fabc7a1a0d7331cf3",
+    "validation.json": "dcb4b07ce49bcd4fb8fbbcb0b9f21b14da967ec87400b307e56207acaa545273",
+    "validation.md": "518f6ea45daaa2a4b13a25490cea8d780a96d91d48c8edb2471065398c7f99a7"
+  },
+  "raw_sources": {
+    "geonames-cities500": {
+      "path": "map-generation\\data\\raw\\settlements\\cities500.zip",
+      "sha256": "12ee80f3497790fab8b90102682313bf1e0a740fcbd5950d1463a617df093baa"
+    },
+    "gshhg-2.3.7": {
+      "path": "map-generation\\data\\raw\\shorelines\\gshhg-shp-2.3.7.zip",
+      "sha256": "8dbbe7e071e77e9e75f2d639239099ebca8d5c16d6a07df8169729d49f15cf41"
+    }
+  }
+}

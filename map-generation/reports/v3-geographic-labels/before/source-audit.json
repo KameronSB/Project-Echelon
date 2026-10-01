@@ -1,0 +1,2681 @@
+{
+  "schema_version": 1,
+  "asset_directory": "map-generation\\output\\northern-italy-v3-before-registration",
+  "asset_sha256": {
+    "build_complete.json": "c928cc38f74e9d1c6801b493df2e15cd90bfb3ddf52054199e87b3df7a681679",
+    "candidate-data.json": "81b750f761476cb5a2b0fc29dc12c80ba44966e37656e6230ca04f59a02d7cb9",
+    "candidate-places.json": "3ad157e64be6fc4c43cdac903fcea09315f7fcdaee0cb164232b9c5601317575",
+    "candidate-rivers.json": "6bcf94484968012247e00f3a13ad7a5a046e9d52d364e4f1606c267b8e4e61e5",
+    "candidate-sources.json": "f5001ed9c1938c9762a581fbaf996d65c3a81bd1efa871cfbc556b7fb977b786",
+    "diagnostic-geographic-rivers.geojson": "97c2a8e7caa2b0498b636d2fe91e9a5b17121f4c854cf55e0985c5ea79b7af5b",
+    "macro_membership.json": "62bcb056cea634714169f8bfbb2d2d31c97949b67d43b2786b4c9abe3d7de78f",
+    "northern_italy.echmap": "3b308e27b27e0a1d53fa4faba0e823193668a3b7d89199a032aecc1dc12e891c",
+    "northern_italy_macrohexes.geojson": "a435c9eef69c2d7012b20feae2d2f3b556739cd3c9e177f4b09b307ddec59799",
+    "northern_italy_metadata.json": "96e84d729b2715c43806d5c510ad7de5456c0da8aac43422d9c401cc2e5f73d3",
+    "northern_italy_microhexes.csv": "7c506f91a7a9107e7e167eafa4a1592b02e21f6ba81e3f21cd29e8d80f129ff0",
+    "northern_italy_microhexes.geojson": "d7ff02aa560e5ca7c7b42d950b8d62dade9de8a7e223c2be4e10d5b884b2768c",
+    "preservation.json": "e5b580facb4d6665d87c868470f0ef6719fce504eba6109d299dbc38f16d068a",
+    "preview-places.svg": "069739cdd4d5a911820ec846d0d0ac3a2cdcfe80c44239880f6fb1c48296e41c",
+    "preview-population.svg": "e729a358d633cf1f71bfd8b65881f8bf82c5a927d4f7f5f7bc54886418ca524e",
+    "preview-rivers.svg": "cd32e5fe73359d79055955299aa9cc8775e01cc7cd7537a011e945e6768ed0be",
+    "preview-terrain.svg": "6f2ac4d85cbe73ff75282cfae5e21775f3db4f5decffbdb26a89b2ba6bb97aca",
+    "terrain-audit.json": "d1ff348c22d978cc8fc1746545f50970358adb8ec3af030771b17048fddc72ea",
+    "terrain_catalogue.json": "f9bfa2adaa653e398c7069fc3c54f7ae374b8cf59f47d0250b2ae815bc261cc8",
+    "terrain_rules_used.json": "ef16c77b63839394abf92b1b854f62920d9237ea26a0e68763a4c2e4b8b1b87c",
+    "urban-observations.json": "e31aedb3d482d7cebd53e11944dd90f09d129934de2e67ada80788de3722fc64",
+    "urban-policy-comparison.json": "3358ae736e4a576acc58339b1b5c42855e685ed7f1bd8ff6f2ee48d74d01261f",
+    "urban-policy-comparison.md": "6dac5eba078a35c84b06b56112011770eeff17e5a1f863de5a5ca5fef5fa7fae",
+    "urban-policy-comparison.svg": "3d3503ae68ddb0db0e352b6d568dc2e547324db2bcb2e25fabc7a1a0d7331cf3",
+    "validation.json": "f99f7caf7b704b7f68d8c0d83d087a5075ea393604989c92a424c841341306d2",
+    "validation.md": "5dd59cd88eca1a0a3afa15853c3fed5ea470363f8178349bb751863eaecacb6b",
+    "verification.json": "9ad104df38d7973ae4ba9dde7dbb50176712a9f07e30763aa71dfd23fc5b83cd"
+  },
+  "source_sha256": {
+    "geonames-cities500": {
+      "path": "map-generation\\data\\raw\\settlements\\cities500.zip",
+      "sha256": "12ee80f3497790fab8b90102682313bf1e0a740fcbd5950d1463a617df093baa"
+    },
+    "gshhg-2.3.7": {
+      "path": "map-generation\\data\\raw\\shorelines\\gshhg-shp-2.3.7.zip",
+      "sha256": "8dbbe7e071e77e9e75f2d639239099ebca8d5c16d6a07df8169729d49f15cf41"
+    }
+  },
+  "grid": {
+    "earth_radius_m": 6371008.8,
+    "true_scale_latitude_deg": 50.0,
+    "minimum_latitude_deg": -58.0,
+    "maximum_latitude_deg": 72.0,
+    "projected_micro_side_m": 2999.952005118635,
+    "origin_x_m": -12865467.569798805,
+    "origin_y_m": -5115569.44164286,
+    "centre_latitude_deg": 45.25,
+    "centre_longitude_deg": 9.25,
+    "width_m": 250000.0,
+    "height_m": 250000.0,
+    "columns": 4952,
+    "rows": 2814,
+    "grid_id": "echelon-spherical-mercator-odd-r-v1",
+    "hierarchy_id": "axial-r8-a9_8-b-8_17-v1"
+  },
+  "independent_evidence": "direct spherical-Mercator equations, analytic half-plane hex containment, fixed frozen settlement controls",
+  "coordinate_conventions": {
+    "source": "longitude, latitude in degrees; GeoNames fields 5,4 (zero based)",
+    "projection": "spherical Mercator metres, east +X / north +Y; PROJ always_xy",
+    "grid": "global pointy odd-r; row increases north; col increases east; source side preserved",
+    "runtime": "local q=row-1939; r=-(col+floor((row+1)/2))+2604+floor(1940/2)",
+    "presentation": "actual Rust world/screen traces belong to the app probe; this report does not assume a camera"
+  },
+  "frozen_settlements_reassigned": 3775,
+  "city_count": 25,
+  "lake_count": 8,
+  "lake_identity_report": {
+    "gshhg_regional_polygons": {
+      "2": 16,
+      "3": 1,
+      "4": 0
+    },
+    "archive_extracted": false,
+    "unnamed_gshhg_lake_ids": [
+      "185426",
+      "185908",
+      "186371",
+      "186415",
+      "186570",
+      "186830",
+      "186859",
+      "186960"
+    ],
+    "unnamed_gshhg_pond_ids": [],
+    "lake_name_provenance": "explicit geographic name overrides; GSHHG contains geometry and IDs, not names",
+    "lake_name_overrides": [
+      {
+        "evidence_point_lonlat": [
+          10.685893,
+          45.667084
+        ],
+        "gshhg_id": "180929",
+        "name": "Lago di Garda",
+        "source_reference": "https://www.lombardiafacile.regione.lombardia.it/wps/portal/site/Lombardia-Facile/Turismo-accessibile/laghi-lombardi"
+      },
+      {
+        "evidence_point_lonlat": [
+          8.637943,
+          45.949028
+        ],
+        "gshhg_id": "181241",
+        "name": "Lago Maggiore",
+        "source_reference": "https://www.lombardiafacile.regione.lombardia.it/wps/portal/site/Lombardia-Facile/Turismo-accessibile/laghi-lombardi"
+      },
+      {
+        "evidence_point_lonlat": [
+          9.268006,
+          45.994445
+        ],
+        "gshhg_id": "181583",
+        "name": "Lago di Como",
+        "source_reference": "https://www.lombardiafacile.regione.lombardia.it/wps/portal/site/Lombardia-Facile/Turismo-accessibile/laghi-lombardi"
+      },
+      {
+        "evidence_point_lonlat": [
+          8.901273,
+          45.971112
+        ],
+        "gshhg_id": "182755",
+        "name": "Lago di Lugano",
+        "source_reference": "https://www.lombardiafacile.regione.lombardia.it/wps/portal/site/Lombardia-Facile/Turismo-accessibile/laghi-lombardi"
+      },
+      {
+        "evidence_point_lonlat": [
+          10.0775,
+          45.738195
+        ],
+        "gshhg_id": "182982",
+        "name": "Lago d'Iseo",
+        "source_reference": "https://www.lombardiafacile.regione.lombardia.it/wps/portal/site/Lombardia-Facile/Turismo-accessibile/laghi-lombardi"
+      },
+      {
+        "evidence_point_lonlat": [
+          10.510278,
+          45.774861
+        ],
+        "gshhg_id": "184839",
+        "name": "Lago d'Idro",
+        "source_reference": "https://www.lombardiafacile.regione.lombardia.it/wps/portal/site/Lombardia-Facile/Turismo-accessibile/laghi-lombardi"
+      },
+      {
+        "evidence_point_lonlat": [
+          8.40847,
+          45.820278
+        ],
+        "gshhg_id": "184595",
+        "name": "Lago d'Orta",
+        "source_reference": "https://www.italia.it/it/piemonte/novara/ciclabile-lago-d-orta"
+      },
+      {
+        "evidence_point_lonlat": [
+          8.748886,
+          45.816945
+        ],
+        "gshhg_id": "184987",
+        "name": "Lago di Varese",
+        "source_reference": "https://www.comune.varese.it/vivere_il_comune/luoghi/luogo_51.html"
+      }
+    ]
+  },
+  "records": [
+    {
+      "id": "geonames:2659836",
+      "kind": "city",
+      "name": "Lugano",
+      "source": {
+        "geoname_id": 2659836,
+        "name": "Lugano",
+        "ascii_name": "Lugano",
+        "alternate_names": [
+          "LUG",
+          "Lounkano",
+          "Luegan",
+          "Lugan",
+          "Lugana",
+          "Luganas",
+          "Lugano",
+          "Luganu",
+          "Luganum",
+          "Lugāno",
+          "Lügan",
+          "lu jia nuo",
+          "luganea",
+          "lugano",
+          "lwganw",
+          "lwghanw",
+          "lwgnw",
+          "rugano",
+          "Ługàn",
+          "Λουγκάνο",
+          "Лугана",
+          "Лугано",
+          "Луґано",
+          "Լուգանո",
+          "לוגאנא",
+          "לוגאנו",
+          "لوغانو",
+          "لوگانو",
+          "لوگنو",
+          "लुगानो",
+          "ലുഗാനോ",
+          "ལུ་ག་ནོ།",
+          "ლუგანო",
+          "ルガーノ",
+          "盧加諾",
+          "루가노"
+        ],
+        "longitude": 8.96004,
+        "latitude": 46.01008,
+        "feature_class": "P",
+        "feature_code": "PPLA2",
+        "country_code": "CH",
+        "source_population_for_label_rank": 63185,
+        "source_row_sha256": "6f9a03df1de617f26381c51bc8eacc186bd972ee2828d70cb0279f1a1e8dd9c1"
+      },
+      "source_lon": 8.96004,
+      "source_lat": 46.01008,
+      "projected_x_m": 640417.2446894449,
+      "projected_y_m": 3712421.624190178,
+      "projection_error_m": 1.3969838619232178e-09,
+      "containing_global_id": 9718423,
+      "geographic_containment": true,
+      "cached_settlement_global_id": 9718423,
+      "export_anchor_global_id": 9718423,
+      "exported_record": {
+        "anchor_global_id": 9718423,
+        "geoname_id": 2659836,
+        "id": "geonames:2659836",
+        "member_global_ids": [
+          9718423
+        ],
+        "name": "Lugano",
+        "source_population_for_label_rank": 63185,
+        "source_reference": "https://www.geonames.org/2659836/"
+      },
+      "row": 1962,
+      "col": 2599,
+      "local_q": 23,
+      "local_r": -6,
+      "anchor_x_m": 639116.5230554324,
+      "anchor_y_m": 3713289.3094212823,
+      "deliberate_hex_center_displacement_m": 1563.5710503412006,
+      "anchor_rule": "containing source-point hex centre; lowest global ID at shared boundary",
+      "data_visibility_reason": "eligible_named_city"
+    },
+    {
+      "id": "geonames:3164376",
+      "kind": "city",
+      "name": "Vigevano",
+      "source": {
+        "geoname_id": 3164376,
+        "name": "Vigevano",
+        "ascii_name": "Vigevano",
+        "alternate_names": [
+          "Vidzhevano",
+          "Vigebanum",
+          "Vigevano",
+          "vuijevuano",
+          "Виджевано",
+          "ヴィジェーヴァノ"
+        ],
+        "longitude": 8.85437,
+        "latitude": 45.31407,
+        "feature_class": "P",
+        "feature_code": "PPLA3",
+        "country_code": "IT",
+        "source_population_for_label_rank": 57970,
+        "source_row_sha256": "07c0bd2fe325e72e91870fd65769db71347ba0c127238e1db9e4d30583c9fa2e"
+      },
+      "source_lon": 8.85437,
+      "source_lat": 45.31407,
+      "projected_x_m": 632864.5004777745,
+      "projected_y_m": 3641239.868792099,
+      "projection_error_m": 9.313225746154785e-10,
+      "containing_global_id": 9639190,
+      "geographic_containment": true,
+      "cached_settlement_global_id": 9639190,
+      "export_anchor_global_id": 9639190,
+      "exported_record": {
+        "anchor_global_id": 9639190,
+        "geoname_id": 3164376,
+        "id": "geonames:3164376",
+        "member_global_ids": [
+          9639190
+        ],
+        "name": "Vigevano",
+        "source_population_for_label_rank": 57970,
+        "source_reference": "https://www.geonames.org/3164376/"
+      },
+      "row": 1946,
+      "col": 2598,
+      "local_q": 7,
+      "local_r": 3,
+      "anchor_x_m": 633920.4537622984,
+      "anchor_y_m": 3641290.461298436,
+      "deliberate_hex_center_displacement_m": 1057.1645760213037,
+      "anchor_rule": "containing source-point hex centre; lowest global ID at shared boundary",
+      "data_visibility_reason": "eligible_named_city"
+    },
+    {
+      "id": "geonames:3164527",
+      "kind": "city",
+      "name": "Verona",
+      "source": {
+        "geoname_id": 3164527,
+        "name": "Verona",
+        "ascii_name": "Verona",
+        "alternate_names": [
+          "VRN",
+          "Verona",
+          "Verone",
+          "Vérone",
+          "Werona",
+          "belona",
+          "fyrwna",
+          "verona",
+          "vuerona",
+          "wei luo na",
+          "wrwna",
+          "wrwnh",
+          "Верона",
+          "ורונה",
+          "فيرونا",
+          "ورونا",
+          "वेरोना",
+          "ヴェローナ",
+          "维罗纳",
+          "베로나"
+        ],
+        "longitude": 10.9938,
+        "latitude": 45.43854,
+        "feature_class": "P",
+        "feature_code": "PPLA2",
+        "country_code": "IT",
+        "source_population_for_label_rank": 258031,
+        "source_row_sha256": "aae583e55e043d93091625c504f47f37d323ff6f81f89702a1921e3562dd7c55"
+      },
+      "source_lon": 10.9938,
+      "source_lat": 45.43854,
+      "projected_x_m": 785779.8742714116,
+      "projected_y_m": 3653904.8391001807,
+      "projection_error_m": 0.0,
+      "containing_global_id": null,
+      "geographic_containment": false,
+      "cached_settlement_global_id": null,
+      "export_anchor_global_id": null,
+      "exported_record": null,
+      "row": null,
+      "col": null,
+      "local_q": null,
+      "local_r": null,
+      "anchor_x_m": null,
+      "anchor_y_m": null,
+      "deliberate_hex_center_displacement_m": null,
+      "anchor_rule": "containing source-point hex centre; lowest global ID at shared boundary",
+      "data_visibility_reason": "outside_loaded_footprint"
+    },
+    {
+      "id": "geonames:3164603",
+      "kind": "city",
+      "name": "Venice",
+      "source": {
+        "geoname_id": 3164603,
+        "name": "Venice",
+        "ascii_name": "Venice",
+        "alternate_names": [
+          "Benatky",
+          "Benetia",
+          "Benetke",
+          "Benezia",
+          "Benátky",
+          "Feneyjar",
+          "Mleci",
+          "V'nise",
+          "VCE",
+          "Velence",
+          "Venecia",
+          "Venecia - Venezia",
+          "Venecija",
+          "Venecio",
+          "Venedeg",
+          "Venedig",
+          "Venedik",
+          "Venediku",
+          "Venesia",
+          "Venesiya",
+          "Venetia",
+          "Venetie",
+          "Venetik",
+          "Venetië",
+          "Venetsia",
+          "Veneza",
+          "Venezia",
+          "Venezsia",
+          "Veneția",
+          "Venice",
+          "Venies",
+          "Venise",
+          "Venizia",
+          "Venècia",
+          "Venèsia",
+          "Vignesie",
+          "Vinezzia",
+          "Wenecja",
+          "albndqyt",
+          "an Veineis",
+          "an Veinéis",
+          "benechia",
+          "beniseu",
+          "benisu",
+          "venetsia",
+          "vuenetsuia",
+          "vuenisu",
+          "wei ni si",
+          "wnyz",
+          "wnzyh",
+          "Βενετία",
+          "Венеция",
+          "Венеција",
+          "Венеція",
+          "Վենետիկ",
+          "ונציה",
+          "البندقية",
+          "ونیز",
+          "ۋېنىتسىيە",
+          "ვენეცია",
+          "ベニス",
+          "ヴェニス",
+          "ヴェネツィア",
+          "威尼斯",
+          "베네치아",
+          "베니스"
+        ],
+        "longitude": 12.33265,
+        "latitude": 45.43713,
+        "feature_class": "P",
+        "feature_code": "PPLA",
+        "country_code": "IT",
+        "source_population_for_label_rank": 51298,
+        "source_row_sha256": "7d57fe09ed62953283e13a8d2a2771758425b846f15c51ce07d8ce16c548fee8"
+      },
+      "source_lon": 12.33265,
+      "source_lat": 45.43713,
+      "projected_x_m": 881473.9368037734,
+      "projected_y_m": 3653761.213650176,
+      "projection_error_m": 4.799926683327254e-10,
+      "containing_global_id": null,
+      "geographic_containment": false,
+      "cached_settlement_global_id": null,
+      "export_anchor_global_id": null,
+      "exported_record": null,
+      "row": null,
+      "col": null,
+      "local_q": null,
+      "local_r": null,
+      "anchor_x_m": null,
+      "anchor_y_m": null,
+      "deliberate_hex_center_displacement_m": null,
+      "anchor_rule": "containing source-point hex centre; lowest global ID at shared boundary",
+      "data_visibility_reason": "outside_loaded_footprint"
+    },
+    {
+      "id": "geonames:3164699",
+      "kind": "city",
+      "name": "Varese",
+      "source": {
+        "geoname_id": 3164699,
+        "name": "Varese",
+        "ascii_name": "Varese",
+        "alternate_names": [
+          "Baretium",
+          "QVA",
+          "Vareis",
+          "Varese",
+          "Vareze",
+          "Varèis",
+          "Varèse",
+          "vuareze",
+          "wa lei ze",
+          "Варезе",
+          "ヴァレーゼ",
+          "瓦雷澤"
+        ],
+        "longitude": 8.82511,
+        "latitude": 45.82058,
+        "feature_class": "P",
+        "feature_code": "PPLA2",
+        "country_code": "IT",
+        "source_population_for_label_rank": 80588,
+        "source_row_sha256": "1abd3a4bb60891ea332063330d0f8ce8963bcacbeb7fa56c1049fdffb24b5a6d"
+      },
+      "source_lon": 8.82511,
+      "source_lat": 45.82058,
+      "projected_x_m": 630773.147249484,
+      "projected_y_m": 3692953.3245615847,
+      "projection_error_m": 1.1641532182693481e-10,
+      "containing_global_id": 9693661,
+      "geographic_containment": true,
+      "cached_settlement_global_id": 9693661,
+      "export_anchor_global_id": 9693661,
+      "exported_record": {
+        "anchor_global_id": 9693661,
+        "geoname_id": 3164699,
+        "id": "geonames:3164699",
+        "member_global_ids": [
+          9693661
+        ],
+        "name": "Varese",
+        "source_population_for_label_rank": 80588,
+        "source_reference": "https://www.geonames.org/3164699/"
+      },
+      "row": 1957,
+      "col": 2597,
+      "local_q": 18,
+      "local_r": -2,
+      "anchor_x_m": 631322.4191157332,
+      "anchor_y_m": 3690789.6693828925,
+      "deliberate_hex_center_displacement_m": 2232.286566580218,
+      "anchor_rule": "containing source-point hex centre; lowest global ID at shared boundary",
+      "data_visibility_reason": "eligible_named_city"
+    },
+    {
+      "id": "geonames:3165524",
+      "kind": "city",
+      "name": "Turin",
+      "source": {
+        "geoname_id": 3165524,
+        "name": "Turin",
+        "ascii_name": "Turin",
+        "alternate_names": [
+          "Augusta Taurinorum",
+          "Julia Augusta Taurinorum",
+          "Lungsod ng Turino",
+          "TRN",
+          "Tori",
+          "Torin",
+          "Torino",
+          "Torinu",
+          "Torí",
+          "Tueri",
+          "Turen",
+          "Turijn",
+          "Turim",
+          "Turin",
+          "Turina",
+          "Turinas",
+          "Turino",
+          "Turinu",
+          "Turyn",
+          "Turén",
+          "Turìn",
+          "Turín",
+          "Turīna",
+          "Tórínó",
+          "Türì",
+          "dou ling",
+          "tolino",
+          "torino",
+          "tu rin",
+          "tulin",
+          "turin",
+          "turina",
+          "twryn",
+          "twrynw",
+          "Τορίνο",
+          "Торино",
+          "Турин",
+          "Турын",
+          "Թուրին",
+          "טורין",
+          "טורינו",
+          "تورينو",
+          "تورین",
+          "टोरीनो",
+          "तोरिनो",
+          "তুরিন",
+          "துரின்",
+          "ตูริน",
+          "ཊུ་རིན།",
+          "ტურინი",
+          "トリノ",
+          "都灵",
+          "토리노",
+          "투린"
+        ],
+        "longitude": 7.68682,
+        "latitude": 45.07049,
+        "feature_class": "P",
+        "feature_code": "PPLA",
+        "country_code": "IT",
+        "source_population_for_label_rank": 847287,
+        "source_row_sha256": "4c4d0b88a8bb129ec5c14504976b90e079b028b2afd587f8314cc4c364d5dc1f"
+      },
+      "source_lon": 7.68682,
+      "source_lat": 45.07049,
+      "projected_x_m": 549414.0745826713,
+      "projected_y_m": 3616535.5409259507,
+      "projection_error_m": 4.656612873077393e-10,
+      "containing_global_id": 9614413,
+      "geographic_containment": true,
+      "cached_settlement_global_id": 9614413,
+      "export_anchor_global_id": 9614413,
+      "exported_record": {
+        "anchor_global_id": 9614413,
+        "geoname_id": 3165524,
+        "id": "geonames:3165524",
+        "member_global_ids": [
+          9609462,
+          9614413,
+          9614414,
+          9619366,
+          9619367
+        ],
+        "name": "Turin",
+        "source_population_for_label_rank": 847287,
+        "source_reference": "https://www.geonames.org/3165524/"
+      },
+      "row": 1941,
+      "col": 2581,
+      "local_q": 2,
+      "local_r": 22,
+      "anchor_x_m": 548185.3104255943,
+      "anchor_y_m": 3618790.821260046,
+      "deliberate_hex_center_displacement_m": 2568.2972450779134,
+      "anchor_rule": "containing source-point hex centre; lowest global ID at shared boundary",
+      "data_visibility_reason": "eligible_named_city"
+    },
+    {
+      "id": "geonames:3166598",
+      "kind": "city",
+      "name": "Sesto San Giovanni",
+      "source": {
+        "geoname_id": 3166598,
+        "name": "Sesto San Giovanni",
+        "ascii_name": "Sesto San Giovanni",
+        "alternate_names": [
+          "Sesto",
+          "Sesto San Giovanni",
+          "セスト・サン・ジョヴァンニ"
+        ],
+        "longitude": 9.22585,
+        "latitude": 45.53329,
+        "feature_class": "P",
+        "feature_code": "PPLA3",
+        "country_code": "IT",
+        "source_population_for_label_rank": 81822,
+        "source_row_sha256": "5abb9ae9d0a2435df792ea571e86d95299b084ed051cf7e4b0f0575fd0be3f44"
+      },
+      "source_lon": 9.22585,
+      "source_lat": 45.53329,
+      "projected_x_m": 659415.966549046,
+      "projected_y_m": 3663564.503181933,
+      "projection_error_m": 4.656612873077393e-10,
+      "containing_global_id": 9663954,
+      "geographic_containment": true,
+      "cached_settlement_global_id": 9663954,
+      "export_anchor_global_id": 9663954,
+      "exported_record": {
+        "anchor_global_id": 9663954,
+        "geoname_id": 3166598,
+        "id": "geonames:3166598",
+        "member_global_ids": [
+          9663952,
+          9663953,
+          9663954,
+          9668905,
+          9668906,
+          9673857
+        ],
+        "name": "Sesto San Giovanni",
+        "source_population_for_label_rank": 81822,
+        "source_reference": "https://www.geonames.org/3166598/"
+      },
+      "row": 1951,
+      "col": 2602,
+      "local_q": 12,
+      "local_r": -4,
+      "anchor_x_m": 657302.765581401,
+      "anchor_y_m": 3663790.1013368256,
+      "deliberate_hex_center_displacement_m": 2125.208897296196,
+      "anchor_rule": "containing source-point hex centre; lowest global ID at shared boundary",
+      "data_visibility_reason": "eligible_named_city"
+    },
+    {
+      "id": "geonames:3167022",
+      "kind": "city",
+      "name": "Savona",
+      "source": {
+        "geoname_id": 3167022,
+        "name": "Savona",
+        "ascii_name": "Savona",
+        "alternate_names": [
+          "Sann-a",
+          "Saona",
+          "Savo",
+          "Savo Oppidum Alpinum",
+          "Savon-a",
+          "Savona",
+          "Savone",
+          "savuona",
+          "Савона",
+          "サヴォーナ"
+        ],
+        "longitude": 8.47715,
+        "latitude": 44.30905,
+        "feature_class": "P",
+        "feature_code": "PPLA2",
+        "country_code": "IT",
+        "source_population_for_label_rank": 61345,
+        "source_row_sha256": "e5316ab9d622a0109c2ba9f7b0f531e1f470b30e82f234af598ca9cf16ca6d0a"
+      },
+      "source_lon": 8.47715,
+      "source_lat": 44.30905,
+      "projected_x_m": 605902.7689406662,
+      "projected_y_m": 3539980.3948187004,
+      "projection_error_m": 4.799926683327254e-10,
+      "containing_global_id": 9525288,
+      "geographic_containment": true,
+      "cached_settlement_global_id": 9525288,
+      "export_anchor_global_id": 9525288,
+      "exported_record": {
+        "anchor_global_id": 9525288,
+        "geoname_id": 3167022,
+        "id": "geonames:3167022",
+        "member_global_ids": [],
+        "name": "Savona",
+        "source_population_for_label_rank": 61345,
+        "source_reference": "https://www.geonames.org/3167022/"
+      },
+      "row": 1923,
+      "col": 2592,
+      "local_q": -16,
+      "local_r": 20,
+      "anchor_x_m": 605342.0726500637,
+      "anchor_y_m": 3537792.1171218418,
+      "deliberate_hex_center_displacement_m": 2258.968704711148,
+      "anchor_rule": "containing source-point hex centre; lowest global ID at shared boundary",
+      "data_visibility_reason": "eligible_named_city"
+    },
+    {
+      "id": "geonames:3169522",
+      "kind": "city",
+      "name": "Reggio nell'Emilia",
+      "source": {
+        "geoname_id": 3169522,
+        "name": "Reggio nell'Emilia",
+        "ascii_name": "Reggio nell'Emilia",
+        "alternate_names": [
+          "Redzho-Ehmilija",
+          "Reggio",
+          "Reggio Emilia",
+          "Reggio d'Emilie",
+          "Reggio d'Émilie",
+          "ZRO",
+          "Реджо-Эмилия"
+        ],
+        "longitude": 10.63125,
+        "latitude": 44.69825,
+        "feature_class": "P",
+        "feature_code": "PPLA2",
+        "country_code": "IT",
+        "source_population_for_label_rank": 171944,
+        "source_row_sha256": "1448a98e8804c499cc2d49b45b5a8ca9acc0ec62c923e6fa3d2d4d906525eeea"
+      },
+      "source_lon": 10.63125,
+      "source_lat": 44.69825,
+      "projected_x_m": 759866.6783412419,
+      "projected_y_m": 3578984.784319866,
+      "projection_error_m": 1.862645149230957e-09,
+      "containing_global_id": 9569886,
+      "geographic_containment": true,
+      "cached_settlement_global_id": 9569886,
+      "export_anchor_global_id": 9569886,
+      "exported_record": {
+        "anchor_global_id": 9569886,
+        "geoname_id": 3169522,
+        "id": "geonames:3169522",
+        "member_global_ids": [
+          9569886
+        ],
+        "name": "Reggio nell'Emilia",
+        "source_population_for_label_rank": 171944,
+        "source_reference": "https://www.geonames.org/3169522/"
+      },
+      "row": 1932,
+      "col": 2622,
+      "local_q": -7,
+      "local_r": -14,
+      "anchor_x_m": 758626.116797505,
+      "anchor_y_m": 3578291.469190944,
+      "deliberate_hex_center_displacement_m": 1421.1540422456478,
+      "anchor_rule": "containing source-point hex centre; lowest global ID at shared boundary",
+      "data_visibility_reason": "eligible_named_city"
+    },
+    {
+      "id": "geonames:3171058",
+      "kind": "city",
+      "name": "Piacenza",
+      "source": {
+        "geoname_id": 3171058,
+        "name": "Piacenza",
+        "ascii_name": "Piacenza",
+        "alternate_names": [
+          "P'jachehnca",
+          "P'jachenca",
+          "Piacenza",
+          "Piaseinsa",
+          "Piasensa",
+          "Piasëinsa",
+          "Pjachenca",
+          "Placencia",
+          "Placentia",
+          "Placência",
+          "Plaisance",
+          "Plasencia",
+          "Pyacʻencʻa",
+          "Pʻiacʻencʻa",
+          "QPZ",
+          "pi ya qin cha",
+          "piachentsua",
+          "pyachnza",
+          "П'ячэнца",
+          "Пьяченца",
+          "Пјаченца",
+          "Պյաչենցա",
+          "Փիաչենցա",
+          "پیاچنزا",
+          "ピアチェンツァ",
+          "皮亚琴察"
+        ],
+        "longitude": 9.69342,
+        "latitude": 45.05242,
+        "feature_class": "P",
+        "feature_code": "PPLA2",
+        "country_code": "IT",
+        "source_population_for_label_rank": 103607,
+        "source_row_sha256": "970c4a78c3922e515d1224587a3fcf4501b0be14f9a0ca445af10319bd73b1d3"
+      },
+      "source_lon": 9.69342,
+      "source_lat": 45.05242,
+      "projected_x_m": 692835.4480579952,
+      "projected_y_m": 3614707.05110952,
+      "projection_error_m": 9.313225746154785e-10,
+      "containing_global_id": 9609489,
+      "geographic_containment": true,
+      "cached_settlement_global_id": 9609489,
+      "export_anchor_global_id": 9609489,
+      "exported_record": {
+        "anchor_global_id": 9609489,
+        "geoname_id": 3171058,
+        "id": "geonames:3171058",
+        "member_global_ids": [
+          9609489
+        ],
+        "name": "Piacenza",
+        "source_population_for_label_rank": 103607,
+        "source_reference": "https://www.geonames.org/3171058/"
+      },
+      "row": 1940,
+      "col": 2609,
+      "local_q": 1,
+      "local_r": -5,
+      "anchor_x_m": 691077.2159867696,
+      "anchor_y_m": 3614290.893252367,
+      "deliberate_hex_center_displacement_m": 1806.8113842778093,
+      "anchor_rule": "containing source-point hex centre; lowest global ID at shared boundary",
+      "data_visibility_reason": "eligible_named_city"
+    },
+    {
+      "id": "geonames:3171366",
+      "kind": "city",
+      "name": "Pavia",
+      "source": {
+        "geoname_id": 3171366,
+        "name": "Pavia",
+        "ascii_name": "Pavia",
+        "alternate_names": [
+          "Papia",
+          "Pavia",
+          "Pavie",
+          "Pavija",
+          "Pavio",
+          "Pavìa",
+          "Pavía",
+          "Pawia",
+          "Pʻawia",
+          "Ticinum",
+          "pa wei ya",
+          "pavuia",
+          "Павия",
+          "Պավիա",
+          "Փաւիա",
+          "パヴィア",
+          "帕維亞"
+        ],
+        "longitude": 9.15917,
+        "latitude": 45.19205,
+        "feature_class": "P",
+        "feature_code": "PPLA2",
+        "country_code": "IT",
+        "source_population_for_label_rank": 65734,
+        "source_row_sha256": "741f1eea0aced851ba3103ceedb10f002bec1c6cfb3fcb77029866b02a57f701"
+      },
+      "source_lon": 9.15917,
+      "source_lat": 45.19205,
+      "projected_x_m": 654650.0255626339,
+      "projected_y_m": 3628851.1613988415,
+      "projection_error_m": 4.799926683327254e-10,
+      "containing_global_id": 9624337,
+      "geographic_containment": true,
+      "cached_settlement_global_id": 9624337,
+      "export_anchor_global_id": 9624337,
+      "exported_record": {
+        "anchor_global_id": 9624337,
+        "geoname_id": 3171366,
+        "id": "geonames:3171366",
+        "member_global_ids": [],
+        "name": "Pavia",
+        "source_population_for_label_rank": 65734,
+        "source_reference": "https://www.geonames.org/3171366/"
+      },
+      "row": 1943,
+      "col": 2601,
+      "local_q": 4,
+      "local_r": 1,
+      "anchor_x_m": 652106.696288267,
+      "anchor_y_m": 3627790.6772754006,
+      "deliberate_hex_center_displacement_m": 2755.5671601181557,
+      "anchor_rule": "containing source-point hex centre; lowest global ID at shared boundary",
+      "data_visibility_reason": "eligible_named_city"
+    },
+    {
+      "id": "geonames:3171457",
+      "kind": "city",
+      "name": "Parma",
+      "source": {
+        "geoname_id": 3171457,
+        "name": "Parma",
+        "ascii_name": "Parma",
+        "alternate_names": [
+          "PMF",
+          "Parma",
+          "Parme",
+          "Perma",
+          "Pèrma",
+          "barma",
+          "parma",
+          "paruma",
+          "Парма",
+          "פארמה",
+          "بارما",
+          "پارما",
+          "パルマ"
+        ],
+        "longitude": 10.32618,
+        "latitude": 44.79935,
+        "feature_class": "P",
+        "feature_code": "PPLA2",
+        "country_code": "IT",
+        "source_population_for_label_rank": 198292,
+        "source_row_sha256": "d781714a14bb8602b65518bc74f7fd92755cc68af513820e3bff06c1601c5560"
+      },
+      "source_lon": 10.32618,
+      "source_lat": 44.79935,
+      "projected_x_m": 738061.855055028,
+      "projected_y_m": 3589159.5320537537,
+      "projection_error_m": 1.862645149230957e-09,
+      "containing_global_id": 9579786,
+      "geographic_containment": true,
+      "cached_settlement_global_id": 9579786,
+      "export_anchor_global_id": 9579786,
+      "exported_record": {
+        "anchor_global_id": 9579786,
+        "geoname_id": 3171457,
+        "id": "geonames:3171457",
+        "member_global_ids": [
+          9579786
+        ],
+        "name": "Parma",
+        "source_population_for_label_rank": 198292,
+        "source_reference": "https://www.geonames.org/3171457/"
+      },
+      "row": 1934,
+      "col": 2618,
+      "local_q": -5,
+      "local_r": -11,
+      "anchor_x_m": 737841.8396249712,
+      "anchor_y_m": 3587291.3252063002,
+      "deliberate_hex_center_displacement_m": 1881.1176503172796,
+      "anchor_rule": "containing source-point hex centre; lowest global ID at shared boundary",
+      "data_visibility_reason": "eligible_named_city"
+    },
+    {
+      "id": "geonames:3172189",
+      "kind": "city",
+      "name": "Novara",
+      "source": {
+        "geoname_id": 3172189,
+        "name": "Novara",
+        "ascii_name": "Novara",
+        "alternate_names": [
+          "Novara",
+          "Novare",
+          "Novaria",
+          "Nuara",
+          "Nuvara",
+          "novuara",
+          "Новара",
+          "ノヴァーラ"
+        ],
+        "longitude": 8.62118,
+        "latitude": 45.44694,
+        "feature_class": "P",
+        "feature_code": "PPLA2",
+        "country_code": "IT",
+        "source_population_for_label_rank": 101916,
+        "source_row_sha256": "a915191bdb8877154d85dcb0041bbb568a9dd213acdea6e437b76a57ba37cab0"
+      },
+      "source_lon": 8.62118,
+      "source_lat": 45.44694,
+      "projected_x_m": 616197.2872411003,
+      "projected_y_m": 3654760.5544690154,
+      "projection_error_m": 1.862645149230957e-09,
+      "containing_global_id": 9654042,
+      "geographic_containment": true,
+      "cached_settlement_global_id": 9654042,
+      "export_anchor_global_id": 9654042,
+      "exported_record": {
+        "anchor_global_id": 9654042,
+        "geoname_id": 3172189,
+        "id": "geonames:3172189",
+        "member_global_ids": [
+          9654042
+        ],
+        "name": "Novara",
+        "source_population_for_label_rank": 101916,
+        "source_reference": "https://www.geonames.org/3172189/"
+      },
+      "row": 1949,
+      "col": 2594,
+      "local_q": 10,
+      "local_r": 5,
+      "anchor_x_m": 615734.2112363315,
+      "anchor_y_m": 3654790.2453214694,
+      "deliberate_hex_center_displacement_m": 464.0268665843716,
+      "anchor_rule": "containing source-point hex centre; lowest global ID at shared boundary",
+      "data_visibility_reason": "eligible_named_city"
+    },
+    {
+      "id": "geonames:3172629",
+      "kind": "city",
+      "name": "Monza",
+      "source": {
+        "geoname_id": 3172629,
+        "name": "Monza",
+        "ascii_name": "Monza",
+        "alternate_names": [
+          "Modicia",
+          "Monca",
+          "Monsa",
+          "Monza",
+          "Munscia",
+          "meng zha",
+          "mnza",
+          "montsua",
+          "mwnzh",
+          "Монца",
+          "מונצה",
+          "منزا",
+          "モンツァ",
+          "蒙扎"
+        ],
+        "longitude": 9.27246,
+        "latitude": 45.58005,
+        "feature_class": "P",
+        "feature_code": "PPLA2",
+        "country_code": "IT",
+        "source_population_for_label_rank": 124398,
+        "source_row_sha256": "e5f900a18148e826edc640c6ec1d2b0325afd23bd758ddd36f5de7589d9a039d"
+      },
+      "source_lon": 9.27246,
+      "source_lat": 45.58005,
+      "projected_x_m": 662747.4079014257,
+      "projected_y_m": 3668337.634202037,
+      "projection_error_m": 0.0,
+      "containing_global_id": 9668908,
+      "geographic_containment": true,
+      "cached_settlement_global_id": 9668908,
+      "export_anchor_global_id": 9668908,
+      "exported_record": {
+        "anchor_global_id": 9668908,
+        "geoname_id": 3172629,
+        "id": "geonames:3172629",
+        "member_global_ids": [
+          9663955,
+          9663956,
+          9668908,
+          9668909,
+          9673859,
+          9673860,
+          9678811,
+          9683762
+        ],
+        "name": "Monza",
+        "source_population_for_label_rank": 124398,
+        "source_reference": "https://www.geonames.org/3172629/"
+      },
+      "row": 1952,
+      "col": 2604,
+      "local_q": 13,
+      "local_r": -6,
+      "anchor_x_m": 665096.8695211001,
+      "anchor_y_m": 3668290.029344503,
+      "deliberate_hex_center_displacement_m": 2349.9438556662676,
+      "anchor_rule": "containing source-point hex centre; lowest global ID at shared boundary",
+      "data_visibility_reason": "eligible_named_city"
+    },
+    {
+      "id": "geonames:3173180",
+      "kind": "city",
+      "name": "Moncalieri",
+      "source": {
+        "geoname_id": 3173180,
+        "name": "Moncalieri",
+        "ascii_name": "Moncalieri",
+        "alternate_names": [
+          "Moncale",
+          "Moncalieri",
+          "Moncalé",
+          "monkarieri",
+          "モンカリエーリ"
+        ],
+        "longitude": 7.68236,
+        "latitude": 44.9994,
+        "feature_class": "P",
+        "feature_code": "PPLA3",
+        "country_code": "IT",
+        "source_population_for_label_rank": 56134,
+        "source_row_sha256": "251cdb1530c8aee715a901608c87bf2262dc20ccb9b73ab28edbc0aa9e12ce1c"
+      },
+      "source_lon": 7.68236,
+      "source_lat": 44.9994,
+      "projected_x_m": 549095.2968862196,
+      "projected_y_m": 3609345.328766115,
+      "projection_error_m": 9.385703304198744e-10,
+      "containing_global_id": 9604509,
+      "geographic_containment": true,
+      "cached_settlement_global_id": 9604509,
+      "export_anchor_global_id": 9604509,
+      "exported_record": {
+        "anchor_global_id": 9604509,
+        "geoname_id": 3173180,
+        "id": "geonames:3173180",
+        "member_global_ids": [
+          9604509
+        ],
+        "name": "Moncalieri",
+        "source_population_for_label_rank": 56134,
+        "source_reference": "https://www.geonames.org/3173180/"
+      },
+      "row": 1939,
+      "col": 2581,
+      "local_q": 0,
+      "local_r": 23,
+      "anchor_x_m": 548185.3104255943,
+      "anchor_y_m": 3609790.96524469,
+      "deliberate_hex_center_displacement_m": 1013.2458880045151,
+      "anchor_rule": "containing source-point hex centre; lowest global ID at shared boundary",
+      "data_visibility_reason": "eligible_named_city"
+    },
+    {
+      "id": "geonames:3173435",
+      "kind": "city",
+      "name": "Milan",
+      "source": {
+        "geoname_id": 3173435,
+        "name": "Milan",
+        "ascii_name": "Milan",
+        "alternate_names": [
+          "Lungsod ng Milano",
+          "MIL",
+          "Mailand",
+          "Mediolan",
+          "Mediolanum",
+          "Mila",
+          "Milaan",
+          "Milan",
+          "Milana",
+          "Milanas",
+          "Milano",
+          "Milanu",
+          "Milao",
+          "Milà",
+          "Milán",
+          "Miláno",
+          "Milánó",
+          "Milão",
+          "Milāna",
+          "Mílanó",
+          "Mилан",
+          "mi lan",
+          "milan",
+          "milana",
+          "milani",
+          "millano",
+          "mirano",
+          "mylan",
+          "mylanw",
+          "Милан",
+          "Милано",
+          "Мілан",
+          "Միլան",
+          "מילאנו",
+          "مىلان",
+          "ميلان",
+          "ميلانو",
+          "মিলান",
+          "மிலன்",
+          "มิลาน",
+          "მილანი",
+          "ミラノ",
+          "米蘭",
+          "밀라노"
+        ],
+        "longitude": 9.18951,
+        "latitude": 45.46427,
+        "feature_class": "P",
+        "feature_code": "PPLA",
+        "country_code": "IT",
+        "source_population_for_label_rank": 1371498,
+        "source_row_sha256": "7b375bd5c31696a92501475fee90a4219b7ce1dd5dfe0a66b1a9dec114721b1a"
+      },
+      "source_lon": 9.18951,
+      "source_lat": 45.46427,
+      "projected_x_m": 656818.5715963434,
+      "projected_y_m": 3656526.379499736,
+      "projection_error_m": 1.3969838619232178e-09,
+      "containing_global_id": 9654050,
+      "geographic_containment": true,
+      "cached_settlement_global_id": 9654050,
+      "export_anchor_global_id": 9654050,
+      "exported_record": {
+        "anchor_global_id": 9654050,
+        "geoname_id": 3173435,
+        "id": "geonames:3173435",
+        "member_global_ids": [
+          9649098,
+          9654049,
+          9654050,
+          9654051,
+          9659001,
+          9659002,
+          9659003,
+          9659004
+        ],
+        "name": "Milan",
+        "source_population_for_label_rank": 1371498,
+        "source_reference": "https://www.geonames.org/3173435/"
+      },
+      "row": 1949,
+      "col": 2602,
+      "local_q": 10,
+      "local_r": -3,
+      "anchor_x_m": 657302.765581401,
+      "anchor_y_m": 3654790.2453214694,
+      "deliberate_hex_center_displacement_m": 1802.3888870359308,
+      "anchor_rule": "containing source-point hex centre; lowest global ID at shared boundary",
+      "data_visibility_reason": "eligible_named_city"
+    },
+    {
+      "id": "geonames:3174921",
+      "kind": "city",
+      "name": "Legnano",
+      "source": {
+        "geoname_id": 3174921,
+        "name": "Legnano",
+        "ascii_name": "Legnano",
+        "alternate_names": [
+          "Legnano",
+          "Len'jano",
+          "renyano",
+          "Леньяно",
+          "レニャーノ"
+        ],
+        "longitude": 8.91506,
+        "latitude": 45.59788,
+        "feature_class": "P",
+        "feature_code": "PPLA3",
+        "country_code": "IT",
+        "source_population_for_label_rank": 57589,
+        "source_row_sha256": "58133d784d444091c7953ac6fd7f848d5af675675b298b8e6934cbf2d7eba3c8"
+      },
+      "source_lon": 8.91506,
+      "source_lat": 45.59788,
+      "projected_x_m": 637202.3072933918,
+      "projected_y_m": 3670158.717875366,
+      "projection_error_m": 4.799926683327254e-10,
+      "containing_global_id": 9668903,
+      "geographic_containment": true,
+      "cached_settlement_global_id": 9668903,
+      "export_anchor_global_id": 9668903,
+      "exported_record": {
+        "anchor_global_id": 9668903,
+        "geoname_id": 3174921,
+        "id": "geonames:3174921",
+        "member_global_ids": [
+          9658999,
+          9659000,
+          9663951,
+          9668903,
+          9668904,
+          9673856
+        ],
+        "name": "Legnano",
+        "source_population_for_label_rank": 57589,
+        "source_reference": "https://www.geonames.org/3174921/"
+      },
+      "row": 1952,
+      "col": 2599,
+      "local_q": 13,
+      "local_r": -1,
+      "anchor_x_m": 639116.5230554324,
+      "anchor_y_m": 3668290.029344503,
+      "deliberate_hex_center_displacement_m": 2675.1109900384486,
+      "anchor_rule": "containing source-point hex centre; lowest global ID at shared boundary",
+      "data_visibility_reason": "eligible_named_city"
+    },
+    {
+      "id": "geonames:3176219",
+      "kind": "city",
+      "name": "Genoa",
+      "source": {
+        "geoname_id": 3176219,
+        "name": "Genoa",
+        "ascii_name": "Genoa",
+        "alternate_names": [
+          "Cenova",
+          "Dzenova",
+          "Dženova",
+          "GOA",
+          "Genes",
+          "Genoa",
+          "Genova",
+          "Genovo",
+          "Genua",
+          "Genuja",
+          "Genès",
+          "Genúa",
+          "Gènova",
+          "Génova",
+          "Gênes",
+          "Janov",
+          "Jenova",
+          "Xenova - Genova",
+          "Xénova",
+          "Zena",
+          "genua",
+          "jeno'a",
+          "jenoba",
+          "jenovua",
+          "jnwa",
+          "jnwt",
+          "re na ya",
+          "Ĝenovo",
+          "Ђенова",
+          "Генуа",
+          "Генуя",
+          "Գենուա",
+          "Ճենովա",
+          "Ջենովա",
+          "גנואה",
+          "جنوا",
+          "جنوة",
+          "जेनोआ",
+          "გენუა",
+          "ジェノヴァ",
+          "热那亚",
+          "제노바"
+        ],
+        "longitude": 8.94439,
+        "latitude": 44.40478,
+        "feature_class": "P",
+        "feature_code": "PPLA",
+        "country_code": "IT",
+        "source_population_for_label_rank": 580097,
+        "source_row_sha256": "ba48483409a9461be44aa4c10bc01bdc32cecb326e757659581f843a69b625b0"
+      },
+      "source_lon": 8.94439,
+      "source_lat": 44.40478,
+      "projected_x_m": 639298.6637590707,
+      "projected_y_m": 3549550.0453793057,
+      "projection_error_m": 0.0,
+      "containing_global_id": 9540151,
+      "geographic_containment": true,
+      "cached_settlement_global_id": 9540151,
+      "export_anchor_global_id": 9540151,
+      "exported_record": {
+        "anchor_global_id": 9540151,
+        "geoname_id": 3176219,
+        "id": "geonames:3176219",
+        "member_global_ids": [
+          9540150,
+          9540151
+        ],
+        "name": "Genoa",
+        "source_population_for_label_rank": 580097,
+        "source_reference": "https://www.geonames.org/3176219/"
+      },
+      "row": 1926,
+      "col": 2599,
+      "local_q": -13,
+      "local_r": 12,
+      "anchor_x_m": 639116.5230554324,
+      "anchor_y_m": 3551291.901144877,
+      "deliberate_hex_center_displacement_m": 1751.3528325200557,
+      "anchor_rule": "containing source-point hex centre; lowest global ID at shared boundary",
+      "data_visibility_reason": "eligible_named_city"
+    },
+    {
+      "id": "geonames:3176391",
+      "kind": "city",
+      "name": "Gallarate",
+      "source": {
+        "geoname_id": 3176391,
+        "name": "Gallarate",
+        "ascii_name": "Gallarate",
+        "alternate_names": [
+          "Gallarate",
+          "Галларате"
+        ],
+        "longitude": 8.79164,
+        "latitude": 45.66019,
+        "feature_class": "P",
+        "feature_code": "PPLA3",
+        "country_code": "IT",
+        "source_population_for_label_rank": 50439,
+        "source_row_sha256": "93d3306e4c272c9b7bf089d333ddfa78d567a8619a024b66c6049cbb395ec963"
+      },
+      "source_lon": 8.79164,
+      "source_lat": 45.66019,
+      "projected_x_m": 628380.8850296998,
+      "projected_y_m": 3676527.3567163236,
+      "projection_error_m": 1.3969838619232178e-09,
+      "containing_global_id": 9678805,
+      "geographic_containment": true,
+      "cached_settlement_global_id": 9678805,
+      "export_anchor_global_id": 9678805,
+      "exported_record": {
+        "anchor_global_id": 9678805,
+        "geoname_id": 3176391,
+        "id": "geonames:3176391",
+        "member_global_ids": [
+          9678805
+        ],
+        "name": "Gallarate",
+        "source_population_for_label_rank": 50439,
+        "source_reference": "https://www.geonames.org/3176391/"
+      },
+      "row": 1954,
+      "col": 2597,
+      "local_q": 15,
+      "local_r": 0,
+      "anchor_x_m": 628724.3844691664,
+      "anchor_y_m": 3677289.885359859,
+      "deliberate_hex_center_displacement_m": 836.3263699811822,
+      "anchor_rule": "containing source-point hex centre; lowest global ID at shared boundary",
+      "data_visibility_reason": "eligible_named_city"
+    },
+    {
+      "id": "geonames:3177838",
+      "kind": "city",
+      "name": "Cremona",
+      "source": {
+        "geoname_id": 3177838,
+        "name": "Cremona",
+        "ascii_name": "Cremona",
+        "alternate_names": [
+          "Cremon-a",
+          "Cremona",
+          "Cremone",
+          "Crémone",
+          "Kremona",
+          "ke lei mo na",
+          "keulemona",
+          "kuremona",
+          "Кремона",
+          "クレモナ",
+          "克雷莫納",
+          "크레모나"
+        ],
+        "longitude": 10.02129,
+        "latitude": 45.13325,
+        "feature_class": "P",
+        "feature_code": "PPLA2",
+        "country_code": "IT",
+        "source_population_for_label_rank": 71223,
+        "source_row_sha256": "c5459b8d6882ba9420e8501d1490beb56752578e488478d99568c830ab68e55b"
+      },
+      "source_lon": 10.02129,
+      "source_lat": 45.13325,
+      "projected_x_m": 716269.8972363836,
+      "projected_y_m": 3622890.673330816,
+      "projection_error_m": 9.385703304198744e-10,
+      "containing_global_id": 9619398,
+      "geographic_containment": true,
+      "cached_settlement_global_id": 9619398,
+      "export_anchor_global_id": 9619398,
+      "exported_record": {
+        "anchor_global_id": 9619398,
+        "geoname_id": 3177838,
+        "id": "geonames:3177838",
+        "member_global_ids": [
+          9619398
+        ],
+        "name": "Cremona",
+        "source_population_for_label_rank": 71223,
+        "source_reference": "https://www.geonames.org/3177838/"
+      },
+      "row": 1942,
+      "col": 2614,
+      "local_q": 3,
+      "local_r": -11,
+      "anchor_x_m": 717057.5624524374,
+      "anchor_y_m": 3623290.7492677234,
+      "deliberate_hex_center_displacement_m": 883.446233719583,
+      "anchor_rule": "containing source-point hex centre; lowest global ID at shared boundary",
+      "data_visibility_reason": "eligible_named_city"
+    },
+    {
+      "id": "geonames:3178229",
+      "kind": "city",
+      "name": "Como",
+      "source": {
+        "geoname_id": 3178229,
+        "name": "Como",
+        "ascii_name": "Como",
+        "alternate_names": [
+          "Com",
+          "Come",
+          "Como",
+          "Còm",
+          "Côme",
+          "Komo",
+          "Novum Comum",
+          "QCM",
+          "ke mo",
+          "komo",
+          "Комо",
+          "コモ",
+          "科莫"
+        ],
+        "longitude": 9.0832,
+        "latitude": 45.80819,
+        "feature_class": "P",
+        "feature_code": "PPLA2",
+        "country_code": "IT",
+        "source_population_for_label_rank": 84808,
+        "source_row_sha256": "86a520a053b289928e3855e8530bbef910d94fafd02557f7db96a4351607f3bc"
+      },
+      "source_lon": 9.0832,
+      "source_lat": 45.80819,
+      "projected_x_m": 649220.0834999805,
+      "projected_y_m": 3691682.7478495208,
+      "projection_error_m": 4.656612873077393e-10,
+      "containing_global_id": 9693664,
+      "geographic_containment": true,
+      "cached_settlement_global_id": 9693664,
+      "export_anchor_global_id": 9693664,
+      "exported_record": {
+        "anchor_global_id": 9693664,
+        "geoname_id": 3178229,
+        "id": "geonames:3178229",
+        "member_global_ids": [
+          9693664
+        ],
+        "name": "Como",
+        "source_population_for_label_rank": 84808,
+        "source_reference": "https://www.geonames.org/3178229/"
+      },
+      "row": 1957,
+      "col": 2600,
+      "local_q": 18,
+      "local_r": -5,
+      "anchor_x_m": 646910.6269951331,
+      "anchor_y_m": 3690789.6693828925,
+      "deliberate_hex_center_displacement_m": 2476.121664082142,
+      "anchor_rule": "containing source-point hex centre; lowest global ID at shared boundary",
+      "data_visibility_reason": "eligible_named_city"
+    },
+    {
+      "id": "geonames:3178671",
+      "kind": "city",
+      "name": "Cinisello Balsamo",
+      "source": {
+        "geoname_id": 3178671,
+        "name": "Cinisello Balsamo",
+        "ascii_name": "Cinisello Balsamo",
+        "alternate_names": [
+          "Cinisello",
+          "Cinisello Balsamo",
+          "チニゼッロ・バルサモ"
+        ],
+        "longitude": 9.21495,
+        "latitude": 45.55823,
+        "feature_class": "P",
+        "feature_code": "PPLA3",
+        "country_code": "IT",
+        "source_population_for_label_rank": 75943,
+        "source_row_sha256": "900bde466dd555f5bf3d65783773394a55ba947cb2fc0e101b869d736a020d6f"
+      },
+      "source_lon": 9.21495,
+      "source_lat": 45.55823,
+      "projected_x_m": 658636.8910128749,
+      "projected_y_m": 3666109.814875664,
+      "projection_error_m": 1.3969838619232178e-09,
+      "containing_global_id": 9668907,
+      "geographic_containment": true,
+      "cached_settlement_global_id": 9668907,
+      "export_anchor_global_id": 9668907,
+      "exported_record": {
+        "anchor_global_id": 9668907,
+        "geoname_id": 3178671,
+        "id": "geonames:3178671",
+        "member_global_ids": [
+          9668907,
+          9673858,
+          9678810
+        ],
+        "name": "Cinisello Balsamo",
+        "source_population_for_label_rank": 75943,
+        "source_reference": "https://www.geonames.org/3178671/"
+      },
+      "row": 1952,
+      "col": 2603,
+      "local_q": 13,
+      "local_r": -5,
+      "anchor_x_m": 659900.800227968,
+      "anchor_y_m": 3668290.029344503,
+      "deliberate_hex_center_displacement_m": 2520.0796880516896,
+      "anchor_rule": "containing source-point hex centre; lowest global ID at shared boundary",
+      "data_visibility_reason": "eligible_named_city"
+    },
+    {
+      "id": "geonames:3181355",
+      "kind": "city",
+      "name": "Busto Arsizio",
+      "source": {
+        "geoname_id": 3181355,
+        "name": "Busto Arsizio",
+        "ascii_name": "Busto Arsizio",
+        "alternate_names": [
+          "Ansizio",
+          "Busto Arsizio",
+          "Bustum Arsitium",
+          "bu si tuo-a xi qi ao",
+          "布斯托-阿西齊奧"
+        ],
+        "longitude": 8.84914,
+        "latitude": 45.61128,
+        "feature_class": "P",
+        "feature_code": "PPLA3",
+        "country_code": "IT",
+        "source_population_for_label_rank": 83405,
+        "source_row_sha256": "88e6db8afbd14bbef5e9bdc0f66a9afbd5bd9d37e2ac696e617ee016be983b44"
+      },
+      "source_lon": 8.84914,
+      "source_lat": 45.61128,
+      "projected_x_m": 632490.6871700522,
+      "projected_y_m": 3671527.720260869,
+      "projection_error_m": 0.0,
+      "containing_global_id": 9673853,
+      "geographic_containment": true,
+      "cached_settlement_global_id": 9673853,
+      "export_anchor_global_id": 9673853,
+      "exported_record": {
+        "anchor_global_id": 9673853,
+        "geoname_id": 3181355,
+        "id": "geonames:3181355",
+        "member_global_ids": [
+          9668902,
+          9673853,
+          9673854,
+          9678806
+        ],
+        "name": "Busto Arsizio",
+        "source_population_for_label_rank": 83405,
+        "source_reference": "https://www.geonames.org/3181355/"
+      },
+      "row": 1953,
+      "col": 2597,
+      "local_q": 14,
+      "local_r": 0,
+      "anchor_x_m": 631322.4191157332,
+      "anchor_y_m": 3672789.95735218,
+      "deliberate_hex_center_displacement_m": 1719.9106725129973,
+      "anchor_rule": "containing source-point hex centre; lowest global ID at shared boundary",
+      "data_visibility_reason": "eligible_named_city"
+    },
+    {
+      "id": "geonames:3181554",
+      "kind": "city",
+      "name": "Brescia",
+      "source": {
+        "geoname_id": 3181554,
+        "name": "Brescia",
+        "ascii_name": "Brescia",
+        "alternate_names": [
+          "BRZ",
+          "Brescia",
+          "Bresha",
+          "Breshia",
+          "Bresia",
+          "Bressia",
+          "Brixia",
+          "Bréscia",
+          "QBS",
+          "bryshya",
+          "bu lei xi ya",
+          "bureshia",
+          "Бреша",
+          "Брешиа",
+          "بريشيا",
+          "ブレシア",
+          "布雷西亚"
+        ],
+        "longitude": 10.21472,
+        "latitude": 45.53558,
+        "feature_class": "P",
+        "feature_code": "PPLA2",
+        "country_code": "IT",
+        "source_population_for_label_rank": 200423,
+        "source_row_sha256": "f9382e8a65f737d78e317b3d90ea9818dea46835ae691722a11ada4b4f921fb0"
+      },
+      "source_lon": 10.21472,
+      "source_lat": 45.53558,
+      "projected_x_m": 730095.2716365291,
+      "projected_y_m": 3663798.167565397,
+      "projection_error_m": 1.862645149230957e-09,
+      "containing_global_id": 9663968,
+      "geographic_containment": true,
+      "cached_settlement_global_id": 9663968,
+      "export_anchor_global_id": 9663968,
+      "exported_record": {
+        "anchor_global_id": 9663968,
+        "geoname_id": 3181554,
+        "id": "geonames:3181554",
+        "member_global_ids": [
+          9659017,
+          9663967,
+          9663968,
+          9668921
+        ],
+        "name": "Brescia",
+        "source_population_for_label_rank": 200423,
+        "source_reference": "https://www.geonames.org/3181554/"
+      },
+      "row": 1951,
+      "col": 2616,
+      "local_q": 12,
+      "local_r": -18,
+      "anchor_x_m": 730047.7356852702,
+      "anchor_y_m": 3663790.1013368256,
+      "deliberate_hex_center_displacement_m": 48.21546126980246,
+      "anchor_rule": "containing source-point hex centre; lowest global ID at shared boundary",
+      "data_visibility_reason": "eligible_named_city"
+    },
+    {
+      "id": "geonames:3182164",
+      "kind": "city",
+      "name": "Bergamo",
+      "source": {
+        "geoname_id": 3182164,
+        "name": "Bergamo",
+        "ascii_name": "Bergamo",
+        "alternate_names": [
+          "Bergam",
+          "Bergame",
+          "Bergamo",
+          "Berghem",
+          "Bergomum",
+          "Bèrgam",
+          "Bèrghem",
+          "Bérgamo",
+          "Bérghem",
+          "bei er jia mo",
+          "bergamo",
+          "berugamo",
+          "byrghamw",
+          "Бергамо",
+          "بيرغامو",
+          "बेर्गमो",
+          "ベルガモ",
+          "贝尔加莫"
+        ],
+        "longitude": 9.66721,
+        "latitude": 45.69601,
+        "feature_class": "P",
+        "feature_code": "PPLA2",
+        "country_code": "IT",
+        "source_population_for_label_rank": 121200,
+        "source_row_sha256": "a58633040c73dc37edd7935da898470afc69ff623eabe59ea6be43936eeeee26"
+      },
+      "source_lon": 9.66721,
+      "source_lat": 45.69601,
+      "projected_x_m": 690962.0930301928,
+      "projected_y_m": 3680191.689401221,
+      "projection_error_m": 1.1641532182693481e-10,
+      "containing_global_id": 9678817,
+      "geographic_containment": true,
+      "cached_settlement_global_id": 9678817,
+      "export_anchor_global_id": 9678817,
+      "exported_record": {
+        "anchor_global_id": 9678817,
+        "geoname_id": 3182164,
+        "id": "geonames:3182164",
+        "member_global_ids": [
+          9673863,
+          9678816,
+          9678817,
+          9678818,
+          9678819,
+          9683767,
+          9683768,
+          9683769
+        ],
+        "name": "Bergamo",
+        "source_population_for_label_rank": 121200,
+        "source_reference": "https://www.geonames.org/3182164/"
+      },
+      "row": 1954,
+      "col": 2609,
+      "local_q": 15,
+      "local_r": -12,
+      "anchor_x_m": 691077.2159867696,
+      "anchor_y_m": 3677289.885359859,
+      "deliberate_hex_center_displacement_m": 2904.0867737716217,
+      "anchor_rule": "containing source-point hex centre; lowest global ID at shared boundary",
+      "data_visibility_reason": "eligible_named_city"
+    },
+    {
+      "id": "geonames:3182714",
+      "kind": "city",
+      "name": "Asti",
+      "source": {
+        "geoname_id": 3182714,
+        "name": "Asti",
+        "ascii_name": "Asti",
+        "alternate_names": [
+          "Ast",
+          "Asti",
+          "Hasta Pompeia",
+          "asuti",
+          "Асти",
+          "アスティ"
+        ],
+        "longitude": 8.20751,
+        "latitude": 44.90162,
+        "feature_class": "P",
+        "feature_code": "PPLA2",
+        "country_code": "IT",
+        "source_population_for_label_rank": 74348,
+        "source_row_sha256": "c3c6db43a3d8a26b5f0128f61c8ee09382a84101d56b3efcdc61a99f94de243a"
+      },
+      "source_lon": 8.20751,
+      "source_lat": 44.90162,
+      "projected_x_m": 586630.2985211076,
+      "projected_y_m": 3599470.1843868,
+      "projection_error_m": 0.0,
+      "containing_global_id": 9594612,
+      "geographic_containment": true,
+      "cached_settlement_global_id": 9594612,
+      "export_anchor_global_id": 9594612,
+      "exported_record": {
+        "anchor_global_id": 9594612,
+        "geoname_id": 3182714,
+        "id": "geonames:3182714",
+        "member_global_ids": [],
+        "name": "Asti",
+        "source_population_for_label_rank": 74348,
+        "source_reference": "https://www.geonames.org/3182714/"
+      },
+      "row": 1937,
+      "col": 2588,
+      "local_q": -2,
+      "local_r": 17,
+      "anchor_x_m": 584557.7954775299,
+      "anchor_y_m": 3600791.1092293337,
+      "deliberate_hex_center_displacement_m": 2457.6637901189206,
+      "anchor_rule": "containing source-point hex centre; lowest global ID at shared boundary",
+      "data_visibility_reason": "eligible_named_city"
+    },
+    {
+      "id": "geonames:3183299",
+      "kind": "city",
+      "name": "Alessandria",
+      "source": {
+        "geoname_id": 3183299,
+        "name": "Alessandria",
+        "ascii_name": "Alessandria",
+        "alternate_names": [
+          "Alesandrija",
+          "Alessandria",
+          "Alessandrija",
+          "Alexandria",
+          "Alexandrie",
+          "Lissandria",
+          "QAL",
+          "aressandoria",
+          "aressandoria xian",
+          "Алесандрия",
+          "Алессандрия",
+          "Алессандрія",
+          "アレッサンドリア",
+          "アレッサンドリア県"
+        ],
+        "longitude": 8.61007,
+        "latitude": 44.90924,
+        "feature_class": "P",
+        "feature_code": "PPLA2",
+        "country_code": "IT",
+        "source_population_for_label_rank": 92104,
+        "source_row_sha256": "059421b0ea6353ca13c34e0c0f9a85566e88fff6c5538a2ea4d2fae0b505407d"
+      },
+      "source_lon": 8.61007,
+      "source_lat": 44.90924,
+      "projected_x_m": 615403.2019927644,
+      "projected_y_m": 3600239.1508388636,
+      "projection_error_m": 4.656612873077393e-10,
+      "containing_global_id": 9594618,
+      "geographic_containment": true,
+      "cached_settlement_global_id": 9594618,
+      "export_anchor_global_id": 9594618,
+      "exported_record": {
+        "anchor_global_id": 9594618,
+        "geoname_id": 3183299,
+        "id": "geonames:3183299",
+        "member_global_ids": [],
+        "name": "Alessandria",
+        "source_population_for_label_rank": 92104,
+        "source_reference": "https://www.geonames.org/3183299/"
+      },
+      "row": 1937,
+      "col": 2594,
+      "local_q": -2,
+      "local_r": 11,
+      "anchor_x_m": 615734.2112363315,
+      "anchor_y_m": 3600791.1092293337,
+      "deliberate_hex_center_displacement_m": 643.6032816395945,
+      "anchor_rule": "containing source-point hex centre; lowest global ID at shared boundary",
+      "data_visibility_reason": "eligible_named_city"
+    },
+    {
+      "id": "gshhg:2.3.7:L2:180929",
+      "kind": "lake",
+      "name": "Lago di Garda",
+      "source": {
+        "gshhg_id": "180929",
+        "evidence_point_lonlat": [
+          10.685893,
+          45.667084
+        ],
+        "clipped_geometry_type": "Polygon",
+        "source_reference": "https://www.lombardiafacile.regione.lombardia.it/wps/portal/site/Lombardia-Facile/Turismo-accessibile/laghi-lombardi"
+      },
+      "source_lon": 10.6748278869351,
+      "source_lat": 45.6583335,
+      "projected_x_m": 762981.3999585968,
+      "projected_y_m": 3676337.503445919,
+      "projection_error_m": 0.0,
+      "containing_global_id": 9678831,
+      "geographic_containment": true,
+      "export_anchor_global_id": 9663974,
+      "exported_record": {
+        "anchor_global_id": 9663974,
+        "id": "gshhg:2.3.7:L2:180929",
+        "member_cell_fractions": [
+          {
+            "fraction": 0.22975671739070713,
+            "global_id": 9654070
+          },
+          {
+            "fraction": 0.12878690579202123,
+            "global_id": 9654071
+          },
+          {
+            "fraction": 0.6192221990048248,
+            "global_id": 9659021
+          },
+          {
+            "fraction": 0.9259476520864025,
+            "global_id": 9659022
+          },
+          {
+            "fraction": 0.9808037324592719,
+            "global_id": 9659023
+          },
+          {
+            "fraction": 0.7582943873093247,
+            "global_id": 9663973
+          },
+          {
+            "fraction": 1.0,
+            "global_id": 9663974
+          },
+          {
+            "fraction": 0.4926951490243328,
+            "global_id": 9663975
+          },
+          {
+            "fraction": 0.19884115855764128,
+            "global_id": 9668925
+          },
+          {
+            "fraction": 1.0,
+            "global_id": 9668926
+          },
+          {
+            "fraction": 0.6763756221939321,
+            "global_id": 9668927
+          },
+          {
+            "fraction": 0.5051885792936801,
+            "global_id": 9673877
+          },
+          {
+            "fraction": 0.9999999999999999,
+            "global_id": 9673878
+          },
+          {
+            "fraction": 0.20869244939220266,
+            "global_id": 9673879
+          },
+          {
+            "fraction": 0.15547672282659059,
+            "global_id": 9678830
+          },
+          {
+            "fraction": 0.8999281846004916,
+            "global_id": 9678831
+          },
+          {
+            "fraction": 0.6186597567840058,
+            "global_id": 9683783
+          },
+          {
+            "fraction": 0.6636778369875066,
+            "global_id": 9688736
+          },
+          {
+            "fraction": 0.6204281027070212,
+            "global_id": 9693688
+          },
+          {
+            "fraction": 0.5764501194555977,
+            "global_id": 9698641
+          }
+        ],
+        "member_global_ids": [
+          9654070,
+          9654071,
+          9659021,
+          9659022,
+          9659023,
+          9663973,
+          9663974,
+          9663975,
+          9668925,
+          9668926,
+          9668927,
+          9673877,
+          9673878,
+          9673879,
+          9678830,
+          9678831,
+          9683783,
+          9688736,
+          9693688,
+          9698641
+        ],
+        "name": "Lago di Garda",
+        "source_reference": "https://www.lombardiafacile.regione.lombardia.it/wps/portal/site/Lombardia-Facile/Turismo-accessibile/laghi-lombardi"
+      },
+      "export_anchor_lonlat": [
+        10.650242326332778,
+        45.53550094944018
+      ],
+      "anchor_center_inside_named_lake": true,
+      "geographic_anchor_inside_named_lake": true,
+      "row": 1951,
+      "col": 2622,
+      "local_q": 12,
+      "local_r": -24,
+      "anchor_x_m": 761224.1514440718,
+      "anchor_y_m": 3663790.101336827,
+      "deliberate_hex_center_displacement_m": 12669.854854302173,
+      "interior_anchor_offset_from_cell_center_m": 1.3969838619232178e-09,
+      "anchor_rule": "legacy maximum water-portion cell centre",
+      "data_visibility_reason": "eligible_named_lake"
+    },
+    {
+      "id": "gshhg:2.3.7:L2:181241",
+      "kind": "lake",
+      "name": "Lago Maggiore",
+      "source": {
+        "gshhg_id": "181241",
+        "evidence_point_lonlat": [
+          8.637943,
+          45.949028
+        ],
+        "clipped_geometry_type": "Polygon",
+        "source_reference": "https://www.lombardiafacile.regione.lombardia.it/wps/portal/site/Lombardia-Facile/Turismo-accessibile/laghi-lombardi"
+      },
+      "source_lon": 8.637942641239102,
+      "source_lat": 45.949028,
+      "projected_x_m": 617395.3940035772,
+      "projected_y_m": 3706142.178205058,
+      "projection_error_m": 0.0,
+      "containing_global_id": 9708515,
+      "geographic_containment": true,
+      "export_anchor_global_id": 9718420,
+      "exported_record": {
+        "anchor_global_id": 9718420,
+        "id": "gshhg:2.3.7:L2:181241",
+        "member_cell_fractions": [
+          {
+            "fraction": 0.2855476281073882,
+            "global_id": 9688706
+          },
+          {
+            "fraction": 0.2893595417150321,
+            "global_id": 9693657
+          },
+          {
+            "fraction": 0.20071626964219247,
+            "global_id": 9693658
+          },
+          {
+            "fraction": 0.48588212122880015,
+            "global_id": 9698610
+          },
+          {
+            "fraction": 0.4403680047863281,
+            "global_id": 9703561
+          },
+          {
+            "fraction": 0.3540374490303212,
+            "global_id": 9703562
+          },
+          {
+            "fraction": 0.40223088803174983,
+            "global_id": 9708513
+          },
+          {
+            "fraction": 0.6205381411868311,
+            "global_id": 9708514
+          },
+          {
+            "fraction": 0.3016452077807163,
+            "global_id": 9708515
+          },
+          {
+            "fraction": 0.2082187667328442,
+            "global_id": 9713466
+          },
+          {
+            "fraction": 0.6765610471967417,
+            "global_id": 9713467
+          },
+          {
+            "fraction": 0.1340047150738492,
+            "global_id": 9718419
+          },
+          {
+            "fraction": 0.7892482125910216,
+            "global_id": 9718420
+          },
+          {
+            "fraction": 0.16338173540304787,
+            "global_id": 9723371
+          },
+          {
+            "fraction": 0.2019902428701533,
+            "global_id": 9723372
+          },
+          {
+            "fraction": 0.6169235078570946,
+            "global_id": 9728324
+          },
+          {
+            "fraction": 0.12633549961063786,
+            "global_id": 9728325
+          },
+          {
+            "fraction": 0.4440289539101122,
+            "global_id": 9733276
+          },
+          {
+            "fraction": 0.4413827809117834,
+            "global_id": 9733277
+          }
+        ],
+        "member_global_ids": [
+          9688706,
+          9693657,
+          9693658,
+          9698610,
+          9703561,
+          9703562,
+          9708513,
+          9708514,
+          9708515,
+          9713466,
+          9713467,
+          9718419,
+          9718420,
+          9723371,
+          9723372,
+          9728324,
+          9728325,
+          9733276,
+          9733277
+        ],
+        "name": "Lago Maggiore",
+        "source_reference": "https://www.lombardiafacile.regione.lombardia.it/wps/portal/site/Lombardia-Facile/Turismo-accessibile/laghi-lombardi"
+      },
+      "export_anchor_lonlat": [
+        8.723747980613894,
+        46.018510788081
+      ],
+      "anchor_center_inside_named_lake": true,
+      "geographic_anchor_inside_named_lake": true,
+      "row": 1962,
+      "col": 2596,
+      "local_q": 23,
+      "local_r": -3,
+      "anchor_x_m": 623528.3151760325,
+      "anchor_y_m": 3713289.3094212813,
+      "deliberate_hex_center_displacement_m": 9417.76017583152,
+      "interior_anchor_offset_from_cell_center_m": 9.313225746154785e-10,
+      "anchor_rule": "legacy maximum water-portion cell centre",
+      "data_visibility_reason": "eligible_named_lake"
+    },
+    {
+      "id": "gshhg:2.3.7:L2:181583",
+      "kind": "lake",
+      "name": "Lago di Como",
+      "source": {
+        "gshhg_id": "181583",
+        "evidence_point_lonlat": [
+          9.268006,
+          45.994445
+        ],
+        "clipped_geometry_type": "Polygon",
+        "source_reference": "https://www.lombardiafacile.regione.lombardia.it/wps/portal/site/Lombardia-Facile/Turismo-accessibile/laghi-lombardi"
+      },
+      "source_lon": 9.268005879218292,
+      "source_lat": 45.9944445,
+      "projected_x_m": 662429.0504210421,
+      "projected_y_m": 3710812.789834712,
+      "projection_error_m": 0.0,
+      "containing_global_id": 9713475,
+      "geographic_containment": true,
+      "export_anchor_global_id": 9713475,
+      "exported_record": {
+        "anchor_global_id": 9713475,
+        "id": "gshhg:2.3.7:L2:181583",
+        "member_cell_fractions": [
+          {
+            "fraction": 0.22930141591669106,
+            "global_id": 9698617
+          },
+          {
+            "fraction": 0.2560060791410254,
+            "global_id": 9703569
+          },
+          {
+            "fraction": 0.31038516434456304,
+            "global_id": 9703572
+          },
+          {
+            "fraction": 0.3836919148657576,
+            "global_id": 9708522
+          },
+          {
+            "fraction": 0.32188016293887073,
+            "global_id": 9708524
+          },
+          {
+            "fraction": 0.3900706490379356,
+            "global_id": 9713474
+          },
+          {
+            "fraction": 0.6135256529561225,
+            "global_id": 9713475
+          },
+          {
+            "fraction": 0.40489338527390445,
+            "global_id": 9718427
+          },
+          {
+            "fraction": 0.22974160977798802,
+            "global_id": 9718428
+          },
+          {
+            "fraction": 0.5298917094268775,
+            "global_id": 9723379
+          },
+          {
+            "fraction": 0.5407012401161724,
+            "global_id": 9728332
+          },
+          {
+            "fraction": 0.5743287516285274,
+            "global_id": 9733284
+          }
+        ],
+        "member_global_ids": [
+          9698617,
+          9703569,
+          9703572,
+          9708522,
+          9708524,
+          9713474,
+          9713475,
+          9718427,
+          9718428,
+          9723379,
+          9728332,
+          9733284
+        ],
+        "name": "Lago di Como",
+        "source_reference": "https://www.lombardiafacile.regione.lombardia.it/wps/portal/site/Lombardia-Facile/Turismo-accessibile/laghi-lombardi"
+      },
+      "export_anchor_lonlat": [
+        9.268982229402267,
+        45.974773677299204
+      ],
+      "anchor_center_inside_named_lake": false,
+      "geographic_anchor_inside_named_lake": false,
+      "row": 1961,
+      "col": 2603,
+      "local_q": 22,
+      "local_r": -10,
+      "anchor_x_m": 662498.834874535,
+      "anchor_y_m": 3708789.3814136055,
+      "deliberate_hex_center_displacement_m": 2024.6114463166543,
+      "interior_anchor_offset_from_cell_center_m": 4.799926683327254e-10,
+      "anchor_rule": "legacy maximum water-portion cell centre",
+      "data_visibility_reason": "eligible_named_lake"
+    },
+    {
+      "id": "gshhg:2.3.7:L2:182755",
+      "kind": "lake",
+      "name": "Lago di Lugano",
+      "source": {
+        "gshhg_id": "182755",
+        "evidence_point_lonlat": [
+          8.901273,
+          45.971112
+        ],
+        "clipped_geometry_type": "Polygon",
+        "source_reference": "https://www.lombardiafacile.regione.lombardia.it/wps/portal/site/Lombardia-Facile/Turismo-accessibile/laghi-lombardi"
+      },
+      "source_lon": 8.901273333333332,
+      "source_lat": 45.9711115,
+      "projected_x_m": 636216.9077773049,
+      "projected_y_m": 3708412.7566394326,
+      "projection_error_m": 0.0,
+      "containing_global_id": 9713470,
+      "geographic_containment": true,
+      "export_anchor_global_id": 9708519,
+      "exported_record": {
+        "anchor_global_id": 9708519,
+        "id": "gshhg:2.3.7:L2:182755",
+        "member_cell_fractions": [
+          {
+            "fraction": 0.13300322239571757,
+            "global_id": 9708518
+          },
+          {
+            "fraction": 0.3524926562406354,
+            "global_id": 9708519
+          },
+          {
+            "fraction": 0.30767556153183434,
+            "global_id": 9713470
+          },
+          {
+            "fraction": 0.3142871458269664,
+            "global_id": 9713471
+          },
+          {
+            "fraction": 0.29942794447543497,
+            "global_id": 9718424
+          },
+          {
+            "fraction": 0.3363564614171144,
+            "global_id": 9718425
+          }
+        ],
+        "member_global_ids": [
+          9708518,
+          9708519,
+          9713470,
+          9713471,
+          9718424,
+          9718425
+        ],
+        "name": "Lago di Lugano",
+        "source_reference": "https://www.lombardiafacile.regione.lombardia.it/wps/portal/site/Lombardia-Facile/Turismo-accessibile/laghi-lombardi"
+      },
+      "export_anchor_lonlat": [
+        8.941841680129228,
+        45.93100199640217
+      ],
+      "anchor_center_inside_named_lake": true,
+      "geographic_anchor_inside_named_lake": true,
+      "row": 1960,
+      "col": 2599,
+      "local_q": 21,
+      "local_r": -5,
+      "anchor_x_m": 639116.5230554324,
+      "anchor_y_m": 3704289.453405925,
+      "deliberate_hex_center_displacement_m": 5040.773583151352,
+      "interior_anchor_offset_from_cell_center_m": 9.313225746154785e-10,
+      "anchor_rule": "legacy maximum water-portion cell centre",
+      "data_visibility_reason": "eligible_named_lake"
+    },
+    {
+      "id": "gshhg:2.3.7:L2:182982",
+      "kind": "lake",
+      "name": "Lago d'Iseo",
+      "source": {
+        "gshhg_id": "182982",
+        "evidence_point_lonlat": [
+          10.0775,
+          45.738195
+        ],
+        "clipped_geometry_type": "Polygon",
+        "source_reference": "https://www.lombardiafacile.regione.lombardia.it/wps/portal/site/Lombardia-Facile/Turismo-accessibile/laghi-lombardi"
+      },
+      "source_lon": 10.0775,
+      "source_lat": 45.7381945,
+      "projected_x_m": 720287.4968591526,
+      "projected_y_m": 3684510.1120929318,
+      "projection_error_m": 0.0,
+      "containing_global_id": 9688727,
+      "geographic_containment": true,
+      "export_anchor_global_id": 9683774,
+      "exported_record": {
+        "anchor_global_id": 9683774,
+        "id": "gshhg:2.3.7:L2:182982",
+        "member_cell_fractions": [
+          {
+            "fraction": 0.11905452225234978,
+            "global_id": 9678821
+          },
+          {
+            "fraction": 0.4233138013821856,
+            "global_id": 9678822
+          },
+          {
+            "fraction": 0.43964746019427825,
+            "global_id": 9683774
+          },
+          {
+            "fraction": 0.11899715857434147,
+            "global_id": 9688727
+          },
+          {
+            "fraction": 0.21779002207862055,
+            "global_id": 9693678
+          }
+        ],
+        "member_global_ids": [
+          9678821,
+          9678822,
+          9683774,
+          9688727,
+          9693678
+        ],
+        "name": "Lago d'Iseo",
+        "source_reference": "https://www.lombardiafacile.regione.lombardia.it/wps/portal/site/Lombardia-Facile/Turismo-accessibile/laghi-lombardi"
+      },
+      "export_anchor_lonlat": [
+        10.068659127625203,
+        45.711624981457085
+      ],
+      "anchor_center_inside_named_lake": true,
+      "geographic_anchor_inside_named_lake": true,
+      "row": 1955,
+      "col": 2614,
+      "local_q": 16,
+      "local_r": -18,
+      "anchor_x_m": 719655.5970990042,
+      "anchor_y_m": 3681789.813367536,
+      "deliberate_hex_center_displacement_m": 2792.726707406894,
+      "interior_anchor_offset_from_cell_center_m": 4.656612873077393e-10,
+      "anchor_rule": "legacy maximum water-portion cell centre",
+      "data_visibility_reason": "eligible_named_lake"
+    },
+    {
+      "id": "gshhg:2.3.7:L2:184595",
+      "kind": "lake",
+      "name": "Lago d'Orta",
+      "source": {
+        "gshhg_id": "184595",
+        "evidence_point_lonlat": [
+          8.40847,
+          45.820278
+        ],
+        "clipped_geometry_type": "Polygon",
+        "source_reference": "https://www.italia.it/it/piemonte/novara/ciclabile-lago-d-orta"
+      },
+      "source_lon": 8.408469648350259,
+      "source_lat": 45.8202775,
+      "projected_x_m": 600993.8531804878,
+      "projected_y_m": 3692922.300253963,
+      "projection_error_m": 0.0,
+      "containing_global_id": 9693655,
+      "geographic_containment": true,
+      "export_anchor_global_id": 9693655,
+      "exported_record": {
+        "anchor_global_id": 9693655,
+        "id": "gshhg:2.3.7:L2:184595",
+        "member_cell_fractions": [
+          {
+            "fraction": 0.26153951023867933,
+            "global_id": 9693655
+          },
+          {
+            "fraction": 0.23187358132106808,
+            "global_id": 9698608
+          }
+        ],
+        "member_global_ids": [
+          9693655,
+          9698608
+        ],
+        "name": "Lago d'Orta",
+        "source_reference": "https://www.italia.it/it/piemonte/novara/ciclabile-lago-d-orta"
+      },
+      "export_anchor_lonlat": [
+        8.396607431340877,
+        45.799479515841305
+      ],
+      "anchor_center_inside_named_lake": false,
+      "geographic_anchor_inside_named_lake": false,
+      "row": 1957,
+      "col": 2591,
+      "local_q": 18,
+      "local_r": 4,
+      "anchor_x_m": 600146.0033569316,
+      "anchor_y_m": 3690789.669382891,
+      "deliberate_hex_center_displacement_m": 2294.9866569431965,
+      "interior_anchor_offset_from_cell_center_m": 1.3969838619232178e-09,
+      "anchor_rule": "legacy maximum water-portion cell centre",
+      "data_visibility_reason": "eligible_named_lake"
+    },
+    {
+      "id": "gshhg:2.3.7:L2:184839",
+      "kind": "lake",
+      "name": "Lago d'Idro",
+      "source": {
+        "gshhg_id": "184839",
+        "evidence_point_lonlat": [
+          10.510278,
+          45.774861
+        ],
+        "clipped_geometry_type": "Polygon",
+        "source_reference": "https://www.lombardiafacile.regione.lombardia.it/wps/portal/site/Lombardia-Facile/Turismo-accessibile/laghi-lombardi"
+      },
+      "source_lon": 10.510277865411243,
+      "source_lat": 45.774861,
+      "projected_x_m": 751220.216816792,
+      "projected_y_m": 3688266.3087263866,
+      "projection_error_m": 0.0,
+      "containing_global_id": 9693684,
+      "geographic_containment": true,
+      "export_anchor_global_id": 9693684,
+      "exported_record": {
+        "anchor_global_id": 9693684,
+        "id": "gshhg:2.3.7:L2:184839",
+        "member_cell_fractions": [
+          {
+            "fraction": 0.14093694481059063,
+            "global_id": 9688732
+          },
+          {
+            "fraction": 0.27300944256443815,
+            "global_id": 9693684
+          }
+        ],
+        "member_global_ids": [
+          9688732,
+          9693684
+        ],
+        "name": "Lago d'Idro",
+        "source_reference": "https://www.lombardiafacile.regione.lombardia.it/wps/portal/site/Lombardia-Facile/Turismo-accessibile/laghi-lombardi"
+      },
+      "export_anchor_lonlat": [
+        10.504846526655896,
+        45.799479515841305
+      ],
+      "anchor_center_inside_named_lake": true,
+      "geographic_anchor_inside_named_lake": true,
+      "row": 1957,
+      "col": 2620,
+      "local_q": 18,
+      "local_r": -25,
+      "anchor_x_m": 750832.0128578058,
+      "anchor_y_m": 3690789.669382891,
+      "deliberate_hex_center_displacement_m": 2553.047456780727,
+      "interior_anchor_offset_from_cell_center_m": 1.3969838619232178e-09,
+      "anchor_rule": "legacy maximum water-portion cell centre",
+      "data_visibility_reason": "eligible_named_lake"
+    },
+    {
+      "id": "gshhg:2.3.7:L2:184987",
+      "kind": "lake",
+      "name": "Lago di Varese",
+      "source": {
+        "gshhg_id": "184987",
+        "evidence_point_lonlat": [
+          8.748886,
+          45.816945
+        ],
+        "clipped_geometry_type": "Polygon",
+        "source_reference": "https://www.comune.varese.it/vivere_il_comune/luoghi/luogo_51.html"
+      },
+      "source_lon": 8.74888583685812,
+      "source_lat": 45.816944500000005,
+      "projected_x_m": 625325.0389220567,
+      "projected_y_m": 3692580.4799511046,
+      "projection_error_m": 0.0,
+      "containing_global_id": 9693660,
+      "geographic_containment": true,
+      "export_anchor_global_id": 9693660,
+      "exported_record": {
+        "anchor_global_id": 9693660,
+        "id": "gshhg:2.3.7:L2:184987",
+        "member_cell_fractions": [
+          {
+            "fraction": 0.3014830888366139,
+            "global_id": 9693660
+          },
+          {
+            "fraction": 0.10928793117828856,
+            "global_id": 9698612
+          }
+        ],
+        "member_global_ids": [
+          9693660,
+          9698612
+        ],
+        "name": "Lago di Varese",
+        "source_reference": "https://www.comune.varese.it/vivere_il_comune/luoghi/luogo_51.html"
+      },
+      "export_anchor_lonlat": [
+        8.760096930533118,
+        45.799479515841305
+      ],
+      "anchor_center_inside_named_lake": false,
+      "geographic_anchor_inside_named_lake": false,
+      "row": 1957,
+      "col": 2596,
+      "local_q": 18,
+      "local_r": -1,
+      "anchor_x_m": 626126.3498225993,
+      "anchor_y_m": 3690789.669382891,
+      "deliberate_hex_center_displacement_m": 1961.912753041913,
+      "interior_anchor_offset_from_cell_center_m": 1.3969838619232178e-09,
+      "anchor_rule": "legacy maximum water-portion cell centre",
+      "data_visibility_reason": "eligible_named_lake"
+    }
+  ]
+}

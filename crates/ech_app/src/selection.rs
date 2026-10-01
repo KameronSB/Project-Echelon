@@ -26,6 +26,7 @@ const STACK_TRAY_READINESS_HEIGHT: f32 = 75.0;
 const STACK_TRAY_OFFSET: Vec2 = Vec2::new(42.0, -24.0);
 const DOUBLE_CLICK_INTERVAL: Duration = Duration::from_millis(350);
 const DOUBLE_CLICK_DISTANCE: f32 = 8.0;
+const V3_READOUT_MIN_HEIGHT: f32 = 380.0;
 
 #[derive(SystemParam)]
 struct SelectionUiInput<'w> {
@@ -796,6 +797,36 @@ fn apply_box(
 #[derive(Component)]
 struct SelectionReadout;
 
+fn readout_content_fits(size: Vec2, text_size: Vec2, padding: Vec2) -> bool {
+    size.is_finite()
+        && text_size.is_finite()
+        && padding.is_finite()
+        && (text_size + padding).cmple(size + Vec2::ONE).all()
+}
+
+/// Native capture assertion uses actual shaped text and physical panel dimensions.
+pub(crate) fn assert_selection_readout_fits(world: &mut World) {
+    let mut query = world
+        .query_filtered::<(&ComputedNode, &bevy::text::TextLayoutInfo), With<SelectionReadout>>();
+    let (node, text) = query.single(world).expect("one selection readout");
+    let padding = node.padding.min_inset + node.padding.max_inset;
+    // Bevy UI stores text.size in logical units after shaping, unlike ComputedNode.
+    let text_size = text.size * text.scale_factor;
+    assert!(
+        readout_content_fits(node.size(), text_size, padding),
+        "selection readout overflow: panel {:?}, text {:?}, padding {:?}",
+        node.size(),
+        text_size,
+        padding
+    );
+    eprintln!(
+        "Project Echelon V3 inspector fit: panel {:?}, text {:?}, padding {:?}",
+        node.size(),
+        text_size,
+        padding
+    );
+}
+
 #[derive(Component)]
 struct SelectionBox;
 
@@ -836,9 +867,35 @@ fn setup_selection(
                 Node {
                     position_type: PositionType::Absolute,
                     right: px(12),
-                    top: px(504),
+                    top: px(
+                        if imported
+                            .as_deref()
+                            .and_then(|i| i.0.as_ref())
+                            .is_some_and(|data| data.candidate_data.is_some())
+                        {
+                            540.0
+                        } else {
+                            504.0
+                        },
+                    ),
                     width: px(238),
-                    min_height: px(142),
+                    min_height: px(
+                        if imported
+                            .as_deref()
+                            .and_then(|i| i.0.as_ref())
+                            .is_some_and(|data| data.metadata["candidate"]["scenario_version"] == 3)
+                        {
+                            V3_READOUT_MIN_HEIGHT
+                        } else if imported
+                            .as_deref()
+                            .and_then(|i| i.0.as_ref())
+                            .is_some_and(|data| data.candidate_data.is_some())
+                        {
+                            212.0
+                        } else {
+                            142.0
+                        },
+                    ),
                     padding: UiRect::all(px(8)),
                     ..default()
                 },
@@ -1725,7 +1782,8 @@ fn update_selection_readout(
                 let details = if let Some(hybrid) = &cell.hybrid {
                     let f = &hybrid.cover_fractions;
                     let natural = ["Open", "Forest", "Wetland", "Bare / rocky"][usize::from(hybrid.natural_cover_id)];
-                    format!("{:.1} m (range {:.0}..{:.0})\n{} | {:?} rules\nForest {:.0}% | Crop {:.0}%\nBuilt {:.0}% | Water {:.0}%\nRelief {:.0} m{}", hybrid.elev_mean_m, hybrid.elev_min_m, hybrid.elev_max_m, natural, cell.terrain(), f[2]*100.0, f[1]*100.0, f[0]*100.0, f[5]*100.0, hybrid.relief_m, if hybrid.settlement_boundary_uncertain { " | crop uncertain" } else { "" })
+                    let built_label = if data.metadata["candidate"]["scenario_version"] == 3 { "Built proxy" } else { "Built" };
+                    format!("{:.1} m (range {:.0}..{:.0})\n{} | {:?} rules\nForest {:.0}% | Crop {:.0}%\n{built_label} {:.0}% | Water {:.0}%\nRelief {:.0} m{}", hybrid.elev_mean_m, hybrid.elev_min_m, hybrid.elev_max_m, natural, cell.terrain(), f[2]*100.0, f[1]*100.0, f[0]*100.0, f[5]*100.0, hybrid.relief_m, if hybrid.settlement_boundary_uncertain { " | crop uncertain" } else { "" })
                 } else {
                     format!("{} m | relief {} m\n{:?} rules", cell.mean_m, cell.relief_m, cell.terrain())
                 };
@@ -1733,9 +1791,99 @@ fn update_selection_readout(
                     || format!("Macro {} | {} children", cell.macro_id, children.len()),
                     |m| format!("Macro ({},{}) | {}/217 {}", m.lattice_a, m.lattice_b, children.len(), if m.complete { "complete" } else { "partial" }),
                 );
-                format!("Hex {} | ({},{})\n{}\n{}\n{}\nMean {:.0} m | South {}/{}", cell.global_id, coord.q(), coord.r(), cell.terrain_label(), details, parent, mean, owned, children.len())
+                let candidate = candidate_readout(data, cell.global_id);
+                format!("Hex {} | ({},{})\n{}\n{}\n{}\nMean {:.0} m | South {}/{}{}", cell.global_id, coord.q(), coord.r(), cell.terrain_label(), details, parent, mean, owned, children.len(), candidate)
             });
     }
+}
+
+fn candidate_readout(data: &ech_core::imported_map::ImportedMap, global_id: u32) -> String {
+    let Some(candidate) = &data.candidate_data else {
+        return String::new();
+    };
+    let Some(cell) = candidate.cells.get(&global_id) else {
+        return String::new();
+    };
+    let place = cell
+        .label_settlement_id
+        .and_then(|id| candidate.settlements.get(&id));
+    let mut label = v3_urban_readout(data, global_id);
+    label.push_str(&place.map_or_else(String::new, |p| {
+        // Keep long source names bounded in the existing compact inspector.
+        let short: String = p.name.chars().take(30).collect();
+        format!(
+            "\n{}{} | {} named places",
+            short,
+            if p.name.chars().count() > 30 {
+                "…"
+            } else {
+                ""
+            },
+            cell.settlement_ids.len()
+        )
+    }));
+    if let Some(places) = &candidate.places {
+        if let Some(city) = places.city_for_cell(global_id) {
+            label.push_str(&format!("\nUrban area: {} (approx.)", city.name));
+        }
+        if let Some(lake) = places.lake_for_cell(global_id) {
+            label.push_str(&format!(
+                "\nLake portion: {} ({:.0}%)",
+                lake.name,
+                lake.member_cell_fractions
+                    .get(&global_id)
+                    .copied()
+                    .unwrap_or(0.0)
+                    * 100.0
+            ));
+        }
+    }
+    if cell.population_valid_fraction == 0.0 {
+        format!("{label}\n2020 population unavailable\nPopulation coverage: 0.0%")
+    } else {
+        format!(
+            "{label}\n2020 allocated residents: {}\nUnscaled | coverage: {:.1}%",
+            cell.population_rounded,
+            cell.population_valid_fraction * 100.0
+        )
+    }
+}
+
+fn v3_urban_readout(data: &ech_core::imported_map::ImportedMap, global_id: u32) -> String {
+    let Some(observation) = data
+        .candidate_data
+        .as_ref()
+        .and_then(|d| d.urban_observations.get(&global_id))
+    else {
+        return String::new();
+    };
+    let policy = &data.metadata["candidate"]["urban_policy"];
+    let (Some(town), Some(city), Some(component)) = (
+        policy["town_threshold"].as_f64(),
+        policy["city_threshold"].as_f64(),
+        policy["city_min_component"].as_u64(),
+    ) else {
+        return "\nUrban policy unavailable".to_owned();
+    };
+    let denominator = match policy["denominator"].as_str() {
+        Some("nonwater") => "non-water",
+        Some("whole_hex") => "whole hex",
+        _ => return "\nUrban denominator unavailable".to_owned(),
+    };
+    let nonwater = observation
+        .combined_nonwater_fraction
+        .map_or_else(|| "n/a".to_owned(), |v| format!("{:.2}%", v * 100.0));
+    format!(
+        "\nCombined: {:.2}% whole / {nonwater} non-water\nESA urban (raw) {:.1}% | GHS footprint {:.1}%\nProxy = max(water-adjusted ESA, GHS), land-capped\nCoverage: cover {:.1}% / built {:.1}%\nV3 experimental | {denominator}\nTown >= {:.1}% | City >= {:.1}%\nCity needs {} connected qualifying hexes",
+        observation.combined_whole_hex_fraction * 100.0,
+        observation.esa_urban_whole_hex_fraction * 100.0,
+        observation.ghs_built_whole_hex_fraction * 100.0,
+        observation.landcover_valid_fraction * 100.0,
+        observation.built_valid_fraction * 100.0,
+        town * 100.0,
+        city * 100.0,
+        component
+    )
 }
 
 fn selection_readout(selected: Option<MicroHexCoord>, elevation: Option<f32>) -> String {
@@ -1752,6 +1900,79 @@ fn selection_readout(selected: Option<MicroHexCoord>, elevation: Option<f32>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn v3_readout_panel_bounds_include_padding_and_scaled_text() {
+        for scale in [0.75, 1.0, 1.5, 2.0] {
+            let text = Vec2::new(220.0, 353.0) * scale;
+            let padding = Vec2::splat(16.0) * scale;
+            assert!(readout_content_fits(
+                Vec2::new(238.0, V3_READOUT_MIN_HEIGHT) * scale,
+                text,
+                padding
+            ));
+            assert!(!readout_content_fits(
+                Vec2::new(238.0, 212.0) * scale,
+                text,
+                padding
+            ));
+            assert!(!readout_content_fits(
+                Vec2::new(200.0, V3_READOUT_MIN_HEIGHT) * scale,
+                text,
+                padding
+            ));
+        }
+        assert!(!readout_content_fits(
+            Vec2::splat(380.0),
+            Vec2::splat(f32::NAN),
+            Vec2::ZERO
+        ));
+    }
+
+    #[test]
+    fn v3_built_readout_reports_actual_sources_denominators_and_loaded_policy() {
+        let mut map = ech_core::imported_map::ImportedMap::load(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../assets/scenarios/northern_italy"),
+        )
+        .unwrap();
+        let original = map.map.clone();
+        map.metadata["candidate"]["urban_policy"]["denominator"] = "whole_hex".into();
+        map.metadata["candidate"]["urban_policy"]["town_threshold"] = 0.4.into();
+        map.metadata["candidate"]["urban_policy"]["city_threshold"] = 0.6.into();
+        map.metadata["candidate"]["urban_policy"]["city_min_component"] = 2.into();
+        map.candidate_data = Some(ech_core::candidate_data::CandidateData {
+            cells: Default::default(),
+            settlements: Default::default(),
+            places: None,
+            urban_observations: std::collections::BTreeMap::from([(
+                42,
+                ech_core::candidate_urban::UrbanObservation {
+                    global_id: 42,
+                    combined_whole_hex_fraction: 0.24,
+                    combined_nonwater_fraction: Some(0.48),
+                    esa_urban_whole_hex_fraction: 0.24,
+                    ghs_built_whole_hex_fraction: 0.1,
+                    landcover_valid_fraction: 1.0,
+                    built_valid_fraction: 1.0,
+                    unknown_landcover_fraction: 0.0,
+                    water_fraction: 0.5,
+                },
+            )]),
+        });
+        let text = v3_urban_readout(&map, 42);
+        assert!(text.contains("24.00% whole / 48.00% non-water"));
+        assert!(text.contains("ESA urban (raw) 24.0% | GHS footprint 10.0%"));
+        assert!(text.contains("max(water-adjusted ESA, GHS), land-capped"));
+        assert!(text.contains("V3 experimental | whole hex"));
+        assert!(text.contains("Town >= 40.0% | City >= 60.0%"));
+        map.metadata["candidate"]["urban_policy"]["denominator"] = "nonwater".into();
+        map.metadata["candidate"]["urban_policy"]["town_threshold"] = 0.3.into();
+        assert!(v3_urban_readout(&map, 42).contains("V3 experimental | non-water"));
+        assert!(v3_urban_readout(&map, 42).contains("Town >= 30.0%"));
+        assert!(v3_urban_readout(&map, 999).is_empty());
+        assert_eq!(map.map, original);
+    }
 
     fn preserve_frontline_for_hq(mut context: SelectionContext) {
         context.activate_hq_selection(true);

@@ -88,6 +88,80 @@ def document(p, name):
     return json.loads((p / name).read_text(encoding='utf-8'))
 
 
+def validate_terrain_policy(meta, rules):
+    """Independent version/unit checks; no GIS package or runtime imports."""
+    candidate = meta.get('candidate')
+    v3 = False
+    if candidate is not None:
+        require(isinstance(candidate, dict) and type(candidate.get('schema_version')) is int
+                and candidate['schema_version'] == 1, 'unsupported candidate schema')
+        if 'scenario_version' in candidate:
+            require(type(candidate['scenario_version']) is int and candidate['scenario_version'] == 3,
+                    'unsupported candidate scenario version')
+            v3 = True
+    expected = dict(version=1, mountains=dict(mean_elevation_m=1200.0, relief_m=500.0),
+        hills=dict(mean_elevation_m=450.0, relief_m=180.0),
+        natural_cover=dict(forest_nonwater=.3, wetland_nonwater=.2, bare_nonwater=.5),
+        urban=dict(town_nonwater=.1, city_nonwater=.35, city_min_component=2),
+        special=dict(water_total=.6, snow_nonwater=.5))
+    if v3:
+        policy = rules.get('urban')
+        require(isinstance(policy, dict) and set(policy) == {'policy_version','metric','denominator',
+                'town_threshold','city_threshold','city_min_component','missing_coverage'},
+                'unsupported V3 urban policy fields')
+        require(type(policy['policy_version']) is int and policy['policy_version'] == 1
+                and policy['metric'] == 'combined-built-proxy-v1'
+                and policy['denominator'] in ('whole_hex','nonwater')
+                and policy['missing_coverage'] == 'reject', 'unsupported V3 urban units or missingness')
+        require(all(type(policy[k]) in (int,float) and math.isfinite(policy[k])
+                    for k in ('town_threshold','city_threshold'))
+                and 0 <= policy['town_threshold'] < policy['city_threshold'] <= 1,
+                'invalid V3 urban thresholds')
+        require(type(policy['city_min_component']) is int and 1 <= policy['city_min_component'] <= 217,
+                'invalid V3 urban component bound')
+        policy_bytes = json.dumps(policy, sort_keys=True, ensure_ascii=False, separators=(',',':'), allow_nan=False).encode('utf-8')
+        require(candidate.get('urban_policy') == policy
+                and candidate.get('urban_policy_sha256') == hashlib.sha256(policy_bytes).hexdigest(),
+                'V3 effective urban policy identity mismatch')
+        expected.update(version=2, urban=policy)
+    require(json.dumps(rules, sort_keys=True, allow_nan=False) == json.dumps(expected, sort_keys=True),
+            'unsupported terrain rules outside effective urban policy')
+    return v3
+
+
+def validate_urban_observations(value, cells):
+    """Check coverage and the exact metric denominator against stored binary cover."""
+    require(value.get('schema_version') == 1 and type(value['schema_version']) is int,
+            'unsupported urban observations schema')
+    observed = value.get('cells')
+    require(isinstance(observed, list) and [c.get('global_id') for c in observed]
+            == [c['global_id'] for c in cells], 'urban observation footprint/order differs')
+    names = {'global_id','combined_whole_hex_fraction','combined_nonwater_fraction',
+             'esa_urban_whole_hex_fraction','ghs_built_whole_hex_fraction','landcover_valid_fraction',
+             'built_valid_fraction','unknown_landcover_fraction','water_fraction'}
+    for observation, cell in zip(observed, cells):
+        require(set(observation) == names, 'unsupported urban observation fields')
+        for name in names - {'global_id','combined_nonwater_fraction'}:
+            value = observation[name]
+            require(type(value) in (int,float) and math.isfinite(value) and 0 <= value <= 1+2e-6,
+                    'invalid urban observation fraction')
+        require(observation['landcover_valid_fraction'] >= 1-2e-6
+                and observation['built_valid_fraction'] >= 1-2e-6
+                and observation['unknown_landcover_fraction'] <= 2e-6,
+                'V3 urban policy rejects missing or unknown source coverage')
+        require(abs(observation['combined_whole_hex_fraction']-cell['built_fraction']) <= 2e-6
+                and abs(observation['water_fraction']-cell['water_fraction']) <= 2e-6,
+                'urban observations disagree with binary measurements')
+        nonwater = 1-cell['water_fraction']
+        value = observation['combined_nonwater_fraction']
+        if nonwater <= 1e-12:
+            require(value is None, 'missing nonwater denominator must be null')
+        else:
+            require(type(value) in (int,float) and math.isfinite(value) and 0 <= value <= 1+2e-6
+                    and abs(value-cell['built_fraction']/nonwater) <= 2e-6,
+                    'urban nonwater fraction differs')
+
+
 def edge(a, b):
     return tuple(sorted((a, b)))
 
@@ -251,7 +325,11 @@ def audit_v2(p):
     catalogue = document(p, 'terrain_catalogue.json')
     rules = document(p, 'terrain_rules_used.json')
     require(meta['terrain_catalogue'] == 'terrain_catalogue.json' and meta['rules'] == 'terrain_rules_used.json', 'metadata catalogue/rules paths differ')
-    require(catalogue['catalogue_id'] == 'echelon-hybrid-terrain-v2' and catalogue['version'] == rules['version'] == 1, 'unsupported catalogue/rules')
+    v3 = validate_terrain_policy(meta, rules)
+    require(catalogue['catalogue_id'] == 'echelon-hybrid-terrain-v2' and catalogue['version'] == 1
+            and rules['version'] == (2 if v3 else 1), 'unsupported catalogue/rules')
+    if v3:
+        validate_urban_observations(document(p, 'urban-observations.json'), cells)
     require(set(catalogue['terrain_ids']) == {str(i) for i in range(20)}, 'incomplete terrain catalogue')
     expected_components, dense = {}, set()
     for c in cells:
@@ -262,8 +340,11 @@ def audit_v2(p):
         relative = {ch: c[ch+'_fraction']/nonwater if nonwater > 1e-12 else 0 for ch in CHANNELS if ch != 'water'}
         natural = next((value for value, ch in ((2, 'wetland'), (1, 'forest'), (3, 'bare')) if relative[ch] >= rules['natural_cover'][ch+'_nonwater']), 0)
         special = 1 if water >= rules['special']['water_total'] else 2 if relative['snow'] >= rules['special']['snow_nonwater'] else 0
-        urban = int(relative['built'] >= rules['urban']['town_nonwater'])
-        if special == 0 and relative['built'] >= rules['urban']['city_nonwater']:
+        policy = rules['urban']
+        fraction = c['built_fraction'] if v3 and policy['denominator'] == 'whole_hex' else relative['built']
+        urban = int(fraction >= (policy['town_threshold'] if v3 else policy['town_nonwater'])
+                    and (not v3 or special == 0))
+        if special == 0 and fraction >= (policy['city_threshold'] if v3 else policy['city_nonwater']):
             dense.add(gid)
         expected_components[gid] = dict(landform_id=lf, natural_cover_id=natural, urban_id=urban,
                                         special_surface_id=special, settlement_boundary_uncertain=False)

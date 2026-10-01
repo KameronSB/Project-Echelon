@@ -15,6 +15,8 @@ use std::path::PathBuf;
 pub(crate) enum Scenario {
     Original,
     Italy,
+    ItalyCandidate,
+    ItalyV3,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Phase {
@@ -113,10 +115,9 @@ impl Plugin for SessionPlugin {
         let direct = probe || choice.as_deref() == Some("original");
         let phase = if direct {
             Phase::Playing
-        } else if choice.as_deref() == Some("italy") {
-            Phase::Loading(Scenario::Italy, 0)
         } else {
-            Phase::Menu
+            imported_choice(choice.as_deref())
+                .map_or(Phase::Menu, |choice| Phase::Loading(choice, 0))
         };
         app.insert_resource(Session {
             phase,
@@ -143,6 +144,15 @@ impl Plugin for SessionPlugin {
                 .init_resource::<NativeProbe>()
                 .add_systems(Last, native_probe.after(transition));
         }
+    }
+}
+
+fn imported_choice(choice: Option<&str>) -> Option<Scenario> {
+    match choice {
+        Some("italy") => Some(Scenario::Italy),
+        Some("italy-candidate") => Some(Scenario::ItalyCandidate),
+        Some("italy-v3") => Some(Scenario::ItalyV3),
+        _ => None,
     }
 }
 
@@ -222,8 +232,58 @@ fn clear_battle(world: &mut World) {
 fn italy_path() -> PathBuf {
     PathBuf::from("assets/scenarios/northern_italy")
 }
+/// An explicit preview starts a new session; loaded sessions never watch files.
+fn v3_preview_path(argument: &str) -> Result<PathBuf, String> {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .map_err(|e| format!("Cannot resolve preview checkout: {e}"))?;
+    let allowed = root
+        .join("map-generation/output")
+        .canonicalize()
+        .map_err(|e| format!("Preview output directory unavailable: {e}"))?;
+    let relative = std::path::Path::new(argument);
+    if relative.is_absolute() {
+        return Err("V3 preview must be a repository-relative output directory".into());
+    }
+    let path = root
+        .join(relative)
+        .canonicalize()
+        .map_err(|e| format!("V3 preview unavailable: {e}"))?;
+    if path == allowed || !path.starts_with(&allowed) {
+        return Err("V3 preview must stay within map-generation/output".into());
+    }
+    Ok(path)
+}
 fn load_scenario(choice: Scenario) -> Result<(SimulationResource, Option<ImportedMap>), String> {
-    load_scenario_from(choice, &italy_path())
+    if choice == Scenario::ItalyV3
+        && let Some(preview) =
+            std::env::args().find_map(|a| a.strip_prefix("--v3-preview=").map(str::to_owned))
+    {
+        return load_scenario_from(choice, &v3_preview_path(&preview)?);
+    }
+    if matches!(choice, Scenario::ItalyCandidate | Scenario::ItalyV3) {
+        let (name, directory) = if choice == Scenario::ItalyV3 {
+            (
+                "Northern Italy V3",
+                "map-generation/output/northern-italy-v3",
+            )
+        } else {
+            (
+                "Northern Italy candidate",
+                "map-generation/output/northern-italy-candidate",
+            )
+        };
+        load_scenario_from(
+            choice,
+            std::path::Path::new(directory),
+        )
+        .map_err(|e| {
+            format!("{name} unavailable: {e}. Build its offline map first; startup does not generate maps.")
+        })
+    } else {
+        load_scenario_from(choice, &italy_path())
+    }
 }
 fn load_scenario_from(
     choice: Scenario,
@@ -231,13 +291,69 @@ fn load_scenario_from(
 ) -> Result<(SimulationResource, Option<ImportedMap>), String> {
     match choice {
         Scenario::Original => Ok((SimulationResource::provisional(), None)),
-        Scenario::Italy => {
+        Scenario::Italy | Scenario::ItalyCandidate | Scenario::ItalyV3 => {
             let data = ImportedMap::load(path)?;
+            if choice == Scenario::ItalyCandidate
+                && data.metadata["candidate"]["schema_version"] != 1
+            {
+                return Err("selected map is not a validated Northern Italy candidate".into());
+            }
+            if choice == Scenario::ItalyV3
+                && (data.metadata["candidate"]["scenario_version"] != 3
+                    || data
+                        .candidate_data
+                        .as_ref()
+                        .and_then(|d| d.places.as_ref())
+                        .is_none())
+            {
+                return Err(
+                    "selected map is not a validated Northern Italy V3 map with places".into(),
+                );
+            }
+            if choice == Scenario::ItalyV3 {
+                let directory = path.canonicalize().map_err(|error| {
+                    format!("Cannot resolve loaded V3 asset directory: {error}")
+                })?;
+                // The offline audit verifies these SHA-256 values against the
+                // actual files. Logging the manifest is provenance, not a new
+                // runtime hash implementation or an embedded-asset fallback.
+                let manifest = std::fs::read_to_string(path.join("build_complete.json"))
+                    .ok()
+                    .and_then(|text| text.parse().ok())
+                    .unwrap_or_else(|| data.metadata["missing_manifest"].clone());
+                eprintln!(
+                    "Project Echelon V3 external assets: {}; manifest canonical_content_hash={}; declared map SHA-256={}; declared places SHA-256={}; external files read once for this session, no embedded V3 fallback",
+                    directory.display(),
+                    manifest["canonical_content_hash"],
+                    manifest["checksums_sha256"]["northern_italy.echmap"],
+                    manifest["checksums_sha256"]["candidate-places.json"],
+                );
+            }
             let state = ech_sim::build_northern_italy_scenario(data.map.clone())?;
             Ok((SimulationResource::new(state), Some(data)))
         }
     }
 }
+
+#[cfg(test)]
+#[test]
+fn candidate_loading_does_not_fall_back_to_shipped_v2() {
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/scenarios/northern_italy");
+    assert!(
+        load_scenario_from(Scenario::ItalyCandidate, &directory)
+            .err()
+            .is_some_and(|e| e.contains("not a validated Northern Italy candidate"))
+    );
+    assert!(
+        load_scenario_from(
+            Scenario::ItalyCandidate,
+            &directory.join("missing-candidate")
+        )
+        .is_err()
+    );
+}
+
 fn transition(world: &mut World) {
     let phase = world.resource::<Session>().phase;
     if let Phase::Loading(choice, frames) = phase {
@@ -259,9 +375,13 @@ fn finish_load(
     clear_battle(world);
     match result {
         Ok((simulation, import)) => {
+            eprintln!("Project Echelon loaded scenario: {choice:?}");
             world.insert_resource(simulation);
             world.insert_resource(ImportedTerrain(import));
-            if choice == Scenario::Italy {
+            if matches!(
+                choice,
+                Scenario::Italy | Scenario::ItalyCandidate | Scenario::ItalyV3
+            ) {
                 let mut camera = world.resource_mut::<crate::camera::OperationalCameraSettings>();
                 camera.initial_yaw = -std::f32::consts::FRAC_PI_2;
                 camera.maximum_zoom_scale = 5.0;
@@ -445,6 +565,7 @@ fn rebuild_ui(world: &mut World) {
                 Action::Start(Scenario::Original),
             ));
             buttons.push(("Northern Italy — Experimental\nV2 hybrid terrain + fitted river edges · local battle\nNot verified for 1935".to_owned(),Action::Start(Scenario::Italy)));
+            buttons.push(("Northern Italy V3\nExperimental urban preset · city and lake names\nHybrid terrain + rivers · population: 2020 unscaled".to_owned(),Action::Start(Scenario::ItalyV3)));
             buttons.push(("Quit".into(), Action::Quit));
         }
         Phase::Loading(..) => add_text(
@@ -691,6 +812,63 @@ fn button_surfaces(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preview_paths_cannot_escape_generated_output() {
+        for path in [
+            "assets/scenarios/northern_italy",
+            "map-generation/output",
+            "map-generation/output/../../data/raw",
+        ] {
+            assert!(v3_preview_path(path).is_err());
+        }
+    }
+    #[test]
+    fn v3_cli_and_menu_are_distinct_from_preserved_italy_routes() {
+        assert_eq!(imported_choice(Some("italy-v3")), Some(Scenario::ItalyV3));
+        assert_eq!(imported_choice(Some("italy")), Some(Scenario::Italy));
+        assert_eq!(
+            imported_choice(Some("italy-candidate")),
+            Some(Scenario::ItalyCandidate)
+        );
+        assert_eq!(imported_choice(None), None);
+        let mut app = App::new();
+        app.insert_resource(Session {
+            phase: Phase::Menu,
+            error: None,
+            dirty: true,
+            direct: false,
+        })
+        .init_resource::<OperationalUiTheme>()
+        .insert_resource(crate::oob_panel::BrowserFont(Handle::default()));
+        rebuild_ui(app.world_mut());
+        let actions = app
+            .world_mut()
+            .query::<&Action>()
+            .iter(app.world())
+            .copied()
+            .collect::<Vec<_>>();
+        for scenario in [Scenario::Original, Scenario::Italy, Scenario::ItalyV3] {
+            assert_eq!(
+                actions
+                    .iter()
+                    .filter(|&&a| a == Action::Start(scenario))
+                    .count(),
+                1
+            );
+        }
+        assert!(!actions.contains(&Action::Start(Scenario::ItalyCandidate)));
+    }
+    #[test]
+    fn v3_loading_rejects_missing_assets_and_shipped_v2() {
+        let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/scenarios/northern_italy");
+        assert!(
+            load_scenario_from(Scenario::ItalyV3, &directory)
+                .err()
+                .is_some_and(|e| e.contains("not a validated Northern Italy V3"))
+        );
+        assert!(load_scenario_from(Scenario::ItalyV3, &directory.join("missing-v3")).is_err());
+    }
     #[test]
     fn escape_owned_by_battle_does_not_open_session_confirmation() {
         let mut app = App::new();

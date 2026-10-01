@@ -488,6 +488,7 @@ pub const TERRAIN_LABELS: [&str; 20] = [
 ];
 
 use super::{ImportedCell, ImportedMap, local_coordinate, number};
+use crate::candidate_urban::UrbanPolicy;
 use crate::{Elevation, MicroHexMap, MicroHexTile};
 use serde_json::Value;
 
@@ -499,7 +500,10 @@ pub(super) fn import(
     let raw = decode(bytes).map_err(|e| format!("Northern Italy ECHMAP02: {e}"))?;
     validate_metadata(&raw, &metadata)?;
     validate_geometry(&raw, geometry)?;
-    validate_classification(&raw.cells.iter().collect::<Vec<_>>())?;
+    validate_classification(
+        &raw.cells.iter().collect::<Vec<_>>(),
+        ClassificationPolicy::from_metadata(&metadata)?,
+    )?;
     // Same Po valley origin as V1: the source micro lattice/active footprint is unchanged.
     let origin_row = 1939;
     let origin_col = 2604;
@@ -512,6 +516,7 @@ pub(super) fn import(
         origin_row,
         origin_col,
         rivers: crate::imported_rivers::ImportedRivers::default(),
+        candidate_data: None,
     };
     for source in raw.cells {
         // Legacy summaries are rounded presentation conveniences only. All exact measurements
@@ -843,20 +848,100 @@ pub(super) fn validate_sidecars(
             return Err("ECHMAP02 terrain catalogue label mismatch".into());
         }
     }
-    let supported_rules = serde_json::json!({
+    let policy = ClassificationPolicy::from_metadata(&map.metadata)?;
+    let mut supported_rules = policy.rules();
+    if matches!(policy, ClassificationPolicy::ItalyV3(_)) {
+        supported_rules["urban"] = map.metadata["candidate"]["urban_policy"].clone();
+    }
+    if rules != &supported_rules {
+        return Err(
+            "ECHMAP02 terrain rules differ from the scenario's supported classification".into(),
+        );
+    }
+    Ok(())
+}
+
+/// V2 retains its immutable rules; V3 must carry a complete explicit urban policy.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ClassificationPolicy {
+    V2,
+    ItalyV3(UrbanPolicy),
+}
+
+impl ClassificationPolicy {
+    fn from_metadata(metadata: &Value) -> Result<Self, String> {
+        let candidate = &metadata["candidate"];
+        if candidate.is_null() {
+            return Ok(Self::V2);
+        }
+        if candidate["schema_version"] != 1 {
+            return Err("unsupported Northern Italy candidate schema".into());
+        }
+        match candidate.get("scenario_version") {
+            None => Ok(Self::V2),
+            Some(version) if version == 3 => {
+                let policy = UrbanPolicy::decode(&candidate["urban_policy"])?;
+                // Python verifies this SHA-256 against canonical policy JSON. Runtime
+                // validates the exact policy/rules equality and hash shape without a
+                // new cryptographic dependency or a competing SHA implementation.
+                if !candidate["urban_policy_sha256"]
+                    .as_str()
+                    .is_some_and(|hash| {
+                        hash.len() == 64
+                            && hash
+                                .bytes()
+                                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                    })
+                {
+                    return Err("missing or invalid V3 urban policy identity".into());
+                }
+                Ok(Self::ItalyV3(policy))
+            }
+            _ => Err("unsupported Northern Italy candidate scenario version".into()),
+        }
+    }
+
+    fn rules(self) -> Value {
+        let mut rules = serde_json::json!({
         "version":1, "mountains":{"mean_elevation_m":1200.0,"relief_m":500.0},
         "hills":{"mean_elevation_m":450.0,"relief_m":180.0},
         "natural_cover":{"forest_nonwater":0.3,"wetland_nonwater":0.2,"bare_nonwater":0.5},
         "urban":{"town_nonwater":0.1,"city_nonwater":0.35,"city_min_component":2},
         "special":{"water_total":0.6,"snow_nonwater":0.5}
-    });
-    if rules != &supported_rules {
-        return Err("ECHMAP02 terrain rules differ from supported V2 classification".into());
+        });
+        if let Self::ItalyV3(policy) = self {
+            rules["version"] = Value::from(2);
+            rules["urban"] = serde_json::json!(policy);
+        }
+        rules
     }
-    Ok(())
+
+    fn town(self, total: f64, nonwater: f64, special: u8) -> bool {
+        match self {
+            Self::V2 => nonwater >= 0.1,
+            Self::ItalyV3(policy) => {
+                special == 0 && policy.fraction(total, nonwater) >= policy.town_threshold
+            }
+        }
+    }
+
+    fn dense(self, total: f64, nonwater: f64, special: u8) -> bool {
+        special == 0
+            && match self {
+                Self::V2 => nonwater >= 0.35,
+                Self::ItalyV3(policy) => policy.fraction(total, nonwater) >= policy.city_threshold,
+            }
+    }
+
+    fn minimum_city_component(self) -> usize {
+        match self {
+            Self::V2 => 2,
+            Self::ItalyV3(policy) => policy.city_min_component,
+        }
+    }
 }
 
-fn validate_classification(cells: &[&Cell]) -> Result<(), String> {
+fn validate_classification(cells: &[&Cell], policy: ClassificationPolicy) -> Result<(), String> {
     let by_axial: BTreeMap<_, _> = cells
         .iter()
         .enumerate()
@@ -929,8 +1014,8 @@ fn validate_classification(cells: &[&Cell]) -> Result<(), String> {
                     .into(),
             );
         }
-        expected_urban[index] = u8::from(fraction(0) >= 0.1);
-        if special == 0 && fraction(0) >= 0.35 {
+        expected_urban[index] = u8::from(policy.town(f[0], fraction(0), special));
+        if policy.dense(f[0], fraction(0), special) {
             dense.insert(index);
         }
         // Largest remainder, channel-order ties, as in map_v2/terrain.py.
@@ -970,7 +1055,7 @@ fn validate_classification(cells: &[&Cell]) -> Result<(), String> {
             }
             cursor += 1;
         }
-        let city = component.len() >= 2;
+        let city = component.len() >= policy.minimum_city_component();
         for index in component {
             if city {
                 expected_urban[index] = 2;
@@ -994,4 +1079,141 @@ fn validate_classification(cells: &[&Cell]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+
+    fn v3() -> ClassificationPolicy {
+        ClassificationPolicy::ItalyV3(UrbanPolicy::decode(&serde_json::json!({
+            "policy_version":1,"metric":"combined-built-proxy-v1","denominator":"whole_hex",
+            "town_threshold":0.4,"city_threshold":0.6,"city_min_component":2,"missing_coverage":"reject"
+        })).unwrap())
+    }
+
+    fn cell(col: u32, built: f64, water: f64, urban: u8) -> Cell {
+        let fractions = [built, 0., 0., 1. - built - water, 0., water, 0., 0.];
+        let scaled = fractions.map(|v| v * 255. / fractions.iter().sum::<f64>());
+        let mut quantized = scaled.map(|v| v.floor() as u8);
+        let remaining = 255 - quantized.iter().map(|&n| usize::from(n)).sum::<usize>();
+        let mut order = [0, 1, 2, 3, 4, 5, 6, 7];
+        order.sort_by(|&a, &b| {
+            (scaled[b] - f64::from(quantized[b]))
+                .total_cmp(&(scaled[a] - f64::from(quantized[a])))
+                .then(a.cmp(&b))
+        });
+        for i in order.into_iter().take(remaining) {
+            quantized[i] += 1;
+        }
+        Cell {
+            global_id: 0,
+            local_index: 0,
+            row: 10,
+            col,
+            macro_index: 0,
+            center_x_m: 0.,
+            center_y_m: 0.,
+            longitude: 0.,
+            latitude: 0.,
+            elev_mean_m: 0.,
+            elev_min_m: 0.,
+            elev_max_m: 0.,
+            relief_m: 0.,
+            cover_fractions: fractions,
+            cover_q: quantized,
+            road_class: 0,
+            rail_class: 0,
+            river_class: 0,
+            landform_id: 0,
+            natural_cover_id: 0,
+            urban_id: urban,
+            special_surface_id: u8::from(water >= 0.6),
+            terrain_id: 0,
+            settlement_boundary_uncertain: urban > 0,
+        }
+    }
+
+    #[test]
+    fn v3_urban_thresholds_require_total_area_and_exclude_special_surfaces() {
+        let policy = v3();
+        for built in [0.24, 0.27, 0.31, 0.399999] {
+            assert!(validate_classification(&[&cell(10, built, 0., 0)], policy).is_ok());
+            assert!(validate_classification(&[&cell(10, built, 0., 1)], policy).is_err());
+        }
+        for built in [0.4, 0.44, 0.599999] {
+            assert!(validate_classification(&[&cell(10, built, 0., 1)], policy).is_ok());
+        }
+        // 24% total, 48% of land: a shore cell cannot become a town.
+        assert!(validate_classification(&[&cell(10, 0.24, 0.5, 0)], policy).is_ok());
+        assert!(validate_classification(&[&cell(10, 0.4, 0.6, 0)], policy).is_ok());
+        assert!(!policy.town(0.4, 0.8, 2));
+    }
+
+    #[test]
+    fn v3_dense_city_requires_two_connected_qualifying_cells() {
+        let policy = v3();
+        assert!(validate_classification(&[&cell(10, 0.6, 0., 1)], policy).is_ok());
+        assert!(validate_classification(&[&cell(10, 0.6, 0., 2)], policy).is_err());
+        assert!(
+            validate_classification(&[&cell(10, 0.6, 0., 2), &cell(11, 0.6, 0., 2)], policy)
+                .is_ok()
+        );
+        assert!(
+            validate_classification(&[&cell(10, 0.6, 0., 2), &cell(12, 0.6, 0., 2)], policy)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn v2_classification_is_preserved_and_v3_requires_explicit_identity() {
+        let v2 = ClassificationPolicy::V2;
+        assert!(validate_classification(&[&cell(10, 0.1, 0., 1)], v2).is_ok());
+        assert!(
+            validate_classification(&[&cell(10, 0.35, 0., 2), &cell(11, 0.35, 0., 2)], v2).is_ok()
+        );
+        for metadata in [
+            serde_json::json!({}),
+            serde_json::json!({"candidate":{"schema_version":1}}),
+        ] {
+            assert_eq!(ClassificationPolicy::from_metadata(&metadata).unwrap(), v2);
+        }
+        let metadata = serde_json::json!({"candidate":{"schema_version":1,"scenario_version":3,
+            "urban_policy":v3().rules()["urban"],"urban_policy_sha256":"0".repeat(64)}});
+        assert_eq!(
+            ClassificationPolicy::from_metadata(&metadata).unwrap(),
+            v3()
+        );
+        assert!(
+            ClassificationPolicy::from_metadata(
+                &serde_json::json!({"candidate":{"schema_version":1,"scenario_version":3}})
+            )
+            .is_err()
+        );
+        for version in [
+            serde_json::json!(2),
+            serde_json::json!(null),
+            serde_json::json!("3"),
+        ] {
+            assert!(ClassificationPolicy::from_metadata(&serde_json::json!({"candidate":{"schema_version":1,"scenario_version":version}})).is_err());
+        }
+        assert_eq!(v2.rules()["version"], 1);
+        assert_eq!(v2.rules()["urban"]["town_nonwater"], 0.1);
+        assert_eq!(v3().rules()["version"], 2);
+        assert_eq!(v3().rules()["urban"]["city_threshold"], 0.6);
+    }
+
+    #[test]
+    fn v3_classification_uses_the_effective_denominator_and_thresholds() {
+        let ClassificationPolicy::ItalyV3(mut policy) = v3() else {
+            panic!("V3 fixture");
+        };
+        assert!(!v3().town(0.3, 0.6, 0));
+        policy.denominator = crate::candidate_urban::UrbanDenominator::Nonwater;
+        assert!(ClassificationPolicy::ItalyV3(policy).town(0.3, 0.6, 0));
+        policy.town_threshold = 0.5;
+        policy.city_threshold = 0.7;
+        assert!(!ClassificationPolicy::ItalyV3(policy).town(0.44, 0.44, 0));
+        assert!(!ClassificationPolicy::ItalyV3(policy).dense(0.6, 0.6, 0));
+    }
 }

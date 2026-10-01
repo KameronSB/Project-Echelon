@@ -1,2 +1,10 @@
 /target/
 .venv/
+
+# Offline candidate work stays local; retain already tracked acquisition evidence.
+/map-generation/data/candidate-work/
+/map-generation/output/
+/map-generation/**/*.local.json
+/map-generation/**/__pycache__/
+/map-generation/tests/.scratch/
+/tools/__pycache__/

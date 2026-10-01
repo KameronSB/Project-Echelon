@@ -1,0 +1,126 @@
+{
+  "schema_version": 1,
+  "candidate_id": "northern-italy-v3",
+  "footprint": "all-loaded-v2-cells",
+  "grid_source": "assets/scenarios/northern_italy",
+  "expected_cells": 2230,
+  "expected_parents": 16,
+  "workspace_budget_bytes": 2000000000,
+  "minimum_free_bytes": 22000000000,
+  "population_epoch": 2020,
+  "historical_targets": [],
+  "population_allocation": "mollweide-overlap-v1",
+  "geometry_segment_max_m": 250,
+  "terrain_area_crs": "EPSG:3035",
+  "shoreline_segment_max_degrees": 0.002,
+  "terrain_conversion": "candidate-esa-ghsl-gshhg-v1",
+  "rivers": {
+    "halo_cells": 7,
+    "maximum_displacement_projected_m": 6000,
+    "minimum_discharge_m3_s": 100
+  },
+  "scenario_version": 3,
+  "urban_policy_file": "map-generation/northern-italy/urban-policy-preview.json",
+  "urban_policy_status": "experimental-preview-not-promoted",
+  "observation_source": "map-generation/output/northern-italy-candidate",
+  "observation_content_hash": "056ad57b4f31eb441351095c978bd107ace72a73113d61475f60b4b293295fb6",
+  "terrain_rules": {
+    "hills": {
+      "mean_elevation_m": 450.0,
+      "relief_m": 180.0
+    },
+    "mountains": {
+      "mean_elevation_m": 1200.0,
+      "relief_m": 500.0
+    },
+    "natural_cover": {
+      "bare_nonwater": 0.5,
+      "forest_nonwater": 0.3,
+      "wetland_nonwater": 0.2
+    },
+    "special": {
+      "snow_nonwater": 0.5,
+      "water_total": 0.6
+    },
+    "version": 2
+  },
+  "places": {
+    "city_minimum_source_population": 50000,
+    "city_maximum_projected_distance_m": 20000,
+    "lake_minimum_cell_fraction": 0.1,
+    "lake_name_overrides": [
+      {
+        "evidence_point_lonlat": [
+          10.685893,
+          45.667084
+        ],
+        "gshhg_id": "180929",
+        "name": "Lago di Garda",
+        "source_reference": "https://www.lombardiafacile.regione.lombardia.it/wps/portal/site/Lombardia-Facile/Turismo-accessibile/laghi-lombardi"
+      },
+      {
+        "evidence_point_lonlat": [
+          8.637943,
+          45.949028
+        ],
+        "gshhg_id": "181241",
+        "name": "Lago Maggiore",
+        "source_reference": "https://www.lombardiafacile.regione.lombardia.it/wps/portal/site/Lombardia-Facile/Turismo-accessibile/laghi-lombardi"
+      },
+      {
+        "evidence_point_lonlat": [
+          9.268006,
+          45.994445
+        ],
+        "gshhg_id": "181583",
+        "name": "Lago di Como",
+        "source_reference": "https://www.lombardiafacile.regione.lombardia.it/wps/portal/site/Lombardia-Facile/Turismo-accessibile/laghi-lombardi"
+      },
+      {
+        "evidence_point_lonlat": [
+          8.901273,
+          45.971112
+        ],
+        "gshhg_id": "182755",
+        "name": "Lago di Lugano",
+        "source_reference": "https://www.lombardiafacile.regione.lombardia.it/wps/portal/site/Lombardia-Facile/Turismo-accessibile/laghi-lombardi"
+      },
+      {
+        "evidence_point_lonlat": [
+          10.0775,
+          45.738195
+        ],
+        "gshhg_id": "182982",
+        "name": "Lago d'Iseo",
+        "source_reference": "https://www.lombardiafacile.regione.lombardia.it/wps/portal/site/Lombardia-Facile/Turismo-accessibile/laghi-lombardi"
+      },
+      {
+        "evidence_point_lonlat": [
+          10.510278,
+          45.774861
+        ],
+        "gshhg_id": "184839",
+        "name": "Lago d'Idro",
+        "source_reference": "https://www.lombardiafacile.regione.lombardia.it/wps/portal/site/Lombardia-Facile/Turismo-accessibile/laghi-lombardi"
+      },
+      {
+        "evidence_point_lonlat": [
+          8.40847,
+          45.820278
+        ],
+        "gshhg_id": "184595",
+        "name": "Lago d'Orta",
+        "source_reference": "https://www.italia.it/it/piemonte/novara/ciclabile-lago-d-orta"
+      },
+      {
+        "evidence_point_lonlat": [
+          8.748886,
+          45.816945
+        ],
+        "gshhg_id": "184987",
+        "name": "Lago di Varese",
+        "source_reference": "https://www.comune.varese.it/vivere_il_comune/luoghi/luogo_51.html"
+      }
+    ]
+  }
+}

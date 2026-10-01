@@ -1,6 +1,6 @@
 # Project Echelon — Map generation
 
-**Downloader: 1.1.1 (unchanged) · Source inspector: 0.1.0 · Documentation iteration: 5 · Updated: 29 September 2026**
+**Downloader: 1.1.1 (unchanged) · Source inspector: 0.1.0 · Documentation iteration: 8 · Updated: 1 October 2026**
 
 Build one shared offline-data pipeline for Northern Italy, Europe and the world.
 Keep source downloads and processing workspace inside this repository, with
@@ -12,57 +12,170 @@ This README belongs at `Project-Echelon/map-generation/README.md`, alongside
 the supplied screenshot is named `map-generation`; do not create a second
 `mapgen` folder just for this update.
 
-## Current status
+## Current status: Northern Italy V3 policy preview
 
-The user has now run source inspector **0.1.0** against the downloaded store:
-**76 recorded files, 76 files without inspection errors, zero file errors,
-and six warnings**. Recorded source bytes are **4,001,978,662** (4.002 decimal GB).
-The supplied terminal output reports **98,339,160,064 bytes free at inspection
-completion**; this is a past measurement, not a reservation for future builds.
+Iteration 8 fixes geographic registration in the shared Rust presentation and
+adds interior lake label points in place processor **0.2.0**. The independent
+source audit proved that the frozen city records and containing cells were
+correct. The Bevy ground-plane embedding reversed east–west; the camera itself
+was a normal north-up view. The corrected conversion, inverse picking and exact
+frontline corners now share one transform. A second defect put Como, Orta and
+Varese's lake cell centres outside their water polygons; eight lake records now
+retain explicit interior points, with their existing cell IDs and memberships.
 
-All six warnings concern `Raster 2` and `Raster 3` within the three GMTED
-NetCDF files (minimum, mean and maximum). Their coordinate reference systems
-were not recognized. The Markdown summary does not identify those variables
-or their dimensions. Do not assume the elevation is broken, but do not ignore
-these warnings before using elevation in a candidate map.
+The default V3 output has been rebuilt from cached inputs and reloaded. Terrain,
+population, rivers, policy and loaded grid/macro membership are byte-identical.
+The previous generation is preserved as `output/northern-italy-v3-before-registration`.
+See the [registration report](../docs/northern-italy-v3-registration.md) for the
+proven causes, exact hashes, complete coordinate audits, before/after captures,
+changed-file list, executed commands and limits. No source fetch or dependency
+change was needed.
 
-The detailed JSON report is needed to distinguish auxiliary coordinate/bounds
-arrays from the actual elevation raster and confirm its spatial metadata.
-GDAL's NetCDF documentation explicitly shows coordinate-bound arrays appearing
-as subdatasets. That is a possible explanation, not yet a diagnosis of these
-local files. Do not assign EPSG:4326, an identity transform, or a guessed global
-extent merely to make a warning disappear. Select the actual elevation variable
-by metadata, not by its subdataset number, and verify coordinates, orientation,
-NoData, scale/offset and units before aggregation.
+```powershell
+cargo run -p ech_app -- --scenario=italy-v3
+# Bounded native evidence; normal layout, fixed anchors, top-down and rotated views:
+$env:ECH_GEOGRAPHIC_CAPTURE = 'after'
+cargo run -p ech_app -- --scenario=italy-v3
+Remove-Item Env:ECH_GEOGRAPHIC_CAPTURE
+.\.venv\Scripts\python.exe map-generation/render_geographic_captures.py
+.\.venv\Scripts\python.exe map-generation/audit_v3_geographic_places.py --runtime-directory map-generation/output/northern-italy-v3/registration/after --compare-before map-generation/reports/v3-geographic-labels/source-audit-before.json
+```
 
-No new downloads, extraction or source changes are indicated by this report.
-The inspector has not generated a map or scaled population. The supplied
-inspection output is not a fresh whole-file hash verification result; run the
-downloader's offline `verify` once if it has not already been completed.
+The `before` diagnostic value names an output directory; it does not restore
+the old transform or old data. Preserved before captures contain the actual
+pre-repair run. Rebuilding uses `reclassify --variant v3` below, which preserves
+different existing output and reports its staged replacement for review.
 
-**This is a documentation-only iteration.** Downloader **1.1.1** and inspector
-**0.1.0** are unchanged. No new processing script, playable candidate, or game
-integration is delivered or claimed here. Existing `ech_mapgen/` code and the
-Rust grid/loader have not been supplied for review.
+Iteration 7 adds candidate compiler **0.2.0**, a separate **Northern Italy V3**
+main-menu entry, configurable urban classification, major-city identities and
+named inland lake portions. Its initial **experimental** preset is 40% town /
+60% city of the whole-hex **combined built proxy**. It has not been promoted to
+a general terrain rule. Original, checked-in V2, and the first candidate remain
+separate. See the [V3 guide](../docs/northern-italy-v3.md) for the full metric audit,
+policy comparison, named-place method, population limits and larger-map assessment.
 
-Next milestone: a small Northern Italy candidate on the existing game grid,
-with elevation interpretation and grid/export compatibility established first.
-The JSON inspection report plus the current generator/configuration and relevant
-Rust grid/loader definitions are the required inputs for that implementation.
-There is no need to rerun the whole inspection just to share its existing JSON.
+Policy: `northern-italy/urban-policy-preview.json`; regional configuration:
+`northern-italy/v3.json`. The latter pins the reviewed first candidate's canonical
+hash. Reclassification reuses its exact measured fractions, elevations, population
+and canonical rivers. Lake observations have a separate identity-checked cache;
+threshold edits recompute only dependent classification, city membership,
+exports and previews. No packages, source downloads or runtime GIS were added.
 
-| Delivered file | Status | Purpose |
-|---|---|---|
-| `download_raw_data.py` | Implemented, release 1.1.1 | Plan, download, resume and verify the shared global raw-data selection. Repository-only storage. |
-| `tests/test_raw_downloader.py` | Implemented | Original 60 offline regression tests. |
-| `tests/test_raw_downloader_v111.py` | Implemented | 30 timestamp/checksum/resume regressions, including a synthetic full fetch followed by offline verify. |
-| `inspect_raw_data.py` | Implemented, release 0.1.0 | Inspect the existing store, open GIS layers, report metadata without extracting or modifying raw data. |
-| `requirements-inspect.txt` | Added | Compatible ranges for NumPy, Rasterio and Fiona; not an exact version lock. |
-| `tests/test_source_inspector.py` | Added | 33 offline tests using small synthetic inputs; no production dataset included. |
-| `INSPECTION_TEST_RESULTS.txt` | Added | Actual inspection test output and platform/data limitations. |
-| `README.md` | Maintained guide | Commands, source inventory, storage policy, current status and iteration history. |
-| `TEST_RESULTS.txt` | Release evidence | Actual local test output and limitations. |
-| `gitignore-additions.txt` | Optional merge reference | Suggested rules for the **root** `.gitignore`; never replace existing rules wholesale. |
+```powershell
+.\.venv\Scripts\python.exe map-generation/build_northern_italy_candidate.py preflight --variant v3
+.\.venv\Scripts\python.exe map-generation/build_northern_italy_candidate.py reclassify --variant v3
+.\.venv\Scripts\python.exe map-generation/build_northern_italy_candidate.py compare --variant v3
+.\.venv\Scripts\python.exe map-generation/build_northern_italy_candidate.py validate --variant v3
+.\.venv\Scripts\python.exe map-generation/build_northern_italy_candidate.py preview --variant v3
+cargo run -p ech_mapgen -- validate map-generation/output/northern-italy-v3
+cargo run -p ech_app
+# Choose Northern Italy V3, or launch it directly:
+cargo run -p ech_app -- --scenario=italy-v3
+```
+
+For a different policy, use `--urban-policy <repository-local-json>` with
+`reclassify --variant v3 --output map-generation/output/<new-name>`. Open the
+completed preview with
+`cargo run -p ech_app -- --scenario=italy-v3 --v3-preview=map-generation/output/<new-name>`.
+Existing sessions retain their loaded terrain and policy. There is no file
+watcher or paused-session mutation. Different outputs never replace working
+maps automatically. All generated outputs, old copies and caches still share
+the 2 GB cap and 22 GB free-space floor.
+
+### Built metric audit and preview comparison
+
+The old `Built` readout is whole-hex `B`, while the old classifier used
+`B/(1-W)` for GSHHG water fraction `W`. It is **not** literal GHS building
+coverage. Source conversion is
+`B = min(1-W, max(ESA_urban*(1-W)/ESA_nonwater, GHS_built_m2/whole_hex_area))`.
+ESA urban-class area and GHS built-surface area have different meanings; their
+maximum is the existing candidate-only urban-envelope proxy. V3 preserves
+that conversion and labels it explicitly. Milan's anchor has 90.86% proxy but
+32.66% GHS footprint coverage. All 2,230 stored proxy values reproduced exactly.
+Urban-source coverage is complete within polygon round-off in this footprint;
+V3 rejects incomplete/unknown coverage instead of filling or renormalising it.
+
+| Same cached observations | Town | City | Total urban |
+|---|---:|---:|---:|
+| Current 10/35 non-water | 289 | 80 | 369 |
+| 10/35 whole hex | 288 | 76 | 364 |
+| 35/55 whole hex | 61 | 25 | 86 |
+| **40/60 whole hex — experimental preview** | **45** | **24** | **69** |
+| 50/70 whole hex | 26 | 14 | 40 |
+| 40/60 non-water | 46 | 24 | 70 |
+
+Thus thresholds explain most of the change; denominator changes alone remove
+five urban cells at 10/35 or one at 40/60. Generated
+`urban-policy-comparison.json/.md/.svg` records all changed IDs, exact formulas,
+independent source metrics, coverage, same-denominator comparisons and centre,
+fringe, rural, coastal and named-lakeside examples. `urban-observations.json`
+retains both denominators and source quantities. Undefined non-water fractions
+are null. The effective versioned policy and its SHA-256 are in metadata and
+canonical content identity. Python recomputes the policy hash; Rust validates
+the policy and exact metadata/rules equality, without a new hash dependency.
+
+V3 has 25 major-city labels, 65 associated urban hexes, eight named lakes and
+68 cells with measured named-lake portions. Settlement identity is independent
+of terrain density: a city point may sit in a town/rural/water-classified cell.
+Connected urban association is bounded and competes between distinct city
+anchors; it is not a municipality boundary and creates no town rings. Lake
+names are explicit sourced overrides on GSHHG IDs, with interior-point checks
+and island exclusions; smaller unnamed lakes remain reported. Selected
+associations have client-local outlines, and labels are decluttered against UI.
+
+Native Windows Cargo is used for iteration 7. The earlier AVG quarantine and
+WSL verification notes below describe iteration 6, not a requirement to use WSL.
+
+## Preserved first-candidate evidence (iteration 6)
+
+Iteration 6 adds an offline Python candidate compiler **0.1.0**, terrain adapter
+**0.1.0** and river fitter **1.0.0**, with opt-in Rust loading. Downloader **1.1.1**
+and inspector **0.1.0** remain unchanged. The previously empty `ech_mapgen/`,
+`northern-italy/` and `tests/` directories now contain implementation, configuration
+and deterministic fixtures. The earlier downloader/inspector test files described
+in this guide were absent from this checkout; their historical counts are not
+current test results.
+
+The candidate uses **all 2,230 existing V2 cells and their 16 stored parents**.
+There are four complete 217-child parents and twelve clipped parents containing
+23 to 175 children. No synthetic radius-four partition is used. Source IDs, exact
+integer corners, neighbour ordering and membership remain unchanged. The source
+side is **2,999.952005118635 projected metres**, inherited from the fixed global
+lattice, not 3 km centre spacing. True ground scale varies with latitude in this
+projection; this milestone does not resize it. Old V1 metadata mentioning 165
+parents is historical and excluded from candidate metadata.
+
+The live offline downloader verification passed **76 files**, **4,001,978,662
+bytes**, before candidate processing. The working interpreter remains the root
+`.venv` Python 3.10.7, NumPy 2.2.6, Rasterio 1.4.4, Fiona 1.10.1, Shapely 2.1.2
+and PyProj 3.7.1. No packages were installed or upgraded. Shapely and PyProj were
+already installed and are used for polygon intersections and CRS transforms.
+No GIS source download, catalogue refresh or archive-wide extraction occurs.
+
+### GMTED warnings resolved by variable selection
+
+The local NetCDF products are opened explicitly as `surface_altitude`,
+`surface_altitude_minimum` and `surface_altitude_maximum`. All three supplied
+EPSG:4326 transforms, including their small origin offset, remain intact. They
+have 86,400 by 33,600 pixels, metre units, scale 1, offset 0, NoData -32768 and
+EGM96 vertical metadata. Coverage is approximately 56 S to 84 N, not polar coverage.
+`lat_bnds` and `lon_bnds` are verified two-column CF coordinate-bound arrays;
+all six are retained as auxiliary observations without assigning them a CRS.
+The unchanged inspector still emits its original six warnings; the candidate
+report supplies the resolved interpretation and real sample evidence.
+
+Both 45 N ESA tiles are used with seam/overlap checks. Small smoke builds preceded
+full runs. Two independent full terrain runs agreed exactly; valid negative
+minimum elevations occur in 28 cells (minimum -16 m). No source min/mean/max
+ordering violations were found. Modern population is **2020, unscaled**;
+reviewed historical targets were not supplied. Further Europe/world generation
+remains outside this implementation.
+
+See **Candidate commands and contracts** below for runnable operations, storage,
+source conversions, reports and verification limits. Original and checked-in V2
+assets remain separate, unchanged defaults. This guide's older installation and
+acquisition instructions are retained as historical/reference instructions, not
+steps to repeat on the working checkout.
 
 ## Inspection installation reference — already run in the supplied log
 
@@ -605,112 +718,178 @@ Keep scripts, tests, source references, small overrides and reviewed region
 configurations in Git. Local machine paths, partial downloads and bulk map data
 should not be committed. Do not replace the repository's current `.gitignore`.
 
-## Processing roadmap — not runnable yet in this delivery
+## Candidate commands and contracts
 
-These are planned interfaces, not a claim about the unseen `ech_mapgen` code.
-Before adding scripts, inspect and reuse existing code instead of creating a
-competing pipeline.
+From the repository root in PowerShell:
 
-| Next stage | Required result before calling it complete |
-|---|---|
-| Raw-source inspection | Metadata scan completed locally with six GMTED warnings. Review their JSON entries and test valid coverage in the candidate footprint; metadata readability alone is not a coverage or pixel-quality audit. |
-| Grid contract | Read `AGENTS.md`, current map documentation, microhex geometry, stable IDs, game export format and actual macro membership. Radius 8/217 members remains a provisional expectation, not permission to replace the algorithm. |
-| Terrain aggregation | Small-area test first; area-aware fractions, explicit mixed-class rules, relief/slope measurements, stable mapping to the existing terrain catalogue. |
-| River fitting | Connected river paths along shared microhex sides, one canonical record per side; the renderer and Rust crossing queries use the same geometry. Preserve tributary joins and test the Po. |
-| Settlements and population | Named places plus built-up surface; area-aware population allocation; preserve totals and avoid double counting. |
-| Export and validation | Separate candidate assets; deterministic ordering and hashes; no overwrite of the working map before review; reports and small previews. |
-| Europe/world expansion | Reuse raw sources and algorithms. Explicitly resolve global projection, wrapping and world-grid constraints; do not infer worldwide feasibility from a working Italy crop. |
-
-The agreed population approximation is:
-
-```text
-country scaling factor = historical target population
-                         / sum of modern raster population over matching territory
-
-estimated historical population at a location = modern population * country factor
+```powershell
+.\.venv\Scripts\python.exe .\map-generation\build_northern_italy_candidate.py --version
+.\.venv\Scripts\python.exe .\map-generation\build_northern_italy_candidate.py plan
+.\.venv\Scripts\python.exe .\map-generation\build_northern_italy_candidate.py preflight
+.\.venv\Scripts\python.exe .\map-generation\build_northern_italy_candidate.py smoke
+.\.venv\Scripts\python.exe .\map-generation\build_northern_italy_candidate.py build --resume
+.\.venv\Scripts\python.exe .\map-generation\build_northern_italy_candidate.py validate
+.\.venv\Scripts\python.exe .\map-generation\build_northern_italy_candidate.py preview
+.\.venv\Scripts\python.exe -m unittest discover -s .\map-generation\tests -p "test_candidate*.py" -v
+cargo run -p ech_mapgen --locked -- grid-contract
+cargo run -p ech_mapgen --locked -- validate map-generation/output/northern-italy-candidate
+cargo run -p ech_app --locked -- --scenario=italy-candidate
 ```
 
-Compute the denominator over the whole matching country, not only a regional
-crop. Store target year, source year, source reference and mask version; round
-deterministically and preserve totals. A uniform multiplier preserves modern
-settlement patterns and does not reconstruct historical urban footprints. Do
-not invent historical targets or silently treat mismatched boundaries as equal.
+No arguments mean **offline plan**, never generation. `--config` selects a
+repository-local configuration; `--output` must be a child of
+`map-generation/output`. A missing candidate returns an ordinary loading error;
+startup never launches Python. The Original menu and `--scenario=italy` continue
+to load their existing assets. Candidate sessions reuse the existing paused
+simulation, camera, legend, unit selection and inspector. Selected hexes show
+names, number of settlements, 2020 residents and coverage. Rivers are rendered
+from the same validated records used by the pure-Rust symmetric query.
 
-## Next milestone after inspection
+The iteration-6 local native Cargo attempts encountered Windows **Access denied** on
+build-script filenames, including an approved attempt with a fresh cache.
+The installed WSL Rust toolchain successfully accesses the same checkout at
+`/mnt/e/Project-Echelon`; no GIS data or checkout was copied. That verification used
+that existing toolchain, with `CARGO_TARGET_DIR` under the checkout and
+`CARGO_NET_OFFLINE=true`. Native Windows rendering is not claimed by a WSL run.
 
-### Required source context
+### Inputs, output and resume
 
-Share `reports/raw-data-inspection.json`, the current Northern Italy generator
-entry point and configuration, its shared `ech_mapgen` modules, root `AGENTS.md`,
-current Northern Italy map documentation, and the relevant Rust terrain/grid/map
-loader definitions. A small source-only ZIP is sufficient. Exclude raw data,
-virtual environments, `target`, `.git`, secrets and large generated map assets.
-A small schema example or export header is more useful than a huge binary map.
-If a relevant source file lives outside `map-generation`, include that file too.
+Reviewed region configuration: `northern-italy/candidate.json`. The loaded V2
+binary and membership/geometry sidecars supply the grid. Raw sources are
+selected from the existing manifest and location/store identity. A matching
+full-verification receipt records checksums, file sizes, modification times and
+metadata identities; the downloader is run only if that receipt is absent or
+stale. Sources are not rehashed per stage or per hex.
 
-The JSON contains subdataset names, CRS, transforms, bounds and other fields not
-shown in the Markdown summary. It should normally let us examine the GMTED issue
-without downloading or uploading the raw elevation files.
+Default output: `output/northern-italy-candidate/`. It contains:
 
-### Candidate scope (proposed, not implemented)
+- Compatible ECHMAP02 binary, catalogue/rules and exact V2 macro sidecars.
+- `candidate-data.json`: versioned modern counts, country portions and GeoNames.
+- `candidate-rivers.json`: mandatory canonical shared sides, topology and evidence.
+- `terrain-audit.json`: source class fractions, coverage, water conflicts and reasons.
+- `candidate-sources.json`: source hashes, config, code and base-asset identities.
+- Microhex CSV/GeoJSON, diagnostic geographic rivers and three bounded SVG previews.
+- `build_complete.json`, `validation.json` and `validation.md`.
 
-Choose a connected patch within the existing Northern Italy extent containing a
-stretch of the Po, at least one named settlement and useful terrain variation.
-Aim for roughly **1,000–3,000 microhexes**, adjusted to complete existing macrohex
-memberships wherever the current map boundary permits. The exact location and
-count depend on the existing configuration; these are not a new global grid.
+All scratch/checkpoints/caches live in `data/candidate-work/`; raw files and
+acquisition metadata are read-only. Candidate output plus old/new staging,
+previews and caches share a **2,000,000,000-byte cap**. Checks before/during writes
+retain **22,000,000,000 bytes free**. These are hard limits, not measured needs.
+Cargo caches and dependencies are measured separately and still consume the
+same free-space floor. No cache cleaning or automatic limit increase occurs.
+Escaping symlinks/junctions and output paths overlapping raw data are rejected.
+GDAL PAM sidecars and PROJ network access are disabled; only local paths are read.
 
-Preserve the current CRS, origin, orientation, hex-size convention, axial/offset
-coordinates, IDs, neighbor order, terrain enum and macro membership. Radius 8
-remains a project-history working assumption: a complete eight-ring cluster has
-217 cells, but do not construct overlapping radius-eight disks or replace the
-existing parent assignment. Record legitimately partial boundary macros.
+Completed stage checkpoints carry source/config/grid/adapter identities and
+content hashes. `--resume` verifies them. Export/preview code is excluded from
+the processing-stage key, but remains in output provenance; exports and their
+validation always rerun. Interrupted work never replaces a published
+candidate. A complete validated staging directory is published by same-volume
+rename. Repeating an identical build compares canonical hashes and retains the
+working output. A different build preserves the old candidate and stops with
+its validated staging path; publish deliberately to another `--output` directory.
+Canonical hashes exclude reports, timing, timestamps, local paths and previews.
+JSON uses sorted keys, fixed ordering and disallows NaN. Rebuilds test content,
+not container metadata or elapsed time.
 
-Implement the candidate in these stages:
+### Terrain conversion v1
 
-1. Resolve the selected elevation variables and reproduce a known sample of
-   current game hexes/IDs. Read only the necessary local source windows and
-   explicitly validate coverage; handle missing values separately from zero.
-2. Compute area-aware land-cover fractions, elevation/relief and built-up
-   measurements using the existing terrain catalogue. Keep source mixtures and
-   classification decisions auditable. Add named settlements and population
-   from the 2020 baseline; do not claim historical scaling until targets exist.
-3. Fit river reaches to connected shared-hex-edge paths, preserve tributary
-   connections, and export canonical symmetric edge records. A geographic river
-   overlay is diagnostic only until it agrees with the gameplay crossing lookup.
-4. Export and load a separately selectable candidate using the actual game
-   format. Keep existing assets and scenario selection unchanged by default.
-   Update this README alongside the new script with actual commands and tests.
+Area intersections use densified actual hex geometry. ESA and GMTED pixel areas
+are measured in EPSG:3035; GHSL extensive values use their source Mollweide grid.
+No centre-pixel sampling, whole-global arrays, global reprojection copy or
+metre-per-degree slope is used. Hex edges are densified at 250 projected metres;
+source raster pixel edges use supplied pixel corners. Floating residuals below
+the documented coverage tolerance are numerical geometry closure, not missing
+coverage normalisation. Missing/unknown land-cover or elevation blocks export.
 
-Planned output location: `map-generation/output/northern-italy-candidate/`.
-This directory is a proposed destination, not an existing generated map.
-Expected deliverables are the compact candidate asset, source/configuration
-manifest, terrain/river/settlement previews and a validation report. Report
-elapsed time, peak workspace use and any unresolved cells/edges. Verify shared
-IDs, complete/partial macro memberships, terrain fractions, source coverage,
-river symmetry/continuity, population totals and game-loader compatibility.
+ESA class-to-channel mixtures are explicit assumptions: classes 30 and 40 use
+crop/forest/grass 60/20/20 and 40/30/30; 100 and 110 use forest/grass 60/40 and
+40/60; 150/152/153 use bare/grass 85/15; 151 uses bare/forest 85/15. Other classes
+map categorically to the eight existing channels. `processed_flag` 0/1 records
+baseline processing status; valid land cover is not discarded merely for flag 0.
+The COG's flag NoData is 255. See the
+[publisher product guide](https://dast.copernicus-climate.eu/documents/satellite-land-cover/WP2-FDDP-LC-2021-2022-SENTINEL3-300m-v2.1.1_PUGS_v1.1_final.pdf).
 
-### Storage and population rules
+GSHHG full-resolution coast/lake/island/pond levels 1 through 4 take water precedence.
+Non-water source proportions are retained conditionally; a wholly raster-water
+cell made land would receive an explicit grass/shrub proxy flag (none occurred).
+The report's water conflict is the sum of absolute per-cell water-area differences,
+a lower bound on spatial disagreement, not exact polygon symmetric difference.
+Lakes and islands remain distinct from ocean nesting.
 
-Reuse `map-generation/data/raw` without redownloading, duplicating global
-sources, or unpacking the whole collection. All new output, scratch and caches
-must stay inside the repository; there is no F: fallback. Retain the 22 GB
-free-space floor. Before processing, print a working-storage estimate and a
-configurable candidate-only budget; an initial **2 GB new-workspace cap** is a
-proposed guardrail, not a measured requirement or a limit currently enforced by
-a processing script. Stop and report if that budget proves inadequate.
+GHS-BUILT-S contributes built square metres per source pixel, allocated by area.
+The urban envelope is `max(ESA built, GHSL built-area fraction)`, capped by land;
+remaining terrestrial proportions are rescaled. This candidate-only conversion
+is explicit; it does not change the V2 terrain catalogue or thresholds. GHSL
+2020 built area is a modern interpolated proxy, not historical urban fabric or
+resident population. [JRC units and epoch documentation](https://human-settlement.emergency.copernicus.eu/ghs_buS2023.php).
 
-The population raster is a **2020 baseline**. To scale it, calculate each
-country's multiplier from the full modern-raster population over matching
-territory, not the small Northern Italy crop. Historical target counts and their
-sources remain separate required inputs. Keep the modern values unchanged and
-record any scaled values as estimates. Missing targets must not silently turn
-into zero population or a claimed 1935 reconstruction. Cache country totals for
-reuse across regional builds; do not require a worldwide hex build first.
+Mean elevation uses area-weighted mean-product samples; minimum and maximum
+use extrema from their respective products. Relief remains maximum minus minimum.
+Existing water/snow/urban/natural precedence, 180/500 m relief thresholds and
+connected dense-city rule are preserved. The classifier reproduces all 2,230
+current V2 records exactly. No roads/rails are inferred: legacy zero fields are
+explicitly marked unprocessed/unknown in candidate metadata.
 
-Europe and the world will reuse these source bytes and processing components.
-Their grid/projection choices, wrapping, coverage and runtime scale remain
-separate engineering decisions, not claims proven by this inspection.
+### Population and settlement contract
+
+GHS-POP values are inhabitants per source pixel, allocated by overlap in
+Mollweide, with an independently calculated union-footprint total. Source NoData
+-200 stays missing, zero stays valid. Border portions use modern Natural Earth
+ADM0 polygons; mask gaps retain `UNASSIGNED` residents. GeoNames points are
+assigned deterministically to existing hexes; multiple names are retained and
+source place population ranks labels only. It is never added to GHS-POP.
+[JRC population units](https://human-settlement.emergency.copernicus.eu/ghs_pop2023.php).
+
+The real candidate has 16,166,866.744429 modern residents (rounded total
+16,166,867), 97.27114244% valid area coverage, 3,775 places in 1,542 cells and
+zero observed difference from the independent footprint total. This is a
+regional total, not the population of Italy. Missing coverage is not proof of
+water or zero residents.
+
+`historical-targets.example.json` defines the optional sourced table. The library
+provides matching-territory validation, full-country raster totals cached by
+source/mask/method, country-factor application and deterministic rounding.
+Targets must identify the territory, source, year and mask; incomplete or
+mismatched denominators fail. No reviewed targets exist here, so the CLI exports
+only 2020 values and rejects a non-empty target list until matching masks are
+explicitly supplied. Synthetic tests cover scaling and chunk consistency;
+no real historical-country scaling is claimed. Urban footprint is unaffected.
+
+### River selection, topology and limits
+
+HydroRIVERS fields are inspected directly; no name, measured width or bridge
+field is invented. One archive-backed bounding-box filter read 8,551 halo reaches
+in 24.109 seconds. Driver index usage was not instrumented; compressed seeking
+costs are included. The reusable regional cache is about 4.47 MB. The global
+2.259 GB extracted archive is never unpacked.
+
+Selection is the Po plus reaches with discharge at least 100 cubic metres/s. The Po seed
+HYRIV_ID 20507554 is tied to checked-in named OSM evidence, then follows
+`NEXT_DOWN`; it is not named by largest discharge. A seven-row/column halo
+preserves source joins before publication clipping. Fitting uses continuous
+paths on exact shared vertices and sides; unrelated parallel reaches cannot
+share edges or acquire proximity-based junctions. Maximum allowed displacement
+is 6,000 **projected** metres. The Po's conservative bound is 5,556.667 m.
+
+The real fit has **247 canonical sides**, including **112 continuous Po sides**
+and 13 true V2 boundary sides. Of 390 selected reaches, 374 are routed; one
+16-reach optional chain cannot satisfy topology/corridor constraints and leaves
+66 explicit unresolved sides. The 8,161 below-threshold reaches are outside the
+query's stated selection. Symmetric Rust lookup returns Present(class), Absent
+within the validated selected domain, or Unresolved. Hydrological flow is
+retained separately. Mandatory Po omissions fail loading. Width and bridge
+state remain unknown; no movement, combat, bridge or AI rules are added.
+
+### Verification and future work
+
+Generated `validation.json`/Markdown report real source evidence and bounded
+workspace timings. `data/candidate-work/verification/` contains exact Rust checks
+and loader/render logs when available. A Python preview is not a loader or game
+render check. Final executed results are recorded in iteration 6 below.
+
+Europe/world remain future engineering work: wrapping, coverage, historical
+territories, global projection and performance are not validated by this candidate.
 
 ## Documentation rule for every iteration
 
@@ -740,6 +919,214 @@ Storage/network impact:
 Tests actually run:
 Remaining limitations and next milestone:
 ```
+
+### Iteration 8 — 2026-10-01 — V3 geographic registration repair
+
+The shared presentation transform now maps geographic north to Bevy `+X` and
+east to `+Z`. The authoritative imported axial coordinates are unchanged.
+Independent source tests and native captures demonstrated the old reflection
+before repair. The lake exporter now uses a source-water interior point inside
+each existing anchor cell. No city coordinates or associations were changed.
+
+The repaired canonical content hash is
+`66b8c2e34020a8f806e2135bbdd0a781c66697f45afc42235e1343fe0a564f33`.
+The map binary remains
+`3b308e27b27e0a1d53fa4faba0e823193668a3b7d89199a032aecc1dc12e891c`.
+The 22 GB free-space floor and 2 GB processing workspace cap remain enforced.
+Complete results and runnable reproduction instructions are in the
+[registration report](../docs/northern-italy-v3-registration.md).
+Earlier iteration evidence below describes those historical runs.
+
+### Iteration 7 — 2026-09-30 — V3 preview and compiler 0.2.0
+
+Implemented configurable urban policy, the Built audit, separate V3 loading,
+city/lake identities, selection outlines and bounded labels. Complete changed
+files and tuning guide: [Northern Italy V3](../docs/northern-italy-v3.md).
+Pre-existing uncommitted work remains preserved; nothing was committed.
+
+V3 retains 2,230 cells and 16 parents. Canonical SHA-256:
+`050b5c90bd720ddcdbe04317534b267075086d1c95890c5b518daf6d6a13d8c9`.
+The repeat build matched. Policy SHA-256:
+`e0ab41748df017589cbd2afa188d5a81f950494d8fcc83c0a78034b74912c041`.
+The independently built 35/55 preview was accepted by Rust and has hash
+`90173a6c7da9e61ce0521a3e52e1ed2e4d26b6d31119a23b26257ee5256caca7`.
+It reused the lake measurement cache.
+
+Measured processing through validation/previews took 58.247 seconds initially,
+54.057 on repeat, and 55.490 for the tuned preview. These timers exclude final
+Cargo-cache measurement and publication/report writes; they are not end-to-end
+shell wall times. Initial workspace peak: 348,307,366 bytes. Subsequent reports,
+alternative output and native captures bring the workspace to about 0.48 decimal
+GB. Minimum observed free space in the build reports: 72,803,352,576 bytes, above
+the 22 GB floor. Cargo caches are separate: 26,728,403,769 bytes at the first V3
+build snapshot and 29,359,885,082 bytes after native checks. No exact cache baseline
+was captured at turn start. No dependencies were installed and no caches were
+deleted. Final measurements are in `preservation.json` and `verification.json`.
+
+The matching full offline receipt covers 76 files / 4,001,978,662 bytes. Source
+sizes/mtimes, store identity and metadata hashes are unchanged. All packaged V2
+asset hashes match the observation provenance; V2 binary SHA-256 remains
+`7809aa2e5873bd0432475b4add175408d37adeec7efeeefd61242aace0883f12`.
+The first candidate's canonical hash remains
+`056ad57b4f31eb441351095c978bd107ace72a73113d61475f60b4b293295fb6`.
+Only urban/terrain class and derived settlement-boundary uncertainty changed
+in binary records. Population, rivers, geographic river diagnostics, macro
+membership/geometry and terrain catalogue are byte-identical across the first
+candidate and both V3 presets. Population remains 16,166,866.744429 in 2020,
+with 97.271142% area coverage: 46 cells have no valid coverage, 25 have partial
+coverage. The complete Po remains 112 sides within 247 canonical river sides;
+66 optional sides remain unresolved.
+
+Executed in native Windows PowerShell using the existing root `.venv`:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s map-generation/tests -q
+# 108 passed, no skips; dependency deprecation warnings from Rasterio/Affine.
+.\.venv\Scripts\python.exe map-generation/build_northern_italy_candidate.py --version
+.\.venv\Scripts\python.exe map-generation/build_northern_italy_candidate.py
+# Version 0.2.0; no arguments printed a plan without building.
+.\.venv\Scripts\python.exe map-generation/build_northern_italy_candidate.py preflight --variant v3
+.\.venv\Scripts\python.exe map-generation/build_northern_italy_candidate.py smoke --variant v3
+# Passed. Smoke IDs: 9510422, 9604509, 9634249, 9758060.
+.\.venv\Scripts\python.exe map-generation/build_northern_italy_candidate.py reclassify --variant v3
+# Executed twice: published, then canonical hash MATCH.
+.\.venv\Scripts\python.exe map-generation/build_northern_italy_candidate.py reclassify --variant v3 --urban-policy map-generation/data/candidate-work/urban-policy-35-55.json --output map-generation/output/northern-italy-v3-35-55
+.\.venv\Scripts\python.exe map-generation/build_northern_italy_candidate.py validate --variant v3
+.\.venv\Scripts\python.exe map-generation/build_northern_italy_candidate.py compare --variant v3
+.\.venv\Scripts\python.exe map-generation/build_northern_italy_candidate.py preview --variant v3
+# All passed; tuned preview: 61 town / 25 city cells.
+cargo fmt --all -- --check
+cargo check --workspace --all-targets
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace --all-targets
+# All passed: ech_app 455, ech_core 68, mapgen CLI 2, ech_sim 603.
+cargo test -p ech_app macro -- --nocapture
+cargo test -p ech_app overview -- --nocapture
+# 13 and 8 passed. Direct rustfmt --edition 2024 --check covered 29 include! files.
+cargo run -p ech_mapgen -- validate assets/scenarios/northern_italy
+cargo run -p ech_mapgen -- validate map-generation/output/northern-italy-candidate
+cargo run -p ech_mapgen -- validate map-generation/output/northern-italy-v3
+cargo run -p ech_mapgen -- validate map-generation/output/northern-italy-v3-35-55
+# All accepted; candidate/V3 retains explicit optional-river warnings.
+$env:ECH_OVERVIEW_CAPTURE = '1'
+cargo run -p ech_app -- --scenario=italy-v3
+# For an interactive shell afterwards: Remove-Item Env:ECH_OVERVIEW_CAPTURE
+# Native capture passed; this flag is only for the bounded developer probe.
+git diff --check
+# Passed with LF/CRLF conversion notices.
+```
+
+Focused tests additionally covered label layout, selected-area mesh reuse,
+policy readout, panel fit, menu routes, missing assets, session reset, both
+denominators, invalid metrics/coverage, source identity, cache invalidation and
+malformed place records. Earlier integration test/format failures were fixed;
+the final suite passed. Historical downloader/inspector tests remain absent.
+
+Native screenshots in `output/northern-italy-v3/captures/` show Milan, Garda,
+selected associations, the Po, macro overview and terrain-only presentation.
+The first expanded inspector exceeded its inherited background; V3 now uses
+a larger panel. The final native probe checks shaped text in physical pixels
+against its padded panel, verifies map identity and river mesh, and proves
+unchanged authoritative state, idle cache and empty command queue. Final GUI
+log: `data/candidate-work/v3-verification/native-v3-dpi-checked.log`. PNG/SVG
+previews were visually inspected; full command logs share that directory.
+
+Known limits: experimental preset; approximate city association; eight smaller
+lakes lack reviewed names; historical population unavailable; optional river
+gaps unresolved. The native Italy view inherits an **east-west reflection**
+from the pre-existing importer/layout/camera mapping (north up, east left).
+Geographic SVGs are east-right. The requested coordinate contract was preserved;
+the discrepancy is documented, not concealed. Europe/world generation and
+streaming remain future work.
+
+### Iteration 6 — 2026-09-30 — candidate compiler 0.1.0
+
+Added `build_northern_italy_candidate.py`, six `ech_mapgen` package files,
+the reviewed regional configuration, a historical-target interface example and
+four deterministic test modules. Added a mandatory candidate-data/river loader,
+symmetric shared-side river queries, read-only Rust grid/validation commands,
+the opt-in `--scenario=italy-candidate` route and candidate inspector/legend text.
+Original and V2 remain separate. No simulation, dependency, downloader or raw
+source changes were required.
+
+The actual footprint is the whole connected V2 domain: 2,230 cells, 16 parents,
+6,502 reciprocal neighbour pairs and 376 exposed domain sides. Approximate
+polygon extent is 7.59693 E to 10.90468 E, 44.12165 N to 46.39612 N. Four parents
+have 217 children; twelve retain their original clipping. Python agrees with
+the Rust grid exporter on every current ID, neighbour, corner and centre,
+including negative local coordinates. There are no candidate-only omissions.
+
+Real data results: 15 existing terrain categories, 369 urban cells (80 city),
+3,775 named places, 16,166,866.744429 allocated 2020 residents, 97.27114244%
+population coverage and zero observed conservation difference. The river graph
+contains 247 sides and a continuous 112-side mandatory Po path. Sixty-six sides
+remain explicitly unresolved from one optional 16-reach chain. Modern population
+is unscaled; historical residents remain unavailable. Source-year proxies and
+water disagreements remain visible in the reports.
+
+Verification used the installed Windows Python and the installed WSL Rust
+toolchain against the same checkout. All 69 candidate Python tests passed.
+The old downloader/inspector discovery commands ran but found **zero tests**:
+those historical fixture files are absent here. Their old pass counts are not
+repeated as current evidence. Python compilation passed. The Rust verification
+script records fmt/check/Clippy/workspace tests and the macro, overview, river
+and candidate filters. Direct `rustfmt --edition 2024 --check` covers all 29
+included Rust files. Exact final outcomes, hashes, timings, disk measurements,
+loader results and screenshots are in the generated validation/integration
+reports beside the candidate.
+
+Final executed Rust results: fmt/check/Clippy and all **1,109 workspace tests**
+passed (446 app, 58 core, 2 CLI, 603 simulation). Focused filters passed:
+macro 13, overview 8, rivers 2, candidate 4. The actual loader accepted the
+candidate and unchanged V2; session tests also exercise Original/V2 switching.
+The final native capture passed in **63 seconds** and all five images were
+visually inspected, using bounded viewing derivatives for the two large images.
+
+The final fresh build took **524.245 seconds** (terrain 435.769 s, population
+45.831 s, river fitting 3.140 s), reusing the already validated 4.47 MB regional
+river cache. A **33.796-second** checkpoint-assisted repeat matched canonical
+SHA-256 `056ad57b4f31eb441351095c978bd107ace72a73113d61475f60b4b293295fb6`.
+The ECHMAP02 binary SHA-256 is
+`89943cf7c5d3b48af5df1e16331d5050a8d2884dc24d1263de3a57f270ede675`.
+The final source build observed a 254.612 MB candidate workspace peak and
+84.316 GB minimum free space; retained screenshots and previous publications
+increase final workspace use, recorded by the integration report. Separate
+allocated Rust caches measured up to 12.236 GB (WSL; 12.214 GB finally) and
+0.056 GB (native attempt).
+No installation or cache deletion was performed. Output/provenance hashing
+excludes timing diagnostics and screenshots; the capture's runtime files were
+compared byte-for-byte with the fresh final build.
+
+Native Windows Cargo attempts failed with OS error 5 on build-script filenames.
+WSLg provides a native Linux application window using software Vulkan
+(`llvmpipe`); this does not establish native Windows rendering or GPU performance.
+An initial capture failed its close-view projection assertion. A later capture
+switched to V2 and was rejected. Its trigger was not identified. The candidate
+capture probe now isolates input and verifies candidate identity plus river
+mesh presence at every screenshot. Ordinary application controls are unchanged.
+The checked capture sequence selects Milan, shows macro overview and terrain-only
+views, then frames a Po edge, while asserting unchanged authoritative state and
+an empty command queue. Invalid captures remain identified in local work storage.
+
+Exact PowerShell entry points for the verified local toolchains:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s map-generation/tests -p "test_candidate*.py" -v
+.\.venv\Scripts\python.exe map-generation/build_northern_italy_candidate.py preflight
+.\.venv\Scripts\python.exe map-generation/build_northern_italy_candidate.py build --resume
+.\.venv\Scripts\python.exe map-generation/build_northern_italy_candidate.py validate
+.\.venv\Scripts\python.exe map-generation/build_northern_italy_candidate.py preview
+wsl.exe --distribution Ubuntu-22.04 --exec bash -lc 'cd /mnt/e/Project-Echelon && CARGO_TARGET_DIR=/mnt/e/Project-Echelon/target/candidate-wsl CARGO_NET_OFFLINE=true cargo run -p ech_mapgen --locked -- validate map-generation/output/northern-italy-candidate'
+wsl.exe --distribution Ubuntu-22.04 --exec bash -lc 'cd /mnt/e/Project-Echelon && CARGO_TARGET_DIR=/mnt/e/Project-Echelon/target/candidate-wsl CARGO_NET_OFFLINE=true cargo run -p ech_app --locked -- --scenario=italy-candidate'
+```
+
+Omit `--resume` to repeat source aggregation; use a fresh `--output` child when
+reviewing changed code/configuration. An identical default build is retained.
+Full-country denominator tests now reject missing/invalid source and mask hashes,
+incomplete coverage and territory mismatches before scaling. No real historical
+target table or whole-world processing was added. Lake-linked source continuity
+is retained, but river fitting is not independently constrained to GSHHG shorelines.
+No width, bridge status, combat penalty or routing rule is inferred from the fit.
 
 ### Iteration 5 — 2026-09-29 — inspection reviewed; documentation only
 

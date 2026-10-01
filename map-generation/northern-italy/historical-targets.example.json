@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "targets": [],
+  "required_target_fields": ["country", "year", "population", "source_reference", "territory_id", "mask_sha256", "modern_epoch"],
+  "required_denominator_fields": ["territory_id", "mask_sha256", "source_sha256", "modern_epoch", "population", "scope", "method", "valid_fraction"],
+  "notes": "Interface only: no reviewed targets supplied. Source and mask checksums must be actual 64-digit SHA-256 values; denominator valid_fraction must be 1.0 and scope full_matching_territory. territory_id must describe the same full territory used for the denominator. Modern borders are not assumed historical borders. Values remain unavailable, not zero."
+}

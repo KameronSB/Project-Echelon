@@ -2,6 +2,9 @@
 
 //! Authoritative, engine-independent domain code for Project Echelon.
 
+pub mod candidate_data;
+pub mod candidate_places;
+pub mod candidate_urban;
 pub mod imported_map;
 pub mod imported_rivers;
 mod line_authoring;

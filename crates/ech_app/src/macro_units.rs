@@ -304,6 +304,7 @@ mod tests {
             macros,
             macro_details: BTreeMap::new(),
             metadata: Default::default(),
+            candidate_data: None,
             rivers: Default::default(),
             origin_row: 0,
             origin_col: 0,

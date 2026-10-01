@@ -1,5 +1,6 @@
-//! Optional, display-only fitted river edges on the imported microhex lattice.
-//! No river fields enter authoritative movement, combat or crossing rules.
+//! Validated shared-side rivers on the imported microhex lattice.
+//! Candidate queries and presentation consume the same canonical edge records;
+//! river fields do not change movement, combat or crossing rules.
 use crate::{
     MicroHexCoord,
     imported_map::{ImportedMap, local_coordinate},
@@ -25,6 +26,18 @@ pub struct ImportedRivers {
     pub warning: Option<String>,
     /// Source identity, attribution, limitations and referenced source evidence.
     pub metadata: Value,
+    pair_index: BTreeMap<[MicroHexCoord; 2], usize>,
+    active_cells: BTreeSet<MicroHexCoord>,
+    unresolved_pairs: BTreeSet<[MicroHexCoord; 2]>,
+}
+
+/// Absence is known only within a successfully validated candidate selection.
+/// Omitted minor reaches remain outside that versioned selection policy.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RiverPresence {
+    Present { class: u8 },
+    Absent,
+    Unresolved,
 }
 
 const OFFSETS: [(i64, i64); 6] = [(1, 1), (0, 2), (-1, 1), (-1, -1), (0, -2), (1, -1)];
@@ -65,6 +78,43 @@ fn ensure(condition: bool, message: &str) -> Result<(), String> {
 }
 
 impl ImportedRivers {
+    /// Symmetric shared-side lookup. Hydrological direction is stored separately
+    /// on the edge and never reverses the crossing classification.
+    pub fn river_between(&self, a: MicroHexCoord, b: MicroHexCoord) -> RiverPresence {
+        if a.distance_to(b) != 1 || self.metadata["complete_for_selection"] != true {
+            return RiverPresence::Unresolved;
+        }
+        let mut pair = [a, b];
+        pair.sort_unstable();
+        if let Some(&index) = self.pair_index.get(&pair) {
+            self.edges
+                .get(index)
+                .and_then(|edge| edge.source["river_class"].as_u64())
+                .filter(|class| (1..=3).contains(class))
+                .map_or(RiverPresence::Unresolved, |class| RiverPresence::Present {
+                    class: class as u8,
+                })
+        } else if self.unresolved_pairs.contains(&pair) {
+            RiverPresence::Unresolved
+        } else if self.active_cells.contains(&a) && self.active_cells.contains(&b) {
+            RiverPresence::Absent
+        } else {
+            RiverPresence::Unresolved
+        }
+    }
+
+    /// Candidate rivers are mandatory: missing or incomplete topology fails loading.
+    pub fn load_candidate(directory: &Path, map: &ImportedMap) -> Result<Self, String> {
+        let text = std::fs::read_to_string(directory.join("candidate-rivers.json"))
+            .map_err(|e| format!("candidate river data unavailable: {e}"))?;
+        let layer = Self::decode(&text, map)?;
+        ensure(
+            layer.metadata["format"] == "ECHELON_CANDIDATE_RIVERS_1",
+            "candidate requires canonical river schema",
+        )?;
+        Ok(layer)
+    }
+
     pub fn load_optional(directory: &Path, map: &ImportedMap) -> Self {
         let result = std::fs::read_to_string(directory.join("rivers.json"))
             .map_err(|e| format!("cannot read rivers.json: {e}"))
@@ -83,35 +133,50 @@ impl ImportedRivers {
     pub fn decode(text: &str, map: &ImportedMap) -> Result<Self, String> {
         let mut value: Value =
             serde_json::from_str(text).map_err(|e| format!("invalid river JSON: {e}"))?;
-        ensure(
-            value["format"] == "ECHELON_RIVER_DISPLAY_1"
-                && value["source_format"] == "ECHELON_RIVER_EDGES_1",
-            "unsupported river format",
-        )?;
-        ensure(
-            value["movement_ready"] == false
-                && value["review_required"] == true
-                && array(&value, "crossings")?.is_empty(),
-            "river layer must remain display-only with unknown crossings",
-        )?;
-        let source_hash = string(&value, "terrain_map_sha256")?;
-        ensure(
-            source_hash.len() == 64
-                && map.metadata["source_provenance"]["original_map_sha256"].as_str()
-                    == Some(source_hash),
-            "river source map identity does not match V2 provenance",
-        )?;
-        for key in [
-            "source_layer_sha256",
-            "target_map_sha256",
-            "active_hex_ids_sha256",
-            "grid_hash_sha256",
-        ] {
-            let hash = string(&value, key)?;
+        let candidate = value["format"] == "ECHELON_CANDIDATE_RIVERS_1";
+        if candidate {
+            ensure(
+                value["schema_version"] == 1
+                    && value["complete_for_selection"] == true
+                    && value["mandatory_po_complete"] == true,
+                "candidate river topology is incomplete or unsupported",
+            )?;
+            let hash = string(&value, "source_sha256")?;
             ensure(
                 hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()),
-                "malformed river provenance hash",
+                "malformed candidate river source hash",
             )?;
+        } else {
+            ensure(
+                value["format"] == "ECHELON_RIVER_DISPLAY_1"
+                    && value["source_format"] == "ECHELON_RIVER_EDGES_1",
+                "unsupported river format",
+            )?;
+            ensure(
+                value["movement_ready"] == false
+                    && value["review_required"] == true
+                    && array(&value, "crossings")?.is_empty(),
+                "river layer must remain display-only with unknown crossings",
+            )?;
+            let source_hash = string(&value, "terrain_map_sha256")?;
+            ensure(
+                source_hash.len() == 64
+                    && map.metadata["source_provenance"]["original_map_sha256"].as_str()
+                        == Some(source_hash),
+                "river source map identity does not match V2 provenance",
+            )?;
+            for key in [
+                "source_layer_sha256",
+                "target_map_sha256",
+                "active_hex_ids_sha256",
+                "grid_hash_sha256",
+            ] {
+                let hash = string(&value, key)?;
+                ensure(
+                    hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()),
+                    "malformed river provenance hash",
+                )?;
+            }
         }
         let mut expected_ids: Vec<_> = map.cells.values().map(|c| u64::from(c.global_id)).collect();
         expected_ids.sort_unstable();
@@ -207,22 +272,37 @@ impl ImportedRivers {
             )?;
         }
         let mut source_ids = BTreeSet::new();
+        let source_key = if candidate { "hyriv_id" } else { "osm_way_id" };
         for source in array(&value, "sources")? {
             ensure(
-                source_ids.insert(unsigned(source, "osm_way_id")?),
-                "duplicate river source way ID",
+                source_ids.insert(unsigned(source, source_key)?),
+                "duplicate river source ID",
             )?;
+            if candidate {
+                unsigned(source, "next_down")?;
+                unsigned(source, "main_riv")?;
+            }
         }
         let mut edges = Vec::new();
         let mut seen = BTreeSet::new();
         let mut used_corners = BTreeSet::new();
+        let mut pair_index = BTreeMap::new();
         for edge in array(&value, "edges")? {
-            ensure(
-                edge["movement_ready"] == false
-                    && edge["active_in_map"] == true
-                    && edge["crossing_status"] == "not_imported",
-                "river edge must remain display-only and touch active crop",
-            )?;
+            if candidate {
+                ensure(
+                    (1..=3).contains(&unsigned(edge, "river_class")?)
+                        && edge.get("width_m").is_some_and(Value::is_null)
+                        && edge["bridge_state"] == "unknown",
+                    "candidate river class/unknown measurement mismatch",
+                )?;
+            } else {
+                ensure(
+                    edge["movement_ready"] == false
+                        && edge["active_in_map"] == true
+                        && edge["crossing_status"] == "not_imported",
+                    "river edge must remain display-only and touch active crop",
+                )?;
+            }
             let corner_ids = array(edge, "corner_ids")?;
             ensure(
                 corner_ids.len() == 2,
@@ -302,34 +382,50 @@ impl ImportedRivers {
                     && coords[0].distance_to(coords[1]) == 1,
                 "river sides are not reciprocal neighbours",
             )?;
-            let refs = array(edge, "source_way_ids")?;
+            let refs = array(
+                edge,
+                if candidate {
+                    "hydroriver_ids"
+                } else {
+                    "source_way_ids"
+                },
+            )?;
             ensure(!refs.is_empty(), "river source references missing")?;
+            let mut unique_refs = BTreeSet::new();
             for reference in refs {
                 ensure(
                     reference
                         .as_u64()
-                        .is_some_and(|id| source_ids.contains(&id)),
-                    "unknown river source way",
+                        .is_some_and(|id| source_ids.contains(&id) && unique_refs.insert(id)),
+                    "unknown or duplicate river source",
                 )?;
             }
-            let widths = ["reported_width_min_m", "reported_width_max_m"]
-                .map(|key| edge.get(key).ok_or_else(|| format!("missing river {key}")));
-            let low = widths[0].as_ref().map_err(Clone::clone)?;
-            let high = widths[1].as_ref().map_err(Clone::clone)?;
+            if !candidate {
+                let widths = ["reported_width_min_m", "reported_width_max_m"]
+                    .map(|key| edge.get(key).ok_or_else(|| format!("missing river {key}")));
+                let low = widths[0].as_ref().map_err(Clone::clone)?;
+                let high = widths[1].as_ref().map_err(Clone::clone)?;
+                ensure(
+                    (low.is_null() && high.is_null())
+                        || (low.as_f64().is_some_and(|v| v.is_finite() && v > 0.0)
+                            && high.as_f64().is_some_and(|v| {
+                                v.is_finite() && v >= low.as_f64().unwrap_or(f64::INFINITY)
+                            })),
+                    "invalid reported river width range",
+                )?;
+                ensure(
+                    matches!(
+                        string(edge, "geometry_status")?,
+                        "needs_review" | "candidate"
+                    ) && array(edge, "review_reasons")?.iter().all(Value::is_string),
+                    "missing river geometry review attributes",
+                )?;
+            }
+            let mut key = coords;
+            key.sort_unstable();
             ensure(
-                (low.is_null() && high.is_null())
-                    || (low.as_f64().is_some_and(|v| v.is_finite() && v > 0.0)
-                        && high.as_f64().is_some_and(|v| {
-                            v.is_finite() && v >= low.as_f64().unwrap_or(f64::INFINITY)
-                        })),
-                "invalid reported river width range",
-            )?;
-            ensure(
-                matches!(
-                    string(edge, "geometry_status")?,
-                    "needs_review" | "candidate"
-                ) && array(edge, "review_reasons")?.iter().all(Value::is_string),
-                "missing river geometry review attributes",
+                pair_index.insert(key, edges.len()).is_none(),
+                "duplicate river shared-cell pair",
             )?;
             edges.push(ImportedRiverEdge {
                 cells: coords,
@@ -340,16 +436,219 @@ impl ImportedRivers {
             !edges.is_empty() && used_corners.len() == corners.len(),
             "empty river layer or unreferenced corners",
         )?;
+        if candidate {
+            validate_candidate_paths(&value, &edges, map)?;
+        }
+        let mut unresolved_pairs = BTreeSet::new();
+        if candidate && let Some(unresolved) = value.get("unresolved_edges") {
+            for record in unresolved
+                .as_array()
+                .ok_or("invalid unresolved river edges")?
+            {
+                ensure(
+                    !string(record, "reason")?.is_empty(),
+                    "unresolved river reason missing",
+                )?;
+                let refs = array(record, "hydroriver_ids")?;
+                let mut unique_refs = BTreeSet::new();
+                ensure(
+                    !refs.is_empty()
+                        && refs.iter().all(|id| {
+                            id.as_u64()
+                                .is_some_and(|n| source_ids.contains(&n) && unique_refs.insert(n))
+                        }),
+                    "unresolved river source identity missing or duplicated",
+                )?;
+                ensure(
+                    !array(&value, "sources")?.iter().any(|source| {
+                        source["name"] == "Po"
+                            && source["hyriv_id"]
+                                .as_u64()
+                                .is_some_and(|id| unique_refs.contains(&id))
+                    }),
+                    "mandatory Po source cannot have unresolved river edges",
+                )?;
+                let incidence = array(record, "cells")?;
+                ensure(
+                    incidence.len() == 2,
+                    "unresolved river requires shared-cell pair",
+                )?;
+                let mut pair = [MicroHexCoord::new(0, 0); 2];
+                let mut endpoints = [[(0, 0); 2]; 2];
+                let mut active_count = 0;
+                for (i, cell) in incidence.iter().enumerate() {
+                    let gid = unsigned(cell, "global_hex_id")?;
+                    let side_index = unsigned(cell, "side")?;
+                    ensure(
+                        gid < columns * rows && side_index < 6,
+                        "unresolved river incidence outside grid",
+                    )?;
+                    let row = (gid / columns) as i64;
+                    let col = (gid % columns) as i64;
+                    endpoints[i] = [
+                        OFFSETS[side_index as usize],
+                        OFFSETS[(side_index as usize + 1) % 6],
+                    ]
+                    .map(|(dx, dy)| (2 * col + (row & 1) + dx, 3 * row + dy));
+                    endpoints[i].sort_unstable();
+                    let is_active = active.contains(&gid);
+                    ensure(
+                        cell["active"].as_bool() == Some(is_active),
+                        "unresolved river crop incidence mismatch",
+                    )?;
+                    active_count += usize::from(is_active);
+                    pair[i] =
+                        local_coordinate(row as i32, col as i32, map.origin_row, map.origin_col);
+                }
+                pair.sort_unstable();
+                ensure(
+                    active_count > 0
+                        && endpoints[0] == endpoints[1]
+                        && pair[0].distance_to(pair[1]) == 1
+                        && unresolved_pairs.insert(pair),
+                    "invalid or duplicated unresolved shared river side",
+                )?;
+            }
+        }
         if let Some(object) = value.as_object_mut() {
             object.remove("edges");
             object.remove("corners");
         }
         Ok(Self {
             edges,
-            warning: None,
+            warning: (!unresolved_pairs.is_empty()).then(||format!(
+                "Candidate river coverage is unresolved on {} shared sides; mandatory Po topology is complete",
+                unresolved_pairs.len()
+            )),
             metadata: value,
+            pair_index,
+            active_cells: map.cells.keys().copied().collect(),
+            unresolved_pairs,
         })
     }
+}
+
+fn validate_candidate_paths(
+    value: &Value,
+    edges: &[ImportedRiverEdge],
+    map: &ImportedMap,
+) -> Result<(), String> {
+    // Exact exposed sides prove a crop entry/exit. A missing interior reach must
+    // never be legitimised by splitting a required path into shorter paths.
+    let mut boundary_edges = BTreeSet::new();
+    for cell in map.cells.values() {
+        let cell = cell
+            .hybrid
+            .as_ref()
+            .ok_or("candidate rivers require ECHMAP02 geometry")?;
+        let corners = OFFSETS.map(|(dx, dy)| {
+            (
+                2 * i64::from(cell.col) + i64::from(cell.row & 1) + dx,
+                3 * i64::from(cell.row) + dy,
+            )
+        });
+        for i in 0..6 {
+            let mut edge = [corners[i], corners[(i + 1) % 6]];
+            edge.sort_unstable();
+            if !boundary_edges.insert(edge) {
+                boundary_edges.remove(&edge);
+            }
+        }
+    }
+    let boundary_corners: BTreeSet<_> = boundary_edges
+        .into_iter()
+        .flatten()
+        .map(|(x, y)| format!("v:{x}:{y}"))
+        .collect();
+    let by_corners: BTreeMap<_, _> = edges
+        .iter()
+        .map(|edge| {
+            let ids = &edge.source["corner_ids"];
+            let mut key = [
+                ids[0].as_str().unwrap_or_default(),
+                ids[1].as_str().unwrap_or_default(),
+            ];
+            key.sort_unstable();
+            (key, edge)
+        })
+        .collect();
+    let po_sources: BTreeSet<_> = array(value, "sources")?
+        .iter()
+        .filter(|s| {
+            s["name"] == "Po"
+                && !s["name_evidence"].is_null()
+                && s["name_evidence"] != ""
+                && s["name_evidence"] != serde_json::json!([])
+        })
+        .filter_map(|s| s["hyriv_id"].as_u64())
+        .collect();
+    ensure(
+        !po_sources.is_empty(),
+        "mandatory Po naming evidence missing",
+    )?;
+    let paths = array(value, "mandatory_paths")?;
+    ensure(!paths.is_empty(), "mandatory Po paths missing")?;
+    let mut covered = BTreeSet::new();
+    for path in paths {
+        ensure(path["name"] == "Po", "unsupported mandatory river path")?;
+        let refs: BTreeSet<_> = array(path, "hydroriver_ids")?
+            .iter()
+            .map(|v| {
+                v.as_u64()
+                    .filter(|id| po_sources.contains(id))
+                    .ok_or("mandatory path has unknown/unreviewed Po source")
+            })
+            .collect::<Result<_, _>>()?;
+        ensure(!refs.is_empty(), "mandatory Po source references missing")?;
+        let corners = array(path, "corner_ids")?
+            .iter()
+            .map(|v| v.as_str().ok_or("invalid mandatory path corner"))
+            .collect::<Result<Vec<_>, _>>()?;
+        ensure(
+            corners.len() >= 2 && corners.iter().collect::<BTreeSet<_>>().len() == corners.len(),
+            "mandatory Po path is degenerate or cyclic",
+        )?;
+        ensure(
+            path["start_status"] == "candidate_boundary_entry"
+                && path["end_status"] == "candidate_boundary_exit"
+                && corners
+                    .first()
+                    .is_some_and(|c| boundary_corners.contains(*c))
+                && corners
+                    .last()
+                    .is_some_and(|c| boundary_corners.contains(*c)),
+            "mandatory Po path endpoints are not proven candidate boundaries",
+        )?;
+        for segment in corners.windows(2) {
+            let mut key = [segment[0], segment[1]];
+            key.sort_unstable();
+            let edge = by_corners.get(&key).ok_or("incomplete mandatory Po path")?;
+            ensure(
+                edge.source["flow_from_corner_id"] == segment[0]
+                    && edge.source["flow_to_corner_id"] == segment[1],
+                "mandatory Po path reverses recorded hydrological flow",
+            )?;
+            ensure(
+                array(&edge.source, "hydroriver_ids")?
+                    .iter()
+                    .any(|v| v.as_u64().is_some_and(|id| refs.contains(&id))),
+                "mandatory Po path crosses unrelated river",
+            )?;
+            covered.insert(key);
+        }
+    }
+    for (key, edge) in by_corners {
+        if array(&edge.source, "hydroriver_ids")?
+            .iter()
+            .any(|v| v.as_u64().is_some_and(|id| po_sources.contains(&id)))
+        {
+            ensure(
+                covered.contains(&key),
+                "Po edge omitted from mandatory topology",
+            )?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -431,5 +730,211 @@ mod tests {
                 .contains("River display unavailable")
         );
         assert_eq!(map.cells.len(), 2230);
+    }
+
+    fn candidate_fixture() -> (ImportedMap, Value) {
+        let (map, original) = inputs();
+        let mut edge = original["edges"][0].clone();
+        edge["river_class"] = Value::from(3);
+        edge["hydroriver_ids"] = serde_json::json!([17]);
+        edge["width_m"] = Value::Null;
+        edge["bridge_state"] = Value::from("unknown");
+        let corners: Vec<_> = original["corners"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| {
+                edge["corner_ids"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&c["corner_id"])
+            })
+            .cloned()
+            .collect();
+        let candidate = serde_json::json!({
+            "format":"ECHELON_CANDIDATE_RIVERS_1", "schema_version":1,
+            "source_sha256":"0000000000000000000000000000000000000000000000000000000000000000",
+            "complete_for_selection":true, "mandatory_po_complete":true,
+            "active_global_ids": original["active_global_ids"], "grid": original["grid"],
+            "corners":corners, "edges":[edge],
+            "sources":[{"hyriv_id":17,"next_down":0,"main_riv":17,"name":"Po","name_evidence":"synthetic test evidence"}],
+            "mandatory_paths":[{"name":"Po","hydroriver_ids":[17],
+                "corner_ids":[edge["flow_from_corner_id"],edge["flow_to_corner_id"]],
+                "start_status":"candidate_boundary_entry","end_status":"candidate_boundary_exit"}]
+        });
+        (map, candidate)
+    }
+
+    #[test]
+    fn candidate_queries_are_symmetric_and_distinguish_unresolved() {
+        let (map, value) = candidate_fixture();
+        let rivers = ImportedRivers::decode(&value.to_string(), &map).unwrap();
+        let [a, b] = rivers.edges[0].cells;
+        assert_eq!(
+            rivers.river_between(a, b),
+            RiverPresence::Present { class: 3 }
+        );
+        assert_eq!(rivers.river_between(a, b), rivers.river_between(b, a));
+        let (&inside, _) = map
+            .cells
+            .iter()
+            .find(|(c, _)| **c != a && **c != b)
+            .unwrap();
+        let other = inside
+            .checked_neighbours()
+            .unwrap()
+            .into_iter()
+            .find(|c| map.cells.contains_key(c))
+            .unwrap();
+        assert_eq!(rivers.river_between(inside, other), RiverPresence::Absent);
+        assert_eq!(
+            rivers.river_between(inside, inside),
+            RiverPresence::Unresolved
+        );
+        assert_eq!(
+            ImportedRivers::default().river_between(a, b),
+            RiverPresence::Unresolved
+        );
+        assert_eq!(
+            rivers.river_between(
+                MicroHexCoord::new(-100, -100),
+                MicroHexCoord::new(-99, -100)
+            ),
+            RiverPresence::Unresolved
+        );
+    }
+
+    #[test]
+    fn failed_selected_reach_queries_remain_unresolved() {
+        let (map, mut candidate) = candidate_fixture();
+        let (_, legacy) = inputs();
+        let edge = legacy["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| {
+                e["edge_id"] != candidate["edges"][0]["edge_id"]
+                    && e["cells"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|c| c["active"] == true)
+            })
+            .unwrap();
+        candidate["sources"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"hyriv_id":19,"next_down":0,"main_riv":19}));
+        candidate["unresolved_edges"] = serde_json::json!([{"cells":edge["cells"],"hydroriver_ids":[19],"reason":"synthetic failed fitting"}]);
+        let rivers = ImportedRivers::decode(&candidate.to_string(), &map).unwrap();
+        let coords: Vec<_> = edge["cells"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                let id = c["global_hex_id"].as_u64().unwrap();
+                local_coordinate(
+                    (id / 4952) as i32,
+                    (id % 4952) as i32,
+                    map.origin_row,
+                    map.origin_col,
+                )
+            })
+            .collect();
+        assert_eq!(
+            rivers.river_between(coords[0], coords[1]),
+            RiverPresence::Unresolved
+        );
+        assert_eq!(
+            rivers.river_between(coords[1], coords[0]),
+            RiverPresence::Unresolved
+        );
+        candidate["unresolved_edges"][0]["hydroriver_ids"] = serde_json::json!([17]);
+        assert!(ImportedRivers::decode(&candidate.to_string(), &map).is_err());
+    }
+
+    #[test]
+    fn candidate_requires_complete_po_topology_and_exact_geometry() {
+        let (map, original) = candidate_fixture();
+        for mode in 0..10 {
+            let mut value = original.clone();
+            match mode {
+                0 => value["mandatory_po_complete"] = Value::from(false),
+                1 => value["mandatory_paths"][0]["corner_ids"][1] = Value::from("v:0:0"),
+                2 => value["edges"][0]["cells"][0]["side"] = Value::from(7),
+                3 => value["sources"][0]["name_evidence"] = Value::Null,
+                4 => value["edges"][0]["hydroriver_ids"] = serde_json::json!([999]),
+                5 => value["active_global_ids"][0] = Value::from(0),
+                6 => value["edges"][0]["width_m"] = Value::from(50),
+                7 => value["complete_for_selection"] = Value::from(false),
+                8 => {
+                    let e = value["edges"][0].clone();
+                    value["edges"].as_array_mut().unwrap().push(e);
+                }
+                _ => value["mandatory_paths"][0]["corner_ids"]
+                    .as_array_mut()
+                    .unwrap()
+                    .reverse(),
+            }
+            assert!(
+                ImportedRivers::decode(&value.to_string(), &map).is_err(),
+                "mode {mode}"
+            );
+        }
+    }
+
+    #[test]
+    fn truncated_po_cannot_claim_interior_vertices_as_crop_boundaries() {
+        let (map, mut candidate) = candidate_fixture();
+        let (_, original) = inputs();
+        let mut edge = original["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|edge| {
+                edge["cells"].as_array().unwrap().iter().all(|cell| {
+                    let id = cell["global_hex_id"].as_u64().unwrap();
+                    let coord = local_coordinate(
+                        (id / 4952) as i32,
+                        (id % 4952) as i32,
+                        map.origin_row,
+                        map.origin_col,
+                    );
+                    map.cells.contains_key(&coord)
+                        && coord
+                            .checked_neighbours()
+                            .unwrap()
+                            .iter()
+                            .all(|c| map.cells.contains_key(c))
+                })
+            })
+            .unwrap()
+            .clone();
+        edge["river_class"] = Value::from(3);
+        edge["hydroriver_ids"] = serde_json::json!([17]);
+        edge["width_m"] = Value::Null;
+        edge["bridge_state"] = Value::from("unknown");
+        candidate["corners"] = Value::Array(
+            original["corners"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|c| {
+                    edge["corner_ids"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&c["corner_id"])
+                })
+                .cloned()
+                .collect(),
+        );
+        candidate["mandatory_paths"][0]["corner_ids"] =
+            serde_json::json!([edge["flow_from_corner_id"], edge["flow_to_corner_id"]]);
+        candidate["edges"] = serde_json::json!([edge]);
+        let error = ImportedRivers::decode(&candidate.to_string(), &map).unwrap_err();
+        assert!(
+            error.contains("endpoints are not proven candidate boundaries"),
+            "{error}"
+        );
     }
 }
