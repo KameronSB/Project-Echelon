@@ -392,7 +392,7 @@ Presentation systems that mutably query the same common Bevy component type decl
 
 The movement-presentation plugin caches pure-Rust query results but stores no authoritative movement state. A small stable set of batched layers covers preview, selected active/queued/marker/blocked geometry, selected-formation routes, and subdued local routes; it never creates an entity per segment. `AllLocallyControlledActiveOrders` is the provisional client-local visibility policy: the selected unit shows its full chain, selected-formation units may receive medium emphasis, and other locally controlled active orders retain subdued active legs after deselection. Both factions are locally controlled in the current sandbox. `SelectedOnly` and `SelectedFormation` remain supported policy boundaries, and future ownership/intelligence inputs can hide unauthorized plans without changing authoritative orders.
 
-Counter presentation also remains client-local. Role and echelon are derived from authoritative unit-to-formation and HQ-to-commanded-formation indexes rather than duplicated mutable fields. Enlarged infantry counters place Battalion `II` inside the central X. Physical Regiment, Brigade, Division, and Corps HQ counters combine a geometric `HQ` with `III`, `X`, `XX`, and `XXX` respectively; shared static mesh handles cover every symbol while each stack badge retains its mutable mesh. Runtime unit reconciliation spawns a counter for a newly authoritative Corps HQ after startup. A stack renders one deterministic representative, prioritising a selected formation HQ so it remains visible, and exposes every occupant through the client-local tray.
+Counter presentation remains client-local. Compact screen counters derive role and echelon from authoritative unit/formation indexes. Tactical groups partition physical battalions by occupied microhex, faction, type and exclusive activity; physical HQs remain individual markers. Operational counters reuse effective-formation local/total membership. Full faction-coloured faces, original geometric symbols, separate formation headers and weighted readiness bars share cached images. Physical HQs have command-tab silhouettes and readable level labels derived from their own represented formation, with separate dimensions used by drawing, culling and picking. Retained widgets use stable local slots, leader anchors and counted overflow; overlap culling never relocates a counter. Former 3D counters mark selected units only, with obsolete stack digits hidden; runtime reconciliation still presents newly authoritative HQs. Stable-ID selection and the existing local/OOB browsers expose every member. See [Tactical and operational counter UI v1](tactical-operational-counter-ui-v1.md) for count semantics and update boundaries, and [the readability correction](counter-readability-v1.md) for current visual evidence.
 
 Selecting an HQ unit, or focusing its formation, creates one stable batched dotted-line layer. For a Corps the source is strictly its own physical HQ and targets are the physical HQs of direct effective operational Divisions, Brigades, and independently commandable Regiments. Non-Corps formations retain reporting-Battalion links. Roster rebuilds require formation, OOB, or operational-membership changes; focused invalidations compare only the selected source and cached target `UnitId` coordinates, so moving one endpoint rebuilds geometry without rebuilding the roster and unrelated movement/clock changes do no work. Geometry is client-local, terrain-clear, counter-trimmed, and managed through the shared hide/reuse lifecycle.
 
@@ -623,6 +623,19 @@ scoped objective makes it player-owned, preventing later defensive cancellation.
 creates a normal source and enables Standard Defence. Legacy
 `CreateFrontLineOrder` stays passive, and old serialized defensive intent lacking
 policy migrates to Hold. No existing scenario is silently rewritten.
+
+Preserve Line and Hold do not authorise automatic withdrawal. Only the explicit
+serializable `AllowLocalWithdrawal` policy enables the existing bounded fallback
+candidate search. A separately authored and executed fallback remains an explicit
+player action.
+
+The opt-in V3 defensive encounters construct ordinary OOB/control/placement data
+over the unchanged imported map, author one defensive sector and admit a finite
+Side B advance script at tick zero. All later movement, combat and defensive
+decisions use normal simulation ticks. `apply_faction_command` checks the caller's
+faction before existing command admission; the encounter player is Side A and the
+ordinary sandbox remains unrestricted. Passive trace data is disposable. See
+[the encounter guide](defensive-encounter-v1.md).
 
 `FallbackPlanId`, `FallbackPlan`, `FallbackSegment`, lifecycle/reason types and
 `CreateFallbackLine` / `EditFallbackLine` / `SetFallbackExecution` are serializable

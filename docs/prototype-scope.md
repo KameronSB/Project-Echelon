@@ -25,6 +25,12 @@ Standard Defence for new interactive frontage, Hold / Preserve Line policy,
 local continuity observations, corridor-widening/restoration counterattacks,
 and parent-owned coordinated fallback positions with physical staged movement.
 
+Automatic withdrawal now requires explicit **Allow local withdrawal** intent;
+Hold and Preserve Line never authorise it. Three opt-in Northern Italy V3
+encounters exercise adequate defence, reachable reinforcement and overextension
+using a finite command script, not general opponent objective selection.
+See [the defensive encounter milestone](defensive-encounter-v1.md).
+
 Fallback authority follows the owning FormationId and current operational
 responsibility. Participant snapshots do not absorb later attachments. There is
 one parent plan with ordered subordinate segments, with manual orders and player

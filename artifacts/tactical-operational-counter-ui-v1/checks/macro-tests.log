@@ -1,0 +1,22 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.58s
+     Running unittests src\main.rs (target\debug\deps\ech_app-19bfe26071673961.exe)
+
+running 15 tests
+test macro_overview_ui::tests::breakdown_paging_covers_every_overflow_row_and_clamps_after_removal ... ok
+test macro_overview_ui::tests::macro_counter_slots_are_stable_and_offscreen_widgets_are_culled_without_clamping ... ok
+test macro_overview_ui::tests::macro_overflow_counts_rows_and_battalions_and_every_member_remains_accessible ... ok
+test macro_overview_ui::tests::macro_collision_culling_keeps_fixed_slots_selected_priority_and_complete_browser_counts ... ok
+test macro_units::tests::independent_formations_and_opposing_sides_remain_separate ... ok
+test macro_units::tests::clipped_macro_geometry_uses_exact_stored_negative_coordinate_members ... ok
+test macro_units::tests::reserve_designation_preserves_presence_and_idle_refresh_does_no_rebuild ... ok
+test macro_units::tests::ad_hoc_effective_parent_has_its_own_local_presence_without_a_fictional_division_or_hq ... ok
+test macro_units::tests::split_division_is_six_of_nine_and_three_of_nine_without_hqs_or_ancestor_duplicates ... ok
+test macro_units::tests::removed_member_is_not_counted_in_any_macro_or_denominator ... ok
+test macro_units::tests::current_effective_reassignment_and_expiry_rebuild_denominators ... ok
+test units::micro_stacks::tests::micro_stack_macro_visibility_hides_retained_widgets_without_mutating_authority ... ok
+test macro_units::tests::authoritative_movement_refreshes_local_presence_without_changing_the_denominator ... ok
+test macro_overview_ui::tests::overview_rows_reuse_global_selection_without_orders_or_camera_side_effects ... ok
+test macro_units::tests::current_v2_asset_uses_217_member_and_clipped_stored_macros ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 455 filtered out; finished in 0.23s
+

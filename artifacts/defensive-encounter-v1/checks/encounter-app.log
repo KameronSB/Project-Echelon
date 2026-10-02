@@ -1,0 +1,11 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.57s
+     Running unittests src\main.rs (target\debug\deps\ech_app-19bfe26071673961.exe)
+
+running 4 tests
+test simulation::tests::defensive_encounter_player_commands_reject_opponent_but_sandbox_remains_open ... ok
+test session::tests::defensive_encounter_restart_reloads_same_case_without_advancing_old_state ... ok
+test clock::tests::defensive_encounter_queue_reports_actor_rejection_without_changing_enemy_orders ... ok
+test session::tests::defensive_encounter_choices_use_v3_without_fallback ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 471 filtered out; finished in 0.36s
+

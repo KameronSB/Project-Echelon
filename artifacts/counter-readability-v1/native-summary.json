@@ -1,0 +1,225 @@
+{
+  "before_exit_code": 0,
+  "after_exit_code": 0,
+  "all_native_assertions_passed": true,
+  "screenshots_per_version": 13,
+  "all_png_pixels_equal_source_ppm": true,
+  "after_visual_inspection": "All13 final scenes inspected: stronger faction faces and symbol/count; all HQ labels including ARMY GP HQ fit; operational header has clearance; paused pan restores geography; no offscreen clamping; responsive UI and terrain-only respected. No map-widget overlap observed in fixed visible slots.",
+  "before_visual_inspection": "Representative tactical, operational, browser and specimen captures inspected.",
+  "limits": [
+    "Automated renderer route does not establish manual OS gestures.",
+    "Whole-macro browser capture does not exercise the new local-presence hover text.",
+    "Actual local membership witness is one physical HQ at(5,-4); grouped/depleted states are clearly labelled display-only widget specimens.",
+    "At denser scales, existing collision suppression retains omitted members in the browser."
+  ],
+  "images": [
+    {
+      "path": "before/01-tactical-ui100.png",
+      "pixels": [
+        2880,
+        1620
+      ],
+      "sha256": "2768762e854af6e17d7cb61550a58df72a03442d3f837b3c65d94e2a736e5e29"
+    },
+    {
+      "path": "before/02-operational-ui100.png",
+      "pixels": [
+        2880,
+        1620
+      ],
+      "sha256": "b2545a9194bd2a04cef2f3bf81ab2b1ef620ceb25602d4bc10a850632215d7f3"
+    },
+    {
+      "path": "before/03-operational-membership.png",
+      "pixels": [
+        2880,
+        1620
+      ],
+      "sha256": "36980394e4250dc87522757f3797da6aeefc78e08b1cf5a3666e3bc32137b761"
+    },
+    {
+      "path": "before/03b-pan-away.png",
+      "pixels": [
+        2880,
+        1620
+      ],
+      "sha256": "b5556eacd0d3f31fc199744136f4f127b2584d9a4ccf9388b01a7ecd470ff291"
+    },
+    {
+      "path": "before/04-pan-restored.png",
+      "pixels": [
+        2880,
+        1620
+      ],
+      "sha256": "1e42c012c5a4a13d7b015cbd64285d3132ebd3d7feff081a55a729612b91be9c"
+    },
+    {
+      "path": "before/05-tactical-ui125.png",
+      "pixels": [
+        2880,
+        1620
+      ],
+      "sha256": "f1150ffde9568f277828d147c2521a9d68819635102235657105f3e21bb8fe15"
+    },
+    {
+      "path": "before/06-operational-ui125.png",
+      "pixels": [
+        2880,
+        1620
+      ],
+      "sha256": "73019f45934b8f08f211a937330c5d3a2525dc4a0dad3dacd3ec6f4f3b897949"
+    },
+    {
+      "path": "before/07-resized-terrain-only.png",
+      "pixels": [
+        1920,
+        1200
+      ],
+      "sha256": "58a79cf07981ddfab38b00c3d3413566aba7a3617fab4efcfdcefce2a4072064"
+    },
+    {
+      "path": "before/08-actual-local-membership.png",
+      "pixels": [
+        2880,
+        1620
+      ],
+      "sha256": "4f8d9735809442ec32537e25f7bbe1cd26dd256bbabcb2ed73c1b7c2caa30047"
+    },
+    {
+      "path": "before/09-production-widget-specimen-ui100.png",
+      "pixels": [
+        2880,
+        1620
+      ],
+      "sha256": "d99ba658d7556f01791e1317bf536310f16674c94b7215df983a1c06ec952f81"
+    },
+    {
+      "path": "before/10-production-widget-specimen-ui125.png",
+      "pixels": [
+        2880,
+        1620
+      ],
+      "sha256": "3682a19ec551523127bdf5c831746a402325ce1417c401ed5a9ccb74d4f18918"
+    },
+    {
+      "path": "before/11-production-widget-specimen-dark-terrain.png",
+      "pixels": [
+        2880,
+        1620
+      ],
+      "sha256": "511d451e7133c4b0bf1e6c41f5e3348e2ff5449fd3c970c3eb0e9db8a66f0372"
+    },
+    {
+      "path": "before/12-production-widget-specimen-urban.png",
+      "pixels": [
+        2880,
+        1620
+      ],
+      "sha256": "0d8945d303d7a458d28cfcc3ab395ef5723c832effd6bad0ddf31a2e2b6a1e20"
+    },
+    {
+      "path": "after/01-tactical-ui100.png",
+      "pixels": [
+        2880,
+        1620
+      ],
+      "sha256": "69287366d3dd760470659e9ff69ddee0e05f75b873ea45d93d2db54ff97b98d3"
+    },
+    {
+      "path": "after/02-operational-ui100.png",
+      "pixels": [
+        2880,
+        1620
+      ],
+      "sha256": "a1f9638145c53aee6bd683de898da61e08ca9a47171a3052d518f79e795ef99a"
+    },
+    {
+      "path": "after/03-operational-membership.png",
+      "pixels": [
+        2880,
+        1620
+      ],
+      "sha256": "f3d43951fbf537ec010124d5a1291805cb106b39d71ba5ed772386185b1ad291"
+    },
+    {
+      "path": "after/03b-pan-away.png",
+      "pixels": [
+        2880,
+        1620
+      ],
+      "sha256": "b5556eacd0d3f31fc199744136f4f127b2584d9a4ccf9388b01a7ecd470ff291"
+    },
+    {
+      "path": "after/04-pan-restored.png",
+      "pixels": [
+        2880,
+        1620
+      ],
+      "sha256": "cdcd53744afda505adb85677282948c97c8af65d036b934a805e5d23aaef8c5e"
+    },
+    {
+      "path": "after/05-tactical-ui125.png",
+      "pixels": [
+        2880,
+        1620
+      ],
+      "sha256": "826b8f65118edbb00334b818d1beacff80c0be1663feb4420a11b0f82907df57"
+    },
+    {
+      "path": "after/06-operational-ui125.png",
+      "pixels": [
+        2880,
+        1620
+      ],
+      "sha256": "06c2371d908a79780dc77ff21bd847a95cfc73d2ca895200aa78298e055cd9e2"
+    },
+    {
+      "path": "after/07-resized-terrain-only.png",
+      "pixels": [
+        1920,
+        1200
+      ],
+      "sha256": "f2a8260b4f9e965f28e60cc838edd2c36e980b922f7d54de59dbcc016ef9614b"
+    },
+    {
+      "path": "after/08-actual-local-membership.png",
+      "pixels": [
+        2880,
+        1620
+      ],
+      "sha256": "a7683533b73474306bf123257385922c94009393f33dd7ac190b7f0eba9ce865"
+    },
+    {
+      "path": "after/09-production-widget-specimen-ui100.png",
+      "pixels": [
+        2880,
+        1620
+      ],
+      "sha256": "0e30995da62b0e0836b07bc81a9cb8235bd1da3d0e3c771b5aaa58e44065043b"
+    },
+    {
+      "path": "after/10-production-widget-specimen-ui125.png",
+      "pixels": [
+        2880,
+        1620
+      ],
+      "sha256": "9783e3cad47842ff7ff1345380aa89f9f544ff1edf78cf684a97e323c04ecd6c"
+    },
+    {
+      "path": "after/11-production-widget-specimen-dark-terrain.png",
+      "pixels": [
+        2880,
+        1620
+      ],
+      "sha256": "071fd4663f3dbf7320db0fe7b697ec560e377a8d465f665d7afbf6e3e8ba1998"
+    },
+    {
+      "path": "after/12-production-widget-specimen-urban.png",
+      "pixels": [
+        2880,
+        1620
+      ],
+      "sha256": "53a4d0edc44de8ef91683fa27cb0804b8fe32da1575bc8ec26726cc384573b64"
+    }
+  ]
+}

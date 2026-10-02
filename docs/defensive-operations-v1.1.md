@@ -1,5 +1,10 @@
 # Defensive Operations V1.1 - Project Echelon
 
+Current policy correction: [Defensive encounter V1](defensive-encounter-v1.md)
+requires explicit **Allow local withdrawal** for automatic fallback. Hold and
+Preserve Line do not grant that permission. The historical V1.1 behavior and
+verification below are retained as a record.
+
 Historical V1.1 report. [Operational Cohesion V1.2](operational-cohesion-v1.2.md)
 extends coverage obligations, lifecycle reintegration, fallback selection and
 supersession. V1.2 also releases the reservation of completed player offensive

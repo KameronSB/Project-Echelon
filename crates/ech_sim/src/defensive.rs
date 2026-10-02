@@ -101,6 +101,8 @@ pub enum DefensivePolicy {
     Hold,
     #[default]
     PreserveLine,
+    /// Explicit permission for bounded local withdrawal after sustained risk.
+    AllowLocalWithdrawal,
 }
 
 /// A retained local geometric observation; this says nothing about supply.

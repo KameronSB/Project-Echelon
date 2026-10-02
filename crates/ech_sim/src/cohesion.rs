@@ -149,6 +149,8 @@ pub enum PhysicalFrontageReason {
     OutsideAuthority,
     ManualOrder,
     HardCommitment,
+    /// An admitted automatic route is currently blocked, not arriving.
+    BlockedIncoming,
     RouteUnavailableWithinBudget,
     CapacityRestriction,
     IntentionalFallbackRelease,

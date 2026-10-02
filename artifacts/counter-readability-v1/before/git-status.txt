@@ -1,0 +1,39 @@
+﻿ M README.md
+ M crates/ech_app/src/clock.rs
+ M crates/ech_app/src/defensive.rs
+ M crates/ech_app/src/macro_overview_ui.rs
+ M crates/ech_app/src/macro_units.rs
+ M crates/ech_app/src/main.rs
+ M crates/ech_app/src/selection.rs
+ M crates/ech_app/src/session.rs
+ M crates/ech_app/src/simulation.rs
+ M crates/ech_app/src/units.rs
+ M crates/ech_app/src/units/micro_stacks.rs
+ M crates/ech_sim/src/cohesion.rs
+ M crates/ech_sim/src/defensive.rs
+ M crates/ech_sim/src/lib.rs
+ M crates/ech_sim/src/state.rs
+ M crates/ech_sim/src/state/cohesion_tests.rs
+ M crates/ech_sim/src/state/continuity.rs
+ M crates/ech_sim/src/state/fallback_tests.rs
+ M crates/ech_sim/src/state/physical_frontage.rs
+ M crates/ech_sim/src/state/physical_frontage_tests.rs
+ M docs/architecture.md
+ M docs/defensive-operations-v1.1.md
+ M docs/operational-cohesion-v1.2.md
+ M docs/prototype-scope.md
+?? artifacts/counter-readability-v1/
+?? artifacts/defensive-encounter-v1/
+?? artifacts/tactical-operational-counter-ui-v1/
+?? crates/ech_app/src/counter_style.rs
+?? crates/ech_app/src/counter_ui_probe.rs
+?? crates/ech_app/src/defensive_encounter_probe.rs
+?? crates/ech_sim/examples/
+?? crates/ech_sim/src/command_authority.rs
+?? crates/ech_sim/src/defensive_encounter.rs
+?? crates/ech_sim/src/defensive_encounter/
+?? crates/ech_sim/tests/
+?? docs/defensive-encounter-v1.md
+?? docs/tactical-operational-counter-ui-v1.md
+?? tools/analyse_counter_capture.py
+?? tools/analyse_defensive_encounter.py

@@ -131,11 +131,15 @@ immediately, without running a route search in the notification. Planned intent
 can show a reason without acquiring movement ownership. Execution remains gated
 by the ordinary friendly-entry validator.
 
-Manual plans suspend visibly and can be superseded immediately. Preserve Line
+Manual plans suspend visibly and can be superseded immediately. Explicitly permitted
 automatic plans also hold/suspend on compromise; no additional automatic retreat
 search is introduced. Current multi-component or unresolved responsibility still
 fails closed. A valid successor uses current topology, not obsolete predecessor
 component IDs. Neither planner manufactures rear contact edges.
+
+The [defensive encounter milestone](defensive-encounter-v1.md) separates this
+permission from Preserve Line: automatic creation requires the explicit
+Allow local withdrawal policy.
 
 ## Offensive Enemy Handling
 

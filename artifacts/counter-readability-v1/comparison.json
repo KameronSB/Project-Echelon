@@ -1,0 +1,254 @@
+{
+  "method": "One paused 1360-frame pass per source, same V3 adequate encounter and frozen probe, same Windows machine and dev profile. Timings are observed main-world intervals/schedule time, not GPU timing. Screenshot and transition frames excluded from named samples. No general performance improvement claim.",
+  "before": {
+    "stages": {
+      "tactical-paused": {
+        "frames": 61,
+        "inter_frame_ms": {
+          "median": 28.6941,
+          "p95": 31.0306
+        },
+        "schedule_wall_ms": {
+          "median": 24.518,
+          "p95": 27.0243
+        }
+      },
+      "operational-paused": {
+        "frames": 61,
+        "inter_frame_ms": {
+          "median": 30.3037,
+          "p95": 32.7893
+        },
+        "schedule_wall_ms": {
+          "median": 26.2967,
+          "p95": 27.9883
+        }
+      },
+      "pan-away": {
+        "frames": 16,
+        "inter_frame_ms": {
+          "median": 25.4267,
+          "p95": 27.3866
+        },
+        "schedule_wall_ms": {
+          "median": 21.10805,
+          "p95": 23.3886
+        }
+      },
+      "pan-restored": {
+        "frames": 61,
+        "inter_frame_ms": {
+          "median": 31.0678,
+          "p95": 32.743
+        },
+        "schedule_wall_ms": {
+          "median": 26.7475,
+          "p95": 28.1441
+        }
+      },
+      "tactical-ui125": {
+        "frames": 61,
+        "inter_frame_ms": {
+          "median": 28.5068,
+          "p95": 30.0117
+        },
+        "schedule_wall_ms": {
+          "median": 24.4333,
+          "p95": 25.5923
+        }
+      },
+      "operational-ui125": {
+        "frames": 61,
+        "inter_frame_ms": {
+          "median": 31.0067,
+          "p95": 33.9203
+        },
+        "schedule_wall_ms": {
+          "median": 26.6202,
+          "p95": 28.7893
+        }
+      },
+      "resized-terrain-only": {
+        "frames": 61,
+        "inter_frame_ms": {
+          "median": 30.78,
+          "p95": 32.6133
+        },
+        "schedule_wall_ms": {
+          "median": 26.5381,
+          "p95": 28.07
+        }
+      },
+      "local-membership": {
+        "frames": 61,
+        "inter_frame_ms": {
+          "median": 28.4222,
+          "p95": 30.0768
+        },
+        "schedule_wall_ms": {
+          "median": 24.1502,
+          "p95": 25.882
+        }
+      },
+      "specimen-ui100": {
+        "frames": 61,
+        "inter_frame_ms": {
+          "median": 31.8362,
+          "p95": 33.763
+        },
+        "schedule_wall_ms": {
+          "median": 26.8942,
+          "p95": 28.7651
+        }
+      },
+      "specimen-ui125": {
+        "frames": 61,
+        "inter_frame_ms": {
+          "median": 30.9786,
+          "p95": 33.2298
+        },
+        "schedule_wall_ms": {
+          "median": 26.3199,
+          "p95": 28.2796
+        }
+      }
+    },
+    "final_tick": 0,
+    "macro_generations": [
+      1
+    ],
+    "micro_generations": [
+      1
+    ],
+    "source_visits_after_initial_settle": 0,
+    "initial_cache_update_us": [
+      346
+    ]
+  },
+  "after": {
+    "stages": {
+      "tactical-paused": {
+        "frames": 61,
+        "inter_frame_ms": {
+          "median": 29.3098,
+          "p95": 32.2468
+        },
+        "schedule_wall_ms": {
+          "median": 25.0601,
+          "p95": 27.6088
+        }
+      },
+      "operational-paused": {
+        "frames": 61,
+        "inter_frame_ms": {
+          "median": 30.345,
+          "p95": 34.0165
+        },
+        "schedule_wall_ms": {
+          "median": 26.2008,
+          "p95": 28.8497
+        }
+      },
+      "pan-away": {
+        "frames": 16,
+        "inter_frame_ms": {
+          "median": 22.637700000000002,
+          "p95": 23.6867
+        },
+        "schedule_wall_ms": {
+          "median": 18.7488,
+          "p95": 20.1178
+        }
+      },
+      "pan-restored": {
+        "frames": 61,
+        "inter_frame_ms": {
+          "median": 35.1257,
+          "p95": 41.8079
+        },
+        "schedule_wall_ms": {
+          "median": 30.8157,
+          "p95": 35.4804
+        }
+      },
+      "tactical-ui125": {
+        "frames": 61,
+        "inter_frame_ms": {
+          "median": 27.6075,
+          "p95": 29.4109
+        },
+        "schedule_wall_ms": {
+          "median": 23.7377,
+          "p95": 25.1515
+        }
+      },
+      "operational-ui125": {
+        "frames": 61,
+        "inter_frame_ms": {
+          "median": 30.4357,
+          "p95": 31.9874
+        },
+        "schedule_wall_ms": {
+          "median": 26.2892,
+          "p95": 27.498
+        }
+      },
+      "resized-terrain-only": {
+        "frames": 61,
+        "inter_frame_ms": {
+          "median": 31.2089,
+          "p95": 33.1464
+        },
+        "schedule_wall_ms": {
+          "median": 26.5596,
+          "p95": 28.8243
+        }
+      },
+      "local-membership": {
+        "frames": 61,
+        "inter_frame_ms": {
+          "median": 28.2638,
+          "p95": 29.9445
+        },
+        "schedule_wall_ms": {
+          "median": 24.041,
+          "p95": 25.5821
+        }
+      },
+      "specimen-ui100": {
+        "frames": 61,
+        "inter_frame_ms": {
+          "median": 30.1864,
+          "p95": 31.7756
+        },
+        "schedule_wall_ms": {
+          "median": 25.8095,
+          "p95": 27.2485
+        }
+      },
+      "specimen-ui125": {
+        "frames": 61,
+        "inter_frame_ms": {
+          "median": 29.3461,
+          "p95": 31.5123
+        },
+        "schedule_wall_ms": {
+          "median": 25.1688,
+          "p95": 26.8198
+        }
+      }
+    },
+    "final_tick": 0,
+    "macro_generations": [
+      1
+    ],
+    "micro_generations": [
+      1
+    ],
+    "source_visits_after_initial_settle": 0,
+    "initial_cache_update_us": [
+      311
+    ]
+  },
+  "interpretation": "Single-pass observations vary by stage: e.g. pan-restored after median/p95 is higher. This is not evidence of a general performance improvement or proof of equal performance. Both runs retain cache generation1 and zero source visits after initial settle."
+}

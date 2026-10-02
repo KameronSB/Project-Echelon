@@ -1,0 +1,22 @@
+   Compiling ech_sim v0.1.0 (E:\Project-Echelon\crates\ech_sim)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 23.89s
+     Running unittests src\lib.rs (target\debug\deps\ech_sim-d482ef66ab2a9f9a.exe)
+
+running 8 tests
+test defensive_encounter::tests::defensive_encounter_italy_v3_replacement_holds_while_original_holder_is_routed ... ignored, requires the existing external Northern Italy V3 package
+test defensive_encounter::tests::defensive_encounter_italy_v3_three_cases_preserve_loaded_geography_and_authority ... ignored, requires the existing external Northern Italy V3 package
+test defensive_encounter::tests::defensive_encounter_manual_movement_is_excluded_from_holder_and_incoming_credit ... ok
+test defensive_encounter::tests::defensive_encounter_reinforcement_has_an_actual_empty_cell_then_physical_arrival ... ok
+test defensive_encounter::tests::defensive_encounter_committed_attack_is_not_available_physical_defence ... ok
+test defensive_encounter::tests::defensive_encounter_overextended_never_counts_one_holder_at_two_physical_positions ... ok
+test defensive_encounter::tests::defensive_encounter_builds_exact_fresh_rosters_commands_and_unchanged_map ... ok
+test defensive_encounter::tests::defensive_encounter_diagnostic_reads_and_tick_batching_preserve_exact_authority ... ok
+
+test result: ok. 6 passed; 0 failed; 2 ignored; 0 measured; 611 filtered out; finished in 0.74s
+
+     Running tests\northern_italy_v3_rivers.rs (target\debug\deps\northern_italy_v3_rivers-c09016e84b651066.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+

@@ -1,0 +1,41 @@
+Direct rustfmt includes: 29
+cargo fmt --all -- --check
+format: exit 0, 1.92s
+rustfmt --edition 2024 --check E:\Project-Echelon\crates\ech_app\src\frontline_authoring_tests.rs E:\Project-Echelon\crates\ech_app\src\frontline_integrity_tests.rs E:\Project-Echelon\crates\ech_app\src\offensive_authoring_tests.rs E:\Project-Echelon\crates\ech_app\src\offensive_observability_tests.rs E:\Project-Echelon\crates\ech_app\src\toolbar_icon_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\army_partition_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\cohesion_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\command_v13_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\defensive_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\enemy_handling_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\fallback_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\fallback_v12_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\first_playable_battle_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\formation_reserve_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\frontage_completion_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\frontage_topology_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\headquarters_stabilisation_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\offensive_attack_override_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\offensive_breakthrough_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\offensive_execution_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\offensive_locality_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\offensive_observation_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\offensive_performance_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\offensive_planner_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\offensive_reserve_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\offensive_v3_sustained_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\operational_ownership_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\physical_frontage_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\unit_duty_tests.rs
+included-format: exit 0, 0.23s
+cargo check --workspace --all-targets
+check: exit 0, 6.41s
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+clippy: exit 0, 7.52s
+cargo test --workspace --all-targets
+workspace-tests: exit 0, 55.59s
+test result: ok. 475 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.91s
+test result: ok. 70 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.48s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test result: ok. 617 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 23.02s
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+cargo test -p ech_sim defensive_encounter -- --nocapture
+encounter-sim: exit 0, 24.94s
+test result: ok. 6 passed; 0 failed; 2 ignored; 0 measured; 611 filtered out; finished in 0.74s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+cargo test -p ech_sim command_authority -- --nocapture
+actor-sim: exit 0, 0.38s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 616 filtered out; finished in 0.02s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+cargo test -p ech_app defensive_encounter -- --nocapture
+encounter-app: exit 0, 1.41s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 471 filtered out; finished in 0.36s
+cargo test -p ech_app defence_ -- --nocapture
+withdrawal-app: exit 0, 1.03s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 470 filtered out; finished in 0.02s
+cargo test -p ech_sim defensive_encounter_italy_v3 -- --ignored --nocapture
+v3-encounter: exit 0, 2.89s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 617 filtered out; finished in 2.52s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+cargo test -p ech_sim --test northern_italy_v3_rivers -- --ignored --nocapture
+v3-rivers: exit 0, 0.58s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+cargo build -p ech_app
+build: exit 0, 14.00s

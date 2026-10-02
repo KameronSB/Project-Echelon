@@ -1,5 +1,12 @@
-//! Retained, bounded macro presence UI. Every action is client-local selection or camera focus.
+//! Compact local formation presences with retained widgets and fixed macro anchors.
+//! Browsing local members never creates a command group.
+use std::collections::BTreeMap;
+
 use crate::{
+    counter_style::{
+        self, CounterContent, CounterSymbol, MAX_COMBAT_ROWS, OPERATIONAL_SIZE, STACK_GAP,
+        spawn_counter,
+    },
     macro_units::{FormationPresence, MacroKey, MacroSummary, MacroUnitCache},
     oob_panel::{BrowserFont, Selection},
     overview::Overview,
@@ -8,13 +15,14 @@ use crate::{
     ui_theme::{OperationalUiTheme, UiPointerSurface, UiScaleContext},
 };
 use bevy::{ecs::system::SystemParam, prelude::*, window::PrimaryWindow};
-use ech_sim::{FactionId, FormationId, UnitId, UnitRole};
+use ech_sim::{CombatProfileId, FactionId, FormationId, FormationKind, UnitId};
 
-const MAX_BADGES: usize = 24;
-const BADGE_SIZE: Vec2 = Vec2::new(184.0, 62.0);
+// Retained world widgets stay bounded; all omitted presence rows remain in the
+// paged browser with exact hidden row/battalion totals.
+const MAX_BADGES: usize = 32;
 const ROWS: usize = 6;
-const PANEL_SIZE: Vec2 = Vec2::new(420.0, 338.0);
-const ROW_TOP: f32 = 110.0;
+const PANEL_SIZE: Vec2 = Vec2::new(440.0, 396.0);
+const ROW_TOP: f32 = 164.0;
 const ROW_HEIGHT: f32 = 28.0;
 
 pub(crate) struct MacroOverviewUiPlugin;
@@ -33,6 +41,7 @@ impl Plugin for MacroOverviewUiPlugin {
                 update
                     .after(bevy::camera::CameraUpdateSystems)
                     .after(crate::overview::OverviewResolved)
+                    .after(crate::units::micro_stacks::MicroCountersResolved)
                     .before(bevy::ui::UiSystems::Layout)
                     .in_set(crate::selection::PointerUiGeometryResolved),
             );
@@ -55,11 +64,17 @@ pub(crate) struct MacroOverviewState {
     tab: Tab,
     page: usize,
     visible: Vec<MacroKey>,
+    /// None browses the entire macro; Some(None) is its unassigned local group.
+    local_filter: Option<Option<FormationId>>,
+    presentations: BTreeMap<(MacroKey, usize), PresenceDisplay>,
+    presentation_generation: Option<u64>,
+    overflow_content: BTreeMap<MacroKey, CounterContent>,
 }
 
 impl MacroOverviewState {
     pub(crate) fn show_macro(&mut self, key: MacroKey) {
         self.active = Some(key);
+        self.local_filter = None;
         self.pinned = true;
         self.open = true;
         self.tab = Tab::Formations;
@@ -90,10 +105,15 @@ enum Widget {
 #[derive(Component)]
 struct MacroUiPart;
 
-#[derive(Clone, Copy, Debug, Component)]
+/// Map counters resolve hits against their current projected rectangles.
+#[derive(Component)]
+pub(crate) struct MacroCounter;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Component)]
 enum Action {
     None,
     Open(MacroKey),
+    LocalPresence(MacroKey, Option<FormationId>),
     SelectFormation(FormationId),
     SelectUnit(UnitId),
     Browse,
@@ -107,8 +127,14 @@ enum Action {
 
 fn setup(mut commands: Commands, theme: Res<OperationalUiTheme>, font: Res<BrowserFont>) {
     for slot in 0..MAX_BADGES {
-        commands.spawn((
-            button(Widget::Badge(slot), &theme, &font),
+        let entity = spawn_counter(&mut commands, OPERATIONAL_SIZE);
+        commands.entity(entity).insert((
+            Widget::Badge(slot),
+            MacroUiPart,
+            MacroCounter,
+            Action::None,
+            Button,
+            crate::ui_theme::UiButtonEnabled(false),
             UiPointerSurface,
             crate::units::CounterLabelObstacle,
             GlobalZIndex(12),
@@ -197,12 +223,18 @@ struct Input<'w, 's> {
     simulation: Res<'w, SimulationResource>,
     cache: Res<'w, MacroUnitCache>,
     keys: Res<'w, ButtonInput<KeyCode>>,
+    mouse: Option<Res<'w, ButtonInput<MouseButton>>>,
     settings: Res<'w, crate::camera::OperationalCameraSettings>,
     cameras: Query<'w, 's, &'static mut Projection, With<Camera3d>>,
     buttons: Query<
         'w,
         's,
-        (&'static Interaction, &'static Action, &'static Visibility),
+        (
+            &'static Interaction,
+            &'static Action,
+            &'static Visibility,
+            Option<&'static MacroCounter>,
+        ),
         Changed<Interaction>,
     >,
 }
@@ -213,22 +245,31 @@ fn interact(
     mut selection: Selection,
     mut overview: ResMut<Overview>,
 ) {
-    if !overview.enabled {
+    if !overview.enabled
+        || input.mouse.as_ref().is_some_and(|mouse| {
+            mouse.pressed(MouseButton::Middle) || mouse.pressed(MouseButton::Right)
+        })
+    {
         return;
     }
-    for (&interaction, &action, visibility) in &input.buttons {
-        if *visibility == Visibility::Hidden {
+    for (&interaction, &action, visibility, counter) in &input.buttons {
+        if counter.is_some() || *visibility == Visibility::Hidden {
             continue;
         }
         if interaction == Interaction::Hovered {
-            if let Action::Open(key) = action
-                && !state.pinned
-                && state.active != Some(key)
-            {
-                state.active = Some(key);
-                state.open = true;
-                state.tab = Tab::Formations;
-                state.page = 0;
+            if !state.pinned {
+                match action {
+                    Action::LocalPresence(key, formation)
+                        if state.active != Some(key) || state.local_filter != Some(formation) =>
+                    {
+                        state.active = Some(key);
+                        state.local_filter = Some(formation);
+                        state.open = true;
+                        state.tab = Tab::Units;
+                        state.page = 0;
+                    }
+                    _ => {}
+                }
             }
             continue;
         }
@@ -239,6 +280,11 @@ fn interact(
             Action::None => {}
             Action::Open(key) => {
                 state.show_macro(key);
+            }
+            Action::LocalPresence(key, formation) => {
+                state.show_macro(key);
+                state.local_filter = Some(formation);
+                state.tab = Tab::Units;
             }
             Action::SelectFormation(id) => {
                 let toggle = input.keys.pressed(KeyCode::ControlLeft)
@@ -258,6 +304,9 @@ fn interact(
             }
             Action::Tab(tab) => {
                 state.tab = tab;
+                if tab != Tab::Units {
+                    state.local_filter = None;
+                }
                 state.page = 0;
                 state.pinned = true;
             }
@@ -309,40 +358,80 @@ impl Region {
             && self.min.y < other.max.y
             && self.max.y > other.min.y
     }
+    fn contains(self, point: Vec2) -> bool {
+        point.cmpge(self.min).all() && point.cmple(self.max).all()
+    }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Entry {
+    Formation(usize),
+    Overflow { rows: usize, battalions: usize },
+}
+
+#[derive(Clone, Copy, Debug)]
 struct Candidate {
     key: MacroKey,
     point: Vec2,
     selected: bool,
+    entry: Entry,
+    slot: usize,
 }
 
-/// Badge placement only considers cached occupied macros and prior UI layout.
+/// Stable local slots are independent of visibility and selection. Overflow
+/// reports both omitted rows and their exact combat-battalion sum.
+fn entries(summary: &MacroSummary) -> Vec<Entry> {
+    let mut result = (0..summary.formations.len().min(MAX_COMBAT_ROWS))
+        .map(Entry::Formation)
+        .collect::<Vec<_>>();
+    let hidden = &summary.formations[summary.formations.len().min(MAX_COMBAT_ROWS)..];
+    if !hidden.is_empty() {
+        result.push(Entry::Overflow {
+            rows: hidden.len(),
+            battalions: hidden
+                .iter()
+                .map(|formation| formation.local_battalions)
+                .sum(),
+        });
+    }
+    result
+}
+
+/// Cull whole widgets at their geographical slots. A selected presence wins
+/// collisions between macro counters, then stable map identity/slot wins. The
+/// winner remains at its own anchor; suppressed entries stay in the browser.
 fn place_badges(
     candidates: &[Candidate],
-    viewport: Vec2,
+    viewport: Region,
     blocked: &[Region],
 ) -> Vec<(Candidate, Region)> {
-    let mut accepted = Vec::new();
-    if viewport.x < BADGE_SIZE.x || viewport.y < BADGE_SIZE.y {
-        return accepted;
-    }
-    for candidate in candidates {
+    let mut ordered = candidates.iter().collect::<Vec<_>>();
+    ordered.sort_by_key(|candidate| (!candidate.selected, candidate.key, candidate.slot));
+    let mut accepted: Vec<(Candidate, Region)> = Vec::new();
+    for candidate in ordered {
         if accepted.len() == MAX_BADGES {
             break;
         }
-        let offset = if candidate.key.faction == FactionId::SideA {
-            -BADGE_SIZE.y - 3.0
+        let x = if candidate.key.faction == FactionId::SideA {
+            -OPERATIONAL_SIZE.x - 3.0
         } else {
             3.0
         };
-        let min = (candidate.point + Vec2::new(-BADGE_SIZE.x * 0.5, offset))
-            .clamp(Vec2::ZERO, viewport - BADGE_SIZE);
-        let region = Region::new(min, BADGE_SIZE);
+        let offset = Vec2::new(
+            x,
+            candidate.slot as f32 * (OPERATIONAL_SIZE.y + STACK_GAP) - 4.0,
+        );
+        let region = Region::new(candidate.point + offset, OPERATIONAL_SIZE);
+        if region.min.x < viewport.min.x
+            || region.min.y < viewport.min.y
+            || region.max.x > viewport.max.x
+            || region.max.y > viewport.max.y
+        {
+            continue;
+        }
         let spaced = Region {
-            min: region.min - Vec2::splat(3.0),
-            max: region.max + Vec2::splat(3.0),
+            min: region.min - Vec2::splat(STACK_GAP * 0.5),
+            max: region.max + Vec2::splat(STACK_GAP * 0.5),
         };
         if blocked.iter().any(|other| spaced.overlaps(*other))
             || accepted.iter().any(|(_, other)| spaced.overlaps(*other))
@@ -351,7 +440,141 @@ fn place_badges(
         }
         accepted.push((*candidate, region));
     }
+    accepted.sort_by_key(|(candidate, _)| (candidate.key, candidate.slot));
     accepted
+}
+
+/// Counts physical battalions once, including both local overflow and collided
+/// entries. A rendered overflow control does not pretend its members are rows.
+fn hidden_presence_counts(
+    cache: &MacroUnitCache,
+    visible: &[MacroKey],
+    badges: &[(Candidate, Region)],
+) -> (usize, usize) {
+    let mut rows = 0;
+    let mut battalions = 0;
+    for key in visible {
+        if let Some(summary) = cache.summaries.get(key) {
+            for (index, formation) in summary.formations.iter().enumerate() {
+                if !badges.iter().any(|(candidate, _)| {
+                    candidate.key == *key && candidate.entry == Entry::Formation(index)
+                }) {
+                    rows += 1;
+                    battalions += formation.local_battalions;
+                }
+            }
+        }
+    }
+    (rows, battalions)
+}
+
+#[derive(Clone)]
+struct PresenceDisplay {
+    content: CounterContent,
+    identity: String,
+    statistics: String,
+    description: String,
+}
+
+fn echelon(kind: FormationKind) -> Option<&'static str> {
+    match kind {
+        FormationKind::BattalionFormation => Some("II"),
+        FormationKind::Regiment => Some("III"),
+        FormationKind::Brigade => Some("X"),
+        FormationKind::Division => Some("XX"),
+        FormationKind::ArmyCorps => Some("XXX"),
+        FormationKind::Army => Some("XXXX"),
+        FormationKind::Force | FormationKind::ArmyGroup | FormationKind::AdHocGroup => None,
+    }
+}
+
+fn presentation(
+    key: MacroKey,
+    presence: &FormationPresence,
+    simulation: &SimulationResource,
+) -> PresenceDisplay {
+    let state = simulation.state();
+    let mut activities = BTreeMap::new();
+    let mut profiles = std::collections::BTreeSet::new();
+    for id in &presence.units {
+        if let Some(unit) = state.unit(*id) {
+            *activities
+                .entry(crate::units::micro_stacks::activity(unit, state))
+                .or_insert(0usize) += 1;
+            profiles.insert(unit.combat_profile_id());
+        }
+    }
+    let activity = if activities.len() == 1 {
+        activities
+            .keys()
+            .next()
+            .map_or("-", |activity| activity.mark())
+    } else {
+        "*"
+    };
+    let readiness = crate::readiness::derive_readiness(state, presence.units.iter().copied());
+    let symbol = if profiles.len() == 1 && profiles.contains(&CombatProfileId::InfantryBattalion) {
+        CounterSymbol::Infantry
+    } else {
+        CounterSymbol::Mixed
+    };
+    let formation = presence.formation.and_then(|id| state.oob().formation(id));
+    let echelon = formation.and_then(|formation| echelon(formation.kind()));
+    let command = formation.map_or_else(
+        || "No common formation".to_owned(),
+        |formation| {
+            state
+                .oob()
+                .effective_parent(formation.id(), state.clock().elapsed())
+                .map_or_else(
+                    || "Independent (no effective parent)".to_owned(),
+                    |parent| compact(parent.technical_label(), 42),
+                )
+        },
+    );
+    let detail = activities
+        .iter()
+        .map(|(activity, count)| format!("{} {}", activity.label(), count))
+        .collect::<Vec<_>>()
+        .join("; ");
+    let basis = if presence.total_battalions.is_some() {
+        "Total: effective on-map BN incl. reserves; HQs excluded."
+    } else {
+        "Total unknown; local on-map BN only. HQs excluded."
+    };
+    PresenceDisplay {
+        content: CounterContent {
+            faction: key.faction,
+            symbol,
+            echelon,
+            count: fraction(presence),
+            activity,
+            bars: Some((
+                f32::from(readiness.personnel_strength_bps) / 10000.0,
+                f32::from(readiness.organisation_bps) / 10000.0,
+            )),
+            selected: false,
+        },
+        identity: format!(
+            "LOCAL {} | {}",
+            formation.map_or("aggregate", |formation| formation.kind().technical_label()),
+            compact(&presence.label, 32),
+        ),
+        statistics: format!(
+            "{} BN | {} | STR {}.{:02}% ORG {}.{:02}%",
+            fraction(presence),
+            if symbol == CounterSymbol::Infantry {
+                "Infantry"
+            } else {
+                "Mixed type"
+            },
+            readiness.personnel_strength_bps / 100,
+            readiness.personnel_strength_bps % 100,
+            readiness.organisation_bps / 100,
+            readiness.organisation_bps % 100,
+        ),
+        description: format!("Effective command: {command}\nActivities: {detail}\n{basis}",),
+    }
 }
 
 fn compact(text: &str, limit: usize) -> String {
@@ -380,27 +603,6 @@ fn fraction(formation: &FormationPresence) -> String {
     }
 }
 
-fn badge_text(key: MacroKey, summary: &MacroSummary, selected: bool) -> String {
-    let mut text = format!(
-        "{} · {} BN · {} HQ{}",
-        key.faction,
-        summary.battalions,
-        summary.headquarters,
-        if selected { " · selected" } else { "" }
-    );
-    for formation in summary.formations.iter().take(2) {
-        text.push_str(&format!(
-            "\n{} {}",
-            compact(&formation.label, 22),
-            fraction(formation)
-        ));
-    }
-    if summary.formations.len() > 2 {
-        text.push_str(&format!("  +{}", summary.formations.len() - 2));
-    }
-    text
-}
-
 fn page_range(count: usize, page: &mut usize) -> std::ops::Range<usize> {
     *page = (*page).min(count.saturating_sub(1) / ROWS);
     let start = *page * ROWS;
@@ -418,9 +620,14 @@ struct View<'w, 's> {
     overview: Res<'w, Overview>,
     selection: Res<'w, crate::selection::MapSelection>,
     formations: Res<'w, crate::operational_ui::FormationSelection>,
+    mouse: Res<'w, ButtonInput<MouseButton>>,
+    hq_hover: Res<'w, crate::units::micro_stacks::MicroCounterHover>,
+    micro_regions: Res<'w, crate::units::micro_stacks::MicroCounterRegions>,
+    battle: Res<'w, crate::combat::CombatPanelState>,
+    tray: Res<'w, crate::selection::StackTrayState>,
 }
 
-type Obstacles<'w, 's> = Query<
+type Surfaces<'w, 's> = Query<
     'w,
     's,
     (
@@ -431,13 +638,12 @@ type Obstacles<'w, 's> = Query<
         &'static Node,
     ),
     (
-        Or<(
-            With<UiPointerSurface>,
-            With<crate::units::CounterLabelObstacle>,
-        )>,
+        With<UiPointerSurface>,
         Without<MacroUiPart>,
+        Without<crate::units::CounterIdentityLabel>,
     ),
 >;
+
 type Widgets<'w, 's> = Query<
     'w,
     's,
@@ -448,6 +654,9 @@ type Widgets<'w, 's> = Query<
         &'static mut BackgroundColor,
         &'static mut BorderColor,
         Option<&'static mut Text>,
+        Option<&'static mut CounterContent>,
+        Option<&'static mut counter_style::CounterAnchor>,
+        Option<&'static Interaction>,
         Option<&'static mut Action>,
         Option<&'static mut crate::ui_theme::UiButtonEnabled>,
     ),
@@ -457,8 +666,9 @@ type Widgets<'w, 's> = Query<
 fn update(
     view: View,
     mut state: ResMut<MacroOverviewState>,
-    obstacles: Obstacles,
     mut widgets: Widgets,
+    surfaces: Surfaces,
+    mut capture: ResMut<crate::ui_theme::UiInputCapture>,
 ) {
     let Some((window, (camera, transform))) =
         view.windows.single().ok().zip(view.cameras.single().ok())
@@ -470,10 +680,96 @@ fn update(
     let panel_left = 408.0_f32.min((viewport.x - PANEL_SIZE.x - 12.0).max(12.0));
     let panel = Region::new(Vec2::new(panel_left, 46.0), PANEL_SIZE);
     let browse = Region::new(Vec2::new(panel_left, 12.0), Vec2::new(310.0, 28.0));
+    let viewport_rect = camera.logical_viewport_rect().unwrap_or(Rect::from_corners(
+        Vec2::ZERO,
+        Vec2::new(window.width(), window.height()),
+    ));
+    let projection_viewport = Region {
+        min: ui.screen_to_ui(viewport_rect.min).unwrap_or(Vec2::ZERO),
+        max: ui.screen_to_ui(viewport_rect.max).unwrap_or(viewport),
+    };
+    if state.presentation_generation != Some(view.cache.generation) || view.simulation.is_changed()
+    {
+        state.presentations.clear();
+        state.overflow_content.clear();
+        for (&key, summary) in &view.cache.summaries {
+            for entry in entries(summary) {
+                if let Entry::Overflow { rows, battalions } = entry {
+                    state.overflow_content.insert(
+                        key,
+                        CounterContent {
+                            faction: key.faction,
+                            symbol: CounterSymbol::Mixed,
+                            echelon: None,
+                            count: format!("+{rows}r/{battalions}b"),
+                            activity: "+",
+                            bars: None,
+                            selected: false,
+                        },
+                    );
+                }
+            }
+            for (index, presence) in summary.formations.iter().enumerate() {
+                state
+                    .presentations
+                    .insert((key, index), presentation(key, presence, &view.simulation));
+            }
+        }
+        state.presentation_generation = Some(view.cache.generation);
+    }
+    let mut candidates = Vec::new();
+    if view.overview.enabled {
+        for (&key, summary) in &view.cache.summaries {
+            let Some(geometry) = view.cache.geometry.get(&key.macro_id) else {
+                continue;
+            };
+            let Ok(projected) = camera.world_to_viewport(transform, geometry.center) else {
+                continue;
+            };
+            let Some(point) = ui.screen_to_ui(projected) else {
+                continue;
+            };
+            if point.x < projection_viewport.min.x
+                || point.y < projection_viewport.min.y
+                || point.x > projection_viewport.max.x
+                || point.y > projection_viewport.max.y
+            {
+                continue;
+            }
+            for (slot, entry) in entries(summary).into_iter().enumerate() {
+                let members: &[FormationPresence] = match entry {
+                    Entry::Formation(index) => &summary.formations[index..=index],
+                    Entry::Overflow { .. } => &summary.formations[MAX_COMBAT_ROWS..],
+                };
+                let selected = members.iter().any(|formation| {
+                    formation
+                        .formation
+                        .is_some_and(|id| view.formations.contains(id))
+                        || view
+                            .selection
+                            .units()
+                            .iter()
+                            .any(|id| formation.units.binary_search(&id).is_ok())
+                });
+                candidates.push(Candidate {
+                    key,
+                    point,
+                    selected,
+                    entry,
+                    slot,
+                });
+            }
+        }
+    }
+    state.visible = candidates.iter().map(|candidate| candidate.key).collect();
+    state.visible.dedup();
+    let mut blocked = vec![browse];
+    if state.open {
+        blocked.push(panel);
+    }
     let pixel_scale = view.scale.0 * window.scale_factor();
-    let mut blocked = obstacles
-        .iter()
-        .filter_map(|(computed, transform, inherited, visibility, node)| {
+    blocked.extend(surfaces.iter().filter_map(
+        |(computed, transform, inherited, visibility, node)| {
             if *visibility == Visibility::Hidden
                 || !inherited.get()
                 || node.display == Display::None
@@ -496,79 +792,76 @@ fn update(
                     .into_iter()
                     .fold(Vec2::splat(f32::NEG_INFINITY), Vec2::max),
             })
-        })
-        .collect::<Vec<_>>();
-    blocked.push(browse);
-    if state.open {
-        blocked.push(panel);
+        },
+    ));
+    blocked.extend(
+        view.micro_regions
+            .hqs
+            .iter()
+            .map(|&(min, max)| Region { min, max }),
+    );
+    if let Some((min, max)) = view.micro_regions.navigation {
+        blocked.push(Region { min, max });
     }
-    let mut candidates = Vec::new();
-    if view.overview.enabled {
-        for (&key, summary) in &view.cache.summaries {
-            let Some(geometry) = view.cache.geometry.get(&key.macro_id) else {
-                continue;
-            };
-            let Ok(projected) = camera.world_to_viewport(transform, geometry.center) else {
-                continue;
-            };
-            let Some(point) = ui.screen_to_ui(projected) else {
-                continue;
-            };
-            let screen_extent = [
-                geometry.minimum,
-                geometry.maximum,
-                Vec2::new(geometry.minimum.x, geometry.maximum.y),
-                Vec2::new(geometry.maximum.x, geometry.minimum.y),
-            ]
-            .into_iter()
-            .filter_map(|corner| {
-                camera
-                    .world_to_viewport(transform, Vec3::new(corner.x, geometry.center.y, corner.y))
-                    .ok()
-            })
-            .filter_map(|corner| ui.screen_to_ui(corner))
-            .fold(
-                Region {
-                    min: point,
-                    max: point,
-                },
-                |mut bounds, corner| {
-                    bounds.min = bounds.min.min(corner);
-                    bounds.max = bounds.max.max(corner);
-                    bounds
-                },
-            );
-            if !screen_extent.overlaps(Region::new(Vec2::ZERO, viewport)) {
-                continue;
-            }
-            let selected = view
-                .selection
-                .units()
+    let badges = place_badges(&candidates, projection_viewport, &blocked);
+    let (hidden_rows, hidden_battalions) =
+        hidden_presence_counts(&view.cache, &state.visible, &badges);
+    let hidden_selected = candidates.iter().any(|candidate| {
+        candidate.selected
+            && !badges
                 .iter()
-                .any(|unit| summary.units.binary_search(&unit).is_ok())
-                || summary
-                    .formations
-                    .iter()
-                    .any(|f| f.formation.is_some_and(|id| view.formations.contains(id)));
-            candidates.push(Candidate {
-                key,
-                point,
-                selected,
-            });
+                .any(|(shown, _)| shown.key == candidate.key && shown.slot == candidate.slot)
+    });
+    let cursor = ui.cursor_to_ui(window.cursor_position());
+    let physical_cursor = window.physical_cursor_position();
+    let panel_hovered = cursor
+        .is_some_and(|cursor| browse.contains(cursor) || (state.open && panel.contains(cursor)))
+        || surfaces
+            .iter()
+            .any(|(computed, transform, inherited, visibility, node)| {
+                *visibility != Visibility::Hidden
+                    && inherited.get()
+                    && node.display != Display::None
+                    && physical_cursor
+                        .is_some_and(|cursor| computed.contains_point(*transform, cursor))
+            })
+        || view.hq_hover.unit.is_some()
+        || view.battle.contains_pointer(window.cursor_position(), ui)
+        || view.tray.blocks_map_pointer(window.cursor_position(), ui);
+    let hovered = if panel_hovered {
+        None
+    } else {
+        cursor.and_then(|cursor| {
+            badges
+                .iter()
+                .rposition(|(_, region)| region.contains(cursor))
+        })
+    };
+    if let Some((candidate, _)) = hovered.and_then(|index| badges.get(index)) {
+        capture.capture_pointer();
+        let pressed = view.mouse.just_pressed(MouseButton::Left)
+            && !view.mouse.pressed(MouseButton::Middle)
+            && !view.mouse.pressed(MouseButton::Right);
+        if pressed || !state.pinned {
+            let filter = match candidate.entry {
+                Entry::Formation(index) => view
+                    .cache
+                    .summaries
+                    .get(&candidate.key)
+                    .and_then(|summary| summary.formations.get(index))
+                    .map(|formation| formation.formation),
+                Entry::Overflow { .. } => None,
+            };
+            if state.active != Some(candidate.key) || state.local_filter != filter {
+                state.page = 0;
+            }
+            state.active = Some(candidate.key);
+            state.local_filter = filter;
+            state.open = true;
+            state.tab = Tab::Units;
+            state.pinned |= pressed;
         }
     }
-    state.visible = candidates.iter().map(|candidate| candidate.key).collect();
-    candidates.sort_by(|a, b| {
-        (!a.selected)
-            .cmp(&!b.selected)
-            .then_with(|| {
-                a.point
-                    .distance_squared(viewport * 0.5)
-                    .total_cmp(&b.point.distance_squared(viewport * 0.5))
-            })
-            .then_with(|| a.key.cmp(&b.key))
-    });
-    let badges = place_badges(&candidates, viewport, &blocked);
     if state
         .active
         .is_some_and(|key| !view.cache.summaries.contains_key(&key))
@@ -580,12 +873,38 @@ fn update(
     let active = state.active.and_then(|key| view.cache.summaries.get(&key));
     let row_count = match state.tab {
         Tab::Formations => active.map_or(0, |summary| summary.formations.len()),
-        Tab::Units => active.map_or(0, |summary| summary.units.len()),
+        Tab::Units => local_units(active, state.local_filter).len(),
         Tab::Macros => state.visible.len(),
     };
     let range = page_range(row_count, &mut state.page);
-    for (widget, mut node, mut visibility, mut background, mut border, text, action, enabled) in
-        &mut widgets
+    let local_display = state
+        .local_filter
+        .and_then(|filter| {
+            active.and_then(|summary| {
+                summary
+                    .formations
+                    .iter()
+                    .position(|presence| presence.formation == filter)
+            })
+        })
+        .and_then(|index| {
+            state
+                .active
+                .and_then(|key| state.presentations.get(&(key, index)))
+        });
+    for (
+        widget,
+        mut node,
+        mut visibility,
+        mut background,
+        mut border,
+        text,
+        counter,
+        anchor,
+        _interaction,
+        action,
+        enabled,
+    ) in &mut widgets
     {
         let mut content = String::new();
         let mut next_action = Action::None;
@@ -596,27 +915,65 @@ fn update(
             Widget::Badge(slot) => {
                 if let Some((candidate, placed)) = badges.get(slot) {
                     region = *placed;
-                    if let Some(summary) = view.cache.summaries.get(&candidate.key) {
-                        content = badge_text(candidate.key, summary, candidate.selected);
+                    if let Some(mut anchor) = anchor {
+                        anchor.set_if_neq(counter_style::CounterAnchor(Some(
+                            candidate.point - region.min,
+                        )));
                     }
-                    next_action = Action::Open(candidate.key);
-                    selected = candidate.selected || state.active == Some(candidate.key);
-                    *border = BorderColor::all(if candidate.key.faction == FactionId::SideA {
-                        Color::srgb(0.35, 0.68, 0.94)
-                    } else {
-                        Color::srgb(0.91, 0.43, 0.33)
-                    });
+                    let next_content = match candidate.entry {
+                        Entry::Formation(index) => {
+                            if let Some(presence) = view
+                                .cache
+                                .summaries
+                                .get(&candidate.key)
+                                .and_then(|summary| summary.formations.get(index))
+                            {
+                                next_action =
+                                    Action::LocalPresence(candidate.key, presence.formation);
+                            }
+                            state
+                                .presentations
+                                .get(&(candidate.key, index))
+                                .map(|display| &display.content)
+                        }
+                        Entry::Overflow { .. } => {
+                            next_action = Action::Open(candidate.key);
+                            state.overflow_content.get(&candidate.key)
+                        }
+                    };
+                    selected = candidate.selected;
+                    if let (Some(mut counter), Some(next_content)) = (counter, next_content) {
+                        // Compare cached content with only the local selection bit masked.
+                        // A camera-only frame does not clone/rebuild display strings.
+                        if !counter.same_summary(next_content) {
+                            *counter = next_content.clone();
+                        }
+                        if counter.selected != selected {
+                            counter.selected = selected;
+                        }
+                    }
+                    *border =
+                        BorderColor::all(counter_style::outline(selected, hovered == Some(slot)));
                 } else {
                     show = false;
                 }
             }
             Widget::Browse => {
                 region = browse;
-                content = format!(
-                    "MACRO UNITS · {} / {} visible · Browse",
-                    badges.len(),
-                    candidates.len()
-                );
+                selected = hidden_selected;
+                content = if hidden_selected {
+                    format!(
+                        "+{} rows/{} BN [selected in browser]",
+                        hidden_rows, hidden_battalions
+                    )
+                } else {
+                    format!(
+                        "LOCAL {} | hidden {} rows / {} BN | Browse",
+                        badges.len(),
+                        hidden_rows,
+                        hidden_battalions
+                    )
+                };
                 next_action = Action::Browse;
             }
             Widget::Panel => {
@@ -627,55 +984,72 @@ fn update(
                 show &= state.open;
                 let (left, top, width, height) = match widget {
                     Widget::Title => {
-                        content = state.active.map_or_else(
-                            || "VISIBLE MACRO PRESENCE".into(),
-                            |key| format!("MACRO {} · Side {}", key.macro_id, key.faction),
+                        content = local_display.map_or_else(
+                            || {
+                                state.active.map_or_else(
+                                    || "VISIBLE MACRO PRESENCE".into(),
+                                    |key| {
+                                        format!(
+                                            "LOCAL | Macro {} | Side {}",
+                                            key.macro_id, key.faction
+                                        )
+                                    },
+                                )
+                            },
+                            |display| display.identity.clone(),
                         );
                         (8., 8., 365., 24.)
                     }
                     Widget::Close => {
                         content = "×".into();
                         next_action = Action::Close;
-                        (380., 8., 28., 24.)
+                        (404., 8., 28., 24.)
                     }
                     Widget::Counts => {
-                        content = active.map_or_else(
+                        content = local_display.map_or_else(
                             || {
-                                format!(
-                                    "{} occupied visible macro/faction summaries",
-                                    candidates.len()
+                                active.map_or_else(
+                                    || {
+                                        format!(
+                                            "{} occupied visible macro/faction summaries",
+                                            state.visible.len()
+                                        )
+                                    },
+                                    |summary| {
+                                        format!(
+                                            "Macro totals: {} combat BN | {} physical HQs",
+                                            summary.battalions, summary.headquarters
+                                        )
+                                    },
                                 )
                             },
-                            |summary| {
-                                format!(
-                                    "{} combat battalions · {} physical HQs",
-                                    summary.battalions, summary.headquarters
-                                )
-                            },
+                            |display| display.statistics.clone(),
                         );
                         (8., 34., 400., 24.)
                     }
                     Widget::Hint => {
-                        content = "Presence = local / current members, including reserves".into();
-                        (8., 60., 400., 22.)
+                        content = local_display.map_or_else(
+                            || "LOCAL fractions: current effective on-map combat BN, including reserves.\nPhysical HQs are separate. Overflow +2r/9b = 2 rows / 9 BN.\nFormations tab explicitly selects the whole formation.".into(),
+                            |display| display.description.clone());
+                        (8., 60., 424., 66.)
                     }
                     Widget::Formations => {
-                        content = "Formations".into();
+                        content = "Whole formations".into();
                         next_action = Action::Tab(Tab::Formations);
                         selected = state.tab == Tab::Formations;
-                        (8., 84., 116., 24.)
+                        (8., 134., 142., 24.)
                     }
                     Widget::Units => {
                         content = "Local units".into();
                         next_action = Action::Tab(Tab::Units);
                         selected = state.tab == Tab::Units;
-                        (130., 84., 116., 24.)
+                        (154., 134., 116., 24.)
                     }
                     Widget::Macros => {
                         content = "Visible macros".into();
                         next_action = Action::Tab(Tab::Macros);
                         selected = state.tab == Tab::Macros;
-                        (252., 84., 156., 24.)
+                        (274., 134., 158., 24.)
                     }
                     Widget::Row(slot) => {
                         if let Some(index) = range.clone().nth(slot) {
@@ -687,7 +1061,7 @@ fn update(
                         (
                             8.,
                             ROW_TOP + slot as f32 * ROW_HEIGHT,
-                            400.,
+                            424.,
                             ROW_HEIGHT - 2.,
                         )
                     }
@@ -696,7 +1070,7 @@ fn update(
                         if state.page > 0 {
                             next_action = Action::Previous;
                         }
-                        (8., 284., 54., 24.)
+                        (8., 348., 54., 24.)
                     }
                     Widget::Page => {
                         content = format!(
@@ -705,28 +1079,28 @@ fn update(
                             range.end,
                             row_count
                         );
-                        (68., 284., 148., 24.)
+                        (68., 348., 148., 24.)
                     }
                     Widget::Next => {
                         content = "Next".into();
                         if range.end < row_count {
                             next_action = Action::Next;
                         }
-                        (220., 284., 54., 24.)
+                        (220., 348., 54., 24.)
                     }
                     Widget::Center => {
                         content = "Center".into();
                         if active.is_some() {
                             next_action = Action::Center;
                         }
-                        (280., 284., 60., 24.)
+                        (280., 348., 60., 24.)
                     }
                     Widget::Zoom => {
                         content = "Zoom in".into();
                         if active.is_some() {
                             next_action = Action::Zoom;
                         }
-                        (346., 284., 62., 24.)
+                        (346., 348., 62., 24.)
                     }
                     _ => {
                         show = false;
@@ -736,26 +1110,46 @@ fn update(
                 region = Region::new(Vec2::new(left, top), Vec2::new(width, height));
             }
         }
-        node.left = px(region.min.x);
-        node.top = px(region.min.y);
-        node.width = px((region.max - region.min).x);
-        node.height = px((region.max - region.min).y);
-        node.display = if show { Display::Flex } else { Display::None };
-        *visibility = if show {
+        if node.left != px(region.min.x) {
+            node.left = px(region.min.x);
+        }
+        if node.top != px(region.min.y) {
+            node.top = px(region.min.y);
+        }
+        if node.width != px((region.max - region.min).x) {
+            node.width = px((region.max - region.min).x);
+        }
+        if node.height != px((region.max - region.min).y) {
+            node.height = px((region.max - region.min).y);
+        }
+        let display = if show { Display::Flex } else { Display::None };
+        if node.display != display {
+            node.display = display;
+        }
+        visibility.set_if_neq(if show {
             Visibility::Inherited
         } else {
             Visibility::Hidden
-        };
-        if let Some(mut text) = text {
+        });
+        if let Some(mut text) = text
+            && text.0 != content
+        {
             text.0 = content;
         }
         if let Some(mut action) = action {
-            *action = next_action;
+            action.set_if_neq(next_action);
         }
         if let Some(mut enabled) = enabled {
-            enabled.0 = show && !matches!(next_action, Action::None);
+            let next_enabled = show && !matches!(next_action, Action::None);
+            if enabled.0 != next_enabled {
+                enabled.0 = next_enabled;
+            }
         }
-        *background = BackgroundColor(if matches!(widget, Widget::Panel) {
+        background.set_if_neq(BackgroundColor(if matches!(widget, Widget::Badge(_)) {
+            // The shared face image owns faction fill; hover/selection remain
+            // independent outlines instead of replacing that identity colour.
+            counter_style::background()
+        } else if matches!(widget, Widget::Panel) {
             view.theme.panel_background
         } else if selected {
             view.theme.selection_highlight
@@ -763,7 +1157,21 @@ fn update(
             view.theme.panel_background
         } else {
             view.theme.button_normal
-        });
+        }));
+    }
+}
+
+fn local_units(summary: Option<&MacroSummary>, filter: Option<Option<FormationId>>) -> &[UnitId] {
+    let Some(summary) = summary else {
+        return &[];
+    };
+    match filter {
+        None => &summary.units,
+        Some(formation) => summary
+            .formations
+            .iter()
+            .find(|presence| presence.formation == formation)
+            .map_or(&[], |presence| presence.units.as_slice()),
     }
 }
 
@@ -778,7 +1186,11 @@ fn row_content(
             .and_then(|summary| summary.formations.get(index))
             .map(|formation| {
                 (
-                    format!("{}  {}", compact(&formation.label, 44), fraction(formation)),
+                    format!(
+                        "Whole: {}  {} local",
+                        compact(&formation.label, 32),
+                        fraction(formation)
+                    ),
                     formation
                         .formation
                         .map_or(Action::None, Action::SelectFormation),
@@ -787,33 +1199,49 @@ fn row_content(
                         .is_some_and(|id| view.formations.contains(id)),
                 )
             }),
-        Tab::Units => active
-            .and_then(|summary| summary.units.get(index))
+        Tab::Units => local_units(active, state.local_filter)
+            .get(index)
             .and_then(|id| view.simulation.unit(*id))
             .map(|unit| {
-                let duty = view.simulation.state().unit_duty(unit.id());
-                let suffix = if unit.role() == UnitRole::Headquarters {
-                    "HQ"
-                } else if duty.is_some_and(|d| d.role == ech_sim::UnitDutyRole::Reserve) {
-                    "BN · reserve"
-                } else {
-                    "BN"
-                };
+                let activity = crate::units::micro_stacks::activity(unit, view.simulation.state());
+                let strength = u32::from(unit.strength().value()) * 100
+                    / u32::from(unit.maximum_strength().value()).max(1);
+                let organisation = u32::from(unit.organisation().value()) * 100
+                    / u32::from(unit.maximum_organisation().value()).max(1);
                 (
-                    format!("{} · {}", compact(unit.technical_label(), 42), suffix),
+                    format!(
+                        "{} | {} | S{} O{}",
+                        compact(unit.technical_label(), 25),
+                        activity.label(),
+                        strength,
+                        organisation
+                    ),
                     Action::SelectUnit(unit.id()),
                     view.selection.units().contains(unit.id()),
                 )
             }),
         Tab::Macros => state.visible.get(index).and_then(|key| {
             view.cache.summaries.get(key).map(|summary| {
+                let selected = summary
+                    .units
+                    .iter()
+                    .any(|id| view.selection.units().contains(*id))
+                    || summary.formations.iter().any(|presence| {
+                        presence
+                            .formation
+                            .is_some_and(|id| view.formations.contains(id))
+                    });
                 (
                     format!(
-                        "{} · {} · {} BN · {} HQ",
-                        key.macro_id, key.faction, summary.battalions, summary.headquarters
+                        "{} | {} | {} BN | {} HQ{}",
+                        key.macro_id,
+                        key.faction,
+                        summary.battalions,
+                        summary.headquarters,
+                        if selected { " [selected]" } else { "" }
                     ),
                     Action::Open(*key),
-                    state.active == Some(*key),
+                    selected || state.active == Some(*key),
                 )
             })
         }),
@@ -827,35 +1255,6 @@ mod tests {
     use crate::macro_units::MacroId;
 
     #[test]
-    fn dense_badges_are_bounded_and_never_overlap_panels_or_each_other() {
-        let candidates = (0..100)
-            .map(|id| Candidate {
-                key: MacroKey {
-                    macro_id: MacroId::Imported(id),
-                    faction: FactionId::SideA,
-                },
-                point: Vec2::new(
-                    (id % 10) as f32 * 200. + 100.,
-                    (id / 10) as f32 * 80. + 100.,
-                ),
-                selected: false,
-            })
-            .collect::<Vec<_>>();
-        let blocked = Region::new(Vec2::ZERO, Vec2::new(400., 900.));
-        let accepted = place_badges(&candidates, Vec2::new(2000., 1000.), &[blocked]);
-        assert_eq!(accepted.len(), MAX_BADGES);
-        for (index, (_, region)) in accepted.iter().enumerate() {
-            assert!(!region.overlaps(blocked));
-            assert!(
-                accepted
-                    .iter()
-                    .skip(index + 1)
-                    .all(|(_, other)| !region.overlaps(*other))
-            );
-        }
-    }
-
-    #[test]
     fn breakdown_paging_covers_every_overflow_row_and_clamps_after_removal() {
         let mut seen = Vec::new();
         for mut page in 0..5 {
@@ -866,6 +1265,93 @@ mod tests {
         assert_eq!(page_range(3, &mut page), 0..3);
         assert_eq!(page, 0);
         assert_eq!(page_range(0, &mut page), 0..0);
+    }
+
+    #[test]
+    fn macro_presence_hover_reports_local_fraction_and_current_command_without_mutation() {
+        let mut state = SimulationResource::provisional().state().clone();
+        let corps = crate::simulation::create_test_corps(&mut state, FactionId::SideA);
+        let formation = state.oob().formation(FormationId::new(110)).unwrap();
+        let presence = FormationPresence {
+            formation: Some(formation.id()),
+            label: formation.technical_label().to_owned(),
+            local_battalions: 2,
+            total_battalions: Some(9),
+            units: vec![UnitId::new(1001), UnitId::new(1002)],
+        };
+        let parent_name = compact(state.oob().formation(corps).unwrap().technical_label(), 42);
+        let simulation = SimulationResource::new(state);
+        let before = simulation.state().clone();
+        let display = presentation(
+            MacroKey {
+                macro_id: MacroId::Imported(7),
+                faction: FactionId::SideA,
+            },
+            &presence,
+            &simulation,
+        );
+        assert_eq!(display.content.count, "2/9");
+        assert_eq!(display.content.echelon, Some("XX"));
+        assert!(display.identity.starts_with("LOCAL Division |"));
+        assert!(display.statistics.contains("2/9 BN"));
+        assert!(display.statistics.contains("STR 100.00% ORG 100.00%"));
+        assert!(display.description.contains(&parent_name));
+        assert!(display.description.contains("Holding 2"));
+        for absent in [
+            "Routed",
+            "Withdrawing",
+            "Attacking",
+            "Defending",
+            "Moving",
+            "Blocked",
+        ] {
+            assert!(!display.description.contains(absent));
+        }
+        assert!(
+            display
+                .description
+                .contains("effective on-map BN incl. reserves")
+        );
+        assert!(display.description.contains("HQs excluded"));
+        assert_eq!(simulation.state(), &before);
+    }
+
+    #[test]
+    fn macro_presence_hover_preserves_unknown_totals_and_independent_identity() {
+        let map = SimulationResource::provisional().state().map().clone();
+        let encounter =
+            ech_sim::build_defensive_encounter(map, ech_sim::DefensiveEncounterCase::Overextended)
+                .unwrap();
+        let simulation = SimulationResource::new(encounter.state);
+        let key = MacroKey {
+            macro_id: MacroId::Imported(7),
+            faction: FactionId::SideA,
+        };
+        let mut presence = FormationPresence {
+            formation: Some(encounter.player_formation),
+            label: "Encounter Regiment".into(),
+            local_battalions: 2,
+            total_battalions: Some(3),
+            units: vec![UnitId::new(1001), UnitId::new(1002)],
+        };
+        let independent = presentation(key, &presence, &simulation);
+        assert_eq!(independent.content.echelon, Some("III"));
+        assert!(independent.identity.starts_with("LOCAL Regiment |"));
+        assert!(
+            independent
+                .description
+                .contains("Independent (no effective parent)")
+        );
+
+        presence.formation = None;
+        presence.total_battalions = None;
+        presence.label = "Unassigned battalions".into();
+        let unknown = presentation(key, &presence, &simulation);
+        assert_eq!(unknown.content.count, "2/?");
+        assert_eq!(unknown.content.echelon, None);
+        assert!(unknown.identity.starts_with("LOCAL aggregate |"));
+        assert!(unknown.description.contains("No common formation"));
+        assert!(unknown.description.contains("Total unknown"));
     }
 
     #[test]
@@ -974,28 +1460,132 @@ mod tests {
     }
 
     #[test]
-    fn compact_fraction_preserves_unknown_denominator_and_limits_formation_badges() {
-        let formation = FormationPresence {
-            formation: Some(FormationId::new(110)),
-            label: "1st Infantry Division".into(),
-            local_battalions: 6,
-            total_battalions: Some(9),
-            units: Vec::new(),
+    fn macro_counter_slots_are_stable_and_offscreen_widgets_are_culled_without_clamping() {
+        let candidate = Candidate {
+            key: MacroKey {
+                macro_id: MacroId::Imported(7),
+                faction: FactionId::SideA,
+            },
+            point: Vec2::new(300., 200.),
+            selected: false,
+            entry: Entry::Formation(0),
+            slot: 0,
         };
-        let mut summary = MacroSummary {
-            battalions: 6,
-            formations: vec![formation.clone(); 5],
+        let viewport = Region::new(Vec2::ZERO, Vec2::new(1000., 800.));
+        let before = place_badges(&[candidate], viewport, &[]);
+        assert_eq!(before.len(), 1);
+        let mut selected = candidate;
+        selected.selected = true;
+        assert_eq!(
+            place_badges(&[selected], viewport, &[])[0].1.min,
+            before[0].1.min
+        );
+        let mut away = candidate;
+        away.point = Vec2::new(-100., 200.);
+        assert!(place_badges(&[away], viewport, &[]).is_empty());
+        assert_eq!(
+            place_badges(&[candidate], viewport, &[])[0].1.min,
+            before[0].1.min
+        );
+    }
+
+    #[test]
+    fn macro_collision_culling_keeps_fixed_slots_selected_priority_and_complete_browser_counts() {
+        let viewport = Region::new(Vec2::ZERO, Vec2::new(1000., 800.));
+        let first = Candidate {
+            key: MacroKey {
+                macro_id: MacroId::Imported(7),
+                faction: FactionId::SideA,
+            },
+            point: Vec2::new(300., 200.),
+            selected: false,
+            entry: Entry::Formation(0),
+            slot: 0,
+        };
+        let mut second = first;
+        second.key.macro_id = MacroId::Imported(8);
+        second.point.x += 6.0;
+        let stable = place_badges(&[second, first], viewport, &[]);
+        assert_eq!(stable.len(), 1);
+        assert_eq!(stable[0].0.key, first.key);
+        second.selected = true;
+        let selected = place_badges(&[first, second], viewport, &[]);
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].0.key, second.key);
+        assert_eq!(
+            selected[0].1.min,
+            place_badges(&[second], viewport, &[])[0].1.min
+        );
+        let blocked = place_badges(&[first, second], viewport, &[selected[0].1]);
+        assert!(blocked.is_empty());
+        let mut cache = MacroUnitCache::default();
+        for key in [first.key, second.key] {
+            cache.summaries.insert(
+                key,
+                MacroSummary {
+                    battalions: 2,
+                    formations: vec![FormationPresence {
+                        formation: Some(FormationId::new(110)),
+                        label: "Test".into(),
+                        local_battalions: 2,
+                        total_battalions: Some(4),
+                        units: vec![],
+                    }],
+                    ..default()
+                },
+            );
+        }
+        assert_eq!(
+            hidden_presence_counts(&cache, &[first.key, second.key], &selected),
+            (1, 2)
+        );
+        assert_eq!(
+            hidden_presence_counts(&cache, &[first.key, second.key], &blocked),
+            (2, 4)
+        );
+        // Returning to the same view restores the same winner and screen slot.
+        assert_eq!(
+            place_badges(&[second, first], viewport, &[])[0].1.min,
+            selected[0].1.min
+        );
+    }
+
+    #[test]
+    fn macro_overflow_counts_rows_and_battalions_and_every_member_remains_accessible() {
+        let formations = (0..5)
+            .map(|index| FormationPresence {
+                formation: Some(FormationId::new(index + 100)),
+                label: format!("Group {index}"),
+                local_battalions: index as usize + 1,
+                total_battalions: Some(9),
+                units: (0..=index)
+                    .map(|unit| UnitId::new(1000 + index * 10 + unit))
+                    .collect(),
+            })
+            .collect::<Vec<_>>();
+        let summary = MacroSummary {
+            battalions: 15,
+            formations,
             ..default()
         };
-        let key = MacroKey {
-            macro_id: MacroId::Imported(7),
-            faction: FactionId::SideA,
-        };
-        let text = badge_text(key, &summary, false);
-        assert!(text.contains("1st Inf Div 6/9"));
-        assert_eq!(text.lines().count(), 3);
-        assert!(text.ends_with("+3"));
-        summary.formations[0].total_battalions = None;
-        assert!(badge_text(key, &summary, false).contains("6/?"));
+        let rows = entries(&summary);
+        assert_eq!(rows.len(), MAX_COMBAT_ROWS + 1);
+        assert_eq!(
+            rows.last(),
+            Some(&Entry::Overflow {
+                rows: 2,
+                battalions: 9
+            })
+        );
+        for formation in &summary.formations {
+            assert_eq!(
+                local_units(Some(&summary), Some(formation.formation)),
+                formation.units
+            );
+        }
+        assert_eq!(fraction(&summary.formations[1]), "2/9");
+        assert!(local_units(Some(&summary), Some(None)).is_empty());
+        assert_eq!(echelon(FormationKind::AdHocGroup), None);
+        assert_eq!(echelon(FormationKind::Division), Some("XX"));
     }
 }

@@ -1,0 +1,26 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.53s
+     Running unittests src\main.rs (target\debug\deps\ech_app-19bfe26071673961.exe)
+
+running 19 tests
+test command_lines::tests::dashed_line_clearances_leave_both_counter_footprints ... ok
+test macro_overview_ui::tests::macro_counter_slots_are_stable_and_offscreen_widgets_are_culled_without_clamping ... ok
+test units::tests::counter_unit_label_truncation_preserves_unicode ... ok
+test units::tests::stacked_counters_share_one_centred_physical_position ... ok
+test movement::tests::ribbon_starts_beyond_counter_and_reuses_join_vertices_without_gaps ... ok
+test command_lines::tests::command_links_are_batched_deterministic_and_trimmed_from_counters ... ok
+test simulation::tests::defensive_encounter_player_commands_reject_opponent_but_sandbox_remains_open ... ok
+test selection::tests::counter_opening_under_cursor_does_not_also_select_a_new_tray_row ... ok
+test clock::tests::defensive_encounter_queue_reports_actor_rejection_without_changing_enemy_orders ... ok
+test session::tests::defensive_encounter_restart_reloads_same_case_without_advancing_old_state ... ok
+test units::tests::grouped_counter_hover_displays_only_its_complete_cached_summary ... ok
+test units::micro_stacks::tests::micro_stack_counter_pool_grows_on_content_changes_and_retains_camera_idle_widgets ... ok
+test units::tests::provisional_counters_use_role_driven_markings ... ok
+test units::tests::micro_counters_are_a_bounded_retained_pool_without_authoritative_units ... ok
+test units::tests::runtime_created_corps_headquarters_gains_a_presentation_counter ... ok
+test counter_style::tests::counter_style_retains_five_nodes_and_image_handle_across_updates ... ok
+test counter_style::tests::counter_readability_readiness_has_two_separated_tracks_and_hq_has_no_bars ... ok
+test counter_style::tests::counter_readability_both_factions_remain_majority_coloured_when_selected_or_depleted ... ok
+test session::tests::defensive_encounter_choices_use_v3_without_fallback ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 464 filtered out; finished in 0.38s
+

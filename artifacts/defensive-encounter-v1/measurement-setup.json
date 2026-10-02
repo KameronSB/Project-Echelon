@@ -1,0 +1,40 @@
+{
+  "machine": {
+    "os": "Windows-10-10.0.19045-SP0",
+    "processor": "AMD64 Family 25 Model 33 Stepping 0, AuthenticAMD",
+    "logical_processors": "24"
+  },
+  "toolchain": {
+    "rustc": "1.98.0 (88d9e12ae 2026-08-18)",
+    "cargo": "1.98.0 (797e8a9bc 2026-08-05)"
+  },
+  "profile": "dev, unoptimized + debuginfo (both binaries)",
+  "map": "map-generation/output/northern-italy-v3 (same package, no terrain regeneration)",
+  "scenarios": [
+    "adequate",
+    "gap",
+    "overextended"
+  ],
+  "ticks_per_case": 600,
+  "repetitions_per_version": 1,
+  "timing": "Instant around advance_one_tick only; excludes observer, CSV writing and invariant validation. No concurrent task-owned Cargo or native app during measured runs.",
+  "baseline_executable": "target/defensive-before/target/debug/examples/defensive_encounter.exe",
+  "after_executable": "target/debug/examples/defensive_encounter.exe",
+  "interpretation": "Representative observed timings; no general performance improvement claimed.",
+  "repository_head": "ada8255915a0dbac28de253e391380e3b4a89570",
+  "baseline_identity": "Source bytes recorded in before/original-source-sha256.json; new harness additions documented separately in before/harness-manifest.json.",
+  "work_window": "Per-tick deltas1..600; builder/setup and tickzero admission work excluded. Tickzero CSV delta is zero and cannot recover setup work.",
+  "executable_sha256": {
+    "baseline_executable": "3d3312597ae5e371833d2383b631d91f33518043734f663b5ab40ae7fdf1b2d7",
+    "after_executable": "571c22168052b13ac74b0bce97fb09a24d88328d93018fde68f78d1f6189a168"
+  },
+  "run_order": [
+    "adequate before",
+    "adequate after",
+    "gap before",
+    "gap after",
+    "overextended before",
+    "overextended after"
+  ],
+  "presentation_label_update": "Both builds use Encounter Regiment. All six final non-timing traces exactly match the earlier measurements, verified by canonical SHA256 after removing tick_us."
+}

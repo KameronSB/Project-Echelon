@@ -721,7 +721,15 @@ fn apply_queued_commands(
                 .map(ech_sim::Unit::id)
                 .collect::<std::collections::BTreeSet<_>>()
         });
-        let result = simulation.apply_command(&command);
+        let result = match simulation.apply_player_command(&command) {
+            Ok(result) => result,
+            Err(rejection) => {
+                outcome.result = None;
+                outcome.authority_rejection = Some(rejection);
+                continue;
+            }
+        };
+        outcome.authority_rejection = None;
         if let Some(invalidations) = invalidations.as_deref_mut() {
             if let Some(before) = units_before {
                 let created = simulation
@@ -961,6 +969,45 @@ mod tests {
         assert!(
             app.world()
                 .resource::<crate::simulation::CommandQueue>()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn defensive_encounter_queue_reports_actor_rejection_without_changing_enemy_orders() {
+        let state = crate::simulation::SimulationResource::provisional()
+            .state()
+            .clone();
+        let mut app = App::new();
+        app.insert_resource(crate::simulation::SimulationResource::for_player(
+            state.clone(),
+            ech_sim::FactionId::SideA,
+        ))
+        .init_resource::<crate::simulation::CommandQueue>()
+        .init_resource::<crate::simulation::CommandOutcome>()
+        .init_resource::<crate::simulation::PresentationInvalidations>()
+        .add_systems(PreUpdate, super::apply_queued_commands);
+        app.world_mut()
+            .resource_mut::<crate::simulation::CommandQueue>()
+            .push(ech_sim::GameCommand::IssueAdvanceTo {
+                unit_id: ech_sim::UnitId::new(2001),
+                destination: ech_core::MicroHexCoord::new(-1, 0),
+                append: false,
+            });
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<crate::simulation::SimulationResource>()
+                .state(),
+            &state
+        );
+        let result = app.world().resource::<crate::simulation::CommandOutcome>();
+        assert!(result.result.is_none());
+        assert!(result.authority_rejection.is_some());
+        assert!(
+            app.world()
+                .resource::<crate::simulation::PresentationInvalidations>()
+                .changed_units()
                 .is_empty()
         );
     }

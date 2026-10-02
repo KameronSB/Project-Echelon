@@ -12,9 +12,16 @@ pub use cohesion::{
     PhysicalFrontagePosition, PhysicalFrontageReason,
 };
 mod combat;
+mod command_authority;
+pub use command_authority::*;
 mod contact;
 mod control;
 mod defensive;
+mod defensive_encounter;
+pub use defensive_encounter::{
+    DefensiveEncounter, DefensiveEncounterCase, DefensiveEncounterObservation,
+    EncounterUnitObservation, build_defensive_encounter, observe_defensive_encounter,
+};
 mod fallback;
 pub use fallback::*;
 mod diagnostics;

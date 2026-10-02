@@ -245,7 +245,7 @@ fn formation_group(state: &GameState, unit: UnitId) -> Option<FormationId> {
         }
         match cursor.kind() {
             FormationKind::Division => return Some(cursor.id()),
-            FormationKind::Brigade | FormationKind::Regiment => {
+            FormationKind::Brigade | FormationKind::Regiment | FormationKind::AdHocGroup => {
                 lower_group = Some(cursor.id());
             }
             _ if cursor.capabilities().can_execute_operations() => fallback = cursor.id(),
@@ -415,6 +415,74 @@ mod tests {
                 .all(|key| key.faction == FactionId::SideA)
         );
         assert_eq!(presence(&cache, 71, 110).total_battalions, Some(9));
+    }
+
+    #[test]
+    fn ad_hoc_effective_parent_has_its_own_local_presence_without_a_fictional_division_or_hq() {
+        let (mut state, imported) = fixture();
+        let group = FormationId::new(90000);
+        let regiment = state
+            .oob()
+            .effective_parent(
+                state
+                    .oob()
+                    .battalion_formation_for_unit(UnitId::new(1010))
+                    .unwrap()
+                    .id(),
+                state.clock().elapsed(),
+            )
+            .unwrap()
+            .id();
+        let hqs = state
+            .units()
+            .filter(|unit| unit.role() == UnitRole::Headquarters)
+            .count();
+        let mut definition = state.oob().definition().clone();
+        definition.formations.push(
+            ech_sim::FormationRecord::new(
+                group,
+                FormationKind::AdHocGroup,
+                FactionId::SideA,
+                "Test independent task force",
+                None,
+                99,
+                None,
+                None,
+                true,
+            )
+            .with_capabilities(ech_sim::FormationCapabilities::INDEPENDENTLY_COMMANDABLE)
+            .with_command_host(FormationId::new(110)),
+        );
+        definition
+            .operational_assignments
+            .push(OperationalAssignment {
+                assignment_id: 90000,
+                assignee: regiment,
+                operational_parent: group,
+                effective_tick: SimTick::ZERO,
+                expiry_tick: None,
+                sequence: 90000,
+            });
+        state.install_order_of_battle(definition).unwrap();
+        let before = state.clone();
+        let mut cache = MacroUnitCache::default();
+        cache.refresh(&state, Some(&imported), CombatVisibilityPolicy::default());
+        let presence = presence(&cache, 888, group.value());
+        assert_eq!(presence.local_battalions, 3);
+        assert_eq!(presence.total_battalions, Some(3));
+        assert_eq!(
+            presence.units,
+            vec![UnitId::new(1010), UnitId::new(1011), UnitId::new(1012)]
+        );
+        assert_eq!(
+            cache
+                .summaries
+                .values()
+                .map(|summary| summary.headquarters)
+                .sum::<usize>(),
+            hqs
+        );
+        assert_eq!(state, before);
     }
 
     #[test]

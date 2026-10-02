@@ -9,6 +9,7 @@ use bevy::{
     prelude::*,
 };
 use ech_core::imported_map::ImportedMap;
+use ech_sim::DefensiveEncounterCase;
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -17,6 +18,12 @@ pub(crate) enum Scenario {
     Italy,
     ItalyCandidate,
     ItalyV3,
+    ItalyV3Defence(DefensiveEncounterCase),
+}
+impl Scenario {
+    fn is_v3(self) -> bool {
+        matches!(self, Self::ItalyV3 | Self::ItalyV3Defence(_))
+    }
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Phase {
@@ -31,6 +38,7 @@ pub(crate) struct Session {
     error: Option<String>,
     dirty: bool,
     direct: bool,
+    active: Option<Scenario>,
 }
 #[derive(Resource, Default)]
 struct Resets(Vec<fn(&mut World)>);
@@ -42,6 +50,8 @@ struct Persistent;
 struct MenuRoot;
 #[derive(Component)]
 struct MenuCamera;
+#[derive(Component)]
+struct EncounterStatus;
 #[derive(Component, Clone, Copy, PartialEq)]
 enum Action {
     Start(Scenario),
@@ -51,12 +61,28 @@ enum Action {
     Cancel,
     Overview,
     TerrainOnly,
+    RestartEncounter,
 }
 #[derive(Resource, Default)]
 pub(crate) struct ImportedTerrain(pub(crate) Option<ImportedMap>);
 
 pub(crate) fn playing(session: Option<Res<Session>>) -> bool {
     session.is_none_or(|s| s.phase == Phase::Playing)
+}
+pub(crate) fn playing_encounter(world: &World) -> bool {
+    world.get_resource::<Session>().is_some_and(|session| {
+        session.phase == Phase::Playing
+            && matches!(session.active, Some(Scenario::ItalyV3Defence(_)))
+    })
+}
+
+pub(crate) fn restart_encounter(world: &mut World) {
+    if let Some(choice @ Scenario::ItalyV3Defence(_)) = world.resource::<Session>().active {
+        let mut session = world.resource_mut::<Session>();
+        session.phase = Phase::Loading(choice, 0);
+        session.error = None;
+        session.dirty = true;
+    }
 }
 /// Tests without a Session retain ordinary Bevy Startup and always-on systems.
 pub(crate) trait SessionAppExt {
@@ -124,6 +150,7 @@ impl Plugin for SessionPlugin {
             error: None,
             dirty: true,
             direct,
+            active: direct.then_some(Scenario::Original),
         })
         .init_resource::<Resets>()
         .init_resource::<ImportedTerrain>()
@@ -136,7 +163,14 @@ impl Plugin for SessionPlugin {
                 .after(crate::ui_theme::route_ui_input)
                 .before(crate::clock::AuthoritativeFrameBoundary),
         )
-        .add_systems(Update, (button_surfaces, refresh_view_labels))
+        .add_systems(
+            Update,
+            (
+                button_surfaces,
+                refresh_view_labels,
+                refresh_encounter_status,
+            ),
+        )
         .add_systems(Last, transition)
         .add_plugins(crate::overview::OverviewPlugin);
         if std::env::var_os("ECH_SCENARIO_PROBE").is_some() {
@@ -152,7 +186,51 @@ fn imported_choice(choice: Option<&str>) -> Option<Scenario> {
         Some("italy") => Some(Scenario::Italy),
         Some("italy-candidate") => Some(Scenario::ItalyCandidate),
         Some("italy-v3") => Some(Scenario::ItalyV3),
+        Some("italy-v3-defence-adequate") => {
+            Some(Scenario::ItalyV3Defence(DefensiveEncounterCase::Adequate))
+        }
+        Some("italy-v3-defence-gap") => Some(Scenario::ItalyV3Defence(
+            DefensiveEncounterCase::Reinforcement,
+        )),
+        Some("italy-v3-defence-overextended") => Some(Scenario::ItalyV3Defence(
+            DefensiveEncounterCase::Overextended,
+        )),
         _ => None,
+    }
+}
+
+fn encounter_status(choice: Scenario, rejected: bool) -> String {
+    let Scenario::ItalyV3Defence(case) = choice else {
+        return String::new();
+    };
+    format!(
+        "Defence: {}\nPlayer: Side A | scripted: Side B{}",
+        case.slug(),
+        if rejected {
+            "\nOrder rejected: outside Side A command authority."
+        } else {
+            ""
+        }
+    )
+}
+
+fn refresh_encounter_status(
+    session: Res<Session>,
+    outcome: Option<Res<crate::simulation::CommandOutcome>>,
+    mut labels: Query<&mut Text, With<EncounterStatus>>,
+) {
+    let Some(choice) = session.active else { return };
+    if !session.is_changed() && outcome.as_ref().is_none_or(|o| !o.is_changed()) {
+        return;
+    }
+    let label = encounter_status(
+        choice,
+        outcome
+            .as_ref()
+            .is_some_and(|o| o.authority_rejection.is_some()),
+    );
+    for mut text in &mut labels {
+        text.0.clone_from(&label);
     }
 }
 
@@ -256,14 +334,14 @@ fn v3_preview_path(argument: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 fn load_scenario(choice: Scenario) -> Result<(SimulationResource, Option<ImportedMap>), String> {
-    if choice == Scenario::ItalyV3
+    if choice.is_v3()
         && let Some(preview) =
             std::env::args().find_map(|a| a.strip_prefix("--v3-preview=").map(str::to_owned))
     {
         return load_scenario_from(choice, &v3_preview_path(&preview)?);
     }
-    if matches!(choice, Scenario::ItalyCandidate | Scenario::ItalyV3) {
-        let (name, directory) = if choice == Scenario::ItalyV3 {
+    if choice == Scenario::ItalyCandidate || choice.is_v3() {
+        let (name, directory) = if choice.is_v3() {
             (
                 "Northern Italy V3",
                 "map-generation/output/northern-italy-v3",
@@ -291,14 +369,17 @@ fn load_scenario_from(
 ) -> Result<(SimulationResource, Option<ImportedMap>), String> {
     match choice {
         Scenario::Original => Ok((SimulationResource::provisional(), None)),
-        Scenario::Italy | Scenario::ItalyCandidate | Scenario::ItalyV3 => {
+        Scenario::Italy
+        | Scenario::ItalyCandidate
+        | Scenario::ItalyV3
+        | Scenario::ItalyV3Defence(_) => {
             let data = ImportedMap::load(path)?;
             if choice == Scenario::ItalyCandidate
                 && data.metadata["candidate"]["schema_version"] != 1
             {
                 return Err("selected map is not a validated Northern Italy candidate".into());
             }
-            if choice == Scenario::ItalyV3
+            if choice.is_v3()
                 && (data.metadata["candidate"]["scenario_version"] != 3
                     || data
                         .candidate_data
@@ -310,7 +391,7 @@ fn load_scenario_from(
                     "selected map is not a validated Northern Italy V3 map with places".into(),
                 );
             }
-            if choice == Scenario::ItalyV3 {
+            if choice.is_v3() {
                 let directory = path.canonicalize().map_err(|error| {
                     format!("Cannot resolve loaded V3 asset directory: {error}")
                 })?;
@@ -329,8 +410,13 @@ fn load_scenario_from(
                     manifest["checksums_sha256"]["candidate-places.json"],
                 );
             }
-            let state = ech_sim::build_northern_italy_scenario(data.map.clone())?;
-            Ok((SimulationResource::new(state), Some(data)))
+            let simulation = if let Scenario::ItalyV3Defence(case) = choice {
+                let encounter = ech_sim::build_defensive_encounter(data.map.clone(), case)?;
+                SimulationResource::for_player(encounter.state, ech_sim::FactionId::SideA)
+            } else {
+                SimulationResource::new(ech_sim::build_northern_italy_scenario(data.map.clone())?)
+            };
+            Ok((simulation, Some(data)))
         }
     }
 }
@@ -380,7 +466,10 @@ fn finish_load(
             world.insert_resource(ImportedTerrain(import));
             if matches!(
                 choice,
-                Scenario::Italy | Scenario::ItalyCandidate | Scenario::ItalyV3
+                Scenario::Italy
+                    | Scenario::ItalyCandidate
+                    | Scenario::ItalyV3
+                    | Scenario::ItalyV3Defence(_)
             ) {
                 let mut camera = world.resource_mut::<crate::camera::OperationalCameraSettings>();
                 camera.initial_yaw = -std::f32::consts::FRAC_PI_2;
@@ -388,7 +477,11 @@ fn finish_load(
                 camera.minimum_camera_height = 4.4;
             }
             world.run_schedule(SessionSetup);
+            if matches!(choice, Scenario::ItalyV3Defence(_)) {
+                focus_encounter(world);
+            }
             world.resource_mut::<Session>().phase = Phase::Playing;
+            world.resource_mut::<Session>().active = Some(choice);
             world.resource_mut::<Session>().error = None;
         }
         Err(error) => {
@@ -400,6 +493,42 @@ fn finish_load(
     world.resource_mut::<ButtonInput<MouseButton>>().reset_all();
     world.resource_mut::<ButtonInput<KeyCode>>().reset_all();
     world.resource_mut::<Session>().dirty = true;
+}
+
+fn focus_encounter(world: &mut World) {
+    let context = {
+        let simulation = world.resource::<SimulationResource>();
+        simulation
+            .state()
+            .front_line_orders()
+            .find(|line| line.owning_faction() == ech_sim::FactionId::SideA)
+            .and_then(|line| {
+                let cell = line.edges().get(line.edges().len() / 2)?.friendly();
+                let ground = crate::map_layout::micro_hex_center_xz(cell);
+                let height =
+                    crate::terrain::elevation_to_world_height(simulation.tile(cell)?.elevation());
+                Some((
+                    line.id(),
+                    line.commanding_formation(),
+                    Vec3::new(ground.x, height, ground.y),
+                ))
+            })
+    };
+    if let Some((source, owner, target)) = context {
+        world
+            .resource_mut::<crate::operational_ui::FormationSelection>()
+            .select(owner);
+        world
+            .resource_mut::<crate::operational_ui::InspectorState>()
+            .focus_formation();
+        world
+            .resource_mut::<crate::frontline::FrontLineToolState>()
+            .select_order(Some(source));
+        world
+            .resource_mut::<crate::toolbar::ToolbarState>()
+            .activate(crate::toolbar::ToolbarContext::FormationSelection);
+        world.resource_mut::<crate::camera::CameraFocusRequest>().0 = Some(target);
+    }
 }
 fn interact(world: &mut World) {
     let mut actions = world
@@ -442,6 +571,9 @@ fn interact(world: &mut World) {
                 s.phase = Phase::Confirm;
                 s.dirty = true;
             }
+            (Phase::Playing, Action::RestartEncounter) => {
+                restart_encounter(world);
+            }
             (Phase::Confirm, Action::Cancel) => {
                 let mut s = world.resource_mut::<Session>();
                 s.phase = Phase::Playing;
@@ -451,6 +583,7 @@ fn interact(world: &mut World) {
                 clear_battle(world);
                 let mut s = world.resource_mut::<Session>();
                 s.phase = Phase::Menu;
+                s.active = None;
                 s.dirty = true;
             }
             (Phase::Playing, Action::Overview) => {
@@ -484,6 +617,7 @@ fn rebuild_ui(world: &mut World) {
     }
     let phase = world.resource::<Session>().phase;
     let error = world.resource::<Session>().error.clone();
+    let active = world.resource::<Session>().active;
     let camera = world
         .query_filtered::<(Entity, &mut Camera), With<MenuCamera>>()
         .iter_mut(world)
@@ -543,6 +677,7 @@ fn rebuild_ui(world: &mut World) {
             ))
             .id();
         world.entity_mut(root).add_child(e);
+        e
     };
     if !playing {
         add_text("PROJECT ECHELON".into(), 32.0);
@@ -567,11 +702,17 @@ fn rebuild_ui(world: &mut World) {
             buttons.push(("Northern Italy — Experimental\nV2 hybrid terrain + fitted river edges · local battle\nNot verified for 1935".to_owned(),Action::Start(Scenario::Italy)));
             buttons.push(("Northern Italy V3\nExperimental urban preset · city and lake names\nHybrid terrain + rivers · population: 2020 unscaled".to_owned(),Action::Start(Scenario::ItalyV3)));
             buttons.push(("Quit".into(), Action::Quit));
+            buttons.insert(buttons.len() - 1, (
+                "Northern Italy V3 | Defensive encounter\nSide A defends against a limited scripted attack".into(),
+                Action::Start(Scenario::ItalyV3Defence(DefensiveEncounterCase::Adequate)),
+            ));
         }
-        Phase::Loading(..) => add_text(
-            "Loading scenario… validating terrain and preparing formations.".into(),
-            18.0,
-        ),
+        Phase::Loading(..) => {
+            add_text(
+                "Loading scenario… validating terrain and preparing formations.".into(),
+                18.0,
+            );
+        }
         Phase::Confirm => {
             add_text(
                 "Return to Menu? The current battle will be discarded.".into(),
@@ -581,6 +722,14 @@ fn rebuild_ui(world: &mut World) {
             buttons.push(("Continue battle".into(), Action::Cancel));
         }
         Phase::Playing => {
+            if let Some(choice @ Scenario::ItalyV3Defence(_)) = active {
+                let label = add_text(encounter_status(choice, false), 13.0);
+                world.entity_mut(label).insert(EncounterStatus);
+                buttons.push((
+                    "Restart encounter (discard current)".into(),
+                    Action::RestartEncounter,
+                ));
+            }
             buttons.push(("Return to Menu [Esc]".into(), Action::Return));
             let view = world.resource::<crate::overview::Overview>();
             buttons.push((view.label().into(), Action::Overview));
@@ -813,6 +962,52 @@ fn button_surfaces(
 mod tests {
     use super::*;
     #[test]
+    fn defensive_encounter_choices_use_v3_without_fallback() {
+        for case in DefensiveEncounterCase::ALL {
+            let choice =
+                imported_choice(Some(&format!("italy-v3-defence-{}", case.slug()))).unwrap();
+            assert_eq!(choice, Scenario::ItalyV3Defence(case));
+            assert!(choice.is_v3());
+            let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../assets/scenarios/northern_italy");
+            assert!(
+                load_scenario_from(choice, &directory)
+                    .err()
+                    .unwrap()
+                    .contains("not a validated Northern Italy V3")
+            );
+        }
+    }
+
+    #[test]
+    fn defensive_encounter_restart_reloads_same_case_without_advancing_old_state() {
+        let choice = Scenario::ItalyV3Defence(DefensiveEncounterCase::Reinforcement);
+        let mut app = App::new();
+        app.insert_resource(Session {
+            phase: Phase::Playing,
+            error: None,
+            dirty: false,
+            direct: false,
+            active: Some(choice),
+        })
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<ButtonInput<MouseButton>>()
+        .insert_resource(SimulationResource::provisional());
+        let before = app.world().resource::<SimulationResource>().state().clone();
+        app.world_mut()
+            .spawn((Interaction::Pressed, Action::RestartEncounter));
+        interact(app.world_mut());
+        assert_eq!(
+            app.world().resource::<Session>().phase,
+            Phase::Loading(choice, 0)
+        );
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
+    }
+
+    #[test]
     fn preview_paths_cannot_escape_generated_output() {
         for path in [
             "assets/scenarios/northern_italy",
@@ -837,6 +1032,7 @@ mod tests {
             error: None,
             dirty: true,
             direct: false,
+            active: None,
         })
         .init_resource::<OperationalUiTheme>()
         .insert_resource(crate::oob_panel::BrowserFont(Handle::default()));
@@ -877,6 +1073,7 @@ mod tests {
             error: None,
             dirty: false,
             direct: true,
+            active: Some(Scenario::Original),
         })
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<ButtonInput<MouseButton>>()
@@ -912,6 +1109,7 @@ mod tests {
             error: None,
             dirty: false,
             direct: false,
+            active: None,
         })
         .init_resource::<Resets>()
         .init_resource::<ImportedTerrain>()
@@ -981,6 +1179,7 @@ mod tests {
             error: None,
             dirty: false,
             direct: false,
+            active: None,
         })
         .init_resource::<Resets>()
         .init_resource::<ImportedTerrain>()
@@ -1037,6 +1236,7 @@ mod tests {
             error: None,
             dirty: false,
             direct: false,
+            active: None,
         })
         .init_resource::<Sentinel>();
         app.add_session_systems(Update, |mut s: ResMut<Sentinel>| s.0 += 1);

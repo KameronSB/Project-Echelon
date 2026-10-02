@@ -510,7 +510,7 @@ fn fallback_new_player_offensive_wakes_an_already_executing_plan() {
 }
 
 #[test]
-fn fallback_automatic_gate_is_retained_shallow_and_hold_never_creates_a_plan() {
+fn fallback_automatic_gate_requires_explicit_local_withdrawal_permission() {
     let mut state = corps_line_state();
     let result = state.apply_command(&GameCommand::CreateFrontLineOrder {
         issuing_faction: FactionId::SideA,
@@ -559,6 +559,25 @@ fn fallback_automatic_gate_is_retained_shallow_and_hold_never_creates_a_plan() {
     state.consider_automatic_fallback(&record, &topology, 100);
     assert!(state.fallback_for_source(source).is_none());
     record.intent.policy = crate::DefensivePolicy::PreserveLine;
+    state.consider_automatic_fallback(&record, &topology, 100);
+    assert!(
+        state.fallback_for_source(source).is_none(),
+        "PreserveLine does not authorise automatic withdrawal"
+    );
+    let intent = crate::DefensiveIntent {
+        policy: crate::DefensivePolicy::AllowLocalWithdrawal,
+        ..record.intent
+    };
+    let result = state.apply_command(&GameCommand::SetDefensiveIntent {
+        issuing_faction: FactionId::SideA,
+        source,
+        intent: Some(intent),
+    });
+    assert_eq!(
+        result,
+        CommandResult::Defensive(crate::DefensiveCommandResult::Updated(source))
+    );
+    record.intent = state.defensive_operation(source).unwrap().intent;
     state.consider_automatic_fallback(&record, &topology, 100);
     let plan = state.fallback_for_source(source).unwrap();
     assert!(plan.automatic);
@@ -649,6 +668,19 @@ fn defensive_legacy_serialized_intent_migrates_to_hold() {
     assert_eq!(intent.policy, crate::DefensivePolicy::Hold);
     assert_eq!(
         crate::DefensiveIntent::default().policy,
+        crate::DefensivePolicy::PreserveLine
+    );
+    let explicit = crate::DefensiveIntent {
+        policy: crate::DefensivePolicy::AllowLocalWithdrawal,
+        ..Default::default()
+    };
+    let encoded = serde_json::to_string(&explicit).unwrap();
+    assert_eq!(
+        serde_json::from_str::<crate::DefensiveIntent>(&encoded).unwrap(),
+        explicit
+    );
+    assert_eq!(
+        serde_json::from_str::<crate::DefensivePolicy>(r#""PreserveLine""#).unwrap(),
         crate::DefensivePolicy::PreserveLine
     );
 }

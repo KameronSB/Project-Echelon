@@ -1,0 +1,12 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.59s
+     Running unittests src\main.rs (target\debug\deps\ech_app-19bfe26071673961.exe)
+
+running 5 tests
+test defensive::tests::defence_panel_scaled_pointer_region_matches_rendered_bounds ... ok
+test defensive::tests::defence_source_resolves_from_formation_and_hq_without_frontline_selection ... ok
+test defensive::tests::defence_fallback_authoring_is_loop_erased_and_mouse_confirm_uses_authoritative_owner ... ok
+test defensive::tests::defence_withdrawal_permission_is_an_explicit_mouse_command ... ok
+test defensive::tests::defence_mouse_buttons_queue_commands_and_preserve_paused_authority_until_applied ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 470 filtered out; finished in 0.02s
+

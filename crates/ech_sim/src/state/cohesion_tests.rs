@@ -312,7 +312,65 @@ fn cohesion_blocked_reinforcement_is_not_reported_as_reachable_coverage() {
         .unwrap()
         .set_status(crate::OrderStatus::Blocked);
     assert_eq!(incoming(&state), 0);
+    let physical = state.physical_frontage_observation(source).unwrap();
+    let position = physical
+        .positions
+        .iter()
+        .find(|p| p.coordinate == target)
+        .unwrap();
+    assert_eq!(
+        position.incoming, None,
+        "blocked reinforcement is not physically incoming: {position:?}"
+    );
+    assert_eq!(
+        position.reason,
+        Some(crate::PhysicalFrontageReason::BlockedIncoming)
+    );
     assert_eq!(state.validate_movement_order_index(), Ok(()));
+}
+
+#[test]
+fn cohesion_bounded_response_failure_does_not_prove_no_route() {
+    let (mut state, source) = cohesion_fixture();
+    let record = state.defensive_operation(source).unwrap().clone();
+    let (&unit, duty) = record.coverage_assignments.iter().next().unwrap();
+    let target = duty.target;
+    let rear = MicroHexCoord::new(-5, 4);
+    let origin = state.unit(unit).unwrap().position();
+    for cell in origin.line_to(rear).skip(1) {
+        let from = state.unit(unit).unwrap().position();
+        state
+            .enter_unit_coordinate(unit, from, cell, UnitEntryCause::FrontlineDeployment)
+            .unwrap();
+    }
+    let budget = record.intent.posture.rules().route_horizon_ticks;
+    assert_eq!(budget, 32);
+    assert!(matches!(
+        crate::movement::plan_friendly_route_from(
+            &state,
+            unit,
+            rear,
+            target,
+            crate::TravelTicks::new(u64::from(budget))
+        ),
+        Ok(crate::RoutePlan::Unreachable { .. })
+    ));
+    let Ok(crate::RoutePlan::Found(route)) = crate::movement::plan_friendly_route_from(
+        &state,
+        unit,
+        rear,
+        target,
+        crate::TravelTicks::new(160),
+    ) else {
+        panic!("larger finite horizon proves a route exists");
+    };
+    assert!(route.total_duration().value() > u64::from(budget));
+    let before = state.clone();
+    assert!(!state.defensive_move(&record, unit, target));
+    assert_eq!(
+        state, before,
+        "failed bounded search does not change orders or authority"
+    );
 }
 
 #[test]

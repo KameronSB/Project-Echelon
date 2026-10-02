@@ -1,0 +1,13 @@
+{
+  "added_harness_files": {
+    "crates/ech_sim/src/defensive_encounter.rs": "41e2cdbfc2de7b95ef4f72bd12c76e14a374ef1a4eac410db175519482d35a63",
+    "crates/ech_sim/src/defensive_encounter/tests.rs": "19d31e37bc138f8e8dfb63ac0bba9d17e5a69a5680689ad5cc461a9f625bd8d0",
+    "crates/ech_sim/examples/defensive_encounter.rs": "3a39c750fc84766416ec97c08fbac915ecdc868322111887c302d35a9547c4b0",
+    "crates/ech_sim/src/command_authority.rs": "b8620b68454e8958614b786bfc16a800a2a145aee0bd3e4b369ad7a6fa6c9d31"
+  },
+  "modified_original_files": [
+    "crates/ech_sim/src/lib.rs"
+  ],
+  "modification": "lib.rs appends only module declarations and public re-exports for the identical new encounter and command-authority harness. Existing defensive source is untouched.",
+  "presentation_label_update": "The added encounter label was shortened to Encounter Regiment in both builds before final paired rerun; no original baseline simulation source changed."
+}

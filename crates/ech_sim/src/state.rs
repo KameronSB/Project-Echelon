@@ -4722,13 +4722,13 @@ impl GameState {
             .iter()
             .map(|a| a.unit_id())
             .collect::<BTreeSet<_>>();
-        let mut attempted_routes = BTreeSet::new();
+        let mut attempted_destinations = BTreeMap::<UnitId, BTreeSet<MicroHexCoord>>::new();
         for (
             stage,
             (unit_index, ready_count, unit_id, old_position_index, sector_start, sector_end),
         ) in work
         {
-            if assigned_ids.contains(&unit_id) || attempted_routes.contains(&unit_id) {
+            if assigned_ids.contains(&unit_id) {
                 continue;
             }
             if sector_start >= sector_end {
@@ -4750,10 +4750,13 @@ impl GameState {
                 maximum_capacity,
                 FRONT_LINE_ROUTE_CANDIDATE_LIMIT,
             );
-            // A subordinate preference is not an authority boundary. Borrow only
-            // within the unit's committed component after its own span is full.
+            let tried = attempted_destinations.get(&unit_id);
+            // A subordinate preference is not an authority boundary. The second
+            // bounded stage may use another position in the same committed
+            // component when preferred slots are full or their routes failed.
+            // Never repeat a destination or borrow unrelated responsibility.
             if stage % 2 == 1
-                && candidates.is_empty()
+                && (candidates.is_empty() || tried.is_some())
                 && let Some(component) = self.committed_frontage_topology(order_id).and_then(|t| {
                     t.responsibilities
                         .get(&unit_id)
@@ -4766,8 +4769,16 @@ impl GameState {
                     .filter_map(|p| position_indices.get(&p).copied())
                     .collect::<BTreeSet<_>>();
                 if let (Some(first), Some(last)) = (scope.first(), scope.last()) {
+                    let untried_slots = slots
+                        .iter()
+                        .filter(|(_, slot)| scope.contains(&slot.position_index))
+                        .filter(|(_, slot)| {
+                            tried.is_none_or(|tried| !tried.contains(&slot.coordinate))
+                        })
+                        .map(|(key, slot)| (*key, *slot))
+                        .collect::<BTreeMap<_, _>>();
                     candidates = bounded_front_line_slot_candidates(
-                        &slots,
+                        &untried_slots,
                         ideal.clamp(*first, *last),
                         *first,
                         last + 1,
@@ -4776,6 +4787,8 @@ impl GameState {
                     );
                 }
             }
+            candidates
+                .retain(|(_, slot)| tried.is_none_or(|tried| !tried.contains(&slot.coordinate)));
             if candidates.is_empty() {
                 occupancy_dependencies.extend(positions[sector_start..sector_end].iter().copied());
                 continue;
@@ -4785,7 +4798,9 @@ impl GameState {
                 .get(&unit_id)
                 .and_then(|unit| position_indices.get(&unit.position()).copied())
                 .filter(|position_index| {
-                    *position_index >= sector_start && *position_index < sector_end
+                    *position_index >= sector_start
+                        && *position_index < sector_end
+                        && tried.is_none_or(|tried| !tried.contains(&positions[*position_index]))
                 })
                 && !candidates
                     .iter()
@@ -4799,6 +4814,7 @@ impl GameState {
                 candidates.push(current_slot);
             }
             if let Some(old_position_index) = old_position_index
+                && tried.is_none_or(|tried| !tried.contains(&positions[old_position_index]))
                 && !candidates
                     .iter()
                     .any(|(_, slot)| slot.position_index == old_position_index)
@@ -4814,7 +4830,10 @@ impl GameState {
                 .iter()
                 .map(|(_, slot)| slot.coordinate)
                 .collect::<Vec<_>>();
-            attempted_routes.insert(unit_id);
+            attempted_destinations
+                .entry(unit_id)
+                .or_default()
+                .extend(destinations.iter().copied());
             self.record_work(crate::WorkMetric::FrontLineRoutes, 1);
             #[cfg(test)]
             {
@@ -4869,6 +4888,7 @@ impl GameState {
         }
         assignments.sort_unstable_by_key(|assignment| assignment.unit_id());
         occupancy_dependencies.extend(assignments.iter().map(|assignment| assignment.target()));
+        route_waiting_unit_ids.retain(|unit| !assigned_ids.contains(unit));
         route_waiting_unit_ids.sort_unstable();
         route_waiting_unit_ids.dedup();
         self.set_front_line_occupancy_dependencies(order_id, occupancy_dependencies);

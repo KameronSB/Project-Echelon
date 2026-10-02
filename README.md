@@ -45,11 +45,19 @@ retaining the main objective. See the [V1.2 guide and completion report](docs/op
 Defensive Operations V1.1 adds a mouse-driven panel for selected formations,
 HQs and frontlines. New interactively authored frontage uses Standard Defence:
 Balanced posture, Auto reserve, counterattacks allowed and Preserve Line.
-Hold prevents automatic fallback; explicit parent-owned fallback lines move
+Hold and Preserve Line prevent automatic fallback. The explicit **Allow local
+withdrawal** policy permits the existing bounded fallback planner; authored fallback lines move
 participants in physical waves. Local continuity warnings are geometric, not
 supply isolation. See the [V1.1 guide and completion report](docs/defensive-operations-v1.1.md).
 F5-F9 remain optional development shortcuts. Commands apply while paused;
 movement and planning require the simulation clock to run.
+
+For a repeatable defensive encounter on the existing Northern Italy V3 package:
+`cargo run -p ech_app -- --scenario=italy-v3-defence-adequate`.
+Use `italy-v3-defence-gap` or `italy-v3-defence-overextended` for reachable
+reinforcement and insufficient-force cases. Each starts paused with Side A under
+player control and a finite ordinary-command Side B opening. **Restart encounter**
+restores the same initial state. See [encounter semantics, traces and verification](docs/defensive-encounter-v1.md).
 
 Frontage Topology V1 derives ordinary open fronts, inland closed contact cycles,
 and open containment anchored to the playable-map boundary from one authored

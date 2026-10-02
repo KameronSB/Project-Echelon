@@ -405,16 +405,16 @@ impl ContextualOrderFeedback {
 }
 
 #[derive(SystemParam)]
-struct SelectionContext<'w> {
-    formations: Option<ResMut<'w, crate::operational_ui::FormationSelection>>,
-    front_line: Option<ResMut<'w, crate::frontline::FrontLineToolState>>,
-    combat: Option<ResMut<'w, crate::combat::CombatPanelState>>,
+pub(crate) struct SelectionContext<'w> {
+    pub(crate) formations: Option<ResMut<'w, crate::operational_ui::FormationSelection>>,
+    pub(crate) front_line: Option<ResMut<'w, crate::frontline::FrontLineToolState>>,
+    pub(crate) combat: Option<ResMut<'w, crate::combat::CombatPanelState>>,
     toolbar: Option<ResMut<'w, crate::toolbar::ToolbarState>>,
     map_tool: Option<ResMut<'w, crate::toolbar::ActiveMapTool>>,
 }
 
 impl SelectionContext<'_> {
-    fn activate_unit_selection(&mut self, has_units: bool) {
+    pub(crate) fn activate_unit_selection(&mut self, has_units: bool) {
         if let Some(formations) = self.formations.as_deref_mut() {
             formations.clear();
         }
@@ -437,7 +437,7 @@ impl SelectionContext<'_> {
         }
     }
 
-    fn activate_hq_selection(&mut self, preserve_front_line: bool) {
+    pub(crate) fn activate_hq_selection(&mut self, preserve_front_line: bool) {
         if !preserve_front_line && let Some(front_line) = self.front_line.as_deref_mut() {
             front_line.cancel();
             front_line.select_order(None);

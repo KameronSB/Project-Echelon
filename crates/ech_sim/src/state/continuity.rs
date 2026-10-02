@@ -190,7 +190,7 @@ impl GameState {
         topology: &crate::EffectiveFrontageTopology,
         now: u64,
     ) {
-        if record.intent.policy != DefensivePolicy::PreserveLine
+        if record.intent.policy != DefensivePolicy::AllowLocalWithdrawal
             || self.fallback_for_source(record.source).is_some()
             || self.player_offensive_reserves(record.source)
             || !record.active_responses.is_empty()

@@ -26,6 +26,7 @@ pub(crate) struct SimulationMapBounds {
 pub(crate) struct SimulationResource {
     state: GameState,
     map_bounds: Option<SimulationMapBounds>,
+    player_faction: Option<FactionId>,
 }
 
 impl SimulationResource {
@@ -39,7 +40,29 @@ impl SimulationResource {
 
     pub(crate) fn new(state: GameState) -> Self {
         let map_bounds = simulation_map_bounds(&state);
-        Self { state, map_bounds }
+        Self {
+            state,
+            map_bounds,
+            player_faction: None,
+        }
+    }
+
+    /// Opt-in encounters have a player actor; the ordinary sandbox stays open.
+    pub(crate) fn for_player(state: GameState, faction: FactionId) -> Self {
+        Self {
+            player_faction: Some(faction),
+            ..Self::new(state)
+        }
+    }
+
+    pub(crate) fn apply_player_command(
+        &mut self,
+        command: &GameCommand,
+    ) -> Result<CommandResult, ech_sim::CommandAuthorityRejection> {
+        match self.player_faction {
+            Some(faction) => self.state.apply_faction_command(faction, command),
+            None => Ok(self.state.apply_command(command)),
+        }
     }
 
     pub(crate) const fn state(&self) -> &GameState {
@@ -144,6 +167,7 @@ impl CommandQueue {
 #[derive(Resource, Default, Clone, Debug)]
 pub(crate) struct CommandOutcome {
     pub(crate) result: Option<CommandResult>,
+    pub(crate) authority_rejection: Option<ech_sim::CommandAuthorityRejection>,
 }
 
 fn simulation_map_bounds(state: &GameState) -> Option<SimulationMapBounds> {
@@ -211,6 +235,21 @@ mod tests {
     use ech_sim::{CommandResult, GameCommand, UnitId};
 
     use super::SimulationResource;
+
+    #[test]
+    fn defensive_encounter_player_commands_reject_opponent_but_sandbox_remains_open() {
+        let state = SimulationResource::provisional().state;
+        let mut encounter =
+            SimulationResource::for_player(state.clone(), ech_sim::FactionId::SideA);
+        let mut sandbox = SimulationResource::new(state);
+        let command = GameCommand::ClearMovementPlan {
+            unit_id: UnitId::new(2001),
+        };
+        let before = encounter.state().clone();
+        assert!(encounter.apply_player_command(&command).is_err());
+        assert_eq!(encounter.state(), &before);
+        assert!(sandbox.apply_player_command(&command).is_ok());
+    }
 
     #[test]
     fn playable_startup_does_not_install_hidden_demonstration_frontlines() {

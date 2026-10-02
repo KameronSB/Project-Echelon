@@ -1,0 +1,20 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.55s
+     Running unittests src\main.rs (target\debug\deps\ech_app-19bfe26071673961.exe)
+
+running 13 tests
+test macro_overview_ui::tests::macro_counter_slots_are_stable_and_offscreen_widgets_are_culled_without_clamping ... ok
+test command_lines::tests::dashed_line_clearances_leave_both_counter_footprints ... ok
+test units::tests::counter_unit_label_truncation_preserves_unicode ... ok
+test units::tests::stacked_counters_share_one_centred_physical_position ... ok
+test movement::tests::ribbon_starts_beyond_counter_and_reuses_join_vertices_without_gaps ... ok
+test command_lines::tests::command_links_are_batched_deterministic_and_trimmed_from_counters ... ok
+test selection::tests::counter_opening_under_cursor_does_not_also_select_a_new_tray_row ... ok
+test units::micro_stacks::tests::micro_stack_counter_pool_grows_on_content_changes_and_retains_camera_idle_widgets ... ok
+test units::tests::provisional_counters_use_role_driven_markings ... ok
+test units::tests::runtime_created_corps_headquarters_gains_a_presentation_counter ... ok
+test units::tests::micro_counters_are_a_bounded_retained_pool_without_authoritative_units ... ok
+test units::tests::overview_hides_ordinary_counters_and_restores_them_without_simulation_changes ... ok
+test counter_style::tests::counter_style_retains_five_nodes_and_image_handle_across_updates ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 457 filtered out; finished in 0.04s
+

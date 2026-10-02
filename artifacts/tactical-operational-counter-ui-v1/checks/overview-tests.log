@@ -1,0 +1,16 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.54s
+     Running unittests src\main.rs (target\debug\deps\ech_app-19bfe26071673961.exe)
+
+running 9 tests
+test macro_overview_ui::tests::breakdown_paging_covers_every_overflow_row_and_clamps_after_removal ... ok
+test macro_overview_ui::tests::macro_counter_slots_are_stable_and_offscreen_widgets_are_culled_without_clamping ... ok
+test overview::tests::invalid_projection_preserves_current_auto_view ... ok
+test overview::tests::projected_size_hysteresis_and_manual_override ... ok
+test macro_overview_ui::tests::macro_collision_culling_keeps_fixed_slots_selected_priority_and_complete_browser_counts ... ok
+test macro_overview_ui::tests::macro_overflow_counts_rows_and_battalions_and_every_member_remains_accessible ... ok
+test macro_overview_ui::tests::overview_rows_reuse_global_selection_without_orders_or_camera_side_effects ... ok
+test control_presentation::tests::terrain_only_and_overview_style_reuse_meshes_and_preserve_authority ... ok
+test units::tests::overview_hides_ordinary_counters_and_restores_them_without_simulation_changes ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 461 filtered out; finished in 0.03s
+

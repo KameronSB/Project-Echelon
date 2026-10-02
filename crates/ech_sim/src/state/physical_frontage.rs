@@ -5,6 +5,24 @@ use crate::{
 };
 
 impl GameState {
+    fn physical_holder_at(
+        &self,
+        source: FrontLineOrderId,
+        id: UnitId,
+        cell: MicroHexCoord,
+    ) -> bool {
+        self.front_line_assignment_by_unit.get(&id) == Some(&source)
+            && !self.defensive_manual(id)
+            && !self.physical_reserve_candidate(source, id)
+            && !self.has_active_destination_intent(id)
+            && self
+                .unit(id)
+                .is_some_and(|u| u.position() == cell && u.is_organised_combat_unit())
+            && self
+                .order(id)
+                .is_none_or(|o| !o.status().is_active() || o.destination() == Some(cell))
+    }
+
     pub(super) fn physical_component_contains(
         &self,
         source: FrontLineOrderId,
@@ -106,23 +124,32 @@ impl GameState {
             reserve_committed: 0,
         };
         let mut incoming = BTreeMap::new();
+        let mut blocked_incoming = BTreeSet::new();
         for assignment in line.deployment().assignments() {
             let id = assignment.unit_id();
             if !self.defensive_manual(id) && self.unit(id).is_some_and(Unit::is_organised_combat_unit)
-                && self.order(id).is_some_and(|o| o.status().is_active()
+                && let Some(order) = self.order(id).filter(|o| o.status().is_active()
                     && o.destination() == Some(assignment.target())
                     && matches!(o.source(), MovementPlanSource::FrontLine { order_id, .. } if order_id == source)) {
-                incoming.entry(assignment.target()).or_insert(id);
+                if matches!(order.status(), OrderStatus::Waiting | OrderStatus::Moving) {
+                    incoming.entry(assignment.target()).or_insert(id);
+                } else if order.status() == OrderStatus::Blocked {
+                    blocked_incoming.insert(assignment.target());
+                }
             }
         }
         if let Some(record) = self.defensive.records.get(&source) {
             for (&id, duty) in &record.coverage_assignments {
                 if !self.defensive_manual(id)
-                    && self.order(id).is_some_and(|o| {
-                        o.status().is_active() && o.destination() == Some(duty.target)
-                    })
+                    && let Some(order) = self
+                        .order(id)
+                        .filter(|o| o.status().is_active() && o.destination() == Some(duty.target))
                 {
-                    incoming.entry(duty.target).or_insert(id);
+                    if matches!(order.status(), OrderStatus::Waiting | OrderStatus::Moving) {
+                        incoming.entry(duty.target).or_insert(id);
+                    } else if order.status() == OrderStatus::Blocked {
+                        blocked_incoming.insert(duty.target);
+                    }
                 }
             }
         }
@@ -169,16 +196,7 @@ impl GameState {
                     .occupants_at(coordinate)
                     .iter()
                     .copied()
-                    .filter(|id| {
-                        self.front_line_assignment_by_unit.get(id) == Some(&source)
-                            && !self.defensive_manual(*id)
-                            && !self.physical_reserve_candidate(source, *id)
-                            && !self.has_active_destination_intent(*id)
-                            && self.unit(*id).is_some_and(Unit::is_organised_combat_unit)
-                            && self.order(*id).is_none_or(|o| {
-                                !o.status().is_active() || o.destination() == Some(coordinate)
-                            })
-                    })
+                    .filter(|id| self.physical_holder_at(source, *id, coordinate))
                     .collect::<Vec<_>>();
                 let primary = (!released && resolved)
                     .then(|| holders.first().copied())
@@ -200,6 +218,8 @@ impl GameState {
                     .is_none_or(|c| c.value() == 0)
                 {
                     Some(Reason::CapacityRestriction)
+                } else if blocked_incoming.contains(&coordinate) {
+                    Some(Reason::BlockedIncoming)
                 } else if !line.deployment().route_waiting_unit_ids().is_empty() {
                     Some(Reason::RouteUnavailableWithinBudget)
                 } else {
@@ -226,34 +246,38 @@ impl GameState {
         let Some(line) = self.front_line_order(source) else {
             return false;
         };
-        let assignments = line.deployment().assignments();
-        assignments
+        // A response may arrive outside its ordinary deployment preference.
+        // Its current physical duty must survive expiry of response retention,
+        // even before the ordinary assignment has caught up with its position.
+        let mut protected = units
             .iter()
-            .filter(|a| units.contains(&a.unit_id()))
-            .all(|a| {
-                if !self.coverage_friendly_cell(line.owning_faction(), a.target())
-                    || !self.unit(a.unit_id()).is_some_and(|u| {
+            .filter_map(|id| {
+                let cell = self.unit(*id)?.position();
+                (self.physical_holder_at(source, *id, cell)
+                    && self.physical_component_contains(source, *id, cell))
+                .then_some(cell)
+            })
+            .collect::<BTreeSet<_>>();
+        protected.extend(
+            line.deployment()
+                .assignments()
+                .iter()
+                .filter(|a| units.contains(&a.unit_id()))
+                .filter(|a| {
+                    self.unit(a.unit_id()).is_some_and(|u| {
                         u.position() == a.target()
                             || self.order(a.unit_id()).is_some_and(|o| {
                                 o.status().is_active() && o.destination() == Some(a.target())
                             })
                     })
-                {
-                    return true;
-                }
-                self.occupants_at(a.target()).iter().any(|other| {
-                    !units.contains(other)
-                        && self.front_line_assignment_by_unit.get(other) == Some(&source)
-                        && self
-                            .unit(*other)
-                            .is_some_and(Unit::is_organised_combat_unit)
-                        && !self.defensive_manual(*other)
-                        && !self.physical_reserve_candidate(source, *other)
-                        && !self.has_active_destination_intent(*other)
-                        && self.order(*other).is_none_or(|o| {
-                            !o.status().is_active() || o.destination() == Some(a.target())
-                        })
                 })
-            })
+                .map(|a| a.target()),
+        );
+        protected.into_iter().all(|target| {
+            !self.coverage_friendly_cell(line.owning_faction(), target)
+                || self.occupants_at(target).iter().any(|other| {
+                    !units.contains(other) && self.physical_holder_at(source, *other, target)
+                })
+        })
     }
 }

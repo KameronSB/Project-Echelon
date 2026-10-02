@@ -1,0 +1,249 @@
+//! A faction boundary for encounter players and scripted command producers.
+//!
+//! This checks the caller before ordinary command admission. It does not grant
+//! movement, combat, formation, or operational authority on its own.
+use crate::{CommandResult, FactionId, GameCommand, GameState};
+use serde::{Deserialize, Serialize};
+
+/// The caller cannot act for the faction or units named by this command.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct CommandAuthorityRejection {
+    pub issuing_faction: FactionId,
+}
+
+impl GameState {
+    /// Applies a command from a known faction, then uses the normal admission
+    /// path. Unowned or mixed-faction batches fail without replacing any orders.
+    pub fn apply_faction_command(
+        &mut self,
+        faction: FactionId,
+        command: &GameCommand,
+    ) -> Result<CommandResult, CommandAuthorityRejection> {
+        if !self.command_belongs_to_faction(faction, command) {
+            return Err(CommandAuthorityRejection {
+                issuing_faction: faction,
+            });
+        }
+        Ok(self.apply_command(command))
+    }
+
+    /// Read-only actor check. Detailed target validation remains in admission.
+    #[must_use]
+    pub fn command_belongs_to_faction(&self, faction: FactionId, command: &GameCommand) -> bool {
+        use GameCommand::*;
+        let owns = |id| self.unit(id).is_some_and(|unit| unit.faction() == faction);
+        match command {
+            IssueAdvanceTo { unit_id, .. }
+            | ReplaceMovementPlan { unit_id, .. }
+            | AppendMovementWaypoint { unit_id, .. }
+            | ClearMovementPlan { unit_id } => owns(*unit_id),
+            IssueGroupAreaAdvance { unit_ids, .. } | IssueGroupAreaMove { unit_ids, .. } => {
+                unit_ids.iter().all(|id| owns(*id))
+            }
+            IssueAttackOrder { attacker_ids, .. } => attacker_ids.iter().all(|id| owns(*id)),
+            // CancelCombat cancels the attack, not just one defending member.
+            CancelCombat { combat_id } => self
+                .combat(*combat_id)
+                .is_some_and(|combat| combat.attacking_faction() == faction),
+            ReconsiderArmyResponsibility {
+                issuing_faction, ..
+            }
+            | SetReserveFormation {
+                issuing_faction, ..
+            }
+            | CommitReserveFormation {
+                issuing_faction, ..
+            }
+            | SetCorpsObjective {
+                issuing_faction, ..
+            }
+            | FormArmy {
+                issuing_faction, ..
+            }
+            | CreateDefensiveFrontLineOrder {
+                issuing_faction, ..
+            }
+            | CreateFallbackLine {
+                issuing_faction, ..
+            }
+            | EditFallbackLine {
+                issuing_faction, ..
+            }
+            | SupersedeFallbackLine {
+                issuing_faction, ..
+            }
+            | SetOffensiveEnemyHandling {
+                issuing_faction, ..
+            }
+            | SetFallbackExecution {
+                issuing_faction, ..
+            }
+            | SetDefensiveIntent {
+                issuing_faction, ..
+            }
+            | SetOffensiveReservePolicy {
+                issuing_faction, ..
+            }
+            | SetOffensiveExploitationPolicy {
+                issuing_faction, ..
+            }
+            | SetOffensivePosture {
+                issuing_faction, ..
+            }
+            | SetOffensiveExecution {
+                issuing_faction, ..
+            }
+            | CreateOffensivePlan {
+                issuing_faction, ..
+            }
+            | EditOffensivePlan {
+                issuing_faction, ..
+            }
+            | DeleteOffensivePlan {
+                issuing_faction, ..
+            }
+            | CreateCorps {
+                issuing_faction, ..
+            }
+            | CreateFrontLineOrder {
+                issuing_faction, ..
+            }
+            | SetFrontLineParticipation {
+                issuing_faction, ..
+            }
+            | ReplaceFrontLineGeometry {
+                issuing_faction, ..
+            }
+            | DeleteFrontLineOrder {
+                issuing_faction, ..
+            } => *issuing_faction == faction,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{MovementProfile, Unit, UnitId};
+    use ech_core::{MicroHexCoord, SyntheticMapConfig, generate_synthetic_map};
+
+    fn fixture() -> GameState {
+        let mut state =
+            GameState::new(generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap());
+        for (id, faction, q) in [(1, FactionId::SideA, -2), (2, FactionId::SideB, 2)] {
+            state
+                .insert_unit(Unit::new(
+                    UnitId::new(id),
+                    faction,
+                    format!("Encounter {id}"),
+                    MicroHexCoord::new(q, 0),
+                    MovementProfile::ProvisionalGround,
+                ))
+                .unwrap();
+        }
+        state
+    }
+
+    #[test]
+    fn encounter_actor_cannot_replace_opponent_or_mixed_orders() {
+        let mut state = fixture();
+        let command = GameCommand::ReplaceMovementPlan {
+            unit_id: UnitId::new(2),
+            destination: MicroHexCoord::new(3, 0),
+        };
+        assert!(
+            state
+                .apply_faction_command(FactionId::SideB, &command)
+                .is_ok()
+        );
+        let before = state.clone();
+        for command in [
+            GameCommand::ClearMovementPlan {
+                unit_id: UnitId::new(2),
+            },
+            GameCommand::IssueGroupAreaAdvance {
+                unit_ids: vec![UnitId::new(1), UnitId::new(2)],
+                target: MicroHexCoord::new(0, 0),
+                append: false,
+            },
+            GameCommand::CreateCorps {
+                issuing_faction: FactionId::SideB,
+                subordinate_formations: vec![],
+            },
+        ] {
+            assert!(
+                state
+                    .apply_faction_command(FactionId::SideA, &command)
+                    .is_err()
+            );
+            assert_eq!(state, before);
+        }
+    }
+
+    #[test]
+    fn encounter_actor_preserves_ordinary_admission_and_manual_queues() {
+        let mut state = fixture();
+        let mut direct = state.clone();
+        for command in [
+            GameCommand::IssueAdvanceTo {
+                unit_id: UnitId::new(1),
+                destination: MicroHexCoord::new(-3, 0),
+                append: false,
+            },
+            GameCommand::IssueAdvanceTo {
+                unit_id: UnitId::new(1),
+                destination: MicroHexCoord::new(-4, 0),
+                append: true,
+            },
+        ] {
+            assert_eq!(
+                state.apply_faction_command(FactionId::SideA, &command),
+                Ok(direct.apply_command(&command))
+            );
+            assert_eq!(state, direct);
+        }
+    }
+
+    #[test]
+    fn encounter_defender_cannot_cancel_opponents_shared_combat() {
+        let mut state = fixture();
+        let target = MicroHexCoord::new(0, 0);
+        for (id, faction, position) in [
+            (3, FactionId::SideA, target),
+            (4, FactionId::SideB, MicroHexCoord::new(1, 0)),
+        ] {
+            state
+                .insert_unit(Unit::new(
+                    UnitId::new(id),
+                    faction,
+                    "Actor test",
+                    position,
+                    MovementProfile::ProvisionalGround,
+                ))
+                .unwrap();
+        }
+        state
+            .apply_faction_command(
+                FactionId::SideB,
+                &GameCommand::IssueAttackOrder {
+                    attacker_ids: vec![UnitId::new(4)],
+                    target,
+                },
+            )
+            .unwrap();
+        let combat_id = state.active_combat_at(target).unwrap();
+        let before = state.clone();
+        let command = GameCommand::CancelCombat { combat_id };
+        assert!(
+            state
+                .apply_faction_command(FactionId::SideA, &command)
+                .is_err()
+        );
+        assert_eq!(state, before);
+        assert!(matches!(
+            state.apply_faction_command(FactionId::SideB, &command),
+            Ok(CommandResult::CombatCancelled { .. })
+        ));
+        assert_eq!(state.validate_combat_indexes(), Ok(()));
+    }
+}

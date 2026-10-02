@@ -1,0 +1,9 @@
+{
+  "v3_file_count": 75,
+  "v3_assets_identical": true,
+  "baseline_original_files": 85,
+  "baseline_original_files_changed": [
+    "crates/ech_sim/src/lib.rs"
+  ],
+  "baseline_change": "lib.rs appends only the encounter and actor-boundary module wiring; all84 other original files unchanged"
+}

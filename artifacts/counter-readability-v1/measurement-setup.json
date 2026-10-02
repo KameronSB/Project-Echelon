@@ -1,0 +1,63 @@
+{
+  "scenario": "--scenario=italy-v3-defence-adequate",
+  "anchor_microhex": [
+    0,
+    -3
+  ],
+  "selected_unit": 1001,
+  "simulation": "Paused at tick zero throughout; exact GameState equality, empty command queue, cache generations and stable selection asserted by both native runs.",
+  "cpu": "AMD64 Family 25 Model 33 Stepping 0, AuthenticAMD",
+  "rustc": "1.98.0 (88d9e12ae 2026-08-18)",
+  "profile": "dev, unoptimized + debuginfo",
+  "display_scale": 1.5,
+  "window_logical": [
+    1920,
+    1080
+  ],
+  "window_resized_logical": [
+    1280,
+    800
+  ],
+  "configured_ui_scales": [
+    1.0,
+    1.25
+  ],
+  "resized_effective_ui_scale": 0.9375,
+  "camera_orthographic_scales": [
+    0.9,
+    4.0
+  ],
+  "probe_sha256": {
+    "counter_ui_probe.rs": "9922c59377652802944df1ef98347314a331bd5b21ef94e365d9104b40e11f64",
+    "counter_readability_probe.rs": "58b235a5443dd53e06b7fe20cfc52b6602f72843497d960d53b20a4acee709f3"
+  },
+  "before_build": "cargo build --manifest-path target/readability-before/Cargo.toml --target-dir target -p ech_app",
+  "after_build": "cargo build -p ech_app",
+  "cache_note": "Shared-target Cargo output once reused a baseline executable. Identical SHA detected; invalid run excluded. A forced current-source build restored correct source tracking. Final after evidence uses the standard cargo build -p ech_app executable after all checks, with its distinct hash verified before launch.",
+  "before_executable": "target/readability-before/ech_app.exe",
+  "after_executable": "target/debug/ech_app.exe",
+  "before_executable_sha256": "dda46033cf88ff76670e33943c92dfcb170bd20804568de885a6b9249dec99cc",
+  "after_executable_sha256": "cfe04a618264c6bd9dccc1bbfacfa73d4039a3cf39196733c23cb3ab4cdccfba",
+  "native_exit_codes": {
+    "before": 0,
+    "after": 0
+  },
+  "launch": "ECH_COUNTER_READABILITY_CAPTURE=<artifact before/after dir>; Start-Process -FilePath <exe> -ArgumentList --scenario=italy-v3-defence-adequate -WorkingDirectory E:/Project-Echelon -WindowStyle Hidden -Wait -PassThru; logs redirected per version",
+  "specimen": "Same CounterContent and production spawn_counter widgets in both binaries, two factions x14 rows, three existing V3 terrain palette samples. No gameplay IDs, simulation entities, commands or new type definitions. Baseline HQ fixture labels intentionally expose old face clipping; actual baseline HQ map markers retain their old count1.",
+  "after_build_log": "checks/build.log",
+  "counter_dimensions_logical_after": {
+    "tactical": [
+      64,
+      34
+    ],
+    "operational": [
+      88,
+      38
+    ],
+    "physical_hq": [
+      104,
+      36
+    ]
+  },
+  "checks": "checks/summary.log: all required/focused checks exit0; workspace1172passed and3externalassettests ignored; no authoritative source changes in this milestone."
+}

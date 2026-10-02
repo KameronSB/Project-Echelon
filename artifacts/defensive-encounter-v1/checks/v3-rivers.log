@@ -1,0 +1,9 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running tests\northern_italy_v3_rivers.rs (target\debug\deps\northern_italy_v3_rivers-c09016e84b651066.exe)
+
+running 1 test
+Project Echelon V3 river integration passed: E:\Project-Echelon\crates\ech_sim\../../map-generation/output/northern-italy-v3 | Po (2,0)-(3,0), class 3, ordinary crossing 6 ticks; 24 combat ticks equal with/without queries
+test existing_v3_po_queries_preserve_ordinary_movement_and_combat ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+

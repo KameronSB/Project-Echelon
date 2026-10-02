@@ -1,0 +1,16 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.18s
+     Running unittests src\lib.rs (target\debug\deps\ech_sim-d482ef66ab2a9f9a.exe)
+
+running 3 tests
+test command_authority::tests::encounter_defender_cannot_cancel_opponents_shared_combat ... ok
+test command_authority::tests::encounter_actor_cannot_replace_opponent_or_mixed_orders ... ok
+test command_authority::tests::encounter_actor_preserves_ordinary_admission_and_manual_queues ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 616 filtered out; finished in 0.02s
+
+     Running tests\northern_italy_v3_rivers.rs (target\debug\deps\northern_italy_v3_rivers-c09016e84b651066.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+

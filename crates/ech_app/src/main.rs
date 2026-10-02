@@ -5,7 +5,10 @@ mod combat;
 mod command_cards;
 mod command_lines;
 mod control_presentation;
+mod counter_style;
+mod counter_ui_probe;
 mod defensive;
+mod defensive_encounter_probe;
 mod diagnostics;
 mod frontline;
 mod generated_mesh;
@@ -73,6 +76,8 @@ fn main() {
             command_lines::CommandLinesPlugin,
         ))
         .add_plugins(command_cards::CorpsCommandCardsPlugin)
+        .add_plugins(counter_style::CounterStylePlugin)
+        .add_plugins(counter_ui_probe::CounterUiProbePlugin)
         .add_plugins(macro_overview_ui::MacroOverviewUiPlugin)
         .add_plugins(geographic_labels::GeographicLabelsPlugin)
         .add_plugins(geographic_probe::GeographicProbePlugin)
@@ -80,6 +85,7 @@ fn main() {
         .add_plugins(frontline::FrontLinePresentationPlugin)
         .add_plugins(offensive::OffensivePresentationPlugin)
         .add_plugins(defensive::DefensivePresentationPlugin)
+        .add_plugins(defensive_encounter_probe::DefensiveEncounterProbePlugin)
         .add_plugins(diagnostics::WorkDiagnosticsPlugin)
         .add_plugins(battle_probe::BattleProbePlugin)
         .add_plugins(timing_capture::TimingCapturePlugin)

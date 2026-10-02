@@ -1,0 +1,12 @@
+Starting Project Echelon with ech_core 0.1.0.
+Project Echelon session startup: Loading(Italy, 0)
+Project Echelon: discarding session entities and caches
+Project Echelon loaded scenario: Italy
+Project Echelon counter probe: debug=true units=78 coordinate=MicroHexCoord { q: -4, r: -2 } CPU=Some("AMD64 Family 25 Model 33 Stepping 0, AuthenticAMD")
+Project Echelon counter capture: 01-tactical
+Project Echelon counter capture: 02-operational
+Project Echelon counter capture: 03-pan-restored
+Project Echelon counter capture: 04-resized-ui125-terrain-only
+Project Echelon counter capture: 05-micro-override
+Project Echelon counter probe: PASS paused authoritative equality, empty command queue, stable macro cache, selection retained across pan/zoom/resize/scale/terrain
+Project Echelon counter probe: PASS accelerated speed five, tick=677; timings are main-world wall intervals, not GPU timings

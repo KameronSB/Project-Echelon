@@ -1,0 +1,24 @@
+   Compiling ech_app v0.1.0 (E:\Project-Echelon\crates\ech_app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.67s
+     Running unittests src\main.rs (target\debug\deps\ech_app-19bfe26071673961.exe)
+
+running 16 tests
+test units::micro_stacks::tests::micro_stack_click_rejects_camera_drags_and_release_only_input ... ok
+test units::micro_stacks::tests::micro_stack_withdrawal_requires_actual_fallback_movement ... ok
+test units::micro_stacks::tests::micro_stack_singletons_select_stable_identity_without_expanding_groups ... ok
+test units::micro_stacks::tests::micro_stack_primary_activity_is_an_exclusive_partition ... ok
+test units::micro_stacks::tests::micro_stack_rect_keeps_geographical_offset_and_culls_without_clamping ... ok
+test units::micro_stacks::tests::micro_stack_overlap_culling_preserves_slots_and_prioritises_selected_then_hq ... ok
+test units::micro_stacks::tests::micro_stack_physical_hqs_keep_unique_ids_outside_collapsed_combat_rows ... ok
+test units::micro_stacks::tests::micro_stack_local_overflow_keeps_stable_order_and_selection_discoverable ... ok
+test units::micro_stacks::tests::micro_stack_hq_visibility_removal_and_idle_projection_are_read_only ... ok
+test units::micro_stacks::tests::micro_stack_hq_ctrl_selection_reuses_independent_formation_admission ... ok
+test units::micro_stacks::tests::micro_stack_arrival_uses_one_authoritative_cell_and_refreshes_focused_ids ... ok
+test units::micro_stacks::tests::micro_stack_combat_activity_counts_only_actual_active_participants ... ok
+test units::micro_stacks::tests::micro_stack_macro_visibility_hides_retained_widgets_without_mutating_authority ... ok
+test units::micro_stacks::tests::micro_stack_effective_membership_and_expiry_never_duplicate_physical_units ... ok
+test units::micro_stacks::tests::micro_stack_counter_pool_grows_on_content_changes_and_retains_camera_idle_widgets ... ok
+test units::micro_stacks::tests::micro_stack_reserve_promotion_expands_incomplete_focused_unit_invalidations ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 454 filtered out; finished in 0.04s
+

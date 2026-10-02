@@ -15,7 +15,7 @@ use ech_sim::{
 const RIGHT: f32 = 12.0;
 const TOP: f32 = 144.0;
 const WIDTH: f32 = 380.0;
-const HEIGHT: f32 = 544.0;
+const HEIGHT: f32 = 624.0;
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct DefensivePointerResolved;
 pub(crate) struct DefensivePresentationPlugin;
@@ -188,6 +188,7 @@ enum Action {
     Toggle,
     Hold,
     Preserve,
+    AllowWithdrawal,
     Conservative,
     Balanced,
     Active,
@@ -211,10 +212,11 @@ enum Action {
     SelectUnits,
 }
 impl Action {
-    const ALL: [Self; 24] = [
+    const ALL: [Self; 25] = [
         Self::Toggle,
         Self::Hold,
         Self::Preserve,
+        Self::AllowWithdrawal,
         Self::Conservative,
         Self::Balanced,
         Self::Active,
@@ -242,6 +244,7 @@ impl Action {
             Self::Toggle => "Enable / Disable",
             Self::Hold => "Hold",
             Self::Preserve => "Preserve Line",
+            Self::AllowWithdrawal => "Allow local withdrawal",
             Self::Conservative => "Conservative",
             Self::Balanced => "Balanced",
             Self::Active => "Active",
@@ -270,6 +273,7 @@ impl Action {
             Self::Toggle => (8., 206., 136.),
             Self::Hold => (150., 206., 70.),
             Self::Preserve => (226., 206., 146.),
+            Self::AllowWithdrawal => (8., 238., 364.),
             Self::Conservative => (8., 238., 118.),
             Self::Balanced => (132., 238., 118.),
             Self::Active => (256., 238., 116.),
@@ -290,12 +294,18 @@ impl Action {
             Self::Reconsider => (130., 400., 116.),
             Self::NextGap => (252., 400., 120.),
         };
-        (left, top + 80., width)
+        let extra = if top >= 238. && self != Self::AllowWithdrawal {
+            32.
+        } else {
+            0.
+        };
+        (left, top + 112. + extra, width)
     }
     fn intent(self, mut intent: DefensiveIntent) -> Option<DefensiveIntent> {
         match self {
             Self::Hold => intent.policy = DefensivePolicy::Hold,
             Self::Preserve => intent.policy = DefensivePolicy::PreserveLine,
+            Self::AllowWithdrawal => intent.policy = DefensivePolicy::AllowLocalWithdrawal,
             Self::Conservative => intent.posture = DefensivePosture::Conservative,
             Self::Balanced => intent.posture = DefensivePosture::Balanced,
             Self::Active => intent.posture = DefensivePosture::Active,
@@ -374,7 +384,7 @@ fn setup(mut commands: Commands, theme: Res<crate::ui_theme::OperationalUiTheme>
                 ));
             }
             root.spawn((
-                Text::new("Coverage spans may cover several contact edges.\nReplan replaces the current fallback with a new ID."),
+                Text::new("Coverage can span several contact edges.\nPreserve Line does not authorise withdrawal.\nReplan replaces the fallback with a new ID."),
                 TextFont {
                     font_size: FontSize::Px(12.),
                     ..default()
@@ -383,7 +393,7 @@ fn setup(mut commands: Commands, theme: Res<crate::ui_theme::OperationalUiTheme>
                 Node {
                     position_type: PositionType::Absolute,
                     left: px(8.),
-                    top: px(510.),
+                    top: px(574.),
                     ..default()
                 },
             ));
@@ -597,10 +607,10 @@ fn maintain(
         } else {
             "DISABLED"
         },
-        if intent.policy == DefensivePolicy::Hold {
-            "Hold"
-        } else {
-            "Preserve Line"
+        match intent.policy {
+            DefensivePolicy::Hold => "Hold",
+            DefensivePolicy::PreserveLine => "Preserve Line",
+            DefensivePolicy::AllowLocalWithdrawal => "Allow local withdrawal",
         },
         intent.posture,
         reserve_label(intent.reserve_policy),
@@ -1348,6 +1358,44 @@ mod tests {
                 .policy,
             DefensivePolicy::Hold
         );
+    }
+    #[test]
+    fn defence_withdrawal_permission_is_an_explicit_mouse_command() {
+        let (state, source) = fixture();
+        let before = state.clone();
+        let mut app = App::new();
+        app.insert_resource(SimulationResource::new(state))
+            .insert_resource(DefensivePanel {
+                source: Some(source),
+                ..default()
+            })
+            .init_resource::<CommandQueue>()
+            .init_resource::<ActiveMapTool>()
+            .init_resource::<crate::selection::MapSelection>()
+            .add_systems(Update, buttons);
+        app.world_mut().spawn((
+            Action::AllowWithdrawal,
+            Interaction::Pressed,
+            Visibility::Inherited,
+        ));
+        app.update();
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
+        assert!(matches!(
+            app.world_mut()
+                .resource_mut::<CommandQueue>()
+                .drain()
+                .as_slice(),
+            [GameCommand::SetDefensiveIntent {
+                intent: Some(DefensiveIntent {
+                    policy: DefensivePolicy::AllowLocalWithdrawal,
+                    ..
+                }),
+                ..
+            }]
+        ));
     }
     #[test]
     fn defence_fallback_authoring_is_loop_erased_and_mouse_confirm_uses_authoritative_owner() {

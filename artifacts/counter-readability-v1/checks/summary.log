@@ -1,0 +1,32 @@
+Direct rustfmt includes: 29
+cargo fmt --all -- --check
+format: exit 0, 2.23s
+rustfmt --edition 2024 --check E:\Project-Echelon\crates\ech_app\src\frontline_authoring_tests.rs E:\Project-Echelon\crates\ech_app\src\frontline_integrity_tests.rs E:\Project-Echelon\crates\ech_app\src\offensive_authoring_tests.rs E:\Project-Echelon\crates\ech_app\src\offensive_observability_tests.rs E:\Project-Echelon\crates\ech_app\src\toolbar_icon_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\army_partition_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\cohesion_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\command_v13_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\defensive_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\enemy_handling_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\fallback_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\fallback_v12_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\first_playable_battle_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\formation_reserve_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\frontage_completion_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\frontage_topology_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\headquarters_stabilisation_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\offensive_attack_override_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\offensive_breakthrough_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\offensive_execution_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\offensive_locality_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\offensive_observation_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\offensive_performance_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\offensive_planner_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\offensive_reserve_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\offensive_v3_sustained_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\operational_ownership_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\physical_frontage_tests.rs E:\Project-Echelon\crates\ech_sim\src\state\unit_duty_tests.rs
+included-format: exit 0, 0.30s
+cargo check --workspace --all-targets
+check: exit 0, 3.30s
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+clippy: exit 0, 11.33s
+cargo test --workspace --all-targets
+workspace-tests: exit 0, 45.74s
+test result: ok. 483 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.37s
+test result: ok. 70 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.48s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+test result: ok. 617 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 22.75s
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+cargo test -p ech_app micro_stack -- --nocapture
+micro-tests: exit 0, 1.01s
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 465 filtered out; finished in 0.03s
+cargo test -p ech_app macro -- --nocapture
+macro-tests: exit 0, 1.19s
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 466 filtered out; finished in 0.23s
+cargo test -p ech_app overview -- --nocapture
+overview-tests: exit 0, 0.98s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 473 filtered out; finished in 0.02s
+cargo test -p ech_app counter -- --nocapture
+counter-tests: exit 0, 1.31s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 464 filtered out; finished in 0.38s
+cargo build -p ech_app
+build: exit 0, 11.51s

@@ -1,0 +1,102 @@
+{
+  "launch": "target/debug/ech_app.exe --scenario=italy-v3-defence-<case>; ECH_DEFENCE_ENCOUNTER_CAPTURE=artifacts/defensive-encounter-v1/native/<case>; Start-Process -WindowStyle Hidden, standard cargo build output",
+  "cases": {
+    "adequate": {
+      "process_exit_code": 0,
+      "normal_tick_at_outcome": 322,
+      "restart_assertion": "exact authoritative equality; paused tick zero",
+      "log": "stderr.log",
+      "captures": [
+        {
+          "image": "01-paused.png",
+          "width": 2880,
+          "height": 1620,
+          "pixel_equal_to_original_ppm": true
+        },
+        {
+          "image": "02-under-pressure.png",
+          "width": 2880,
+          "height": 1620,
+          "pixel_equal_to_original_ppm": true
+        },
+        {
+          "image": "03-outcome.png",
+          "width": 2880,
+          "height": 1620,
+          "pixel_equal_to_original_ppm": true
+        },
+        {
+          "image": "04-restarted.png",
+          "width": 2880,
+          "height": 1620,
+          "pixel_equal_to_original_ppm": true
+        }
+      ]
+    },
+    "gap": {
+      "process_exit_code": 0,
+      "normal_tick_at_outcome": 321,
+      "restart_assertion": "exact authoritative equality; paused tick zero",
+      "log": "stderr.log",
+      "captures": [
+        {
+          "image": "01-paused.png",
+          "width": 2880,
+          "height": 1620,
+          "pixel_equal_to_original_ppm": true
+        },
+        {
+          "image": "02-under-pressure.png",
+          "width": 2880,
+          "height": 1620,
+          "pixel_equal_to_original_ppm": true
+        },
+        {
+          "image": "03-outcome.png",
+          "width": 2880,
+          "height": 1620,
+          "pixel_equal_to_original_ppm": true
+        },
+        {
+          "image": "04-restarted.png",
+          "width": 2880,
+          "height": 1620,
+          "pixel_equal_to_original_ppm": true
+        }
+      ]
+    },
+    "overextended": {
+      "process_exit_code": 0,
+      "normal_tick_at_outcome": 322,
+      "restart_assertion": "exact authoritative equality; paused tick zero",
+      "log": "stderr.log",
+      "captures": [
+        {
+          "image": "01-paused.png",
+          "width": 2880,
+          "height": 1620,
+          "pixel_equal_to_original_ppm": true
+        },
+        {
+          "image": "02-under-pressure.png",
+          "width": 2880,
+          "height": 1620,
+          "pixel_equal_to_original_ppm": true
+        },
+        {
+          "image": "03-outcome.png",
+          "width": 2880,
+          "height": 1620,
+          "pixel_equal_to_original_ppm": true
+        },
+        {
+          "image": "04-restarted.png",
+          "width": 2880,
+          "height": 1620,
+          "pixel_equal_to_original_ppm": true
+        }
+      ]
+    }
+  },
+  "visual_inspection": "All 12 final converted images inspected. Status text and first button row are separated; Encounter Regiment name and 3 bn count are clear. Physical 3/8 with Critical/DonorWouldOpenGap and initial Physical3/4 incoming1 are readable. No manual OS pointer gestures tested."
+}
