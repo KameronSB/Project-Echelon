@@ -10,9 +10,9 @@ use bevy::{
 };
 use ech_core::MicroHexCoord;
 use ech_sim::{
-    FactionId, FormationId, GameState, HexDirection, RelocationCommandResult,
-    RelocationParticipantStatus, RelocationPlanId, RelocationPreview, RelocationReleaseReason,
-    RelocationRequest, RelocationStatus, TerritorialControl, UnitId,
+    FactionId, FormationId, GameState, HexDirection, MovementPlanSource, OrderStatus,
+    RelocationCommandResult, RelocationParticipantStatus, RelocationPlanId, RelocationPreview,
+    RelocationReleaseReason, RelocationRequest, RelocationStatus, TerritorialControl, UnitId,
 };
 
 use crate::{
@@ -42,6 +42,8 @@ struct Probe {
     manual_destination: MicroHexCoord,
     last_tick: u64,
     travel_tick: u64,
+    cancellation_before: Option<GameState>,
+    cancelled_plan: Option<RelocationPlanId>,
     trace: String,
     checks: String,
 }
@@ -67,6 +69,8 @@ pub(super) fn install(app: &mut App, directory: PathBuf) {
         manual_destination: MicroHexCoord::new(0, 0),
         last_tick: u64::MAX,
         travel_tick: 0,
+        cancellation_before: None,
+        cancelled_plan: None,
         trace: "frame,step,tick,plan,plan_status,unit,role,regiment,q,r,target_q,target_r,participant_status,owner,order\n".into(),
         checks: "Project Echelon formation relocation native verification\nInput provenance: framework cursor and ButtonInput through production dispatch; no manual OS input.\nProduction scenario is preserved; no positions, simulation clock or orders are assigned by this probe.\n".into(),
     })
@@ -225,8 +229,8 @@ fn target_point(world: &mut World, step: u32) -> Option<Vec2> {
         6 | 14 => button_point(world, RelocationAction::Face(HexDirection::East)),
         7 | 15 | 19 => button_point(world, RelocationAction::Confirm),
         8 => button_point(world, ClockButtonAction::SelectSpeed(SpeedLevel::Three)),
-        9 | 11 | 22 | 24 => button_point(world, ClockButtonAction::PauseToggle),
-        16 => button_point(world, RelocationAction::CancelPlan),
+        9 | 11 | 22 | 24 | 27 | 29 => button_point(world, ClockButtonAction::PauseToggle),
+        30 => button_point(world, RelocationAction::CancelPlan),
         21 => map_point(world, world.resource::<Probe>().manual_destination),
         _ => None,
     }
@@ -254,7 +258,7 @@ fn framework_input(world: &mut World) {
     }
     if active && press {
         let point = target_point(world, step);
-        if !matches!(step, 3 | 10 | 23 | 26) {
+        if !matches!(step, 3 | 10 | 23 | 26 | 28) {
             assert!(
                 point.is_some(),
                 "step {step}: visible production pointer target"
@@ -367,6 +371,24 @@ fn trace(world: &mut World) {
     let probe = world.resource::<Probe>();
     let state = world.resource::<SimulationResource>().state();
     let tick = state.clock().elapsed().value();
+    if let Some(id) = probe.cancelled_plan {
+        let plan = state
+            .relocation_plan(id)
+            .expect("cancelled history retained");
+        assert_eq!(plan.status, RelocationStatus::Cancelled);
+        for participant in &plan.participants {
+            assert_ne!(state.relocation_owner(participant.unit_id), Some(id));
+            if let Some(order) = state.order(participant.unit_id)
+                && order.source() == (MovementPlanSource::FormationRelocation { plan_id: id })
+            {
+                assert_eq!(order.status(), OrderStatus::Cancelled);
+                assert!(
+                    order.active_route().is_none() && order.waypoint_count() == 0,
+                    "cancelled relocation must never restore its stale route"
+                );
+            }
+        }
+    }
     if tick == probe.last_tick && probe.phase != 16 {
         return;
     }
@@ -509,15 +531,78 @@ fn verify(world: &mut World, step: u32) {
             }));
             assert!(state.clock().elapsed().value() > 0);
         }
-        16 => {
+        27 => assert!(!world.resource::<ClockControl>().is_paused()),
+        29 => {
+            assert!(world.resource::<ClockControl>().is_paused());
+            let (advanced, remaining) = cancellation_progress(state, probe);
+            assert!(
+                advanced > 0 && remaining > 0,
+                "pause after real progress, before all participants arrive"
+            );
+        }
+        30 => {
             let id = probe.plan.expect("plan");
             let plan = state.relocation_plan(id).expect("retained cancelled plan");
+            let before = probe
+                .cancellation_before
+                .as_ref()
+                .expect("paused pre-cancel snapshot");
+            assert_eq!(
+                state.clock(),
+                before.clock(),
+                "cancellation is checked while paused"
+            );
             assert_eq!(plan.status, RelocationStatus::Cancelled);
             assert!(
                 plan.participants
                     .iter()
                     .all(|participant| state.relocation_owner(participant.unit_id) != Some(id))
             );
+            assert_eq!(
+                state.units().collect::<Vec<_>>(),
+                before.units().collect::<Vec<_>>(),
+                "cancelling does not restore old positions or modify physical units"
+            );
+            assert_eq!(
+                state.oob(),
+                before.oob(),
+                "cancellation preserves actual hierarchy"
+            );
+            for unit in before.units() {
+                let old_order = before.order(unit.id());
+                if before.relocation_owner(unit.id()) == Some(id)
+                    && old_order.is_some_and(|order| {
+                        order.source() == (MovementPlanSource::FormationRelocation { plan_id: id })
+                    })
+                {
+                    let order = state.order(unit.id()).expect("cancelled order retained");
+                    assert_eq!(order.source(), old_order.expect("owned order").source());
+                    assert_eq!(order.status(), OrderStatus::Cancelled);
+                    assert!(
+                        order.active_route().is_none() && order.waypoint_count() == 0,
+                        "only current plan-owned routes are cleared; no old queue restored"
+                    );
+                } else {
+                    assert_eq!(
+                        state.order(unit.id()),
+                        old_order,
+                        "unrelated or superseding routes are untouched"
+                    );
+                    assert_eq!(
+                        state.relocation_owner(unit.id()),
+                        before.relocation_owner(unit.id())
+                    );
+                }
+            }
+            for other in before.relocation_plans().filter(|plan| plan.id != id) {
+                assert_eq!(state.relocation_plan(other.id), Some(other));
+            }
+            assert_eq!(
+                state.work_diagnostics().movement_searches,
+                before.work_diagnostics().movement_searches,
+                "cancel does not reroute participants"
+            );
+            assert!(state.validate_movement_order_index().is_ok());
         }
         20 => assert_eq!(
             world
@@ -562,6 +647,10 @@ fn verify(world: &mut World, step: u32) {
     if let Some(id) = record_plan {
         probe.plan = Some(id);
     }
+    if step == 30 {
+        probe.cancelled_plan = probe.plan;
+        probe.checks.push_str("PASS in-transit cancellation: all physical units and hierarchy unchanged; only current owned routes cleared, other routes/plans preserved, zero new movement searches. Cancelled ownership/routes checked on every subsequent native frame.\n");
+    }
     let plan = probe.plan;
     probe.checks.push_str(&format!(
         "PASS step {step}, tick {tick}, retained plan {plan:?}\n"
@@ -573,6 +662,38 @@ fn verify(world: &mut World, step: u32) {
     }
 }
 
+/// Observe actual coordinates, not route progress or a synthetic arrival flag.
+fn cancellation_progress(state: &GameState, probe: &Probe) -> (usize, usize) {
+    let plan = state
+        .relocation_plan(probe.plan.expect("admitted second plan"))
+        .expect("plan");
+    assert_eq!(
+        plan.status,
+        RelocationStatus::Moving,
+        "second plan must still be travelling for cancellation evidence"
+    );
+    let advanced = plan
+        .preview
+        .participants
+        .iter()
+        .filter(|assignment| {
+            state
+                .unit(assignment.unit_id)
+                .is_some_and(|unit| unit.position() != assignment.origin)
+        })
+        .count();
+    let remaining = plan
+        .participants
+        .iter()
+        .filter(|participant| {
+            state
+                .unit(participant.unit_id)
+                .is_some_and(|unit| unit.position() != participant.destination)
+        })
+        .count();
+    (advanced, remaining)
+}
+
 fn title(step: u32) -> &'static str {
     match step {
         0 => "Select Division by physical HQ double-click",
@@ -581,11 +702,14 @@ fn title(step: u32) -> &'static str {
         7..=9 => "Confirm while paused, select Speed 3, resume ordinary travel",
         10 => "Ordinary travel; waiting for every admitted participant to physically arrive",
         11 => "All admitted participants physically arrived",
-        12..=16 => "Preview a second deployment, confirm, cancel the admitted plan",
+        12..=16 => "Preview and admit a second deployment for cancellation during real travel",
         17..=21 => {
             "Admit another plan; single-select physical HQ and right-click a manual destination"
         }
-        25.. => "Reinspect the retained stalled plan and its released participant",
+        25..=26 => "Reinspect the retained stalled plan and its released participant",
+        27..=28 => "Resume the second deployment; wait for physical progress before cancellation",
+        29 => "Pause ordinary travel after real progress, with destinations still outstanding",
+        30 => "Cancel the travelling plan; keep actual positions and clear only its owned routes",
         _ => "Run ordinary ticks and prove relocation never reclaims the manually overridden HQ",
     }
 }
@@ -723,15 +847,50 @@ fn route(world: &mut World) {
         world.resource_mut::<Probe>().phase = 0;
         return;
     }
+    if step == 28 {
+        let state = world.resource::<SimulationResource>().state();
+        let probe = world.resource::<Probe>();
+        let plan = state
+            .relocation_plan(probe.plan.expect("second plan"))
+            .expect("plan");
+        assert!(
+            state.clock().elapsed().value() < plan.issued_at.value() + 200,
+            "second deployment made no bounded physical progress"
+        );
+        let (advanced, remaining) = cancellation_progress(state, probe);
+        if advanced == 0 {
+            world.resource_mut::<Probe>().phase += 1;
+            return;
+        }
+        assert!(
+            remaining > 0,
+            "cancellation evidence requires unfinished travel"
+        );
+        let tick = state.clock().elapsed().value();
+        let mut probe = world.resource_mut::<Probe>();
+        probe.checks.push_str(&format!("PASS second deployment physically advanced before cancellation: tick {tick}, {advanced} advanced, {remaining} still away from destination.\n"));
+        probe.step = 29;
+        probe.phase = 0;
+        return;
+    }
     if phase == 16 {
         verify(world, step);
+        if step == 29 {
+            let state = world.resource::<SimulationResource>().state();
+            let (advanced, remaining) = cancellation_progress(state, world.resource::<Probe>());
+            let before = state.clone();
+            let mut probe = world.resource_mut::<Probe>();
+            probe.checks.push_str(&format!("Paused pre-cancellation snapshot: tick {}, {advanced} participants advanced, {remaining} destinations outstanding.\n", before.clock().elapsed().value()));
+            probe.cancellation_before = Some(before);
+        }
         match step {
             0 => screenshot(world, "00-division-selected"),
             2 => screenshot(world, "01-rejected-destination"),
             6 => screenshot(world, "02-destination-facing-preview"),
             7 => screenshot(world, "03-accepted-paused"),
             11 => screenshot(world, "04-arrived-all-participants"),
-            16 => screenshot(world, "05-plan-cancelled"),
+            29 => screenshot(world, "05a-partial-travel-before-cancel"),
+            30 => screenshot(world, "05b-plan-cancelled-in-transit"),
             21 => screenshot(world, "06-manual-override-paused"),
             24 => screenshot(world, "07-manual-override-retained"),
             25 => screenshot(world, "08-stalled-plan-inspectable"),
@@ -741,7 +900,7 @@ fn route(world: &mut World) {
     if step == 26 && phase >= 16 {
         checkpoint(world);
         eprintln!(
-            "Project Echelon relocation native PASS: production framework selection, preview/rejection, paused admission, ordinary travel/all-participant arrival, cancellation and manual override; elapsed {:?}",
+            "Project Echelon relocation native PASS: production framework selection, preview/rejection, paused admission, ordinary travel/all-participant arrival, cancellation after physical progress and manual override; elapsed {:?}",
             world.resource::<Probe>().started.elapsed()
         );
         world.write_message(AppExit::Success);
@@ -749,7 +908,11 @@ fn route(world: &mut World) {
     }
     let mut probe = world.resource_mut::<Probe>();
     if phase >= 25 {
-        probe.step += 1;
+        probe.step = match step {
+            15 => 27,
+            30 => 17,
+            _ => step + 1,
+        };
         probe.phase = 0;
     } else {
         probe.phase += 1;

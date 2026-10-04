@@ -6,11 +6,21 @@ interaction, force views and hierarchy workflows remain the baseline.
 
 ## Preserved controls and regression baseline
 
-The baseline was inspected before editing at Git revision
+The original implementation baseline was inspected before editing at Git revision
 `3e88051d1160b9872511523eee0dbef1d487f72f`, including the root `AGENTS.md`,
 architecture, command-input compatibility, force presentation, movement,
 defensive deployment and encounter documentation. No nested `AGENTS.md` or
-`AGENT.md` was present. The starting Git worktree was clean.
+`AGENT.md` was present. That original starting Git worktree was clean.
+
+The completion audit began at `648b11e` with existing uncommitted changes in
+`ech_app/src/relocation.rs`, `ech_app/src/relocation_probe.rs` and
+`ech_sim/src/state/relocation/tests.rs`; all were preserved. It found and fixed
+one authoritative defect: appended manual group Move planning used relocation's
+old queue tail, although admission replaced that automation. Allocation and
+arrival estimates now use current physical positions, just like replacement.
+Focused tests also verify the existing separate Battalion/HQ progress, physical
+HQ availability and scale-correct destination gesture. This completes relocation
+without repeating the accepted counter or inspector milestones.
 
 | Input | Existing meaning retained |
 | --- | --- |
@@ -49,6 +59,9 @@ The relevant pre-existing regression surfaces include:
 - `macro`, `overview`, `counter_access` and `operational_ui`: exact membership,
   attachment/expiry, physical HQ exclusion, all three views, hysteresis and
   command-free browsing.
+- Outstanding manual regression: macro-counter click opening its member list
+  remains unconfirmed. Automated membership/view tests do not establish that
+  exact desktop interaction; it is not a reason to redesign the inspector.
 
 ## Existing command and persistence boundaries
 
@@ -149,12 +162,34 @@ cannot report complete while an admitted participant is released or stalled.
 Cancelling a plan clears only movement still owned by that plan, preserving
 later manual orders and unrelated formations.
 
+Cancellation stops at each participant's current occupied hex. Any unfinished
+owned movement leg and its accumulated progress are discarded; no stale queue
+or old position is restored. Once the lease is released, existing automation
+may resume on ordinary ticks. Completed holds use the same cancellation policy.
+
 Changed effective membership or HQ identity releases the old snapshot and its
 owned routes; a fresh plan is required and new attachments are not silently
 absorbed. Interrupted routes, contact, eligibility loss or a destination losing
 friendly control produce inspectable stalled reasons. V1 performs no automatic
 route repair or target oscillation. Normal movement retains its existing
 capacity-block retry behavior.
+
+The state labels have these meanings:
+
+| State | Meaning |
+| --- | --- |
+| Queued | Confirmation awaits the existing next-frame command boundary, including while paused. |
+| Accepted | The entire proposal was revalidated and ordinary movement orders installed; no immediate physical movement. |
+| Moving | At least one retained participant is still travelling to its stable assignment. |
+| Stalled | A participant was interrupted, became ineligible, lost a valid destination, or was released by membership change/manual supersession; inspect its reason. |
+| Completed | Every admitted participant physically occupies its valid destination; the explicit player hold remains. |
+| Cancelled | Only this plan's remaining leases/routes were released at current occupied cells. |
+
+Queued and Accepted are command feedback; the retained plan owns Moving,
+Stalled, Completed and Cancelled. The inspector counts Battalions from the
+admitted role snapshot, with source HQ and any subordinate HQs reported
+separately. A removed participant cannot silently shrink the denominator into
+an apparent completion.
 
 Proposal counters report candidate cells, route requests and visited nodes
 separately from ordinary movement execution. Preview planning runs on explicit
@@ -189,206 +224,177 @@ The final `(required, occupied, incoming, empty)` physical-position tuples were
 `(4, 4, 0, 0)` for Adequate and Gap and `(8, 3, 0, 5)` for Overextended. The latter
 count is the evolved 600-tick frontage, not its six initial positions.
 
-## Implementation and verification record
+## Completion verification, 4 October 2026
 
-The same three headless encounters ran again against the relocation
-implementation for 600 ticks each, with exit code 0. The actual output paths
-were `target/relocation-checks/after/{adequate,gap,overextended}.csv`; adjacent
-logs contain the Cargo invocation and exit result. The comparison command was:
-
-```powershell
-python tools/analyse_defensive_encounter.py target/relocation-checks/baseline target/relocation-checks/after --output=target/relocation-checks/comparison.json
-```
-
-All 1,803 before/after snapshots agree in every non-timing field. This includes
-exact unit positions, orders, provenance, combat state, frontage observations
-and deterministic work counters, not merely final occupancy. The 600-tick final
-physical tuples match the baseline above.
-
-| Encounter | Before median / p95 tick microseconds | After median / p95 tick microseconds |
-| --- | ---: | ---: |
-| Adequate | 10 / 3,245 | 12 / 3,210 |
-| Gap | 11 / 3,296 | 10.5 / 3,140 |
-| Overextended | 8 / 27 | 9 / 32 |
-
-These are debug-build observations on this workstation while development work
-was active, not performance requirements. The runner times
-`advance_one_tick`; trace formatting, index checks and observation are outside
-the measured interval. Relocation proposal work is measured separately.
-
-`cargo test -p ech_sim relocation -- --nocapture` passed all 19 relocation tests;
-the log is `target/relocation-verification/sim-focused.log`. Self-contained
-fixtures cover three-Regiment layout, irregular Brigade/Regiment counts, real
-subordinate HQs, Brigade/ad hoc/effective attachments and expiry, all six
-facings, separate HQ arrival, hostile/impassable/edge/capacity restrictions,
-wrong authority, forged/stale proposals, rejected-plan equality, cancellation,
-accepted-only manual overrides, interrupted routes and live membership change.
-An enabled defensive-frontline test runs through participant arrival and
-completion, then forces reconciliation to verify both Battalion and HQ holds.
-Serializable commands/retained relocation records round-trip and resume
-identically alongside a cloned GameState; this is not a complete save-file test.
-
-The clear three-Regiment fixture visits 172 candidates, makes 10 route searches
-and visits 2,704 route nodes for one proposal. A long-map production-preview
-fixture exhausts exactly 4,096 HQ route nodes, returns the explicit budget
-rejection and leaves authoritative state equal. After admission, 240 ordinary
-travel/hold ticks perform zero new movement searches. Clearing disposable work
-diagnostics does not change proposal admission.
-
-The final workspace commands passed. Exact argument vectors, exit codes and
-wall-clock durations, including the expanded 31-file `include!` formatting
-command, are retained in
-[`target/relocation-checks/final/results.json`](../target/relocation-checks/final/results.json).
+The final source passed the following commands. Logs and exact argument vectors,
+including all 31 directly formatted `include!` files, are under
+`target/relocation-completion/checks/`; the durable
+[results manifest](../artifacts/formation-relocation-v1/results.json) includes
+those vectors and exit codes.
 
 | Command | Result |
 | --- | --- |
 | `cargo fmt --all -- --check` | Passed |
-| `rustfmt --edition 2024 --check` on all 31 `include!` source files | Passed; exact file arguments in `results.json` |
+| `rustfmt --edition 2024 --check` plus all 31 included-file paths in the manifest | Passed |
 | `cargo check --workspace --all-targets` | Passed |
 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | Passed |
-| `cargo test --workspace --all-targets` | 1,276 passed, 0 failed; 3 existing external-V3-package tests ignored |
+| `cargo test --workspace --all-targets` | 1,284 passed, 0 failed, 3 existing external-V3 tests ignored |
 | `cargo test -p ech_app macro -- --nocapture` | 30 passed |
 | `cargo test -p ech_app overview -- --nocapture` | 22 passed |
-| `cargo test -p ech_sim relocation -- --nocapture` | 19 passed |
-| `git diff --check` | Passed; existing CRLF normalization notices only |
+| `cargo test -p ech_sim relocation -- --nocapture` | 24 passed |
+| `cargo test -p ech_app relocation -- --nocapture` | 9 passed |
+| `cargo test -p ech_sim group_ -- --nocapture` | 15 passed |
+| `cargo build -p ech_app` | Passed; ordinary default executable rebuilt |
+| `git diff --check` | Passed |
 
-Workspace passing counts are app 568, core 70, mapgen 2 and simulation 636.
-The suite includes existing Ctrl-selection, HQ double-click, hierarchy creation,
-attachment-gesture guards, all three force views and exact membership tests.
-New app checks include proposal purity, queued paused admission, idle cache
-behavior, physical/local inspector exclusion, preview mesh winding and Escape
-retaining the active battle while cancelling a relocation draft. Authority and
-stale proposal rejection are tested at the simulation boundary.
+Workspace totals are 571 app, 70 core, 2 mapgen and 641 simulation passes.
+The full suite includes selection, hierarchy commands, counter membership,
+three-level zoom, ordinary movement/combat and defensive regressions. The new
+manual-group-append regression first failed (66/54 versus 6/30 estimated ticks),
+then passed after the one-arm movement-source correction. Partial group/attack
+admission, defeated participants and superseded completed holds are covered.
 
-No dependency versions, scenario definitions or map assets changed. No map
-generator was run, no physics/picking dependency was added, and no save or
-network framework was introduced. Nothing was committed, pushed or merged.
+Other authoritative relocation cases cover three-Regiment physical arrival,
+irregular Brigade/Regiment sizes, real subordinate HQs, effective attachments
+and expiry, all six facings, legal map edges, blocked terrain/capacity, bounded
+unreachable/budget failures, authority, forged/stale previews, exact rejected
+state equality, cancellation, interruption and defensive/HQ automation priority.
+Commands and retained relocation records round-trip through existing serde;
+continuation is compared with a cloned GameState. There is no complete save-file
+facility, so this is explicitly not a full save/load test.
 
-## Native application demonstration
-
-The final native run used the unchanged Northern Italy V2 scenario and its
-existing 2nd Division. It passed 27 production-input checkpoints in 37.03 seconds
-and exited with code 0. The route selected the Division through a completed HQ
-double-click, rejected a destination, cancelled the draft with Escape, selected
-a rear HQ destination/facing, confirmed while paused, resumed at the ordinary
-Speed 3 setting and observed physical travel to all ten admitted destinations.
-It then demonstrated explicit cancellation, a later ordinary physical-HQ
-right-click override, continued travel without reclaiming that HQ, and
-double-click reinspection of the retained stalled plan.
-
-The authoritative trace first observes the HQ arrived at tick 31 and the whole
-ten-participant plan complete at tick 76. Completion preserves all three real
-Regiments and their three Battalion assignments. The trace records each
-participant's stable ID, actual coordinate, assigned destination, cohort,
-relocation owner, movement provenance and status; visual alignment alone is not
-the correctness evidence.
-
-Three measured production-UI preview rebuilds took 13.073, 10.491 and 10.093 ms
-in this debug run. Each examined 172 candidates and made ten route searches;
-they visited 691, 553 and 553 nodes respectively. These explicit preview
-measurements exclude ordinary movement execution and do not establish a timing
-limit on other maps or machines.
-
-Input was injected through framework cursor events and `ButtonInput` before
-Bevy UI focus, then travelled through normal selection, picking, buttons and
-the command queue. The probe neither assigned positions/orders nor forced
-simulation ticks. Native rendering and production input dispatch were verified;
-manual OS mouse gestures were not. Desktop discovery failed with native pipe
-error 2, so no manual desktop-input claim is made.
-
-Normal interactive launch, from the repository root:
+Defensive verification used the existing local V3 package only. These commands
+passed:
 
 ```powershell
-cargo run -p ech_app -- --scenario=italy
+cargo build -p ech_sim --example defensive_encounter
+target/debug/examples/defensive_encounter.exe --case=adequate --ticks=600 --map=map-generation/output/northern-italy-v3 --output=target/relocation-completion/defensive/adequate.csv
+target/debug/examples/defensive_encounter.exe --case=gap --ticks=600 --map=map-generation/output/northern-italy-v3 --output=target/relocation-completion/defensive/gap.csv
+target/debug/examples/defensive_encounter.exe --case=overextended --ticks=600 --map=map-generation/output/northern-italy-v3 --output=target/relocation-completion/defensive/overextended.csv
+python tools/analyse_defensive_encounter.py target/relocation-checks/baseline target/relocation-completion/defensive --output=target/relocation-completion/defensive/comparison.json
+cargo test -p ech_sim defensive_encounter -- --nocapture
+cargo test -p ech_sim defensive_encounter_italy_v3 -- --ignored --nocapture
+cargo test -p ech_app defensive_encounter -- --nocapture
+cargo test -p ech_app defence_ -- --nocapture
 ```
 
-Reproduce the renderer probe with a disposable capture directory:
+All 1,803 snapshots match the pre-relocation baseline in every non-timing field.
+The focused filters passed 6 (+2 ignored), 2 explicitly enabled, 4 and 7 tests,
+respectively. No maps, scenario forces or dependency versions changed.
 
-```powershell
-$env:ECH_RELOCATION_CAPTURE = 'target/relocation-verification/reproduction'
-cargo run -p ech_app -- --scenario=italy
-Remove-Item Env:ECH_RELOCATION_CAPTURE
-```
+## Native movement evidence
 
-The actual final evidence executable was built separately to avoid replacing
-another running application:
+The standard executable ran the unchanged Northern Italy **V2** scenario:
+`target/debug/ech_app.exe --scenario=italy`. The relocation route passed
+29 checkpoints, exited 0, and took 35.1846769s. The same executable
+passed the existing normal-Italy selection/hierarchy route: 23 checkpoints,
+exit 0. Both were launched with `Start-Process -WindowStyle Hidden -PassThru -Wait`;
+the child exit codes were checked explicitly. Capture switches were respectively
+`ECH_RELOCATION_CAPTURE=target/relocation-completion/native-relocation-final` and
+`ECH_COMMAND_INPUT_CAPTURE=target/relocation-completion/native-regression-final`
+with `ECH_COMMAND_INPUT_NORMAL_SOURCES=1`. These switches are diagnostic only.
 
-```powershell
-cargo rustc -p ech_app --bin ech_app -- -o E:/Project-Echelon/target/relocation-verification/bin/ech_app.exe
-```
+The relocation route double-clicked the physical 2nd Division HQ, opened
+**Reposition Formation**, selected an invalid destination and read its rejection,
+cancelled the draft with Escape, then chose HQ `(-9,-3)` and grid facing **E**.
+**Confirm** travelled through the real command queue and authoritative admission
+while paused. **3** and **Resume** advanced the ordinary simulation clock.
+The HQ was first observed arrived at tick 31; all nine Battalions
+and the HQ were first observed at their exact destinations at tick
+77. Their three actual Regiment cohorts remained intact.
 
-That build passed, with the two expected rustc alternate-output routing warnings.
-It was launched with `ECH_RELOCATION_CAPTURE=target/relocation-verification/native-final`
-and `--scenario=italy`, using `Start-Process -WindowStyle Hidden` from the
-repository root. Standard output/error, assertions, full-size captures and the
-CSV trace are retained in `target/relocation-verification/native-final/`.
+A second confirmed plan physically advanced before **Pause** and
+**Cancel relocation**. Assertions compare all physical unit records and the OOB
+at cancellation, check that only this plan's routes/owners were cleared, and
+continue checking that no stale route returns. A third plan yields the physical
+HQ to an ordinary single-unit right-click order and never reclaims it; formation
+reinspection shows its retained stalled reason.
 
-The same final executable also passed the existing normal-Italy command-input
-route with 23 checkpoints and exit code 0: Ctrl physical-HQ selection, exact
-membership in all three force views, Create Corps, Form Army, mixed-source
-rejection and the guarded Ctrl-right attachment gesture. This second run used
-`ECH_COMMAND_INPUT_CAPTURE=target/relocation-verification/regression-final-source`
-and `ECH_COMMAND_INPUT_NORMAL_SOURCES=1` with `--scenario=italy`. Its raw
-assertions and frame trace remain in that local capture directory.
+| Evidence | Meaning |
+| --- | --- |
+| [Preview](../artifacts/formation-relocation-v1/preview.png) | Exact proposed destinations, existing HQ, three actual Regiment areas and explicit grid-facing buttons. |
+| [Travel](../artifacts/formation-relocation-v1/travel.png) | Ordinary physical movement; separate Battalion and HQ progress. |
+| [Final deployment](../artifacts/formation-relocation-v1/arrived.png) | 9/9 Battalions plus HQ at their retained legal destinations. |
+| [Rejected destination](../artifacts/formation-relocation-v1/rejected.png) | Invalid proposal, reason shown, confirmation unavailable; authoritative state unchanged. |
+| [In-transit cancellation](../artifacts/formation-relocation-v1/cancelled.png) | Actual positions retained and owned unfinished movement stopped. |
+| [Manual override](../artifacts/formation-relocation-v1/manual-override.png) | Released HQ remains outside relocation ownership after further ticks. |
 
-The small review set contains the
-[destination/facing preview](../artifacts/formation-relocation-v1/preview.png),
-[all-participant arrival](../artifacts/formation-relocation-v1/arrived.png),
-[rejected destination](../artifacts/formation-relocation-v1/rejected.png) and
-[retained manual override](../artifacts/formation-relocation-v1/manual-override.png),
-plus [authoritative trace](../artifacts/formation-relocation-v1/authoritative-trace.csv),
+The [authoritative trace](../artifacts/formation-relocation-v1/authoritative-trace.csv)
+records physical coordinates, exact destinations, stable IDs/cohorts, plan and
+participant states, ownership and ordinary movement source. The
 [assertions](../artifacts/formation-relocation-v1/assertions.txt) and
-[reproduction/evidence notes](../artifacts/formation-relocation-v1/README.md).
-Full-size rejection, cancellation and travel checkpoints remain under `target/`.
+[results](../artifacts/formation-relocation-v1/results.json) support the screenshots;
+preview images alone are not movement proof. Renderer-frame sampling may skip
+intermediate ticks. Native captures were visually inspected and losslessly
+converted to PNG without changing their pixels.
 
-## Changed files
+Input provenance is **framework-injected cursor/ButtonInput** through production
+Bevy picking, buttons and command dispatch. No positions/orders/clock values
+were assigned by the probe. This is not a manual OS mouse test. The regression
+route covers Ctrl HQ selection, stable selection across all three views and
+resize, exact membership, Create Corps, Form Army and the existing guarded
+Ctrl-right gesture. The unconfirmed manual macro-counter-click/member-list
+interaction remains on the checklist above.
 
-Repository and documentation:
+Production UI preview times were **12971 / 10922 / 9725 microseconds** in the debug build.
+Each visited 172 candidate cells and ran 10 route searches, with **691 / 553 / 531**
+visited route nodes. This measures explicit CPU planning, not rendering, GPU
+time or movement execution, and is not a cross-machine performance claim.
+The deterministic fixture separately checks zero new movement searches during
+240 ordinary relocation/hold ticks. Camera-only and idle UI updates do not replan.
 
-- `.gitignore`
-- `README.md`
-- `docs/architecture.md`
-- `docs/command-input-compatibility-v1.md`
-- `docs/formation-relocation-v1.md`
+## Five-step manual test
 
-Application command integration, preview, input guards and native probe:
+Recommended launch from the repository root, using the tested Northern Italy V2:
 
-- `crates/ech_app/src/clock.rs`
-- `crates/ech_app/src/combat.rs`
-- `crates/ech_app/src/counter_ui_probe.rs`
-- `crates/ech_app/src/frontline.rs`
-- `crates/ech_app/src/main.rs`
-- `crates/ech_app/src/offensive.rs`
-- `crates/ech_app/src/relocation.rs`
-- `crates/ech_app/src/relocation_probe.rs`
-- `crates/ech_app/src/selection.rs`
-- `crates/ech_app/src/session.rs`
-- `crates/ech_app/src/simulation.rs`
+```powershell
+cargo run -p ech_app -- --scenario=italy
+```
 
-Authoritative planning, movement ownership, automation priority and tests:
+1. While paused, click **A 2nd Infantry Div.** in the OOB, or double-click its
+   physical HQ. Confirm the inspector shows the whole formation and nine Battalions.
+2. Click **Reposition Formation**, then a hostile/impassable HQ destination.
+   Read the reason; **Confirm** is disabled. Click **Cancel preview**.
+3. Click **Reposition Formation** again, choose friendly HQ cell `(-9,-3)`
+   (hover shows axial coordinates), then **E**. Inspect dashed destinations and
+   the three Regiment areas; click **Confirm**. Escape also cancels an unconfirmed draft.
+4. Click **3**, then **Resume**. Watch actual counters travel and wait for
+   **Completed**, **Battalions: 9/9 arrived**, and HQ arrival. Click **Pause**.
+5. Create and confirm another nearby valid relocation. Click **Resume**, allow
+   physical movement, then **Pause** and **Cancel relocation**. Units retain their
+   current occupied cells; no old orders are restored.
 
-- `crates/ech_sim/src/command_authority.rs`
-- `crates/ech_sim/src/lib.rs`
-- `crates/ech_sim/src/movement.rs`
-- `crates/ech_sim/src/orders.rs`
-- `crates/ech_sim/src/relocation.rs`
-- `crates/ech_sim/src/state.rs`
-- `crates/ech_sim/src/state/cohesion.rs`
-- `crates/ech_sim/src/state/defensive.rs`
-- `crates/ech_sim/src/state/frontage_topology.rs`
-- `crates/ech_sim/src/state/offensive_planner.rs`
-- `crates/ech_sim/src/state/offensive_reserves.rs`
-- `crates/ech_sim/src/state/relocation.rs`
-- `crates/ech_sim/src/state/relocation/tests.rs`
-- `crates/ech_sim/src/state/unit_duty.rs`
+No capture environment variables are required. Corps/Army-wide relocation,
+automatic repair, rigid marching geometry and a full save-file facility remain
+outside v1. A bounded failure requires a different destination or fresh plan.
+No counter redesign, map regeneration, opponent AI or river work was added.
 
-Curated evidence:
+## Files changed in this completion audit
 
+This is the delta from `648b11e`, including the preserved starting uncommitted
+work. The earlier authoritative command/UI implementation was already in that
+revision. Nothing was committed, reset, pushed, merged or discarded.
+
+- `crates/ech_sim/src/state.rs`: appended manual group planning starts from
+  physical positions when superseding relocation.
+- `crates/ech_sim/src/state/relocation/tests.rs`: preserved manual-group,
+  partial-admission, defeat and completed-hold lifecycle regressions; formatting.
+- `crates/ech_app/src/relocation.rs`: preserved HQ availability, separated
+  progress and logical-pixel input changes; added focused tests and truthful
+  cancelled-plan presentation without nonexistent outlines/active progress.
+- `crates/ech_app/src/relocation_probe.rs`: preserved and executed real-travel
+  cancellation, position/ownership checks and subsequent non-reclamation checks.
+- `docs/formation-relocation-v1.md`: current contract, verification and manual test.
 - `artifacts/formation-relocation-v1/README.md`
-- `artifacts/formation-relocation-v1/preview.png`
+- `artifacts/formation-relocation-v1/travel.png` (new)
 - `artifacts/formation-relocation-v1/arrived.png`
-- `artifacts/formation-relocation-v1/rejected.png`
+- `artifacts/formation-relocation-v1/cancelled.png` (new)
 - `artifacts/formation-relocation-v1/manual-override.png`
 - `artifacts/formation-relocation-v1/authoritative-trace.csv`
 - `artifacts/formation-relocation-v1/assertions.txt`
 - `artifacts/formation-relocation-v1/results.json`
+
+Raw logs, captures, runners and the starting-worktree patch remain local under
+ignored `target/relocation-completion/`. The refreshed `preview.png` and
+`rejected.png` captures are byte-identical to their checked-in images and have
+no file delta.

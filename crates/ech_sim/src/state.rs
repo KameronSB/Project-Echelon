@@ -5944,6 +5944,7 @@ impl GameState {
                                 && !matches!(
                                     plan.source(),
                                     MovementPlanSource::OffensivePlan { .. }
+                                        | MovementPlanSource::FormationRelocation { .. }
                                 )
                         })
                         .and_then(MovementOrder::destination)

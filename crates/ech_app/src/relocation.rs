@@ -117,6 +117,106 @@ impl RelocationUi {
     }
 }
 
+/// Cheap source checks mirror relocation's structural admission requirements.
+/// Participant readiness, complete membership and routes stay with preview/admission.
+fn begin_unavailable(
+    record: Option<&ech_sim::FormationRecord>,
+    state: &ech_sim::GameState,
+) -> Option<&'static str> {
+    let Some(record) = record else {
+        return Some("Select one existing formation.");
+    };
+    if !matches!(
+        record.kind(),
+        ech_sim::FormationKind::Regiment
+            | ech_sim::FormationKind::Brigade
+            | ech_sim::FormationKind::Division
+    ) {
+        return Some(
+            "Select an eligible child Regiment, Brigade or Division with its own physical HQ. Corps/Army relocation is outside v1.",
+        );
+    }
+    if !record.is_active() {
+        return Some("This formation is inactive; select an active command formation.");
+    }
+    if !record.capabilities().can_execute_operations() {
+        return Some(
+            "This formation cannot execute independent orders; choose an eligible command formation with its own physical HQ.",
+        );
+    }
+    let Some(headquarters) = record.hq_unit() else {
+        return Some(
+            "This formation has no physical HQ of its own; a shared command host cannot be relocated as its HQ.",
+        );
+    };
+    if state.unit(headquarters).is_none_or(|unit| {
+        unit.role() != ech_sim::UnitRole::Headquarters
+            || unit.faction() != record.faction()
+            || !unit.is_on_map()
+    }) {
+        return Some(
+            "This formation's own physical HQ is unavailable; choose a formation with a present, valid HQ.",
+        );
+    }
+    None
+}
+
+/// Role and denominator come from the admitted snapshot, even after removal.
+fn progress_text(plan: &ech_sim::RelocationPlan) -> String {
+    let mut battalions = (0, 0);
+    let mut subordinate_headquarters = (0, 0);
+    for assignment in &plan.preview.participants {
+        let arrived = usize::from(plan.participants.iter().any(|participant| {
+            participant.unit_id == assignment.unit_id
+                && participant.status == ech_sim::RelocationParticipantStatus::Arrived
+        }));
+        match assignment.role {
+            ech_sim::UnitRole::Battalion => {
+                battalions.0 += arrived;
+                battalions.1 += 1;
+            }
+            ech_sim::UnitRole::Headquarters if assignment.unit_id != plan.preview.headquarters => {
+                subordinate_headquarters.0 += arrived;
+                subordinate_headquarters.1 += 1;
+            }
+            ech_sim::UnitRole::Headquarters => {}
+        }
+    }
+    let hq = plan
+        .participants
+        .iter()
+        .find(|participant| participant.unit_id == plan.preview.headquarters);
+    let mut text = format!(
+        "\n{:?}\nBattalions: {}/{} arrived (HQs excluded).\nHQ [{}]: {}",
+        plan.status,
+        battalions.0,
+        battalions.1,
+        plan.preview.headquarters,
+        hq.map_or_else(
+            || "unavailable".into(),
+            |participant| participant_status(participant.status)
+        )
+    );
+    if subordinate_headquarters.1 > 0 {
+        text.push_str(&format!(
+            "\nSubordinate HQs: {}/{} arrived.",
+            subordinate_headquarters.0, subordinate_headquarters.1
+        ));
+    }
+    text
+}
+
+fn destination_is_click(
+    start: Vec2,
+    cursor: Vec2,
+    coordinates: crate::ui_theme::UiScaleContext,
+) -> bool {
+    coordinates
+        .screen_to_ui(start)
+        .zip(coordinates.screen_to_ui(cursor))
+        .is_some_and(|(start, cursor)| start.distance(cursor) <= 6.)
+}
+
 #[derive(Component)]
 struct RelocationPanel;
 #[derive(Component)]
@@ -237,7 +337,7 @@ fn observe_outcome(outcome: Res<CommandOutcome>, mut ui: ResMut<RelocationUi>) {
             }
             RelocationCommandResult::Cancelled { .. } => {
                 ui.feedback =
-                    "Relocation cancelled. Released participants keep later manual orders.".into();
+                    "Relocation cancelled at current occupied cells, including any unfinished owned movement leg. Later manual orders remain; ordinary automation may resume.".into();
                 ui.preview = None;
             }
             RelocationCommandResult::Rejected(reason) => {
@@ -279,7 +379,15 @@ fn buttons(
                 if formations.iter().len() != 1 {
                     continue;
                 }
-                ui.formation = formations.selected();
+                let formation = formations.selected();
+                if let Some(reason) = begin_unavailable(
+                    formation.and_then(|id| simulation.state().oob().formation(id)),
+                    simulation.state(),
+                ) {
+                    ui.feedback = reason.into();
+                    continue;
+                }
+                ui.formation = formation;
                 ui.drafting = true;
                 ui.destination = None;
                 ui.preview = None;
@@ -337,6 +445,7 @@ fn destination_input(
     cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     capture: Res<crate::ui_theme::UiInputCapture>,
     motion: Res<crate::selection::CameraGestureMotion>,
+    scale: Option<Res<bevy::ui::UiScale>>,
     simulation: Res<SimulationResource>,
     mut ui: ResMut<RelocationUi>,
 ) {
@@ -373,9 +482,13 @@ fn destination_input(
     let Some(start) = ui.pointer_start.take() else {
         return;
     };
+    let coordinates = crate::ui_theme::UiScaleContext::from_window(
+        window,
+        scale.as_deref().map_or(1., |scale| scale.0),
+    );
     let Some(cursor) = window
         .cursor_position()
-        .filter(|cursor| cursor.distance(start) <= 6.)
+        .filter(|cursor| destination_is_click(start, *cursor, coordinates))
     else {
         return;
     };
@@ -437,14 +550,7 @@ fn update_panel(
     let record = ui
         .formation
         .and_then(|id| simulation.state().oob().formation(id));
-    let supported = record.is_some_and(|r| {
-        matches!(
-            r.kind(),
-            ech_sim::FormationKind::Regiment
-                | ech_sim::FormationKind::Brigade
-                | ech_sim::FormationKind::Division
-        )
-    });
+    let unavailable = begin_unavailable(record, simulation.state());
     for mut node in &mut panels {
         node.set_if_neq(Node {
             display: if record.is_some() || ui.drafting {
@@ -463,8 +569,9 @@ fn update_panel(
         "FORMATION RELOCATION\n{}\n",
         record.map_or("Select one formation", |r| r.technical_label())
     );
-    if !supported {
-        content.push_str("Select an eligible child Regiment, Brigade or Division with its own physical HQ. Corps/Army relocation is outside v1.\n");
+    if let Some(reason) = unavailable {
+        content.push_str(reason);
+        content.push('\n');
     }
     if ui.drafting {
         content.push_str(&format!(
@@ -504,26 +611,19 @@ fn update_panel(
         && let Some(plan) = plan
     {
         content.push_str(&format!(
-            "\nHQ destination ({}, {}) | grid facing {}\nOutlines show admitted destinations.",
+            "\nHQ destination ({}, {}) | grid facing {}",
             plan.preview.request.hq_destination.q(),
             plan.preview.request.hq_destination.r(),
             plan.preview.request.facing.technical_label()
         ));
-        let arrived = plan
-            .participants
-            .iter()
-            .filter(|p| p.status == ech_sim::RelocationParticipantStatus::Arrived)
-            .count();
-        let hq = plan
-            .participants
-            .iter()
-            .find(|p| p.unit_id == plan.preview.headquarters);
-        content.push_str(&format!(
-            "\n{:?}: {arrived}/{} participants arrived.\nHQ: {}",
-            plan.status,
-            plan.participants.len(),
-            hq.map_or_else(|| "unavailable".into(), |p| participant_status(p.status))
-        ));
+        if plan.status == ech_sim::RelocationStatus::Cancelled {
+            content.push_str("\nCancelled. Deployment progress tracking ended.");
+        } else {
+            if ui.preview.is_some() {
+                content.push_str("\nOutlines show admitted destinations.");
+            }
+            content.push_str(&progress_text(plan));
+        }
         for participant in plan
             .participants
             .iter()
@@ -537,10 +637,11 @@ fn update_panel(
             .take(3)
         {
             content.push_str(&format!(
-                "\n{}: {}",
+                "\n{} [{}]: {}",
                 simulation
                     .unit(participant.unit_id)
                     .map_or("Removed unit", |u| u.technical_label()),
+                participant.unit_id,
                 participant_status(participant.status)
             ));
         }
@@ -559,7 +660,7 @@ fn update_panel(
         let usable = visible
             && !ui.queued
             && match action {
-                RelocationAction::Begin => supported && selected.is_some(),
+                RelocationAction::Begin => unavailable.is_none() && selected.is_some(),
                 RelocationAction::Confirm => ui.preview.is_some(),
                 _ => true,
             };
@@ -792,6 +893,176 @@ mod tests {
             .resource_mut::<crate::operational_ui::InspectorState>()
             .focus_formation();
         app
+    }
+
+    #[test]
+    fn relocation_action_requires_its_own_active_physical_headquarters() {
+        use ech_sim::{FactionId, FormationCapabilities, FormationKind, FormationRecord, UnitId};
+
+        let (simulation, preview) = fixture();
+        let state = simulation.state();
+        let source = state.oob().formation(preview.request.formation).unwrap();
+        assert_eq!(begin_unavailable(Some(source), state), None);
+
+        let record = |kind, headquarters, active| {
+            FormationRecord::new(
+                FormationId::new(999_999),
+                kind,
+                FactionId::SideA,
+                "Availability test formation",
+                None,
+                0,
+                None,
+                headquarters,
+                active,
+            )
+            .with_capabilities(FormationCapabilities::INDEPENDENTLY_COMMANDABLE)
+        };
+        let hosted = record(FormationKind::Regiment, None, true).with_command_host(source.id());
+        assert!(
+            begin_unavailable(Some(&hosted), state)
+                .unwrap()
+                .contains("no physical HQ of its own")
+        );
+        for invalid_hq in [
+            UnitId::new(999_999),
+            preview
+                .participants
+                .iter()
+                .find(|assignment| assignment.role == ech_sim::UnitRole::Battalion)
+                .unwrap()
+                .unit_id,
+            state
+                .units()
+                .find(|unit| {
+                    unit.role() == ech_sim::UnitRole::Headquarters
+                        && unit.faction() != source.faction()
+                })
+                .unwrap()
+                .id(),
+        ] {
+            assert!(
+                begin_unavailable(
+                    Some(&record(FormationKind::Brigade, Some(invalid_hq), true)),
+                    state,
+                )
+                .unwrap()
+                .contains("own physical HQ is unavailable")
+            );
+        }
+        assert!(
+            begin_unavailable(
+                Some(&record(FormationKind::Division, source.hq_unit(), false)),
+                state,
+            )
+            .unwrap()
+            .contains("inactive")
+        );
+        for kind in [FormationKind::ArmyCorps, FormationKind::Army] {
+            assert!(
+                begin_unavailable(Some(&record(kind, source.hq_unit(), true)), state)
+                    .unwrap()
+                    .contains("outside v1")
+            );
+        }
+        let organic = source
+            .clone()
+            .with_capabilities(FormationCapabilities::ORGANIC);
+        assert!(
+            begin_unavailable(Some(&organic), state)
+                .unwrap()
+                .contains("cannot execute independent orders")
+        );
+    }
+
+    #[test]
+    fn relocation_progress_counts_admitted_battalions_and_physical_hqs_separately() {
+        use ech_sim::{
+            RelocationParticipant, RelocationParticipantStatus as Status, RelocationPlan,
+            RelocationReleaseReason, RelocationStatus, UnitRole,
+        };
+
+        let (simulation, mut preview) = fixture();
+        let source_hq = preview.headquarters;
+        let battalions: Vec<_> = preview
+            .participants
+            .iter()
+            .filter(|assignment| assignment.role == UnitRole::Battalion)
+            .map(|assignment| assignment.unit_id)
+            .collect();
+        assert_eq!(battalions.len(), 9);
+
+        // This is a display-record fixture, not evidence of simulated movement.
+        // A second actual physical HQ checks the distinct subordinate-HQ total.
+        let subordinate_hq = simulation
+            .state()
+            .units()
+            .find(|unit| {
+                unit.role() == UnitRole::Headquarters
+                    && unit.id() != source_hq
+                    && unit.faction() == preview.request.issuing_faction
+            })
+            .unwrap();
+        let mut subordinate_assignment = preview
+            .participants
+            .iter()
+            .find(|assignment| assignment.unit_id == source_hq)
+            .unwrap()
+            .clone();
+        subordinate_assignment.unit_id = subordinate_hq.id();
+        preview.participants.push(subordinate_assignment);
+        let participants = preview
+            .participants
+            .iter()
+            .map(|assignment| RelocationParticipant {
+                unit_id: assignment.unit_id,
+                destination: assignment.destination,
+                status: if assignment.unit_id == source_hq
+                    || battalions[..6].contains(&assignment.unit_id)
+                {
+                    Status::Arrived
+                } else if assignment.unit_id == battalions[6] {
+                    Status::Released(RelocationReleaseReason::MembershipChanged)
+                } else {
+                    Status::Moving
+                },
+            })
+            .collect();
+        let mut plan = RelocationPlan {
+            id: RelocationPlanId(1),
+            preview,
+            participants,
+            status: RelocationStatus::Stalled,
+            issued_at: simulation.clock().elapsed(),
+        };
+        let progress = progress_text(&plan);
+        assert!(progress.contains("Battalions: 6/9 arrived (HQs excluded)."));
+        assert!(progress.contains(&format!(
+            "HQ [{source_hq}]: arrived at assigned destination"
+        )));
+        assert!(progress.contains("Subordinate HQs: 0/1 arrived."));
+
+        // A missing current status must never shrink the admitted denominator.
+        plan.participants.retain(|p| p.unit_id != battalions[6]);
+        assert!(progress_text(&plan).contains("Battalions: 6/9 arrived"));
+        plan.participants.retain(|p| p.unit_id != source_hq);
+        assert!(progress_text(&plan).contains(&format!("HQ [{source_hq}]: unavailable")));
+    }
+
+    #[test]
+    fn relocation_destination_gesture_uses_logical_pixel_tolerance() {
+        for scale in [0.75, 1.0, 1.25, 2.0] {
+            let coordinates = crate::ui_theme::UiScaleContext::new(Vec2::new(1920., 1080.), scale);
+            let start = coordinates.ui_to_screen(Vec2::new(100., 100.)).unwrap();
+            for (offset, expected) in [(Vec2::new(0., 6.), true), (Vec2::new(4., 5.), false)] {
+                let end = coordinates
+                    .ui_to_screen(Vec2::new(100., 100.) + offset)
+                    .unwrap();
+                assert_eq!(destination_is_click(start, end, coordinates), expected);
+            }
+            assert!(!destination_is_click(start, Vec2::NAN, coordinates));
+            assert!(!destination_is_click(Vec2::NAN, start, coordinates));
+        }
     }
 
     #[test]

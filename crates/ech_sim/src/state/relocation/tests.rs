@@ -1063,3 +1063,280 @@ fn relocation_commandable_organic_regiment_without_physical_hq_rejects_no_fictio
     );
     assert_eq!(state, before);
 }
+
+#[test]
+fn relocation_manual_group_append_uses_current_positions_like_replacement() {
+    let mut original = fixture(FormationKind::Division, &[3, 3, 3], false);
+    let plan = admit(&mut original);
+    let units = vec![UnitId::new(1), HQ];
+    let target = MicroHexCoord::new(-8, -4);
+    let mut replace = original.clone();
+    let mut append = original;
+    let CommandResult::GroupAreaMove(replaced) =
+        replace.apply_command(&GameCommand::IssueGroupAreaMove {
+            unit_ids: units.clone(),
+            target,
+            append: false,
+        })
+    else {
+        panic!("expected group move");
+    };
+    let CommandResult::GroupAreaMove(appended) =
+        append.apply_command(&GameCommand::IssueGroupAreaMove {
+            unit_ids: units.clone(),
+            target,
+            append: true,
+        })
+    else {
+        panic!("expected group append");
+    };
+    assert!(replaced.unassigned.is_empty());
+    assert!(appended.unassigned.is_empty());
+    // Appending over automation is a manual replacement, so allocation and its
+    // arrival estimate must use the same current origins as ordinary replacement.
+    let allocations = |result: &GroupAreaMoveResult| {
+        result
+            .assigned
+            .iter()
+            .map(|p| (p.unit_id, p.destination, p.estimated_arrival))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(allocations(&appended), allocations(&replaced));
+    for unit in units {
+        assert_eq!(append.relocation_owner(unit), None);
+        let order = append.order(unit).unwrap();
+        assert_eq!(order.source(), MovementPlanSource::GroupArea);
+        assert_eq!(order.waypoints().count(), 1);
+    }
+    assert_eq!(append.relocation_owner(UnitId::new(2)), Some(plan));
+    assert_eq!(append.validate_movement_order_index(), Ok(()));
+}
+
+#[test]
+fn relocation_partial_manual_group_releases_only_admitted_participants() {
+    for advance in [false, true] {
+        let mut state = fixture(FormationKind::Division, &[3, 3, 3], false);
+        let plan = admit(&mut state);
+        let rejected = UnitId::new(2);
+        let accepted = UnitId::new(1);
+        let enemy = UnitId::new(999);
+        state
+            .insert_unit(Unit::new(
+                enemy,
+                FactionId::SideB,
+                "Opponent",
+                MicroHexCoord::new(-10, -3),
+                MovementProfile::ProvisionalGround,
+            ))
+            .unwrap();
+        let target = state.unit(rejected).unwrap().position();
+        let result = state
+            .apply_faction_command(
+                FactionId::SideB,
+                &GameCommand::IssueAttackOrder {
+                    attacker_ids: vec![enemy],
+                    target,
+                },
+            )
+            .unwrap();
+        assert!(matches!(result, CommandResult::AttackOrder(ref attack)
+            if attack.accepted_attackers().collect::<Vec<_>>() == vec![enemy]));
+        assert_eq!(state.relocation_owner(rejected), Some(plan));
+        let retained_order = state.order(rejected).cloned();
+        let command = if advance {
+            GameCommand::IssueGroupAreaAdvance {
+                unit_ids: vec![accepted, rejected],
+                target: MicroHexCoord::new(-5, -4),
+                append: false,
+            }
+        } else {
+            GameCommand::IssueGroupAreaMove {
+                unit_ids: vec![accepted, rejected],
+                target: MicroHexCoord::new(-5, -4),
+                append: false,
+            }
+        };
+        let result = state
+            .apply_faction_command(FactionId::SideA, &command)
+            .unwrap();
+        let (CommandResult::GroupAreaMove(result) | CommandResult::GroupAreaAdvance(result)) =
+            result
+        else {
+            panic!("expected group result");
+        };
+        assert_eq!(result.assigned.len(), 1);
+        assert_eq!(result.assigned[0].unit_id, accepted);
+        assert_eq!(
+            result.unassigned,
+            vec![GroupUnitFailure {
+                unit_id: rejected,
+                reason: GroupUnitFailureReason::AlreadyEngaged,
+            }]
+        );
+        assert_eq!(state.relocation_owner(accepted), None);
+        assert_eq!(state.relocation_owner(rejected), Some(plan));
+        assert_eq!(state.order(rejected), retained_order.as_ref());
+        assert_eq!(state.relocation_owner(UnitId::new(3)), Some(plan));
+        assert_eq!(state.validate_movement_order_index(), Ok(()));
+        assert_eq!(state.validate_combat_indexes(), Ok(()));
+    }
+}
+
+#[test]
+fn relocation_partial_manual_attack_preserves_rejected_participant_order_and_owner() {
+    let mut state = fixture(FormationKind::Division, &[3, 3, 3], false);
+    let plan = admit(&mut state);
+    let accepted = UnitId::new(1);
+    let rejected = UnitId::new(3);
+    let target = MicroHexCoord::new(-10, -4);
+    state
+        .insert_unit(Unit::new(
+            UnitId::new(999),
+            FactionId::SideB,
+            "Opponent",
+            target,
+            MovementProfile::ProvisionalGround,
+        ))
+        .unwrap();
+    let retained_order = state.order(rejected).unwrap().clone();
+    let CommandResult::AttackOrder(result) = state
+        .apply_faction_command(
+            FactionId::SideA,
+            &GameCommand::IssueAttackOrder {
+                attacker_ids: vec![rejected, accepted],
+                target,
+            },
+        )
+        .unwrap()
+    else {
+        panic!("expected attack result");
+    };
+    assert_eq!(
+        result.accepted_attackers().collect::<Vec<_>>(),
+        vec![accepted]
+    );
+    assert_eq!(result.rejected_attackers.len(), 1);
+    assert_eq!(result.rejected_attackers[0].unit_id, rejected);
+    assert_eq!(state.relocation_owner(accepted), None);
+    assert_eq!(state.relocation_owner(rejected), Some(plan));
+    assert_eq!(state.order(rejected), Some(&retained_order));
+    let combat = state.engagement_for_unit(accepted);
+    state.apply_command(&GameCommand::CancelFormationRelocation {
+        issuing_faction: FactionId::SideA,
+        plan_id: plan,
+    });
+    assert_eq!(state.engagement_for_unit(accepted), combat);
+    assert!(combat.is_some());
+    assert_eq!(state.validate_movement_order_index(), Ok(()));
+    assert_eq!(state.validate_combat_indexes(), Ok(()));
+}
+
+#[test]
+fn relocation_defeated_physical_participant_stalls_without_false_completion_or_resurrection() {
+    for defeated in [UnitId::new(1), HQ] {
+        let mut state = fixture(FormationKind::Division, &[3, 3, 3], false);
+        let plan = admit(&mut state);
+        let preview = state.preview_formation_relocation(request()).unwrap();
+        // Use the same authoritative removal boundary as combat defeat. UnitId
+        // and OOB history remain retained; defeated units leave map occupancy.
+        state.defeat_unit(defeated);
+        let before = state.clone();
+        assert!(matches!(
+            state.apply_command(&GameCommand::RepositionFormation {
+                preview: Box::new(preview),
+            }),
+            CommandResult::FormationRelocation(RelocationCommandResult::Rejected(
+                RelocationRejection::IneligibleParticipant(id)
+            )) if id == defeated
+        ));
+        assert_eq!(state, before);
+        state.advance_ticks(240);
+        let record = state.relocation_plan(plan).unwrap();
+        assert_eq!(record.status, RelocationStatus::Stalled);
+        assert_eq!(
+            record
+                .participants
+                .iter()
+                .find(|p| p.unit_id == defeated)
+                .unwrap()
+                .status,
+            RelocationParticipantStatus::Stalled(RelocationBlockReason::Ineligible)
+        );
+        assert!(!state.unit(defeated).unwrap().is_on_map());
+        assert!(!state.active_movement_order_ids.contains(&defeated));
+        assert!(
+            !state
+                .occupancy
+                .values()
+                .any(|members| members.contains(&defeated))
+        );
+        assert_eq!(state.relocation_owner(defeated), Some(plan));
+        state.apply_command(&GameCommand::CancelFormationRelocation {
+            issuing_faction: FactionId::SideA,
+            plan_id: plan,
+        });
+        assert!(state.relocations.owners.is_empty());
+        state.advance_ticks(12);
+        assert!(!state.unit(defeated).unwrap().is_on_map());
+        assert_eq!(state.validate_movement_order_index(), Ok(()));
+        assert_eq!(state.validate_combat_indexes(), Ok(()));
+    }
+}
+
+#[test]
+fn relocation_superseding_completed_hold_preserves_new_owner_when_old_plan_cancelled() {
+    let mut state = fixture(FormationKind::Division, &[3, 3, 3], false);
+    let old = admit(&mut state);
+    state.advance_ticks(240);
+    assert_eq!(
+        state.relocation_plan(old).unwrap().status,
+        RelocationStatus::Completed
+    );
+    let preview = state
+        .preview_formation_relocation(RelocationRequest {
+            hq_destination: MicroHexCoord::new(0, 2),
+            ..request()
+        })
+        .unwrap();
+    let CommandResult::FormationRelocation(RelocationCommandResult::Accepted { plan_id: new }) =
+        state
+            .apply_faction_command(
+                FactionId::SideA,
+                &GameCommand::RepositionFormation {
+                    preview: Box::new(preview),
+                },
+            )
+            .unwrap()
+    else {
+        panic!("expected replacement relocation");
+    };
+    assert_ne!(old, new);
+    assert!(
+        state
+            .relocation_plan(old)
+            .unwrap()
+            .participants
+            .iter()
+            .all(|p| p.status
+                == RelocationParticipantStatus::Released(RelocationReleaseReason::Superseded))
+    );
+    let orders = state.orders.clone();
+    let owners = state.relocations.owners.clone();
+    state.apply_command(&GameCommand::CancelFormationRelocation {
+        issuing_faction: FactionId::SideA,
+        plan_id: old,
+    });
+    assert_eq!(state.orders, orders);
+    assert_eq!(state.relocations.owners, owners);
+    assert!(state.relocations.owners.values().all(|owner| *owner == new));
+    state.advance_ticks(240);
+    assert_eq!(
+        state.relocation_plan(new).unwrap().status,
+        RelocationStatus::Completed
+    );
+    assert_eq!(
+        state.relocation_plan(old).unwrap().status,
+        RelocationStatus::Cancelled
+    );
+    assert_eq!(state.validate_movement_order_index(), Ok(()));
+}

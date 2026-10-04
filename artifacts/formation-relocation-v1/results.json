@@ -1,10 +1,11 @@
 {
   "date": "2026-10-04",
+  "starting_revision": "648b11e",
   "native_exit_code": 0,
   "grouping_regression_exit_code": 0,
   "grouping_checkpoints": 23,
-  "input_provenance": "Framework cursor/ButtonInput through production Bevy picking, UI controls, command queue and ordinary clock. No manual OS pointer testing; computer-use discovery returned native pipe error 2.",
-  "scenario": "Northern Italy V2 (--scenario=italy), unmodified scenario and map assets",
+  "input_provenance": "Framework cursor/ButtonInput through production Bevy picking, UI controls, command queue and ordinary clock. No manual OS pointer testing.",
+  "scenario": "Northern Italy V2 (--scenario=italy), unchanged scenario and map assets",
   "formation": 130,
   "headquarters": 1490,
   "participants": [
@@ -20,66 +21,429 @@
     1490
   ],
   "headquarters_first_observed_arrived_tick": 31,
-  "all_participants_first_observed_completed_tick": 76,
+  "all_participants_first_observed_completed_tick": 77,
+  "arrival_positions": [
+    {
+      "unit": "1020",
+      "role": "Battalion",
+      "regiment": "131",
+      "q": "-5",
+      "r": "-5",
+      "target_q": "-5",
+      "target_r": "-5"
+    },
+    {
+      "unit": "1021",
+      "role": "Battalion",
+      "regiment": "131",
+      "q": "-6",
+      "r": "-5",
+      "target_q": "-6",
+      "target_r": "-5"
+    },
+    {
+      "unit": "1022",
+      "role": "Battalion",
+      "regiment": "131",
+      "q": "-6",
+      "r": "-4",
+      "target_q": "-6",
+      "target_r": "-4"
+    },
+    {
+      "unit": "1023",
+      "role": "Battalion",
+      "regiment": "132",
+      "q": "-6",
+      "r": "-3",
+      "target_q": "-6",
+      "target_r": "-3"
+    },
+    {
+      "unit": "1024",
+      "role": "Battalion",
+      "regiment": "132",
+      "q": "-7",
+      "r": "-3",
+      "target_q": "-7",
+      "target_r": "-3"
+    },
+    {
+      "unit": "1025",
+      "role": "Battalion",
+      "regiment": "132",
+      "q": "-7",
+      "r": "-2",
+      "target_q": "-7",
+      "target_r": "-2"
+    },
+    {
+      "unit": "1026",
+      "role": "Battalion",
+      "regiment": "133",
+      "q": "-7",
+      "r": "-1",
+      "target_q": "-7",
+      "target_r": "-1"
+    },
+    {
+      "unit": "1027",
+      "role": "Battalion",
+      "regiment": "133",
+      "q": "-8",
+      "r": "-1",
+      "target_q": "-8",
+      "target_r": "-1"
+    },
+    {
+      "unit": "1028",
+      "role": "Battalion",
+      "regiment": "133",
+      "q": "-8",
+      "r": "0",
+      "target_q": "-8",
+      "target_r": "0"
+    },
+    {
+      "unit": "1490",
+      "role": "Headquarters",
+      "regiment": "130",
+      "q": "-9",
+      "r": "-3",
+      "target_q": "-9",
+      "target_r": "-3"
+    }
+  ],
+  "cancellation_after_physical_progress": true,
+  "native_checkpoints": 29,
   "production_ui_planning": [
     {
       "step": 6,
-      "microseconds": 13073,
+      "microseconds": 12971,
       "candidates": 172,
       "route_searches": 10,
       "route_nodes": 691
     },
     {
       "step": 14,
-      "microseconds": 10491,
+      "microseconds": 10922,
       "candidates": 172,
       "route_searches": 10,
       "route_nodes": 553
     },
     {
       "step": 18,
-      "microseconds": 10093,
+      "microseconds": 9725,
       "candidates": 172,
       "route_searches": 10,
-      "route_nodes": 553
+      "route_nodes": 531
     }
   ],
-  "trace_rows": 1090,
-  "raw_native_directory": "target/relocation-verification/native-final",
-  "raw_grouping_directory": "target/relocation-verification/regression-final-source",
-  "binary_sha256": "ef4cb2398f6563837fcab14a51ecb927dfcb8f3db01ab326583d182175f261e3",
+  "trace_rows": 1190,
+  "raw_native_directory": "target/relocation-completion/native-relocation-final",
+  "raw_grouping_directory": "target/relocation-completion/native-regression-final",
+  "binary_sha256": "ad20cdf6c443061a2639c6f6831964ab7762b9f5caa84b46c13adb4abd260533",
   "screenshots": {
     "preview.png": {
-      "sha256": "ff76f3adfdd538e749f815815595c4775f0280e539aba3da37bad9178b98f716",
+      "source": "02-destination-facing-preview.ppm",
       "pixels": [
         2880,
         1620
       ],
-      "lossless_rgb_verified": true
+      "lossless_rgb_verified": true,
+      "sha256": "ff76f3adfdd538e749f815815595c4775f0280e539aba3da37bad9178b98f716"
+    },
+    "travel.png": {
+      "source": "travel-0042.ppm",
+      "pixels": [
+        2880,
+        1620
+      ],
+      "lossless_rgb_verified": true,
+      "sha256": "6ff49156af4d38134a0e7a3652d4bfcdd4cab399ecf0702d0312a3f6dac06d63"
     },
     "arrived.png": {
-      "sha256": "50d43497a801a613fdfe0fac1a6018654dc94dcd52e241ff689372bb3ee61e1e",
+      "source": "04-arrived-all-participants.ppm",
       "pixels": [
         2880,
         1620
       ],
-      "lossless_rgb_verified": true
+      "lossless_rgb_verified": true,
+      "sha256": "ae023bf4a674970c5aece9b6785e5ba5e70f96b537b5026041ec1d69389c90c2"
     },
     "rejected.png": {
-      "sha256": "f324ce10e83c873ed7149307e0226b060c52564599cbc1b428e22afe6f0dc43f",
+      "source": "01-rejected-destination.ppm",
       "pixels": [
         2880,
         1620
       ],
-      "lossless_rgb_verified": true
+      "lossless_rgb_verified": true,
+      "sha256": "f324ce10e83c873ed7149307e0226b060c52564599cbc1b428e22afe6f0dc43f"
+    },
+    "cancelled.png": {
+      "source": "05b-plan-cancelled-in-transit.ppm",
+      "pixels": [
+        2880,
+        1620
+      ],
+      "lossless_rgb_verified": true,
+      "sha256": "23ac626e29fd61ad4e95e21c4693a14536ada50438c571e5fe59669eb272ce0b"
     },
     "manual-override.png": {
-      "sha256": "523554ea651b0d17c26677e3ac43a98799998a41a6ad824ca5197d3d579c0256",
+      "source": "08-stalled-plan-inspectable.ppm",
       "pixels": [
         2880,
         1620
       ],
-      "lossless_rgb_verified": true
+      "lossless_rgb_verified": true,
+      "sha256": "908cc1eb2c1ca17d24573b65979bc01c509441760d08d88169f8fbe60d055b18"
     }
+  },
+  "checks": [
+    {
+      "name": "fmt",
+      "command": [
+        "cargo",
+        "fmt",
+        "--all",
+        "--",
+        "--check"
+      ],
+      "exit_code": 0,
+      "seconds": 2.208
+    },
+    {
+      "name": "included-fmt",
+      "command": [
+        "rustfmt",
+        "--edition",
+        "2024",
+        "--check",
+        "crates\\ech_app\\src\\frontline_authoring_tests.rs",
+        "crates\\ech_app\\src\\frontline_integrity_tests.rs",
+        "crates\\ech_app\\src\\hierarchy_toolbar_tests.rs",
+        "crates\\ech_app\\src\\offensive_authoring_tests.rs",
+        "crates\\ech_app\\src\\offensive_observability_tests.rs",
+        "crates\\ech_app\\src\\toolbar_grouping_tests.rs",
+        "crates\\ech_app\\src\\toolbar_icon_tests.rs",
+        "crates\\ech_sim\\src\\state\\army_partition_tests.rs",
+        "crates\\ech_sim\\src\\state\\cohesion_tests.rs",
+        "crates\\ech_sim\\src\\state\\command_v13_tests.rs",
+        "crates\\ech_sim\\src\\state\\defensive_tests.rs",
+        "crates\\ech_sim\\src\\state\\enemy_handling_tests.rs",
+        "crates\\ech_sim\\src\\state\\fallback_tests.rs",
+        "crates\\ech_sim\\src\\state\\fallback_v12_tests.rs",
+        "crates\\ech_sim\\src\\state\\first_playable_battle_tests.rs",
+        "crates\\ech_sim\\src\\state\\formation_reserve_tests.rs",
+        "crates\\ech_sim\\src\\state\\frontage_completion_tests.rs",
+        "crates\\ech_sim\\src\\state\\frontage_topology_tests.rs",
+        "crates\\ech_sim\\src\\state\\headquarters_stabilisation_tests.rs",
+        "crates\\ech_sim\\src\\state\\offensive_attack_override_tests.rs",
+        "crates\\ech_sim\\src\\state\\offensive_breakthrough_tests.rs",
+        "crates\\ech_sim\\src\\state\\offensive_execution_tests.rs",
+        "crates\\ech_sim\\src\\state\\offensive_locality_tests.rs",
+        "crates\\ech_sim\\src\\state\\offensive_observation_tests.rs",
+        "crates\\ech_sim\\src\\state\\offensive_performance_tests.rs",
+        "crates\\ech_sim\\src\\state\\offensive_planner_tests.rs",
+        "crates\\ech_sim\\src\\state\\offensive_reserve_tests.rs",
+        "crates\\ech_sim\\src\\state\\offensive_v3_sustained_tests.rs",
+        "crates\\ech_sim\\src\\state\\operational_ownership_tests.rs",
+        "crates\\ech_sim\\src\\state\\physical_frontage_tests.rs",
+        "crates\\ech_sim\\src\\state\\unit_duty_tests.rs"
+      ],
+      "exit_code": 0,
+      "seconds": 0.283
+    },
+    {
+      "name": "check",
+      "command": [
+        "cargo",
+        "check",
+        "--workspace",
+        "--all-targets"
+      ],
+      "exit_code": 0,
+      "seconds": 3.349
+    },
+    {
+      "name": "clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--workspace",
+        "--all-targets",
+        "--all-features",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit_code": 0,
+      "seconds": 4.447
+    },
+    {
+      "name": "tests",
+      "command": [
+        "cargo",
+        "test",
+        "--workspace",
+        "--all-targets"
+      ],
+      "exit_code": 0,
+      "seconds": 44.384
+    },
+    {
+      "name": "macro",
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "ech_app",
+        "macro",
+        "--",
+        "--nocapture"
+      ],
+      "exit_code": 0,
+      "seconds": 1.338
+    },
+    {
+      "name": "overview",
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "ech_app",
+        "overview",
+        "--",
+        "--nocapture"
+      ],
+      "exit_code": 0,
+      "seconds": 1.222
+    },
+    {
+      "name": "sim-relocation",
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "ech_sim",
+        "relocation",
+        "--",
+        "--nocapture"
+      ],
+      "exit_code": 0,
+      "seconds": 0.871
+    },
+    {
+      "name": "app-relocation",
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "ech_app",
+        "relocation",
+        "--",
+        "--nocapture"
+      ],
+      "exit_code": 0,
+      "seconds": 1.09
+    },
+    {
+      "name": "build-final",
+      "command": [
+        "cargo",
+        "build",
+        "-p",
+        "ech_app"
+      ],
+      "exit_code": 0,
+      "seconds": 11.452
+    },
+    {
+      "name": "diff-check",
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "exit_code": 0,
+      "seconds": 0.056
+    }
+  ],
+  "defensive_regressions": {
+    "source_edits": [],
+    "map": "map-generation/output/northern-italy-v3 (existing local V3 package)",
+    "baseline": "target/relocation-checks/baseline",
+    "comparison": "target/relocation-completion/defensive/comparison.json",
+    "matching_non_timing_snapshots": 1803,
+    "commands": [
+      {
+        "exit_code": 0,
+        "command": "cargo build -p ech_sim --example defensive_encounter"
+      },
+      {
+        "command": "target/debug/examples/defensive_encounter.exe --case=adequate --ticks=600 --map=map-generation/output/northern-italy-v3 --output=target/relocation-completion/defensive/adequate.csv",
+        "final_physical": [
+          4,
+          4,
+          0,
+          0
+        ],
+        "exit_code": 0
+      },
+      {
+        "command": "target/debug/examples/defensive_encounter.exe --case=gap --ticks=600 --map=map-generation/output/northern-italy-v3 --output=target/relocation-completion/defensive/gap.csv",
+        "final_physical": [
+          4,
+          4,
+          0,
+          0
+        ],
+        "exit_code": 0
+      },
+      {
+        "command": "target/debug/examples/defensive_encounter.exe --case=overextended --ticks=600 --map=map-generation/output/northern-italy-v3 --output=target/relocation-completion/defensive/overextended.csv",
+        "final_physical": [
+          8,
+          3,
+          0,
+          5
+        ],
+        "exit_code": 0
+      },
+      {
+        "exit_code": 0,
+        "command": "python tools/analyse_defensive_encounter.py target/relocation-checks/baseline target/relocation-completion/defensive --output=target/relocation-completion/defensive/comparison.json"
+      },
+      {
+        "passed": 6,
+        "ignored": 2,
+        "command": "cargo test -p ech_sim defensive_encounter -- --nocapture",
+        "exit_code": 0
+      },
+      {
+        "passed": 2,
+        "ignored": 0,
+        "command": "cargo test -p ech_sim defensive_encounter_italy_v3 -- --ignored --nocapture",
+        "exit_code": 0
+      },
+      {
+        "passed": 4,
+        "ignored": 0,
+        "command": "cargo test -p ech_app defensive_encounter -- --nocapture",
+        "exit_code": 0
+      },
+      {
+        "passed": 7,
+        "ignored": 0,
+        "command": "cargo test -p ech_app defence_ -- --nocapture",
+        "exit_code": 0
+      }
+    ],
+    "limits": [
+      "No native encounter playthrough or manual OS gestures performed by this check.",
+      "Concurrent debug-process timing observations are not performance claims.",
+      "No source, map, or scenario files changed by this check."
+    ],
+    "documentation_gap": "Explicitly retain the unconfirmed macro-counter-click/member-list interaction in the relocation regression checklist."
   }
 }
