@@ -1,5 +1,14 @@
 # Counter readability correction
 
+Current HQ dimensions and shared-stack access are described in
+[Command-input compatibility](command-input-compatibility-v1.md): common HQs
+use 80 × 32 logical pixels, with extra width for longer labels. Measurements
+below retain the earlier 104-pixel readability baseline.
+
+The accepted artwork remains current. Interaction and operational aggregation
+are now described in [inspector-first counters and macro totals](inspector-macro-totals-v1.md).
+The captures and measurements below record the earlier readability milestone.
+
 This milestone changes presentation in `ech_app` only. Existing uncommitted
 counter and defensive-encounter work is preserved. No authoritative rules,
 commands, encounter scripts, terrain, rivers, labels or macro membership change.

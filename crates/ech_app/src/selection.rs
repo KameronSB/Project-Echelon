@@ -1,5 +1,4 @@
 use crate::session::SessionAppExt;
-use std::time::Duration;
 
 use bevy::{
     ecs::system::SystemParam,
@@ -11,6 +10,7 @@ use ech_core::MicroHexCoord;
 use ech_sim::{FactionId, FormationKind, GameCommand, Unit, UnitId, UnitRole};
 
 use crate::{
+    combat::CombatVisibilityPolicy,
     picking::pick_visible_micro_hex,
     readiness::derive_readiness,
     simulation::{CommandQueue, PresentationInvalidations, SimulationResource},
@@ -24,19 +24,75 @@ const STACK_TRAY_HEADER_HEIGHT: f32 = 25.0;
 const STACK_TRAY_ROW_HEIGHT: f32 = 25.0;
 const STACK_TRAY_READINESS_HEIGHT: f32 = 75.0;
 const STACK_TRAY_OFFSET: Vec2 = Vec2::new(42.0, -24.0);
-const DOUBLE_CLICK_INTERVAL: Duration = Duration::from_millis(350);
-const DOUBLE_CLICK_DISTANCE: f32 = 8.0;
 const V3_READOUT_MIN_HEIGHT: f32 = 380.0;
+
+/// One presentation stamp shared by every pending selection gesture. Camera
+/// motion invalidates a gesture without inspecting units or command membership.
+#[derive(Default, Resource)]
+pub(crate) struct CameraGestureMotion {
+    previous: Option<CameraGestureStamp>,
+    pub(crate) moving: bool,
+}
+#[derive(PartialEq)]
+struct CameraGestureStamp {
+    clip_from_view: Mat4,
+    world_from_view: Mat4,
+    viewport: Option<URect>,
+    ui_scale: f32,
+    window_scale: f32,
+}
+fn update_camera_gesture_motion(
+    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    scale: Option<Res<bevy::ui::UiScale>>,
+    mut motion: ResMut<CameraGestureMotion>,
+) {
+    let current = cameras
+        .single()
+        .ok()
+        .map(|(camera, transform)| CameraGestureStamp {
+            clip_from_view: camera.clip_from_view(),
+            world_from_view: transform.to_matrix(),
+            viewport: camera.physical_viewport_rect(),
+            ui_scale: scale.as_deref().map_or(1., |scale| scale.0),
+            window_scale: windows.single().map_or(1., Window::scale_factor),
+        });
+    motion.moving = motion
+        .previous
+        .as_ref()
+        .zip(current.as_ref())
+        .is_some_and(|(previous, current)| previous != current);
+    motion.previous = current;
+}
 
 #[derive(SystemParam)]
 struct SelectionUiInput<'w> {
+    motion: Option<Res<'w, CameraGestureMotion>>,
     scale: Option<Res<'w, bevy::ui::UiScale>>,
     capture: Option<Res<'w, crate::ui_theme::UiInputCapture>>,
+    micro_hover: Option<Res<'w, crate::units::micro_stacks::MicroCounterHover>>,
+    formation_hover: Option<Res<'w, crate::formation_overview_ui::FormationCounterHover>>,
+    macro_hover: Option<Res<'w, crate::macro_overview_ui::MacroCounterHover>>,
+    scroll: Option<Res<'w, bevy::input::mouse::AccumulatedMouseScroll>>,
 }
 
 impl SelectionUiInput<'_> {
     fn scale(&self) -> f32 {
         self.scale.as_deref().map_or(1.0, |scale| scale.0)
+    }
+
+    fn over_counter(&self) -> bool {
+        self.micro_hover
+            .as_deref()
+            .is_some_and(|hover| hover.target.is_some())
+            || self
+                .formation_hover
+                .as_deref()
+                .is_some_and(|hover| hover.target.is_some())
+            || self
+                .macro_hover
+                .as_deref()
+                .is_some_and(|hover| hover.target.is_some())
     }
 
     fn captured(&self) -> bool {
@@ -86,8 +142,9 @@ impl Plugin for MapSelectionPlugin {
         app.init_session_resource::<MapSelection>()
             .init_session_resource::<DragSelection>()
             .init_session_resource::<StackTrayState>()
-            .init_session_resource::<HqDoubleClickState>()
             .init_session_resource::<ContextualOrderFeedback>()
+            .init_session_resource::<CounterOverlapState>()
+            .init_session_resource::<CameraGestureMotion>()
             .configure_sets(
                 PostUpdate,
                 (
@@ -101,6 +158,19 @@ impl Plugin for MapSelectionPlugin {
                     .chain(),
             )
             .add_session_systems(Startup, setup_selection)
+            .add_session_systems(
+                PostUpdate,
+                update_camera_gesture_motion
+                    .after(bevy::camera::CameraUpdateSystems)
+                    .after(TransformSystems::Propagate)
+                    .before(PointerUiGeometryResolved),
+            )
+            .add_session_systems(
+                PostUpdate,
+                resolve_counter_overlaps
+                    .after(PointerUiGeometryResolved)
+                    .before(MapHoverResolved),
+            )
             .add_session_systems(
                 PostUpdate,
                 update_stack_tray
@@ -316,43 +386,385 @@ struct DragSelection {
     current: Option<Vec2>,
 }
 
-#[derive(Clone, Copy, Debug)]
-struct HqClick {
-    unit: UnitId,
-    formation: ech_sim::FormationId,
-    coordinate: MicroHexCoord,
-    logical_pointer: Vec2,
-    elapsed: Duration,
+/// Stable presentation identity, independent of retained widget slots and grouping order.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CounterClickTarget {
+    Unit(UnitId),
+    Formation(ech_sim::FormationId),
+    UnassignedFormation(crate::macro_units::LocalFormationKey),
+    Stack(crate::units::micro_stacks::StackFilter),
 }
 
-/// Client-local click cadence. No pointer or wall-clock data crosses into simulation state.
-#[derive(Clone, Copy, Debug, Default, Resource)]
-struct HqDoubleClickState {
-    previous: Option<HqClick>,
+impl CounterClickTarget {
+    /// A represented formation keeps command identity when its local component
+    /// splits or merges. Unassigned groups retain their concrete local identity.
+    pub(crate) fn local_formation(key: crate::macro_units::LocalFormationKey) -> Self {
+        key.formation
+            .map_or(Self::UnassignedFormation(key), Self::Formation)
+    }
 }
 
-impl HqDoubleClickState {
-    fn matching_click(
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CounterClick {
+    Single,
+    Double,
+}
+
+/// Modifiers belong to a gesture, so a released Ctrl key cannot turn its
+/// pending click into ordinary selection or formation promotion.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct SelectionModifiers {
+    pub(crate) control: bool,
+    pub(crate) shift: bool,
+}
+impl SelectionModifiers {
+    pub(crate) fn from_keys(keys: Option<&ButtonInput<KeyCode>>) -> Self {
+        Self {
+            control: keys.is_some_and(|keys| {
+                keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight)
+            }),
+            shift: keys.is_some_and(|keys| {
+                keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight)
+            }),
+        }
+    }
+    pub(crate) const fn unmodified(self) -> bool {
+        !self.control && !self.shift
+    }
+    /// Tactical counter and expanded-row Shift behavior predates Ctrl toggling:
+    /// a physical HQ replaces the roster, while a battalion is added.
+    pub(crate) const fn counter_unit_action(self, headquarters: bool) -> UnitSelectionAction {
+        self.unit_action(if headquarters {
+            UnitSelectionAction::Replace
+        } else {
+            UnitSelectionAction::Add
+        })
+    }
+
+    pub(crate) const fn unit_action(
         self,
-        coordinate: MicroHexCoord,
-        logical_pointer: Vec2,
-        elapsed: Duration,
-    ) -> Option<HqClick> {
-        let previous = self.previous?;
-        let within_time = elapsed
-            .checked_sub(previous.elapsed)
-            .is_some_and(|delta| delta <= DOUBLE_CLICK_INTERVAL);
-        let within_distance = previous.logical_pointer.distance_squared(logical_pointer)
-            <= DOUBLE_CLICK_DISTANCE * DOUBLE_CLICK_DISTANCE;
-        (previous.coordinate == coordinate && within_time && within_distance).then_some(previous)
+        shift_action: UnitSelectionAction,
+    ) -> UnitSelectionAction {
+        if self.control {
+            UnitSelectionAction::Toggle
+        } else if self.shift {
+            shift_action
+        } else {
+            UnitSelectionAction::Replace
+        }
     }
+}
 
-    fn remember(&mut self, click: HqClick) {
-        self.previous = Some(click);
-    }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum UnitSelectionAction {
+    Replace,
+    Add,
+    Toggle,
+}
 
-    fn clear(&mut self) {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct CompletedSelectionClick {
+    pub(crate) click: CounterClick,
+    pub(crate) modifiers: SelectionModifiers,
+}
+
+/// Complete press/release gestures only. Modified clicks never participate in
+/// double-click cadence. Drags and cancelled focus clear both pending and prior clicks.
+#[derive(Default)]
+pub(crate) struct CounterClickTracker {
+    pressed: Option<(CounterClickTarget, Vec2, SelectionModifiers)>,
+    previous: Option<(CounterClickTarget, f64)>,
+}
+
+impl CounterClickTracker {
+    pub(crate) fn cancel(&mut self) {
+        self.pressed = None;
         self.previous = None;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn observe(
+        &mut self,
+        mouse: &ButtonInput<MouseButton>,
+        target: Option<CounterClickTarget>,
+        cursor_ui: Option<Vec2>,
+        seconds: f64,
+    ) -> Option<CounterClick> {
+        self.observe_modified(
+            mouse,
+            target,
+            cursor_ui,
+            seconds,
+            SelectionModifiers::default(),
+            true,
+        )
+        .map(|gesture| gesture.click)
+    }
+
+    pub(crate) fn observe_modified(
+        &mut self,
+        mouse: &ButtonInput<MouseButton>,
+        target: Option<CounterClickTarget>,
+        cursor_ui: Option<Vec2>,
+        seconds: f64,
+        modifiers: SelectionModifiers,
+        allowed: bool,
+    ) -> Option<CompletedSelectionClick> {
+        if !allowed || mouse.pressed(MouseButton::Middle) || mouse.pressed(MouseButton::Right) {
+            self.cancel();
+            return None;
+        }
+        if mouse.just_pressed(MouseButton::Left) {
+            self.pressed = target
+                .zip(cursor_ui)
+                .map(|(target, point)| (target, point, modifiers));
+            if self.pressed.is_none() || !modifiers.unmodified() {
+                self.previous = None;
+            }
+        }
+        if let Some((_, start, pressed_modifiers)) = &mut self.pressed {
+            pressed_modifiers.control |= modifiers.control;
+            pressed_modifiers.shift |= modifiers.shift;
+            if cursor_ui.is_none_or(|point| point.distance(*start) > DRAG_THRESHOLD) {
+                self.cancel();
+            }
+        }
+        if !mouse.just_released(MouseButton::Left) {
+            return None;
+        }
+        let (pressed, _, modifiers) = self.pressed.take()?;
+        if target != Some(pressed) {
+            self.previous = None;
+            return None;
+        }
+        let click = if modifiers.unmodified() {
+            self.complete(pressed, seconds)
+        } else {
+            self.previous = None;
+            CounterClick::Single
+        };
+        Some(CompletedSelectionClick { click, modifiers })
+    }
+
+    fn complete(&mut self, target: CounterClickTarget, seconds: f64) -> CounterClick {
+        let double = self.previous.is_some_and(|(previous, last)| {
+            previous == target && (0.0..=0.4).contains(&(seconds - last))
+        });
+        self.previous = (!double).then_some((target, seconds));
+        if double {
+            CounterClick::Double
+        } else {
+            CounterClick::Single
+        }
+    }
+}
+
+/// Pointer selection adapters share focus/cancellation and modifier sampling.
+#[derive(SystemParam)]
+pub(crate) struct SelectionGestureInput<'w, 's> {
+    motion: Option<Res<'w, CameraGestureMotion>>,
+    pub(crate) mouse: Option<Res<'w, ButtonInput<MouseButton>>>,
+    pub(crate) keys: Option<Res<'w, ButtonInput<KeyCode>>>,
+    time: Option<Res<'w, Time>>,
+    scroll: Option<Res<'w, bevy::input::mouse::AccumulatedMouseScroll>>,
+    scale: Option<Res<'w, bevy::ui::UiScale>>,
+    windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
+}
+impl SelectionGestureInput<'_, '_> {
+    pub(crate) fn modifiers(&self) -> SelectionModifiers {
+        SelectionModifiers::from_keys(self.keys.as_deref())
+    }
+    pub(crate) fn allowed(&self) -> bool {
+        self.windows.single().is_ok_and(|window| window.focused)
+            && self.motion.as_deref().is_none_or(|motion| !motion.moving)
+            && self
+                .keys
+                .as_deref()
+                .is_none_or(|keys| !selection_cancel_key(keys))
+            && self
+                .scroll
+                .as_deref()
+                .is_none_or(|scroll| scroll.delta == Vec2::ZERO)
+    }
+    pub(crate) fn observe(
+        &self,
+        clicks: &mut CounterClickTracker,
+        target: Option<CounterClickTarget>,
+    ) -> Option<CompletedSelectionClick> {
+        let mouse = self.mouse.as_deref()?;
+        let cursor = self.windows.single().ok().and_then(|window| {
+            crate::ui_theme::UiScaleContext::from_window(
+                window,
+                self.scale.as_deref().map_or(1., |scale| scale.0),
+            )
+            .cursor_to_ui(window.cursor_position())
+        });
+        clicks.observe_modified(
+            mouse,
+            target,
+            cursor,
+            self.time.as_deref().map_or(0., Time::elapsed_secs_f64),
+            self.modifiers(),
+            self.allowed(),
+        )
+    }
+    pub(crate) fn complete_action<T: Copy + Eq>(
+        &self,
+        gesture: &mut UiSelectionGesture<T>,
+        target: Option<T>,
+    ) -> Option<(T, SelectionModifiers)> {
+        let mouse = self.mouse.as_deref()?;
+        let cursor = self.windows.single().ok().and_then(|window| {
+            crate::ui_theme::UiScaleContext::from_window(
+                window,
+                self.scale.as_deref().map_or(1., |scale| scale.0),
+            )
+            .cursor_to_ui(window.cursor_position())
+        });
+        gesture.observe(mouse, target, cursor, self.modifiers(), self.allowed())
+    }
+    pub(crate) fn keyboard_activation(&self) -> bool {
+        self.mouse.is_none()
+            || (self.mouse.as_deref().is_none_or(|mouse| {
+                !mouse.pressed(MouseButton::Left) && !mouse.just_released(MouseButton::Left)
+            }) && self.keys.as_deref().is_some_and(|keys| {
+                keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Space)
+            }))
+    }
+}
+
+pub(crate) fn selection_cancel_key(keys: &ButtonInput<KeyCode>) -> bool {
+    [
+        KeyCode::Escape,
+        KeyCode::KeyW,
+        KeyCode::KeyA,
+        KeyCode::KeyS,
+        KeyCode::KeyD,
+        KeyCode::KeyQ,
+        KeyCode::KeyE,
+        KeyCode::KeyR,
+        KeyCode::KeyF,
+        KeyCode::Home,
+    ]
+    .into_iter()
+    .any(|key| keys.pressed(key))
+}
+
+/// Completed UI actions carry their stable semantic identity through row reuse.
+pub(crate) struct UiSelectionGesture<T> {
+    pressed: Option<(T, Vec2, SelectionModifiers)>,
+}
+impl<T> Default for UiSelectionGesture<T> {
+    fn default() -> Self {
+        Self { pressed: None }
+    }
+}
+impl<T: Copy + Eq> UiSelectionGesture<T> {
+    pub(crate) fn cancel(&mut self) {
+        self.pressed = None;
+    }
+    pub(crate) fn observe(
+        &mut self,
+        mouse: &ButtonInput<MouseButton>,
+        target: Option<T>,
+        cursor: Option<Vec2>,
+        modifiers: SelectionModifiers,
+        allowed: bool,
+    ) -> Option<(T, SelectionModifiers)> {
+        if !allowed || mouse.pressed(MouseButton::Middle) || mouse.pressed(MouseButton::Right) {
+            self.cancel();
+            return None;
+        }
+        if mouse.just_pressed(MouseButton::Left) {
+            self.pressed = target
+                .zip(cursor)
+                .map(|(target, cursor)| (target, cursor, modifiers));
+        }
+        if let Some((_, start, captured)) = &mut self.pressed {
+            captured.control |= modifiers.control;
+            captured.shift |= modifiers.shift;
+            if cursor.is_none_or(|cursor| cursor.distance(*start) > DRAG_THRESHOLD) {
+                self.cancel();
+            }
+        }
+        if !mouse.just_released(MouseButton::Left) {
+            return None;
+        }
+        let (pressed, _, captured) = self.pressed.take()?;
+        (target == Some(pressed)).then_some((pressed, captured))
+    }
+}
+
+/// Current-frame map counter geometry plus a retained, explicit inspector
+/// chooser. Membership stays in its existing caches; camera projection only
+/// publishes one rectangle and stable browse key per counter.
+#[derive(Default, Resource)]
+pub(crate) struct CounterOverlapState {
+    layers: [Vec<(crate::operational_ui::LocalInspection, Rect)>; 3],
+    pending: Option<crate::operational_ui::LocalInspection>,
+    pub(crate) choices: Vec<crate::operational_ui::LocalInspection>,
+    pub(crate) revision: u64,
+}
+
+impl CounterOverlapState {
+    pub(crate) fn published(
+        &self,
+    ) -> impl Iterator<Item = (crate::operational_ui::LocalInspection, Rect)> + '_ {
+        self.layers.iter().flatten().copied()
+    }
+
+    pub(crate) fn publish(
+        &mut self,
+        level: crate::overview::RepresentationLevel,
+        entries: impl IntoIterator<Item = (crate::operational_ui::LocalInspection, Rect)>,
+    ) {
+        let index = match level {
+            crate::overview::RepresentationLevel::Tactical => 0,
+            crate::overview::RepresentationLevel::Formations => 1,
+            crate::overview::RepresentationLevel::Macro => 2,
+        };
+        self.layers[index].clear();
+        self.layers[index].extend(entries);
+    }
+
+    pub(crate) fn request(&mut self, selected: crate::operational_ui::LocalInspection) {
+        self.pending = Some(selected);
+    }
+
+    fn resolve(&mut self) -> Option<crate::operational_ui::LocalInspection> {
+        let selected = self.pending.take()?;
+        let mut choices = vec![selected];
+        if let Some((_, selected_rect)) = self
+            .layers
+            .iter()
+            .flatten()
+            .find(|(key, _)| *key == selected)
+        {
+            for (key, rect) in self.layers.iter().flatten() {
+                if rect.min.x < selected_rect.max.x
+                    && rect.max.x > selected_rect.min.x
+                    && rect.min.y < selected_rect.max.y
+                    && rect.max.y > selected_rect.min.y
+                    && !choices.contains(key)
+                {
+                    choices.push(*key);
+                }
+            }
+        }
+        if self.choices != choices {
+            self.choices = choices;
+            self.revision = self.revision.saturating_add(1);
+        }
+        Some(selected)
+    }
+}
+
+fn resolve_counter_overlaps(
+    mut overlaps: ResMut<CounterOverlapState>,
+    mut inspector: ResMut<crate::operational_ui::InspectorState>,
+) {
+    if let Some(selected) = overlaps.resolve() {
+        inspector.remember_local(selected);
     }
 }
 
@@ -406,16 +818,39 @@ impl ContextualOrderFeedback {
 
 #[derive(SystemParam)]
 pub(crate) struct SelectionContext<'w> {
+    pub(crate) overlaps: Option<ResMut<'w, CounterOverlapState>>,
     pub(crate) formations: Option<ResMut<'w, crate::operational_ui::FormationSelection>>,
     pub(crate) front_line: Option<ResMut<'w, crate::frontline::FrontLineToolState>>,
     pub(crate) combat: Option<ResMut<'w, crate::combat::CombatPanelState>>,
-    toolbar: Option<ResMut<'w, crate::toolbar::ToolbarState>>,
-    map_tool: Option<ResMut<'w, crate::toolbar::ActiveMapTool>>,
+    pub(crate) toolbar: Option<ResMut<'w, crate::toolbar::ToolbarState>>,
+    pub(crate) map_tool: Option<ResMut<'w, crate::toolbar::ActiveMapTool>>,
 }
 
 impl SelectionContext<'_> {
+    /// Opening a membership browser changes only inspector/tool context. Existing
+    /// stable unit and formation selections remain available when browsing ends.
+    pub(crate) fn activate_inspection(&mut self) {
+        if let Some(front_line) = self.front_line.as_deref_mut() {
+            front_line.cancel();
+            front_line.select_order(None);
+        }
+        if let Some(combat) = self.combat.as_deref_mut() {
+            combat.close();
+        }
+        if let Some(map_tool) = self.map_tool.as_deref_mut() {
+            *map_tool = crate::toolbar::ActiveMapTool::None;
+        }
+        if let Some(toolbar) = self.toolbar.as_deref_mut() {
+            toolbar.activate(crate::toolbar::ToolbarContext::Hidden);
+        }
+    }
+
     pub(crate) fn activate_unit_selection(&mut self, has_units: bool) {
-        if let Some(formations) = self.formations.as_deref_mut() {
+        self.activate_unit_context(has_units, true);
+    }
+
+    fn activate_unit_context(&mut self, has_units: bool, clear_formations: bool) {
+        if clear_formations && let Some(formations) = self.formations.as_deref_mut() {
             formations.clear();
         }
         if let Some(front_line) = self.front_line.as_deref_mut() {
@@ -437,6 +872,109 @@ impl SelectionContext<'_> {
         }
     }
 
+    /// Canonical physical identity selection shared by map, OOB and inspector.
+    /// Ctrl toggles only this UnitId and never resolves an HQ to its formation.
+    pub(crate) fn select_physical_unit(
+        &mut self,
+        id: UnitId,
+        simulation: &SimulationResource,
+        policy: CombatVisibilityPolicy,
+        selection: &mut MapSelection,
+        inspector: &mut crate::operational_ui::InspectorState,
+        action: UnitSelectionAction,
+    ) -> bool {
+        let Some(unit) = simulation
+            .unit(id)
+            .filter(|unit| policy.permits(unit.faction()))
+        else {
+            return false;
+        };
+        match action {
+            UnitSelectionAction::Replace => selection.units.replace(id, unit.faction()),
+            UnitSelectionAction::Add => {
+                if !selection.units.add(id, unit.faction()) {
+                    return false;
+                }
+            }
+            UnitSelectionAction::Toggle => {
+                if !selection.units.toggle(id, unit.faction()) {
+                    return false;
+                }
+            }
+        }
+        selection.selected = selection
+            .units
+            .primary()
+            .and_then(|id| simulation.unit(id))
+            .filter(|unit| unit.is_on_map())
+            .map(Unit::position);
+        inspector.focus_unit();
+        self.activate_unit_context(
+            !selection.units.is_empty(),
+            action == UnitSelectionAction::Replace,
+        );
+        true
+    }
+
+    /// Explicit formation actions replace the prior physical roster unless Ctrl
+    /// requests a mixed hierarchy source selection. Admission remains canonical.
+    pub(crate) fn select_explicit_formation(
+        &mut self,
+        id: ech_sim::FormationId,
+        simulation: &SimulationResource,
+        policy: CombatVisibilityPolicy,
+        selection: &mut MapSelection,
+        inspector: &mut crate::operational_ui::InspectorState,
+        toggle: bool,
+    ) -> bool {
+        if !self.select_formation(id, simulation, policy, inspector, toggle) {
+            return false;
+        }
+        if !toggle {
+            selection.clear_units();
+            selection.set_selected(None);
+        }
+        true
+    }
+
+    /// Canonical explicit formation selection; map gestures share OOB identity
+    /// and capability rules without manufacturing a local command roster.
+    pub(crate) fn select_formation(
+        &mut self,
+        id: ech_sim::FormationId,
+        simulation: &SimulationResource,
+        policy: CombatVisibilityPolicy,
+        inspector: &mut crate::operational_ui::InspectorState,
+        toggle: bool,
+    ) -> bool {
+        let Some(record) = simulation.state().oob().formation(id) else {
+            return false;
+        };
+        if !record.is_active() || !policy.permits(record.faction()) {
+            return false;
+        }
+        let Some(formations) = self.formations.as_deref_mut() else {
+            return false;
+        };
+        if toggle {
+            if !formations.toggle_corps_candidate(
+                id,
+                simulation.state().oob(),
+                simulation.clock().elapsed(),
+            ) {
+                return false;
+            }
+        } else {
+            formations.select(id);
+        }
+        let preserve = self.front_line.as_deref().is_some_and(|front| {
+            crate::frontline::selected_front_line_accepts_formation(front, simulation.state(), id)
+        });
+        inspector.focus_formation();
+        self.activate_hq_selection(preserve);
+        true
+    }
+
     pub(crate) fn activate_hq_selection(&mut self, preserve_front_line: bool) {
         if !preserve_front_line && let Some(front_line) = self.front_line.as_deref_mut() {
             front_line.cancel();
@@ -451,26 +989,6 @@ impl SelectionContext<'_> {
         if let Some(toolbar) = self.toolbar.as_deref_mut() {
             toolbar.activate(if preserve_front_line {
                 crate::toolbar::ToolbarContext::FrontLineSelection
-            } else {
-                crate::toolbar::ToolbarContext::FormationSelection
-            });
-        }
-    }
-
-    fn activate_descendant_selection(&mut self, has_units: bool) {
-        if let Some(front_line) = self.front_line.as_deref_mut() {
-            front_line.cancel();
-            front_line.select_order(None);
-        }
-        if let Some(combat) = self.combat.as_deref_mut() {
-            combat.close();
-        }
-        if let Some(map_tool) = self.map_tool.as_deref_mut() {
-            *map_tool = crate::toolbar::ActiveMapTool::None;
-        }
-        if let Some(toolbar) = self.toolbar.as_deref_mut() {
-            toolbar.activate(if has_units {
-                crate::toolbar::ToolbarContext::UnitSelection
             } else {
                 crate::toolbar::ToolbarContext::FormationSelection
             });
@@ -570,17 +1088,14 @@ fn current_stack_tray_rect(
 }
 
 pub(crate) fn cursor_over_current_stack_tray(
-    cursor: Option<Vec2>,
-    camera: &Camera,
-    camera_transform: &GlobalTransform,
-    ui: crate::ui_theme::UiScaleContext,
-    selection: &MapSelection,
-    simulation: &SimulationResource,
+    _cursor: Option<Vec2>,
+    _camera: &Camera,
+    _camera_transform: &GlobalTransform,
+    _ui: crate::ui_theme::UiScaleContext,
+    _selection: &MapSelection,
+    _simulation: &SimulationResource,
 ) -> bool {
-    ui.cursor_to_ui(cursor).is_some_and(|point| {
-        current_stack_tray_rect(camera, camera_transform, ui, selection, simulation)
-            .is_some_and(|rect| rect.contains(point))
-    })
+    false
 }
 
 fn hide_stack_tray(tray: &mut StackTrayState, visibility: &mut Visibility) {
@@ -616,19 +1131,12 @@ pub(crate) struct StackTrayState {
     readiness: String,
     scroll_offset: usize,
     inspected_group: Option<crate::units::micro_stacks::StackFilter>,
+    /// The legacy floating renderer is retired; membership opens in the inspector.
+    floating_enabled: bool,
     group_opened_this_frame: bool,
 }
 
 impl StackTrayState {
-    pub(crate) fn inspect_group(&mut self, filter: crate::units::micro_stacks::StackFilter) {
-        self.group_opened_this_frame = true;
-        if self.inspected_group != Some(filter) {
-            self.scroll_offset = 0;
-            self.readiness_coordinate = None;
-        }
-        self.inspected_group = Some(filter);
-    }
-
     pub(crate) fn blocks_map_pointer(
         &self,
         cursor: Option<Vec2>,
@@ -688,10 +1196,21 @@ fn click_occupant(
     selection: &MapSelection,
     simulation: &SimulationResource,
     additive: bool,
+    policy: CombatVisibilityPolicy,
 ) -> Option<UnitId> {
     let coordinate = selection.hovered;
     coordinate.and_then(|coordinate| {
-        let occupants = simulation.state().occupants_at(coordinate);
+        let occupants = simulation
+            .state()
+            .occupants_at(coordinate)
+            .iter()
+            .copied()
+            .filter(|id| {
+                simulation
+                    .unit(*id)
+                    .is_some_and(|unit| unit.is_on_map() && policy.permits(unit.faction()))
+            })
+            .collect::<Vec<_>>();
         if occupants.is_empty() {
             return None;
         }
@@ -702,7 +1221,7 @@ fn click_occupant(
         {
             return Some(occupants[(index + occupants.len() - 1) % occupants.len()]);
         }
-        stack_visible_unit(simulation, occupants, &selection.units)
+        stack_visible_unit(simulation, &occupants, &selection.units)
     })
 }
 
@@ -710,9 +1229,10 @@ fn apply_click(
     selection: &mut MapSelection,
     simulation: &SimulationResource,
     additive: bool,
+    policy: CombatVisibilityPolicy,
 ) -> Option<UnitId> {
     let coordinate = selection.hovered;
-    let occupant = click_occupant(selection, simulation, additive);
+    let occupant = click_occupant(selection, simulation, additive, policy);
     selection.selected = coordinate;
     match occupant.and_then(|id| simulation.unit(id).map(|unit| (id, unit.faction()))) {
         Some((id, faction)) if additive => {
@@ -725,7 +1245,7 @@ fn apply_click(
     occupant
 }
 
-fn formation_for_hq(
+pub(crate) fn formation_for_hq(
     simulation: &SimulationResource,
     unit_id: UnitId,
 ) -> Option<ech_sim::FormationId> {
@@ -737,6 +1257,7 @@ fn formation_for_hq(
         .map(ech_sim::FormationRecord::id)
 }
 
+#[cfg(test)]
 fn select_physical_hq(
     selection: &mut MapSelection,
     simulation: &SimulationResource,
@@ -790,8 +1311,18 @@ fn apply_box(
     simulation: &SimulationResource,
     ids: &[UnitId],
     additive: bool,
+    policy: CombatVisibilityPolicy,
 ) {
-    selection.select_units(ids, simulation, additive);
+    let visible = ids
+        .iter()
+        .copied()
+        .filter(|id| {
+            simulation
+                .unit(*id)
+                .is_some_and(|unit| unit.is_on_map() && policy.permits(unit.faction()))
+        })
+        .collect::<Vec<_>>();
+    selection.select_units(&visible, simulation, additive);
 }
 
 #[derive(Component)]
@@ -909,6 +1440,7 @@ fn setup_selection(
                 },
                 BackgroundColor(theme.panel_background),
                 crate::ui_theme::UiPointerSurface,
+                GlobalZIndex(crate::ui_theme::PERSISTENT_PANEL_Z),
             ));
     }
     commands.spawn((
@@ -960,14 +1492,13 @@ fn select_stack_tray_row(
     mut selection: ResMut<MapSelection>,
     mut inspector: Option<ResMut<crate::operational_ui::InspectorState>>,
     mut context: SelectionContext,
+    mut gesture: Local<UiSelectionGesture<UnitId>>,
 ) {
     // A projected counter can open a tray beneath the same cursor this frame.
     // Browsing the group must not also activate its newly revealed member row.
     if tray.group_opened_this_frame {
         tray.group_opened_this_frame = false;
-        return;
-    }
-    if !mouse.just_pressed(MouseButton::Left) {
+        gesture.cancel();
         return;
     }
     let Some((window, cursor)) = windows
@@ -975,6 +1506,7 @@ fn select_stack_tray_row(
         .ok()
         .and_then(|window| window.cursor_position().map(|cursor| (window, cursor)))
     else {
+        gesture.cancel();
         return;
     };
     let ui = crate::ui_theme::UiScaleContext::from_window(window, ui_scale.scale());
@@ -983,18 +1515,33 @@ fn select_stack_tray_row(
         .as_deref()
         .is_some_and(|panel| panel.contains_pointer(Some(cursor), ui))
     {
+        gesture.cancel();
         return;
     }
     let Some(cursor) = ui.screen_to_ui(cursor) else {
         return;
     };
-    let Some(row) = tray
+    let target = tray
         .rect
         .and_then(|rect| rect.row_at(cursor, tray.rows.len()))
-    else {
-        return;
-    };
-    let Some(unit_id) = tray.rows.get(row).copied() else {
+        .and_then(|row| tray.rows.get(row))
+        .copied();
+    let Some((unit_id, modifiers)) = gesture.observe(
+        &mouse,
+        target,
+        Some(cursor),
+        SelectionModifiers::from_keys(Some(&keyboard)),
+        window.focused
+            && ui_scale
+                .motion
+                .as_deref()
+                .is_none_or(|motion| !motion.moving)
+            && !selection_cancel_key(&keyboard)
+            && ui_scale
+                .scroll
+                .as_deref()
+                .is_none_or(|scroll| scroll.delta == Vec2::ZERO),
+    ) else {
         return;
     };
     let Some(unit) = simulation.unit(unit_id).filter(|unit| {
@@ -1005,28 +1552,28 @@ fn select_stack_tray_row(
     }) else {
         return;
     };
-    selection.selected = Some(unit.position());
-    if let Some(formation) = formation_for_hq(&simulation, unit_id) {
-        selection.units.replace(unit_id, unit.faction());
-        if let Some(formations) = context.formations.as_deref_mut() {
-            formations.select(formation);
-        }
-        if let Some(inspector) = inspector.as_deref_mut() {
-            inspector.focus_formation();
-        }
-        context.activate_hq_selection(false);
-        return;
-    }
-    let additive = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
-    if additive {
-        selection.units.toggle(unit_id, unit.faction());
-    } else {
-        selection.units.replace(unit_id, unit.faction());
-    }
+    let action = modifiers.unit_action(UnitSelectionAction::Toggle);
     if let Some(inspector) = inspector.as_deref_mut() {
-        inspector.focus_unit();
+        context.select_physical_unit(
+            unit_id,
+            &simulation,
+            policy.as_deref().copied().unwrap_or_default(),
+            &mut selection,
+            inspector,
+            action,
+        );
+    } else {
+        selection.selected = Some(unit.position());
+        if action == UnitSelectionAction::Toggle {
+            selection.units.toggle(unit_id, unit.faction());
+        } else {
+            selection.units.replace(unit_id, unit.faction());
+        }
+        context.activate_unit_context(
+            !selection.units.is_empty(),
+            action == UnitSelectionAction::Replace,
+        );
     }
-    context.activate_unit_selection(!selection.units.is_empty());
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1048,6 +1595,10 @@ fn update_stack_tray(
     let Ok((mut text, mut node, mut visibility)) = displays.single_mut() else {
         return;
     };
+    if !tray.floating_enabled {
+        hide_stack_tray(&mut tray, &mut visibility);
+        return;
+    }
     let Some(coordinate) = selection.selected else {
         tray.inspected_group = None;
         hide_stack_tray(&mut tray, &mut visibility);
@@ -1240,8 +1791,24 @@ fn update_hovered_hex(
     toolbar_capture: Option<Res<crate::toolbar::ToolbarPointerCapture>>,
     ui_scale: SelectionUiInput,
     simulation: Res<SimulationResource>,
+    counter_hover: Option<Res<crate::units::micro_stacks::MicroCounterHover>>,
+    access: Option<Res<crate::counter_access::CounterAccess>>,
     mut selection: ResMut<MapSelection>,
 ) {
+    // Counter faces own their occupied hex even when screen-space artwork
+    // extends beyond that hex or captures terrain picking underneath it.
+    if let Some(coordinate) = access
+        .as_deref()
+        .and_then(crate::counter_access::CounterAccess::hovered_coordinate)
+        .or_else(|| {
+            counter_hover
+                .as_deref()
+                .and_then(|hover| hover.target.map(|target| target.coordinate))
+        })
+    {
+        selection.hovered = Some(coordinate);
+        return;
+    }
     let hovered = (!ui_scale.captured())
         .then(|| windows.single().ok().zip(cameras.single().ok()))
         .flatten()
@@ -1354,30 +1921,54 @@ fn update_drag_selection_box(
 fn resolve_pointer_selection(
     mouse: Res<ButtonInput<MouseButton>>,
     keyboard: Res<ButtonInput<KeyCode>>,
-    time: Option<Res<Time<Real>>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     front_line_capture: Option<Res<crate::frontline::FrontLinePointerCapture>>,
     ui_scale: SelectionUiInput,
     simulation: Res<SimulationResource>,
+    policy: Option<Res<CombatVisibilityPolicy>>,
     mut selection: ResMut<MapSelection>,
     mut drag: ResMut<DragSelection>,
-    mut double_click: ResMut<HqDoubleClickState>,
     mut order_feedback: ResMut<ContextualOrderFeedback>,
     mut inspector: Option<ResMut<crate::operational_ui::InspectorState>>,
     mut context: SelectionContext,
+    time: Option<Res<Time>>,
+    mut clicks: Local<CounterClickTracker>,
+    mut captured: Local<(SelectionModifiers, bool)>,
 ) {
-    if (mouse.just_pressed(MouseButton::Left) || mouse.just_released(MouseButton::Left))
-        && (ui_scale.captured()
-            || front_line_capture
-                .as_deref()
-                .is_some_and(|capture| capture.blocks_map_pointer()))
+    if ui_scale.captured()
+        || ui_scale
+            .motion
+            .as_deref()
+            .is_some_and(|motion| motion.moving)
+        || !windows.single().is_ok_and(|window| window.focused)
+        || selection_cancel_key(&keyboard)
+        || mouse.pressed(MouseButton::Middle)
+        || mouse.pressed(MouseButton::Right)
+        || ui_scale
+            .scroll
+            .as_deref()
+            .is_some_and(|scroll| scroll.delta != Vec2::ZERO)
+        || front_line_capture
+            .as_deref()
+            .is_some_and(|capture| capture.blocks_map_pointer())
     {
         drag.start = None;
         drag.current = None;
+        clicks.cancel();
         return;
     }
 
+    let modifiers = SelectionModifiers::from_keys(Some(&keyboard));
+    if mouse.just_pressed(MouseButton::Left) {
+        *captured = (modifiers, false);
+    }
+    captured.0.control |= modifiers.control;
+    captured.0.shift |= modifiers.shift;
+    if let (Some(start), Some(current)) = (drag.start, drag.current) {
+        let scale = ui_scale.scale().max(f32::EPSILON);
+        captured.1 |= start.distance(current) / scale > DRAG_THRESHOLD;
+    }
     if !mouse.just_released(MouseButton::Left) {
         return;
     }
@@ -1389,94 +1980,57 @@ fn resolve_pointer_selection(
     let (Some(start), Some(end)) = (drag.start.take(), drag.current.take().or(cursor)) else {
         return;
     };
-    let additive = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
-    let toggle_formation =
-        keyboard.pressed(KeyCode::ControlLeft) || keyboard.pressed(KeyCode::ControlRight);
+    let modifiers = captured.0;
+    let additive = modifiers.shift;
+    let toggled = modifiers.control || modifiers.shift;
+    let policy = policy.as_deref().copied().unwrap_or_default();
     match scaled_pointer_release(start, end, ui) {
         PointerRelease::Click => {
             order_feedback.clear();
-            let elapsed = time.as_deref().map_or(Duration::ZERO, Time::elapsed);
-            let logical_pointer = ui.screen_to_ui(end).unwrap_or(end);
-            let remembered = selection.hovered.and_then(|coordinate| {
-                double_click
-                    .matching_click(coordinate, logical_pointer, elapsed)
-                    .filter(|click| {
-                        simulation
-                            .unit(click.unit)
-                            .is_some_and(|unit| unit.position() == coordinate)
-                            && formation_for_hq(&simulation, click.unit) == Some(click.formation)
-                    })
+            if captured.1 {
+                clicks.cancel();
+                return;
+            }
+            let clicked = click_occupant(&selection, &simulation, toggled, policy);
+            let gesture = clicked.map(|id| {
+                if !modifiers.unmodified() {
+                    clicks.cancel();
+                    return CounterClick::Single;
+                }
+                clicks.complete(
+                    CounterClickTarget::Unit(id),
+                    time.as_deref().map_or(0.0, Time::elapsed_secs_f64),
+                )
             });
-            let occupant = remembered
-                .map(|click| click.unit)
-                .or_else(|| click_occupant(&selection, &simulation, additive));
-            let commanded_formation = occupant.and_then(|unit_id| {
-                select_physical_hq(&mut selection, &simulation, unit_id)
-                    .map(|formation| (unit_id, formation))
-            });
-            if let Some((hq_unit, formation)) = commanded_formation
-                && let Some(formations) = context.formations.as_deref_mut()
+            let formation = clicked.and_then(|id| formation_for_hq(&simulation, id));
+            if gesture == Some(CounterClick::Double)
+                && let Some(formation) = formation
+                && let Some(inspector) = inspector.as_deref_mut()
+                && context.select_formation(formation, &simulation, policy, inspector, false)
             {
-                let Some(unit) = simulation.unit(hq_unit) else {
-                    return;
-                };
-                if remembered.is_some() {
-                    formations.select(formation);
-                    crate::operational_ui::select_descendant_units(
-                        formation,
-                        false,
-                        &simulation,
-                        &mut selection,
-                    );
-                    double_click.clear();
-                    if let Some(inspector) = inspector.as_deref_mut() {
-                        inspector.focus_unit();
-                    }
-                    context.activate_descendant_selection(!selection.units.is_empty());
-                    return;
-                }
-                let candidate =
-                    simulation.state().oob().formation(formation).is_some_and(
-                        crate::operational_ui::formation_is_corps_subordinate_candidate,
-                    );
-                if toggle_formation && candidate {
-                    formations.toggle_corps_candidate(
-                        formation,
-                        simulation.state().oob(),
-                        simulation.clock().elapsed(),
-                    );
-                } else {
-                    formations.select(formation);
-                }
-                double_click.remember(HqClick {
-                    unit: hq_unit,
-                    formation,
-                    coordinate: unit.position(),
-                    logical_pointer,
-                    elapsed,
-                });
-                if let Some(inspector) = inspector.as_deref_mut() {
-                    inspector.focus_formation();
-                }
-                let preserve_front_line = context.front_line.as_deref().is_some_and(|tool| {
-                    crate::frontline::selected_front_line_accepts_formation(
-                        tool,
-                        simulation.state(),
-                        formation,
-                    )
-                });
-                context.activate_hq_selection(preserve_front_line);
+                return;
+            }
+            if let Some(id) = clicked
+                && let Some(inspector) = inspector.as_deref_mut()
+            {
+                context.select_physical_unit(
+                    id,
+                    &simulation,
+                    policy,
+                    &mut selection,
+                    inspector,
+                    modifiers.unit_action(UnitSelectionAction::Toggle),
+                );
             } else {
-                double_click.clear();
-                apply_click(&mut selection, &simulation, additive);
+                apply_click(&mut selection, &simulation, toggled, policy);
                 if let Some(inspector) = inspector.as_deref_mut() {
                     inspector.focus_unit();
                 }
-                context.activate_unit_selection(!selection.units.is_empty());
+                context.activate_unit_context(!selection.units.is_empty(), !toggled);
             }
         }
         PointerRelease::Box => {
-            double_click.clear();
+            clicks.cancel();
             order_feedback.clear();
             let Ok((camera, camera_transform)) = cameras.single() else {
                 return;
@@ -1486,6 +2040,7 @@ fn resolve_pointer_selection(
             let ids = simulation
                 .state()
                 .units()
+                .filter(|unit| unit.is_on_map() && policy.permits(unit.faction()))
                 .filter_map(|unit| {
                     let position = unit_world_position(unit, simulation.state())?;
                     let projected = camera.world_to_viewport(camera_transform, position).ok()?;
@@ -1496,7 +2051,7 @@ fn resolve_pointer_selection(
                         .then_some(unit.id())
                 })
                 .collect::<Vec<_>>();
-            apply_box(&mut selection, &simulation, &ids, additive);
+            apply_box(&mut selection, &simulation, &ids, additive, policy);
             if let Some(inspector) = inspector.as_deref_mut() {
                 inspector.focus_unit();
             }
@@ -1659,6 +2214,8 @@ fn queue_movement_commands(
     mut queue: ResMut<CommandQueue>,
     mut feedback: ResMut<ContextualOrderFeedback>,
 ) {
+    let hierarchy_gesture = mouse.just_pressed(MouseButton::Right)
+        && (keyboard.pressed(KeyCode::ControlLeft) || keyboard.pressed(KeyCode::ControlRight));
     if matches!(
         order_mode.as_deref(),
         Some(
@@ -1666,7 +2223,8 @@ fn queue_movement_commands(
                 | crate::toolbar::ActiveMapTool::OffensiveEdit
                 | crate::toolbar::ActiveMapTool::FallbackDraw
         )
-    ) {
+    ) && !hierarchy_gesture
+    {
         return;
     }
     if mouse.just_pressed(MouseButton::Right) {
@@ -1689,6 +2247,12 @@ fn queue_movement_commands(
                     crate::ui_theme::UiScaleContext::from_window(window, ui_scale.scale()),
                 )
             });
+        if hierarchy_gesture {
+            if !blocked || ui_scale.over_counter() {
+                feedback.set("Ctrl-right hierarchy is unavailable. Use Create Corps or Form Army.");
+            }
+            return;
+        }
         if !blocked && let Some(destination) = selection.hovered {
             if selection.units.is_empty() {
                 feedback.set("Select a unit before issuing a direct map order.");
@@ -1895,6 +2459,28 @@ fn selection_readout(selected: Option<MicroHexCoord>, elevation: Option<f32>) ->
         ),
         _ => "Selected micro hex: none\nSynthetic elevation: --".to_owned(),
     }
+}
+
+/// Installs the real terrain press/release adapters for cross-surface tests.
+#[cfg(test)]
+pub(crate) fn install_terrain_selection_test_input(app: &mut App) {
+    app.init_resource::<DragSelection>()
+        .init_resource::<ContextualOrderFeedback>()
+        .add_systems(
+            PostUpdate,
+            (update_drag_selection_box, resolve_pointer_selection).chain(),
+        );
+}
+
+/// Supplies the already-picked terrain cell without requiring a renderer.
+#[cfg(test)]
+pub(crate) fn point_terrain_selection_test_at(world: &mut World, id: UnitId) {
+    let coordinate = world
+        .resource::<SimulationResource>()
+        .unit(id)
+        .expect("fixture unit")
+        .position();
+    world.resource_mut::<MapSelection>().hovered = Some(coordinate);
 }
 
 #[cfg(test)]
@@ -2160,48 +2746,6 @@ mod tests {
     }
 
     #[test]
-    fn double_click_uses_fixed_logical_distance_time_and_remembered_first_hq() {
-        let coordinate = MicroHexCoord::new(-5, -1);
-        let click = HqClick {
-            unit: UnitId::new(1090),
-            formation: ech_sim::FormationId::new(110),
-            coordinate,
-            logical_pointer: Vec2::new(10.0, 10.0),
-            elapsed: Duration::from_secs(1),
-        };
-        let state = HqDoubleClickState {
-            previous: Some(click),
-        };
-
-        let matched = state
-            .matching_click(
-                coordinate,
-                Vec2::new(18.0, 10.0),
-                Duration::from_millis(1_350),
-            )
-            .expect("the inclusive fixed thresholds form one double-click");
-        assert_eq!(matched.unit, UnitId::new(1090));
-        assert!(
-            state
-                .matching_click(
-                    coordinate,
-                    Vec2::new(18.1, 10.0),
-                    Duration::from_millis(1_350),
-                )
-                .is_none()
-        );
-        assert!(
-            state
-                .matching_click(
-                    coordinate,
-                    Vec2::new(10.0, 10.0),
-                    Duration::from_millis(1_351),
-                )
-                .is_none()
-        );
-    }
-
-    #[test]
     fn explicit_and_contextual_right_click_resolvers_are_unambiguous() {
         let simulation = simulation();
         let target = MicroHexCoord::new(1, 0);
@@ -2311,6 +2855,265 @@ mod tests {
     }
 
     #[test]
+    fn overlap_registry_includes_fully_covered_groups_and_cross_layer_hqs() {
+        use crate::{operational_ui::LocalInspection, overview::RepresentationLevel};
+        let hq = LocalInspection::Micro(crate::units::micro_stacks::StackFilter::local(
+            MicroHexCoord::new(-1, 0),
+            FactionId::SideA,
+        ));
+        let covered = LocalInspection::Micro(crate::units::micro_stacks::StackFilter::local(
+            MicroHexCoord::new(-2, 0),
+            FactionId::SideA,
+        ));
+        let formation = LocalInspection::Formation(crate::macro_units::LocalFormationKey {
+            faction: FactionId::SideA,
+            formation: Some(ech_sim::FormationId::new(111)),
+            component: UnitId::new(1001),
+        });
+        let mut overlaps = CounterOverlapState::default();
+        let face = Rect::from_corners(Vec2::ZERO, Vec2::splat(100.0));
+        let hidden = Rect::from_corners(Vec2::splat(10.0), Vec2::splat(90.0));
+        overlaps.publish(
+            RepresentationLevel::Tactical,
+            [(hq, face), (covered, hidden)],
+        );
+        overlaps.publish(RepresentationLevel::Formations, [(formation, hidden)]);
+        overlaps.request(hq);
+        assert_eq!(overlaps.resolve(), Some(hq));
+        assert_eq!(overlaps.choices, vec![hq, covered, formation]);
+        let revision = overlaps.revision;
+        overlaps.request(hq);
+        overlaps.resolve();
+        assert_eq!(overlaps.revision, revision);
+        overlaps.publish(RepresentationLevel::Tactical, []);
+        overlaps.publish(RepresentationLevel::Formations, [(formation, hidden)]);
+        overlaps.request(formation);
+        overlaps.resolve();
+        assert_eq!(
+            overlaps.choices,
+            vec![formation],
+            "inactive layers cannot supply stale chooser rows"
+        );
+    }
+
+    fn counter_gesture(
+        clicks: &mut CounterClickTracker,
+        mouse: &mut ButtonInput<MouseButton>,
+        target: CounterClickTarget,
+        seconds: f64,
+    ) -> Option<CounterClick> {
+        mouse.clear();
+        mouse.press(MouseButton::Left);
+        assert_eq!(
+            clicks.observe(mouse, Some(target), Some(Vec2::ZERO), seconds),
+            None
+        );
+        mouse.clear();
+        mouse.release(MouseButton::Left);
+        clicks.observe(mouse, Some(target), Some(Vec2::ZERO), seconds + 0.02)
+    }
+
+    #[test]
+    fn counter_double_click_uses_stable_identity_across_regrouping_and_expiry() {
+        let mut clicks = CounterClickTracker::default();
+        let mut mouse = ButtonInput::default();
+        let hq = CounterClickTarget::Unit(UnitId::new(1090));
+        let other = CounterClickTarget::Unit(UnitId::new(1190));
+        assert_eq!(
+            counter_gesture(&mut clicks, &mut mouse, hq, 1.0),
+            Some(CounterClick::Single)
+        );
+        // A retained widget can change slots between these gestures; only the
+        // stable represented identity participates in double-click recognition.
+        assert_eq!(
+            counter_gesture(&mut clicks, &mut mouse, hq, 1.15),
+            Some(CounterClick::Double)
+        );
+        assert_eq!(
+            counter_gesture(&mut clicks, &mut mouse, hq, 1.3),
+            Some(CounterClick::Single)
+        );
+        assert_eq!(
+            counter_gesture(&mut clicks, &mut mouse, other, 1.4),
+            Some(CounterClick::Single)
+        );
+        assert_eq!(
+            counter_gesture(&mut clicks, &mut mouse, other, 2.0),
+            Some(CounterClick::Single)
+        );
+    }
+
+    #[test]
+    fn formation_double_click_survives_local_component_regrouping_but_not_new_owner() {
+        let mut clicks = CounterClickTracker::default();
+        let mut mouse = ButtonInput::default();
+        let before = crate::macro_units::LocalFormationKey {
+            faction: FactionId::SideA,
+            formation: Some(ech_sim::FormationId::new(111)),
+            component: UnitId::new(1001),
+        };
+        let split = crate::macro_units::LocalFormationKey {
+            component: UnitId::new(1002),
+            ..before
+        };
+        let attached = crate::macro_units::LocalFormationKey {
+            formation: Some(ech_sim::FormationId::new(112)),
+            ..split
+        };
+        assert_eq!(
+            counter_gesture(
+                &mut clicks,
+                &mut mouse,
+                CounterClickTarget::local_formation(before),
+                1.0
+            ),
+            Some(CounterClick::Single)
+        );
+        assert_eq!(
+            counter_gesture(
+                &mut clicks,
+                &mut mouse,
+                CounterClickTarget::local_formation(split),
+                1.1
+            ),
+            Some(CounterClick::Double)
+        );
+        assert_eq!(
+            counter_gesture(
+                &mut clicks,
+                &mut mouse,
+                CounterClickTarget::local_formation(split),
+                1.2
+            ),
+            Some(CounterClick::Single)
+        );
+        assert_eq!(
+            counter_gesture(
+                &mut clicks,
+                &mut mouse,
+                CounterClickTarget::local_formation(attached),
+                1.3
+            ),
+            Some(CounterClick::Single)
+        );
+    }
+
+    #[test]
+    fn counter_click_drag_camera_gesture_and_retargeted_release_are_cancelled() {
+        let hq = CounterClickTarget::Unit(UnitId::new(1090));
+        let mut mouse = ButtonInput::default();
+        let mut clicks = CounterClickTracker::default();
+        assert_eq!(
+            counter_gesture(&mut clicks, &mut mouse, hq, 1.0),
+            Some(CounterClick::Single)
+        );
+        mouse.clear();
+        mouse.press(MouseButton::Left);
+        clicks.observe(&mouse, Some(hq), Some(Vec2::ZERO), 1.1);
+        mouse.clear();
+        clicks.observe(&mouse, Some(hq), Some(Vec2::new(28.0, 0.0)), 1.12);
+        mouse.release(MouseButton::Left);
+        assert_eq!(
+            clicks.observe(&mouse, Some(hq), Some(Vec2::ZERO), 1.14),
+            None
+        );
+        assert_eq!(
+            counter_gesture(&mut clicks, &mut mouse, hq, 1.2),
+            Some(CounterClick::Single)
+        );
+        mouse.clear();
+        mouse.press(MouseButton::Left);
+        clicks.observe(&mouse, Some(hq), Some(Vec2::ZERO), 1.25);
+        mouse.clear();
+        mouse.release(MouseButton::Left);
+        assert_eq!(
+            clicks.observe(
+                &mouse,
+                Some(CounterClickTarget::Unit(UnitId::new(1190))),
+                Some(Vec2::ZERO),
+                1.27
+            ),
+            None
+        );
+        mouse.clear();
+        mouse.press(MouseButton::Right);
+        mouse.press(MouseButton::Left);
+        assert_eq!(
+            clicks.observe(&mouse, Some(hq), Some(Vec2::ZERO), 1.3),
+            None
+        );
+        mouse.clear();
+        mouse.release(MouseButton::Left);
+        mouse.release(MouseButton::Right);
+        assert_eq!(
+            clicks.observe(&mouse, Some(hq), Some(Vec2::ZERO), 1.32),
+            None
+        );
+    }
+
+    #[test]
+    fn canonical_hq_formation_selection_retains_physical_ids_and_authority() {
+        fn select(
+            simulation: Res<SimulationResource>,
+            mut inspector: ResMut<crate::operational_ui::InspectorState>,
+            mut context: SelectionContext,
+        ) {
+            assert!(context.select_formation(
+                formation_for_hq(&simulation, UnitId::new(1090)).unwrap(),
+                &simulation,
+                CombatVisibilityPolicy::default(),
+                &mut inspector,
+                false,
+            ));
+            assert!(!context.select_formation(
+                ech_sim::FormationId::new(u32::MAX),
+                &simulation,
+                CombatVisibilityPolicy::default(),
+                &mut inspector,
+                false,
+            ));
+        }
+        let simulation = SimulationResource::provisional();
+        let before = simulation.state().clone();
+        let mut selected = MapSelection::default();
+        selected.select_unit(UnitId::new(1090), FactionId::SideA, false);
+        let mut app = App::new();
+        app.insert_resource(simulation)
+            .insert_resource(selected)
+            .init_resource::<crate::operational_ui::InspectorState>()
+            .init_resource::<crate::operational_ui::FormationSelection>()
+            .init_resource::<crate::toolbar::ToolbarState>()
+            .init_resource::<crate::toolbar::ActiveMapTool>()
+            .init_resource::<CommandQueue>()
+            .add_systems(Update, select);
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<MapSelection>()
+                .units()
+                .iter()
+                .collect::<Vec<_>>(),
+            vec![UnitId::new(1090)]
+        );
+        assert_eq!(
+            app.world()
+                .resource::<crate::operational_ui::FormationSelection>()
+                .selected(),
+            Some(ech_sim::FormationId::new(110))
+        );
+        assert_eq!(
+            app.world()
+                .resource::<crate::operational_ui::InspectorState>()
+                .focus(),
+            crate::operational_ui::InspectorFocus::Formation
+        );
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
+    }
+
+    #[test]
     fn selected_ids_stay_sorted_and_primary_tracks_explicit_selection() {
         let mut selected = UnitSelection::default();
         selected.add(UnitId::new(3), FactionId::SideA);
@@ -2322,6 +3125,128 @@ mod tests {
         assert_eq!(selected.primary(), Some(UnitId::new(1)));
         selected.remove(UnitId::new(1));
         assert_eq!(selected.primary(), Some(UnitId::new(3)));
+    }
+
+    #[test]
+    fn terrain_hq_release_selects_only_physical_unit_and_inspector_captures_clicks() {
+        for captured in [false, true] {
+            let simulation = SimulationResource::provisional();
+            let before = simulation.state().clone();
+            let hq = UnitId::new(1090);
+            let position = simulation.unit(hq).unwrap().position();
+            let mut selection = MapSelection {
+                hovered: Some(position),
+                ..default()
+            };
+            selection.select_unit(hq, FactionId::SideA, false);
+            let mut app = App::new();
+            app.insert_resource(simulation)
+                .insert_resource(selection)
+                .init_resource::<ButtonInput<KeyCode>>()
+                .init_resource::<ContextualOrderFeedback>()
+                .init_resource::<crate::operational_ui::InspectorState>()
+                .init_resource::<crate::operational_ui::FormationSelection>()
+                .init_resource::<crate::toolbar::ToolbarState>()
+                .init_resource::<crate::toolbar::ActiveMapTool>()
+                .init_resource::<crate::frontline::FrontLineToolState>()
+                .init_resource::<crate::ui_theme::UiInputCapture>();
+            app.world_mut()
+                .resource_mut::<crate::operational_ui::InspectorState>()
+                .focus_formation();
+            app.world_mut()
+                .resource_mut::<crate::operational_ui::FormationSelection>()
+                .select(ech_sim::FormationId::new(110));
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::ControlLeft);
+            let mut mouse = ButtonInput::<MouseButton>::default();
+            mouse.press(MouseButton::Left);
+            mouse.clear();
+            mouse.release(MouseButton::Left);
+            app.insert_resource(mouse);
+            if captured {
+                app.world_mut()
+                    .resource_mut::<crate::ui_theme::UiInputCapture>()
+                    .capture_pointer();
+            }
+            let cursor = Vec2::new(800., 400.);
+            app.insert_resource(DragSelection {
+                start: Some(cursor),
+                current: Some(cursor),
+            });
+            let mut window = Window::default();
+            window.resolution.set(1920., 1080.);
+            window.set_physical_cursor_position(Some(cursor.as_dvec2()));
+            app.world_mut().spawn((window, PrimaryWindow));
+            app.add_systems(Update, resolve_pointer_selection);
+            app.update();
+            assert_eq!(
+                app.world().resource::<MapSelection>().selected_unit(),
+                captured.then_some(hq)
+            );
+            assert_eq!(
+                app.world().resource::<MapSelection>().units().len(),
+                usize::from(captured)
+            );
+            assert_eq!(
+                app.world()
+                    .resource::<crate::operational_ui::InspectorState>()
+                    .focus(),
+                if captured {
+                    crate::operational_ui::InspectorFocus::Formation
+                } else {
+                    crate::operational_ui::InspectorFocus::Unit
+                }
+            );
+            assert!(
+                !app.world()
+                    .resource::<crate::operational_ui::FormationSelection>()
+                    .is_empty()
+            );
+            assert!(app.world().resource::<DragSelection>().start.is_none());
+            assert_eq!(
+                app.world().resource::<SimulationResource>().state(),
+                &before
+            );
+        }
+    }
+    #[test]
+    fn opening_local_inspection_preserves_stable_unit_and_formation_selection() {
+        fn inspect(mut context: SelectionContext) {
+            context.activate_inspection();
+        }
+        let mut app = App::new();
+        app.init_resource::<MapSelection>()
+            .init_resource::<crate::operational_ui::FormationSelection>()
+            .init_resource::<crate::toolbar::ToolbarState>()
+            .init_resource::<crate::toolbar::ActiveMapTool>()
+            .init_resource::<crate::frontline::FrontLineToolState>()
+            .add_systems(Update, inspect);
+        app.world_mut().resource_mut::<MapSelection>().select_unit(
+            UnitId::new(1001),
+            FactionId::SideA,
+            false,
+        );
+        app.world_mut()
+            .resource_mut::<crate::operational_ui::FormationSelection>()
+            .select(ech_sim::FormationId::new(110));
+        app.update();
+        assert_eq!(
+            app.world().resource::<MapSelection>().selected_unit(),
+            Some(UnitId::new(1001))
+        );
+        assert_eq!(
+            app.world()
+                .resource::<crate::operational_ui::FormationSelection>()
+                .selected(),
+            Some(ech_sim::FormationId::new(110))
+        );
+        assert_eq!(
+            app.world()
+                .resource::<crate::toolbar::ToolbarState>()
+                .context(),
+            crate::toolbar::ToolbarContext::Hidden
+        );
     }
 
     #[test]
@@ -2388,12 +3313,116 @@ mod tests {
             hovered: Some(MicroHexCoord::new(0, 0)),
             ..default()
         };
-        apply_click(&mut selection, &sim, true);
+        apply_click(
+            &mut selection,
+            &sim,
+            true,
+            CombatVisibilityPolicy::default(),
+        );
         assert!(selection.units.contains(UnitId::new(3)));
-        apply_click(&mut selection, &sim, true);
+        apply_click(
+            &mut selection,
+            &sim,
+            true,
+            CombatVisibilityPolicy::default(),
+        );
         assert!(selection.units.is_empty());
     }
 
+    #[test]
+    fn terrain_release_revalidates_hidden_faction_before_selecting_inspector_subject() {
+        for visible in [false, true] {
+            let simulation = simulation();
+            let before = simulation.state().clone();
+            let mut selection = MapSelection {
+                hovered: Some(MicroHexCoord::new(2, 0)),
+                ..default()
+            };
+            selection.select_unit(UnitId::new(3), FactionId::SideA, false);
+            let mut app = App::new();
+            app.insert_resource(simulation)
+                .insert_resource(selection)
+                .insert_resource(CombatVisibilityPolicy::for_factions(true, visible))
+                .init_resource::<ButtonInput<KeyCode>>()
+                .init_resource::<ContextualOrderFeedback>()
+                .init_resource::<crate::operational_ui::InspectorState>();
+            app.world_mut()
+                .resource_mut::<crate::operational_ui::InspectorState>()
+                .focus_formation();
+            let mut mouse = ButtonInput::<MouseButton>::default();
+            mouse.press(MouseButton::Left);
+            mouse.clear();
+            mouse.release(MouseButton::Left);
+            app.insert_resource(mouse);
+            let cursor = Vec2::new(800., 400.);
+            app.insert_resource(DragSelection {
+                start: Some(cursor),
+                current: Some(cursor),
+            });
+            let mut window = Window::default();
+            window.resolution.set(1920., 1080.);
+            window.set_physical_cursor_position(Some(cursor.as_dvec2()));
+            app.world_mut().spawn((window, PrimaryWindow));
+            app.add_systems(Update, resolve_pointer_selection);
+            app.update();
+            assert_eq!(
+                app.world().resource::<MapSelection>().selected_unit(),
+                visible.then_some(UnitId::new(2))
+            );
+            assert_eq!(
+                app.world()
+                    .resource::<crate::operational_ui::InspectorState>()
+                    .focus(),
+                crate::operational_ui::InspectorFocus::Unit
+            );
+            assert!(
+                app.world()
+                    .resource::<crate::operational_ui::InspectorState>()
+                    .local_inspection()
+                    .is_none()
+            );
+            assert_eq!(
+                app.world().resource::<SimulationResource>().state(),
+                &before
+            );
+        }
+    }
+
+    #[test]
+    fn terrain_cycle_and_box_admission_cannot_add_hidden_units() {
+        let simulation = simulation();
+        let before = simulation.state().clone();
+        let policy = CombatVisibilityPolicy::for_factions(true, false);
+        let mut selection = MapSelection {
+            hovered: Some(MicroHexCoord::new(2, 0)),
+            ..default()
+        };
+        // Previously selected hidden IDs do not make a hidden occupant eligible.
+        selection.select_unit(UnitId::new(2), FactionId::SideB, false);
+        selection.selected = selection.hovered;
+        assert_eq!(
+            apply_click(&mut selection, &simulation, false, policy),
+            None
+        );
+        assert!(selection.units().is_empty());
+        apply_box(
+            &mut selection,
+            &simulation,
+            &[UnitId::new(2), UnitId::new(3), UnitId::new(1)],
+            false,
+            policy,
+        );
+        assert_eq!(
+            selection.units().iter().collect::<Vec<_>>(),
+            vec![UnitId::new(1), UnitId::new(3)]
+        );
+        apply_box(&mut selection, &simulation, &[UnitId::new(2)], true, policy);
+        assert_eq!(
+            selection.units().iter().collect::<Vec<_>>(),
+            vec![UnitId::new(1), UnitId::new(3)]
+        );
+        assert_eq!(simulation.state(), &before);
+    }
     #[test]
     fn repeated_clicks_start_at_visible_top_and_cycle_a_stack() {
         let coordinate = MicroHexCoord::new(0, 0);
@@ -2423,11 +3452,26 @@ mod tests {
             ..default()
         };
 
-        apply_click(&mut selection, &simulation, false);
+        apply_click(
+            &mut selection,
+            &simulation,
+            false,
+            CombatVisibilityPolicy::default(),
+        );
         assert_eq!(selection.single_selected_unit(), Some(UnitId::new(1)));
-        apply_click(&mut selection, &simulation, false);
+        apply_click(
+            &mut selection,
+            &simulation,
+            false,
+            CombatVisibilityPolicy::default(),
+        );
         assert_eq!(selection.single_selected_unit(), Some(UnitId::new(3)));
-        apply_click(&mut selection, &simulation, false);
+        apply_click(
+            &mut selection,
+            &simulation,
+            false,
+            CombatVisibilityPolicy::default(),
+        );
         assert_eq!(selection.single_selected_unit(), Some(UnitId::new(2)));
         assert_eq!(selection.units().len(), 1);
     }
@@ -2465,6 +3509,13 @@ mod tests {
             assert_eq!(stack_tray_page(200, visible, usize::MAX).end, 200);
             assert_eq!(stack_tray_page(0, visible, 5), 0..0);
         }
+    }
+
+    fn release_pointer(app: &mut App) {
+        let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        mouse.clear();
+        mouse.release(MouseButton::Left);
+        app.update();
     }
 
     #[test]
@@ -2506,6 +3557,7 @@ mod tests {
             .resource_mut::<crate::combat::CombatPanelState>()
             .close();
         app.update();
+        release_pointer(&mut app);
         assert_eq!(
             app.world().resource::<MapSelection>().selected_unit(),
             Some(UnitId::new(1))
@@ -2554,6 +3606,7 @@ mod tests {
             app.world_mut().spawn((window, PrimaryWindow));
             app.add_systems(Update, select_stack_tray_row);
             app.update();
+            release_pointer(&mut app);
             assert_eq!(
                 app.world().resource::<MapSelection>().selected_unit(),
                 Some(UnitId::new(3))
@@ -2605,6 +3658,7 @@ mod tests {
             .resource_mut::<ButtonInput<MouseButton>>()
             .press(MouseButton::Left);
         app.update();
+        release_pointer(&mut app);
         assert_eq!(
             app.world().resource::<MapSelection>().selected_unit(),
             Some(UnitId::new(1))
@@ -2743,6 +3797,7 @@ mod tests {
             &sim,
             &[UnitId::new(3), UnitId::new(1)],
             false,
+            CombatVisibilityPolicy::default(),
         );
         assert_eq!(sim.state(), &before);
     }
@@ -3212,5 +4267,380 @@ mod tests {
         app.update();
         assert!(app.world().resource::<MapSelection>().units().is_empty());
         assert!(app.world().resource::<DragSelection>().start.is_none());
+    }
+    #[test]
+    fn modified_counter_gestures_never_promote_and_keep_pressed_modifiers() {
+        let mut tracker = CounterClickTracker::default();
+        let mut mouse = ButtonInput::default();
+        let target = CounterClickTarget::Unit(UnitId::new(1090));
+        let cursor = Some(Vec2::new(40., 50.));
+        for (index, modifiers) in [
+            SelectionModifiers {
+                control: true,
+                shift: false,
+            },
+            SelectionModifiers {
+                control: true,
+                shift: false,
+            },
+            SelectionModifiers {
+                control: false,
+                shift: true,
+            },
+            SelectionModifiers::default(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            mouse.clear();
+            mouse.press(MouseButton::Left);
+            assert!(
+                tracker
+                    .observe_modified(
+                        &mouse,
+                        Some(target),
+                        cursor,
+                        index as f64 * 0.1,
+                        modifiers,
+                        true
+                    )
+                    .is_none()
+            );
+            mouse.clear();
+            mouse.release(MouseButton::Left);
+            let gesture = tracker
+                .observe_modified(
+                    &mouse,
+                    Some(target),
+                    cursor,
+                    index as f64 * 0.1 + 0.02,
+                    SelectionModifiers::default(),
+                    true,
+                )
+                .unwrap();
+            assert_eq!(gesture.click, CounterClick::Single);
+            assert_eq!(gesture.modifiers, modifiers);
+        }
+        assert_eq!(
+            counter_gesture(&mut tracker, &mut mouse, target, 0.4),
+            Some(CounterClick::Double)
+        );
+    }
+
+    #[test]
+    fn cancelled_counter_gestures_cannot_complete_or_resume_double_click() {
+        let target = CounterClickTarget::Unit(UnitId::new(1090));
+        for cancelled in [false, true] {
+            let mut tracker = CounterClickTracker::default();
+            let mut mouse = ButtonInput::default();
+            counter_gesture(&mut tracker, &mut mouse, target, 1.);
+            mouse.clear();
+            mouse.press(MouseButton::Left);
+            tracker.observe_modified(
+                &mouse,
+                Some(target),
+                Some(Vec2::ZERO),
+                1.1,
+                SelectionModifiers::default(),
+                true,
+            );
+            mouse.clear();
+            tracker.observe_modified(
+                &mouse,
+                Some(target),
+                if cancelled { None } else { Some(Vec2::ZERO) },
+                1.11,
+                SelectionModifiers::default(),
+                cancelled,
+            );
+            mouse.release(MouseButton::Left);
+            assert!(
+                tracker
+                    .observe_modified(
+                        &mouse,
+                        Some(target),
+                        Some(Vec2::ZERO),
+                        1.12,
+                        SelectionModifiers::default(),
+                        true
+                    )
+                    .is_none()
+            );
+            assert_eq!(
+                counter_gesture(&mut tracker, &mut mouse, target, 1.2),
+                Some(CounterClick::Single)
+            );
+        }
+    }
+    #[test]
+    fn ctrl_right_over_terrain_or_counter_never_falls_through_to_orders() {
+        use crate::toolbar::ActiveMapTool;
+        let modes = [
+            ActiveMapTool::None,
+            ActiveMapTool::Move,
+            ActiveMapTool::Attack,
+            ActiveMapTool::OffensiveDraw,
+            ActiveMapTool::OffensiveEdit,
+            ActiveMapTool::FallbackDraw,
+            ActiveMapTool::FrontLineDraw,
+            ActiveMapTool::FrontLineEdit,
+        ];
+        for (over_counter, mode) in [false, true]
+            .into_iter()
+            .flat_map(|over| modes.map(move |mode| (over, mode)))
+        {
+            let simulation = SimulationResource::provisional();
+            let before = simulation.state().clone();
+            let mut selection = MapSelection {
+                hovered: Some(MicroHexCoord::new(0, 0)),
+                ..default()
+            };
+            selection.select_unit(UnitId::new(1090), FactionId::SideA, false);
+            selection.select_unit(UnitId::new(1190), FactionId::SideA, true);
+            let ids = selection.units.clone();
+            let mut app = App::new();
+            app.insert_resource(simulation)
+                .insert_resource(mode)
+                .insert_resource(selection)
+                .init_resource::<ButtonInput<MouseButton>>()
+                .init_resource::<ButtonInput<KeyCode>>()
+                .init_resource::<crate::oob_panel::OobPanelState>()
+                .init_resource::<CommandQueue>()
+                .init_resource::<ContextualOrderFeedback>();
+            if over_counter {
+                let mut capture = crate::ui_theme::UiInputCapture::default();
+                capture.capture_pointer();
+                app.insert_resource(capture);
+                let hover = crate::units::micro_stacks::MicroCounterHover {
+                    target: Some(crate::units::micro_stacks::StackFilter::local(
+                        MicroHexCoord::new(0, 0),
+                        FactionId::SideA,
+                    )),
+                    ..default()
+                };
+                app.insert_resource(hover);
+            }
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::ControlLeft);
+            app.world_mut()
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .press(MouseButton::Right);
+            app.add_systems(Update, queue_movement_commands);
+            app.update();
+            assert!(app.world().resource::<CommandQueue>().is_empty());
+            assert_eq!(*app.world().resource::<ActiveMapTool>(), mode);
+            assert!(
+                app.world()
+                    .resource::<ContextualOrderFeedback>()
+                    .message()
+                    .contains("Use Create Corps or Form Army")
+            );
+            assert_eq!(app.world().resource::<MapSelection>().units(), &ids);
+            assert_eq!(
+                app.world().resource::<SimulationResource>().state(),
+                &before
+            );
+        }
+    }
+    #[test]
+    fn camera_stamp_cancels_pending_gestures_for_programmatic_motion_and_scale_changes() {
+        #[derive(Default, Resource)]
+        struct Completed(Vec<CounterClick>);
+        fn observe(
+            input: SelectionGestureInput,
+            mut tracker: Local<CounterClickTracker>,
+            mut completed: ResMut<Completed>,
+        ) {
+            if let Some(click) = input.observe(
+                &mut tracker,
+                Some(CounterClickTarget::Unit(UnitId::new(1090))),
+            ) {
+                completed.0.push(click.click);
+            }
+        }
+        let mut app = App::new();
+        app.init_resource::<CameraGestureMotion>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<bevy::ui::UiScale>()
+            .init_resource::<Completed>()
+            .add_systems(PostUpdate, (update_camera_gesture_motion, observe).chain());
+        let mut window = Window::default();
+        window.set_cursor_position(Some(Vec2::new(300., 200.)));
+        app.world_mut().spawn((window, PrimaryWindow));
+        let camera = app
+            .world_mut()
+            .spawn((
+                Camera3d::default(),
+                Camera::default(),
+                GlobalTransform::IDENTITY,
+            ))
+            .id();
+        // The initial stamp permits an immediate spawn-frame press.
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.update();
+        assert!(!app.world().resource::<CameraGestureMotion>().moving);
+        release_pointer(&mut app);
+        assert_eq!(
+            app.world().resource::<Completed>().0,
+            [CounterClick::Single]
+        );
+        for change in 0..2 {
+            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            mouse.clear();
+            mouse.press(MouseButton::Left);
+            app.update();
+            if change == 0 {
+                *app.world_mut().get_mut::<GlobalTransform>(camera).unwrap() =
+                    GlobalTransform::from_translation(Vec3::new(20., 30., 40.));
+            } else {
+                app.world_mut().resource_mut::<bevy::ui::UiScale>().0 = 1.25;
+            }
+            app.world_mut()
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .clear();
+            app.update();
+            assert!(app.world().resource::<CameraGestureMotion>().moving);
+            release_pointer(&mut app);
+            assert!(!app.world().resource::<CameraGestureMotion>().moving);
+            assert_eq!(
+                app.world().resource::<Completed>().0,
+                [CounterClick::Single],
+                "cancelled gesture cannot complete after camera stops"
+            );
+        }
+        // A headless fixture without a camera has no invented movement.
+        app.world_mut().despawn(camera);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .clear();
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.update();
+        assert!(!app.world().resource::<CameraGestureMotion>().moving);
+        release_pointer(&mut app);
+        assert_eq!(
+            app.world().resource::<Completed>().0,
+            [CounterClick::Single, CounterClick::Single]
+        );
+    }
+
+    #[test]
+    fn camera_motion_cancels_terrain_drag_before_release() {
+        let mut app = App::new();
+        app.insert_resource(simulation())
+            .init_resource::<MapSelection>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ContextualOrderFeedback>()
+            .insert_resource(CameraGestureMotion {
+                moving: true,
+                ..default()
+            })
+            .insert_resource(DragSelection {
+                start: Some(Vec2::ZERO),
+                current: Some(Vec2::ZERO),
+            })
+            .add_systems(Update, resolve_pointer_selection);
+        app.world_mut().spawn((Window::default(), PrimaryWindow));
+        app.update();
+        assert!(app.world().resource::<DragSelection>().start.is_none());
+        assert!(app.world().resource::<DragSelection>().current.is_none());
+        assert!(app.world().resource::<MapSelection>().units().is_empty());
+    }
+    #[test]
+    fn completed_counter_shift_keeps_hq_replacement_and_ctrl_toggle_priority() {
+        #[derive(Resource)]
+        struct Target(UnitId);
+        fn click(
+            input: SelectionGestureInput,
+            target: Res<Target>,
+            simulation: Res<SimulationResource>,
+            mut tracker: Local<CounterClickTracker>,
+            mut context: SelectionContext,
+            mut selection: ResMut<MapSelection>,
+            mut inspector: ResMut<crate::operational_ui::InspectorState>,
+        ) {
+            if let Some(click) =
+                input.observe(&mut tracker, Some(CounterClickTarget::Unit(target.0)))
+            {
+                let headquarters =
+                    simulation.unit(target.0).unwrap().role() == UnitRole::Headquarters;
+                context.select_physical_unit(
+                    target.0,
+                    &simulation,
+                    CombatVisibilityPolicy::default(),
+                    &mut selection,
+                    &mut inspector,
+                    click.modifiers.counter_unit_action(headquarters),
+                );
+            }
+        }
+        let simulation = SimulationResource::provisional();
+        let before = simulation.state().clone();
+        let mut app = App::new();
+        app.insert_resource(simulation)
+            .insert_resource(Target(UnitId::new(1090)))
+            .init_resource::<MapSelection>()
+            .init_resource::<crate::operational_ui::InspectorState>()
+            .init_resource::<crate::operational_ui::FormationSelection>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<CommandQueue>()
+            .add_systems(Update, click);
+        let mut window = Window::default();
+        window.set_cursor_position(Some(Vec2::new(300., 200.)));
+        app.world_mut().spawn((window, PrimaryWindow));
+        app.world_mut().resource_mut::<MapSelection>().select_unit(
+            UnitId::new(1001),
+            FactionId::SideA,
+            false,
+        );
+        for (id, control, expected) in [
+            (1090, false, vec![1090]),
+            (1190, true, vec![1090, 1190]),
+            (1090, true, vec![1190]),
+            (1001, false, vec![1001, 1190]),
+        ] {
+            app.world_mut().resource_mut::<Target>().0 = UnitId::new(id);
+            let prior = app.world().resource::<MapSelection>().units().clone();
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.reset_all();
+            keys.press(KeyCode::ShiftLeft);
+            if control {
+                keys.press(KeyCode::ControlLeft);
+            }
+            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            mouse.clear();
+            mouse.press(MouseButton::Left);
+            app.update();
+            assert_eq!(app.world().resource::<MapSelection>().units(), &prior);
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .reset_all();
+            release_pointer(&mut app);
+            assert_eq!(
+                app.world()
+                    .resource::<MapSelection>()
+                    .units()
+                    .iter()
+                    .collect::<Vec<_>>(),
+                expected.into_iter().map(UnitId::new).collect::<Vec<_>>()
+            );
+            assert!(
+                app.world()
+                    .resource::<crate::operational_ui::FormationSelection>()
+                    .is_empty()
+            );
+        }
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
+        assert!(app.world().resource::<CommandQueue>().is_empty());
     }
 }

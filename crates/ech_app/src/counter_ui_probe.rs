@@ -14,6 +14,12 @@ use crate::{
     simulation::SimulationResource,
 };
 
+#[path = "command_input_probe.rs"]
+mod command_input;
+#[path = "force_presentation_probe.rs"]
+mod force_presentation;
+#[path = "inspector_macro_probe.rs"]
+mod inspector_macro;
 #[path = "counter_readability_probe.rs"]
 mod readability;
 
@@ -36,6 +42,18 @@ pub(crate) struct CounterUiProbePlugin;
 
 impl Plugin for CounterUiProbePlugin {
     fn build(&self, app: &mut App) {
+        if let Some(directory) = std::env::var_os("ECH_COMMAND_INPUT_CAPTURE") {
+            command_input::install(app, directory.into());
+            return;
+        }
+        if let Some(directory) = std::env::var_os("ECH_FORCE_PRESENTATION_CAPTURE") {
+            force_presentation::install(app, directory.into());
+            return;
+        }
+        if let Some(directory) = std::env::var_os("ECH_INSPECTOR_CAPTURE") {
+            inspector_macro::install(app, directory.into());
+            return;
+        }
         if let Some(directory) = std::env::var_os("ECH_COUNTER_READABILITY_CAPTURE") {
             readability::install(app, directory.into());
             return;
@@ -454,6 +472,7 @@ fn spawn_fixture(world: &mut World) {
                 echelon,
                 count: count.into(),
                 activity,
+                supplement: String::new(),
                 bars: (symbol != CounterSymbol::Headquarters).then_some((0.78, 0.64)),
                 selected: row == 2,
             },

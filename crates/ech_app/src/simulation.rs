@@ -55,6 +55,12 @@ impl SimulationResource {
         }
     }
 
+    /// Read-only actor boundary for client command adapters; admission still runs in ech_sim.
+    pub(crate) fn permits_command(&self, command: &GameCommand) -> bool {
+        self.player_faction
+            .is_none_or(|faction| self.state.command_belongs_to_faction(faction, command))
+    }
+
     pub(crate) fn apply_player_command(
         &mut self,
         command: &GameCommand,

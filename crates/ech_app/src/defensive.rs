@@ -325,6 +325,7 @@ fn setup(mut commands: Commands, theme: Res<crate::ui_theme::OperationalUiTheme>
             Name::new("Defensive Operations panel"),
             PanelRoot,
             crate::ui_theme::UiPointerSurface,
+            GlobalZIndex(crate::ui_theme::PERSISTENT_PANEL_Z),
             ZIndex(10),
             Node {
                 position_type: PositionType::Absolute,

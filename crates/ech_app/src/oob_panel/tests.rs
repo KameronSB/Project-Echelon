@@ -377,7 +377,7 @@ fn map_selection_reveals_once_and_hidden_selection_requires_explicit_reveal() {
 }
 
 #[test]
-fn formation_browsing_preserves_unit_set_and_camera_until_explicit_locate() {
+fn plain_explicit_formation_replaces_physical_set_without_moving_camera() {
     let mut app = browser_app();
     let before = app.world().resource::<SimulationResource>().state().clone();
     app.world_mut().resource_mut::<MapSelection>().select_unit(
@@ -394,7 +394,7 @@ fn formation_browsing_preserves_unit_set_and_camera_until_explicit_locate() {
         app.world().resource::<FormationSelection>().selected(),
         Some(FormationId::new(110))
     );
-    assert_eq!(app.world().resource::<MapSelection>().units().len(), 1);
+    assert!(app.world().resource::<MapSelection>().units().is_empty());
     assert!(
         app.world()
             .resource::<crate::camera::CameraFocusRequest>()
@@ -988,4 +988,287 @@ fn prohibited_side_has_no_catalog_facts_reveal_or_locate_and_keeps_authority() {
             .resource::<crate::simulation::CommandQueue>()
             .is_empty()
     );
+}
+
+fn pointer_to_unit(app: &mut App, id: UnitId) {
+    let key = app.world().resource::<BrowserCache>().catalog.unit_keys[&id];
+    let entries = app
+        .world()
+        .resource::<BrowserCache>()
+        .catalog
+        .entries
+        .keys()
+        .copied()
+        .collect();
+    {
+        let mut state = app.world_mut().resource_mut::<OobPanelState>();
+        state.expanded = entries;
+        state.follow_selection = false;
+        state.dirty = true;
+    }
+    app.update();
+    let index = app
+        .world()
+        .resource::<BrowserCache>()
+        .rows
+        .iter()
+        .position(|row| row.key == key)
+        .unwrap();
+    let rows = Layout::new(
+        app.world().resource::<OobPanelState>(),
+        UiScaleContext::new(Vec2::new(1920., 1080.), 1.),
+    )
+    .rows;
+    let scroll = index.min(
+        app.world()
+            .resource::<BrowserCache>()
+            .rows
+            .len()
+            .saturating_sub(rows),
+    );
+    app.world_mut().resource_mut::<OobPanelState>().scroll = scroll;
+    let mut query = app
+        .world_mut()
+        .query_filtered::<&mut Window, With<PrimaryWindow>>();
+    let mut window = query.single_mut(app.world_mut()).unwrap();
+    window.set_cursor_position(Some(Vec2::new(
+        LEFT + 230.,
+        TOP + LIST_TOP + (index - scroll) as f32 * ROW_HEIGHT + ROW_HEIGHT / 2.,
+    )));
+}
+fn pointer_frame(app: &mut App, pressed: bool, ctrl: bool) {
+    {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.reset_all();
+        if ctrl {
+            keys.press(KeyCode::ControlLeft);
+        }
+    }
+    let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+    mouse.clear();
+    if pressed {
+        mouse.press(MouseButton::Left);
+    } else {
+        mouse.release(MouseButton::Left);
+    }
+    app.update();
+}
+fn selected_ids(app: &App) -> Vec<UnitId> {
+    app.world()
+        .resource::<MapSelection>()
+        .units()
+        .iter()
+        .collect()
+}
+
+#[test]
+fn completed_oob_hq_ctrl_workflow_toggles_exact_physical_ids_once() {
+    let mut app = browser_app();
+    let before = app.world().resource::<SimulationResource>().state().clone();
+    let hqs: Vec<_> = before
+        .units()
+        .filter(|unit| {
+            unit.faction() == FactionId::SideA && unit.role() == ech_sim::UnitRole::Headquarters
+        })
+        .map(|unit| unit.id())
+        .take(3)
+        .collect();
+    assert_eq!(hqs.len(), 3);
+    let mut expected = Vec::new();
+    for (index, ctrl) in [(0, false), (1, true), (2, true), (1, true), (1, true)] {
+        pointer_to_unit(&mut app, hqs[index]);
+        let previous = selected_ids(&app);
+        pointer_frame(&mut app, true, ctrl);
+        assert_eq!(selected_ids(&app), previous, "press is selection-neutral");
+        // Releasing Ctrl before the pointer does not change this gesture.
+        pointer_frame(&mut app, false, false);
+        if ctrl && expected.contains(&hqs[index]) {
+            expected.retain(|id| *id != hqs[index]);
+        } else if ctrl {
+            expected.push(hqs[index]);
+        } else {
+            expected = vec![hqs[index]];
+        }
+        expected.sort();
+        assert_eq!(selected_ids(&app), expected);
+        assert!(
+            app.world().resource::<FormationSelection>().is_empty(),
+            "physical HQ never becomes a formation implicitly"
+        );
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .clear();
+        app.update();
+        assert_eq!(
+            selected_ids(&app),
+            expected,
+            "idle frames do not repeat toggles"
+        );
+    }
+    assert_eq!(
+        app.world().resource::<SimulationResource>().state(),
+        &before
+    );
+    assert!(
+        app.world()
+            .resource::<crate::simulation::CommandQueue>()
+            .is_empty()
+    );
+}
+
+#[test]
+fn oob_pending_pointer_cancels_on_drag_focus_loss_and_row_reuse() {
+    let mut app = browser_app();
+    let id = UnitId::new(1001);
+    for cancellation in 0..3 {
+        pointer_to_unit(&mut app, id);
+        pointer_frame(&mut app, true, true);
+        {
+            let mut query = app
+                .world_mut()
+                .query_filtered::<&mut Window, With<PrimaryWindow>>();
+            let mut window = query.single_mut(app.world_mut()).unwrap();
+            if cancellation == 0 {
+                window.set_cursor_position(Some(Vec2::new(
+                    LEFT + 260.,
+                    TOP + LIST_TOP + ROW_HEIGHT / 2.,
+                )));
+            }
+            if cancellation == 1 {
+                window.focused = false;
+            }
+        }
+        if cancellation == 2 {
+            app.world_mut().resource_mut::<OobPanelState>().scroll += 1;
+        }
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .clear();
+        app.update();
+        pointer_frame(&mut app, false, false);
+        assert!(selected_ids(&app).is_empty());
+        let mut query = app
+            .world_mut()
+            .query_filtered::<&mut Window, With<PrimaryWindow>>();
+        query.single_mut(app.world_mut()).unwrap().focused = true;
+    }
+    assert!(
+        app.world()
+            .resource::<crate::simulation::CommandQueue>()
+            .is_empty()
+    );
+}
+
+#[test]
+fn combined_terrain_oob_and_inspector_ctrl_workflow_keeps_exact_physical_sources() {
+    #[derive(Clone, Copy)]
+    enum Surface {
+        Terrain,
+        Oob,
+        Inspector,
+    }
+    let mut app = browser_app();
+    crate::selection::install_terrain_selection_test_input(&mut app);
+    crate::operational_ui::install_local_inspector_test_input(&mut app);
+    let before = app.world().resource::<SimulationResource>().state().clone();
+    let mut expected = Vec::new();
+    // Each removal crosses from the surface that originally added that ID.
+    for (surface, raw, ctrl) in [
+        (Surface::Terrain, 1090, false),
+        (Surface::Oob, 1190, true),
+        (Surface::Inspector, 1490, true),
+        (Surface::Oob, 1090, true),
+        (Surface::Inspector, 1190, true),
+        (Surface::Terrain, 1490, true),
+        (Surface::Terrain, 1090, true),
+        (Surface::Inspector, 1190, true),
+        (Surface::Oob, 1490, true),
+    ] {
+        let id = UnitId::new(raw);
+        let prior = selected_ids(&app);
+        let button = match surface {
+            Surface::Terrain => {
+                crate::selection::point_terrain_selection_test_at(app.world_mut(), id);
+                let mut query = app
+                    .world_mut()
+                    .query_filtered::<&mut Window, With<PrimaryWindow>>();
+                query
+                    .single_mut(app.world_mut())
+                    .unwrap()
+                    .set_cursor_position(Some(Vec2::new(900., 400.)));
+                None
+            }
+            Surface::Oob => {
+                pointer_to_unit(&mut app, id);
+                None
+            }
+            Surface::Inspector => {
+                let button =
+                    crate::operational_ui::local_inspector_member_test_button(&mut app, id);
+                assert_eq!(
+                    selected_ids(&app),
+                    prior,
+                    "opening a cached member page preserves all sources"
+                );
+                let mut query = app
+                    .world_mut()
+                    .query_filtered::<&mut Window, With<PrimaryWindow>>();
+                query
+                    .single_mut(app.world_mut())
+                    .unwrap()
+                    .set_cursor_position(Some(Vec2::new(100., 820.)));
+                *app.world_mut().get_mut::<Interaction>(button).unwrap() = Interaction::Pressed;
+                Some(button)
+            }
+        };
+        pointer_frame(&mut app, true, ctrl);
+        assert_eq!(
+            selected_ids(&app),
+            prior,
+            "all surfaces wait for completed release"
+        );
+        if let Some(button) = button {
+            *app.world_mut().get_mut::<Interaction>(button).unwrap() = Interaction::Hovered;
+        }
+        pointer_frame(&mut app, false, false);
+        if ctrl && expected.contains(&id) {
+            expected.retain(|selected| *selected != id);
+        } else if ctrl {
+            expected.push(id);
+        } else {
+            expected = vec![id];
+        }
+        expected.sort();
+        assert_eq!(
+            selected_ids(&app),
+            expected,
+            "exact cross-surface physical roster after target {id:?}"
+        );
+        assert!(
+            app.world().resource::<FormationSelection>().is_empty(),
+            "HQ IDs remain physical through every adapter"
+        );
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
+        assert!(
+            app.world()
+                .resource::<crate::simulation::CommandQueue>()
+                .is_empty()
+        );
+        if let Some(button) = button {
+            *app.world_mut().get_mut::<Interaction>(button).unwrap() = Interaction::None;
+        }
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .clear();
+        app.update();
+        assert_eq!(
+            selected_ids(&app),
+            expected,
+            "completed toggles cannot repeat on idle frames"
+        );
+    }
+    assert_eq!(expected, [1090, 1190, 1490].map(UnitId::new));
 }

@@ -5,15 +5,18 @@ mod combat;
 mod command_cards;
 mod command_lines;
 mod control_presentation;
+mod counter_access;
 mod counter_style;
 mod counter_ui_probe;
 mod defensive;
 mod defensive_encounter_probe;
 mod diagnostics;
+mod formation_overview_ui;
 mod frontline;
 mod generated_mesh;
 mod geographic_labels;
 mod geographic_probe;
+mod hierarchy_input;
 mod macro_overview_probe;
 mod macro_overview_ui;
 mod macro_units;
@@ -79,6 +82,8 @@ fn main() {
         .add_plugins(counter_style::CounterStylePlugin)
         .add_plugins(counter_ui_probe::CounterUiProbePlugin)
         .add_plugins(macro_overview_ui::MacroOverviewUiPlugin)
+        .add_plugins(formation_overview_ui::FormationOverviewUiPlugin)
+        .add_plugins(counter_access::CounterAccessPlugin)
         .add_plugins(geographic_labels::GeographicLabelsPlugin)
         .add_plugins(geographic_probe::GeographicProbePlugin)
         .add_plugins(macro_overview_probe::MacroOverviewProbePlugin)

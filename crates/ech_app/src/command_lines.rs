@@ -238,6 +238,8 @@ fn command_line_subject(
         InspectorFocus::Formation => formation_selection
             .selected()
             .and_then(|formation| oob.formation(formation)),
+        // A geographical browse scope is not a command formation.
+        InspectorFocus::Local => None,
     };
     record.map_or((None, None), |record| {
         let hq = if record.kind() == FormationKind::ArmyCorps {

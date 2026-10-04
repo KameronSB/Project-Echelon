@@ -8,7 +8,7 @@ use crate::{
 };
 
 const TRACK_LEFT: f32 = 404.0;
-const TRACK_BOTTOM: f32 = 112.0;
+const TRACK_BOTTOM: f32 = crate::toolbar::selection_toolbar_top_from_bottom() + 8.0;
 const TRACK_PADDING: f32 = 6.0;
 const CARD_WIDTH: f32 = 184.0;
 const CARD_HEIGHT: f32 = 64.0;
@@ -91,6 +91,7 @@ fn setup_command_card_track(mut commands: Commands) {
     commands.spawn((
         Name::new("Created command formations"),
         CorpsCommandCardTrack,
+        GlobalZIndex(crate::ui_theme::PERSISTENT_PANEL_Z),
         Node {
             position_type: PositionType::Absolute,
             left: px(TRACK_LEFT),
@@ -361,6 +362,36 @@ mod tests {
         assert_eq!(cards.len(), 1);
         assert_eq!(cards[0].id, corps_id);
         assert_eq!(cards[0].direct_subordinates, 2);
+    }
+
+    #[test]
+    fn command_card_drawing_and_hit_bounds_clear_selection_toolbar() {
+        let mut app = App::new();
+        app.add_systems(Startup, setup_command_card_track);
+        app.update();
+        let node = app
+            .world_mut()
+            .query_filtered::<&Node, With<CorpsCommandCardTrack>>()
+            .single(app.world())
+            .unwrap();
+        assert_eq!(node.bottom, px(TRACK_BOTTOM));
+        for scale in [0.75, 1., 1.25, 2.] {
+            let ui = crate::ui_theme::UiScaleContext::new(Vec2::new(1920., 1080.) * scale, scale);
+            let card = command_card_rect(0, ui).unwrap();
+            let toolbar_top = ui
+                .ui_to_screen(Vec2::new(
+                    TRACK_LEFT,
+                    ui.logical_size().y - crate::toolbar::selection_toolbar_top_from_bottom(),
+                ))
+                .unwrap();
+            assert!(card.max.y < toolbar_top.y);
+            assert!(cursor_over_command_cards(
+                Some((card.min + card.max) * 0.5),
+                ui,
+                1
+            ));
+            assert!(!cursor_over_command_cards(Some(toolbar_top), ui, 1));
+        }
     }
 
     #[test]

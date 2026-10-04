@@ -8,3 +8,17 @@
 /map-generation/**/__pycache__/
 /map-generation/tests/.scratch/
 /tools/__pycache__/
+
+# Generated captures, logs and frame dumps stay local. Existing tracked evidence
+# is unaffected; retain only the curated presentation review set as new evidence.
+/artifacts/*
+!/artifacts/counter-presentation-review/
+/artifacts/counter-presentation-review/*
+!/artifacts/counter-presentation-review/README.md
+!/artifacts/counter-presentation-review/results.json
+!/artifacts/counter-presentation-review/before-shared.png
+!/artifacts/counter-presentation-review/after-shared.png
+!/artifacts/counter-presentation-review/shared-members.png
+!/artifacts/counter-presentation-review/separate-presences.png
+!/artifacts/counter-presentation-review/command-workflow.gif
+!/artifacts/counter-presentation-review/paused-zoom.gif

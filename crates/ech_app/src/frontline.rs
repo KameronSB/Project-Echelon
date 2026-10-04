@@ -51,6 +51,8 @@ pub(crate) struct FrontLinePresentationPlugin;
 
 #[derive(SystemParam)]
 struct FrontLinePointerBlockers<'w> {
+    shared_ui: Option<Res<'w, crate::ui_theme::UiInputCapture>>,
+    access: Option<Res<'w, crate::counter_access::CounterAccess>>,
     stack_tray: Option<Res<'w, crate::selection::StackTrayState>>,
     combat: Option<Res<'w, crate::combat::CombatPointerCapture>>,
     command_cards: Option<Res<'w, crate::command_cards::CorpsCommandCardPointerCapture>>,
@@ -988,6 +990,10 @@ fn update_front_line_hover(
     let cursor = window.cursor_position();
     let ui = front_line_ui_context(window, ui_scale.as_deref());
     let target = if tool.blocks_map_orders()
+        || blockers
+            .shared_ui
+            .as_deref()
+            .is_some_and(crate::ui_theme::UiInputCapture::blocks_map_pointer)
         || front_line_pointer_is_blocked(cursor, &panel, &blockers, ui)
     {
         None
@@ -1332,6 +1338,10 @@ fn front_line_pointer_is_blocked(
 ) -> bool {
     cursor_over_operational_ui(cursor, panel, ui)
         || blockers
+            .access
+            .as_deref()
+            .is_some_and(crate::counter_access::CounterAccess::blocks_map_pointer)
+        || blockers
             .stack_tray
             .as_deref()
             .is_some_and(|tray| tray.blocks_map_pointer(cursor, ui))
@@ -1539,7 +1549,16 @@ fn handle_front_line_map_input(
     let cursor = window.cursor_position();
     let ui = front_line_ui_context(window, ui_scale.as_deref());
     let hit_tolerance = front_line_hit_tolerance(ui);
-    if front_line_pointer_is_blocked(cursor, &panel, &blockers, ui) {
+    // Active authoring retains first refusal over decorative counter faces.
+    // Dedicated access controls and panels block every mode through the common
+    // blocker; generic UI capture also blocks ordinary line selection.
+    if (matches!(tool.mode, ToolMode::Idle)
+        && blockers
+            .shared_ui
+            .as_deref()
+            .is_some_and(crate::ui_theme::UiInputCapture::blocks_map_pointer))
+        || front_line_pointer_is_blocked(cursor, &panel, &blockers, ui)
+    {
         if mouse.just_released(MouseButton::Left) && tool.stroke_active {
             tool.finish_boundary_stroke(simulation.state(), false);
         }
@@ -3522,6 +3541,447 @@ mod tests {
         assert_eq!(
             app.world().resource::<MapSelection>().hovered(),
             Some(edge.friendly())
+        );
+    }
+
+    #[test]
+    fn shared_ui_surface_above_frontline_blocks_world_selection() {
+        let mut state = state();
+        let edge = state.territorial_boundary(FactionId::SideA).edges()[0];
+        let order = create_front_line(&mut state, vec![edge]);
+        let before = state.clone();
+        let midpoint = boundary_edge_midpoint(&state, edge);
+        let (camera, transform, global) = test_camera(midpoint);
+        let cursor = edge_cursor(&camera, &global, midpoint);
+        let (mut app, window) = input_test_app(state, camera, transform, global);
+        set_test_cursor(&mut app, window, cursor);
+        app.world_mut()
+            .resource_mut::<FrontLineToolState>()
+            .cancel();
+        app.world_mut().resource_mut::<CurrentFrameHover>().0 = Some(edge.friendly());
+        let mut shared = crate::ui_theme::UiInputCapture::default();
+        shared.activate_for_test();
+        app.insert_resource(shared);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<FrontLineToolState>()
+                .selected_order(),
+            None
+        );
+        assert!(
+            !app.world()
+                .resource::<FrontLinePointerCapture>()
+                .blocks_map_pointer()
+        );
+        assert!(
+            app.world()
+                .resource::<crate::operational_ui::FormationSelection>()
+                .is_empty()
+        );
+        // Removing only the UI blocker proves this same physical ray hits the
+        // actual authored line, rather than an empty map point.
+        app.world_mut()
+            .resource_mut::<crate::ui_theme::UiInputCapture>()
+            .reset_session();
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .reset_all();
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<FrontLineToolState>()
+                .selected_order(),
+            Some(order)
+        );
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
+    }
+
+    #[test]
+    fn active_frontline_authoring_crosses_counter_faces_but_access_controls_block_it() {
+        use crate::{
+            combat::CombatVisibilityPolicy,
+            counter_access::{AccessAction, CounterAccess},
+            macro_units::MacroUnitCache,
+            operational_ui::LocalInspection,
+            ui_theme::{UiButtonEnabled, UiInputCapture, UiPointerSurface},
+            units::micro_stacks::{MicroCounterRegions, MicroStackCache},
+        };
+        for editing in [false, true] {
+            for access_control in [false, true] {
+                let mut state = state();
+                let edge = state.territorial_boundary(FactionId::SideA).edges()[0];
+                let mut tool = FrontLineToolState::default();
+                if editing {
+                    let order = create_front_line(&mut state, vec![edge]);
+                    tool.select_order(Some(order));
+                    assert!(tool.begin_edit(&state));
+                } else {
+                    assert!(tool.begin_create(&state, FormationId::new(110)));
+                }
+                let initial_preview = tool.preview.clone();
+                let before = state.clone();
+                let mut macros = MacroUnitCache::default();
+                macros.refresh(&state, None, CombatVisibilityPolicy::default());
+                let key = LocalInspection::Macro(
+                    *macros.summaries.keys().next().expect("cached local group"),
+                );
+                let midpoint = boundary_edge_midpoint(&state, edge);
+                let (camera, transform, global) = test_camera(midpoint);
+                let cursor = edge_cursor(&camera, &global, midpoint);
+                let (mut app, window) = input_test_app(state, camera, transform, global);
+                set_test_cursor(&mut app, window, cursor);
+                app.world_mut().get_mut::<Window>(window).unwrap().focused = true;
+                app.world_mut().resource_mut::<CurrentFrameHover>().0 = Some(edge.friendly());
+                app.insert_resource(tool)
+                    .insert_resource(macros)
+                    .init_resource::<CounterAccess>()
+                    .init_resource::<MicroStackCache>()
+                    .init_resource::<MicroCounterRegions>()
+                    .init_resource::<CombatVisibilityPolicy>()
+                    .init_resource::<CommandQueue>()
+                    .init_resource::<ButtonInput<KeyCode>>()
+                    .init_resource::<UiInputCapture>()
+                    .add_systems(PreUpdate, crate::ui_theme::route_ui_input);
+                crate::counter_access::install_pointer_input_for_test(&mut app);
+                let button = app
+                    .world_mut()
+                    .spawn((
+                        Button,
+                        if access_control {
+                            AccessAction::Open(key)
+                        } else {
+                            AccessAction::None
+                        },
+                        UiPointerSurface,
+                        UiButtonEnabled(true),
+                        Interaction::Pressed,
+                        ComputedNode {
+                            size: Vec2::new(80., 25.),
+                            ..default()
+                        },
+                        UiGlobalTransform::from_xy(cursor.x, cursor.y),
+                        Node::default(),
+                        Visibility::Visible,
+                        InheritedVisibility::VISIBLE,
+                    ))
+                    .id();
+                for release in [false, true] {
+                    let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+                    if release {
+                        mouse.clear();
+                        mouse.release(MouseButton::Left);
+                    } else {
+                        mouse.press(MouseButton::Left);
+                    }
+                    *app.world_mut().get_mut::<Interaction>(button).unwrap() = if release {
+                        Interaction::Hovered
+                    } else {
+                        Interaction::Pressed
+                    };
+                    app.update();
+                    assert!(
+                        app.world()
+                            .resource::<UiInputCapture>()
+                            .blocks_map_pointer()
+                    );
+                    assert_eq!(
+                        app.world().resource::<CounterAccess>().blocks_map_pointer(),
+                        access_control
+                    );
+                    let tool = app.world().resource::<FrontLineToolState>();
+                    if access_control {
+                        assert!(
+                            !tool.stroke_active,
+                            "access press never starts or samples a line stroke"
+                        );
+                        if release {
+                            assert!(tool.preview.is_empty());
+                            assert!(
+                                !tool.blocks_map_orders(),
+                                "completed access browse cancels authoring canonically"
+                            );
+                        } else {
+                            assert_eq!(
+                                tool.preview, initial_preview,
+                                "blocked Edit press preserves the existing reference preview"
+                            );
+                        }
+                    } else {
+                        assert_eq!(
+                            tool.preview,
+                            [edge],
+                            "occupied counter surface remains authorable (editing={editing})"
+                        );
+                        assert_eq!(tool.stroke_active, !release);
+                        assert_eq!(tool.proposal_ready, release);
+                    }
+                    assert!(app.world().resource::<CommandQueue>().is_empty());
+                    assert_eq!(
+                        app.world().resource::<SimulationResource>().state(),
+                        &before
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn access_above_frontline_completes_browse_and_ctrl_hq_rows_without_world_commands() {
+        use crate::{
+            combat::CombatVisibilityPolicy,
+            counter_access::{AccessAction, CounterAccess},
+            macro_units::MacroUnitCache,
+            operational_ui::{FormationSelection, InspectorFocus, LocalInspection},
+            ui_theme::{UiButtonEnabled, UiInputCapture, UiPointerSurface},
+            units::micro_stacks::{MicroCounterRegions, MicroStackCache},
+        };
+        use ech_sim::UnitId;
+        let mut state = state();
+        let corps = crate::simulation::create_test_corps(&mut state, FactionId::SideA);
+        let edge = state.territorial_boundary(FactionId::SideA).edges()[0];
+        let order = match state.apply_command(&GameCommand::CreateFrontLineOrder {
+            issuing_faction: FactionId::SideA,
+            commanding_formation: corps,
+            edges: vec![edge],
+        }) {
+            ech_sim::CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::Created {
+                order_id,
+                ..
+            }) => order_id,
+            result => panic!("valid Corps frontline expected, got {result:?}"),
+        };
+        let hq = UnitId::new(1090);
+        let hq_coordinate = state.unit(hq).expect("fixture HQ").position();
+        let before = state.clone();
+        let mut macros = MacroUnitCache::default();
+        macros.refresh(&state, None, CombatVisibilityPolicy::default());
+        let key = LocalInspection::Macro(
+            *macros
+                .summaries
+                .iter()
+                .find(|(_, summary)| summary.units.contains(&hq))
+                .expect("cached HQ membership")
+                .0,
+        );
+        let midpoint = boundary_edge_midpoint(&state, edge);
+        let (camera, transform, global) = test_camera(midpoint);
+        let cursor = edge_cursor(&camera, &global, midpoint);
+        let (mut app, window) = input_test_app(state, camera, transform, global);
+        set_test_cursor(&mut app, window, cursor);
+        app.world_mut().get_mut::<Window>(window).unwrap().focused = true;
+        app.insert_resource(macros)
+            .init_resource::<CounterAccess>()
+            .init_resource::<MicroStackCache>()
+            .init_resource::<MicroCounterRegions>()
+            .init_resource::<CombatVisibilityPolicy>()
+            .init_resource::<CommandQueue>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<UiInputCapture>()
+            .init_resource::<FrontLineAssignmentCycle>()
+            .init_resource::<crate::selection::ContextualOrderFeedback>()
+            .add_systems(PreUpdate, crate::ui_theme::route_ui_input)
+            .add_systems(
+                PostUpdate,
+                handle_front_line_assignment_input
+                    .after(MapHoverResolved)
+                    .before(MapToolInputResolved),
+            );
+        crate::counter_access::install_pointer_input_for_test(&mut app);
+        app.world_mut()
+            .resource_mut::<FrontLineToolState>()
+            .cancel();
+        // A stale/active world capture must not veto a dedicated UI press.
+        app.world_mut()
+            .resource_mut::<FrontLinePointerCapture>()
+            .active = true;
+        app.world_mut().resource_mut::<CurrentFrameHover>().0 = Some(hq_coordinate);
+        {
+            let mut selected = app.world_mut().resource_mut::<MapSelection>();
+            selected.select_unit(hq, FactionId::SideA, false);
+            selected.select_unit(UnitId::new(1190), FactionId::SideA, true);
+        }
+        app.world_mut()
+            .resource_mut::<FormationSelection>()
+            .select(FormationId::new(130));
+        let button = app
+            .world_mut()
+            .spawn((
+                Button,
+                AccessAction::Open(key),
+                UiPointerSurface,
+                UiButtonEnabled(true),
+                Interaction::Pressed,
+                ComputedNode {
+                    size: Vec2::new(80., 25.),
+                    ..default()
+                },
+                UiGlobalTransform::from_xy(cursor.x, cursor.y),
+                Node::default(),
+                Visibility::Visible,
+                InheritedVisibility::VISIBLE,
+            ))
+            .id();
+        let expected_both = [hq, UnitId::new(1190)];
+        // Headless input regression: real ButtonInput, UI capture and production
+        // access/frontline systems; native probe separately exercises UiFocus.
+        for release in [false, true] {
+            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            if release {
+                mouse.clear();
+                mouse.release(MouseButton::Left);
+            } else {
+                mouse.press(MouseButton::Left);
+            }
+            *app.world_mut().get_mut::<Interaction>(button).unwrap() = if release {
+                Interaction::Hovered
+            } else {
+                Interaction::Pressed
+            };
+            app.update();
+            assert_eq!(
+                app.world()
+                    .resource::<MapSelection>()
+                    .units()
+                    .iter()
+                    .collect::<Vec<_>>(),
+                expected_both
+            );
+            assert_eq!(
+                app.world()
+                    .resource::<FormationSelection>()
+                    .iter()
+                    .collect::<Vec<_>>(),
+                [FormationId::new(130)]
+            );
+            assert_eq!(
+                app.world()
+                    .resource::<FrontLineToolState>()
+                    .selected_order(),
+                None
+            );
+            assert!(app.world().resource::<CommandQueue>().is_empty());
+            assert_eq!(
+                app.world().resource::<SimulationResource>().state(),
+                &before
+            );
+            assert_eq!(
+                app.world().resource::<CounterAccess>().open,
+                release.then_some(key)
+            );
+        }
+        assert_eq!(
+            app.world()
+                .resource::<crate::operational_ui::InspectorState>()
+                .focus(),
+            InspectorFocus::Local
+        );
+        *app.world_mut().get_mut::<AccessAction>(button).unwrap() = AccessAction::Unit(hq);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ControlLeft);
+        // Leave a valid Corps line selected before each member press. Hover is
+        // the real HQ coordinate, so an unblocked assignment path would emit.
+        for expected in [vec![UnitId::new(1190)], expected_both.to_vec()] {
+            app.world_mut()
+                .resource_mut::<FrontLineToolState>()
+                .select_order(Some(order));
+            let prior = app
+                .world()
+                .resource::<MapSelection>()
+                .units()
+                .iter()
+                .collect::<Vec<_>>();
+            for release in [false, true] {
+                let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+                if release {
+                    mouse.clear();
+                    mouse.release(MouseButton::Left);
+                } else {
+                    mouse.reset_all();
+                    mouse.press(MouseButton::Left);
+                }
+                *app.world_mut().get_mut::<Interaction>(button).unwrap() = if release {
+                    Interaction::Hovered
+                } else {
+                    Interaction::Pressed
+                };
+                app.update();
+                assert_eq!(
+                    app.world()
+                        .resource::<MapSelection>()
+                        .units()
+                        .iter()
+                        .collect::<Vec<_>>(),
+                    if release { &expected } else { &prior }.clone()
+                );
+                assert_eq!(
+                    app.world()
+                        .resource::<FormationSelection>()
+                        .iter()
+                        .collect::<Vec<_>>(),
+                    [FormationId::new(130)]
+                );
+                assert!(app.world().resource::<CommandQueue>().is_empty());
+                assert_eq!(
+                    app.world().resource::<SimulationResource>().state(),
+                    &before
+                );
+            }
+            app.world_mut()
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .clear();
+            app.update();
+            assert_eq!(
+                app.world()
+                    .resource::<MapSelection>()
+                    .units()
+                    .iter()
+                    .collect::<Vec<_>>(),
+                expected,
+                "idle frame never toggles a second time"
+            );
+        }
+        // The same Ctrl press on an exposed physical HQ face retains the
+        // established explicit assignment binding, despite generic UI capture.
+        *app.world_mut().get_mut::<AccessAction>(button).unwrap() = AccessAction::None;
+        app.world_mut()
+            .resource_mut::<FrontLineToolState>()
+            .select_order(Some(order));
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .reset_all();
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.update();
+        assert!(
+            app.world()
+                .resource::<UiInputCapture>()
+                .blocks_map_pointer()
+        );
+        assert!(!app.world().resource::<CounterAccess>().blocks_map_pointer());
+        assert_eq!(
+            app.world_mut().resource_mut::<CommandQueue>().drain(),
+            [GameCommand::SetFrontLineParticipation {
+                issuing_faction: FactionId::SideA,
+                order_id: order,
+                formation: FormationId::new(110),
+                participating: false
+            }]
+        );
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
         );
     }
 

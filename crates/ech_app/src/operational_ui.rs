@@ -18,7 +18,10 @@ const INSPECTOR_LEFT: f32 = 12.0;
 const INSPECTOR_BOTTOM: f32 = 12.0;
 const INSPECTOR_WIDTH: f32 = 380.0;
 const INSPECTOR_HEIGHT: f32 = 330.0;
+/// Bounded rows fit the shared 216px membership viewport above its fixed footer.
+pub(crate) const LOCAL_INSPECTOR_PAGE_SIZE: usize = 3;
 
+mod local_inspector;
 mod unit_inspector;
 
 pub(crate) struct OperationalUiPlugin;
@@ -39,6 +42,7 @@ impl Plugin for OperationalUiPlugin {
                     toggle_debug_overlay,
                     toggle_ownership_details,
                     unit_inspector::interact,
+                    local_inspector::interact,
                 ),
             )
             .add_session_systems(
@@ -50,9 +54,12 @@ impl Plugin for OperationalUiPlugin {
                     update_inspector_bars,
                     update_inspector_layout,
                     unit_inspector::update,
+                    local_inspector::update,
                     scroll_inspector,
                 )
-                    .chain(),
+                    .chain()
+                    .after(crate::selection::SelectionResolved)
+                    .before(bevy::ui::UiSystems::Layout),
             );
     }
 }
@@ -146,10 +153,6 @@ impl FormationSelection {
         true
     }
 
-    pub(crate) fn corps_candidates(&self, oob: &OrderOfBattle, tick: SimTick) -> Vec<FormationId> {
-        canonical_corps_selection(oob, tick, self.iter())
-    }
-
     pub(crate) fn clear(&mut self) {
         if !self.selected.is_empty() {
             self.selected.clear();
@@ -193,48 +196,67 @@ pub(crate) fn formation_is_corps_subordinate_candidate(record: &ech_sim::Formati
         )
 }
 
-/// Returns stable, same-faction Corps candidates without redundant
-/// administrative or current-operational descendants.
-pub(crate) fn canonical_corps_selection(
-    oob: &OrderOfBattle,
-    tick: SimTick,
-    candidates: impl IntoIterator<Item = FormationId>,
-) -> Vec<FormationId> {
-    let mut candidates = candidates
-        .into_iter()
-        .filter(|id| {
-            oob.formation(*id)
-                .is_some_and(formation_is_corps_subordinate_candidate)
-        })
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>();
-    let faction = candidates
-        .first()
-        .and_then(|id| oob.formation(*id))
-        .map(ech_sim::FormationRecord::faction);
-    candidates.retain(|id| {
-        oob.formation(*id)
-            .is_some_and(|record| Some(record.faction()) == faction)
-    });
-
-    oob.canonicalise_formation_selection(&candidates, tick)
-}
-
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum InspectorFocus {
     #[default]
     Unit,
     Formation,
+    Local,
+}
+
+/// Client-local browse identity; it never defines command authority.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum LocalInspection {
+    Micro(crate::units::micro_stacks::StackFilter),
+    Macro(crate::macro_units::MacroKey),
+    Formation(crate::macro_units::LocalFormationKey),
 }
 
 #[derive(Clone, Copy, Debug, Default, Resource)]
 pub(crate) struct InspectorState {
     focus: InspectorFocus,
     ownership_details: bool,
+    local: Option<LocalInspection>,
+    local_page: usize,
+    local_formations: bool,
+    local_overlaps: bool,
+    local_formation: Option<Option<FormationId>>,
 }
 
 impl InspectorState {
+    pub(crate) fn local_inspection(&self) -> Option<LocalInspection> {
+        self.local
+    }
+    pub(crate) fn focus_macro(&mut self, key: crate::macro_units::MacroKey) {
+        self.open_local(LocalInspection::Macro(key));
+    }
+    pub(crate) fn focus_micro(&mut self, filter: crate::units::micro_stacks::StackFilter) {
+        self.open_local(LocalInspection::Micro(filter));
+    }
+    pub(crate) fn focus_local_formation(&mut self, key: crate::macro_units::LocalFormationKey) {
+        self.open_local(LocalInspection::Formation(key));
+    }
+    pub(crate) fn remember_local(&mut self, request: LocalInspection) {
+        let focus = self.focus;
+        self.open_local(request);
+        self.focus = focus;
+    }
+    fn open_local(&mut self, request: LocalInspection) {
+        if self.local != Some(request) {
+            self.local_page = 0;
+            self.local_formation = None;
+            self.local_formations = false;
+            self.local_overlaps = false;
+        }
+        self.local = Some(request);
+        self.focus = InspectorFocus::Local;
+    }
+    fn back_to_local(&mut self) {
+        if self.local.is_some() {
+            self.focus = InspectorFocus::Local;
+        }
+    }
+
     pub(crate) const fn focus(&self) -> InspectorFocus {
         self.focus
     }
@@ -506,6 +528,7 @@ fn setup_operational_ui(
             Name::new("Operational inspector panel"),
             InspectorPanel,
             crate::ui_theme::UiPointerSurface,
+            GlobalZIndex(crate::ui_theme::PERSISTENT_PANEL_Z),
             ZIndex(10),
             Node {
                 position_type: PositionType::Absolute,
@@ -598,6 +621,7 @@ fn setup_operational_ui(
                         },
                     ));
                     unit_inspector::spawn_sections(viewport, &theme, browser_font.as_deref());
+                    local_inspector::spawn_sections(viewport, &theme, browser_font.as_deref());
                 });
             panel.spawn((
                 unit_inspector::LegacyHint,
@@ -623,6 +647,7 @@ fn setup_operational_ui(
                 &theme,
             );
             unit_inspector::spawn_controls(panel, &theme, browser_font.as_deref());
+            local_inspector::spawn_controls(panel, &theme, browser_font.as_deref());
             spawn_inspector_bar(
                 panel,
                 "Organisation",
@@ -973,6 +998,9 @@ fn update_inspector(
     offensive: Option<Res<crate::offensive::OffensiveTool>>,
     mut text: Query<&mut Text, With<InspectorText>>,
 ) {
+    if focus.focus == InspectorFocus::Local {
+        return;
+    }
     let context = toolbar
         .as_deref()
         .map_or(crate::toolbar::ToolbarContext::Hidden, |state| {
@@ -1324,6 +1352,9 @@ fn update_inspector_layout(
         .as_deref()
         .is_some_and(|toolbar| toolbar.context() == crate::toolbar::ToolbarContext::OffensivePlan);
     let unit_view = unit_inspector::is_unit_view(focus.as_deref(), toolbar.as_deref());
+    let local_view = focus
+        .as_deref()
+        .is_some_and(|f| f.focus == InspectorFocus::Local);
     let ownership = focus
         .is_some_and(|f| f.ownership_details && f.focus == InspectorFocus::Formation)
         && toolbar.as_deref().is_none_or(|t| {
@@ -1334,16 +1365,16 @@ fn update_inspector_layout(
                     | crate::toolbar::ToolbarContext::CombatSelection
             )
         });
-    let expanded = offensive || ownership || unit_view;
+    let expanded = offensive || ownership || unit_view || local_view;
     if let Ok(mut node) = text.single_mut() {
-        let (left, width, height) = if unit_view {
-            (10.0, INSPECTOR_WIDTH - 20.0, 240.0)
+        let (left, width, height) = if unit_view || local_view {
+            (10.0, INSPECTOR_WIDTH - 20.0, 216.0)
         } else if expanded {
             (10.0, INSPECTOR_WIDTH - 20.0, 310.0)
         } else {
             (76.0, INSPECTOR_WIDTH - 86.0, 245.0)
         };
-        node.top = px(if unit_view { 40.0 } else { 9.0 });
+        node.top = px(if unit_view || local_view { 40.0 } else { 9.0 });
         if node.left != px(left) {
             node.left = px(left);
         }
@@ -1908,6 +1939,66 @@ fn order_status_label(status: OrderStatus) -> &'static str {
     }
 }
 
+/// Reuses the production local-inspector adapters in a headless input fixture.
+#[cfg(test)]
+pub(crate) fn install_local_inspector_test_input(app: &mut App) {
+    use bevy::ecs::system::RunSystemOnce;
+    let mut macros = crate::macro_units::MacroUnitCache::default();
+    macros.refresh(
+        app.world().resource::<SimulationResource>().state(),
+        None,
+        crate::combat::CombatVisibilityPolicy::default(),
+    );
+    app.insert_resource(macros)
+        .init_resource::<crate::units::micro_stacks::MicroStackCache>()
+        .init_resource::<crate::camera::OperationalCameraSettings>()
+        .init_resource::<crate::overview::Overview>()
+        .add_systems(
+            Update,
+            (
+                local_inspector::interact,
+                update_inspector_layout,
+                unit_inspector::update,
+                local_inspector::update,
+            )
+                .chain(),
+        );
+    app.world_mut()
+        .run_system_once(setup_operational_ui)
+        .expect("spawn production inspector");
+}
+
+/// Opens the real cached page and returns its retained member button.
+#[cfg(test)]
+pub(crate) fn local_inspector_member_test_button(app: &mut App, id: UnitId) -> Entity {
+    let (key, index) = app
+        .world()
+        .resource::<crate::macro_units::MacroUnitCache>()
+        .summaries
+        .iter()
+        .find_map(|(key, summary)| {
+            summary
+                .units
+                .iter()
+                .position(|unit| *unit == id)
+                .map(|index| (*key, index))
+        })
+        .expect("cached local membership contains fixture unit");
+    {
+        let mut inspector = app.world_mut().resource_mut::<InspectorState>();
+        inspector.focus_macro(key);
+        inspector.local_page = index / LOCAL_INSPECTOR_PAGE_SIZE;
+    }
+    app.update();
+    app.world_mut()
+        .query::<(Entity, &local_inspector::Action)>()
+        .iter(app.world())
+        .find_map(|(entity, action)| {
+            (*action == local_inspector::Action::Unit(id)).then_some(entity)
+        })
+        .expect("retained local member button")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2114,6 +2205,7 @@ mod tests {
             .insert_resource(InspectorState {
                 focus: InspectorFocus::Formation,
                 ownership_details: true,
+                ..default()
             })
             .add_systems(Startup, setup_operational_ui)
             .add_systems(Update, update_inspector_layout);

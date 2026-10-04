@@ -11,9 +11,12 @@ use std::collections::BTreeMap;
 
 pub(crate) const TACTICAL_SIZE: Vec2 = Vec2::new(64.0, 34.0);
 pub(crate) const OPERATIONAL_SIZE: Vec2 = Vec2::new(88.0, 38.0);
-pub(crate) const HQ_SIZE: Vec2 = Vec2::new(104.0, 36.0);
+/// Geographical force totals use the same faction face, without a formation echelon.
+pub(crate) const FORCE_TOTAL_SIZE: Vec2 = Vec2::new(112.0, 36.0);
+pub(crate) const HQ_SIZE: Vec2 = Vec2::new(80.0, 32.0);
+pub(crate) const COMPACT_ROW_SIZE: Vec2 = Vec2::new(80.0, 20.0);
 pub(crate) const STACK_GAP: f32 = 2.0;
-pub(crate) const MAX_COMBAT_ROWS: usize = 3;
+pub(crate) const MAX_COMBAT_ROWS: usize = 2;
 const INK: Color = Color::srgb(1.0, 248.0 / 255.0, 231.0 / 255.0);
 const INK_BYTES: [u8; 4] = [255, 248, 231, 255];
 const TRACK: [u8; 4] = [20, 34, 45, 255];
@@ -29,6 +32,92 @@ const OPERATIONAL_BODY_OFFSET: f32 = 4.0;
 const METER_TOPS: [f32; 2] = [26.0, 30.0];
 const METER_HEIGHT: f32 = 2.0;
 const LEADER_DISTANCE: f32 = 16.0;
+
+/// A shared occupied hex uses short rows; ordinary singleton artwork is retained.
+#[derive(Component, Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct CounterLayout(pub(crate) bool);
+
+/// Root, native text, artwork and picking derive their dimensions together.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CounterMetrics {
+    pub(crate) size: Vec2,
+    pub(crate) text_left: f32,
+    pub(crate) text_top: f32,
+    pub(crate) text_width: f32,
+    pub(crate) font_size: f32,
+    meter_tops: [f32; 2],
+    meter_height: f32,
+}
+
+pub(crate) fn counter_metrics(
+    content: &CounterContent,
+    nominal: Vec2,
+    layout: CounterLayout,
+) -> CounterMetrics {
+    let hq = content.symbol == CounterSymbol::Headquarters;
+    let browser = content.activity == "Browse";
+    let overflow = content.activity == "+";
+    let mut size = if layout.0 {
+        COMPACT_ROW_SIZE
+    } else if hq {
+        HQ_SIZE
+    } else if content.symbol == CounterSymbol::ForceTotal {
+        FORCE_TOTAL_SIZE
+    } else {
+        nominal
+    };
+    if hq {
+        // Keep 13px labels, including CORPS/ARMY and the longer ARMY GP label.
+        let required = content.count.chars().count() as f32 * HQ_FONT_SIZE * 0.62 + 15.;
+        size.x = size.x.max((required / 2.).ceil() * 2.);
+    }
+    let operational = nominal == OPERATIONAL_SIZE && !hq && !layout.0;
+    let body_offset = if operational && !browser && !overflow {
+        OPERATIONAL_BODY_OFFSET
+    } else {
+        0.
+    };
+    let text_left = if browser {
+        3.
+    } else if hq {
+        11.
+    } else if overflow {
+        10.
+    } else if layout.0 {
+        32.
+    } else {
+        COUNT_LEFT
+    };
+    let text_width = size.x - text_left - if hq { 4. } else { 2. };
+    let preferred = if hq || layout.0 {
+        HQ_FONT_SIZE
+    } else if overflow || browser {
+        SMALL_FONT_SIZE
+    } else {
+        COUNT_FONT_SIZE
+    };
+    CounterMetrics {
+        size,
+        text_left,
+        text_top: if layout.0 {
+            0.
+        } else if hq {
+            6.
+        } else if content.symbol == CounterSymbol::ForceTotal && !content.supplement.is_empty() {
+            3.
+        } else {
+            8. + body_offset
+        },
+        text_width,
+        font_size: preferred.min(text_width / (content.count.chars().count().max(1) as f32 * 0.62)),
+        meter_tops: if layout.0 {
+            [15., 17.]
+        } else {
+            METER_TOPS.map(|y| y + body_offset)
+        },
+        meter_height: if layout.0 { 1. } else { METER_HEIGHT },
+    }
+}
 
 pub(crate) fn background() -> Color {
     // The cached face image owns its opaque faction fill, including the HQ
@@ -57,6 +146,7 @@ pub(crate) fn outline(selected: bool, hovered: bool) -> Color {
 pub(crate) enum CounterSymbol {
     Infantry,
     Headquarters,
+    ForceTotal,
     #[default]
     Mixed,
 }
@@ -69,6 +159,8 @@ pub(crate) struct CounterContent {
     pub(crate) echelon: Option<&'static str>,
     pub(crate) count: String,
     pub(crate) activity: &'static str,
+    /// Optional second line for a geographical total, e.g. separately counted HQs.
+    pub(crate) supplement: String,
     pub(crate) bars: Option<(f32, f32)>,
     pub(crate) selected: bool,
 }
@@ -86,6 +178,7 @@ impl Default for CounterContent {
             echelon: None,
             count: String::new(),
             activity: "",
+            supplement: String::new(),
             bars: None,
             selected: false,
         }
@@ -100,17 +193,14 @@ impl CounterContent {
             && self.echelon == other.echelon
             && self.count == other.count
             && self.activity == other.activity
+            && self.supplement == other.supplement
             && self.bars == other.bars
     }
 }
 
 /// The same size is used by projection, culling, picking and retained artwork.
 pub(crate) fn counter_size(content: &CounterContent, nominal: Vec2) -> Vec2 {
-    if content.symbol == CounterSymbol::Headquarters {
-        HQ_SIZE
-    } else {
-        nominal
-    }
+    counter_metrics(content, nominal, CounterLayout::default()).size
 }
 
 fn presence_label(echelon: Option<&str>) -> &'static str {
@@ -147,7 +237,7 @@ fn symbol_strokes(symbol: CounterSymbol) -> Vec<Stroke> {
             (10., 9., 10., 3.),
             (13., 7., 17., 11.),
         ],
-        CounterSymbol::Mixed => vec![
+        CounterSymbol::Mixed | CounterSymbol::ForceTotal => vec![
             (9., 2., 14., 6.),
             (14., 6., 9., 10.),
             (9., 10., 4., 6.),
@@ -200,6 +290,7 @@ struct TemplateKey {
     width: u32,
     height: u32,
     operational: bool,
+    compact: bool,
 }
 
 #[derive(Resource, Default)]
@@ -280,6 +371,7 @@ pub(crate) fn spawn_counter(commands: &mut Commands, size: Vec2) -> Entity {
             BackgroundColor(background()),
             BorderColor::all(outline(false, false)),
             CounterContent::default(),
+            CounterLayout::default(),
             CounterAnchor::default(),
             Visibility::Hidden,
         ))
@@ -404,6 +496,7 @@ fn template(key: &TemplateKey) -> Image {
             )
         }));
         if !key.operational
+            && !key.compact
             && let Some(mark) = key.echelon
         {
             for (i, letter) in mark.chars().enumerate() {
@@ -422,31 +515,50 @@ fn template(key: &TemplateKey) -> Image {
             *bottom += OPERATIONAL_BODY_OFFSET;
         }
     }
+    if key.compact {
+        for (left, top, right, bottom) in &mut lines {
+            *left *= 0.75;
+            *right *= 0.75;
+            *top = *top * 0.68 - 1.;
+            *bottom = *bottom * 0.68 - 1.;
+        }
+    }
     let size = UVec2::new(key.width - 2, key.height - 2);
     let mut image = glyph_image(size, &[]);
     let color = faction_color(key.faction).to_srgba().to_u8_array();
     if headquarters {
         // A command tab and short staff are part of the bounded widget, not
         // separate map entities. The primary native label names the actual HQ.
-        let bottom = size.y as f32 - 4.;
+        let trim = if key.compact { 2. } else { 4. };
+        let bottom = size.y as f32 - trim;
         rectangle(
             &mut image,
-            Vec2::new(0., 4.),
+            Vec2::new(0., trim),
             Vec2::new(size.x as f32, bottom),
             TRACK,
         );
         rectangle(
             &mut image,
-            Vec2::new(1., 5.),
+            Vec2::new(1., trim + 1.),
             Vec2::new(size.x as f32 - 1., bottom - 1.),
             color,
         );
-        rectangle(&mut image, Vec2::new(12., 0.), Vec2::new(36., 6.), TRACK);
-        rectangle(&mut image, Vec2::new(13., 1.), Vec2::new(35., 7.), color);
         rectangle(
             &mut image,
-            Vec2::new(7., bottom - 1.),
-            Vec2::new(9., size.y as f32),
+            Vec2::new(9., 0.),
+            Vec2::new(23., trim + 2.),
+            TRACK,
+        );
+        rectangle(
+            &mut image,
+            Vec2::new(10., 1.),
+            Vec2::new(22., trim + 3.),
+            color,
+        );
+        rectangle(
+            &mut image,
+            Vec2::new(5., bottom - 1.),
+            Vec2::new(6., size.y as f32),
             INK_BYTES,
         );
     } else {
@@ -474,9 +586,12 @@ fn template(key: &TemplateKey) -> Image {
     image
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn update_faces(
-    mut faces: Query<(Entity, &CounterContent, &mut CounterFace), Changed<CounterContent>>,
+    mut faces: Query<
+        (Entity, &CounterContent, &CounterLayout, &mut CounterFace),
+        Or<(Changed<CounterContent>, Changed<CounterLayout>)>,
+    >,
     mut templates: ResMut<CounterTemplates>,
     mut assets: ResMut<Assets<Image>>,
     mut texts: Query<&mut Text>,
@@ -484,21 +599,20 @@ fn update_faces(
     mut fonts: Query<&mut TextFont>,
     mut images: Query<&mut ImageNode>,
 ) {
-    for (entity, content, mut face) in &mut faces {
+    for (entity, content, layout, mut face) in &mut faces {
         if content.count.is_empty() {
             continue;
         }
         let browser = content.activity == "Browse";
         let overflow = content.activity == "+";
         let headquarters = content.symbol == CounterSymbol::Headquarters;
+        let force_total = content.symbol == CounterSymbol::ForceTotal;
         let operational = !headquarters && face.nominal_size == OPERATIONAL_SIZE;
-        let body_offset = if operational && !browser && !overflow {
-            OPERATIONAL_BODY_OFFSET
-        } else {
-            0.
-        };
-        face.size = counter_size(content, face.nominal_size);
-        let activity = if browser {
+        let metrics = counter_metrics(content, face.nominal_size, *layout);
+        face.size = metrics.size;
+        let activity = if force_total {
+            content.supplement.clone()
+        } else if browser || headquarters {
             String::new()
         } else if operational && !overflow {
             format!("{}  {}", presence_label(content.echelon), content.activity)
@@ -526,54 +640,34 @@ fn update_faces(
             node.height = px(face.size.y - 2.);
         }
         if let Ok(mut node) = nodes.get_mut(face.count) {
-            node.left = px(if browser {
-                3.
-            } else if overflow || headquarters {
-                12.
-            } else {
-                COUNT_LEFT
-            });
-            node.top = px(if headquarters { 10. } else { 8. + body_offset });
+            node.left = px(metrics.text_left);
+            node.top = px(metrics.text_top);
             node.height = px(18.);
-            node.width = px(face.size.x
-                - if browser {
-                    8.
-                } else if overflow || headquarters {
-                    15.
-                } else {
-                    COUNT_LEFT + 2.
-                });
+            node.width = px(metrics.text_width);
         }
         if let Ok(mut font) = fonts.get_mut(face.count) {
-            let preferred = if headquarters {
-                HQ_FONT_SIZE
-            } else if overflow || browser {
-                SMALL_FONT_SIZE
-            } else {
-                COUNT_FONT_SIZE
-            };
-            let available = face.size.x
-                - if browser {
-                    8.
-                } else if overflow || headquarters {
-                    15.
-                } else {
-                    COUNT_LEFT + 2.
-                };
-            // The established default font is monospaced. Leave a little extra
-            // advance for uncommon larger fractions instead of spilling into
-            // neighbouring counters; common counts retain the full font size.
-            let fitted = available / (primary.chars().count().max(1) as f32 * 0.62);
-            font.font_size = FontSize::Px(preferred.min(fitted));
+            font.font_size = FontSize::Px(metrics.font_size);
         }
         if let Ok(mut node) = nodes.get_mut(face.activity) {
-            node.left = px(if operational && !overflow {
+            node.left = px(if force_total {
+                COUNT_LEFT
+            } else if operational && !overflow {
                 12.
             } else {
                 face.size.x - 13.
             });
-            node.top = px(if headquarters { 5. } else { 0. });
-            node.width = px(if operational && !overflow {
+            node.top = px(if layout.0 {
+                0.
+            } else if force_total {
+                21.
+            } else if headquarters {
+                5.
+            } else {
+                0.
+            });
+            node.width = px(if force_total {
+                face.size.x - COUNT_LEFT - 2.
+            } else if operational && !overflow {
                 face.size.x - 15.
             } else {
                 11.
@@ -589,6 +683,7 @@ fn update_faces(
                 width: face.size.x as u32,
                 height: face.size.y as u32,
                 operational,
+                compact: layout.0,
             },
             bars: content.bars.filter(|_| !headquarters).map(|(s, o)| {
                 (
@@ -608,13 +703,13 @@ fn update_faces(
             .clone();
         if let Some((strength, organisation)) = key.bars {
             for (fraction, y, color) in [
-                (strength, METER_TOPS[0] + body_offset, STRENGTH),
-                (organisation, METER_TOPS[1] + body_offset, ORGANISATION),
+                (strength, metrics.meter_tops[0], STRENGTH),
+                (organisation, metrics.meter_tops[1], ORGANISATION),
             ] {
                 rectangle(
                     &mut image,
                     Vec2::new(3., y),
-                    Vec2::new(face.size.x - 5., y + METER_HEIGHT),
+                    Vec2::new(face.size.x - 5., y + metrics.meter_height),
                     TRACK,
                 );
                 rectangle(
@@ -622,7 +717,7 @@ fn update_faces(
                     Vec2::new(3., y),
                     Vec2::new(
                         3. + (face.size.x - 8.) * f32::from(fraction) / 10_000.,
-                        y + METER_HEIGHT,
+                        y + metrics.meter_height,
                     ),
                     color,
                 );
@@ -694,6 +789,106 @@ mod tests {
     fn pixel(image: &Image, x: usize, y: usize) -> &[u8] {
         let start = ((y * 4 + 2) * image.width() as usize + x * 4 + 2) * 4;
         &image.data.as_ref().unwrap()[start..start + 4]
+    }
+
+    #[test]
+    fn compact_hq_metrics_keep_every_echelon_readable_and_share_draw_bounds() {
+        for faction in [FactionId::SideA, FactionId::SideB] {
+            for label in [
+                "HQ",
+                "REG HQ",
+                "BDE HQ",
+                "DIV HQ",
+                "CORPS HQ",
+                "ARMY HQ",
+                "ARMY GP HQ",
+                "FORCE HQ",
+            ] {
+                let content = CounterContent {
+                    faction,
+                    symbol: CounterSymbol::Headquarters,
+                    count: label.into(),
+                    ..default()
+                };
+                let (mut app, root) = fixture(content.clone());
+                for compact in [false, true] {
+                    *app.world_mut().get_mut::<CounterLayout>(root).unwrap() =
+                        CounterLayout(compact);
+                    app.update();
+                    let metrics = counter_metrics(&content, TACTICAL_SIZE, CounterLayout(compact));
+                    let face = app.world().get::<CounterFace>(root).unwrap();
+                    assert_eq!(face.size, metrics.size);
+                    assert_eq!(
+                        app.world().get::<Node>(root).unwrap().width,
+                        px(metrics.size.x)
+                    );
+                    assert_eq!(app.world().get::<Text>(face.count).unwrap().as_str(), label);
+                    assert_eq!(
+                        app.world().get::<TextFont>(face.count).unwrap().font_size,
+                        FontSize::Px(13.)
+                    );
+                    assert!(metrics.text_left + metrics.text_width <= metrics.size.x - 2.);
+                    assert!(metrics.size.x < 104.);
+                    if label != "ARMY GP HQ" {
+                        assert!((76. ..=84.).contains(&metrics.size.x));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn compact_combat_rows_preserve_separate_readiness_tracks_and_retained_image() {
+        let (mut app, root) = fixture(CounterContent {
+            symbol: CounterSymbol::Infantry,
+            count: "2".into(),
+            bars: Some((0.25, 0.5)),
+            ..default()
+        });
+        let original = app.world().get::<CounterFace>(root).unwrap().image.clone();
+        *app.world_mut().get_mut::<CounterLayout>(root).unwrap() = CounterLayout(true);
+        app.update();
+        let face = app.world().get::<CounterFace>(root).unwrap();
+        assert_eq!(face.size, COMPACT_ROW_SIZE);
+        assert_eq!(face.image, original);
+        assert_eq!(pixel(face_image(&app, root), 5, 15), STRENGTH);
+        assert_eq!(pixel(face_image(&app, root), 5, 17), ORGANISATION);
+        assert_eq!(pixel(face_image(&app, root), 50, 15), TRACK);
+        assert_eq!(
+            pixel(face_image(&app, root), 20, 16),
+            faction_color(FactionId::SideA).to_srgba().to_u8_array()
+        );
+    }
+
+    #[test]
+    fn macro_force_total_has_separate_hq_text_without_echelon_or_hq_silhouette() {
+        let (mut app, root) = fixture(CounterContent {
+            symbol: CounterSymbol::ForceTotal,
+            count: "12 BN".into(),
+            supplement: "HQ 2".into(),
+            ..default()
+        });
+        let face = app.world().get::<CounterFace>(root).unwrap();
+        assert_eq!(face.size, FORCE_TOTAL_SIZE);
+        let count = face.count;
+        let secondary = face.activity;
+        let handle = face.image.clone();
+        let face_key = face.last.clone();
+        assert_eq!(app.world().get::<Text>(count).unwrap().as_str(), "12 BN");
+        assert_eq!(app.world().get::<Text>(secondary).unwrap().as_str(), "HQ 2");
+        assert_eq!(pixel(face_image(&app, root), 2, 0)[3], 255);
+        assert!(!face.last.as_ref().unwrap().template.operational);
+        {
+            let mut content = app.world_mut().get_mut::<CounterContent>(root).unwrap();
+            content.count = "HQ only".into();
+            content.supplement = "HQ 1".into();
+        }
+        app.update();
+        let face = app.world().get::<CounterFace>(root).unwrap();
+        assert_eq!(face.image, handle);
+        assert_eq!(face.last, face_key, "count changes need no image upload");
+        assert_eq!(app.world().get::<Text>(count).unwrap().as_str(), "HQ only");
+        assert_eq!(app.world().get::<Text>(secondary).unwrap().as_str(), "HQ 1");
     }
 
     #[test]

@@ -346,6 +346,7 @@ fn setup_clock_ui(mut commands: Commands) {
             Name::new("Simulation clock"),
             ClockPanel,
             crate::ui_theme::UiPointerSurface,
+            GlobalZIndex(crate::ui_theme::PERSISTENT_PANEL_Z),
             ZIndex(10),
             Node {
                 position_type: PositionType::Absolute,
@@ -650,7 +651,7 @@ fn mark_attack_result_invalidations(
 /// before the simulation clock advances. Commands are collected during
 /// presentation (e.g. right-click input) and applied at this single boundary,
 /// so the human interface and future AI share the same deterministic path.
-fn apply_queued_commands(
+pub(crate) fn apply_queued_commands(
     mut queue: ResMut<CommandQueue>,
     mut simulation: ResMut<SimulationResource>,
     mut outcome: ResMut<CommandOutcome>,

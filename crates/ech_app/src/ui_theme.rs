@@ -2,6 +2,11 @@ use std::time::Duration;
 
 use bevy::{prelude::*, ui::UiScale, window::PrimaryWindow};
 
+/// Persistent blocking panels sit above map counters (including physical HQs
+/// at global layer 14) and combat markers, below existing OOB/modal layers.
+pub(crate) const PERSISTENT_PANEL_Z: i32 = 18;
+pub(crate) const MAP_COMBAT_MARKER_Z: i32 = 16;
+
 pub(crate) struct OperationalUiThemePlugin;
 
 #[cfg(test)]

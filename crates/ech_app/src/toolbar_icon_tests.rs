@@ -419,7 +419,7 @@ fn formation_icons_have_fixed_geometry_states_and_read_only_tooltips() {
         let entity = icon_button(&mut app, action);
         assert_eq!(
             app.world().get::<Node>(entity).unwrap().width,
-            px(ICON_BUTTON_WIDTH)
+            px(action.button_width())
         );
         assert_eq!(
             *app.world().get::<Visibility>(entity).unwrap(),
@@ -446,7 +446,7 @@ fn formation_icons_have_fixed_geometry_states_and_read_only_tooltips() {
         assert!(text.starts_with(action.label()));
         assert!(text.contains(action.tooltip()));
         if action == ToolbarAction::CreateCorps {
-            assert!(text.contains("unavailable") && text.contains("Ctrl-select"));
+            assert!(text.contains("unavailable") && text.contains("Delete Objective"));
         }
         for _ in 0..4 {
             app.update();
@@ -528,10 +528,15 @@ fn formation_icon_clicks_preserve_existing_selection_and_command_dispatch() {
         let (mut app, id) = icon_toolbar_app();
         if action == ToolbarAction::CreateCorps {
             let state = app.world().resource::<SimulationResource>().state().clone();
+            // The fixture's 110 owns an offensive objective and must remain
+            // unavailable for regrouping. Exercise dispatch with free sources.
+            app.world_mut()
+                .resource_mut::<FormationSelection>()
+                .select(FormationId::new(112));
             app.world_mut()
                 .resource_mut::<FormationSelection>()
                 .toggle_corps_candidate(
-                    FormationId::new(112),
+                    FormationId::new(115),
                     state.oob(),
                     state.clock().elapsed(),
                 );
@@ -546,7 +551,7 @@ fn formation_icon_clicks_preserve_existing_selection_and_command_dispatch() {
                 app.world_mut().resource_mut::<CommandQueue>().drain(),
                 [GameCommand::CreateCorps {
                     issuing_faction: FactionId::SideA,
-                    subordinate_formations: vec![FormationId::new(110), FormationId::new(112)]
+                    subordinate_formations: vec![FormationId::new(112), FormationId::new(115)]
                 }]
             ),
             ToolbarAction::FrontLine => assert!(

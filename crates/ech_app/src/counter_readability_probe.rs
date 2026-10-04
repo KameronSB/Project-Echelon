@@ -528,6 +528,7 @@ fn spawn_specimen(world: &mut World) {
                     echelon,
                     count: count.into(),
                     activity,
+                    supplement: String::new(),
                     bars,
                     selected,
                 },

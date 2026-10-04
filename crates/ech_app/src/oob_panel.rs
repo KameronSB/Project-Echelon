@@ -124,8 +124,8 @@ impl Layout {
     fn new(state: &OobPanelState, ui: UiScaleContext) -> Self {
         let viewport = ui.logical_size();
         let width = state.width.min((viewport.x - 24.0).max(200.0));
-        // The existing inspector occupies the bottom 342 logical pixels.
-        let height = (viewport.y - 366.0).clamp(0.0, 700.0);
+        // Reserve the inspector and its persistent selection summary strip.
+        let height = (viewport.y - 386.0).clamp(0.0, 700.0);
         let rows = ((height - LIST_TOP - FOOTER).max(0.0) / ROW_HEIGHT).floor() as usize;
         Self {
             width,
@@ -355,6 +355,8 @@ fn browser_input(
     mut text: MessageReader<KeyboardInput>,
     mut capture: ResMut<crate::ui_theme::UiInputCapture>,
     battle: Res<crate::combat::CombatPanelState>,
+    mut gesture: Local<crate::selection::UiSelectionGesture<Key>>,
+    motion: Option<Res<crate::selection::CameraGestureMotion>>,
 ) {
     let Ok(window) = windows.single() else {
         text.clear();
@@ -441,21 +443,36 @@ fn browser_input(
                     if let Some(row) = l.row(point).and_then(|i| cache.rows.get(state.scroll + i)) {
                         state.focus = Focus::Tree;
                         state.focused_row = Some(row.key);
-                        if let Some(entry) = cache.catalog.entries.get(&row.key) {
-                            if local.x < 32.0 + indent(entry) && !entry.children.is_empty() {
-                                toggle_expansion(&mut state, row.key);
-                            } else {
-                                state.pending.push(Action::Select(
-                                    row.key,
-                                    keys.pressed(KeyCode::ControlLeft)
-                                        || keys.pressed(KeyCode::ControlRight),
-                                ));
-                            }
+                        if let Some(entry) = cache.catalog.entries.get(&row.key)
+                            && local.x < 32.0 + indent(entry)
+                            && !entry.children.is_empty()
+                        {
+                            toggle_expansion(&mut state, row.key);
                         }
                     }
                 }
             }
         }
+    }
+    let target = over.then_some(cursor).flatten().and_then(|point| {
+        let row = l
+            .row(point)
+            .and_then(|i| cache.rows.get(state.scroll + i))?;
+        let entry = cache.catalog.entries.get(&row.key)?;
+        let disclosure = point.x - LEFT < 32.0 + indent(entry) && !entry.children.is_empty();
+        (!disclosure).then_some(row.key)
+    });
+    if let Some((key, modifiers)) = gesture.observe(
+        &mouse,
+        target,
+        cursor,
+        crate::selection::SelectionModifiers::from_keys(Some(&keys)),
+        window.focused
+            && motion.as_deref().is_none_or(|motion| !motion.moving)
+            && !keys.pressed(KeyCode::Escape)
+            && scroll.delta == Vec2::ZERO,
+    ) {
+        state.pending.push(Action::Select(key, modifiers.control));
     }
     if over && scroll.delta.y != 0.0 {
         state.scroll = if scroll.delta.y > 0.0 {
@@ -635,18 +652,18 @@ fn scroll_to(state: &mut OobPanelState, rows: &[VisibleRow], key: Option<Key>, c
 #[derive(SystemParam)]
 pub(crate) struct Selection<'w> {
     units: ResMut<'w, MapSelection>,
-    formations: ResMut<'w, FormationSelection>,
     inspector: ResMut<'w, InspectorState>,
-    toolbar: ResMut<'w, crate::toolbar::ToolbarState>,
-    tool: ResMut<'w, crate::toolbar::ActiveMapTool>,
+    context: crate::selection::SelectionContext<'w>,
+    policy: Option<Res<'w, crate::combat::CombatVisibilityPolicy>>,
     camera: ResMut<'w, crate::camera::CameraFocusRequest>,
-    front: ResMut<'w, crate::frontline::FrontLineToolState>,
 }
 impl Selection<'_> {
     fn key(&self, catalog: &Catalog) -> Option<Key> {
         if self.inspector.focus() == InspectorFocus::Formation {
-            self.formations
-                .selected()
+            self.context
+                .formations
+                .as_deref()
+                .and_then(FormationSelection::selected)
                 .map(Key::Formation)
                 .filter(|key| catalog.entries.contains_key(key))
         } else {
@@ -660,27 +677,6 @@ impl Selection<'_> {
         self.select_identity(entry.unit, entry.key, toggle, sim);
     }
 
-    /// Shared OOB/inspector selection, retaining the formation's complete membership.
-    pub(crate) fn select_formation(
-        &mut self,
-        id: ech_sim::FormationId,
-        toggle: bool,
-        sim: &SimulationResource,
-    ) {
-        let Some(formation) = sim.state().oob().formation(id) else {
-            return;
-        };
-        self.select_identity(formation.unit(), Key::Formation(id), toggle, sim);
-    }
-
-    pub(crate) fn select_unit(&mut self, id: ech_sim::UnitId, sim: &SimulationResource) {
-        self.select_identity(Some(id), Key::Unit(id), false, sim);
-    }
-
-    pub(crate) fn center_camera(&mut self, position: Vec3) {
-        self.camera.0 = Some(position);
-    }
-
     fn select_identity(
         &mut self,
         unit: Option<ech_sim::UnitId>,
@@ -688,43 +684,30 @@ impl Selection<'_> {
         toggle: bool,
         sim: &SimulationResource,
     ) {
-        *self.tool = crate::toolbar::ActiveMapTool::None;
-        let context = if let Some(id) = unit {
-            let Some(unit) = sim.unit(id) else {
-                return;
-            };
-            self.units.select_unit(id, unit.faction(), false);
-            self.units
-                .set_selected(unit.is_on_map().then_some(unit.position()));
-            self.formations.clear();
-            self.inspector.focus_unit();
-            crate::toolbar::ToolbarContext::UnitSelection
+        let policy = self.policy.as_deref().copied().unwrap_or_default();
+        if let Some(id) = unit {
+            self.context.select_physical_unit(
+                id,
+                sim,
+                policy,
+                &mut self.units,
+                &mut self.inspector,
+                if toggle {
+                    crate::selection::UnitSelectionAction::Toggle
+                } else {
+                    crate::selection::UnitSelectionAction::Replace
+                },
+            );
         } else if let Key::Formation(id) = key {
-            if toggle {
-                self.formations.toggle_corps_candidate(
-                    id,
-                    sim.state().oob(),
-                    sim.clock().elapsed(),
-                );
-            } else {
-                self.formations.select(id);
-            }
-            self.inspector.focus_formation();
-            // Deliberately do not select all descendant units or issue orders.
-            crate::toolbar::ToolbarContext::FormationSelection
-        } else {
-            return;
-        };
-        let preserve = matches!(key, Key::Formation(id) if crate::frontline::selected_front_line_accepts_formation(&self.front, sim.state(), id));
-        if !preserve {
-            self.front.cancel();
-            self.front.select_order(None);
+            self.context.select_explicit_formation(
+                id,
+                sim,
+                policy,
+                &mut self.units,
+                &mut self.inspector,
+                toggle,
+            );
         }
-        self.toolbar.activate(if preserve {
-            crate::toolbar::ToolbarContext::FrontLineSelection
-        } else {
-            context
-        });
     }
 }
 
@@ -753,7 +736,6 @@ fn update_browser(
     scale: Res<UiScale>,
     theme: Res<OperationalUiTheme>,
     mouse: Res<ButtonInput<MouseButton>>,
-    battle: Res<crate::combat::CombatPanelState>,
     visibility_policy: Option<Res<crate::combat::CombatVisibilityPolicy>>,
     mut widgets: Widgets,
 ) {
@@ -819,7 +801,9 @@ fn update_browser(
         }
     }
     // Remove only stale client references; legitimate defeated records stay inspectable.
-    selection.formations.retain_existing(sim.state().oob());
+    if let Some(formations) = selection.context.formations.as_deref_mut() {
+        formations.retain_existing(sim.state().oob());
+    }
     let valid_units = selection
         .units
         .units()
@@ -892,7 +876,12 @@ fn update_browser(
     {
         state.focused_row = cache.rows.first().map(|r| r.key);
     }
-    let cursor = if battle.contains_pointer(window.cursor_position(), ui) {
+    let cursor = if selection
+        .context
+        .combat
+        .as_deref()
+        .is_some_and(|battle| battle.contains_pointer(window.cursor_position(), ui))
+    {
         None
     } else {
         ui.cursor_to_ui(window.cursor_position())

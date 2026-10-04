@@ -3,6 +3,11 @@
 Project Echelon's map counters are presentation objects. They do not create
 formations, change command authority, add HQs or alter simulation cadence.
 
+This document records the original counter milestone. The current operational
+map uses [macro force totals and inspector-first interaction](inspector-macro-totals-v1.md).
+Local formation fractions now live in the inspector, and the floating browsers
+and fixed 32-entry operational pool described below are retired.
+
 The current visual treatment includes the focused
 [counter readability correction](counter-readability-v1.md). The original V1
 verification and performance record below is retained as historical evidence.

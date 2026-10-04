@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 use bevy::{
     asset::RenderAssetUsages, mesh::Indices, prelude::*,
-    render::render_resource::PrimitiveTopology, transform::TransformSystems, window::PrimaryWindow,
+    render::render_resource::PrimitiveTopology, transform::TransformSystems,
 };
 use ech_core::MicroHexCoord;
 use ech_sim::{FactionId, FormationKind, GameState, Unit, UnitId, UnitRole};
@@ -23,14 +23,15 @@ const UNIT_MARKER_HEIGHT: f32 = 0.22;
 const UNIT_MARKER_CLEARANCE: f32 = 0.11;
 const COUNTER_MARKING_RAISE: f32 = 0.02;
 const SYMBOL_STROKE_WIDTH: f32 = 0.06;
-const MAX_COUNTER_LABELS: usize = 256;
 const COUNTER_LABEL_SIZE: Vec2 = crate::counter_style::TACTICAL_SIZE;
 // A small physical location pin remains beneath screen counters. Military
 // identity, counts and echelon are carried by the readable UI face.
 const MAP_ANCHOR_SCALE: Vec3 = Vec3::new(0.18, 1.0, 0.18);
 
+#[path = "counter_hover.rs"]
+mod counter_hover;
 pub(crate) mod micro_stacks;
-const COUNTER_TOOLTIP_WIDTH: f32 = 420.0;
+const COUNTER_TOOLTIP_WIDTH: f32 = 260.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct CounterRegion {
@@ -83,7 +84,13 @@ impl Plugin for UnitPresentationPlugin {
         app.session_asset::<CounterSymbolMeshes>();
         app.session_asset::<UnitMaterials>();
         app.init_session_resource::<UnitPresentationIndex>()
+            .init_session_resource::<counter_hover::HoverMemory>()
             .init_session_resource::<UnitMarkerSyncCache>()
+            .init_session_resource::<FormationHighlight>()
+            .add_session_systems(
+                PostUpdate,
+                refresh_formation_highlight.before(crate::selection::PointerUiGeometryResolved),
+            )
             .add_session_systems(Startup, setup_unit_presentation)
             .add_session_systems(
                 PostUpdate,
@@ -98,7 +105,7 @@ impl Plugin for UnitPresentationPlugin {
                     sync_stack_badges,
                     apply_unit_highlighting,
                     update_selected_unit_readout,
-                    update_headquarters_hover,
+                    counter_hover::update,
                 )
                     .chain()
                     .after(SelectionResolved)
@@ -133,10 +140,90 @@ struct UnitMarkerSyncCache {
     occupants: BTreeMap<MicroHexCoord, BTreeSet<UnitId>>,
     selected_units: Vec<UnitId>,
     selected_formation_hqs: Vec<UnitId>,
+    highlighted_units: BTreeSet<UnitId>,
     visibility_stamp: Option<(bool, crate::combat::CombatVisibilityPolicy)>,
     affected_units: BTreeSet<UnitId>,
     #[cfg(test)]
     visited_units: Vec<UnitId>,
+}
+
+/// Cached effective descendants for presentation only. This never changes the
+/// selected UnitId command roster, hierarchy or operational membership.
+#[derive(Default, Resource)]
+pub(crate) struct FormationHighlight {
+    stamp: Option<(Vec<ech_sim::FormationId>, u64, u64, u64, u64)>,
+    pub(crate) units: BTreeSet<UnitId>,
+    pub(crate) rebuilds: u64,
+}
+
+impl FormationHighlight {
+    fn refresh(&mut self, state: &GameState, selected: &crate::operational_ui::FormationSelection) {
+        let ids = selected.iter().collect::<Vec<_>>();
+        let stamp = (
+            ids,
+            state.oob_structure_revision(),
+            state.operational_membership_revision(),
+            state.oob().operational_revision_at(state.clock().elapsed()),
+            state.occupancy_revision(),
+        );
+        if self.stamp.as_ref() == Some(&stamp) {
+            return;
+        }
+        self.units = stamp
+            .0
+            .iter()
+            .flat_map(|id| {
+                state
+                    .oob()
+                    .effective_descendant_unit_ids(*id, state.clock().elapsed())
+            })
+            .chain(stamp.0.iter().filter_map(|id| {
+                state
+                    .oob()
+                    .command_node_formation(*id)
+                    .and_then(ech_sim::FormationRecord::hq_unit)
+            }))
+            .filter(|id| state.unit(*id).is_some_and(|unit| unit.is_on_map()))
+            .collect();
+        self.stamp = Some(stamp);
+        self.rebuilds = self.rebuilds.wrapping_add(1);
+    }
+}
+
+fn refresh_formation_highlight(
+    simulation: Res<SimulationResource>,
+    selection: Res<crate::operational_ui::FormationSelection>,
+    mut highlight: ResMut<FormationHighlight>,
+) {
+    highlight.refresh(simulation.state(), &selection);
+}
+
+fn local_counter_ground_offset(slot: Vec2) -> Vec2 {
+    slot.clamp(Vec2::splat(-27.0), Vec2::splat(27.0)) / 27.0 * crate::map_layout::HEX_SIDE * 0.25
+}
+
+/// Convert a bounded fan slot to a fixed sub-cell world anchor. Clamping the
+/// projected displacement toward the cell centre keeps even forced far Tactical
+/// views inside the occupied cell, rather than a neighbouring screen-space hex.
+pub(crate) fn local_counter_point(
+    camera: &Camera,
+    transform: &GlobalTransform,
+    ui: crate::ui_theme::UiScaleContext,
+    world: Vec3,
+    centre: Vec2,
+    slot: Vec2,
+) -> Vec2 {
+    if slot == Vec2::ZERO {
+        return centre;
+    }
+    let ground = local_counter_ground_offset(slot);
+    camera
+        .world_to_viewport(transform, world + Vec3::new(ground.x, 0.0, ground.y))
+        .ok()
+        .and_then(|point| ui.screen_to_ui(point))
+        .map_or(centre, |point| {
+            centre + (point - centre).clamp_length_max(slot.length().min(27.0))
+        })
 }
 
 /// Presentation reference to one authoritative unit.
@@ -301,7 +388,7 @@ struct SelectedUnitReadout;
 /// Bounded, retained label slots annotate existing physical counters. These do
 /// not create selection identity, HQs, or authoritative aggregation.
 #[derive(Component)]
-pub(crate) struct CounterIdentityLabel(usize);
+pub(crate) struct CounterIdentityLabel(pub(crate) usize);
 
 /// Screen-space annotations such as battle markers reserve label space without
 /// taking over the map's input or creating another unit-selection path.
@@ -420,21 +507,23 @@ fn setup_unit_presentation(
     }
 
     commands.spawn((
-        Name::new("Unit identity and command hierarchy tooltip"),
+        Name::new("Brief non-interactive counter hover"),
         Text::default(),
         TextFont {
-            font_size: FontSize::Px(theme.body_size),
+            font_size: FontSize::Px(12.0),
             ..default()
         },
         TextColor(Color::WHITE),
         BackgroundColor(theme.tooltip_background),
-        bevy::text::LineHeight::Px(20.0),
+        bevy::text::LineHeight::Px(18.0),
+        bevy::ui::FocusPolicy::Pass,
         GlobalZIndex(45),
         Node {
             position_type: PositionType::Absolute,
             top: px(86),
             left: px(404),
             max_width: px(COUNTER_TOOLTIP_WIDTH),
+            display: Display::None,
             padding: UiRect::all(px(6)),
             overflow: Overflow::clip(),
             ..default()
@@ -442,12 +531,7 @@ fn setup_unit_presentation(
         Visibility::Hidden,
         HeadquartersHover,
     ));
-    let counter_capacity = simulation
-        .state()
-        .units()
-        .len()
-        .saturating_add(16)
-        .clamp(32, MAX_COUNTER_LABELS);
+    let counter_capacity = simulation.state().units().len().saturating_add(16).max(32);
     for slot in 0..counter_capacity {
         let entity = crate::counter_style::spawn_counter(&mut commands, COUNTER_LABEL_SIZE);
         commands.entity(entity).insert((
@@ -1014,6 +1098,7 @@ fn sync_unit_marker_visibility(
     overview: Option<Res<crate::overview::Overview>>,
     policy: Option<Res<crate::combat::CombatVisibilityPolicy>>,
     index: Res<UnitPresentationIndex>,
+    highlight: Option<Res<FormationHighlight>>,
     mut cache: ResMut<UnitMarkerSyncCache>,
     mut markers: Query<(&UnitMarker, &mut Visibility)>,
 ) {
@@ -1027,6 +1112,15 @@ fn sync_unit_marker_visibility(
         &mut cache,
     );
     cache.affected_units.extend(affected);
+    let highlighted = highlight.as_deref().map(|h| &h.units);
+    if let Some(highlighted) = highlighted
+        && *highlighted != cache.highlighted_units
+    {
+        let old = cache.highlighted_units.clone();
+        cache.affected_units.extend(old);
+        cache.affected_units.extend(highlighted.iter().copied());
+        cache.highlighted_units.clone_from(highlighted);
+    }
     let overview_enabled = overview.as_deref().is_some_and(|overview| overview.enabled);
     let policy = policy.as_deref().copied().unwrap_or_default();
     let visibility_stamp = (overview_enabled, policy);
@@ -1053,7 +1147,9 @@ fn sync_unit_marker_visibility(
         };
         let desired_visibility = if unit.is_on_map()
             && policy.permits(unit.faction())
-            && (selection.units().contains(unit_id) || selected_formation_hqs.contains(&unit_id))
+            && (selection.units().contains(unit_id)
+                || selected_formation_hqs.contains(&unit_id)
+                || highlighted.is_some_and(|h| h.contains(&unit_id)))
             && is_stack_representative(
                 unit,
                 simulation.state(),
@@ -1095,12 +1191,14 @@ fn sync_stack_badges(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_unit_highlighting(
     selection: Res<MapSelection>,
     formation_selection: Res<crate::operational_ui::FormationSelection>,
     simulation: Res<SimulationResource>,
     unit_materials: Res<UnitMaterials>,
     marker_cache: Res<UnitMarkerSyncCache>,
+    highlight: Option<Res<FormationHighlight>>,
     index: Res<UnitPresentationIndex>,
     mut markers: Query<(&UnitMarker, &mut MeshMaterial3d<StandardMaterial>)>,
 ) {
@@ -1125,6 +1223,9 @@ fn apply_unit_highlighting(
         debug_assert_eq!(marker.0, unit_id);
         let formation_hq_selected = selected_formation_hqs.contains(&unit_id);
         let stack_selected = formation_hq_selected
+            || highlight
+                .as_deref()
+                .is_some_and(|h| h.units.contains(&unit_id))
             || simulation.unit(unit_id).is_some_and(|unit| {
                 simulation
                     .state()
@@ -1188,99 +1289,6 @@ fn headquarters_hover_text(state: &GameState, coordinate: MicroHexCoord) -> Stri
         })
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-#[allow(clippy::too_many_arguments)]
-fn update_headquarters_hover(
-    simulation: Res<SimulationResource>,
-    selection: Res<MapSelection>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    ui_scale: Option<Res<bevy::ui::UiScale>>,
-    overview: Option<Res<crate::overview::Overview>>,
-    formations: Option<Res<crate::operational_ui::FormationSelection>>,
-    policy: Option<Res<crate::combat::CombatVisibilityPolicy>>,
-    counters: Option<Res<micro_stacks::MicroCounterHover>>,
-    mut readouts: Query<(&mut Text, &mut Node, &mut Visibility), With<HeadquartersHover>>,
-) {
-    let state = simulation.state();
-    let output = if let Some(hover) = counters.as_deref().filter(|hover| hover.group_summary) {
-        std::borrow::Cow::Borrowed(hover.description.as_str())
-    } else {
-        let selected_hqs = formations
-            .as_deref()
-            .map_or_else(BTreeSet::new, |formations| {
-                selected_formation_hq_ids(state, formations)
-            });
-        let unit_output = counters
-            .as_deref()
-            .and_then(|hover| hover.unit)
-            .or_else(|| {
-                selection.hovered().and_then(|coordinate| {
-                    visible_stack_unit(state, &selection, &selected_hqs, coordinate)
-                })
-            })
-            .and_then(|id| state.unit(id))
-            .filter(|unit| {
-                !overview.as_deref().is_some_and(|overview| overview.enabled)
-                    || unit.role() == UnitRole::Headquarters
-                    || selection.units().contains(unit.id())
-                    || selected_hqs.contains(&unit.id())
-            })
-            .filter(|unit| {
-                policy
-                    .as_deref()
-                    .is_none_or(|policy| policy.permits(unit.faction()))
-            })
-            .map_or_else(String::new, |unit| {
-                let mut output = unit_hover_text(unit, state);
-                if let Some(hover) = counters.as_deref().filter(|hover| hover.unit.is_some()) {
-                    output.push_str(&hover.description);
-                }
-                output
-            });
-        std::borrow::Cow::Owned(unit_output)
-    };
-    if let Ok((mut text, mut node, mut visibility)) = readouts.single_mut() {
-        let next_visibility = if output.is_empty() {
-            Visibility::Hidden
-        } else {
-            Visibility::Visible
-        };
-        if *visibility != next_visibility {
-            *visibility = next_visibility;
-        }
-        if text.as_str() != output.as_ref() {
-            **text = output.into_owned();
-        }
-        if text.is_empty() {
-            return;
-        }
-        if let Ok(window) = windows.single() {
-            let ui = crate::ui_theme::UiScaleContext::from_window(
-                window,
-                ui_scale.as_deref().map_or(1.0, |scale| scale.0),
-            );
-            if let Some(cursor) = ui.cursor_to_ui(window.cursor_position()) {
-                let size = ui.logical_size();
-                let height = (text.lines().count() as f32 * 20.0 + 12.0).min(size.y);
-                let width = COUNTER_TOOLTIP_WIDTH.min(size.x);
-                let left = px((cursor.x + 24.0).clamp(0.0, (size.x - width).max(0.0)));
-                let top = px((cursor.y + 24.0).clamp(0.0, (size.y - height).max(0.0)));
-                if node.left != left {
-                    node.left = left;
-                }
-                if node.top != top {
-                    node.top = top;
-                }
-                if node.width != px(width) {
-                    node.width = px(width);
-                }
-                if node.height != px(height) {
-                    node.height = px(height);
-                }
-            }
-        }
-    }
 }
 
 fn selected_unit_readout(
@@ -1364,11 +1372,10 @@ pub(crate) fn unit_hierarchy_text(unit: &Unit, state: &GameState) -> String {
 
 fn unit_hover_text(unit: &Unit, state: &GameState) -> String {
     format!(
-        "{} [{}] | {}\nActivity: {}\n{} STR {}/{} | ORG {}/{}\n{}",
-        bounded_unit_label(unit.technical_label(), 38),
-        unit.id(),
+        "{}\n{} | {}\n{}STR {:.0}% | ORG {:.0}%",
+        bounded_unit_label(unit.technical_label(), 31),
         match unit.role() {
-            UnitRole::Battalion => "INF II",
+            UnitRole::Battalion => "Infantry BN",
             UnitRole::Headquarters => physical_hq_label(
                 state
                     .oob()
@@ -1378,15 +1385,14 @@ fn unit_hover_text(unit: &Unit, state: &GameState) -> String {
         },
         unit_activity(unit, state),
         if unit.role() == UnitRole::Headquarters {
-            "HQ own"
+            "Own "
         } else {
-            "Unit"
+            ""
         },
-        unit.strength().value(),
-        unit.maximum_strength().value(),
-        unit.organisation().value(),
-        unit.maximum_organisation().value(),
-        unit_hierarchy_text(unit, state)
+        f32::from(unit.strength().value()) * 100.
+            / f32::from(unit.maximum_strength().value()).max(1.),
+        f32::from(unit.organisation().value()) * 100.
+            / f32::from(unit.maximum_organisation().value()).max(1.),
     )
 }
 
@@ -1422,59 +1428,10 @@ mod tests {
         let state = simulation.state();
         for hq in state.units().filter(|u| u.role() == UnitRole::Headquarters) {
             let text = super::unit_hover_text(hq, state);
-            assert!(text.contains("HQ own STR"));
+            assert!(text.contains("Own STR"));
             let formation = state.oob().hq_formation_for_unit(hq.id()).unwrap();
             assert!(text.contains(super::physical_hq_label(Some(formation.kind()))));
         }
-    }
-
-    #[test]
-    fn grouped_counter_hover_displays_only_its_complete_cached_summary() {
-        let simulation = SimulationResource::provisional();
-        let id = simulation
-            .state()
-            .units()
-            .find(|unit| unit.role() == UnitRole::Battalion)
-            .unwrap()
-            .id();
-        let before = simulation.state().clone();
-        let summary = "Local infantry | 4 battalions\nGroup STR 98.76% | ORG 54.32%";
-        let mut app = App::new();
-        app.insert_resource(simulation);
-        app.init_resource::<MapSelection>();
-        app.insert_resource(super::micro_stacks::MicroCounterHover {
-            unit: Some(id),
-            description: summary.to_owned(),
-            group_summary: true,
-        });
-        let tooltip = app
-            .world_mut()
-            .spawn((
-                Text::default(),
-                Node::default(),
-                Visibility::Hidden,
-                super::HeadquartersHover,
-            ))
-            .id();
-        app.add_systems(Update, super::update_headquarters_hover);
-        app.update();
-        assert_eq!(
-            app.world().entity(tooltip).get::<Text>().unwrap().as_str(),
-            summary
-        );
-        app.world_mut().clear_trackers();
-        app.update();
-        assert!(
-            !app.world()
-                .entity(tooltip)
-                .get_ref::<Text>()
-                .unwrap()
-                .is_changed()
-        );
-        assert_eq!(
-            app.world().resource::<SimulationResource>().state(),
-            &before
-        );
     }
 
     use super::{
@@ -1492,7 +1449,7 @@ mod tests {
     }
 
     #[test]
-    fn unit_tooltip_has_real_independent_hierarchy_and_does_not_change_simulation() {
+    fn unit_hover_is_brief_and_does_not_change_simulation() {
         let map = ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration())
             .unwrap();
         let state = build_provisional_scenario(map).unwrap();
@@ -1502,11 +1459,10 @@ mod tests {
             .find(|unit| unit.role() == UnitRole::Battalion)
             .unwrap();
         let text = super::unit_hover_text(unit, &state);
-        assert!(text.contains("Effective command:"));
+        assert_eq!(text.lines().count(), 3);
         assert!(text.contains("ORG"));
         assert!(text.contains("STR"));
-        let formation = state.oob().battalion_formation_for_unit(unit.id()).unwrap();
-        assert!(text.contains(formation.technical_label()));
+        assert!(!text.contains("Effective command:"));
         assert!(!text.contains("Army"));
         assert!(!text.contains("Corps"));
         assert!(!text.contains("Force"));
@@ -1540,14 +1496,7 @@ mod tests {
             .query_filtered::<Entity, With<super::CounterIdentityLabel>>()
             .iter(app.world())
             .collect::<BTreeSet<_>>();
-        assert_eq!(
-            first.len(),
-            before
-                .units()
-                .len()
-                .saturating_add(16)
-                .clamp(32, super::MAX_COUNTER_LABELS)
-        );
+        assert_eq!(first.len(), before.units().len().saturating_add(16).max(32));
         app.update();
         let second = app
             .world_mut()
@@ -2598,5 +2547,62 @@ mod tests {
             })
             .unwrap();
         assert_eq!(selected_marker_material, selected_material);
+    }
+    #[test]
+    fn formation_highlight_caches_effective_members_without_changing_selection_or_authority() {
+        let simulation = SimulationResource::provisional();
+        let state = simulation.state();
+        let before = state.clone();
+        let mut selected = crate::operational_ui::FormationSelection::default();
+        let formation = ech_sim::FormationId::new(110);
+        selected.select(formation);
+        let mut highlight = super::FormationHighlight::default();
+        highlight.refresh(state, &selected);
+        let mut expected = state
+            .oob()
+            .effective_descendant_unit_ids(formation, state.clock().elapsed())
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+        expected.extend(
+            state
+                .oob()
+                .command_node_formation(formation)
+                .and_then(ech_sim::FormationRecord::hq_unit),
+        );
+        assert!(!expected.is_empty());
+        assert_eq!(highlight.units, expected);
+        let rebuilds = highlight.rebuilds;
+        for _ in 0..40 {
+            highlight.refresh(state, &selected);
+        }
+        assert_eq!(highlight.rebuilds, rebuilds);
+        assert_eq!(state, &before);
+        selected.clear();
+        highlight.refresh(state, &selected);
+        assert!(highlight.units.is_empty());
+    }
+    #[test]
+    fn shared_counter_world_slots_remain_inside_the_actual_occupied_hex() {
+        for coord in [
+            MicroHexCoord::new(-2, -1),
+            MicroHexCoord::new(0, 0),
+            MicroHexCoord::new(1, -3),
+        ] {
+            let centre = crate::map_layout::micro_hex_center_xz(coord);
+            for x in [-27., -22., 0., 22., 27.] {
+                for y in [-27., -22., 0., 22., 27.] {
+                    let offset = super::local_counter_ground_offset(Vec2::new(x, y));
+                    assert_eq!(
+                        crate::map_layout::micro_hex_at_world_xz(centre + offset),
+                        Some(coord)
+                    );
+                    assert!(offset.length() < crate::map_layout::HEX_SIDE * 0.36);
+                    assert_eq!(
+                        offset,
+                        -super::local_counter_ground_offset(-Vec2::new(x, y))
+                    );
+                }
+            }
+        }
     }
 }

@@ -1,0 +1,982 @@
+{
+  "project": "Project Echelon",
+  "evidence": "Eight-file curated review set for the preceding counter/input milestone, before the labelled grouping-button and admission-feedback follow-up. Full-resolution originals and complete recordings remain local and ignored.",
+  "local_archive": "target/evidence-archive/presentation-captures-2026-10-03",
+  "executable_sha256": "3a783dcfe39e4d73e7c7cc72457cfbc93f9bc050a98137f6263717558e471fda",
+  "checks_record_sha256": "56908697b5b260f868ccdc6fa8d6b3830cbdcd85e49ceb454dd4e91f2fda200b",
+  "required_commands": [
+    {
+      "command": [
+        "cargo",
+        "fmt",
+        "--all",
+        "--",
+        "--check"
+      ],
+      "exit_code": 0,
+      "seconds": 2.063,
+      "log": "00-cargo-fmt.log"
+    },
+    {
+      "command": [
+        "rustfmt",
+        "--edition",
+        "2024",
+        "--check",
+        "crates/ech_app/src/frontline_authoring_tests.rs",
+        "crates/ech_app/src/frontline_integrity_tests.rs",
+        "crates/ech_app/src/hierarchy_toolbar_tests.rs",
+        "crates/ech_app/src/offensive_authoring_tests.rs",
+        "crates/ech_app/src/offensive_observability_tests.rs",
+        "crates/ech_app/src/toolbar_icon_tests.rs",
+        "crates/ech_sim/src/state/army_partition_tests.rs",
+        "crates/ech_sim/src/state/cohesion_tests.rs",
+        "crates/ech_sim/src/state/command_v13_tests.rs",
+        "crates/ech_sim/src/state/defensive_tests.rs",
+        "crates/ech_sim/src/state/enemy_handling_tests.rs",
+        "crates/ech_sim/src/state/fallback_tests.rs",
+        "crates/ech_sim/src/state/fallback_v12_tests.rs",
+        "crates/ech_sim/src/state/first_playable_battle_tests.rs",
+        "crates/ech_sim/src/state/formation_reserve_tests.rs",
+        "crates/ech_sim/src/state/frontage_completion_tests.rs",
+        "crates/ech_sim/src/state/frontage_topology_tests.rs",
+        "crates/ech_sim/src/state/headquarters_stabilisation_tests.rs",
+        "crates/ech_sim/src/state/offensive_attack_override_tests.rs",
+        "crates/ech_sim/src/state/offensive_breakthrough_tests.rs",
+        "crates/ech_sim/src/state/offensive_execution_tests.rs",
+        "crates/ech_sim/src/state/offensive_locality_tests.rs",
+        "crates/ech_sim/src/state/offensive_observation_tests.rs",
+        "crates/ech_sim/src/state/offensive_performance_tests.rs",
+        "crates/ech_sim/src/state/offensive_planner_tests.rs",
+        "crates/ech_sim/src/state/offensive_reserve_tests.rs",
+        "crates/ech_sim/src/state/offensive_v3_sustained_tests.rs",
+        "crates/ech_sim/src/state/operational_ownership_tests.rs",
+        "crates/ech_sim/src/state/physical_frontage_tests.rs",
+        "crates/ech_sim/src/state/unit_duty_tests.rs"
+      ],
+      "exit_code": 0,
+      "seconds": 0.234,
+      "log": "01-rustfmt---edition.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "check",
+        "--workspace",
+        "--all-targets"
+      ],
+      "exit_code": 0,
+      "seconds": 4.5,
+      "log": "02-cargo-check.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "clippy",
+        "--workspace",
+        "--all-targets",
+        "--all-features",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit_code": 0,
+      "seconds": 5.266,
+      "log": "03-cargo-clippy.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--workspace",
+        "--all-targets"
+      ],
+      "exit_code": 0,
+      "seconds": 34.859,
+      "log": "04-cargo-test.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "ech_app",
+        "macro",
+        "--",
+        "--nocapture"
+      ],
+      "exit_code": 0,
+      "seconds": 1.297,
+      "log": "05-cargo-test.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "ech_app",
+        "overview",
+        "--",
+        "--nocapture"
+      ],
+      "exit_code": 0,
+      "seconds": 1.187,
+      "log": "06-cargo-test.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "build",
+        "-p",
+        "ech_app"
+      ],
+      "exit_code": 0,
+      "seconds": 12.0,
+      "log": "07-cargo-build.log"
+    }
+  ],
+  "workspace_tests": {
+    "passed": 1244,
+    "failed": 0,
+    "ignored": 3,
+    "app": 555,
+    "core": 70,
+    "mapgen": 2,
+    "sim": 617
+  },
+  "native_routes": [
+    {
+      "directory": "verified-v3",
+      "command": [
+        "E:\\Project-Echelon\\target\\debug\\ech_app.exe",
+        "--scenario=italy-v3-defence-adequate"
+      ],
+      "returncode": 0,
+      "seconds": 46.625,
+      "binary_unchanged": true,
+      "summary": {
+        "frames": 1064,
+        "exact_membership_frames_reconciled": 1062,
+        "route_completed": true,
+        "modes": [
+          "Auto - Formations",
+          "Auto - Macro totals",
+          "Auto - Tactical",
+          "Formations"
+        ],
+        "ticks": [
+          0
+        ],
+        "physical_unit_counts": [
+          14
+        ],
+        "macro_generations": [
+          1
+        ],
+        "micro_generations": [
+          1
+        ],
+        "micro_source_visits_after_startup": 0,
+        "camera_access_membership_visits": 0,
+        "camera_access_membership_frames_measured": 666,
+        "access_counter_semantics": "access_membership_visits is cumulative; the camera value sums adjacent differences, not cumulative readings.",
+        "capture_and_transition_exclusion_frames_each_side": 5,
+        "native_exit_success": true,
+        "on_map_overlap": {
+          "status": "PASS",
+          "evidence_file": "on-map-overlap.txt",
+          "details": "PASS: native framework cursor/ButtonInput opened the on-map overlap '+' and browsed a separate local presence.\nOrigin: Formation(LocalFormationKey { faction: SideA, formation: Some(FormationId(111)), component: UnitId(1001) })\nSeparate presence: LocalFormationKey { faction: SideA, formation: Some(FormationId(112)), component: UnitId(1004) }\nExact displayed local UnitIds: {UnitId(1004)}\nPreserved physical sources: {}\nPreserved explicit formation sources: {FormationId(113)}\nPaused GameState unchanged; command queue empty. No Interaction assignment in supplemental route.",
+          "origin": "Formation(LocalFormationKey { faction: SideA, formation: Some(FormationId(111)), component: UnitId(1001) })",
+          "separate_presence": "LocalFormationKey { faction: SideA, formation: Some(FormationId(112)), component: UnitId(1004) }",
+          "displayed_local_unit_ids": [
+            1004
+          ],
+          "preserved_physical_source_ids": [],
+          "preserved_formation_source_ids": [
+            113
+          ]
+        },
+        "required_on_map_overlap_coverage_passed": true,
+        "gif": "paused-continuous-zoom.gif",
+        "gif_frames": 26,
+        "gif_duration_ms": 16077,
+        "gif_limits": "Resized and quantized sampled frames; durations sum recorded intervals between samples, with gaps in recorded rows omitted."
+      },
+      "on_map_overlap_evidence": "PASS: native framework cursor/ButtonInput opened the on-map overlap '+' and browsed a separate local presence.\nOrigin: Formation(LocalFormationKey { faction: SideA, formation: Some(FormationId(111)), component: UnitId(1001) })\nSeparate presence: LocalFormationKey { faction: SideA, formation: Some(FormationId(112)), component: UnitId(1004) }\nExact displayed local UnitIds: {UnitId(1004)}\nPreserved physical sources: {}\nPreserved explicit formation sources: {FormationId(113)}\nPaused GameState unchanged; command queue empty. No Interaction assignment in supplemental route."
+    },
+    {
+      "directory": "verified-clean",
+      "command": [
+        "E:\\Project-Echelon\\target\\debug\\ech_app.exe",
+        "--scenario=italy"
+      ],
+      "returncode": 0,
+      "seconds": 68.516,
+      "binary_unchanged": true,
+      "summary": {
+        "frames": 805,
+        "exact_membership_steps_reconciled": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15
+        ],
+        "gesture_steps_passed": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15
+        ],
+        "selection_persistence_checkpoints": 7,
+        "resume_pause_assertion": true,
+        "input_provenance": "Framework pointer press/hold/release through production dispatch; no manual OS pointer gestures.",
+        "route_completed": true,
+        "physical_unit_counts": [
+          78,
+          79,
+          81
+        ],
+        "physical_hq_counts": [
+          10,
+          11,
+          13
+        ],
+        "timing_limit": "Frequent workflow captures affect command-route timing; use the separate matched force-route statistics for performance comparisons.",
+        "native_exit_success": true,
+        "gif": "command-workflow.gif",
+        "gif_frames": 129,
+        "gif_duration_ms": 61190,
+        "gif_limits": "Resized and quantized sampled frames; durations sum recorded intervals between samples, with gaps in recorded rows omitted."
+      }
+    },
+    {
+      "directory": "verified-stack",
+      "command": [
+        "E:\\Project-Echelon\\target\\debug\\ech_app.exe",
+        "--scenario=italy"
+      ],
+      "returncode": 0,
+      "seconds": 69.328,
+      "binary_unchanged": true,
+      "summary": {
+        "frames": 805,
+        "exact_membership_steps_reconciled": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15
+        ],
+        "gesture_steps_passed": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15
+        ],
+        "selection_persistence_checkpoints": 7,
+        "resume_pause_assertion": true,
+        "input_provenance": "Framework pointer press/hold/release through production dispatch; no manual OS pointer gestures.",
+        "route_completed": true,
+        "physical_unit_counts": [
+          78,
+          79,
+          81
+        ],
+        "physical_hq_counts": [
+          10,
+          11,
+          13
+        ],
+        "timing_limit": "Frequent workflow captures affect command-route timing; use the separate matched force-route statistics for performance comparisons.",
+        "native_exit_success": true,
+        "gif": "command-workflow.gif",
+        "gif_frames": 128,
+        "gif_duration_ms": 62381,
+        "gif_limits": "Resized and quantized sampled frames; durations sum recorded intervals between samples, with gaps in recorded rows omitted."
+      }
+    },
+    {
+      "directory": "verified-v2",
+      "command": [
+        "E:\\Project-Echelon\\target\\debug\\ech_app.exe",
+        "--scenario=italy"
+      ],
+      "returncode": 0,
+      "seconds": 52.468,
+      "binary_unchanged": true,
+      "summary": {
+        "frames": 1064,
+        "exact_membership_frames_reconciled": 1062,
+        "route_completed": true,
+        "modes": [
+          "Auto - Formations",
+          "Auto - Macro totals",
+          "Auto - Tactical",
+          "Formations"
+        ],
+        "ticks": [
+          0
+        ],
+        "physical_unit_counts": [
+          78
+        ],
+        "macro_generations": [
+          1
+        ],
+        "micro_generations": [
+          1
+        ],
+        "micro_source_visits_after_startup": 0,
+        "camera_access_membership_visits": 0,
+        "camera_access_membership_frames_measured": 666,
+        "access_counter_semantics": "access_membership_visits is cumulative; the camera value sums adjacent differences, not cumulative readings.",
+        "capture_and_transition_exclusion_frames_each_side": 5,
+        "native_exit_success": true,
+        "on_map_overlap": {
+          "status": "PASS",
+          "evidence_file": "on-map-overlap.txt",
+          "details": "PASS: native framework cursor/ButtonInput opened the on-map overlap '+' and browsed a separate local presence.\nOrigin: Formation(LocalFormationKey { faction: SideA, formation: Some(FormationId(111)), component: UnitId(1001) })\nSeparate presence: LocalFormationKey { faction: SideA, formation: Some(FormationId(113)), component: UnitId(1005) }\nExact displayed local UnitIds: {UnitId(1005), UnitId(1006)}\nPreserved physical sources: {}\nPreserved explicit formation sources: {FormationId(143)}\nPaused GameState unchanged; command queue empty. No Interaction assignment in supplemental route.",
+          "origin": "Formation(LocalFormationKey { faction: SideA, formation: Some(FormationId(111)), component: UnitId(1001) })",
+          "separate_presence": "LocalFormationKey { faction: SideA, formation: Some(FormationId(113)), component: UnitId(1005) }",
+          "displayed_local_unit_ids": [
+            1005,
+            1006
+          ],
+          "preserved_physical_source_ids": [],
+          "preserved_formation_source_ids": [
+            143
+          ]
+        },
+        "required_on_map_overlap_coverage_passed": true,
+        "gif": "paused-continuous-zoom.gif",
+        "gif_frames": 26,
+        "gif_duration_ms": 17577,
+        "gif_limits": "Resized and quantized sampled frames; durations sum recorded intervals between samples, with gaps in recorded rows omitted."
+      },
+      "on_map_overlap_evidence": "PASS: native framework cursor/ButtonInput opened the on-map overlap '+' and browsed a separate local presence.\nOrigin: Formation(LocalFormationKey { faction: SideA, formation: Some(FormationId(111)), component: UnitId(1001) })\nSeparate presence: LocalFormationKey { faction: SideA, formation: Some(FormationId(113)), component: UnitId(1005) }\nExact displayed local UnitIds: {UnitId(1005), UnitId(1006)}\nPreserved physical sources: {}\nPreserved explicit formation sources: {FormationId(143)}\nPaused GameState unchanged; command queue empty. No Interaction assignment in supplemental route."
+    },
+    {
+      "directory": "verified-v3-standard",
+      "command": [
+        "E:\\Project-Echelon\\target\\debug\\ech_app.exe",
+        "--scenario=italy-v3"
+      ],
+      "returncode": 0,
+      "seconds": 52.89,
+      "binary_unchanged": true,
+      "summary": {
+        "frames": 1064,
+        "exact_membership_frames_reconciled": 1062,
+        "route_completed": true,
+        "modes": [
+          "Auto - Formations",
+          "Auto - Macro totals",
+          "Auto - Tactical",
+          "Formations"
+        ],
+        "ticks": [
+          0
+        ],
+        "physical_unit_counts": [
+          78
+        ],
+        "macro_generations": [
+          1
+        ],
+        "micro_generations": [
+          1
+        ],
+        "micro_source_visits_after_startup": 0,
+        "camera_access_membership_visits": 0,
+        "camera_access_membership_frames_measured": 666,
+        "access_counter_semantics": "access_membership_visits is cumulative; the camera value sums adjacent differences, not cumulative readings.",
+        "capture_and_transition_exclusion_frames_each_side": 5,
+        "native_exit_success": true,
+        "on_map_overlap": {
+          "status": "PASS",
+          "evidence_file": "on-map-overlap.txt",
+          "details": "PASS: native framework cursor/ButtonInput opened the on-map overlap '+' and browsed a separate local presence.\nOrigin: Formation(LocalFormationKey { faction: SideA, formation: Some(FormationId(111)), component: UnitId(1001) })\nSeparate presence: LocalFormationKey { faction: SideA, formation: Some(FormationId(113)), component: UnitId(1005) }\nExact displayed local UnitIds: {UnitId(1005), UnitId(1006)}\nPreserved physical sources: {}\nPreserved explicit formation sources: {FormationId(143)}\nPaused GameState unchanged; command queue empty. No Interaction assignment in supplemental route.",
+          "origin": "Formation(LocalFormationKey { faction: SideA, formation: Some(FormationId(111)), component: UnitId(1001) })",
+          "separate_presence": "LocalFormationKey { faction: SideA, formation: Some(FormationId(113)), component: UnitId(1005) }",
+          "displayed_local_unit_ids": [
+            1005,
+            1006
+          ],
+          "preserved_physical_source_ids": [],
+          "preserved_formation_source_ids": [
+            143
+          ]
+        },
+        "required_on_map_overlap_coverage_passed": true,
+        "gif": "paused-continuous-zoom.gif",
+        "gif_frames": 26,
+        "gif_duration_ms": 17444,
+        "gif_limits": "Resized and quantized sampled frames; durations sum recorded intervals between samples, with gaps in recorded rows omitted."
+      },
+      "on_map_overlap_evidence": "PASS: native framework cursor/ButtonInput opened the on-map overlap '+' and browsed a separate local presence.\nOrigin: Formation(LocalFormationKey { faction: SideA, formation: Some(FormationId(111)), component: UnitId(1001) })\nSeparate presence: LocalFormationKey { faction: SideA, formation: Some(FormationId(113)), component: UnitId(1005) }\nExact displayed local UnitIds: {UnitId(1005), UnitId(1006)}\nPreserved physical sources: {}\nPreserved explicit formation sources: {FormationId(143)}\nPaused GameState unchanged; command queue empty. No Interaction assignment in supplemental route."
+    }
+  ],
+  "matching_performance": {
+    "before": "before-v2",
+    "after": "verified-v2",
+    "matching": "Same frame IDs and active modes; capture frames +/-5 and mode transition settling excluded in both runs.",
+    "stages": {
+      "tactical": {
+        "before": {
+          "samples": 48,
+          "inter_frame_ms": {
+            "median": 28.703699999999998,
+            "p95": 30.1509
+          },
+          "schedule_wall_ms": {
+            "median": 23.693,
+            "p95": 25.1668
+          },
+          "micro_projection_ms": {
+            "median": 0.4565,
+            "p95": 0.541
+          },
+          "formation_projection_ms": {
+            "median": 0.061,
+            "p95": 0.091
+          },
+          "published_counters": [
+            41
+          ],
+          "physical_units": [
+            78
+          ]
+        },
+        "after": {
+          "samples": 48,
+          "inter_frame_ms": {
+            "median": 32.1228,
+            "p95": 40.8837
+          },
+          "schedule_wall_ms": {
+            "median": 26.817349999999998,
+            "p95": 30.1045
+          },
+          "micro_projection_ms": {
+            "median": 0.54,
+            "p95": 0.773
+          },
+          "formation_projection_ms": {
+            "median": 0.063,
+            "p95": 0.103
+          },
+          "access_layout_ms": {
+            "median": 0.3795,
+            "p95": 0.61
+          },
+          "published_counters": [
+            41
+          ],
+          "physical_units": [
+            78
+          ]
+        }
+      },
+      "macro": {
+        "before": {
+          "samples": 65,
+          "inter_frame_ms": {
+            "median": 32.5231,
+            "p95": 35.177
+          },
+          "schedule_wall_ms": {
+            "median": 27.5842,
+            "p95": 29.7993
+          },
+          "micro_projection_ms": {
+            "median": 0.112,
+            "p95": 0.136
+          },
+          "formation_projection_ms": {
+            "median": 0.063,
+            "p95": 0.077
+          },
+          "published_counters": [
+            6
+          ],
+          "physical_units": [
+            78
+          ]
+        },
+        "after": {
+          "samples": 65,
+          "inter_frame_ms": {
+            "median": 37.2262,
+            "p95": 42.8786
+          },
+          "schedule_wall_ms": {
+            "median": 31.7502,
+            "p95": 37.175
+          },
+          "micro_projection_ms": {
+            "median": 0.139,
+            "p95": 0.239
+          },
+          "formation_projection_ms": {
+            "median": 0.067,
+            "p95": 0.118
+          },
+          "access_layout_ms": {
+            "median": 0.425,
+            "p95": 0.669
+          },
+          "published_counters": [
+            6
+          ],
+          "physical_units": [
+            78
+          ]
+        }
+      },
+      "formations_second_zoom": {
+        "before": {
+          "samples": 11,
+          "inter_frame_ms": {
+            "median": 34.0991,
+            "p95": 44.889
+          },
+          "schedule_wall_ms": {
+            "median": 27.4392,
+            "p95": 37.516
+          },
+          "micro_projection_ms": {
+            "median": 0.212,
+            "p95": 0.304
+          },
+          "formation_projection_ms": {
+            "median": 0.218,
+            "p95": 0.338
+          },
+          "published_counters": [
+            29,
+            33,
+            36,
+            38
+          ],
+          "physical_units": [
+            78
+          ]
+        },
+        "after": {
+          "samples": 11,
+          "inter_frame_ms": {
+            "median": 35.2695,
+            "p95": 40.5247
+          },
+          "schedule_wall_ms": {
+            "median": 29.5125,
+            "p95": 32.478
+          },
+          "micro_projection_ms": {
+            "median": 0.212,
+            "p95": 0.466
+          },
+          "formation_projection_ms": {
+            "median": 0.217,
+            "p95": 0.594
+          },
+          "access_layout_ms": {
+            "median": 0.392,
+            "p95": 0.56
+          },
+          "published_counters": [
+            29,
+            33,
+            36,
+            38
+          ],
+          "physical_units": [
+            78
+          ]
+        }
+      },
+      "formations_static": {
+        "before": {
+          "samples": 9,
+          "inter_frame_ms": {
+            "median": 31.0923,
+            "p95": 32.1032
+          },
+          "schedule_wall_ms": {
+            "median": 26.0341,
+            "p95": 26.3805
+          },
+          "micro_projection_ms": {
+            "median": 0.182,
+            "p95": 0.214
+          },
+          "formation_projection_ms": {
+            "median": 0.21,
+            "p95": 0.238
+          },
+          "published_counters": [
+            38
+          ],
+          "physical_units": [
+            78
+          ]
+        },
+        "after": {
+          "samples": 9,
+          "inter_frame_ms": {
+            "median": 35.3345,
+            "p95": 40.8985
+          },
+          "schedule_wall_ms": {
+            "median": 29.8367,
+            "p95": 35.356
+          },
+          "micro_projection_ms": {
+            "median": 0.224,
+            "p95": 0.293
+          },
+          "formation_projection_ms": {
+            "median": 0.242,
+            "p95": 0.317
+          },
+          "access_layout_ms": {
+            "median": 0.402,
+            "p95": 0.505
+          },
+          "published_counters": [
+            38
+          ],
+          "physical_units": [
+            78
+          ]
+        }
+      },
+      "resized_tactical_ui125": {
+        "before": {
+          "samples": 15,
+          "inter_frame_ms": {
+            "median": 28.0874,
+            "p95": 28.9236
+          },
+          "schedule_wall_ms": {
+            "median": 23.3178,
+            "p95": 23.9344
+          },
+          "micro_projection_ms": {
+            "median": 0.46,
+            "p95": 0.534
+          },
+          "formation_projection_ms": {
+            "median": 0.065,
+            "p95": 0.086
+          },
+          "published_counters": [
+            41
+          ],
+          "physical_units": [
+            78
+          ]
+        },
+        "after": {
+          "samples": 15,
+          "inter_frame_ms": {
+            "median": 28.4246,
+            "p95": 33.4521
+          },
+          "schedule_wall_ms": {
+            "median": 23.5278,
+            "p95": 26.1958
+          },
+          "micro_projection_ms": {
+            "median": 0.461,
+            "p95": 0.539
+          },
+          "formation_projection_ms": {
+            "median": 0.061,
+            "p95": 0.073
+          },
+          "access_layout_ms": {
+            "median": 0.356,
+            "p95": 0.415
+          },
+          "published_counters": [
+            41
+          ],
+          "physical_units": [
+            78
+          ]
+        }
+      },
+      "terrain_only_macro": {
+        "before": {
+          "samples": 39,
+          "inter_frame_ms": {
+            "median": 32.8973,
+            "p95": 41.0834
+          },
+          "schedule_wall_ms": {
+            "median": 27.9198,
+            "p95": 35.3499
+          },
+          "micro_projection_ms": {
+            "median": 0.12,
+            "p95": 0.182
+          },
+          "formation_projection_ms": {
+            "median": 0.062,
+            "p95": 0.088
+          },
+          "published_counters": [
+            6
+          ],
+          "physical_units": [
+            78
+          ]
+        },
+        "after": {
+          "samples": 39,
+          "inter_frame_ms": {
+            "median": 34.556,
+            "p95": 40.5675
+          },
+          "schedule_wall_ms": {
+            "median": 29.4523,
+            "p95": 33.8082
+          },
+          "micro_projection_ms": {
+            "median": 0.128,
+            "p95": 0.163
+          },
+          "formation_projection_ms": {
+            "median": 0.064,
+            "p95": 0.101
+          },
+          "access_layout_ms": {
+            "median": 0.388,
+            "p95": 0.487
+          },
+          "published_counters": [
+            6
+          ],
+          "physical_units": [
+            78
+          ]
+        }
+      }
+    },
+    "after_cache_work": {
+      "micro_source_visits_after_startup": 0,
+      "camera_access_membership_visits": 0,
+      "camera_access_membership_frames_measured": 666
+    },
+    "limitations": "Main-world schedule wall time and frame intervals include native probe and diagnostic overhead. Measurements are from one run each, with no GPU timer or statistical significance claim. Counter changes do not reduce simulation entity count. Full-resolution PNGs are lossless; GIFs are sampled and quantized. Input dispatch is included in main-world schedule timing and is not independently timed."
+  },
+  "historical_evidence": {
+    "force_presentation": "Historical report: docs/force-presentation-v1.md; original checks and native results in local_archive/force-presentation-v1/",
+    "inspector_macro": "Historical report: docs/inspector-macro-totals-v1.md; original evidence in local_archive/inspector-macro-totals-v1/"
+  },
+  "retained_visuals": [
+    {
+      "file": "after-shared.png",
+      "archived_original": "command-input-compatibility-v1/verified-stack/00-initial.png",
+      "sha256": "ef63e107734b9ee0d587c78c619e46d419d35b0442fa8cda17cbfddf2281328c",
+      "bytes": 2124161,
+      "width": 2880,
+      "height": 1620,
+      "archived_original_sha256": "510fbb5260f355e2bb3ff1ff6742e92171d93c53bae88a2f47c50503c89a5105",
+      "losslessly_optimized_png": true,
+      "decoded_rgb_sha256": "e54ae00c3e78e0bc923624fd19bfc24680ec208eb956763be16384b31b523127"
+    },
+    {
+      "file": "before-shared.png",
+      "archived_original": "command-input-compatibility-v1/before-shared-fixture/shared-hex-before.png",
+      "sha256": "4072874c5ff9c0812289cbf0633a68a5630d01f599f7dbdc8cad2d72e320ced8",
+      "bytes": 2120514,
+      "width": 2880,
+      "height": 1620,
+      "archived_original_sha256": "ee65247a3139af9ab0ea24f8b6bc31ca8d9ecf7e1bfb4eafaa7a81f234a15e05",
+      "losslessly_optimized_png": true,
+      "decoded_rgb_sha256": "ca06900175931c8d459bc5324148edd0cc3e1ca109df6a982ecf1f7992015184"
+    },
+    {
+      "file": "command-workflow.gif",
+      "archived_original": "command-input-compatibility-v1/verified-stack/command-workflow.gif",
+      "sha256": "fcf381d4d445178819f376a101901910a7f8ab78aad5b5d890fd1cabd31766db",
+      "bytes": 579991,
+      "width": 480,
+      "height": 308,
+      "sampled_frames": 18,
+      "archived_original_sha256": "8c2ad94149c8374125ee6d6dbe52857b650c7089c1c47957b119c7cca1711d0c",
+      "preview": {
+        "sources": [
+          "command-input-compatibility-v1/verified-stack/step-00.png",
+          "command-input-compatibility-v1/verified-stack/step-01.png",
+          "command-input-compatibility-v1/verified-stack/step-02.png",
+          "command-input-compatibility-v1/verified-stack/step-03.png",
+          "command-input-compatibility-v1/verified-stack/step-04.png",
+          "command-input-compatibility-v1/verified-stack/step-05.png",
+          "command-input-compatibility-v1/verified-stack/step-06.png",
+          "command-input-compatibility-v1/verified-stack/step-07.png",
+          "command-input-compatibility-v1/verified-stack/step-08.png",
+          "command-input-compatibility-v1/verified-stack/step-09.png",
+          "command-input-compatibility-v1/verified-stack/step-10.png",
+          "command-input-compatibility-v1/verified-stack/step-11.png",
+          "command-input-compatibility-v1/verified-stack/step-12.png",
+          "command-input-compatibility-v1/verified-stack/step-13.png",
+          "command-input-compatibility-v1/verified-stack/step-14.png",
+          "command-input-compatibility-v1/verified-stack/step-15.png",
+          "command-input-compatibility-v1/verified-stack/clock-running.png",
+          "command-input-compatibility-v1/verified-stack/clock-paused.png"
+        ],
+        "width": 480,
+        "height": 308,
+        "frames": 18,
+        "palette_colors": 64,
+        "duration_ms": 18000,
+        "pixel_loss": "Resized and quantized preview; not a lossless replacement of the full recording.",
+        "displayed_frames_verified": true,
+        "bytes": 579991
+      }
+    },
+    {
+      "file": "paused-zoom.gif",
+      "archived_original": "command-input-compatibility-v1/verified-v2/paused-continuous-zoom.gif",
+      "sha256": "82298b363fcc13b20b8ca72dd3b92827b88205bebb0fdeed3ad3168ec93601d2",
+      "bytes": 533740,
+      "width": 480,
+      "height": 308,
+      "sampled_frames": 26,
+      "archived_original_sha256": "923a20342ecb4bb81534d9ecedb4b60cefb9a7057cff887d59f18bb41dd4acc1",
+      "preview": {
+        "sources": [
+          "command-input-compatibility-v1/verified-v2/zoom-out-000.png",
+          "command-input-compatibility-v1/verified-v2/zoom-out-010.png",
+          "command-input-compatibility-v1/verified-v2/zoom-out-020.png",
+          "command-input-compatibility-v1/verified-v2/zoom-out-030.png",
+          "command-input-compatibility-v1/verified-v2/zoom-out-040.png",
+          "command-input-compatibility-v1/verified-v2/zoom-out-050.png",
+          "command-input-compatibility-v1/verified-v2/zoom-out-060.png",
+          "command-input-compatibility-v1/verified-v2/zoom-out-070.png",
+          "command-input-compatibility-v1/verified-v2/zoom-out-080.png",
+          "command-input-compatibility-v1/verified-v2/zoom-out-090.png",
+          "command-input-compatibility-v1/verified-v2/zoom-out-100.png",
+          "command-input-compatibility-v1/verified-v2/zoom-out-110.png",
+          "command-input-compatibility-v1/verified-v2/zoom-out-120.png",
+          "command-input-compatibility-v1/verified-v2/zoom-in-000.png",
+          "command-input-compatibility-v1/verified-v2/zoom-in-010.png",
+          "command-input-compatibility-v1/verified-v2/zoom-in-020.png",
+          "command-input-compatibility-v1/verified-v2/zoom-in-030.png",
+          "command-input-compatibility-v1/verified-v2/zoom-in-040.png",
+          "command-input-compatibility-v1/verified-v2/zoom-in-050.png",
+          "command-input-compatibility-v1/verified-v2/zoom-in-060.png",
+          "command-input-compatibility-v1/verified-v2/zoom-in-070.png",
+          "command-input-compatibility-v1/verified-v2/zoom-in-080.png",
+          "command-input-compatibility-v1/verified-v2/zoom-in-090.png",
+          "command-input-compatibility-v1/verified-v2/zoom-in-100.png",
+          "command-input-compatibility-v1/verified-v2/zoom-in-110.png",
+          "command-input-compatibility-v1/verified-v2/zoom-in-120.png"
+        ],
+        "width": 480,
+        "height": 308,
+        "frames": 26,
+        "palette_colors": 64,
+        "duration_ms": 17470,
+        "pixel_loss": "Resized and quantized preview; not a lossless replacement of the full recording.",
+        "displayed_frames_verified": true,
+        "bytes": 533740
+      }
+    },
+    {
+      "file": "separate-presences.png",
+      "archived_original": "command-input-compatibility-v1/verified-v2/09b-on-map-separate-counter-list.png",
+      "sha256": "d1a3ef599b76d956ea1e0da4bc9fbcd6c1477fd61c328c6105e399e4532fbd6d",
+      "bytes": 2121789,
+      "width": 2880,
+      "height": 1620,
+      "archived_original_sha256": "b52667a8a64c104380da58dc4726bfdcb08b27ec40a987f0a58a149fe082e0e4",
+      "losslessly_optimized_png": true,
+      "decoded_rgb_sha256": "124a8357a2dbd884d8cc0995e7e7f48cbbaf685c2b910e5100c1d023a57b90e8"
+    },
+    {
+      "file": "shared-members.png",
+      "archived_original": "command-input-compatibility-v1/verified-stack/step-00-access-open.png",
+      "sha256": "6a73062ccde43e65701d8906f5882267138a0ad4d41a905d81d6d8e53ec4ec16",
+      "bytes": 2182169,
+      "width": 2880,
+      "height": 1620,
+      "archived_original_sha256": "795919fae0aef6e3a1a4a970d334dd973220787a16f9107e69448aa978ccabc9",
+      "losslessly_optimized_png": true,
+      "decoded_rgb_sha256": "2806d37e95893a964056cf0aeb90626cb847edd3344f5ffe70a6ff6002816cb2"
+    }
+  ],
+  "raw_evidence_preserved": [
+    {
+      "path": "artifacts/command-input-compatibility-v1",
+      "files": 2166,
+      "bytes": 12877399073
+    },
+    {
+      "path": "artifacts/force-presentation-v1",
+      "files": 183,
+      "bytes": 220606522
+    },
+    {
+      "path": "artifacts/inspector-macro-totals-v1",
+      "files": 76,
+      "bytes": 49071634
+    }
+  ],
+  "limits": [
+    "Framework pointer input through production dispatch; no manual OS gestures.",
+    "Dense formations can overlap; explicit on-map access exposes distinct groups and locations.",
+    "Single-run debug timing includes probe/diagnostic overhead; input dispatch is not independently timed.",
+    "Presentation does not reduce authoritative simulation entities."
+  ]
+}

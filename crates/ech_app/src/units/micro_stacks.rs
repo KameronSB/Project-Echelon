@@ -12,10 +12,10 @@ use super::{CounterIdentityLabel, CounterLabelObstacle, CounterRegion};
 use crate::{
     combat::CombatVisibilityPolicy,
     counter_style::{
-        CounterAnchor, CounterContent, CounterSymbol, MAX_COMBAT_ROWS, STACK_GAP, TACTICAL_SIZE,
-        counter_size,
+        CounterAnchor, CounterContent, CounterLayout, CounterSymbol, MAX_COMBAT_ROWS, STACK_GAP,
+        TACTICAL_SIZE, counter_metrics, counter_size,
     },
-    selection::{MapSelection, PointerUiGeometryResolved, StackTrayState},
+    selection::{MapSelection, PointerUiGeometryResolved},
     session::SessionAppExt,
     simulation::{PresentationInvalidations, SimulationResource},
 };
@@ -104,11 +104,26 @@ pub(crate) struct GroupKey {
 }
 
 /// A visual group is a browse filter, never an order roster or a new formation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) struct StackFilter {
     pub(crate) coordinate: MicroHexCoord,
     faction: FactionId,
     group: Option<GroupKey>,
+    headquarters_only: bool,
+}
+
+impl StackFilter {
+    pub(crate) fn local(coordinate: MicroHexCoord, faction: FactionId) -> Self {
+        Self {
+            coordinate,
+            faction,
+            group: None,
+            headquarters_only: false,
+        }
+    }
+    pub(crate) fn faction(self) -> FactionId {
+        self.faction
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -372,10 +387,11 @@ impl MicroStackCache {
                 .values()
                 .flat_map(|groups| local_entries(groups))
                 .collect();
+            centre_local_entries(&mut self.entries);
             for entry in self
                 .entries
                 .iter_mut()
-                .filter(|entry| entry.filter.group.is_none())
+                .filter(|entry| entry.filter.group.is_none() && !entry.filter.headquarters_only)
             {
                 let mut activities = BTreeMap::<Activity, usize>::new();
                 let mut types = BTreeSet::new();
@@ -429,12 +445,51 @@ impl MicroStackCache {
             .filter(|(key, _)| {
                 key.coordinate == filter.coordinate
                     && key.faction == filter.faction
+                    && (!filter.headquarters_only || key.headquarters.is_some())
                     && filter.group.is_none_or(|group| **key == group)
             })
             .flat_map(|(_, group)| group.units.iter().copied())
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect()
+    }
+
+    /// Distinguishes exact browse keys when an on-map access list is rebuilt.
+    /// This reads cached groups only; projection does not call it.
+    pub(crate) fn access_label(&self, filter: StackFilter) -> String {
+        if let Some(key) = filter.group {
+            return self.groups.get(&key).map_or_else(
+                || "Unavailable group".to_owned(),
+                |group| {
+                    if let Some(id) = key.headquarters {
+                        format!("{} {}", group.text, id.value())
+                    } else {
+                        format!(
+                            "{} BN {} {}",
+                            group.units.len(),
+                            key.profile.label(),
+                            key.activity.label()
+                        )
+                    }
+                },
+            );
+        }
+        let mut hqs = 0;
+        let mut battalions = 0;
+        for (key, group) in &self.groups {
+            if key.coordinate == filter.coordinate && key.faction == filter.faction {
+                if key.headquarters.is_some() {
+                    hqs += group.units.len();
+                } else {
+                    battalions += group.units.len();
+                }
+            }
+        }
+        if filter.headquarters_only {
+            format!("{hqs} physical HQs")
+        } else {
+            format!("Whole hex: {battalions} BN / {hqs} HQ")
+        }
     }
 }
 
@@ -585,6 +640,9 @@ fn movement_activity(status: OrderStatus, source: MovementPlanSource) -> Activit
 
 #[derive(Default, Resource)]
 pub(crate) struct MicroCounterHover {
+    pub(crate) target: Option<StackFilter>,
+    pub(crate) rect: Option<Rect>,
+    pub(crate) generation: u64,
     pub(crate) unit: Option<UnitId>,
     pub(crate) description: String,
     pub(crate) group_summary: bool,
@@ -594,25 +652,92 @@ pub(crate) struct MicroCounterHover {
 #[derive(Default, Resource)]
 pub(crate) struct MicroCounterRegions {
     pub(crate) hqs: Vec<(Vec2, Vec2)>,
-    pub(crate) navigation: Option<(Vec2, Vec2)>,
+    pub(crate) stacks: Vec<LocalStackRegion>,
 }
 
+/// A real occupied faction/hex block; never a nearby screen-overlap group.
+#[derive(Clone, Debug)]
+pub(crate) struct LocalStackRegion {
+    pub(crate) filter: StackFilter,
+    pub(crate) rect: Rect,
+    pub(crate) anchor: Vec2,
+    pub(crate) members: usize,
+    pub(crate) headquarters: usize,
+}
+
+/// Opt-in evidence only: exact identity reconciliation without changing authority.
 #[derive(Default, Resource)]
-struct CrowdedStackNavigation {
-    next: usize,
+pub(crate) struct MicroCounterDiagnostics {
+    pub(crate) enabled: bool,
+    pub(crate) cached: BTreeSet<UnitId>,
+    pub(crate) eligible: BTreeSet<UnitId>,
+    pub(crate) published: BTreeSet<UnitId>,
+    pub(crate) offscreen: BTreeSet<UnitId>,
+    pub(crate) legacy_published: BTreeSet<UnitId>,
+    pub(crate) legacy_suppressed: BTreeSet<UnitId>,
+    pub(crate) counters: Vec<PublishedMicroCounter>,
+    pub(crate) projection_micros: u128,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct PublishedMicroCounter {
+    pub(crate) members: BTreeSet<UnitId>,
+    pub(crate) coordinate: MicroHexCoord,
+    pub(crate) rect: Rect,
+    pub(crate) anchor: Vec2,
+    pub(crate) offset: Vec2,
+    pub(crate) headquarters: Option<UnitId>,
+}
+
+#[derive(Default)]
+struct SelectionAppearance {
+    stamp: Option<(u64, Vec<UnitId>, u64)>,
+    selected: BTreeSet<StackFilter>,
+}
+
+impl SelectionAppearance {
+    fn refresh(
+        &mut self,
+        cache: &MicroStackCache,
+        selection: &MapSelection,
+        highlight: Option<&super::FormationHighlight>,
+    ) {
+        let stamp = (
+            cache.content_generation,
+            selection.units().iter().collect::<Vec<_>>(),
+            highlight.map_or(0, |h| h.rebuilds),
+        );
+        if self.stamp.as_ref() == Some(&stamp) {
+            return;
+        }
+        self.selected = cache
+            .entries
+            .iter()
+            .filter(|entry| {
+                entry.selected(selection)
+                    || highlight
+                        .is_some_and(|h| entry.members.iter().any(|id| h.units.contains(id)))
+            })
+            .map(|entry| entry.filter)
+            .collect();
+        self.stamp = Some(stamp);
+    }
 }
 
 #[derive(SystemParam)]
-struct CounterOverlayState<'w> {
+struct CounterOverlayState<'w, 's> {
     hover: ResMut<'w, MicroCounterHover>,
     regions: ResMut<'w, MicroCounterRegions>,
-    navigation: ResMut<'w, CrowdedStackNavigation>,
+    diagnostics: Option<ResMut<'w, MicroCounterDiagnostics>>,
+    highlight: Option<Res<'w, super::FormationHighlight>>,
+    appearance: Local<'s, SelectionAppearance>,
 }
 
+#[cfg(test)]
 fn inspect_counter(
     entry: &LocalEntry,
     selection: &mut MapSelection,
-    tray: &mut StackTrayState,
+    inspector: &mut crate::operational_ui::InspectorState,
     additive: bool,
 ) {
     selection.set_selected(Some(entry.filter.coordinate));
@@ -623,9 +748,10 @@ fn inspect_counter(
                 entry.filter.faction,
                 additive && entry.headquarters.is_none(),
             );
+            inspector.focus_unit();
         }
     } else {
-        tray.inspect_group(entry.filter);
+        inspector.focus_micro(entry.filter);
     }
 }
 
@@ -638,7 +764,9 @@ struct LocalEntry {
     members: BTreeSet<UnitId>,
     description: String,
     slot: usize,
+    offset: Vec2,
     headquarters: Option<UnitId>,
+    layout: CounterLayout,
 }
 
 impl LocalEntry {
@@ -659,13 +787,14 @@ pub(super) fn register(app: &mut App) {
     app.init_session_resource::<MicroStackCache>()
         .init_session_resource::<MicroCounterHover>()
         .init_session_resource::<MicroCounterRegions>()
-        .init_session_resource::<CrowdedStackNavigation>()
+        .init_session_resource::<MicroCounterDiagnostics>()
         .add_session_systems(
             PostUpdate,
             (refresh_cache, reconcile_counter_pool, project_counters)
                 .chain()
                 .after(crate::overview::OverviewResolved)
                 .after(bevy::camera::CameraUpdateSystems)
+                .after(bevy::transform::TransformSystems::Propagate)
                 .in_set(MicroCountersResolved)
                 .before(bevy::ui::UiSystems::Layout)
                 .in_set(PointerUiGeometryResolved),
@@ -687,7 +816,7 @@ fn refresh_cache(
 }
 
 /// Grow only after source-content changes, retaining widgets through every
-/// camera move. The extra slot belongs to overlapping-stack navigation.
+/// camera move. Capacity follows cached source entries without a fixed cap.
 fn reconcile_counter_pool(
     mut commands: Commands,
     cache: Res<MicroStackCache>,
@@ -699,15 +828,11 @@ fn reconcile_counter_pool(
     }
     *observed_generation = Some(cache.content_generation);
     let current = labels.iter().len();
-    let required = cache
-        .entries
-        .len()
-        .saturating_add(1)
-        .clamp(32, super::MAX_COUNTER_LABELS);
+    let required = cache.entries.len().max(32);
     if current >= required {
         return;
     }
-    let capacity = (required.div_ceil(16) * 16).min(super::MAX_COUNTER_LABELS);
+    let capacity = required.div_ceil(16) * 16;
     for slot in current..capacity {
         let entity = crate::counter_style::spawn_counter(&mut commands, TACTICAL_SIZE);
         commands.entity(entity).insert((
@@ -733,10 +858,15 @@ fn local_entries(groups: &[(GroupKey, &Group)]) -> Vec<LocalEntry> {
         .collect::<Vec<_>>();
     hqs.sort_by_key(|(key, _)| key.headquarters);
     let mut output = Vec::new();
-    for (slot, (key, group)) in combat.iter().take(MAX_COMBAT_ROWS).enumerate() {
+    let combat_limit = if hqs.is_empty() {
+        MAX_COMBAT_ROWS
+    } else {
+        MAX_COMBAT_ROWS - 1
+    };
+    for (slot, (key, group)) in combat.iter().take(combat_limit).enumerate() {
         output.push(group_entry(*key, group, slot));
     }
-    let remaining = &combat[combat.len().min(MAX_COMBAT_ROWS)..];
+    let remaining = &combat[combat.len().min(combat_limit)..];
     if let Some((key, _)) = remaining.first() {
         let members = remaining
             .iter()
@@ -745,12 +875,13 @@ fn local_entries(groups: &[(GroupKey, &Group)]) -> Vec<LocalEntry> {
         let battalions = members.len();
         let rows = remaining.len();
         output.push(LocalEntry {
-            filter: StackFilter { coordinate: key.coordinate, faction: key.faction, group: None },
+            filter: StackFilter::local(key.coordinate, key.faction),
             content: CounterContent {
                 faction: key.faction,
                 symbol: CounterType::Mixed.symbol(),
                 echelon: None,
-                count: format!("{battalions}B/{rows}R"),
+                supplement: String::new(),
+            count: format!("{battalions}B/{rows}R"),
                 activity: "+",
                 bars: None,
                 selected: false,
@@ -758,13 +889,59 @@ fn local_entries(groups: &[(GroupKey, &Group)]) -> Vec<LocalEntry> {
             members,
             description: format!("\nOverflow: {rows} hidden combat rows representing {battalions} Battalions.\nB = hidden Battalions; R = hidden rows.\nClick: browse this faction's complete local stack; select each unit explicitly."),
             slot: MAX_COMBAT_ROWS,
+            offset: Vec2::ZERO,
             headquarters: None,
+            layout: CounterLayout::default(),
         });
     }
-    for (slot, (key, group)) in hqs.iter().enumerate() {
-        output.push(group_entry(*key, group, slot));
+    if let Some((key, group)) = hqs.first() {
+        let mut entry = group_entry(*key, group, 0);
+        if hqs.len() > 1 {
+            entry.members = hqs
+                .iter()
+                .flat_map(|(_, group)| group.units.iter().copied())
+                .collect();
+            entry.headquarters = None;
+            entry.filter = StackFilter {
+                headquarters_only: true,
+                ..StackFilter::local(key.coordinate, key.faction)
+            };
+            entry.content.count = format!("{} HQ", hqs.len());
+            entry.content.activity = "";
+            entry.description = format!(
+                "{} physical HQs at ({}, {}).\nOpen the on-map list to select each HQ individually.",
+                hqs.len(),
+                key.coordinate.q(),
+                key.coordinate.r()
+            );
+        }
+        output.insert(0, entry);
     }
+    centre_local_entries(&mut output);
     output
+}
+
+/// One compact ordered block per faction and occupied microhex. The collapsed
+/// block has at most three 20px rows, with a 2px gap; expansion is separate UI.
+fn centre_local_entries(entries: &mut [LocalEntry]) {
+    let mut coordinates = BTreeMap::<_, Vec<usize>>::new();
+    for (index, entry) in entries.iter().enumerate() {
+        coordinates
+            .entry((entry.filter.coordinate, entry.filter.faction))
+            .or_default()
+            .push(index);
+    }
+    for indices in coordinates.values() {
+        let last = indices.len().saturating_sub(1);
+        for (index, slot) in indices.iter().enumerate() {
+            entries[*slot].layout = CounterLayout(last > 0);
+            entries[*slot].offset = Vec2::new(
+                0.0,
+                (index as f32 - last as f32 * 0.5)
+                    * (crate::counter_style::COMPACT_ROW_SIZE.y + STACK_GAP),
+            );
+        }
+    }
 }
 
 fn group_entry(key: GroupKey, group: &Group, slot: usize) -> LocalEntry {
@@ -773,11 +950,13 @@ fn group_entry(key: GroupKey, group: &Group, slot: usize) -> LocalEntry {
             coordinate: key.coordinate,
             faction: key.faction,
             group: Some(key),
+            headquarters_only: false,
         },
         content: CounterContent {
             faction: key.faction,
             symbol: key.profile.symbol(),
             echelon: group.echelon,
+            supplement: String::new(),
             count: group.text.clone(),
             activity: key.activity.mark(),
             bars: group.bars.map(|(strength, organisation)| {
@@ -791,13 +970,52 @@ fn group_entry(key: GroupKey, group: &Group, slot: usize) -> LocalEntry {
         members: group.units.clone(),
         description: group.description.clone(),
         slot,
+        offset: Vec2::ZERO,
         headquarters: key.headquarters,
+        layout: CounterLayout::default(),
     }
 }
 
 /// A bounded local slot is fixed relative to its map anchor. It never searches
 /// other stacks or clamps an off-screen anchor onto a viewport edge.
+#[cfg(test)]
 fn entry_rect(point: Vec2, entry: &LocalEntry, viewport: Vec2) -> Option<CounterRegion> {
+    projected_entry_rect(point, entry, viewport, entry.offset)
+}
+
+#[cfg(test)]
+fn projected_entry_rect(
+    point: Vec2,
+    entry: &LocalEntry,
+    viewport: Vec2,
+    offset: Vec2,
+) -> Option<CounterRegion> {
+    projected_entry_rect_layout(point, entry, viewport, offset, entry.layout)
+}
+
+fn projected_entry_rect_layout(
+    point: Vec2,
+    entry: &LocalEntry,
+    viewport: Vec2,
+    offset: Vec2,
+    layout: CounterLayout,
+) -> Option<CounterRegion> {
+    if !point.is_finite() || !point.cmpge(Vec2::ZERO).all() || !point.cmple(viewport).all() {
+        return None;
+    }
+    let size = counter_metrics(&entry.content, TACTICAL_SIZE, layout).size;
+    // Metrics include the root border and HQ tab/staff; the block is anchored
+    // independently from neighbouring screen-space overlaps.
+    let min = point + offset - size * 0.5;
+    let rect = CounterRegion {
+        min,
+        max: min + size,
+    };
+    (rect.max.cmpgt(Vec2::ZERO).all() && rect.min.cmplt(viewport).all()).then_some(rect)
+}
+
+/// Archived placement used solely by opt-in before/after diagnostics.
+fn legacy_entry_rect(point: Vec2, entry: &LocalEntry, viewport: Vec2) -> Option<CounterRegion> {
     if !point.is_finite() || !point.cmpge(Vec2::ZERO).all() || !point.cmple(viewport).all() {
         return None;
     }
@@ -823,28 +1041,28 @@ fn contains(rect: CounterRegion, point: Vec2) -> bool {
     point.cmpge(rect.min).all() && point.cmple(rect.max).all()
 }
 
+fn click_target(entry: &LocalEntry) -> Option<crate::selection::CounterClickTarget> {
+    if entry.members.len() == 1 && entry.filter.group.is_some() {
+        entry
+            .members
+            .first()
+            .copied()
+            .map(crate::selection::CounterClickTarget::Unit)
+    } else {
+        Some(crate::selection::CounterClickTarget::Stack(entry.filter))
+    }
+}
+
+#[cfg(test)]
 fn counter_click_allowed(mouse: &ButtonInput<MouseButton>) -> bool {
     mouse.just_pressed(MouseButton::Left)
         && !mouse.pressed(MouseButton::Middle)
         && !mouse.pressed(MouseButton::Right)
 }
 
-fn select_hq_formation(
-    formation: &ech_sim::FormationRecord,
-    toggle: bool,
-    state: &GameState,
-    selection: &mut crate::operational_ui::FormationSelection,
-) {
-    if toggle && crate::operational_ui::formation_is_corps_subordinate_candidate(formation) {
-        selection.toggle_corps_candidate(formation.id(), state.oob(), state.clock().elapsed());
-    } else {
-        selection.select(formation.id());
-    }
-}
-
 /// Choose fixed geographical slots without relocating a single counter.
 /// Selection and physical HQs win overlaps; published order remains stable.
-fn cull_overlaps(
+fn legacy_cull_overlaps(
     projected: &[(&LocalEntry, CounterRegion, Vec2)],
     selection: &MapSelection,
     panels: &[CounterRegion],
@@ -862,7 +1080,7 @@ fn cull_overlaps(
     let mut hidden = Vec::new();
     for index in priority {
         let rect = projected[index].1;
-        if visible.len() < super::MAX_COUNTER_LABELS.saturating_sub(1)
+        if visible.len() < 256_usize.saturating_sub(1)
             && !panels.iter().any(|panel| rect.overlaps(*panel))
             && !visible
                 .iter()
@@ -878,35 +1096,6 @@ fn cull_overlaps(
     (visible, hidden)
 }
 
-/// The navigation control is ordinary UI, explicitly separate from map anchors.
-/// Search only for its small free UI rectangle; map counters are never moved.
-fn navigation_rect(viewport: Vec2, blocked: &[CounterRegion]) -> Option<CounterRegion> {
-    let available = (viewport - TACTICAL_SIZE).max(Vec2::ZERO);
-    let anchors = [
-        Vec2::new(available.x * 0.5, 46.0),
-        Vec2::new(available.x * 0.5, (viewport.y - 130.0).max(0.0)),
-    ];
-    anchors
-        .into_iter()
-        .chain((0..=12).flat_map(|row| {
-            (0..=18).map(move |column| {
-                Vec2::new(
-                    available.x * column as f32 / 18.0,
-                    available.y * row as f32 / 12.0,
-                )
-            })
-        }))
-        .map(|min| CounterRegion {
-            min,
-            max: min + TACTICAL_SIZE,
-        })
-        .find(|rect| {
-            rect.min.cmpge(Vec2::ZERO).all()
-                && rect.max.cmple(viewport).all()
-                && !blocked.iter().any(|blocked| rect.overlaps(*blocked))
-        })
-}
-
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn project_counters(
     windows: Query<&Window, With<PrimaryWindow>>,
@@ -915,14 +1104,14 @@ fn project_counters(
     simulation: Res<SimulationResource>,
     cache: Res<MicroStackCache>,
     overview: Option<Res<crate::overview::Overview>>,
-    mouse: Res<ButtonInput<MouseButton>>,
-    keyboard: Option<Res<ButtonInput<KeyCode>>>,
+    gesture: crate::selection::SelectionGestureInput,
+    mut clicks: Local<crate::selection::CounterClickTracker>,
+    front_line_capture: Option<Res<crate::frontline::FrontLinePointerCapture>>,
     mut selection: ResMut<MapSelection>,
-    mut tray: ResMut<StackTrayState>,
     overlays: CounterOverlayState,
     mut input: ResMut<crate::ui_theme::UiInputCapture>,
     mut context: crate::selection::SelectionContext,
-    mut inspector: Option<ResMut<crate::operational_ui::InspectorState>>,
+    mut inspector: ResMut<crate::operational_ui::InspectorState>,
     surfaces: Query<
         (
             &ComputedNode,
@@ -938,6 +1127,7 @@ fn project_counters(
             )>,
             Without<CounterIdentityLabel>,
             Without<crate::macro_overview_ui::MacroCounter>,
+            Without<crate::formation_overview_ui::FormationCounter>,
         ),
     >,
     mut labels: Query<(
@@ -948,21 +1138,33 @@ fn project_counters(
         &mut BorderColor,
         &mut CounterAnchor,
         &mut GlobalZIndex,
+        &mut CounterLayout,
     )>,
 ) {
+    if let Some(overlaps) = context.overlaps.as_deref_mut() {
+        overlaps.publish(crate::overview::RepresentationLevel::Tactical, []);
+    }
     let CounterOverlayState {
         mut hover,
         mut regions,
-        mut navigation,
+        mut diagnostics,
+        highlight,
+        mut appearance,
     } = overlays;
+    appearance.refresh(&cache, &selection, highlight.as_deref());
+    let started = std::time::Instant::now();
+    let diagnostics = diagnostics.as_deref_mut().filter(|d| d.enabled);
+    hover.target = None;
+    hover.rect = None;
+    hover.generation = cache.content_generation;
     hover.unit = None;
     hover.description.clear();
     hover.group_summary = false;
     regions.hqs.clear();
-    regions.navigation = None;
+    regions.stacks.clear();
     let Some((window, (camera, transform))) = windows.single().ok().zip(cameras.single().ok())
     else {
-        for (_, _, mut node, mut visibility, _, _, _) in &mut labels {
+        for (_, _, mut node, mut visibility, _, _, _, _) in &mut labels {
             visibility.set_if_neq(Visibility::Hidden);
             if node.display != Display::None {
                 node.display = Display::None;
@@ -1018,106 +1220,143 @@ fn project_counters(
             .any(|region| contains(*region, cursor))
     });
     let macro_view = overview.as_deref().is_some_and(|overview| overview.enabled);
+    let formation_view = overview
+        .as_deref()
+        .is_some_and(|overview| overview.formations());
     let mut projected = Vec::new();
+    let mut legacy_projected = Vec::new();
+    let mut eligible = BTreeSet::new();
     for entry in &cache.entries {
-        if macro_view && entry.headquarters.is_none() {
+        if macro_view || formation_view && entry.content.symbol != CounterSymbol::Headquarters {
             continue;
         }
-        let world = if let Some(id) = entry.headquarters {
-            simulation
-                .unit(id)
+        if diagnostics.is_some() {
+            eligible.extend(entry.members.iter().copied());
+        }
+        let world = simulation.tile(entry.filter.coordinate).map(|tile| {
+            let center = crate::map_layout::micro_hex_center_xz(entry.filter.coordinate);
+            Vec3::new(
+                center.x,
+                crate::terrain::elevation_to_world_height(tile.elevation()),
+                center.y,
+            )
+        });
+        if diagnostics.is_some() {
+            let legacy_world = entry
+                .headquarters
+                .and_then(|id| simulation.unit(id))
                 .and_then(|unit| super::unit_world_position(unit, simulation.state()))
-        } else {
-            simulation.tile(entry.filter.coordinate).map(|tile| {
-                let center = crate::map_layout::micro_hex_center_xz(entry.filter.coordinate);
-                Vec3::new(
-                    center.x,
-                    crate::terrain::elevation_to_world_height(tile.elevation()) + 0.7,
-                    center.y,
-                )
-            })
-        };
+                .or_else(|| world.map(|point| point + Vec3::Y * 0.7));
+            if let Some(point) = legacy_world
+                .and_then(|world| camera.world_to_viewport(transform, world).ok())
+                .and_then(|point| ui.screen_to_ui(point))
+                && let Some(mut rect) = legacy_entry_rect(point - viewport_origin, entry, viewport)
+            {
+                rect.min += viewport_origin;
+                rect.max += viewport_origin;
+                legacy_projected.push((entry, rect, point));
+            }
+        }
         let Some(point) = world
             .and_then(|world| camera.world_to_viewport(transform, world).ok())
             .and_then(|point| ui.screen_to_ui(point))
         else {
             continue;
         };
-        if let Some(mut rect) = entry_rect(point - viewport_origin, entry, viewport) {
+        let layout = CounterLayout(entry.layout.0 && !formation_view);
+        let offset = if formation_view {
+            Vec2::ZERO
+        } else {
+            entry.offset
+        };
+        if let Some(mut rect) =
+            projected_entry_rect_layout(point - viewport_origin, entry, viewport, offset, layout)
+        {
             rect.min += viewport_origin;
             rect.max += viewport_origin;
             projected.push((entry, rect, point));
         }
     }
-    let (visible, hidden) = cull_overlaps(&projected, &selection, &surface_regions);
-    let mut suppressed = BTreeMap::new();
-    for index in &hidden {
-        let entry = projected[*index].0;
-        suppressed
-            .entry((entry.filter.coordinate, entry.filter.faction))
-            .or_insert(entry);
+    if let Some(diagnostics) = diagnostics {
+        diagnostics.cached = cache
+            .entries
+            .iter()
+            .flat_map(|e| e.members.iter().copied())
+            .collect();
+        diagnostics.eligible = eligible;
+        diagnostics.published = projected
+            .iter()
+            .flat_map(|(e, _, _)| e.members.iter().copied())
+            .collect();
+        diagnostics.offscreen = diagnostics
+            .eligible
+            .difference(&diagnostics.published)
+            .copied()
+            .collect();
+        diagnostics.counters = projected
+            .iter()
+            .map(|(e, r, p)| PublishedMicroCounter {
+                members: e.members.clone(),
+                coordinate: e.filter.coordinate,
+                rect: Rect::from_corners(r.min, r.max),
+                anchor: *p,
+                offset: (r.min + r.max) * 0.5 - *p,
+                headquarters: e.headquarters,
+            })
+            .collect();
+        let (visible, hidden) =
+            legacy_cull_overlaps(&legacy_projected, &selection, &surface_regions);
+        diagnostics.legacy_published = visible
+            .iter()
+            .flat_map(|i| legacy_projected[*i].0.members.iter().copied())
+            .collect();
+        diagnostics.legacy_suppressed = hidden
+            .iter()
+            .flat_map(|i| legacy_projected[*i].0.members.iter().copied())
+            .collect();
+        diagnostics.projection_micros = started.elapsed().as_micros();
     }
-    let mut accepted = visible
-        .iter()
-        .map(|index| projected[*index])
-        .collect::<Vec<_>>();
-    for (entry, rect, _) in &accepted {
-        if entry.headquarters.is_some() {
+    if let Some(overlaps) = context.overlaps.as_deref_mut() {
+        overlaps.publish(
+            crate::overview::RepresentationLevel::Tactical,
+            projected.iter().map(|(entry, rect, _)| {
+                (
+                    crate::operational_ui::LocalInspection::Micro(entry.filter),
+                    Rect::from_corners(rect.min, rect.max),
+                )
+            }),
+        );
+    }
+    // Panel bounds block pointer input only. Optional labels and neighbouring
+    // faces cannot erase an eligible group's representation.
+    let mut local_blocks = BTreeMap::<_, LocalStackRegion>::new();
+    for (entry, rect, anchor) in &projected {
+        let hq = entry.content.symbol == CounterSymbol::Headquarters;
+        if hq {
             regions.hqs.push((rect.min, rect.max));
         }
-    }
-    let mut navigation_entry = None;
-    let mut navigation_placement = None;
-    if !suppressed.is_empty() {
-        let target = suppressed
-            .values()
-            .nth(navigation.next % suppressed.len())
-            .copied();
-        let mut blocked = surface_regions.clone();
-        blocked.extend(accepted.iter().map(|(_, rect, _)| *rect));
-        if let (Some(target), Some(rect)) = (target, navigation_rect(ui.logical_size(), &blocked)) {
-            navigation_entry = Some(LocalEntry {
-                filter: StackFilter {
-                    group: None,
-                    ..target.filter
-                },
-                content: CounterContent {
-                    faction: target.filter.faction,
-                    symbol: CounterSymbol::Mixed,
-                    echelon: None,
-                    count: format!("{} stacks", suppressed.len()),
-                    activity: "Browse",
-                    bars: None,
-                    selected: false,
-                },
-                members: target.members.clone(),
-                description: format!(
-                    "\n{} local stacks have overlapping counters.\nBrowse {}/{}: ({},{}) side {}.\nEach click opens the next complete local stack.\nCounters keep their map positions; this is a browser control.",
-                    suppressed.len(),
-                    navigation.next % suppressed.len() + 1,
-                    suppressed.len(),
-                    target.filter.coordinate.q(),
-                    target.filter.coordinate.r(),
-                    target.filter.faction
-                ),
-                slot: 0,
-                headquarters: None,
+        let block = local_blocks
+            .entry((entry.filter.coordinate, entry.filter.faction))
+            .or_insert_with(|| LocalStackRegion {
+                filter: StackFilter::local(entry.filter.coordinate, entry.filter.faction),
+                rect: Rect::from_corners(rect.min, rect.max),
+                anchor: *anchor,
+                members: 0,
+                headquarters: 0,
             });
-            navigation_placement = Some(rect);
-            regions.navigation = Some((rect.min, rect.max));
+        block.rect.min = block.rect.min.min(rect.min);
+        block.rect.max = block.rect.max.max(rect.max);
+        block.members += entry.members.len();
+        if hq {
+            block.headquarters += entry.members.len();
         }
     }
-    let navigation_slot = accepted.len();
-    if let (Some(entry), Some(rect)) = (navigation_entry.as_ref(), navigation_placement) {
-        accepted.push((entry, rect, rect.min));
-    }
-    let projected = accepted;
+    regions.stacks.extend(local_blocks.into_values());
     let panel_hovered = surface_hovered
         || context
             .combat
             .as_deref()
-            .is_some_and(|battle| battle.contains_pointer(window.cursor_position(), ui))
-        || tray.blocks_map_pointer(window.cursor_position(), ui);
+            .is_some_and(|battle| battle.contains_pointer(window.cursor_position(), ui));
     // Later stable slots draw on top. Exactly the same current-frame rectangle
     // supplies deterministic hit priority, including counter overlaps.
     let hovered = (!panel_hovered)
@@ -1125,12 +1364,37 @@ fn project_counters(
             cursor.and_then(|cursor| {
                 projected
                     .iter()
-                    .rposition(|(_, rect, _)| contains(*rect, cursor))
+                    .enumerate()
+                    .filter(|(_, (_, rect, _))| contains(*rect, cursor))
+                    .max_by_key(|(index, (entry, _, _))| {
+                        (entry.content.symbol == CounterSymbol::Headquarters, *index)
+                    })
+                    .map(|(index, _)| index)
             })
         })
         .flatten();
-    for (slot, mut content, mut node, mut visibility, mut border, mut anchor, mut z_index) in
-        &mut labels
+    let target = hovered
+        .and_then(|index| projected.get(index))
+        .and_then(|(entry, _, _)| click_target(entry));
+    let click = if front_line_capture
+        .as_deref()
+        .is_some_and(|capture| capture.blocks_map_pointer())
+    {
+        clicks.cancel();
+        None
+    } else {
+        gesture.observe(&mut clicks, target)
+    };
+    for (
+        slot,
+        mut content,
+        mut node,
+        mut visibility,
+        mut border,
+        mut anchor,
+        mut z_index,
+        mut layout,
+    ) in &mut labels
     {
         let Some((entry, rect, point)) = projected.get(slot.0) else {
             visibility.set_if_neq(Visibility::Hidden);
@@ -1139,10 +1403,10 @@ fn project_counters(
             }
             continue;
         };
-        let is_navigation = navigation_entry.is_some() && slot.0 == navigation_slot;
-        anchor.set_if_neq(CounterAnchor((!is_navigation).then_some(*point - rect.min)));
+        anchor.set_if_neq(CounterAnchor(Some(*point - rect.min)));
+        layout.set_if_neq(CounterLayout(entry.layout.0 && !formation_view));
         z_index.set_if_neq(GlobalZIndex(
-            if entry.headquarters.is_some() || is_navigation {
+            if entry.content.symbol == CounterSymbol::Headquarters {
                 14
             } else {
                 8
@@ -1151,7 +1415,7 @@ fn project_counters(
         if node.display != Display::Flex {
             node.display = Display::Flex;
         }
-        let selected = entry.selected(&selection);
+        let selected = appearance.selected.contains(&entry.filter);
         if !content.same_summary(&entry.content) {
             *content = entry.content.clone();
             content.selected = selected;
@@ -1170,54 +1434,50 @@ fn project_counters(
         )));
         visibility.set_if_neq(Visibility::Visible);
         if over {
+            hover.target = Some(entry.filter);
+            hover.rect = Some(Rect::from_corners(rect.min, rect.max));
             hover.unit = entry.first(&selection);
             hover.description.clone_from(&entry.description);
             hover.group_summary = entry.headquarters.is_none()
                 && (entry.members.len() > 1 || entry.filter.group.is_none());
             input.capture_pointer();
-            if counter_click_allowed(&mouse) {
-                let additive = keyboard.as_deref().is_some_and(|keys| {
-                    keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight)
-                });
-                inspect_counter(entry, &mut selection, &mut tray, additive);
-                if is_navigation {
-                    navigation.next = navigation.next.wrapping_add(1);
+            if let Some(click) = click {
+                if let Some(overlaps) = context.overlaps.as_deref_mut() {
+                    overlaps.request(crate::operational_ui::LocalInspection::Micro(entry.filter));
                 }
-                if entry.members.len() == 1
-                    && entry.filter.group.is_some()
-                    && let Some(id) = entry.members.first().copied()
+                let formation = entry
+                    .headquarters
+                    .and_then(|id| crate::selection::formation_for_hq(&simulation, id));
+                let policy = cache.stamp.map(|stamp| stamp.policy).unwrap_or_default();
+                if click.click == crate::selection::CounterClick::Double
+                    && let Some(formation) = formation
+                    && context.select_formation(
+                        formation,
+                        &simulation,
+                        policy,
+                        &mut inspector,
+                        false,
+                    )
                 {
-                    if let Some(formation) = simulation
-                        .state()
-                        .oob()
-                        .hq_formation_for_unit(id)
-                        .filter(|formation| formation.is_active())
-                    {
-                        if let Some(formations) = context.formations.as_deref_mut() {
-                            let toggle = keyboard.as_deref().is_some_and(|keys| {
-                                keys.pressed(KeyCode::ControlLeft)
-                                    || keys.pressed(KeyCode::ControlRight)
-                            });
-                            select_hq_formation(formation, toggle, simulation.state(), formations);
-                        }
-                        if let Some(inspector) = inspector.as_deref_mut() {
-                            inspector.focus_formation();
-                        }
-                        let preserve_front_line =
-                            context.front_line.as_deref().is_some_and(|tool| {
-                                crate::frontline::selected_front_line_accepts_formation(
-                                    tool,
-                                    simulation.state(),
-                                    formation.id(),
-                                )
-                            });
-                        context.activate_hq_selection(preserve_front_line);
-                    } else {
-                        if let Some(inspector) = inspector.as_deref_mut() {
-                            inspector.focus_unit();
-                        }
-                        context.activate_unit_selection(!selection.units().is_empty());
+                    continue;
+                }
+                if entry.members.len() == 1 && entry.filter.group.is_some() {
+                    if let Some(id) = entry.members.first() {
+                        context.select_physical_unit(
+                            *id,
+                            &simulation,
+                            policy,
+                            &mut selection,
+                            &mut inspector,
+                            click
+                                .modifiers
+                                .counter_unit_action(entry.headquarters.is_some()),
+                        );
                     }
+                } else {
+                    selection.set_selected(Some(entry.filter.coordinate));
+                    inspector.focus_micro(entry.filter);
+                    context.activate_inspection();
                 }
             }
         }
@@ -1482,6 +1742,61 @@ mod tests {
     }
 
     #[test]
+    fn micro_stack_real_occupancy_groups_shared_battalions_without_creating_hqs() {
+        let (mut state, _, _) = super::super::tests::presentation_combat_state();
+        let coord = state
+            .map()
+            .iter()
+            .map(|tile| tile.coordinate())
+            .find(|coord| state.occupants_at(*coord).is_empty())
+            .unwrap();
+        let ids = [UnitId::new(91), UnitId::new(92)];
+        for id in ids {
+            state
+                .insert_unit(Unit::new(
+                    id,
+                    FactionId::SideA,
+                    "Shared Battalion",
+                    coord,
+                    MovementProfile::ProvisionalGround,
+                ))
+                .unwrap();
+        }
+        let before = state.clone();
+        let mut cache = MicroStackCache::default();
+        refresh(&mut cache, &state);
+        let entries = cache
+            .entries
+            .iter()
+            .filter(|e| e.filter.coordinate == coord)
+            .collect::<Vec<_>>();
+        let represented = entries
+            .iter()
+            .flat_map(|e| e.members.iter().copied())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            represented,
+            state.occupants_at(coord).iter().copied().collect()
+        );
+        assert!(entries.iter().any(|e| e.members.len() >= 2));
+        assert!(entries.iter().all(|e| e.headquarters.is_none()));
+        let entry = entries
+            .iter()
+            .find(|e| e.members.contains(&ids[0]))
+            .unwrap();
+        let mut selection = MapSelection::default();
+        let mut inspector = crate::operational_ui::InspectorState::default();
+        inspect_counter(entry, &mut selection, &mut inspector, false);
+        assert_eq!(selection.selected(), Some(coord));
+        assert!(selection.units().is_empty());
+        assert_eq!(
+            inspector.focus(),
+            crate::operational_ui::InspectorFocus::Local
+        );
+        assert_eq!(state, before);
+    }
+
+    #[test]
     fn micro_stack_hq_visibility_removal_and_idle_projection_are_read_only() {
         let (mut state, _, _) = super::super::tests::presentation_combat_state();
         let hq = Unit::new_with_role(
@@ -1643,6 +1958,165 @@ mod tests {
     }
 
     #[test]
+    fn micro_stack_actual_shared_hqs_and_battalions_have_one_bounded_partition() {
+        for faction in [FactionId::SideA, FactionId::SideB] {
+            for (hq_count, bn_count) in [(1, 1), (1, 3), (2, 2), (3, 1)] {
+                let simulation = SimulationResource::provisional();
+                let mut state = GameState::new(simulation.state().map().clone());
+                let coordinate = MicroHexCoord::new(-1, -1);
+                let hqs = (0..hq_count)
+                    .map(|n| UnitId::new(90001 + n))
+                    .collect::<Vec<_>>();
+                let bns = (0..bn_count)
+                    .map(|n| UnitId::new(90101 + n))
+                    .collect::<Vec<_>>();
+                for &id in &hqs {
+                    state
+                        .insert_unit(Unit::new_with_role(
+                            id,
+                            faction,
+                            "Physical fixture HQ",
+                            coordinate,
+                            MovementProfile::ProvisionalGround,
+                            UnitRole::Headquarters,
+                        ))
+                        .unwrap();
+                }
+                for &id in &bns {
+                    state
+                        .insert_unit(Unit::new(
+                            id,
+                            faction,
+                            "Fixture Battalion",
+                            coordinate,
+                            MovementProfile::ProvisionalGround,
+                        ))
+                        .unwrap();
+                }
+                if bn_count == 3 {
+                    let neighbours = coordinate.checked_neighbours().unwrap();
+                    state
+                        .insert_unit(Unit::new(
+                            UnitId::new(90200),
+                            faction.opposite(),
+                            "Fixture defender",
+                            neighbours[0],
+                            MovementProfile::ProvisionalGround,
+                        ))
+                        .unwrap();
+                    state.apply_command(&GameCommand::IssueAttackOrder {
+                        attacker_ids: vec![bns[0]],
+                        target: neighbours[0],
+                    });
+                    state.apply_command(&GameCommand::ReplaceMovementPlan {
+                        unit_id: bns[1],
+                        destination: neighbours[3],
+                    });
+                }
+                let before = state.clone();
+                let mut cache = MicroStackCache::default();
+                refresh(&mut cache, &state);
+                let entries = cache
+                    .entries
+                    .iter()
+                    .filter(|entry| {
+                        entry.filter.coordinate == coordinate && entry.filter.faction == faction
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(entries.len(), if bn_count == 3 { 3 } else { 2 });
+                if hq_count > 1 {
+                    assert_eq!(entries[0].content.count, format!("{hq_count} HQ"));
+                }
+                assert_eq!(cache.members(entries[0].filter), hqs);
+                assert_eq!(
+                    cache.access_label(StackFilter::local(coordinate, faction)),
+                    format!("Whole hex: {bn_count} BN / {hq_count} HQ")
+                );
+                assert_ne!(
+                    cache.access_label(entries[0].filter),
+                    cache.access_label(entries[1].filter)
+                );
+                if hq_count > 1 {
+                    assert_eq!(
+                        cache.access_label(entries[0].filter),
+                        format!("{hq_count} physical HQs")
+                    );
+                }
+                if bn_count == 3 {
+                    assert_eq!(cache.facts[&bns[0]].key.activity, Activity::Attacking);
+                    assert_eq!(cache.facts[&bns[1]].key.activity, Activity::Moving);
+                    assert_eq!(cache.facts[&bns[2]].key.activity, Activity::Holding);
+                    assert_eq!(entries[2].content.count, "2B/2R");
+                    assert_eq!(entries[2].members, BTreeSet::from([bns[1], bns[2]]));
+                } else {
+                    assert_eq!(cache.members(entries[1].filter), bns);
+                }
+                assert_eq!(
+                    entries
+                        .iter()
+                        .flat_map(|entry| entry.members.iter().copied())
+                        .collect::<BTreeSet<_>>(),
+                    state.occupants_at(coordinate).iter().copied().collect()
+                );
+                let anchor = Vec2::new(500., 400.);
+                let rects = entries
+                    .iter()
+                    .map(|entry| entry_rect(anchor, entry, Vec2::splat(1000.)).unwrap())
+                    .collect::<Vec<_>>();
+                assert!(rects.windows(2).all(|pair| !pair[0].overlaps(pair[1])));
+                assert_eq!(
+                    rects.last().unwrap().max.y - rects[0].min.y,
+                    if bn_count == 3 { 64. } else { 42. }
+                );
+                let generation = cache.content_generation;
+                for _ in 0..20 {
+                    cache.refresh(
+                        &state,
+                        CombatVisibilityPolicy::default(),
+                        &BTreeSet::new(),
+                        false,
+                    );
+                    assert_eq!(cache.last_source_visits, 0);
+                }
+                assert_eq!(cache.content_generation, generation);
+                assert_eq!(state, before);
+            }
+        }
+    }
+
+    #[test]
+    fn micro_stack_faction_and_neighbour_keys_never_change_each_others_layout() {
+        let coordinate = MicroHexCoord::new(-7, -2);
+        let groups = fixture_groups(coordinate);
+        let mut entries = local_entries(
+            &groups
+                .iter()
+                .map(|(key, group)| (*key, group))
+                .collect::<Vec<_>>(),
+        );
+        let original = entries.clone();
+        let mut others = original.clone();
+        for entry in &mut others {
+            entry.filter.faction = FactionId::SideB;
+        }
+        entries.extend(others);
+        let mut neighbour = group_entry(groups[0].0, &groups[0].1, 0);
+        neighbour.filter.coordinate = MicroHexCoord::new(-6, -2);
+        entries.push(neighbour);
+        centre_local_entries(&mut entries);
+        assert_eq!(&entries[..original.len()], original.as_slice());
+        assert_eq!(entries.last().unwrap().offset, Vec2::ZERO);
+        assert!(!entries.last().unwrap().layout.0);
+        let anchor = Vec2::new(500., 400.);
+        let rects = original
+            .iter()
+            .map(|entry| entry_rect(anchor, entry, Vec2::splat(1000.)).unwrap())
+            .collect::<Vec<_>>();
+        assert!(rects.windows(2).all(|pair| !pair[0].overlaps(pair[1])));
+        assert!(rects.last().unwrap().max.y - rects[0].min.y <= 64.);
+    }
+
+    #[test]
     fn micro_stack_local_overflow_keeps_stable_order_and_selection_discoverable() {
         let coordinate = MicroHexCoord::new(-7, -2);
         let groups = fixture_groups(coordinate);
@@ -1658,19 +2132,25 @@ mod tests {
             entries[1].filter.group.unwrap().activity,
             Activity::Withdrawing
         );
-        assert_eq!(
-            entries[2].filter.group.unwrap().activity,
-            Activity::Defending
-        );
-        assert_eq!(entries[3].content.count, "2B/2R");
-        assert!(entries[3].filter.group.is_none());
+        assert_eq!(entries[2].content.count, "3B/3R");
+        assert!(entries[2].filter.group.is_none());
         let mut selection = MapSelection::default();
         selection.select_unit(UnitId::new(1), FactionId::SideA, false);
         assert!(!entries[0].selected(&selection));
-        assert!(entries[3].selected(&selection));
+        assert!(entries[2].selected(&selection));
         let before = entries.clone();
-        let mut tray = StackTrayState::default();
-        inspect_counter(&entries[3], &mut selection, &mut tray, false);
+        let mut inspector = crate::operational_ui::InspectorState::default();
+        inspect_counter(&entries[2], &mut selection, &mut inspector, false);
+        assert_eq!(
+            inspector.local_inspection(),
+            Some(crate::operational_ui::LocalInspection::Micro(
+                entries[2].filter
+            ))
+        );
+        assert_eq!(
+            inspector.focus(),
+            crate::operational_ui::InspectorFocus::Local
+        );
         assert_eq!(selection.selected_unit(), Some(UnitId::new(1)));
         assert_eq!(entries, before, "selection cannot reorder counter rows");
         assert_eq!(
@@ -1686,7 +2166,7 @@ mod tests {
             ..default()
         };
         assert_eq!(
-            cache.members(entries[3].filter),
+            cache.members(entries[2].filter),
             (1..=5).map(UnitId::new).collect::<Vec<_>>()
         );
     }
@@ -1713,10 +2193,9 @@ mod tests {
         );
         assert!(entry_rect(Vec2::new(-1.0, 300.0), &entries[0], viewport).is_none());
         assert!(entry_rect(Vec2::splat(f32::NAN), &entries[0], viewport).is_none());
-        assert_eq!(
-            entry_rect(Vec2::new(1.0, 300.0), &entries[0], viewport),
-            None,
-            "a fully off-screen slot is culled, never pulled onto the edge"
+        assert!(
+            entry_rect(Vec2::new(1.0, 300.0), &entries[0], viewport).is_some(),
+            "partially visible faces are retained without clamping"
         );
     }
 
@@ -1905,7 +2384,7 @@ mod tests {
                 .unwrap()
                 .content
                 .count,
-            "2"
+            "2B/1R"
         );
         assert_eq!(
             entries
@@ -1918,6 +2397,64 @@ mod tests {
     }
 
     #[test]
+    fn physical_hq_double_click_survives_activity_and_retained_slot_regrouping() {
+        let id = UnitId::new(90);
+        let make = |activity, slot| {
+            let key = GroupKey {
+                coordinate: MicroHexCoord::new(-7, -2),
+                faction: FactionId::SideA,
+                profile: CounterType::Headquarters,
+                activity,
+                headquarters: Some(id),
+            };
+            group_entry(
+                key,
+                &Group {
+                    units: BTreeSet::from([id]),
+                    ..default()
+                },
+                slot,
+            )
+        };
+        let before = make(Activity::Holding, 0);
+        let regrouped = make(Activity::Moving, 7);
+        assert_ne!(before.filter, regrouped.filter);
+        assert_eq!(click_target(&before), click_target(&regrouped));
+        let mut clicks = crate::selection::CounterClickTracker::default();
+        let mut mouse = ButtonInput::<MouseButton>::default();
+        for (index, expected) in [
+            crate::selection::CounterClick::Single,
+            crate::selection::CounterClick::Double,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            mouse.clear();
+            mouse.press(MouseButton::Left);
+            assert_eq!(
+                clicks.observe(
+                    &mouse,
+                    click_target(&before),
+                    Some(Vec2::ZERO),
+                    index as f64 * 0.1
+                ),
+                None
+            );
+            mouse.clear();
+            mouse.release(MouseButton::Left);
+            assert_eq!(
+                clicks.observe(
+                    &mouse,
+                    click_target(&regrouped),
+                    Some(Vec2::ZERO),
+                    index as f64 * 0.1 + 0.02
+                ),
+                Some(expected)
+            );
+        }
+    }
+
+    #[test]
     fn micro_stack_singletons_select_stable_identity_without_expanding_groups() {
         let groups = fixture_groups(MicroHexCoord::new(-7, -2));
         let entries = local_entries(
@@ -1927,10 +2464,14 @@ mod tests {
                 .collect::<Vec<_>>(),
         );
         let mut selection = MapSelection::default();
-        let mut tray = StackTrayState::default();
-        inspect_counter(&entries[0], &mut selection, &mut tray, false);
+        let mut inspector = crate::operational_ui::InspectorState::default();
+        inspect_counter(&entries[0], &mut selection, &mut inspector, false);
         assert_eq!(selection.selected_unit(), Some(UnitId::new(5)));
-        inspect_counter(&entries[1], &mut selection, &mut tray, true);
+        assert_eq!(
+            inspector.focus(),
+            crate::operational_ui::InspectorFocus::Unit
+        );
+        inspect_counter(&entries[1], &mut selection, &mut inspector, true);
         assert!(selection.units().contains(UnitId::new(4)));
         assert!(selection.units().contains(UnitId::new(5)));
     }
@@ -1961,39 +2502,51 @@ mod tests {
                 .map(|(key, group)| (*key, group))
                 .collect::<Vec<_>>(),
         );
-        assert_eq!(entries.len(), MAX_COMBAT_ROWS + 1 + 2);
+        assert_eq!(entries.len(), 3);
         let hqs = entries
             .iter()
-            .filter(|entry| entry.headquarters.is_some())
+            .filter(|entry| entry.content.symbol == CounterSymbol::Headquarters)
             .collect::<Vec<_>>();
         assert_eq!(
-            hqs.iter()
-                .map(|entry| entry.headquarters.unwrap())
-                .collect::<Vec<_>>(),
-            vec![UnitId::new(90), UnitId::new(91)]
+            hqs[0].members,
+            BTreeSet::from([UnitId::new(90), UnitId::new(91)])
         );
         assert!(
             hqs.iter()
-                .all(|entry| entry.members.len() == 1 && entry.content.bars.is_none())
+                .all(|entry| entry.headquarters.is_none() && entry.content.bars.is_none())
         );
         let mut selection = MapSelection::default();
         selection.select_unit(UnitId::new(1), FactionId::SideA, false);
-        inspect_counter(hqs[0], &mut selection, &mut StackTrayState::default(), true);
-        assert_eq!(selection.selected_unit(), Some(UnitId::new(90)));
+        inspect_counter(
+            hqs[0],
+            &mut selection,
+            &mut crate::operational_ui::InspectorState::default(),
+            true,
+        );
+        assert_eq!(selection.selected_unit(), Some(UnitId::new(1)));
         assert_eq!(
             selection.units().len(),
             1,
-            "physical HQ click retains its own identity even with Shift held"
+            "HQ multiplicity row is explicit browsing, never an arbitrary HQ selection"
         );
         assert_eq!(
             entries
                 .iter()
-                .filter(|entry| entry.headquarters.is_none())
+                .filter(|entry| entry.content.symbol != CounterSymbol::Headquarters)
                 .map(|entry| entry.members.len())
                 .sum::<usize>(),
             5
         );
-        assert_eq!(entries[3].content.count, "2B/2R");
+        assert_eq!(entries[0].content.count, "2 HQ");
+        assert_eq!(entries[2].content.count, "4B/4R");
+        let cache = MicroStackCache {
+            groups: groups.into_iter().collect(),
+            ..default()
+        };
+        assert_eq!(
+            cache.members(entries[0].filter),
+            vec![UnitId::new(90), UnitId::new(91)]
+        );
     }
 
     #[test]
@@ -2005,11 +2558,10 @@ mod tests {
         app.init_resource::<MicroStackCache>();
         app.init_resource::<MicroCounterHover>();
         app.init_resource::<MicroCounterRegions>();
-        app.init_resource::<CrowdedStackNavigation>();
         app.init_resource::<crate::ui_theme::UiInputCapture>();
         app.init_resource::<crate::ui_theme::OperationalUiTheme>();
         app.init_resource::<MapSelection>();
-        app.init_resource::<StackTrayState>();
+        app.init_resource::<crate::operational_ui::InspectorState>();
         app.init_resource::<crate::combat::CombatPanelState>();
         app.init_resource::<ButtonInput<MouseButton>>();
         app.insert_resource(crate::overview::Overview {
@@ -2021,6 +2573,7 @@ mod tests {
             .spawn((
                 CounterIdentityLabel(0),
                 CounterContent::default(),
+                CounterLayout::default(),
                 CounterAnchor::default(),
                 GlobalZIndex(8),
                 Node::default(),
@@ -2085,7 +2638,7 @@ mod tests {
     }
 
     #[test]
-    fn micro_stack_overlap_culling_preserves_slots_and_prioritises_selected_then_hq() {
+    fn micro_stack_reproduces_legacy_overlap_disappearance_by_unit_identity() {
         let groups = fixture_groups(MicroHexCoord::new(-7, -2));
         let entries = local_entries(
             &groups
@@ -2110,8 +2663,21 @@ mod tests {
             (&entries[1], separate, Vec2::ZERO),
         ];
         let mut selection = MapSelection::default();
+        let all = projected
+            .iter()
+            .flat_map(|(entry, _, _)| entry.members.iter().copied())
+            .collect::<BTreeSet<_>>();
+        let (old_visible, _) = legacy_cull_overlaps(&projected, &selection, &[]);
+        let old_ids = old_visible
+            .iter()
+            .flat_map(|i| projected[*i].0.members.iter().copied())
+            .collect::<BTreeSet<_>>();
+        assert!(
+            !all.difference(&old_ids).collect::<Vec<_>>().is_empty(),
+            "legacy overlap loses UnitIds, not only widgets"
+        );
         assert_eq!(
-            cull_overlaps(&projected, &selection, &[]),
+            legacy_cull_overlaps(&projected, &selection, &[]),
             (vec![1, 2], vec![0])
         );
         selection.select_unit(
@@ -2120,11 +2686,11 @@ mod tests {
             false,
         );
         assert_eq!(
-            cull_overlaps(&projected, &selection, &[]),
+            legacy_cull_overlaps(&projected, &selection, &[]),
             (vec![0, 2], vec![1])
         );
         assert_eq!(
-            cull_overlaps(&projected, &selection, &[occupied]),
+            legacy_cull_overlaps(&projected, &selection, &[occupied]),
             (vec![2], vec![0, 1]),
             "command panels keep both drawing and input priority over counters"
         );
@@ -2132,42 +2698,88 @@ mod tests {
             projected[0].1, occupied,
             "culling never relocates an anchor slot"
         );
-        let viewport = Vec2::new(1200., 800.);
-        let navigation = navigation_rect(viewport, &[occupied, separate]).unwrap();
-        assert!(!navigation.overlaps(occupied));
-        assert!(!navigation.overlaps(separate));
-        assert_eq!(
-            navigation_rect(
-                viewport,
-                &[CounterRegion {
-                    min: Vec2::ZERO,
-                    max: viewport
-                }]
-            ),
-            None
-        );
     }
 
     #[test]
-    fn micro_stack_hq_ctrl_selection_reuses_independent_formation_admission() {
-        let simulation = SimulationResource::provisional();
-        let state = simulation.state();
-        let before = state.clone();
-        let mut selection = crate::operational_ui::FormationSelection::default();
-        let division = state.oob().formation(FormationId::new(110)).unwrap();
-        let independent = state.oob().formation(FormationId::new(112)).unwrap();
-        let ordinary = state.oob().formation(FormationId::new(111)).unwrap();
-        select_hq_formation(division, false, state, &mut selection);
-        select_hq_formation(independent, true, state, &mut selection);
-        assert!(selection.contains(division.id()));
-        assert!(selection.contains(independent.id()));
-        select_hq_formation(independent, true, state, &mut selection);
-        assert!(selection.contains(division.id()));
-        assert!(!selection.contains(independent.id()));
-        select_hq_formation(ordinary, true, state, &mut selection);
-        assert_eq!(selection.selected(), Some(ordinary.id()));
-        assert!(!selection.contains(division.id()));
-        assert_eq!(state, &before);
+    fn micro_stack_singleton_and_shared_faces_are_centred_bounded_and_scale_invariant() {
+        let groups = fixture_groups(MicroHexCoord::new(-7, -2));
+        for hq in [false, true] {
+            let mut entry = group_entry(groups[0].0, &groups[0].1, 0);
+            if hq {
+                entry.content.symbol = CounterSymbol::Headquarters;
+            }
+            for count in [1, 2, 3] {
+                let mut entries = vec![entry.clone(); count];
+                centre_local_entries(&mut entries);
+                let centroid = entries.iter().map(|e| e.offset).sum::<Vec2>() / count as f32;
+                assert!(centroid.length() < 0.001);
+                for scale in [0.75, 1.0, 1.25, 2.0] {
+                    let ui = crate::ui_theme::UiScaleContext::new(Vec2::new(1600., 1000.), scale);
+                    // world_to_viewport already includes this nonzero origin.
+                    let origin = Vec2::new(110., 70.);
+                    let screen = Vec2::new(620., 450.);
+                    let point = ui.screen_to_ui(screen).unwrap();
+                    let origin = ui.screen_to_ui(origin).unwrap();
+                    for e in &entries {
+                        let mut rect =
+                            entry_rect(point - origin, e, ui.logical_size() - origin).unwrap();
+                        rect.min += origin;
+                        rect.max += origin;
+                        assert!(((rect.min + rect.max) * 0.5 - point - e.offset).length() < 0.001);
+                        assert!(e.offset.length() <= 27.001);
+                        for corner in [
+                            rect.min,
+                            rect.max,
+                            Vec2::new(rect.min.x, rect.max.y),
+                            Vec2::new(rect.max.x, rect.min.y),
+                        ] {
+                            let cursor = ui.ui_to_screen(corner).unwrap();
+                            assert!(contains(rect, ui.cursor_to_ui(Some(cursor)).unwrap()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn micro_stack_legacy_capacity_reproduction_accounts_for_each_lost_unit() {
+        let groups = fixture_groups(MicroHexCoord::new(0, 0));
+        let template = group_entry(groups[0].0, &groups[0].1, 0);
+        let entries = (0..300_u32)
+            .map(|n| {
+                let mut entry = template.clone();
+                entry.members = BTreeSet::from([UnitId::new(1000 + n)]);
+                entry
+            })
+            .collect::<Vec<_>>();
+        let projected = entries
+            .iter()
+            .enumerate()
+            .map(|(i, entry)| {
+                let min = Vec2::new(i as f32 * 100., 300.);
+                (
+                    entry,
+                    CounterRegion {
+                        min,
+                        max: min + TACTICAL_SIZE,
+                    },
+                    min,
+                )
+            })
+            .collect::<Vec<_>>();
+        let (visible, hidden) = legacy_cull_overlaps(&projected, &MapSelection::default(), &[]);
+        assert_eq!(visible.len(), 255);
+        let missing = hidden
+            .iter()
+            .flat_map(|index| projected[*index].0.members.iter().copied())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(missing, (1255..1300).map(UnitId::new).collect());
+        let retained = projected
+            .iter()
+            .flat_map(|(entry, _, _)| entry.members.iter().copied())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(retained, (1000..1300).map(UnitId::new).collect());
     }
 
     #[test]
@@ -2192,7 +2804,7 @@ mod tests {
             .query_filtered::<Entity, With<CounterIdentityLabel>>()
             .iter(app.world())
             .collect::<BTreeSet<_>>();
-        assert_eq!(first.len(), 64);
+        assert_eq!(first.len(), 48);
         app.update();
         let retained = app
             .world_mut()
@@ -2202,7 +2814,7 @@ mod tests {
         assert_eq!(retained, first);
         {
             let mut cache = app.world_mut().resource_mut::<MicroStackCache>();
-            cache.entries = vec![entries[0].clone(); 65];
+            cache.entries = vec![entries[0].clone(); 513];
             cache.content_generation += 1;
         }
         app.update();
@@ -2211,7 +2823,7 @@ mod tests {
             .query_filtered::<Entity, With<CounterIdentityLabel>>()
             .iter(app.world())
             .collect::<BTreeSet<_>>();
-        assert_eq!(grown.len(), 80);
+        assert_eq!(grown.len(), 528);
         assert!(first.is_subset(&grown));
     }
 }

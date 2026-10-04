@@ -27,17 +27,21 @@ const SECTIONS: [(Section, &str); 6] = [
 #[derive(Clone, Copy, Debug, Component, Eq, PartialEq)]
 pub(super) enum Action {
     Centre,
+    Zoom,
     Reveal,
     Formation,
     Orders,
     Details,
+    BackLocal,
 }
-const ACTIONS: [(Action, &str, f32); 5] = [
+const ACTIONS: [(Action, &str, f32); 7] = [
     (Action::Centre, "Centre", 55.),
-    (Action::Reveal, "Reveal OOB", 90.),
-    (Action::Formation, "Formation", 77.),
-    (Action::Orders, "Orders", 55.),
-    (Action::Details, "Details +", 65.),
+    (Action::Zoom, "Zoom micro", 85.),
+    (Action::Reveal, "Reveal", 52.),
+    (Action::Formation, "Formation", 70.),
+    (Action::Orders, "Orders", 49.),
+    (Action::Details, "Details +", 57.),
+    (Action::BackLocal, "Local", 72.),
 ];
 
 #[derive(Component)]
@@ -53,8 +57,20 @@ pub(super) enum Widget {
 #[derive(Component)]
 pub(super) enum Content {
     Title,
+    SelectionSummary,
     Section(Section),
     Action(Action),
+}
+
+#[derive(Default)]
+pub(super) struct SelectionSummaryCache {
+    key: Option<(
+        Vec<UnitId>,
+        usize,
+        u64,
+        crate::combat::CombatVisibilityPolicy,
+    )>,
+    text: String,
 }
 
 pub(super) fn is_unit_view(focus: Option<&InspectorState>, toolbar: Option<&ToolbarState>) -> bool {
@@ -136,6 +152,24 @@ pub(super) fn spawn_controls(
     browser_font: Option<&BrowserFont>,
 ) {
     parent.spawn((
+        Content::SelectionSummary,
+        crate::ui_theme::UiPointerSurface,
+        Text::new("Selected: 0 units | 0 formations"),
+        font(browser_font, 11.),
+        TextColor(theme.text),
+        BackgroundColor(theme.title_background),
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(-1.),
+            top: px(-23.),
+            width: percent(100.),
+            height: px(21.),
+            padding: UiRect::axes(px(8.), px(2.)),
+            overflow: Overflow::clip(),
+            ..default()
+        },
+    ));
+    parent.spawn((
         Widget::ScrollHint,
         Text::new("Scroll for command and execution details"),
         font(browser_font, 9.),
@@ -144,7 +178,7 @@ pub(super) fn spawn_controls(
             display: Display::None,
             position_type: PositionType::Absolute,
             left: px(10.),
-            top: px(280.),
+            top: px(257.),
             ..default()
         },
     ));
@@ -177,7 +211,10 @@ pub(super) fn spawn_controls(
                 position_type: PositionType::Absolute,
                 left: px(10.),
                 bottom: px(10.),
-                height: px(28.),
+                height: px(52.),
+                width: px(360.),
+                flex_wrap: FlexWrap::Wrap,
+                row_gap: px(3.),
                 column_gap: px(4.),
                 ..default()
             },
@@ -190,7 +227,7 @@ pub(super) fn spawn_controls(
                     UiButtonEnabled(false),
                     Node {
                         width: px(width),
-                        height: px(28.),
+                        height: px(24.),
                         align_items: AlignItems::Center,
                         justify_content: JustifyContent::Center,
                         border: UiRect::all(px(1.)),
@@ -229,13 +266,11 @@ fn formation_target(
     unit: UnitId,
     duty: &ech_sim::UnitDuty,
 ) -> Option<FormationId> {
-    duty.controller
-        .or_else(|| {
-            state
-                .oob()
-                .hq_formation_for_unit(unit)
-                .map(ech_sim::FormationRecord::id)
-        })
+    state
+        .oob()
+        .hq_formation_for_unit(unit)
+        .map(ech_sim::FormationRecord::id)
+        .or(duty.controller)
         .or_else(|| {
             represented_formation(state, unit).and_then(|formation| {
                 state
@@ -385,8 +420,11 @@ fn section_text(
 pub(super) fn update(
     simulation: Res<SimulationResource>,
     selection: Res<MapSelection>,
+    formations: Option<Res<FormationSelection>>,
+    mut summary: Local<SelectionSummaryCache>,
     policy: Option<Res<crate::combat::CombatVisibilityPolicy>>,
     focus: Res<InspectorState>,
+    overlaps: Option<Res<crate::selection::CounterOverlapState>>,
     toolbar: Option<Res<ToolbarState>>,
     mut content: Query<(&Content, &mut Text)>,
     mut widgets: Query<(&Widget, &mut Node), Without<InspectorText>>,
@@ -396,6 +434,46 @@ pub(super) fn update(
     mut viewport: Query<&mut ScrollPosition, With<InspectorViewport>>,
     mut previous: Local<Option<(Option<UnitId>, bool)>>,
 ) {
+    let ids = selection.units().iter().collect::<Vec<_>>();
+    let count = formations
+        .as_deref()
+        .map_or(0, |formations| formations.iter().count());
+    let policy_value = policy.as_deref().copied().unwrap_or_default();
+    let key = (ids, count, simulation.oob_version(), policy_value);
+    if summary.key.as_ref() != Some(&key) {
+        let visible = key.0.iter().all(|id| {
+            simulation
+                .unit(*id)
+                .is_some_and(|unit| policy_value.permits(unit.faction()))
+        });
+        let hqs = if visible {
+            key.0
+                .iter()
+                .filter(|id| {
+                    simulation
+                        .unit(**id)
+                        .is_some_and(|unit| unit.role() == ech_sim::UnitRole::Headquarters)
+                })
+                .count()
+        } else {
+            0
+        };
+        summary.text = if visible {
+            format!(
+                "Selected: {} units ({} HQ) | {} formations",
+                key.0.len(),
+                hqs,
+                count
+            )
+        } else {
+            format!(
+                "Selected: {} units | {} formations | restricted",
+                key.0.len(),
+                count
+            )
+        };
+        summary.key = Some(key);
+    }
     let visible = is_unit_view(Some(&focus), toolbar.as_deref());
     let selected = selection.selected_unit().filter(|id| {
         simulation.unit(*id).is_some_and(|unit| {
@@ -416,14 +494,14 @@ pub(super) fn update(
         *previous = Some(identity);
     }
     if let Ok(mut node) = legacy.single_mut() {
-        node.display = if visible {
+        node.display = if visible || focus.focus() == InspectorFocus::Local {
             Display::None
         } else {
             Display::Flex
         };
     }
     for mut hint in &mut hint {
-        hint.set_if_neq(if visible {
+        hint.set_if_neq(if visible || focus.focus() == InspectorFocus::Local {
             Visibility::Hidden
         } else {
             Visibility::Inherited
@@ -445,14 +523,17 @@ pub(super) fn update(
         node.display = if shown { Display::Flex } else { Display::None };
     }
     for (text_kind, mut text) in &mut content {
-        if !visible {
+        if !visible && !matches!(text_kind, Content::SelectionSummary) {
             continue;
         }
         let output = match text_kind {
+            Content::SelectionSummary => summary.text.clone(),
+            Content::Title if selection.units().len() > 1 => format!("{} UNITS SELECTED", selection.units().len()),
             Content::Title => duty.as_ref().map_or_else(|| "UNIT INSPECTOR".to_owned(), |duty| format!("{} · {}", duty.role.label().to_uppercase(), duty.execution.label())),
             Content::Section(Section::Details) if duty.is_some() && !focus.ownership_details => continue,
             Content::Section(section) => selected.zip(duty.as_ref()).map_or_else(|| if restricted { "Unit details unavailable for the current viewing policy.".to_owned() } else { "Select a battalion or physical HQ.\nMap, stack and battle rows share selection.".to_owned() },
                 |(unit, duty)| section_text(simulation.state(), unit, duty, *section)),
+            Content::Action(Action::BackLocal) => if overlaps.as_deref().is_some_and(|state| state.choices.len() > 1) { "Overlaps".to_owned() } else { "Local".to_owned() },
             Content::Action(Action::Details) => if focus.ownership_details { "Details −".to_owned() } else { "Details +".to_owned() },
             Content::Action(_) => continue,
         };
@@ -465,10 +546,13 @@ pub(super) fn update(
             && selected
                 .zip(duty.as_ref())
                 .is_some_and(|(unit, duty)| match action {
-                    Action::Centre => simulation.unit(unit).is_some_and(ech_sim::Unit::is_on_map),
+                    Action::Centre | Action::Zoom => {
+                        simulation.unit(unit).is_some_and(ech_sim::Unit::is_on_map)
+                    }
                     Action::Reveal | Action::Details => true,
                     Action::Formation => formation_target(simulation.state(), unit, duty).is_some(),
                     Action::Orders => duty.source.is_some(),
+                    Action::BackLocal => focus.local.is_some(),
                 });
     }
 }
@@ -476,17 +560,19 @@ pub(super) fn update(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn interact(
     simulation: Res<SimulationResource>,
-    selection: Res<MapSelection>,
+    mut selection: ResMut<MapSelection>,
     policy: Option<Res<crate::combat::CombatVisibilityPolicy>>,
     theme: Res<OperationalUiTheme>,
     mut inspector: ResMut<InspectorState>,
-    mut formations: ResMut<FormationSelection>,
+    mut context: crate::selection::SelectionContext,
+    gesture_input: crate::selection::SelectionGestureInput,
+    mut gesture: Local<crate::selection::UiSelectionGesture<Action>>,
     mut browser: ResMut<OobPanelState>,
     mut camera: ResMut<crate::camera::CameraFocusRequest>,
-    mut toolbar: ResMut<ToolbarState>,
-    mut front: ResMut<crate::frontline::FrontLineToolState>,
     mut offensive: Option<ResMut<crate::offensive::OffensiveTool>>,
-    mut tool: ResMut<ActiveMapTool>,
+    mut overview: Option<ResMut<crate::overview::Overview>>,
+    settings: Option<Res<crate::camera::OperationalCameraSettings>>,
+    mut cameras: Query<&mut Projection, With<Camera3d>>,
     mut buttons: Query<(
         Ref<Interaction>,
         &Action,
@@ -494,11 +580,24 @@ pub(super) fn interact(
         &mut BackgroundColor,
     )>,
 ) {
+    let hovered = buttons
+        .iter()
+        .find_map(|(interaction, action, enabled, _)| {
+            (enabled.0 && *interaction != Interaction::None).then_some(*action)
+        });
+    let completed = gesture_input.complete_action(&mut gesture, hovered);
     for (interaction, action, enabled, mut background) in &mut buttons {
         background.0 = theme.button_color(*interaction, enabled.0, false);
-        if !interaction.is_changed() || *interaction != Interaction::Pressed || !enabled.0 {
+        if !enabled.0
+            || !(completed.is_some_and(|(target, _)| target == *action)
+                || (gesture_input.keyboard_activation()
+                    && interaction.is_changed()
+                    && *interaction == Interaction::Pressed))
+        {
             continue;
         }
+        let modifiers =
+            completed.map_or_else(|| gesture_input.modifiers(), |(_, modifiers)| modifiers);
         let Some(unit) = selection.selected_unit() else {
             continue;
         };
@@ -513,23 +612,55 @@ pub(super) fn interact(
             continue;
         };
         match action {
-            Action::Centre => {
+            Action::BackLocal => {
+                inspector.back_to_local();
+                inspector.local_overlaps = context
+                    .overlaps
+                    .as_deref()
+                    .is_some_and(|state| state.choices.len() > 1);
+                if inspector.local_overlaps {
+                    inspector.local_formations = false;
+                }
+                inspector.local_page = 0;
+                context.activate_inspection();
+            }
+            Action::Centre | Action::Zoom => {
                 camera.0 = simulation.unit(unit).and_then(|record| {
                     crate::units::unit_world_position(record, simulation.state())
-                })
+                });
+                if *action == Action::Zoom && camera.0.is_some() {
+                    if let Some(overview) = overview.as_deref_mut() {
+                        overview.force_micro();
+                    }
+                    if let Some(settings) = settings.as_deref()
+                        && let Ok(mut projection) = cameras.single_mut()
+                        && let Projection::Orthographic(ortho) = &mut *projection
+                    {
+                        ortho.scale = settings
+                            .default_zoom_scale
+                            .clamp(settings.minimum_zoom_scale, settings.maximum_zoom_scale);
+                    }
+                }
             }
             Action::Reveal => browser.request_reveal_selected(),
             Action::Details => inspector.ownership_details = !inspector.ownership_details,
             Action::Formation => {
                 if let Some(formation) = formation_target(simulation.state(), unit, &duty) {
-                    formations.select(formation);
-                    inspector.focus_formation();
-                    toolbar.activate(ToolbarContext::FormationSelection);
-                    *tool = ActiveMapTool::None;
+                    context.select_explicit_formation(
+                        formation,
+                        &simulation,
+                        policy.as_deref().copied().unwrap_or_default(),
+                        &mut selection,
+                        &mut inspector,
+                        modifiers.control,
+                    );
                 }
             }
             Action::Orders => {
                 if let Some(source) = duty.source {
+                    let Some(front) = context.front_line.as_deref_mut() else {
+                        continue;
+                    };
                     front.cancel();
                     let opened = duty.offensive.is_some_and(|id| {
                         offensive.as_deref_mut().is_some_and(|offensive| {
@@ -542,12 +673,16 @@ pub(super) fn interact(
                         })
                     });
                     front.select_order((!opened).then_some(source));
-                    toolbar.activate(if opened {
-                        ToolbarContext::OffensivePlan
-                    } else {
-                        ToolbarContext::FrontLineSelection
-                    });
-                    *tool = ActiveMapTool::None;
+                    if let Some(toolbar) = context.toolbar.as_deref_mut() {
+                        toolbar.activate(if opened {
+                            ToolbarContext::OffensivePlan
+                        } else {
+                            ToolbarContext::FrontLineSelection
+                        });
+                    }
+                    if let Some(tool) = context.map_tool.as_deref_mut() {
+                        *tool = ActiveMapTool::None;
+                    }
                 }
             }
         }
@@ -609,7 +744,7 @@ mod tests {
             .single(app.world())
             .unwrap();
         assert_eq!(viewport.left, px(10.));
-        assert_eq!(viewport.max_height, px(240.));
+        assert_eq!(viewport.max_height, px(216.));
         app.world_mut()
             .query_filtered::<&mut ScrollPosition, With<InspectorViewport>>()
             .single_mut(app.world_mut())
@@ -658,6 +793,59 @@ mod tests {
         );
     }
 
+    #[test]
+    fn physical_hq_inspector_opens_own_formation_only_after_explicit_action() {
+        let mut app = inspector_app();
+        let hq = UnitId::new(1090);
+        app.world_mut().resource_mut::<MapSelection>().select_unit(
+            hq,
+            ech_sim::FactionId::SideA,
+            false,
+        );
+        app.update();
+        assert_eq!(
+            app.world().resource::<InspectorState>().focus(),
+            InspectorFocus::Unit
+        );
+        assert!(app.world().resource::<FormationSelection>().is_empty());
+        let before = app.world().resource::<SimulationResource>().state().clone();
+        app.init_resource::<crate::overview::Overview>()
+            .init_resource::<crate::camera::OperationalCameraSettings>();
+        app.world_mut()
+            .resource_mut::<crate::overview::Overview>()
+            .enabled = true;
+        press(&mut app, Action::Zoom);
+        assert_eq!(
+            app.world()
+                .resource::<crate::overview::Overview>()
+                .view_override,
+            crate::overview::ViewOverride::Micro
+        );
+        assert!(
+            app.world()
+                .resource::<crate::camera::CameraFocusRequest>()
+                .0
+                .is_some()
+        );
+        assert_eq!(
+            app.world().resource::<MapSelection>().selected_unit(),
+            Some(hq)
+        );
+        press(&mut app, Action::Formation);
+        assert_eq!(
+            app.world().resource::<FormationSelection>().selected(),
+            before
+                .oob()
+                .hq_formation_for_unit(hq)
+                .map(ech_sim::FormationRecord::id)
+        );
+        assert_eq!(app.world().resource::<MapSelection>().selected_unit(), None);
+        assert!(app.world().resource::<MapSelection>().units().is_empty());
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
+    }
     #[test]
     fn inspector_navigation_changes_only_client_state_and_centre_is_explicit() {
         let mut app = inspector_app();

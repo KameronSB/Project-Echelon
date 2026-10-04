@@ -9,7 +9,11 @@ impl GameState {
             .is_some_and(|f| f.kind() == FormationKind::Army)
     }
 
-    pub(super) fn formation_has_operational_conflict(&self, formation: FormationId) -> bool {
+    /// Read-only structural-command guard shared by command admission and UI
+    /// preflight. Retained operations and related reserve responsibilities block
+    /// regrouping even when execution or the simulation clock is paused.
+    #[must_use]
+    pub fn formation_has_operational_conflict(&self, formation: FormationId) -> bool {
         self.formation_has_operation(formation)
             || self.command.reserves.values().any(|r| {
                 formation == r.formation

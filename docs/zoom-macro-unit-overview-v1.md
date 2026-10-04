@@ -1,5 +1,7 @@
 # Zoom-based macro unit overview V1
 
+The current representation adds a middle Formations level and restores physical-HQ double-click. See [Three-level force presentation](force-presentation-v1.md) for current controls, thresholds and verification; older verification below is historical.
+
 Project Echelon keeps ordinary battalion/HQ simulation, movement, command
 authority and the Northern Italy V2 assets unchanged. This is a client-local
 presentation layer.

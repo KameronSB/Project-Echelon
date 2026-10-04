@@ -5,21 +5,35 @@ use crate::{
     terrain::elevation_to_world_height,
 };
 use bevy::prelude::*;
+/// Client-local representation, independent of authoritative unit identities.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum RepresentationLevel {
+    #[default]
+    Tactical,
+    Formations,
+    Macro,
+}
+
 /// Client-local view policy. Automatic transitions never move the camera.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum ViewOverride {
     #[default]
     Auto,
     Macro,
+    Formations,
     Micro,
 }
 
-const ENTER_OVERVIEW_PIXELS: f32 = 22.0;
-const EXIT_OVERVIEW_PIXELS: f32 = 28.0;
+const ENTER_OVERVIEW_PIXELS: f32 = 36.0;
+const EXIT_OVERVIEW_PIXELS: f32 = 44.0;
+const ENTER_FORMATIONS_PIXELS: f32 = 72.0;
+const EXIT_FORMATIONS_PIXELS: f32 = 88.0;
 
 #[derive(Resource, Default)]
 pub(crate) struct Overview {
+    /// Compatibility flag for geographical macro boundaries and tint.
     pub(crate) enabled: bool,
+    pub(crate) level: RepresentationLevel,
     pub(crate) terrain_only: bool,
     pub(crate) view_override: ViewOverride,
 }
@@ -27,7 +41,8 @@ impl Overview {
     pub(crate) fn toggle(&mut self) {
         self.view_override = match self.view_override {
             ViewOverride::Auto => ViewOverride::Macro,
-            ViewOverride::Macro => ViewOverride::Micro,
+            ViewOverride::Macro => ViewOverride::Formations,
+            ViewOverride::Formations => ViewOverride::Micro,
             ViewOverride::Micro => ViewOverride::Auto,
         };
         self.resolve(None);
@@ -35,31 +50,56 @@ impl Overview {
 
     pub(crate) fn force_micro(&mut self) {
         self.view_override = ViewOverride::Micro;
-        self.enabled = false;
+        self.resolve(None);
+    }
+
+    pub(crate) fn formations(&self) -> bool {
+        self.level == RepresentationLevel::Formations
     }
 
     pub(crate) fn label(&self) -> &'static str {
-        match self.view_override {
-            ViewOverride::Auto => "View: Auto | next: Macro",
-            ViewOverride::Macro => "View: Macro | next: Micro",
-            ViewOverride::Micro => "View: Micro | next: Auto",
+        match (self.view_override, self.level) {
+            (ViewOverride::Auto, RepresentationLevel::Tactical) => "Auto - Tactical",
+            (ViewOverride::Auto, RepresentationLevel::Formations) => "Auto - Formations",
+            (ViewOverride::Auto, RepresentationLevel::Macro) => "Auto - Macro totals",
+            (ViewOverride::Macro, _) => "Macro totals",
+            (ViewOverride::Formations, _) => "Formations",
+            (ViewOverride::Micro, _) => "Tactical",
         }
     }
 
     fn resolve(&mut self, projected_hex_size: Option<f32>) {
-        self.enabled = match self.view_override {
-            ViewOverride::Macro => true,
-            ViewOverride::Micro => false,
+        self.level = match self.view_override {
+            ViewOverride::Macro => RepresentationLevel::Macro,
+            ViewOverride::Formations => RepresentationLevel::Formations,
+            ViewOverride::Micro => RepresentationLevel::Tactical,
             ViewOverride::Auto => projected_hex_size
                 .filter(|size| size.is_finite() && *size > 0.0)
-                .map_or(self.enabled, |size| {
-                    if self.enabled {
-                        size < EXIT_OVERVIEW_PIXELS
-                    } else {
-                        size <= ENTER_OVERVIEW_PIXELS
+                .map_or(self.level, |size| match self.level {
+                    RepresentationLevel::Tactical if size <= ENTER_OVERVIEW_PIXELS => {
+                        RepresentationLevel::Macro
                     }
+                    RepresentationLevel::Tactical if size <= ENTER_FORMATIONS_PIXELS => {
+                        RepresentationLevel::Formations
+                    }
+                    RepresentationLevel::Tactical => RepresentationLevel::Tactical,
+                    RepresentationLevel::Formations if size <= ENTER_OVERVIEW_PIXELS => {
+                        RepresentationLevel::Macro
+                    }
+                    RepresentationLevel::Formations if size >= EXIT_FORMATIONS_PIXELS => {
+                        RepresentationLevel::Tactical
+                    }
+                    RepresentationLevel::Formations => RepresentationLevel::Formations,
+                    RepresentationLevel::Macro if size >= EXIT_FORMATIONS_PIXELS => {
+                        RepresentationLevel::Tactical
+                    }
+                    RepresentationLevel::Macro if size >= EXIT_OVERVIEW_PIXELS => {
+                        RepresentationLevel::Formations
+                    }
+                    RepresentationLevel::Macro => RepresentationLevel::Macro,
                 }),
         };
+        self.enabled = self.level == RepresentationLevel::Macro;
     }
 }
 
@@ -78,6 +118,7 @@ impl Plugin for OverviewPlugin {
                 PostUpdate,
                 update
                     .after(bevy::camera::CameraUpdateSystems)
+                    .after(bevy::transform::TransformSystems::Propagate)
                     .before(crate::selection::PointerUiGeometryResolved)
                     .in_set(OverviewResolved),
             )
@@ -171,6 +212,7 @@ fn setup(
                 ..default()
             },
             TerrainPanel,
+            GlobalZIndex(crate::ui_theme::PERSISTENT_PANEL_Z),
             BackgroundColor(theme.panel_background),
             crate::ui_theme::UiPointerSurface,
         ))
@@ -264,10 +306,10 @@ fn update(
             .fold(0.0_f32, f32::max);
         Some(diameter / ui_scale.as_deref().map_or(1.0, |scale| scale.0))
     });
-    let before = overview.enabled;
+    let before = overview.level;
     // Do not mark this resource changed every idle frame.
     overview.bypass_change_detection().resolve(size);
-    if before != overview.enabled {
+    if before != overview.level {
         overview.set_changed();
     }
     for mut v in &mut boundaries {
@@ -300,39 +342,69 @@ mod tests {
     use super::*;
 
     #[test]
-    fn projected_size_hysteresis_and_manual_override() {
+    fn overview_two_transition_hysteresis_and_manual_overrides() {
         let mut view = Overview::default();
-        view.resolve(Some(24.0));
-        assert!(!view.enabled);
-        view.resolve(Some(22.0));
-        assert!(view.enabled);
-        for size in [23.0, 27.99, 22.5] {
+        for (size, expected) in [
+            (100., RepresentationLevel::Tactical),
+            (72., RepresentationLevel::Formations),
+            (80., RepresentationLevel::Formations),
+            (36., RepresentationLevel::Macro),
+            (43.99, RepresentationLevel::Macro),
+            (44., RepresentationLevel::Formations),
+            (73., RepresentationLevel::Formations),
+            (88., RepresentationLevel::Tactical),
+        ] {
             view.resolve(Some(size));
-            assert!(view.enabled);
+            assert_eq!(view.level, expected);
+            assert_eq!(view.enabled, expected == RepresentationLevel::Macro);
         }
-        view.resolve(Some(28.0));
-        assert!(!view.enabled);
         view.toggle();
-        view.resolve(Some(100.0));
-        assert!(view.enabled);
-        view.force_micro();
-        view.resolve(Some(2.0));
-        assert!(!view.enabled);
+        view.resolve(Some(100.));
+        assert_eq!(view.level, RepresentationLevel::Macro);
         view.toggle();
-        view.resolve(Some(2.0));
-        assert!(view.enabled);
+        view.resolve(Some(2.));
+        assert_eq!(view.level, RepresentationLevel::Formations);
+        view.toggle();
+        view.resolve(Some(2.));
+        assert_eq!(view.level, RepresentationLevel::Tactical);
+        view.toggle();
+        view.resolve(Some(2.));
+        assert_eq!(view.level, RepresentationLevel::Macro);
         assert_eq!(view.view_override, ViewOverride::Auto);
+        view.force_micro();
+        assert_eq!(view.level, RepresentationLevel::Tactical);
     }
 
     #[test]
-    fn invalid_projection_preserves_current_auto_view() {
+    fn overview_invalid_projection_preserves_current_auto_level() {
         let mut view = Overview::default();
         for size in [None, Some(0.0), Some(-1.0), Some(f32::NAN)] {
             view.resolve(size);
-            assert!(!view.enabled);
+            assert_eq!(view.level, RepresentationLevel::Tactical);
         }
-        view.resolve(Some(10.0));
+        view.resolve(Some(40.));
         view.resolve(None);
-        assert!(view.enabled);
+        assert_eq!(view.level, RepresentationLevel::Formations);
+    }
+
+    #[test]
+    fn overview_labels_and_repeated_transitions() {
+        let mut view = Overview::default();
+        for _ in 0..20 {
+            view.resolve(Some(100.));
+            assert_eq!(view.label(), "Auto - Tactical");
+            view.resolve(Some(40.));
+            assert_eq!(view.label(), "Auto - Formations");
+            view.resolve(Some(10.));
+            assert_eq!(view.label(), "Auto - Macro totals");
+        }
+        view.toggle();
+        assert_eq!(view.label(), "Macro totals");
+        view.toggle();
+        assert_eq!(view.label(), "Formations");
+        view.toggle();
+        assert_eq!(view.label(), "Tactical");
+        view.toggle();
+        assert_eq!(view.label(), "Auto - Tactical");
     }
 }

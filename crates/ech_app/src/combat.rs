@@ -516,6 +516,7 @@ fn sync_combat_markers(
                 ..default()
             },
             BackgroundColor(Color::srgba(0.42, 0.06, 0.05, 0.94)),
+            GlobalZIndex(crate::ui_theme::MAP_COMBAT_MARKER_Z),
             ZIndex(25),
             crate::units::CounterLabelObstacle,
             CombatMarker {

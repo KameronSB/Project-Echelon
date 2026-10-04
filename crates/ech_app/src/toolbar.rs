@@ -15,7 +15,10 @@ use crate::{
 #[path = "toolbar_icons.rs"]
 mod icons;
 
-const COMPACT_TOOLBAR_WIDTH: f32 = 380.0;
+const COMPACT_TOOLBAR_WIDTH: f32 = 500.0;
+const SELECTION_TOOLBAR_HEIGHT: f32 = 180.0;
+const CREATE_CORPS_BUTTON_WIDTH: f32 = 112.0;
+const FORM_ARMY_BUTTON_WIDTH: f32 = 104.0;
 const OFFENSIVE_TOOLBAR_WIDTH: f32 = 424.0;
 const OFFENSIVE_TOOLBAR_HEIGHT: f32 = 228.0;
 const ICON_BUTTON_WIDTH: f32 = 44.0;
@@ -88,6 +91,8 @@ pub(crate) enum ToolbarContext {
     Hidden,
     UnitSelection,
     FormationSelection,
+    /// Local browsing keeps explicit hierarchy sources available without map orders.
+    GroupingSelection,
     FrontLineSelection,
     FrontLineDrawing,
     FrontLineEditing,
@@ -147,7 +152,8 @@ struct ToolbarUiStamp {
     contextual_feedback_revision: u64,
     offensive_revision: u64,
     offensive_plan_revision: Option<u64>,
-    oob_revisions: (u64, u64),
+    oob_revisions: (u64, u64, u64),
+    hierarchy_source_revisions: (u64, u64),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -219,7 +225,9 @@ fn clamp_toolbar(
 
 fn toolbar_width(context: ToolbarContext) -> f32 {
     match context {
-        ToolbarContext::FormationSelection => COMPACT_TOOLBAR_WIDTH,
+        ToolbarContext::FormationSelection | ToolbarContext::GroupingSelection => {
+            COMPACT_TOOLBAR_WIDTH
+        }
         ToolbarContext::OffensivePlan => OFFENSIVE_TOOLBAR_WIDTH,
         _ => TOOLBAR_WIDTH,
     }
@@ -228,13 +236,29 @@ fn toolbar_width(context: ToolbarContext) -> f32 {
 const fn toolbar_height(context: ToolbarContext) -> f32 {
     if matches!(context, ToolbarContext::OffensivePlan) {
         OFFENSIVE_TOOLBAR_HEIGHT
+    } else if selection_context(context) {
+        SELECTION_TOOLBAR_HEIGHT
     } else {
         TOOLBAR_HEIGHT
     }
 }
 
+const fn selection_context(context: ToolbarContext) -> bool {
+    matches!(
+        context,
+        ToolbarContext::UnitSelection
+            | ToolbarContext::FormationSelection
+            | ToolbarContext::GroupingSelection
+    )
+}
+
+/// Shared by command-card drawing and hit geometry above selection controls.
+pub(crate) const fn selection_toolbar_top_from_bottom() -> f32 {
+    TOOLBAR_BOTTOM + SELECTION_TOOLBAR_HEIGHT
+}
+
 #[derive(Clone, Copy, Component, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum ToolbarAction {
+pub(crate) enum ToolbarAction {
     Move,
     Attack,
     Halt,
@@ -528,6 +552,26 @@ impl ToolbarAction {
         })
     }
 
+    const fn hierarchy_action(self) -> bool {
+        matches!(self, Self::CreateCorps | Self::FormArmy)
+    }
+
+    const fn button_width(self) -> f32 {
+        if self.enemy_handling_slot().is_some() {
+            132.0
+        } else if matches!(self, Self::CreateCorps) {
+            CREATE_CORPS_BUTTON_WIDTH
+        } else if matches!(self, Self::FormArmy) {
+            FORM_ARMY_BUTTON_WIDTH
+        } else if self.icon().is_some() {
+            ICON_BUTTON_WIDTH
+        } else if matches!(self, Self::ConfirmOffensive | Self::CancelOffensive) {
+            120.0
+        } else {
+            136.0
+        }
+    }
+
     const fn shortcut(self) -> Option<&'static str> {
         match self {
             Self::Halt => Some("H"),
@@ -708,6 +752,7 @@ fn setup_toolbar(mut commands: Commands, theme: Res<crate::ui_theme::Operational
             Name::new("Contextual command toolbar"),
             ToolbarRoot,
             crate::ui_theme::UiPointerSurface,
+            GlobalZIndex(crate::ui_theme::PERSISTENT_PANEL_Z),
             ZIndex(10),
             Node {
                 position_type: PositionType::Absolute,
@@ -787,20 +832,7 @@ fn setup_toolbar(mut commands: Commands, theme: Res<crate::ui_theme::Operational
                         } else {
                             Val::Auto
                         },
-                        width: px(if action.enemy_handling_slot().is_some() {
-                            132.0
-                        } else if action.icon().is_some() {
-                            ICON_BUTTON_WIDTH
-                        } else {
-                            if matches!(
-                                action,
-                                ToolbarAction::ConfirmOffensive | ToolbarAction::CancelOffensive
-                            ) {
-                                120.0
-                            } else {
-                                136.0
-                            }
-                        }),
+                        width: px(action.button_width()),
                         flex_shrink: 0.0,
                         border: UiRect::all(px(2.0)),
                         height: px(if action.enemy_handling_slot().is_some() {
@@ -817,7 +849,7 @@ fn setup_toolbar(mut commands: Commands, theme: Res<crate::ui_theme::Operational
                     Visibility::Hidden,
                 ))
                 .with_children(|button| {
-                    if let Some(icon) = action.icon() {
+                    if let Some(icon) = action.icon().filter(|_| !action.hierarchy_action()) {
                         icons::spawn_icon(button, icon);
                     } else {
                         button.spawn((
@@ -899,6 +931,17 @@ fn derive_toolbar_state(
         !units.units().is_empty(),
         formations.selected().is_some(),
     );
+    // Local membership is inspection, not a command roster. Only hierarchy
+    // actions on the retained explicit sources remain available while browsing.
+    if inspector.focus() == InspectorFocus::Local
+        && matches!(
+            fallback,
+            ToolbarContext::Hidden | ToolbarContext::GroupingSelection
+        )
+    {
+        toolbar.context = fallback;
+        return;
+    }
     if !toolbar_context_is_coherent(toolbar.context, &units, &formations, &front_line, &combat) {
         toolbar.context = fallback;
     }
@@ -920,6 +963,7 @@ fn toolbar_context_is_coherent(
         }
         ToolbarContext::UnitSelection => !units.units().is_empty(),
         ToolbarContext::FormationSelection => formations.selected().is_some(),
+        ToolbarContext::GroupingSelection => !units.units().is_empty() || !formations.is_empty(),
         ToolbarContext::FrontLineSelection => front_line.selected_order().is_some(),
         ToolbarContext::FrontLineDrawing => {
             front_line.blocks_map_orders() && !front_line.is_editing()
@@ -951,6 +995,8 @@ fn toolbar_context(
         ToolbarContext::FormationSelection
     } else if inspector_focus == InspectorFocus::Unit && units_selected {
         ToolbarContext::UnitSelection
+    } else if inspector_focus == InspectorFocus::Local && (units_selected || formation_selected) {
+        ToolbarContext::GroupingSelection
     } else {
         ToolbarContext::Hidden
     }
@@ -1039,6 +1085,8 @@ fn action_state(
                 | ToolbarAction::Attack
                 | ToolbarAction::Halt
                 | ToolbarAction::SelectCommandedFormation
+                | ToolbarAction::CreateCorps
+                | ToolbarAction::FormArmy
         ) | (
             ToolbarContext::FormationSelection,
             ToolbarAction::SelectCombatUnits
@@ -1048,6 +1096,9 @@ fn action_state(
                 | ToolbarAction::CommitReserveFormation
                 | ToolbarAction::FrontLine
                 | ToolbarAction::OffensiveLine
+        ) | (
+            ToolbarContext::GroupingSelection,
+            ToolbarAction::CreateCorps | ToolbarAction::FormArmy
         ) | (
             ToolbarContext::FrontLineSelection,
             ToolbarAction::OffensiveLine
@@ -1109,18 +1160,9 @@ fn action_state(
         ToolbarAction::SelectCommandedFormation => commanded_formation(simulation, units)
             .is_none()
             .then(|| "The selected unit does not command a formation.".to_owned()),
-        ToolbarAction::FormArmy => formations.is_empty().then(|| "Select eligible formations or Corps.".to_owned()),
+        ToolbarAction::FormArmy => crate::hierarchy_input::resolve(crate::hierarchy_input::HierarchyAction::FormArmy, simulation, units, formations).err(),
         ToolbarAction::ToggleReserveFormation | ToolbarAction::CommitReserveFormation => formations.selected().and_then(|id| simulation.state().oob().effective_parent(id, simulation.clock().elapsed())).is_none().then(|| "Select a subordinate command formation.".to_owned()),
-        ToolbarAction::CreateCorps => {
-            let candidates = formations.corps_candidates(
-                simulation.state().oob(),
-                simulation.clock().elapsed(),
-            );
-            (candidates.len() < 2).then(|| {
-                "Ctrl-select at least two eligible Division or independent Regiment/Brigade formations."
-                    .to_owned()
-            })
-        }
+        ToolbarAction::CreateCorps => crate::hierarchy_input::resolve(crate::hierarchy_input::HierarchyAction::CreateCorps, simulation, units, formations).err(),
         ToolbarAction::OffensiveLine => offensive_source(simulation.state(), formations, front_line)
             .and_then(|id| simulation.state().front_line_order(id))
             .map_or_else(|| Some("Create or select a source frontline first.".to_owned()), |line| {
@@ -1209,26 +1251,17 @@ fn selected_front_line_participation_command(
     )
 }
 
-fn queue_create_corps(
+fn queue_hierarchy_command(
+    action: crate::hierarchy_input::HierarchyAction,
     simulation: &SimulationResource,
+    units: &MapSelection,
     formations: &FormationSelection,
     queue: &mut CommandQueue,
-) -> bool {
-    let subordinate_formations =
-        formations.corps_candidates(simulation.state().oob(), simulation.clock().elapsed());
-    let Some(issuing_faction) = (subordinate_formations.len() >= 2)
-        .then(|| subordinate_formations.first())
-        .flatten()
-        .and_then(|formation| simulation.state().oob().formation(*formation))
-        .map(ech_sim::FormationRecord::faction)
-    else {
-        return false;
-    };
-    queue.push(GameCommand::CreateCorps {
-        issuing_faction,
-        subordinate_formations,
-    });
-    true
+) -> Result<(), String> {
+    queue.push(crate::hierarchy_input::resolve(
+        action, simulation, units, formations,
+    )?);
+    Ok(())
 }
 
 fn unit_command_ui_states(
@@ -1359,9 +1392,22 @@ fn update_toolbar_nodes(
         oob_revisions: (
             simulation.state().oob_structure_revision(),
             simulation.state().operational_membership_revision(),
+            simulation
+                .state()
+                .oob()
+                .operational_revision_at(simulation.clock().elapsed()),
+        ),
+        hierarchy_source_revisions: (
+            simulation.state().occupancy_revision(),
+            simulation.state().unit_state_revision(),
         ),
     };
-    if cache.stamp.as_ref() == Some(&stamp) {
+    // Removing an operation or reserve can change grouping eligibility without
+    // changing unit or OOB revisions. Camera-only frames leave this resource
+    // unchanged, so selected-source preflight remains cached while paused.
+    if cache.stamp.as_ref() == Some(&stamp)
+        && !(selection_context(toolbar.context) && simulation.is_changed())
+    {
         return;
     }
     cache.stamp = Some(stamp);
@@ -1464,6 +1510,7 @@ fn update_toolbar_nodes(
                 "UNIT COMMANDS | Right-click: advance | Shift: append | H: halt"
             }
             ToolbarContext::FormationSelection => "FORMATION COMMANDS",
+            ToolbarContext::GroupingSelection => "GROUP SELECTED SOURCES",
             ToolbarContext::FrontLineSelection => "FRONTLINE COMMANDS",
             ToolbarContext::OffensivePlan => "OFFENSIVE / ENEMY HANDLING",
             ToolbarContext::FrontLineDrawing => {
@@ -1571,11 +1618,33 @@ fn update_toolbar_nodes(
         } else {
             instruction.to_owned()
         };
+        if selection_context(toolbar.context) {
+            let headquarters = units
+                .units()
+                .iter()
+                .filter(|id| {
+                    simulation
+                        .unit(*id)
+                        .is_some_and(|unit| unit.role() == UnitRole::Headquarters)
+                })
+                .count();
+            output = format!(
+                "{} | {} units ({} HQ), {} formations\nCtrl-click HQs or OOB formation rows; commands use selected sources.",
+                if toolbar.context == ToolbarContext::GroupingSelection {
+                    "GROUP SELECTED SOURCES"
+                } else {
+                    "SELECTED SOURCES"
+                },
+                units.units().iter().len(),
+                headquarters,
+                formations.iter().len(),
+            );
+        }
         let feedback_visible = match toolbar.context {
             ToolbarContext::FrontLineSelection => contextual_feedback.is_front_line(),
-            ToolbarContext::UnitSelection | ToolbarContext::FormationSelection => {
-                !contextual_feedback.is_front_line()
-            }
+            ToolbarContext::UnitSelection
+            | ToolbarContext::FormationSelection
+            | ToolbarContext::GroupingSelection => !contextual_feedback.is_front_line(),
             _ => false,
         };
         if !contextual_feedback.message().is_empty() && feedback_visible {
@@ -1648,11 +1717,19 @@ fn handle_toolbar_buttons(
         *input_mode = ActiveMapTool::None;
     }
     if outcome.is_changed() {
+        if outcome.authority_rejection.is_some() {
+            feedback.set("Command rejected: you cannot issue orders for that faction. Select your own formations.");
+        }
         match outcome.result.as_ref() {
-            Some(
-                CommandResult::HierarchyRejected(reason)
-                | CommandResult::ArmyFormation(ech_sim::ArmyFormationResult::Rejected(reason)),
-            ) => feedback.set(format!("Command rejected: {reason:?}")),
+            Some(CommandResult::CorpsCreation(ech_sim::CorpsCreationResult::Rejected(reason))) => {
+                feedback.set(crate::hierarchy_input::corps_rejection(reason))
+            }
+            Some(CommandResult::ArmyFormation(ech_sim::ArmyFormationResult::Rejected(reason))) => {
+                feedback.set(crate::hierarchy_input::army_rejection(reason))
+            }
+            Some(CommandResult::HierarchyRejected(reason)) => {
+                feedback.set(format!("Command rejected: {reason:?}"))
+            }
             Some(CommandResult::ReserveFormation(result)) => feedback.set(match result {
                 ech_sim::ReserveFormationResult::Updated(_) => {
                     "Operational reserve updated. See formation inspector.".to_owned()
@@ -1669,7 +1746,15 @@ fn handle_toolbar_buttons(
         }
     }
     for (interaction, action, state) in &interactions {
-        if *interaction != Interaction::Pressed || !state.enabled {
+        if *interaction != Interaction::Pressed {
+            continue;
+        }
+        if !state.enabled {
+            if matches!(action, ToolbarAction::CreateCorps | ToolbarAction::FormArmy)
+                && let Some(reason) = &state.disabled_reason
+            {
+                feedback.set(reason.clone());
+            }
             continue;
         }
         let inspector_unit = units.selected_unit();
@@ -1841,16 +1926,14 @@ fn handle_toolbar_buttons(
                 }
             }
             ToolbarAction::FormArmy => {
-                let subordinate_formations = formations.iter().collect::<Vec<_>>();
-                if let Some(issuing_faction) = subordinate_formations
-                    .first()
-                    .and_then(|id| simulation.state().oob().formation(*id))
-                    .map(ech_sim::FormationRecord::faction)
-                {
-                    queue.push(GameCommand::FormArmy {
-                        issuing_faction,
-                        subordinate_formations,
-                    });
+                if let Err(reason) = queue_hierarchy_command(
+                    crate::hierarchy_input::HierarchyAction::FormArmy,
+                    &simulation,
+                    &units,
+                    &formations,
+                    &mut queue,
+                ) {
+                    feedback.set(reason);
                 }
             }
             ToolbarAction::ToggleReserveFormation | ToolbarAction::CommitReserveFormation => {
@@ -1879,7 +1962,15 @@ fn handle_toolbar_buttons(
                 }
             }
             ToolbarAction::CreateCorps => {
-                let _ = queue_create_corps(&simulation, &formations, &mut queue);
+                if let Err(reason) = queue_hierarchy_command(
+                    crate::hierarchy_input::HierarchyAction::CreateCorps,
+                    &simulation,
+                    &units,
+                    &formations,
+                    &mut queue,
+                ) {
+                    feedback.set(reason);
+                }
             }
             ToolbarAction::FrontLine => {
                 if let Some(formation) = formations.selected() {
@@ -2701,19 +2792,26 @@ mod tests {
             let visual_center = ui
                 .ui_to_screen(Vec2::new(
                     TOOLBAR_LEFT + TOOLBAR_WIDTH * 0.5,
-                    logical_size.y - TOOLBAR_BOTTOM - TOOLBAR_HEIGHT * 0.5,
+                    logical_size.y
+                        - TOOLBAR_BOTTOM
+                        - toolbar_height(ToolbarContext::UnitSelection) * 0.5,
                 ))
                 .unwrap();
             let immediately_above = ui
                 .ui_to_screen(Vec2::new(
                     TOOLBAR_LEFT + TOOLBAR_WIDTH * 0.5,
-                    logical_size.y - TOOLBAR_BOTTOM - TOOLBAR_HEIGHT - 0.25,
+                    logical_size.y
+                        - TOOLBAR_BOTTOM
+                        - toolbar_height(ToolbarContext::UnitSelection)
+                        - 0.25,
                 ))
                 .unwrap();
             let immediately_left = ui
                 .ui_to_screen(Vec2::new(
                     TOOLBAR_LEFT - 0.25,
-                    logical_size.y - TOOLBAR_BOTTOM - TOOLBAR_HEIGHT * 0.5,
+                    logical_size.y
+                        - TOOLBAR_BOTTOM
+                        - toolbar_height(ToolbarContext::UnitSelection) * 0.5,
                 ))
                 .unwrap();
 
@@ -2780,6 +2878,50 @@ mod tests {
             assert!(maximum_right.cmpge(Vec2::ZERO).all());
             assert!(maximum_right.cmple(viewport).all());
         }
+    }
+
+    #[test]
+    fn local_inspection_keeps_only_grouping_actions_for_retained_source_ids() {
+        let mut app = App::new();
+        app.init_resource::<InspectorState>()
+            .init_resource::<MapSelection>()
+            .init_resource::<FormationSelection>()
+            .init_resource::<FrontLineToolState>()
+            .init_resource::<CombatPanelState>()
+            .init_resource::<ToolbarState>()
+            .add_systems(Update, derive_toolbar_state);
+        app.world_mut()
+            .resource_mut::<InspectorState>()
+            .focus_macro(crate::macro_units::MacroKey {
+                macro_id: crate::macro_units::MacroId::Synthetic { q: 0, r: 0 },
+                faction: ech_sim::FactionId::SideA,
+            });
+        app.world_mut().resource_mut::<MapSelection>().select_unit(
+            ech_sim::UnitId::new(1001),
+            ech_sim::FactionId::SideA,
+            false,
+        );
+        app.world_mut()
+            .resource_mut::<FormationSelection>()
+            .select(ech_sim::FormationId::new(110));
+        app.world_mut()
+            .resource_mut::<ToolbarState>()
+            .activate(ToolbarContext::UnitSelection);
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(
+            app.world().resource::<ToolbarState>().context(),
+            ToolbarContext::GroupingSelection
+        );
+        assert_eq!(
+            app.world().resource::<MapSelection>().selected_unit(),
+            Some(ech_sim::UnitId::new(1001))
+        );
+        assert_eq!(
+            app.world().resource::<FormationSelection>().selected(),
+            Some(ech_sim::FormationId::new(110))
+        );
     }
 
     #[test]
@@ -3099,7 +3241,16 @@ mod tests {
         );
 
         let mut queue = CommandQueue::default();
-        assert!(queue_create_corps(&simulation, &formations, &mut queue));
+        assert!(
+            queue_hierarchy_command(
+                crate::hierarchy_input::HierarchyAction::CreateCorps,
+                &simulation,
+                &units,
+                &formations,
+                &mut queue
+            )
+            .is_ok()
+        );
         assert_eq!(
             queue.drain(),
             vec![GameCommand::CreateCorps {
@@ -3453,4 +3604,6 @@ mod tests {
         assert_eq!(count, ACTIONS.len());
     }
     include!("toolbar_icon_tests.rs");
+    include!("hierarchy_toolbar_tests.rs");
+    include!("toolbar_grouping_tests.rs");
 }
