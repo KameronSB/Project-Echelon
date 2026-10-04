@@ -8,6 +8,41 @@ impl GameState {
     #[must_use]
     pub fn unit_duty(&self, id: UnitId) -> Option<UnitDuty> {
         let unit = self.unit(id)?;
+        if let Some(relocation) = self
+            .relocation_owner(id)
+            .and_then(|plan| self.relocation_plan(plan))
+            && let Some(participant) = relocation.participants.iter().find(|p| p.unit_id == id)
+        {
+            use crate::RelocationParticipantStatus as Status;
+            let (execution, reason) = match participant.status {
+                Status::Moving => (Execution::Moving, "Formation relocation: ordinary protected travel".to_owned()),
+                Status::Arrived => (Execution::AtAssignedPosition, "Formation relocation: destination reached; player hold retained until cancel or manual override".to_owned()),
+                Status::Stalled(reason) => (Execution::Blocked, format!("Formation relocation stalled: {reason:?}; cancel or issue a new order")),
+                Status::Released(reason) => (Execution::Holding, format!("Formation relocation released: {reason:?}")),
+            };
+            return Some(UnitDuty {
+                role: if unit.role() == UnitRole::Headquarters {
+                    Role::Headquarters
+                } else {
+                    Role::Other
+                },
+                controller: Some(relocation.preview.request.formation),
+                reserve_owner: None,
+                reserve_formation: None,
+                headquarters_formations: self
+                    .oob
+                    .headquarters_supported_formations(id)
+                    .map(FormationRecord::id)
+                    .collect(),
+                source: None,
+                offensive: None,
+                manual_protected: true,
+                committed: true,
+                destination: Some(participant.destination),
+                execution,
+                reason,
+            });
+        }
         let source = self.front_line_assignment_by_unit.get(&id).copied();
         let line = source.and_then(|source| self.front_line_order(source));
         let defence = source.and_then(|source| self.defensive_operation(source));

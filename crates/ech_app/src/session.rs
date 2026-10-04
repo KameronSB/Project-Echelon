@@ -543,7 +543,10 @@ fn interact(world: &mut World) {
             .is_some_and(crate::ui_theme::UiInputCapture::keyboard_focused)
             || world
                 .get_resource::<crate::combat::CombatPanelState>()
-                .is_some_and(|panel| panel.selected().is_some()));
+                .is_some_and(|panel| panel.selected().is_some())
+            || world
+                .get_resource::<crate::relocation::RelocationUi>()
+                .is_some_and(|relocation| relocation.drafting || relocation.queued));
     if world
         .resource::<ButtonInput<KeyCode>>()
         .just_pressed(KeyCode::Escape)
@@ -1101,6 +1104,39 @@ mod tests {
 
     #[derive(Resource, Default)]
     struct Sentinel(u32);
+
+    #[test]
+    fn escape_owned_by_relocation_does_not_open_session_confirmation() {
+        let mut app = App::new();
+        app.insert_resource(Session {
+            phase: Phase::Playing,
+            error: None,
+            dirty: false,
+            direct: true,
+            active: Some(Scenario::Original),
+        })
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<ButtonInput<MouseButton>>()
+        .init_resource::<crate::relocation::RelocationUi>();
+        app.world_mut()
+            .resource_mut::<crate::relocation::RelocationUi>()
+            .drafting = true;
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Escape);
+        interact(app.world_mut());
+        assert_eq!(app.world().resource::<Session>().phase, Phase::Playing);
+        assert!(
+            app.world()
+                .resource::<ButtonInput<KeyCode>>()
+                .just_pressed(KeyCode::Escape)
+        );
+        app.world_mut()
+            .resource_mut::<crate::relocation::RelocationUi>()
+            .drafting = false;
+        interact(app.world_mut());
+        assert_eq!(app.world().resource::<Session>().phase, Phase::Confirm);
+    }
     #[test]
     fn session_switches_clear_entities_resources_selection_queue_and_clock() {
         let mut app = App::new();

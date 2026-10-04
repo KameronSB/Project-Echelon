@@ -33,6 +33,10 @@ impl GameState {
         use GameCommand::*;
         let owns = |id| self.unit(id).is_some_and(|unit| unit.faction() == faction);
         match command {
+            RepositionFormation { preview } => preview.request.issuing_faction == faction,
+            CancelFormationRelocation {
+                issuing_faction, ..
+            } => *issuing_faction == faction,
             IssueAdvanceTo { unit_id, .. }
             | ReplaceMovementPlan { unit_id, .. }
             | AppendMovementWaypoint { unit_id, .. }

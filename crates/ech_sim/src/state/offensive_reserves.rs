@@ -91,16 +91,18 @@ impl GameState {
         plan: OffensivePlanId,
         unit: UnitId,
     ) -> bool {
-        self.destination_intents.get(&unit).is_some_and(|intent| {
-            intent.status().is_active()
-                && intent.source() != (DestinationIntentSource::OffensivePlan { plan_id: plan })
-        }) || self.orders.get(&unit).is_some_and(|order| {
-            order.status().is_active()
-                && matches!(
-                    order.source(),
-                    MovementPlanSource::Direct | MovementPlanSource::GroupArea
-                )
-        })
+        self.relocation_owner(unit).is_some()
+            || self.destination_intents.get(&unit).is_some_and(|intent| {
+                intent.status().is_active()
+                    && intent.source() != (DestinationIntentSource::OffensivePlan { plan_id: plan })
+            })
+            || self.orders.get(&unit).is_some_and(|order| {
+                order.status().is_active()
+                    && matches!(
+                        order.source(),
+                        MovementPlanSource::Direct | MovementPlanSource::GroupArea
+                    )
+            })
     }
 
     pub(super) fn operational_reserve_inputs(

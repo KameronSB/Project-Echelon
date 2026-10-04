@@ -1006,6 +1006,7 @@ fn objective_keyboard(
 
 #[derive(SystemParam)]
 struct PointerContext<'w> {
+    relocation: Option<Res<'w, crate::relocation::RelocationUi>>,
     tool: ResMut<'w, OffensiveTool>,
     capture: ResMut<'w, crate::frontline::FrontLinePointerCapture>,
     toolbar: ResMut<'w, ToolbarState>,
@@ -1031,7 +1032,12 @@ fn objective_pointer(
     cache: Res<PreviewCache>,
     mut context: PointerContext,
 ) {
-    if *context.map_tool == ActiveMapTool::FallbackDraw {
+    if context
+        .relocation
+        .as_deref()
+        .is_some_and(crate::relocation::RelocationUi::blocks_map_orders)
+        || *context.map_tool == ActiveMapTool::FallbackDraw
+    {
         return;
     }
     if context.capture.blocks_map_pointer() && !context.tool.drawing {

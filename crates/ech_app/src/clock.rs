@@ -725,12 +725,33 @@ pub(crate) fn apply_queued_commands(
         let result = match simulation.apply_player_command(&command) {
             Ok(result) => result,
             Err(rejection) => {
+                if matches!(
+                    command,
+                    ech_sim::GameCommand::RepositionFormation { .. }
+                        | ech_sim::GameCommand::CancelFormationRelocation { .. }
+                ) {
+                    outcome.relocation_result = Some(Err(rejection));
+                    outcome.relocation_revision = outcome.relocation_revision.saturating_add(1);
+                }
                 outcome.result = None;
                 outcome.authority_rejection = Some(rejection);
                 continue;
             }
         };
         outcome.authority_rejection = None;
+        if let ech_sim::CommandResult::FormationRelocation(relocation) = &result {
+            outcome.relocation_result = Some(Ok(relocation.clone()));
+            outcome.relocation_revision = outcome.relocation_revision.saturating_add(1);
+            if let Some(invalidations) = invalidations.as_deref_mut()
+                && let ech_sim::RelocationCommandResult::Accepted { plan_id }
+                | ech_sim::RelocationCommandResult::Cancelled { plan_id } = relocation
+                && let Some(plan) = simulation.state().relocation_plan(*plan_id)
+            {
+                for participant in &plan.participants {
+                    invalidations.mark_unit(participant.unit_id);
+                }
+            }
+        }
         if let Some(invalidations) = invalidations.as_deref_mut() {
             if let Some(before) = units_before {
                 let created = simulation

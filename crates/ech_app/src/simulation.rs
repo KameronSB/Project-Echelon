@@ -174,6 +174,10 @@ impl CommandQueue {
 pub(crate) struct CommandOutcome {
     pub(crate) result: Option<CommandResult>,
     pub(crate) authority_rejection: Option<ech_sim::CommandAuthorityRejection>,
+    /// Retain relocation feedback when another command shares this frame boundary.
+    pub(crate) relocation_result:
+        Option<Result<ech_sim::RelocationCommandResult, ech_sim::CommandAuthorityRejection>>,
+    pub(crate) relocation_revision: u64,
 }
 
 fn simulation_map_bounds(state: &GameState) -> Option<SimulationMapBounds> {

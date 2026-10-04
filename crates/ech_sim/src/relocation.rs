@@ -1,0 +1,216 @@
+//! Explicit formation relocation intent and retained ordinary-movement ownership.
+use std::collections::BTreeMap;
+
+use ech_core::MicroHexCoord;
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    FactionId, FormationId, HexDirection, MovementBlockReason, PlannedRoute, SimTick, UnitId,
+    UnitRole,
+};
+
+/// Hard v1 work limits. Failure is a bounded local search result, not impossibility proof.
+pub const RELOCATION_MAX_PARTICIPANTS: usize = 64;
+pub const RELOCATION_MAX_GROUPS: usize = 16;
+pub const RELOCATION_CANDIDATE_RADIUS: u32 = 2;
+pub const RELOCATION_MAX_ROUTE_NODES_PER_UNIT: usize = 4096;
+pub const RELOCATION_MAX_ROUTE_NODES: usize = 65_536;
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+pub struct RelocationPlanId(pub u64);
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct RelocationRequest {
+    pub issuing_faction: FactionId,
+    pub formation: FormationId,
+    pub hq_destination: MicroHexCoord,
+    pub facing: HexDirection,
+}
+
+/// Exact effective relationships, including actual physical HQ identities.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct RelocationMember {
+    pub formation: FormationId,
+    pub effective_parent: Option<FormationId>,
+    pub unit: Option<UnitId>,
+    pub headquarters: Option<UnitId>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct RelocationAssignment {
+    pub unit_id: UnitId,
+    pub formation: FormationId,
+    pub role: UnitRole,
+    pub origin: MicroHexCoord,
+    pub destination: MicroHexCoord,
+    pub route: PlannedRoute,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct RelocationArea {
+    pub formation: FormationId,
+    pub centre: MicroHexCoord,
+    pub destinations: Vec<MicroHexCoord>,
+}
+
+/// Per-preview work, separate from ordinary movement execution diagnostics.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct RelocationPlanningWork {
+    pub candidates: usize,
+    pub route_searches: usize,
+    pub route_nodes: usize,
+}
+
+/// This is a proposal, never a reservation. Admission derives and compares it again.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct RelocationPreview {
+    pub request: RelocationRequest,
+    pub headquarters: UnitId,
+    pub membership: Vec<RelocationMember>,
+    pub participants: Vec<RelocationAssignment>,
+    pub areas: Vec<RelocationArea>,
+    pub work: RelocationPlanningWork,
+    /// Order revisions guard a stationary participant receiving a later manual command.
+    pub order_revisions: Vec<(UnitId, Option<u64>, Option<u64>)>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum RelocationRejection {
+    UnknownFormation,
+    WrongFaction,
+    UnsupportedScope,
+    NotCommandable,
+    MissingPhysicalHeadquarters,
+    InvalidPhysicalHeadquarters(UnitId),
+    NoParticipants,
+    ParticipantLimit,
+    GroupLimit,
+    IneligibleParticipant(UnitId),
+    EngagedParticipant(UnitId),
+    InvalidHeadquartersDestination,
+    CoordinateOverflow,
+    MembershipChanged,
+    PreviewChanged,
+    NoLocalDeployment {
+        unit_id: UnitId,
+        work: RelocationPlanningWork,
+    },
+    SearchBudgetExhausted {
+        unit_id: UnitId,
+        work: RelocationPlanningWork,
+    },
+    UnknownPlan,
+    IdentityExhausted,
+}
+
+impl std::fmt::Display for RelocationRejection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnsupportedScope => write!(
+                f,
+                "Choose an eligible Division, Brigade or Regiment child; Corps/Army relocation is unsupported"
+            ),
+            Self::MissingPhysicalHeadquarters => write!(
+                f,
+                "This formation has no physical HQ; choose a formation with its own HQ"
+            ),
+            Self::NotCommandable => write!(
+                f,
+                "This formation cannot execute independent orders; select an eligible command formation"
+            ),
+            Self::MembershipChanged => write!(
+                f,
+                "Effective membership or HQ identity changed; rebuild the preview"
+            ),
+            Self::PreviewChanged => write!(
+                f,
+                "Participant state, orders or deployment changed; rebuild the preview"
+            ),
+            Self::NoLocalDeployment { unit_id, .. } => write!(
+                f,
+                "No complete reachable local deployment found for unit {unit_id} within the bounded search"
+            ),
+            Self::SearchBudgetExhausted { unit_id, .. } => write!(
+                f,
+                "Route search budget exhausted for unit {unit_id}; try a nearer destination"
+            ),
+            Self::IneligibleParticipant(id) => write!(
+                f,
+                "Unit {id} is unavailable, routed, blocked or unable to move"
+            ),
+            Self::EngagedParticipant(id) => write!(
+                f,
+                "Unit {id} is engaged; relocation does not withdraw it from combat"
+            ),
+            Self::InvalidHeadquartersDestination => write!(
+                f,
+                "HQ destination must be on-map, traversable, friendly controlled and capacity-safe"
+            ),
+            reason => write!(f, "Relocation rejected: {reason:?}"),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum RelocationCommandResult {
+    Accepted { plan_id: RelocationPlanId },
+    Cancelled { plan_id: RelocationPlanId },
+    Rejected(RelocationRejection),
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum RelocationReleaseReason {
+    ManualOrder,
+    Superseded,
+    MembershipChanged,
+    Cancelled,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum RelocationBlockReason {
+    MovementBlocked(Option<MovementBlockReason>),
+    Engaged,
+    Ineligible,
+    Interrupted,
+    DestinationNoLongerFriendly,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum RelocationParticipantStatus {
+    Moving,
+    Arrived,
+    Stalled(RelocationBlockReason),
+    Released(RelocationReleaseReason),
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct RelocationParticipant {
+    pub unit_id: UnitId,
+    pub destination: MicroHexCoord,
+    pub status: RelocationParticipantStatus,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum RelocationStatus {
+    Moving,
+    Stalled,
+    Completed,
+    Cancelled,
+}
+
+/// Completion retains the player's hold lease until cancel or an accepted manual override.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct RelocationPlan {
+    pub id: RelocationPlanId,
+    pub preview: RelocationPreview,
+    pub participants: Vec<RelocationParticipant>,
+    pub status: RelocationStatus,
+    pub issued_at: SimTick,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub(crate) struct FormationRelocations {
+    pub records: BTreeMap<RelocationPlanId, RelocationPlan>,
+    pub owners: BTreeMap<UnitId, RelocationPlanId>,
+    pub next_id: u64,
+}

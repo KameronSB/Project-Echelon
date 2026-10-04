@@ -30,6 +30,7 @@ mod picking;
 mod product;
 mod reachability;
 mod readiness;
+mod relocation;
 mod rivers;
 mod selection;
 mod session;
@@ -79,6 +80,7 @@ fn main() {
             command_lines::CommandLinesPlugin,
         ))
         .add_plugins(command_cards::CorpsCommandCardsPlugin)
+        .add_plugins(relocation::RelocationPlugin)
         .add_plugins(counter_style::CounterStylePlugin)
         .add_plugins(counter_ui_probe::CounterUiProbePlugin)
         .add_plugins(macro_overview_ui::MacroOverviewUiPlugin)

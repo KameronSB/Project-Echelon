@@ -204,7 +204,8 @@ impl GameState {
                     .iter()
                     .copied()
                     .filter(|unit| {
-                        topology.responsibilities.get(unit) == Some(&primary)
+                        self.relocation_owner(*unit).is_none()
+                            && topology.responsibilities.get(unit) == Some(&primary)
                             && !self.offensive.controllers.contains_key(unit)
                             && !self.has_active_destination_intent(*unit)
                             && self.engagement_for_unit(*unit).is_none()

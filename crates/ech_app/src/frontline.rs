@@ -51,6 +51,7 @@ pub(crate) struct FrontLinePresentationPlugin;
 
 #[derive(SystemParam)]
 struct FrontLinePointerBlockers<'w> {
+    relocation: Option<Res<'w, crate::relocation::RelocationUi>>,
     shared_ui: Option<Res<'w, crate::ui_theme::UiInputCapture>>,
     access: Option<Res<'w, crate::counter_access::CounterAccess>>,
     stack_tray: Option<Res<'w, crate::selection::StackTrayState>>,
@@ -1336,7 +1337,11 @@ fn front_line_pointer_is_blocked(
     blockers: &FrontLinePointerBlockers,
     ui: crate::ui_theme::UiScaleContext,
 ) -> bool {
-    cursor_over_operational_ui(cursor, panel, ui)
+    blockers
+        .relocation
+        .as_deref()
+        .is_some_and(crate::relocation::RelocationUi::blocks_map_orders)
+        || cursor_over_operational_ui(cursor, panel, ui)
         || blockers
             .access
             .as_deref()

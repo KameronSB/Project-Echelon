@@ -2,9 +2,9 @@
 
 Project Echelon retains the accepted blue/red counter artwork, inspector-first
 selection and Tactical / Formations / Macro views. This work repairs presentation
-and input adapters. Formation relocation remains a separate simulation-command
-milestone, using the agreed HQ-centred, facing-aware, regiment-preserving
-destination layout.
+and input adapters. The separate [Formation Relocation and Deployment v1](formation-relocation-v1.md)
+milestone now adds the HQ-centred, facing-aware, regiment-preserving destination
+command while preserving this input contract.
 
 ## Follow-up: grouping controls and evidence cleanup
 
@@ -424,9 +424,9 @@ the local raw archive.
 - Dense Formations views still contain overlapping faces. The inspected final
   images show the on-map chooser exposing separate locations and exact local
   members. This milestone does not add global counter packing.
-- No formation relocation is implemented. The next separate simulation-command
-  milestone remains the HQ-centred, facing-aware, regiment-preserving destination
-  layout.
+- This input milestone did not implement formation relocation. The subsequent
+  [Formation Relocation and Deployment v1](formation-relocation-v1.md) adds that
+  separate authoritative command without changing these gestures.
 
 ## Build and reproduction
 

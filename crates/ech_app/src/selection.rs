@@ -67,6 +67,7 @@ fn update_camera_gesture_motion(
 
 #[derive(SystemParam)]
 struct SelectionUiInput<'w> {
+    relocation: Option<Res<'w, crate::relocation::RelocationUi>>,
     motion: Option<Res<'w, CameraGestureMotion>>,
     scale: Option<Res<'w, bevy::ui::UiScale>>,
     capture: Option<Res<'w, crate::ui_theme::UiInputCapture>>,
@@ -96,9 +97,13 @@ impl SelectionUiInput<'_> {
     }
 
     fn captured(&self) -> bool {
-        self.capture
+        self.relocation
             .as_deref()
-            .is_some_and(crate::ui_theme::UiInputCapture::blocks_map_pointer)
+            .is_some_and(crate::relocation::RelocationUi::blocks_map_orders)
+            || self
+                .capture
+                .as_deref()
+                .is_some_and(crate::ui_theme::UiInputCapture::blocks_map_pointer)
     }
 }
 
@@ -562,6 +567,7 @@ impl CounterClickTracker {
 /// Pointer selection adapters share focus/cancellation and modifier sampling.
 #[derive(SystemParam)]
 pub(crate) struct SelectionGestureInput<'w, 's> {
+    relocation: Option<Res<'w, crate::relocation::RelocationUi>>,
     motion: Option<Res<'w, CameraGestureMotion>>,
     pub(crate) mouse: Option<Res<'w, ButtonInput<MouseButton>>>,
     pub(crate) keys: Option<Res<'w, ButtonInput<KeyCode>>>,
@@ -575,7 +581,11 @@ impl SelectionGestureInput<'_, '_> {
         SelectionModifiers::from_keys(self.keys.as_deref())
     }
     pub(crate) fn allowed(&self) -> bool {
-        self.windows.single().is_ok_and(|window| window.focused)
+        !self
+            .relocation
+            .as_deref()
+            .is_some_and(crate::relocation::RelocationUi::blocks_map_orders)
+            && self.windows.single().is_ok_and(|window| window.focused)
             && self.motion.as_deref().is_none_or(|motion| !motion.moving)
             && self
                 .keys

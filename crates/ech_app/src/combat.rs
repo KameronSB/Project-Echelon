@@ -531,6 +531,7 @@ fn sync_combat_markers(
 
 #[derive(bevy::ecs::system::SystemParam)]
 struct MarkerSelection<'w> {
+    relocation: Option<Res<'w, crate::relocation::RelocationUi>>,
     toolbar: ResMut<'w, crate::toolbar::ToolbarState>,
     map_tool: ResMut<'w, crate::toolbar::ActiveMapTool>,
     front_line: ResMut<'w, crate::frontline::FrontLineToolState>,
@@ -562,6 +563,7 @@ fn update_combat_marker_positions_and_input(
     )>,
 ) {
     let MarkerSelection {
+        relocation,
         mut toolbar,
         mut map_tool,
         mut front_line,
@@ -584,6 +586,9 @@ fn update_combat_marker_positions_and_input(
         return;
     };
     let marker_input_enabled = overlay.enabled
+        && !relocation
+            .as_deref()
+            .is_some_and(crate::relocation::RelocationUi::blocks_map_orders)
         && !shared_capture
             .as_deref()
             .is_some_and(crate::ui_theme::UiInputCapture::blocks_map_pointer)

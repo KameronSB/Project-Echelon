@@ -39,6 +39,8 @@ mod operational_command;
 pub use operational_command::*;
 mod orders;
 mod recovery;
+mod relocation;
+pub use relocation::*;
 mod scenario;
 mod state;
 mod unit;

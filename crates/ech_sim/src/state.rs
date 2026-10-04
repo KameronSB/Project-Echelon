@@ -14,6 +14,7 @@ mod offensive_reserves;
 mod offensive_safety;
 mod operational_diagnostics;
 mod physical_frontage;
+mod relocation;
 mod reserve_formations;
 mod unit_duty;
 
@@ -542,6 +543,7 @@ impl Error for UnitPlacementError {}
 /// hostile-adjacency queries in `O(log n)` without scanning all units.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GameState {
+    relocations: crate::relocation::FormationRelocations,
     pub(crate) command: crate::operational_command::OperationalCommandState,
     gap_diagnostics: NonAuthoritative<BTreeMap<FrontLineOrderId, Vec<crate::GapRepairDiagnostic>>>,
     reintegration: crate::cohesion::OperationalReintegration,
@@ -657,6 +659,7 @@ impl GameState {
     pub fn new_at_epoch(map: MicroHexMap, epoch: SimEpoch) -> Self {
         let control = crate::control::neutral_control(&map);
         Self {
+            relocations: Default::default(),
             command: Default::default(),
             gap_diagnostics: Default::default(),
             map,
@@ -995,6 +998,7 @@ impl GameState {
         self.clock.advance();
         self.refresh_front_line_operational_revision();
         self.refresh_command_graph();
+        let mut relocation_changes = self.refresh_formation_relocations();
         self.process_army_intent();
         self.process_reserve_formations();
         self.process_operational_reintegration();
@@ -1018,6 +1022,8 @@ impl GameState {
             self.refresh_recovery_candidate(unit_id);
         }
         changed_units.extend(self.process_organisation_recovery());
+        relocation_changes.extend(self.refresh_formation_relocations());
+        changed_units.extend(relocation_changes);
         changed_units.sort_unstable();
         changed_units.dedup();
         self.note_command_unit_changes(&changed_units);
@@ -1638,11 +1644,22 @@ impl GameState {
         if let Some(result) = self.army_command(command) {
             return result;
         }
-        self.apply_local_command(command)
+        let result = self.apply_local_command(command);
+        self.relocation_manual_result(command, &result);
+        result
     }
 
     fn apply_local_command(&mut self, command: &GameCommand) -> CommandResult {
         match command {
+            GameCommand::RepositionFormation { preview } => {
+                CommandResult::FormationRelocation(self.admit_formation_relocation(preview))
+            }
+            GameCommand::CancelFormationRelocation {
+                issuing_faction,
+                plan_id,
+            } => CommandResult::FormationRelocation(
+                self.cancel_formation_relocation(*issuing_faction, *plan_id),
+            ),
             GameCommand::SetReserveFormation {
                 issuing_faction,
                 owner,
@@ -3649,6 +3666,14 @@ impl GameState {
         }
         let mut changed = Vec::new();
         for formation_id in pending {
+            if self
+                .oob
+                .formation(formation_id)
+                .and_then(FormationRecord::hq_unit)
+                .is_some_and(|unit| self.relocation_owner(unit).is_some())
+            {
+                continue;
+            }
             self.headquarters_retry_regions.remove(&formation_id);
             self.record_work(crate::WorkMetric::HeadquartersSolves, 1);
             let mut outcome = crate::HeadquartersPositioningOutcome {
@@ -3792,7 +3817,8 @@ impl GameState {
                         | MovementPlanSource::OffensivePlan { .. }
                         | MovementPlanSource::DefensiveResponse { .. }
                         | MovementPlanSource::OperationalReserve { .. }
-                        | MovementPlanSource::Fallback { .. } => false,
+                        | MovementPlanSource::Fallback { .. }
+                        | MovementPlanSource::FormationRelocation { .. } => false,
                     })
                     .then_some(destination)
                 });
@@ -4936,6 +4962,7 @@ impl GameState {
                 continue;
             }
             if !unit.is_organised_combat_unit()
+                || self.relocation_owner(unit_id).is_some()
                 || self.offensive.controllers.contains_key(&unit_id)
                 || self.defensive_holds_unit(order_id, unit_id)
                 || self.engagement_for_unit(unit_id).is_some()
@@ -4948,6 +4975,7 @@ impl GameState {
             {
                 match plan.source() {
                     MovementPlanSource::Direct
+                    | MovementPlanSource::FormationRelocation { .. }
                     | MovementPlanSource::GroupArea
                     | MovementPlanSource::HeadquartersPositioning { .. }
                     | MovementPlanSource::OffensivePlan { .. }
@@ -6276,6 +6304,7 @@ impl GameState {
                     && !matches!(
                         plan.source(),
                         MovementPlanSource::OffensivePlan { .. }
+                            | MovementPlanSource::FormationRelocation { .. }
                             | MovementPlanSource::DefensiveResponse { .. }
                             | MovementPlanSource::Fallback { .. }
                     )
@@ -6337,6 +6366,7 @@ impl GameState {
                         && !matches!(
                             plan.source(),
                             MovementPlanSource::OffensivePlan { .. }
+                                | MovementPlanSource::FormationRelocation { .. }
                                 | MovementPlanSource::DefensiveResponse { .. }
                                 | MovementPlanSource::Fallback { .. }
                         )
@@ -7824,6 +7854,7 @@ impl GameState {
                     Ok(RoutePlan::Unreachable { destination })
                 }
                 MovementPlanSource::FrontLine { .. }
+                | MovementPlanSource::FormationRelocation { .. }
                 | MovementPlanSource::DefensiveResponse { .. }
                 | MovementPlanSource::Fallback { .. }
                 | MovementPlanSource::OperationalReserve { .. }

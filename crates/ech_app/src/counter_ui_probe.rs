@@ -22,6 +22,8 @@ mod force_presentation;
 mod inspector_macro;
 #[path = "counter_readability_probe.rs"]
 mod readability;
+#[path = "relocation_probe.rs"]
+mod relocation;
 
 #[derive(Resource)]
 struct Probe {
@@ -42,6 +44,10 @@ pub(crate) struct CounterUiProbePlugin;
 
 impl Plugin for CounterUiProbePlugin {
     fn build(&self, app: &mut App) {
+        if let Some(directory) = std::env::var_os("ECH_RELOCATION_CAPTURE") {
+            relocation::install(app, directory.into());
+            return;
+        }
         if let Some(directory) = std::env::var_os("ECH_COMMAND_INPUT_CAPTURE") {
             command_input::install(app, directory.into());
             return;

@@ -1,0 +1,85 @@
+{
+  "date": "2026-10-04",
+  "native_exit_code": 0,
+  "grouping_regression_exit_code": 0,
+  "grouping_checkpoints": 23,
+  "input_provenance": "Framework cursor/ButtonInput through production Bevy picking, UI controls, command queue and ordinary clock. No manual OS pointer testing; computer-use discovery returned native pipe error 2.",
+  "scenario": "Northern Italy V2 (--scenario=italy), unmodified scenario and map assets",
+  "formation": 130,
+  "headquarters": 1490,
+  "participants": [
+    1020,
+    1021,
+    1022,
+    1023,
+    1024,
+    1025,
+    1026,
+    1027,
+    1028,
+    1490
+  ],
+  "headquarters_first_observed_arrived_tick": 31,
+  "all_participants_first_observed_completed_tick": 76,
+  "production_ui_planning": [
+    {
+      "step": 6,
+      "microseconds": 13073,
+      "candidates": 172,
+      "route_searches": 10,
+      "route_nodes": 691
+    },
+    {
+      "step": 14,
+      "microseconds": 10491,
+      "candidates": 172,
+      "route_searches": 10,
+      "route_nodes": 553
+    },
+    {
+      "step": 18,
+      "microseconds": 10093,
+      "candidates": 172,
+      "route_searches": 10,
+      "route_nodes": 553
+    }
+  ],
+  "trace_rows": 1090,
+  "raw_native_directory": "target/relocation-verification/native-final",
+  "raw_grouping_directory": "target/relocation-verification/regression-final-source",
+  "binary_sha256": "ef4cb2398f6563837fcab14a51ecb927dfcb8f3db01ab326583d182175f261e3",
+  "screenshots": {
+    "preview.png": {
+      "sha256": "ff76f3adfdd538e749f815815595c4775f0280e539aba3da37bad9178b98f716",
+      "pixels": [
+        2880,
+        1620
+      ],
+      "lossless_rgb_verified": true
+    },
+    "arrived.png": {
+      "sha256": "50d43497a801a613fdfe0fac1a6018654dc94dcd52e241ff689372bb3ee61e1e",
+      "pixels": [
+        2880,
+        1620
+      ],
+      "lossless_rgb_verified": true
+    },
+    "rejected.png": {
+      "sha256": "f324ce10e83c873ed7149307e0226b060c52564599cbc1b428e22afe6f0dc43f",
+      "pixels": [
+        2880,
+        1620
+      ],
+      "lossless_rgb_verified": true
+    },
+    "manual-override.png": {
+      "sha256": "523554ea651b0d17c26677e3ac43a98799998a41a6ad824ca5197d3d579c0256",
+      "pixels": [
+        2880,
+        1620
+      ],
+      "lossless_rgb_verified": true
+    }
+  }
+}

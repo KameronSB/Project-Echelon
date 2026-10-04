@@ -2,6 +2,15 @@
 
 Current force representation and map gestures are described in [Three-level force presentation](force-presentation-v1.md). It supersedes the two-level overview and retired-HQ-double-click descriptions below. Tactical, local Formations and geographical Macro views share retained caches and preserve stable logical selection.
 
+[Formation Relocation and Deployment v1](formation-relocation-v1.md) adds a
+separate explicit command for eligible Regiment/Brigade/Division sources with
+their own physical HQ. `ech_sim` re-derives and validates a complete effective
+membership/layout proposal before installing ordinary movement with stable plan
+ownership. Participant arrivals, retained completion, manual supersession,
+membership invalidation and cancellation are authority. `ech_app` owns only the
+destination/facing draft, contextual feedback and proposed-area mesh. Existing
+physical-unit gestures and Corps/Army workflows retain their meanings.
+
 [Command-input compatibility and compact counter access](command-input-compatibility-v1.md) supplies the current modifier contract and shared-hex layout. Completed gestures retain stable targets and modifiers; physical HQ selection stays separate from formation selection. Explicit Corps/Army actions resolve selected HQs through an app-only intent adapter and the existing authoritative commands. Compact faction/hex blocks and an anchored access list reuse cached membership; screen overlaps remain distinct local presences. The available history contains no Ctrl-right attachment command; that gesture is guarded from issuing terrain orders pending recovery of its contract.
 
 Create Corps and Form Army have visible text buttons. Local browsing with retained

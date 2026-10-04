@@ -476,17 +476,18 @@ impl GameState {
             let power = u64::from(aggregate_combat_value(&self.units, &[id], false));
             let count = supported.len() as u64;
             let route = self.orders.get(&id).filter(|o| o.status().is_active());
-            let incoming = route.is_some_and(|o| {
-                o.destination() == Some(anchor)
-                    && matches!(o.status(), OrderStatus::Waiting | OrderStatus::Moving)
-                    && !matches!(
-                        o.source(),
-                        MovementPlanSource::Direct | MovementPlanSource::GroupArea
-                    )
-                    && o.remaining_path()
-                        .iter()
-                        .all(|step| self.coverage_friendly_cell(unit.faction(), *step))
-            });
+            let incoming = self.relocation_owner(id).is_none()
+                && route.is_some_and(|o| {
+                    o.destination() == Some(anchor)
+                        && matches!(o.status(), OrderStatus::Waiting | OrderStatus::Moving)
+                        && !matches!(
+                            o.source(),
+                            MovementPlanSource::Direct | MovementPlanSource::GroupArea
+                        )
+                        && o.remaining_path()
+                            .iter()
+                            .all(|step| self.coverage_friendly_cell(unit.faction(), *step))
+                });
             let stationary = route.is_none()
                 && !self
                     .engagement_for_unit(id)

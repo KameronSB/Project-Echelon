@@ -12,6 +12,14 @@ use crate::{
 /// Authoritative movement intent shared by human and future AI callers.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum GameCommand {
+    /// Revalidates a complete read-only proposal before ordinary movement admission.
+    RepositionFormation {
+        preview: Box<crate::RelocationPreview>,
+    },
+    CancelFormationRelocation {
+        issuing_faction: FactionId,
+        plan_id: crate::RelocationPlanId,
+    },
     /// Bounded explicit redistribution; never transfers Battalion command membership.
     ReconsiderArmyResponsibility {
         issuing_faction: FactionId,
@@ -223,6 +231,7 @@ pub enum InvalidWaypointReason {
 /// Explicit deterministic command outcome.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum CommandResult {
+    FormationRelocation(crate::RelocationCommandResult),
     ArmyResponsibility {
         source: FrontLineOrderId,
         changed: bool,
@@ -597,6 +606,9 @@ impl DestinationIntent {
 /// movement it issued while direct player commands remain explicit overrides.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub enum MovementPlanSource {
+    FormationRelocation {
+        plan_id: crate::RelocationPlanId,
+    },
     OperationalReserve {
         formation: FormationId,
     },

@@ -33,6 +33,14 @@ display. A Division's `6/9` badge means six local Battalions out of nine current
 on-map members, including reserves, not strength or readiness. See the
 [overview guide, screenshots and verification report](docs/zoom-macro-unit-overview-v1.md).
 
+**Formation Relocation and Deployment v1** adds an explicit **Reposition Formation**
+action for an eligible Regiment, Brigade or Division with its own physical HQ.
+Choose the HQ destination and grid facing, inspect the preview, and confirm one
+complete authoritative plan. Participants travel normally to destinations that
+preserve their actual regimental groups. Existing selection, counter artwork,
+Tactical/Formations/Macro views and Corps/Army commands retain their meanings.
+See the [relocation workflow, ownership rules and verification](docs/formation-relocation-v1.md).
+
 Operational Command & Reserve Cohesion V1.3 adds transactional **Form Army**, mandatory Corps delegation, formation reserve designation, Critical-gap repair explanations, and offensive culmination/reorganisation. The prototype now has three Infantry Divisions per side. See the [V1.3 implementation and verification report](docs/operational-command-reserve-v1.3.md).
 
 Operational Cohesion V1.2 distinguishes actual local coverage from frontline
@@ -312,6 +320,7 @@ Order of Battle controls:
 
 Movement orders:
 
+- Select one formation through the canonical formation path, then use **Reposition Formation** for a distinct HQ-destination/facing preview and explicit confirmation. **Cancel preview** changes no orders; **Cancel relocation** releases an admitted plan. Progress separates physical HQ arrival from all-participant completion. Completed plans retain player ownership until cancellation or an accepted later manual override. See [Formation Relocation and Deployment v1](docs/formation-relocation-v1.md).
 - With explicitly selected combat unit(s) and the default `None` map tool, right-click any loaded-map coordinate to queue `IssueAdvanceTo` or `IssueGroupAreaAdvance`. An accepted normal right-click replaces that unit's remaining durable geographic-destination queue; Shift-right-click appends to it. The application does not classify the command from cursor-time occupancy. The simulation owns each geographic destination and resolves movement or contact from authoritative state when work is processed. For a Battalion currently following a defensive `FrontLineDeployment` leg, contextual Shift-right-click overrides that leg rather than copying its defensive target into the advance queue or converting it into contact. A selected HQ instead retains the existing friendly-control-only Move path and cannot initiate Attack, so a neutral/hostile HQ move or HQ-only hostile right-click is rejected with typed feedback.
 - `Move` and `Attack` remain alternate explicit workflows. Choose `Move` for movement/reachability preview and move-only right-click orders, or `Attack` for attack preview, typed eligibility feedback, and attack-only right-click orders. `Move` shows informational reachability-band outlines at 12 hours (cyan) and 24 hours (amber); these bands do not limit orders.
 - In `Move` mode, hover a reachable coordinate to preview a raised deterministic arrow route and display its travel ticks plus formatted game hours/minutes.

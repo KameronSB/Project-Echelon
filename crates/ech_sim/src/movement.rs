@@ -254,6 +254,8 @@ struct SearchResult {
     arrivals: BTreeMap<MicroHexCoord, TravelTicks>,
     predecessors: BTreeMap<MicroHexCoord, MicroHexCoord>,
     blocked_coordinates: BTreeSet<MicroHexCoord>,
+    nodes_visited: usize,
+    budget_exhausted: bool,
 }
 
 /// Integer-only union of local corridors from one unit to its candidate slots.
@@ -291,6 +293,7 @@ impl FrontLineDeploymentRouteRegion {
 
 #[derive(Debug, Default)]
 struct RouteSearchOptions<'a> {
+    maximum_nodes: Option<usize>,
     allowed_cells: Option<&'a BTreeSet<MicroHexCoord>>,
     required_control: Option<FactionId>,
     route_region: Option<&'a FrontLineDeploymentRouteRegion>,
@@ -674,6 +677,17 @@ pub(crate) fn plan_front_line_deployment_routes(
     unit_id: UnitId,
     destinations: &[MicroHexCoord],
 ) -> Result<FrontLineDeploymentRouteSearch, MovementQueryError> {
+    plan_deployment_routes_with_budget(state, unit_id, destinations, None)
+        .map(|(result, _, _)| result)
+}
+
+/// Uses the ordinary friendly-control local route solver with an explicit work budget.
+pub(crate) fn plan_deployment_routes_with_budget(
+    state: &GameState,
+    unit_id: UnitId,
+    destinations: &[MicroHexCoord],
+    maximum_nodes: Option<usize>,
+) -> Result<(FrontLineDeploymentRouteSearch, usize, bool), MovementQueryError> {
     let unit = movement_query_unit(state, unit_id)?;
     let mut occupancy_dependencies = BTreeSet::new();
     let mut destinations_to_search = BTreeSet::new();
@@ -697,10 +711,14 @@ pub(crate) fn plan_front_line_deployment_routes(
         destinations_to_search.insert(destination);
     }
     if destinations_to_search.is_empty() {
-        return Ok(FrontLineDeploymentRouteSearch {
-            routes: BTreeMap::new(),
-            occupancy_dependencies,
-        });
+        return Ok((
+            FrontLineDeploymentRouteSearch {
+                routes: BTreeMap::new(),
+                occupancy_dependencies,
+            },
+            0,
+            false,
+        ));
     }
     let route_region =
         FrontLineDeploymentRouteRegion::new(unit.position(), &destinations_to_search);
@@ -710,6 +728,7 @@ pub(crate) fn plan_front_line_deployment_routes(
         unit.position(),
         UNBOUNDED_ROUTE_HORIZON,
         RouteSearchOptions {
+            maximum_nodes,
             required_control: Some(unit.faction()),
             route_region: Some(&route_region),
             destinations: Some(&destinations_to_search),
@@ -736,10 +755,14 @@ pub(crate) fn plan_front_line_deployment_routes(
             },
         );
     }
-    Ok(FrontLineDeploymentRouteSearch {
-        routes,
-        occupancy_dependencies,
-    })
+    Ok((
+        FrontLineDeploymentRouteSearch {
+            routes,
+            occupancy_dependencies,
+        },
+        search.nodes_visited,
+        search.budget_exhausted,
+    ))
 }
 
 /// Computes the authoritative duration of one movement edge, including
@@ -847,11 +870,21 @@ fn dijkstra_from_until(
     let mut blocked_coordinates = BTreeSet::new();
     let mut frontier = BinaryHeap::from([Reverse((TravelTicks::ZERO, start))]);
     let mut unsettled_destinations = options.destinations.cloned();
+    let mut nodes_visited = 0;
+    let mut budget_exhausted = false;
 
     while let Some(Reverse((duration, coordinate))) = frontier.pop() {
         if arrivals.get(&coordinate).copied() != Some(duration) {
             continue;
         }
+        if options
+            .maximum_nodes
+            .is_some_and(|limit| nodes_visited >= limit)
+        {
+            budget_exhausted = true;
+            break;
+        }
+        nodes_visited += 1;
         state.record_work(crate::WorkMetric::MovementNodesVisited, 1);
         if let Some(unsettled) = unsettled_destinations.as_mut() {
             unsettled.remove(&coordinate);
@@ -934,6 +967,8 @@ fn dijkstra_from_until(
         arrivals,
         predecessors,
         blocked_coordinates,
+        nodes_visited,
+        budget_exhausted,
     }
 }
 
