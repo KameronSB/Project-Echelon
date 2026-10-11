@@ -142,7 +142,7 @@ impl fmt::Display for FactionId {
 }
 
 /// Minimal authoritative runtime unit state.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Unit {
     id: UnitId,
     faction: FactionId,

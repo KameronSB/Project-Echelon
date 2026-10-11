@@ -35,6 +35,8 @@ mod reachability;
 mod readiness;
 mod relocation;
 mod rivers;
+mod save_files;
+mod save_load;
 mod selection;
 mod session;
 mod simulation;
@@ -65,6 +67,7 @@ fn main() {
             ..Default::default()
         }))
         .add_plugins(session::SessionPlugin)
+        .add_plugins(save_load::SaveLoadPlugin)
         .add_plugins((
             simulation::SimulationPlugin,
             ui_theme::OperationalUiThemePlugin,

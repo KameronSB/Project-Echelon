@@ -213,7 +213,7 @@ impl AttackAxisMask {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[repr(transparent)]
 pub struct ParticipationCapacity(u16);
 
@@ -228,7 +228,7 @@ impl ParticipationCapacity {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 #[repr(transparent)]
 pub struct BasisPoints(u16);
 
@@ -244,14 +244,14 @@ impl BasisPoints {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum AutomaticAdvancePolicy {
     EligibleAttackers,
     Disabled,
 }
 
 /// Central provisional combat constants. One pulse is four 15-minute ticks.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CombatRules {
     pub pulse_interval_ticks: u64,
     pub reserve_entry_interval_ticks: u64,

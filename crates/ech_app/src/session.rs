@@ -23,6 +23,22 @@ pub(crate) enum Scenario {
     ItalyV3Defence(DefensiveEncounterCase),
 }
 impl Scenario {
+    pub(crate) fn slug(self) -> &'static str {
+        match self {
+            Self::Original => "original",
+            Self::Italy => "italy",
+            Self::ItalyEncounter => "italy-encounter",
+            Self::ItalyObjectives => "italy-objectives",
+            Self::ItalyCandidate => "italy-candidate",
+            Self::ItalyV3 => "italy-v3",
+            Self::ItalyV3Defence(DefensiveEncounterCase::Adequate) => "italy-v3-defence-adequate",
+            Self::ItalyV3Defence(DefensiveEncounterCase::Reinforcement) => "italy-v3-defence-gap",
+            Self::ItalyV3Defence(DefensiveEncounterCase::Overextended) => {
+                "italy-v3-defence-overextended"
+            }
+        }
+    }
+
     fn is_v3(self) -> bool {
         matches!(self, Self::ItalyV3 | Self::ItalyV3Defence(_))
     }
@@ -71,12 +87,37 @@ enum Action {
     Overview,
     TerrainOnly,
     RestartEncounter,
+    Save,
+    Load,
 }
 #[derive(Resource, Default)]
 pub(crate) struct ImportedTerrain(pub(crate) Option<ImportedMap>);
 
-pub(crate) fn playing(session: Option<Res<Session>>) -> bool {
+pub(crate) fn base_session_playing(session: Option<Res<Session>>) -> bool {
     session.is_none_or(|s| s.phase == Phase::Playing)
+}
+pub(crate) fn playing(
+    session: Option<Res<Session>>,
+    saves: Option<Res<crate::save_load::SaveLoad>>,
+) -> bool {
+    base_session_playing(session) && saves.is_none_or(|s| !s.blocks_gameplay())
+}
+
+pub(crate) fn active_scenario(world: &World) -> Option<Scenario> {
+    world.get_resource::<Session>().and_then(|s| s.active)
+}
+
+pub(crate) fn menu_visible(world: &World) -> bool {
+    world
+        .get_resource::<Session>()
+        .is_some_and(|s| s.phase != Phase::Playing)
+}
+
+pub(crate) fn menu_camera(world: &mut World) -> Option<Entity> {
+    world
+        .query_filtered::<Entity, With<MenuCamera>>()
+        .iter(world)
+        .next()
 }
 pub(crate) fn playing_encounter(world: &World) -> bool {
     world.get_resource::<Session>().is_some_and(|session| {
@@ -86,6 +127,7 @@ pub(crate) fn playing_encounter(world: &World) -> bool {
 }
 
 pub(crate) fn restart_encounter(world: &mut World) {
+    crate::save_load::invalidate_session(world);
     if let Some(choice) = world
         .resource::<Session>()
         .active
@@ -146,6 +188,7 @@ impl Plugin for SessionPlugin {
         let probe = std::env::vars_os().any(|(k, _)| {
             let key = k.to_string_lossy();
             key != "ECH_SCENARIO_PROBE"
+                && key != "ECH_SAVE_LOAD_PROBE"
                 && key.starts_with("ECH_")
                 && (key.ends_with("_PROBE") || key == "ECH_BATTLE_DEMO")
         });
@@ -212,6 +255,102 @@ fn imported_choice(choice: Option<&str>) -> Option<Scenario> {
         )),
         _ => None,
     }
+}
+
+pub(crate) fn scenario_from_slug(slug: &str) -> Result<Scenario, String> {
+    if slug == "original" {
+        Ok(Scenario::Original)
+    } else {
+        imported_choice(Some(slug)).ok_or_else(|| format!("Unsupported saved scenario: {slug}"))
+    }
+}
+
+pub(crate) fn asset_directory(choice: Scenario) -> Result<Option<PathBuf>, String> {
+    if choice == Scenario::Original {
+        return Ok(None);
+    }
+    if choice.is_v3()
+        && let Some(preview) =
+            std::env::args().find_map(|a| a.strip_prefix("--v3-preview=").map(str::to_owned))
+    {
+        return v3_preview_path(&preview).map(Some);
+    }
+    Ok(Some(if choice.is_v3() {
+        PathBuf::from("map-generation/output/northern-italy-v3")
+    } else if choice == Scenario::ItalyCandidate {
+        PathBuf::from("map-generation/output/northern-italy-candidate")
+    } else {
+        italy_path()
+    }))
+}
+
+/// Reads immutable terrain only. A restore never constructs a new scenario or
+/// re-admits its opening orders.
+pub(crate) fn load_saved_assets(
+    choice: Scenario,
+) -> Result<(ech_core::MicroHexMap, Option<ImportedMap>, Option<PathBuf>), String> {
+    let directory = asset_directory(choice)?;
+    let Some(path) = directory.as_deref() else {
+        let map = ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration())
+            .map_err(|e| format!("Synthetic map unavailable: {e:?}"))?;
+        return Ok((map, None, None));
+    };
+    let imported = ImportedMap::load(path)?;
+    if choice == Scenario::ItalyCandidate && imported.metadata["candidate"]["schema_version"] != 1 {
+        return Err("Saved scenario needs the validated Northern Italy candidate assets".into());
+    }
+    if choice.is_v3()
+        && (imported.metadata["candidate"]["scenario_version"] != 3
+            || imported
+                .candidate_data
+                .as_ref()
+                .and_then(|d| d.places.as_ref())
+                .is_none())
+    {
+        return Err("Saved scenario needs validated Northern Italy V3 assets with places".into());
+    }
+    Ok((imported.map.clone(), Some(imported), directory))
+}
+
+/// Called only after a background load has fully validated its isolated state.
+pub(crate) fn install_saved_session(
+    world: &mut World,
+    choice: Scenario,
+    simulation: SimulationResource,
+    imported: Option<ImportedMap>,
+) {
+    clear_battle(world);
+    world.insert_resource(simulation);
+    world.insert_resource(ImportedTerrain(imported));
+    if choice != Scenario::Original {
+        let mut camera = world.resource_mut::<crate::camera::OperationalCameraSettings>();
+        camera.initial_yaw = -std::f32::consts::FRAC_PI_2;
+        camera.maximum_zoom_scale = 5.0;
+        camera.minimum_camera_height = 4.4;
+    }
+    world.run_schedule(SessionSetup);
+    if let Some(mut clock) = world.get_resource_mut::<crate::clock::ClockControl>() {
+        *clock = crate::clock::ClockControl::default();
+    }
+    if let Some(mut input) = world.get_resource_mut::<ButtonInput<KeyCode>>() {
+        input.reset_all();
+    }
+    if let Some(mut input) = world.get_resource_mut::<ButtonInput<MouseButton>>() {
+        input.reset_all();
+    }
+    if let Some(mut motion) = world.get_resource_mut::<bevy::input::mouse::AccumulatedMouseMotion>()
+    {
+        *motion = default();
+    }
+    if let Some(mut scroll) = world.get_resource_mut::<bevy::input::mouse::AccumulatedMouseScroll>()
+    {
+        *scroll = default();
+    }
+    let mut session = world.resource_mut::<Session>();
+    session.phase = Phase::Playing;
+    session.active = Some(choice);
+    session.error = None;
+    session.dirty = true;
 }
 
 fn encounter_status(choice: Scenario, rejected: bool) -> String {
@@ -336,11 +475,13 @@ fn start(world: &mut World) {
         MenuCamera,
     ));
     if world.resource::<Session>().direct {
+        crate::save_load::cache_identity(world, Scenario::Original);
         world.run_schedule(SessionSetup);
     }
     rebuild_ui(world);
 }
 fn clear_battle(world: &mut World) {
+    crate::save_load::invalidate_session(world);
     eprintln!("Project Echelon: discarding session entities and caches");
     // Only app-owned roots are spawned outside the window/menu. Descendants despawn recursively.
     let roots = world
@@ -537,7 +678,7 @@ fn candidate_loading_does_not_fall_back_to_shipped_v2() {
     );
 }
 
-fn transition(world: &mut World) {
+pub(crate) fn transition(world: &mut World) {
     let phase = world.resource::<Session>().phase;
     if let Phase::Loading(choice, frames) = phase {
         if frames < 2 {
@@ -561,6 +702,7 @@ fn finish_load(
             eprintln!("Project Echelon loaded scenario: {choice:?}");
             world.insert_resource(simulation);
             world.insert_resource(ImportedTerrain(import));
+            crate::save_load::cache_identity(world, choice);
             if matches!(
                 choice,
                 Scenario::Italy
@@ -704,7 +846,13 @@ fn focus_encounter(world: &mut World) {
         world.resource_mut::<crate::camera::CameraFocusRequest>().0 = Some(target);
     }
 }
-fn interact(world: &mut World) {
+pub(crate) fn interact(world: &mut World) {
+    if world
+        .get_resource::<crate::save_load::SaveLoad>()
+        .is_some_and(|s| s.blocks_gameplay())
+    {
+        return;
+    }
     let mut actions = world
         .query_filtered::<(&Interaction, &Action), Changed<Interaction>>()
         .iter(world)
@@ -740,12 +888,14 @@ fn interact(world: &mut World) {
     for action in actions {
         match (phase, action) {
             (Phase::Menu, Action::Start(choice)) => {
+                crate::save_load::invalidate_session(world);
                 let mut s = world.resource_mut::<Session>();
                 s.phase = Phase::Loading(choice, 0);
                 s.error = None;
                 s.dirty = true;
             }
             (_, Action::Quit) => {
+                crate::save_load::invalidate_session(world);
                 world.write_message(AppExit::Success);
             }
             (Phase::Playing, Action::Return) => {
@@ -777,6 +927,8 @@ fn interact(world: &mut World) {
                 view.terrain_only = !view.terrain_only;
                 world.resource_mut::<Session>().dirty = true;
             }
+            (Phase::Playing, Action::Save) => crate::save_load::open_save(world),
+            (Phase::Menu | Phase::Playing, Action::Load) => crate::save_load::open_load(world),
             _ => {}
         }
     }
@@ -913,6 +1065,7 @@ fn rebuild_ui(world: &mut World) {
             buttons.push(("Northern Italy V2 - Objective encounter\nSide A defends an objective against a recurring commander".into(), Action::Start(Scenario::ItalyEncounter)));
             buttons.push(("Northern Italy V3\nExperimental urban preset · city and lake names\nHybrid terrain + rivers · population: 2020 unscaled".to_owned(),Action::Start(Scenario::ItalyV3)));
             buttons.push(("Quit".into(), Action::Quit));
+            buttons.insert(buttons.len() - 1, ("Load Game".into(), Action::Load));
             buttons.insert(buttons.len() - 1, (
                 "Northern Italy V3 | Defensive encounter\nSide A defends against a limited scripted attack".into(),
                 Action::Start(Scenario::ItalyV3Defence(DefensiveEncounterCase::Adequate)),
@@ -955,6 +1108,8 @@ fn rebuild_ui(world: &mut World) {
                 ));
             }
             buttons.push(("Return to Menu [Esc]".into(), Action::Return));
+            buttons.push(("Save Game".into(), Action::Save));
+            buttons.push(("Load Game".into(), Action::Load));
             let view = world.resource::<crate::overview::Overview>();
             buttons.push((view.label().into(), Action::Overview));
             buttons.push((
@@ -1024,6 +1179,14 @@ pub(crate) fn encounter_restart_button(world: &mut World) -> Option<Entity> {
         .query::<(Entity, &Action)>()
         .iter(world)
         .find_map(|(entity, action)| (*action == Action::RestartEncounter).then_some(entity))
+}
+
+pub(crate) fn persistence_button(world: &mut World, save: bool) -> Option<Entity> {
+    let expected = if save { Action::Save } else { Action::Load };
+    world
+        .query::<(Entity, &Action)>()
+        .iter(world)
+        .find_map(|(entity, action)| (*action == expected).then_some(entity))
 }
 
 #[derive(Resource, Default)]
@@ -1490,6 +1653,225 @@ mod tests {
                     .is_paused()
             );
         }
+    }
+
+    #[test]
+    fn saved_install_preserves_tick_and_authority_while_clearing_drafts_and_caches() {
+        let mut app = App::new();
+        app.insert_resource(Session {
+            phase: Phase::Playing,
+            error: None,
+            dirty: false,
+            direct: false,
+            active: Some(Scenario::Original),
+        })
+        .init_resource::<Resets>()
+        .init_resource::<ImportedTerrain>()
+        .init_resource::<crate::ui_theme::UiInputCapture>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<ButtonInput<MouseButton>>()
+        .init_resource::<bevy::input::mouse::AccumulatedMouseMotion>()
+        .init_resource::<bevy::input::mouse::AccumulatedMouseScroll>()
+        .init_schedule(SessionSetup)
+        .insert_resource(SimulationResource::provisional());
+        app.init_session_resource::<Sentinel>()
+            .init_session_resource::<crate::clock::ClockControl>()
+            .init_session_resource::<crate::selection::MapSelection>()
+            .init_session_resource::<crate::operational_ui::FormationSelection>()
+            .init_session_resource::<crate::relocation::RelocationUi>()
+            .init_session_resource::<crate::frontline_objective::ObjectiveTool>()
+            .init_session_resource::<crate::simulation::CommandQueue>();
+        for _ in 0..11 {
+            app.world_mut()
+                .resource_mut::<SimulationResource>()
+                .advance_one_tick();
+        }
+        let expected = app.world().resource::<SimulationResource>().state().clone();
+        let snapshot = ech_sim::FrozenSimulation::capture(&expected).unwrap();
+        let state = snapshot.restore(expected.map().clone()).unwrap();
+        app.world_mut().resource_mut::<Sentinel>().0 = 99;
+        app.world_mut()
+            .resource_mut::<crate::relocation::RelocationUi>()
+            .drafting = true;
+        app.world_mut()
+            .resource_mut::<crate::frontline_objective::ObjectiveTool>()
+            .drawing = true;
+        app.world_mut()
+            .resource_mut::<crate::selection::MapSelection>()
+            .set_selected(Some(ech_core::MicroHexCoord::new(0, 0)));
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Space);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Right);
+        crate::clock::apply_clock_button(
+            &mut app.world_mut().resource_mut::<crate::clock::ClockControl>(),
+            crate::clock::ClockButtonAction::PauseToggle,
+        );
+        install_saved_session(
+            app.world_mut(),
+            Scenario::Original,
+            SimulationResource::new(state),
+            None,
+        );
+        assert_eq!(
+            app.world()
+                .resource::<SimulationResource>()
+                .clock()
+                .elapsed()
+                .value(),
+            11
+        );
+        assert_eq!(
+            ech_sim::FrozenSimulation::capture(
+                app.world().resource::<SimulationResource>().state()
+            )
+            .unwrap()
+            .canonical_bytes()
+            .unwrap(),
+            ech_sim::FrozenSimulation::capture(&expected)
+                .unwrap()
+                .canonical_bytes()
+                .unwrap()
+        );
+        assert_eq!(app.world().resource::<Sentinel>().0, 0);
+        assert!(
+            !app.world()
+                .resource::<crate::relocation::RelocationUi>()
+                .drafting
+        );
+        assert!(
+            !app.world()
+                .resource::<crate::frontline_objective::ObjectiveTool>()
+                .drawing
+        );
+        assert!(
+            app.world()
+                .resource::<crate::selection::MapSelection>()
+                .selected()
+                .is_none()
+        );
+        assert!(
+            app.world()
+                .resource::<crate::clock::ClockControl>()
+                .is_paused()
+        );
+        assert!(
+            !app.world()
+                .resource::<ButtonInput<KeyCode>>()
+                .pressed(KeyCode::Space)
+        );
+        assert!(
+            !app.world()
+                .resource::<ButtonInput<MouseButton>>()
+                .pressed(MouseButton::Right)
+        );
+        assert_eq!(app.world().resource::<Session>().phase, Phase::Playing);
+        // A repeated restore rebuilds fresh derived/frontend state each time.
+        let state = ech_sim::FrozenSimulation::capture(&expected)
+            .unwrap()
+            .restore(expected.map().clone())
+            .unwrap();
+        install_saved_session(
+            app.world_mut(),
+            Scenario::Original,
+            SimulationResource::new(state),
+            None,
+        );
+        assert_eq!(
+            app.world()
+                .resource::<SimulationResource>()
+                .clock()
+                .elapsed()
+                .value(),
+            11
+        );
+        assert!(
+            app.world()
+                .resource::<crate::clock::ClockControl>()
+                .is_paused()
+        );
+    }
+
+    #[test]
+    fn restored_terminal_encounter_stays_paused_and_clock_resume_is_inert() {
+        use bevy::ecs::system::RunSystemOnce;
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/scenarios/northern_italy");
+        let (mut simulation, imported) =
+            load_scenario_from(Scenario::ItalyEncounter, &path).unwrap();
+        for _ in 0..400 {
+            simulation.advance_one_tick();
+        }
+        assert!(simulation.encounter_finished());
+        let expected = simulation.state().clone();
+        let state = ech_sim::FrozenSimulation::capture(&expected)
+            .unwrap()
+            .restore(expected.map().clone())
+            .unwrap();
+        let mut app = App::new();
+        app.insert_resource(Session {
+            phase: Phase::Playing,
+            error: None,
+            dirty: false,
+            direct: false,
+            active: Some(Scenario::ItalyEncounter),
+        })
+        .init_resource::<Resets>()
+        .init_resource::<ImportedTerrain>()
+        .init_resource::<crate::ui_theme::UiInputCapture>()
+        .init_resource::<crate::clock::ClockControl>()
+        .init_resource::<crate::camera::OperationalCameraSettings>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<ButtonInput<MouseButton>>()
+        .init_schedule(SessionSetup);
+        install_saved_session(
+            app.world_mut(),
+            Scenario::ItalyEncounter,
+            SimulationResource::for_player(state, ech_sim::FactionId::SideA),
+            imported,
+        );
+        assert!(
+            app.world()
+                .resource::<SimulationResource>()
+                .encounter_finished()
+        );
+        assert_eq!(
+            app.world()
+                .resource::<SimulationResource>()
+                .player_faction(),
+            Some(ech_sim::FactionId::SideA)
+        );
+        assert!(
+            app.world()
+                .resource::<crate::clock::ClockControl>()
+                .is_paused()
+        );
+        app.world_mut().spawn((
+            Button,
+            Interaction::Pressed,
+            crate::clock::ClockButtonAction::PauseToggle,
+        ));
+        app.world_mut()
+            .run_system_once(crate::clock::handle_clock_click)
+            .unwrap();
+        assert!(
+            app.world()
+                .resource::<crate::clock::ClockControl>()
+                .is_paused()
+        );
+        assert_eq!(
+            app.world()
+                .resource::<SimulationResource>()
+                .state()
+                .playable_encounter(),
+            expected.playable_encounter()
+        );
+        assert_eq!(
+            app.world().resource::<SimulationResource>().clock(),
+            expected.clock()
+        );
     }
     #[test]
     fn missing_and_corrupt_assets_recover_to_menu_then_original() {

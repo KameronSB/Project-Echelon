@@ -1,5 +1,12 @@
 # Architecture
 
+[Save/Load v1](save-load-v1.md) adds a pure-Rust full-authority snapshot, bounded
+versioned codec and isolated restore validation in `ech_sim`. `ech_app` owns
+named save/load dialogs, the command-boundary capture, single background job,
+immutable-content resolution and adjacent temporary-file publication. Restore
+retains simulation decision history, rebuilds derived indexes and resets client
+input/presentation caches without reissuing scenario opening commands.
+
 [Objective-driven Frontline Orders v1](objective-driven-frontline-orders-v1.md)
 adds optional point intent to an existing frontline source. Transactional commands,
 fixed targets, effective participant snapshots and retained holder duties live in

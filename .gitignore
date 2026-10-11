@@ -1,4 +1,8 @@
 /target/
+/saves/
+*.echsave
+*.echsave.*.tmp
+/artifacts/save-load-v1/
 .venv/
 
 # Offline candidate work stays local; retain already tracked acquisition evidence.

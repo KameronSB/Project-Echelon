@@ -381,7 +381,7 @@ pub struct OffensiveExecution {
 }
 
 /// Authoritative storage and allocator; the source index is maintained atomically.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct OffensivePlans {
     pub(crate) records: BTreeMap<OffensivePlanId, OffensivePlan>,
     pub(crate) by_source: BTreeMap<FrontLineOrderId, OffensivePlanId>,
@@ -409,6 +409,41 @@ impl Default for OffensivePlans {
 }
 
 impl OffensivePlans {
+    pub(crate) fn validate_saved_storage(&self) -> Result<(), String> {
+        for (&id, plan) in &self.records {
+            if id != plan.id
+                || id.value() == 0
+                || self.next_id.is_some_and(|next| next <= id.value())
+            {
+                return Err("offensive plan identity/allocator mismatch".into());
+            }
+        }
+        for (&source, &id) in &self.by_source {
+            if self.records.get(&id).is_none_or(|p| p.source != source) {
+                return Err("offensive source association mismatch".into());
+            }
+        }
+        for (&unit, &id) in &self.controllers {
+            if self.records.get(&id).is_none_or(|p| {
+                !p.execution
+                    .participants
+                    .iter()
+                    .any(|participant| participant.unit_id == unit)
+            }) {
+                return Err("offensive controller participant reference mismatch".into());
+            }
+        }
+        if self
+            .active
+            .iter()
+            .chain(&self.pending_lifecycle)
+            .any(|id| !self.records.contains_key(id))
+        {
+            return Err("offensive pending/active work references absent plan".into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn remove_source(&mut self, source: FrontLineOrderId) {
         if let Some(id) = self.by_source.remove(&source) {
             self.records.remove(&id);

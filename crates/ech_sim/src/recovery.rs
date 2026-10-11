@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::BasisPoints;
 
 /// Authoritative integer Organisation-recovery policy.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct OrganisationRecoveryRules {
     pub pulse_interval_ticks: u64,
     pub active_stationary_per_pulse: u16,

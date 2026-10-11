@@ -81,9 +81,11 @@ impl Plugin for ClockPlugin {
             )
             .configure_sets(PostUpdate, GameplayCommandCollection::Map)
             .add_session_systems(Startup, setup_clock_ui)
-            .add_session_systems(
+            .add_systems(
                 PreUpdate,
-                apply_queued_commands.in_set(AuthoritativeFrameBoundary),
+                apply_queued_commands
+                    .in_set(AuthoritativeFrameBoundary)
+                    .run_if(crate::session::base_session_playing),
             )
             .add_session_systems(
                 Update,
@@ -334,9 +336,9 @@ impl ClockSpeedButton {
     }
 }
 
-fn setup_clock_ui(mut commands: Commands) {
+fn setup_clock_ui(mut commands: Commands, simulation: Res<SimulationResource>) {
     let default_control = ClockControl::default();
-    let initial_date = clock_readout_text(&SimClock::provisional());
+    let initial_date = clock_readout_text(simulation.clock());
     let initial_status = clock_status_text(&default_control);
     let initial_pause_label = pause_button_label(&default_control);
     let initial_pause_color = pause_button_color(&default_control);
@@ -549,7 +551,7 @@ fn handle_clock_keyboard(
 }
 
 #[allow(clippy::type_complexity)]
-fn handle_clock_click(
+pub(crate) fn handle_clock_click(
     interactions: Query<(&Interaction, &ClockButtonAction), (Changed<Interaction>, With<Button>)>,
     mut control: ResMut<ClockControl>,
     simulation: Option<Res<SimulationResource>>,
@@ -1831,9 +1833,21 @@ mod tests {
 
     #[test]
     fn clock_ui_spawns_one_action_bearing_button_for_every_control() {
+        let mut state = ech_sim::GameState::new(ech_core::MicroHexMap::new());
+        state.advance_ticks(57);
         let mut app = App::new();
-        app.add_systems(Startup, super::setup_clock_ui);
+        app.insert_resource(crate::simulation::SimulationResource::new(state))
+            .add_systems(Startup, super::setup_clock_ui);
         app.update();
+
+        // The first rendered frame after restore must show the saved calendar,
+        // even while a load notice blocks ordinary gameplay UI updates.
+        let readout = app
+            .world_mut()
+            .query_filtered::<&Text, With<super::ClockReadout>>()
+            .single(app.world())
+            .unwrap();
+        assert_eq!(readout.0, "1 January 1935 - 14:15");
 
         let mut buttons = app
             .world_mut()

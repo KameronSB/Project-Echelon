@@ -151,7 +151,7 @@ impl Default for SimEpoch {
 /// Stores only integer elapsed ticks plus the scenario epoch. Calendar
 /// conversion is derived on demand and never stored, so authoritative time
 /// remains independent of frame delta, wall-clock time, and rendering.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SimClock {
     elapsed_ticks: SimTick,
     epoch: SimEpoch,

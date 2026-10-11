@@ -90,6 +90,10 @@ impl SimulationResource {
         &self.state
     }
 
+    pub(crate) const fn player_faction(&self) -> Option<FactionId> {
+        self.player_faction
+    }
+
     /// A completed encounter stays inspectable but cannot resume gameplay.
     pub(crate) fn encounter_finished(&self) -> bool {
         self.state

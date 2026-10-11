@@ -143,6 +143,38 @@ pub struct EncounterCommander {
     approaches_tried: u8,
 }
 
+impl EncounterCommander {
+    pub(crate) fn validate_saved_history(&self) -> Result<(), String> {
+        let participants = self
+            .participants
+            .iter()
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>();
+        if participants.len() != self.participants.len()
+            || self.committed > self.participants.len()
+            || self.approach >= 3
+            || self.approaches_tried > 3
+            || self
+                .orders
+                .keys()
+                .chain(self.retries.keys())
+                .chain(&self.released)
+                .any(|id| !participants.contains(id))
+            || self
+                .retries
+                .values()
+                .any(|r| r.attempts > CommanderRules::MAX_ATTEMPTS)
+            || self
+                .decisions
+                .iter()
+                .any(|decision| decision.commands.len() > CommanderRules::MAX_COMMANDS)
+        {
+            return Err("invalid encounter commander retained history".into());
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct EncounterState {
     pub rules: EncounterRules,

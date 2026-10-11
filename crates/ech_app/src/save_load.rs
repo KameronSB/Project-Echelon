@@ -1,0 +1,1481 @@
+//! Normal-player persistence controls. Workers own one frozen snapshot or one
+//! isolated candidate; neither can access the live Bevy world.
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    time::Instant,
+};
+
+use bevy::{
+    input::{ButtonState, keyboard::KeyboardInput},
+    prelude::*,
+};
+use ech_sim::{FrozenSimulation, SaveMetadata, SavedObjectiveDemo};
+
+use crate::{
+    save_files::{self, SaveEntry},
+    session::{self, Scenario},
+    simulation::{ObjectiveDemoContext, SimulationResource},
+};
+
+const PAGE_SIZE: usize = 6;
+const MAX_NAME: usize = 48;
+
+pub(crate) struct SaveLoadPlugin;
+impl Plugin for SaveLoadPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<SaveLoad>()
+            .add_systems(
+                PreUpdate,
+                interact
+                    .after(session::interact)
+                    .before(crate::clock::AuthoritativeFrameBoundary),
+            )
+            .add_systems(
+                PreUpdate,
+                edit_name
+                    .after(interact)
+                    .before(crate::clock::AuthoritativeFrameBoundary),
+            )
+            .add_systems(
+                PreUpdate,
+                capture_requested.after(crate::clock::AuthoritativeFrameBoundary),
+            )
+            .add_systems(Last, poll_job.before(session::transition))
+            .add_systems(Last, rebuild_ui.after(session::transition).after(poll_job))
+            .add_systems(
+                Update,
+                button_surfaces.run_if(|saves: Res<SaveLoad>| saves.blocks_gameplay()),
+            );
+        if let Some(mode) = std::env::var_os("ECH_SAVE_LOAD_PROBE") {
+            app.insert_resource(bevy::winit::WinitSettings::continuous())
+                .insert_resource(NativeProbe {
+                    mode: mode.to_string_lossy().into_owned(),
+                    frame: 0,
+                    phase: 0,
+                    checkpoint: None,
+                })
+                .add_systems(Last, native_probe.after(rebuild_ui));
+        }
+    }
+}
+
+#[derive(Resource)]
+struct NativeProbe {
+    mode: String,
+    frame: u32,
+    phase: u8,
+    checkpoint: Option<ech_sim::GameState>,
+}
+
+fn probe_click(world: &mut World, predicate: impl Fn(Action) -> bool) {
+    let button = world
+        .query::<(Entity, &Action)>()
+        .iter(world)
+        .find_map(|(entity, action)| predicate(*action).then_some(entity))
+        .expect("native persistence probe has the rendered normal-player control");
+    world.entity_mut(button).insert(Interaction::Pressed);
+    interact(world);
+    if let Ok(mut button) = world.get_entity_mut(button) {
+        button.insert(Interaction::None);
+    }
+}
+
+fn probe_session_button(world: &mut World, save: bool) {
+    let entity = session::persistence_button(world, save)
+        .expect("rendered session Save Game / Load Game control");
+    world.entity_mut(entity).insert(Interaction::Pressed);
+    session::interact(world);
+    if let Ok(mut button) = world.get_entity_mut(entity) {
+        button.insert(Interaction::None);
+    }
+}
+
+fn probe_clock(world: &mut World, action: crate::clock::ClockButtonAction) {
+    use bevy::ecs::system::RunSystemOnce;
+    let entity = world
+        .query::<(Entity, &crate::clock::ClockButtonAction)>()
+        .iter(world)
+        .find_map(|(entity, candidate)| (*candidate == action).then_some(entity))
+        .expect("rendered clock control");
+    world.entity_mut(entity).insert(Interaction::Pressed);
+    world
+        .run_system_once(crate::clock::handle_clock_click)
+        .expect("production clock button handler");
+    if let Ok(mut button) = world.get_entity_mut(entity) {
+        button.insert(Interaction::None);
+    }
+}
+
+fn probe_capture(world: &mut World, label: &str) {
+    use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
+    let directory = std::path::Path::new("target/save-load-v1/native");
+    std::fs::create_dir_all(directory).expect("native evidence directory");
+    let path = directory.join(format!("{label}.ppm"));
+    world
+        .spawn(Screenshot::primary_window())
+        .observe(move |event: On<ScreenshotCaptured>| {
+            let image = event
+                .image
+                .clone()
+                .try_into_dynamic()
+                .expect("renderer image")
+                .to_rgb8();
+            let mut bytes = format!("P6\n{} {}\n255\n", image.width(), image.height()).into_bytes();
+            bytes.extend_from_slice(image.as_raw());
+            std::fs::write(&path, bytes).expect("native renderer evidence");
+        });
+}
+
+/// Opt-in evidence uses rendered production buttons and the normal clock driver;
+/// it is separate from the always-available normal-player Save/Load workflow.
+fn native_probe(world: &mut World) {
+    world.resource_mut::<NativeProbe>().frame += 1;
+    let (mode, frame, phase) = {
+        let probe = world.resource::<NativeProbe>();
+        (probe.mode.clone(), probe.frame, probe.phase)
+    };
+    assert!(frame < 20_000, "native persistence probe timed out");
+    let dialog = world.resource::<SaveLoad>().dialog.clone();
+    if mode == "save" {
+        match phase {
+            0 if frame >= 180 && session::active_scenario(world).is_some() => {
+                probe_clock(
+                    world,
+                    crate::clock::ClockButtonAction::SelectSpeed(crate::clock::SpeedLevel::Five),
+                );
+                probe_clock(world, crate::clock::ClockButtonAction::PauseToggle);
+                world.resource_mut::<NativeProbe>().phase = 1;
+            }
+            1 if world
+                .resource::<SimulationResource>()
+                .clock()
+                .elapsed()
+                .value()
+                >= 50 =>
+            {
+                probe_session_button(world, true);
+                world.resource_mut::<SaveLoad>().name = "Native Continuation".into();
+                world.resource_mut::<SaveLoad>().dirty = true;
+                world.resource_mut::<NativeProbe>().phase = 2;
+                world.resource_mut::<NativeProbe>().frame = 0;
+            }
+            2 if frame >= 20 => {
+                let checkpoint = world.resource::<SimulationResource>().state().clone();
+                world.resource_mut::<NativeProbe>().checkpoint = Some(checkpoint);
+                probe_capture(world, "01-save-dialog");
+                probe_click(world, |action| matches!(action, Action::Save));
+                world.resource_mut::<NativeProbe>().phase = 3;
+                world.resource_mut::<NativeProbe>().frame = 0;
+            }
+            3 if frame >= 20 && matches!(dialog, Dialog::Overwrite(_)) => {
+                probe_capture(world, "07-overwrite-confirmation");
+                probe_click(world, |action| matches!(action, Action::Overwrite));
+            }
+            3 if matches!(dialog, Dialog::Notice) => {
+                assert!(
+                    world.resource::<SaveLoad>().message.starts_with("Saved "),
+                    "{}",
+                    world.resource::<SaveLoad>().message
+                );
+                let checkpoint = world
+                    .resource::<NativeProbe>()
+                    .checkpoint
+                    .as_ref()
+                    .expect("saved boundary");
+                assert_eq!(world.resource::<SimulationResource>().state(), checkpoint);
+                let digest = FrozenSimulation::capture(checkpoint)
+                    .expect("valid native checkpoint")
+                    .canonical_digest()
+                    .expect("canonical digest");
+                std::fs::write(
+                    "target/save-load-v1/native/checkpoint.txt",
+                    format!("{}\n{}\n", checkpoint.clock().elapsed().value(), digest),
+                )
+                .expect("cross-process checkpoint evidence");
+                world.resource_mut::<NativeProbe>().phase = 4;
+                world.resource_mut::<NativeProbe>().frame = 0;
+            }
+            4 if frame == 20 => probe_capture(world, "02-save-complete"),
+            4 if frame >= 90 => {
+                eprintln!(
+                    "Project Echelon native Save/Load SAVE process PASS: disk save completed, exact saved boundary, process exit follows."
+                );
+                world.write_message(bevy::app::AppExit::Success);
+            }
+            _ => {}
+        }
+    } else if mode == "load" {
+        match phase {
+            0 if frame >= 180 => {
+                assert!(
+                    session::active_scenario(world).is_none(),
+                    "load process starts in the normal main menu"
+                );
+                probe_capture(world, "03-new-process-menu");
+                probe_session_button(world, false);
+                world.resource_mut::<NativeProbe>().phase = 1;
+            }
+            1 if matches!(dialog, Dialog::Load) => {
+                world.resource_mut::<NativeProbe>().phase = 7;
+                world.resource_mut::<NativeProbe>().frame = 0;
+            }
+            7 if frame >= 20 && matches!(dialog, Dialog::Load) => {
+                let index = world
+                    .resource::<SaveLoad>()
+                    .entries
+                    .iter()
+                    .position(|entry| entry.name == "Native Continuation")
+                    .expect("disk save listed after process restart");
+                probe_click(
+                    world,
+                    |action| matches!(action, Action::Select(candidate) if candidate == index),
+                );
+                world.resource_mut::<NativeProbe>().phase = 2;
+                world.resource_mut::<NativeProbe>().frame = 0;
+            }
+            2 if frame >= 20 && matches!(dialog, Dialog::ConfirmLoad(_)) => {
+                probe_capture(world, "04-load-confirmation");
+                probe_click(world, |action| matches!(action, Action::Load));
+                world.resource_mut::<NativeProbe>().phase = 3;
+            }
+            3 if matches!(dialog, Dialog::Notice) => {
+                assert!(
+                    world.resource::<SaveLoad>().message.starts_with("Loaded "),
+                    "{}",
+                    world.resource::<SaveLoad>().message
+                );
+                let evidence = std::fs::read_to_string("target/save-load-v1/native/checkpoint.txt")
+                    .expect("prior process checkpoint");
+                let mut lines = evidence.lines();
+                let tick = lines
+                    .next()
+                    .expect("checkpoint tick")
+                    .parse::<u64>()
+                    .expect("tick integer");
+                let digest = lines.next().expect("checkpoint digest");
+                let state = world.resource::<SimulationResource>().state().clone();
+                assert_eq!(state.clock().elapsed().value(), tick);
+                assert_eq!(
+                    FrozenSimulation::capture(&state)
+                        .expect("loaded state valid")
+                        .canonical_digest()
+                        .expect("loaded digest"),
+                    digest
+                );
+                assert!(world.resource::<crate::clock::ClockControl>().is_paused());
+                assert!(
+                    world
+                        .resource::<crate::simulation::CommandQueue>()
+                        .is_empty()
+                );
+                world.resource_mut::<NativeProbe>().checkpoint = Some(state);
+                world.resource_mut::<NativeProbe>().phase = 4;
+                world.resource_mut::<NativeProbe>().frame = 0;
+            }
+            4 if frame == 20 => probe_capture(world, "05-restored-paused"),
+            4 if frame >= 90 => {
+                probe_click(world, |action| matches!(action, Action::Close));
+                probe_clock(world, crate::clock::ClockButtonAction::PauseToggle);
+                world.resource_mut::<NativeProbe>().phase = 5;
+            }
+            5 => {
+                let start = world
+                    .resource::<NativeProbe>()
+                    .checkpoint
+                    .as_ref()
+                    .expect("restored checkpoint")
+                    .clock()
+                    .elapsed()
+                    .value();
+                let current = world
+                    .resource::<SimulationResource>()
+                    .clock()
+                    .elapsed()
+                    .value();
+                if current >= start + 3 {
+                    let mut uninterrupted = world
+                        .resource::<NativeProbe>()
+                        .checkpoint
+                        .as_ref()
+                        .expect("baseline")
+                        .clone();
+                    for _ in start..current {
+                        uninterrupted.advance_one_tick();
+                    }
+                    let actual =
+                        FrozenSimulation::capture(world.resource::<SimulationResource>().state())
+                            .expect("actual continuation")
+                            .canonical_digest()
+                            .expect("actual digest");
+                    assert_eq!(
+                        actual,
+                        FrozenSimulation::capture(&uninterrupted)
+                            .expect("expected continuation")
+                            .canonical_digest()
+                            .expect("expected digest")
+                    );
+                    probe_capture(world, "06-restored-resumed");
+                    eprintln!(
+                        "Project Echelon native Save/Load LOAD process PASS: new-process main-menu disk restore, exact canonical checkpoint, paused tick {start}, ordinary resumed continuation through {current} equals uninterrupted run."
+                    );
+                    world.resource_mut::<NativeProbe>().phase = 6;
+                    world.resource_mut::<NativeProbe>().frame = 0;
+                }
+            }
+            6 if frame >= 90 => {
+                world.write_message(bevy::app::AppExit::Success);
+            }
+            _ => {}
+        }
+    } else {
+        panic!("ECH_SAVE_LOAD_PROBE must be save or load");
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Dialog {
+    Closed,
+    Save,
+    Overwrite(PathBuf),
+    Load,
+    ConfirmLoad(usize),
+    Busy,
+    Notice,
+}
+
+#[derive(Clone)]
+struct Identity {
+    scenario: Scenario,
+    map_fingerprint: String,
+    content_fingerprint: String,
+}
+
+struct LoadedSession {
+    choice: Scenario,
+    simulation: SimulationResource,
+    imported: Option<ech_core::imported_map::ImportedMap>,
+    identity: Identity,
+    tick: u64,
+    name: String,
+    load_ms: f64,
+}
+
+enum JobResult {
+    Listed(Result<Vec<SaveEntry>, String>),
+    Saved(Result<(String, u64, save_files::SaveFileReport), String>),
+    Loaded(Result<Box<LoadedSession>, String>),
+}
+
+struct Job {
+    generation: u64,
+    receive: Mutex<mpsc::Receiver<JobResult>>,
+    cancel: Arc<AtomicBool>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Release);
+    }
+}
+
+/// Persistent adapter state, excluded from authoritative snapshots.
+#[derive(Resource)]
+pub(crate) struct SaveLoad {
+    dialog: Dialog,
+    name: String,
+    message: String,
+    entries: Vec<SaveEntry>,
+    page: usize,
+    pending_save: Option<(PathBuf, bool)>,
+    identity: Option<Result<Identity, String>>,
+    job: Option<Job>,
+    generation: u64,
+    dirty: bool,
+}
+impl Default for SaveLoad {
+    fn default() -> Self {
+        Self {
+            dialog: Dialog::Closed,
+            name: "Save 1".into(),
+            message: String::new(),
+            entries: Vec::new(),
+            page: 0,
+            pending_save: None,
+            identity: None,
+            job: None,
+            generation: 0,
+            dirty: true,
+        }
+    }
+}
+impl SaveLoad {
+    pub(crate) fn blocks_gameplay(&self) -> bool {
+        !matches!(self.dialog, Dialog::Closed)
+    }
+
+    fn notice(&mut self, text: String) {
+        self.dialog = Dialog::Notice;
+        self.message = text;
+        self.dirty = true;
+    }
+}
+
+pub(crate) fn invalidate_session(world: &mut World) {
+    if let Some(mut saves) = world.get_resource_mut::<SaveLoad>() {
+        saves.generation = saves.generation.wrapping_add(1);
+        if let Some(job) = &saves.job {
+            job.cancel.store(true, Ordering::Release);
+        }
+        saves.pending_save = None;
+        saves.identity = None;
+        saves.dialog = Dialog::Closed;
+        saves.dirty = true;
+    }
+}
+
+/// Fingerprints are computed once at session installation, never per frame.
+pub(crate) fn cache_identity(world: &mut World, choice: Scenario) {
+    if !world.contains_resource::<SaveLoad>() {
+        return;
+    }
+    let result = session::asset_directory(choice).and_then(|directory| {
+        Ok(Identity {
+            scenario: choice,
+            map_fingerprint: ech_sim::map_fingerprint(
+                world.resource::<SimulationResource>().state().map(),
+            ),
+            content_fingerprint: save_files::content_fingerprint(directory.as_deref())?,
+        })
+    });
+    world.resource_mut::<SaveLoad>().identity = Some(result);
+}
+
+pub(crate) fn open_save(world: &mut World) {
+    let Some(mut saves) = world.get_resource_mut::<SaveLoad>() else {
+        return;
+    };
+    if saves.job.is_some() {
+        return;
+    }
+    saves.dialog = Dialog::Save;
+    saves.message = "Type a save name (letters, numbers, spaces, _ or -).\nConfirmed commands are included; unfinished previews are excluded.".into();
+    saves.dirty = true;
+}
+
+pub(crate) fn open_load(world: &mut World) {
+    let Some(mut saves) = world.get_resource_mut::<SaveLoad>() else {
+        return;
+    };
+    if saves.job.is_some() {
+        return;
+    }
+    saves.dialog = Dialog::Busy;
+    saves.message = "Reading saved games...".into();
+    saves.dirty = true;
+    launch_job(&mut saves, |_, _| {
+        JobResult::Listed(save_files::list_saves())
+    });
+}
+
+fn launch_job(
+    saves: &mut SaveLoad,
+    work: impl FnOnce(Arc<AtomicBool>, mpsc::Sender<JobResult>) -> JobResult + Send + 'static,
+) {
+    if saves.job.is_some() {
+        saves.notice("Save/load work is still finishing. Please try again shortly.".into());
+        return;
+    }
+    let (send, receive) = mpsc::channel();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let worker_cancel = Arc::clone(&cancel);
+    match std::thread::Builder::new()
+        .name("ech-save-load".into())
+        .spawn(move || {
+            let result = work(Arc::clone(&worker_cancel), send.clone());
+            if !worker_cancel.load(Ordering::Acquire) {
+                let _ = send.send(result);
+            }
+        }) {
+        Ok(handle) => {
+            saves.job = Some(Job {
+                generation: saves.generation,
+                receive: Mutex::new(receive),
+                cancel,
+                handle: Some(handle),
+            })
+        }
+        Err(error) => saves.notice(format!("Could not start save/load work: {error}")),
+    }
+}
+
+#[derive(Component)]
+struct SaveLoadRoot;
+#[derive(Component, Clone, Copy)]
+enum Action {
+    Save,
+    Overwrite,
+    Select(usize),
+    Load,
+    Previous,
+    Next,
+    Back,
+    Close,
+}
+
+fn interact(world: &mut World) {
+    if !world.resource::<SaveLoad>().blocks_gameplay() {
+        return;
+    }
+    let actions = world
+        .query_filtered::<(&Interaction, &Action), Changed<Interaction>>()
+        .iter(world)
+        .filter_map(|(interaction, action)| {
+            (*interaction == Interaction::Pressed).then_some(*action)
+        })
+        .collect::<Vec<_>>();
+    let escape = world
+        .resource::<ButtonInput<KeyCode>>()
+        .just_pressed(KeyCode::Escape);
+    let mut actions = actions;
+    if escape && world.resource::<SaveLoad>().job.is_none() {
+        actions.push(Action::Close);
+    }
+    for action in actions {
+        match action {
+            Action::Save => {
+                let name = world.resource::<SaveLoad>().name.trim().to_owned();
+                match save_files::save_path(&name) {
+                    Ok(path) if path.exists() => {
+                        let mut saves = world.resource_mut::<SaveLoad>();
+                        saves.dialog = Dialog::Overwrite(path);
+                        saves.message = format!(
+                            "Overwrite '{name}'? The previous save is replaced only after the new file is complete."
+                        );
+                        saves.dirty = true;
+                    }
+                    Ok(path) => request_save(world, path, false),
+                    Err(error) => {
+                        let mut saves = world.resource_mut::<SaveLoad>();
+                        saves.message = error;
+                        saves.dirty = true;
+                    }
+                }
+            }
+            Action::Overwrite => {
+                let dialog = world.resource::<SaveLoad>().dialog.clone();
+                if let Dialog::Overwrite(path) = dialog {
+                    request_save(world, path, true);
+                }
+            }
+            Action::Select(index) => {
+                let mut saves = world.resource_mut::<SaveLoad>();
+                if let Some(entry) = saves.entries.get(index) {
+                    if let Some(error) = &entry.error {
+                        let text = format!("Cannot load '{}': {error}", entry.name);
+                        saves.notice(text);
+                    } else {
+                        let name = entry.name.clone();
+                        saves.dialog = Dialog::ConfirmLoad(index);
+                        saves.message = format!(
+                            "Load '{name}'? The current battle is replaced only after validation.\nThe loaded battle starts paused at its saved tick."
+                        );
+                        saves.dirty = true;
+                    }
+                }
+            }
+            Action::Load => start_load(world),
+            Action::Previous | Action::Next => {
+                let mut saves = world.resource_mut::<SaveLoad>();
+                if matches!(action, Action::Previous) {
+                    saves.page = saves.page.saturating_sub(1);
+                } else if (saves.page + 1) * PAGE_SIZE < saves.entries.len() {
+                    saves.page += 1;
+                }
+                saves.dirty = true;
+            }
+            Action::Back => {
+                let mut saves = world.resource_mut::<SaveLoad>();
+                saves.dialog = if matches!(saves.dialog, Dialog::Overwrite(_)) {
+                    Dialog::Save
+                } else {
+                    Dialog::Load
+                };
+                saves.message.clear();
+                saves.dirty = true;
+            }
+            Action::Close => {
+                let mut saves = world.resource_mut::<SaveLoad>();
+                if saves.job.is_none() {
+                    saves.dialog = Dialog::Closed;
+                    saves.dirty = true;
+                }
+            }
+        }
+    }
+    // Consume transition keys and presses through this frame, including the
+    // button that closes a modal, so they cannot issue map or clock commands.
+    if let Some(mut capture) = world.get_resource_mut::<crate::ui_theme::UiInputCapture>() {
+        capture.capture_pointer();
+    }
+    world.resource_mut::<ButtonInput<MouseButton>>().reset_all();
+    // KeyboardInput text messages are handled by the independent reader below.
+    if !matches!(world.resource::<SaveLoad>().dialog, Dialog::Save) {
+        world.resource_mut::<ButtonInput<KeyCode>>().reset_all();
+    }
+}
+
+fn request_save(world: &mut World, path: PathBuf, overwrite: bool) {
+    let mut saves = world.resource_mut::<SaveLoad>();
+    if saves.job.is_some() || saves.pending_save.is_some() {
+        return;
+    }
+    saves.pending_save = Some((path, overwrite));
+    saves.dialog = Dialog::Busy;
+    saves.message = "Capturing the current command boundary...".into();
+    saves.dirty = true;
+}
+
+fn capture_requested(world: &mut World) {
+    let Some((path, overwrite)) = world.resource_mut::<SaveLoad>().pending_save.take() else {
+        return;
+    };
+    let started = Instant::now();
+    let identity = world.resource::<SaveLoad>().identity.clone();
+    let result: Result<(SaveMetadata, FrozenSimulation, u64), String> = (|| {
+        let identity = identity
+            .ok_or_else(|| "No active scenario identity; start a scenario first".to_owned())??;
+        let simulation = world.resource::<SimulationResource>();
+        if !world
+            .resource::<crate::simulation::CommandQueue>()
+            .is_empty()
+        {
+            return Err("Save command boundary has pending commands; please try again".into());
+        }
+        let metadata = SaveMetadata {
+            name: world.resource::<SaveLoad>().name.trim().to_owned(),
+            scenario: identity.scenario.slug().into(),
+            map_fingerprint: identity.map_fingerprint,
+            content_fingerprint: identity.content_fingerprint,
+            player_faction: simulation.player_faction(),
+            objective_demo: simulation.objective_demo.map(|context| SavedObjectiveDemo {
+                player_formation: context.player_formation,
+                player_source: context.player_source,
+                focus: context.focus,
+                hold_target: context.hold_target,
+                capture_target: context.capture_target,
+            }),
+        };
+        let snapshot =
+            FrozenSimulation::capture(simulation.state()).map_err(|error| error.to_string())?;
+        Ok((metadata, snapshot, simulation.clock().elapsed().value()))
+    })();
+    let capture_ms = started.elapsed().as_secs_f64() * 1000.0;
+    match result {
+        Ok((metadata, snapshot, tick)) => {
+            eprintln!("Project Echelon save snapshot: tick={tick}, snapshot_ms={capture_ms:.3}");
+            let mut saves = world.resource_mut::<SaveLoad>();
+            saves.message = format!(
+                "Saving '{}' at tick {tick}...\nEncoding and writing in the background.",
+                metadata.name
+            );
+            saves.dirty = true;
+            launch_job(&mut saves, move |cancel, _| {
+                let name = metadata.name.clone();
+                JobResult::Saved(
+                    save_files::write_save_cancellable(
+                        &path, &metadata, &snapshot, overwrite, &cancel,
+                    )
+                    .map(|report| (name, tick, report)),
+                )
+            });
+        }
+        Err(error) => world.resource_mut::<SaveLoad>().notice(format!(
+            "Save failed: {error}\nThe previous save and current battle are preserved."
+        )),
+    }
+}
+
+fn start_load(world: &mut World) {
+    let mut saves = world.resource_mut::<SaveLoad>();
+    let Dialog::ConfirmLoad(index) = saves.dialog else {
+        return;
+    };
+    let Some(entry) = saves.entries.get(index) else {
+        return;
+    };
+    let path = entry.path.clone();
+    saves.dialog = Dialog::Busy;
+    saves.message =
+        "Loading... checking save integrity, immutable assets and simulation invariants.".into();
+    saves.dirty = true;
+    launch_job(&mut saves, move |_, _| {
+        JobResult::Loaded(load_candidate(&path).map(Box::new))
+    });
+}
+
+fn load_candidate(path: &std::path::Path) -> Result<LoadedSession, String> {
+    let started = Instant::now();
+    let (metadata, snapshot) = save_files::read_save(path)?;
+    let choice = session::scenario_from_slug(&metadata.scenario)?;
+    let expected_player = match choice {
+        Scenario::ItalyEncounter | Scenario::ItalyObjectives | Scenario::ItalyV3Defence(_) => {
+            Some(ech_sim::FactionId::SideA)
+        }
+        _ => None,
+    };
+    if metadata.player_faction != expected_player {
+        return Err("Saved player authority does not match its scenario".into());
+    }
+    if metadata.objective_demo.is_some() != (choice == Scenario::ItalyObjectives) {
+        return Err("Saved objective-demo context does not match its scenario".into());
+    }
+    let expected_directory = session::asset_directory(choice)?;
+    let content_before = save_files::content_fingerprint(expected_directory.as_deref())?;
+    if content_before != metadata.content_fingerprint {
+        return Err("Content fingerprint mismatch; restore the exact saved scenario assets".into());
+    }
+    let (map, imported, directory) = session::load_saved_assets(choice)?;
+    if ech_sim::map_fingerprint(&map) != metadata.map_fingerprint {
+        return Err("Map fingerprint mismatch; restore the exact saved map assets".into());
+    }
+    if save_files::content_fingerprint(directory.as_deref())? != content_before {
+        return Err("Content fingerprint mismatch; restore the exact saved scenario assets".into());
+    }
+    let state = snapshot.restore(map).map_err(|error| error.to_string())?;
+    validate_demo_context(&metadata, &state)?;
+    let tick = state.clock().elapsed().value();
+    let mut simulation = match metadata.player_faction {
+        Some(faction) => SimulationResource::for_player(state, faction),
+        None => SimulationResource::new(state),
+    };
+    simulation.objective_demo = metadata.objective_demo.map(|context| ObjectiveDemoContext {
+        player_formation: context.player_formation,
+        player_source: context.player_source,
+        focus: context.focus,
+        hold_target: context.hold_target,
+        capture_target: context.capture_target,
+    });
+    Ok(LoadedSession {
+        choice,
+        simulation,
+        imported,
+        identity: Identity {
+            scenario: choice,
+            map_fingerprint: metadata.map_fingerprint,
+            content_fingerprint: metadata.content_fingerprint,
+        },
+        tick,
+        name: metadata.name,
+        load_ms: started.elapsed().as_secs_f64() * 1000.0,
+    })
+}
+
+fn validate_demo_context(
+    metadata: &SaveMetadata,
+    state: &ech_sim::GameState,
+) -> Result<(), String> {
+    if let Some(context) = &metadata.objective_demo
+        && (state.oob().formation(context.player_formation).is_none()
+            || state
+                .front_line_order(context.player_source)
+                .is_some_and(|source| {
+                    source.commanding_formation() != context.player_formation
+                        || source.owning_faction() != ech_sim::FactionId::SideA
+                })
+            || [context.focus, context.hold_target, context.capture_target]
+                .into_iter()
+                .any(|coordinate| state.map().get(coordinate).is_none()))
+    {
+        return Err("Saved objective-demo context has invalid stable references".into());
+    }
+    Ok(())
+}
+
+fn poll_job(world: &mut World) {
+    let stale_finished = world
+        .resource::<SaveLoad>()
+        .job
+        .as_ref()
+        .is_some_and(|job| {
+            job.generation != world.resource::<SaveLoad>().generation
+                && job
+                    .handle
+                    .as_ref()
+                    .is_none_or(std::thread::JoinHandle::is_finished)
+        });
+    if stale_finished {
+        if let Some(mut job) = world.resource_mut::<SaveLoad>().job.take()
+            && let Some(handle) = job.handle.take()
+        {
+            let _ = handle.join();
+        }
+        return;
+    }
+    let result = {
+        let saves = world.resource::<SaveLoad>();
+        let Some(job) = &saves.job else { return };
+        if job.generation != saves.generation {
+            return;
+        }
+        match job.receive.lock() {
+            Ok(receive) => match receive.try_recv() {
+                Ok(result) => Some(result),
+                Err(mpsc::TryRecvError::Empty) => None,
+                Err(mpsc::TryRecvError::Disconnected) => Some(JobResult::Listed(Err(
+                    "Save/load worker stopped before completing".into(),
+                ))),
+            },
+            Err(_) => Some(JobResult::Listed(
+                Err("Save/load result unavailable".into()),
+            )),
+        }
+    };
+    let Some(result) = result else { return };
+    if let Some(mut job) = world.resource_mut::<SaveLoad>().job.take()
+        && let Some(handle) = job.handle.take()
+    {
+        let _ = handle.join();
+    }
+    match result {
+        JobResult::Listed(Ok(entries)) => {
+            let mut saves = world.resource_mut::<SaveLoad>();
+            saves.entries = entries;
+            saves.page = 0;
+            saves.dialog = Dialog::Load;
+            saves.message = if saves.entries.is_empty() {
+                "No saved games yet. Start a scenario and choose Save Game.".into()
+            } else {
+                "Choose a saved game. Loading validates a separate candidate before replacing your battle.".into()
+            };
+            saves.dirty = true;
+        }
+        JobResult::Saved(Ok((name, tick, report))) => {
+            let directory = save_files::save_directory()
+                .map_or_else(|error| error, |path| path.display().to_string());
+            eprintln!(
+                "Project Echelon saved: name={name:?}, tick={tick}, bytes={}, encode_ms={:.3}, write_ms={:.3}",
+                report.bytes, report.encode_ms, report.write_ms
+            );
+            world.resource_mut::<SaveLoad>().notice(format!("Saved '{name}' at tick {tick}.\n{} bytes\n{directory}\nClose to continue the battle.", report.bytes));
+        }
+        JobResult::Loaded(Ok(loaded)) => {
+            let LoadedSession {
+                choice,
+                simulation,
+                imported,
+                identity,
+                tick,
+                name,
+                load_ms,
+            } = *loaded;
+            session::install_saved_session(world, choice, simulation, imported);
+            let mut saves = world.resource_mut::<SaveLoad>();
+            saves.identity = Some(Ok(identity));
+            saves.name = name.clone();
+            saves.notice(format!("Loaded '{name}' at tick {tick}.\nThe battle is paused. Close, then press Resume or Space.\nCompleted encounter outcomes remain final."));
+            eprintln!("Project Echelon loaded: name={name:?}, tick={tick}, load_ms={load_ms:.3}");
+        }
+        JobResult::Listed(Err(error))
+        | JobResult::Saved(Err(error))
+        | JobResult::Loaded(Err(error)) => {
+            world.resource_mut::<SaveLoad>().notice(format!(
+                "Save/load failed: {error}\nThe current battle and existing saves are preserved."
+            ));
+        }
+    }
+}
+
+fn edit_name(
+    mut text: MessageReader<KeyboardInput>,
+    mut saves: ResMut<SaveLoad>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+) {
+    if !matches!(saves.dialog, Dialog::Save) {
+        text.clear();
+        return;
+    }
+    for event in text
+        .read()
+        .filter(|event| event.state == ButtonState::Pressed)
+    {
+        if event.key_code == KeyCode::Backspace {
+            saves.name.pop();
+            saves.dirty = true;
+        } else if let Some(value) = &event.text {
+            for character in value.chars() {
+                if saves.name.len() < MAX_NAME
+                    && (character.is_ascii_alphanumeric() || matches!(character, ' ' | '_' | '-'))
+                {
+                    saves.name.push(character);
+                    saves.dirty = true;
+                }
+            }
+        }
+    }
+    keys.reset_all();
+}
+
+fn rebuild_ui(world: &mut World) {
+    if !world.resource::<SaveLoad>().dirty {
+        return;
+    }
+    let roots = world
+        .query_filtered::<Entity, With<SaveLoadRoot>>()
+        .iter(world)
+        .collect::<Vec<_>>();
+    for root in roots {
+        let _ = world.despawn(root);
+    }
+    let saves = world.resource::<SaveLoad>();
+    let dialog = saves.dialog.clone();
+    let message = saves.message.clone();
+    let name = saves.name.clone();
+    let page = saves.page;
+    let entries = saves
+        .entries
+        .iter()
+        .enumerate()
+        .skip(page * PAGE_SIZE)
+        .take(PAGE_SIZE)
+        .map(|(index, entry)| {
+            (
+                index,
+                entry.name.clone(),
+                entry.scenario.clone(),
+                entry.tick,
+                entry.error.is_some(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let count = saves.entries.len();
+    world.resource_mut::<SaveLoad>().dirty = false;
+    if matches!(dialog, Dialog::Closed) {
+        return;
+    }
+    let theme = world
+        .resource::<crate::ui_theme::OperationalUiTheme>()
+        .clone();
+    let font = world.resource::<crate::oob_panel::BrowserFont>().0.clone();
+    let root = world
+        .spawn((
+            SaveLoadRoot,
+            crate::ui_theme::UiPointerSurface,
+            GlobalZIndex(2000),
+            Node {
+                position_type: PositionType::Absolute,
+                width: percent(100),
+                height: percent(100),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.01, 0.015, 0.025, 0.96)),
+        ))
+        .id();
+    if session::menu_visible(world)
+        && let Some(camera) = session::menu_camera(world)
+    {
+        world.entity_mut(root).insert(UiTargetCamera(camera));
+    }
+    let panel = world
+        .spawn((
+            Node {
+                width: px(660),
+                max_width: percent(95),
+                flex_direction: FlexDirection::Column,
+                row_gap: px(12),
+                padding: UiRect::all(px(24)),
+                ..default()
+            },
+            BackgroundColor(theme.panel_background),
+        ))
+        .id();
+    world.entity_mut(root).add_child(panel);
+    let title = match dialog {
+        Dialog::Save | Dialog::Overwrite(_) => "Save Game",
+        Dialog::Load | Dialog::ConfirmLoad(_) => "Load Game",
+        Dialog::Busy => "Save / Load",
+        _ => "Project Echelon",
+    };
+    let mut labels = vec![(title.to_owned(), 24.0), (message, 16.0)];
+    if matches!(dialog, Dialog::Save) {
+        labels.push((
+            format!("Name: {name}_\nBackspace edits the name. Maximum {MAX_NAME} characters."),
+            18.0,
+        ));
+    }
+    if matches!(dialog, Dialog::Load) && count > PAGE_SIZE {
+        labels.push((
+            format!("Page {} / {}", page + 1, count.div_ceil(PAGE_SIZE)),
+            14.0,
+        ));
+    }
+    for (label, size) in labels {
+        let child = world
+            .spawn((
+                Text::new(label),
+                TextFont {
+                    font: font.clone().into(),
+                    font_size: FontSize::Px(size),
+                    ..default()
+                },
+                TextColor(theme.text),
+            ))
+            .id();
+        world.entity_mut(panel).add_child(child);
+    }
+    let mut buttons = Vec::new();
+    match dialog {
+        Dialog::Save => buttons.push(("Save".into(), Action::Save)),
+        Dialog::Overwrite(_) => {
+            buttons.push(("Overwrite save".into(), Action::Overwrite));
+            buttons.push(("Back to name".into(), Action::Back));
+        }
+        Dialog::ConfirmLoad(_) => {
+            buttons.push(("Load saved game".into(), Action::Load));
+            buttons.push(("Back to saves".into(), Action::Back));
+        }
+        Dialog::Load => {
+            for (index, name, scenario, tick, invalid) in entries {
+                buttons.push((
+                    format!(
+                        "{name} | {scenario} | tick {tick}{}",
+                        if invalid { " | unavailable" } else { "" }
+                    ),
+                    Action::Select(index),
+                ));
+            }
+            if page > 0 {
+                buttons.push(("Previous page".into(), Action::Previous));
+            }
+            if (page + 1) * PAGE_SIZE < count {
+                buttons.push(("Next page".into(), Action::Next));
+            }
+        }
+        _ => {}
+    }
+    if !matches!(dialog, Dialog::Busy) {
+        buttons.push(("Close [Esc]".into(), Action::Close));
+    }
+    for (label, action) in buttons {
+        let button = world
+            .spawn((
+                Button,
+                action,
+                crate::ui_theme::UiButtonEnabled(true),
+                crate::ui_theme::UiPointerSurface,
+                Node {
+                    padding: UiRect::all(px(12)),
+                    ..default()
+                },
+                BackgroundColor(theme.button_normal),
+            ))
+            .id();
+        let child = world
+            .spawn((
+                Text::new(label),
+                TextFont {
+                    font: font.clone().into(),
+                    font_size: FontSize::Px(16.0),
+                    ..default()
+                },
+                TextColor(theme.text),
+            ))
+            .id();
+        world.entity_mut(button).add_child(child);
+        world.entity_mut(panel).add_child(button);
+    }
+}
+
+type SaveLoadButtonSurfaces<'world, 'state> = Query<
+    'world,
+    'state,
+    (&'static Interaction, &'static mut BackgroundColor),
+    (With<Action>, Changed<Interaction>),
+>;
+
+fn button_surfaces(
+    theme: Res<crate::ui_theme::OperationalUiTheme>,
+    mut buttons: SaveLoadButtonSurfaces<'_, '_>,
+) {
+    for (interaction, mut background) in &mut buttons {
+        background.set_if_neq(BackgroundColor(theme.button_color(
+            *interaction,
+            true,
+            false,
+        )));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::simulation::{CommandOutcome, CommandQueue};
+
+    fn app() -> App {
+        let mut app = App::new();
+        app.init_resource::<SaveLoad>()
+            .insert_resource(SimulationResource::provisional())
+            .init_resource::<CommandQueue>()
+            .init_resource::<CommandOutcome>()
+            .init_resource::<crate::clock::ClockControl>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<crate::ui_theme::UiInputCapture>();
+        cache_identity(app.world_mut(), Scenario::Original);
+        app
+    }
+
+    #[test]
+    fn save_boundary_admits_confirmed_queue_once_before_owned_snapshot() {
+        let mut app = app();
+        let coordinate = app
+            .world()
+            .resource::<SimulationResource>()
+            .unit(ech_sim::UnitId::new(1001))
+            .unwrap()
+            .position();
+        app.world_mut()
+            .resource_mut::<CommandQueue>()
+            .push(ech_sim::GameCommand::IssueAdvanceTo {
+                unit_id: ech_sim::UnitId::new(1001),
+                destination: coordinate,
+                append: false,
+            });
+        let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/save-load-v1/app-boundary");
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join(format!("boundary-{}.echsave", std::process::id()));
+        request_save(app.world_mut(), path.clone(), true);
+        app.add_systems(
+            Update,
+            (crate::clock::apply_queued_commands, capture_requested).chain(),
+        );
+        app.update();
+        let expected = app.world().resource::<SimulationResource>().state().clone();
+        assert!(app.world().resource::<CommandQueue>().is_empty());
+        for _ in 0..1_000 {
+            poll_job(app.world_mut());
+            if app.world().resource::<SaveLoad>().job.is_none() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(
+            app.world()
+                .resource::<SaveLoad>()
+                .message
+                .starts_with("Saved "),
+            "{}",
+            app.world().resource::<SaveLoad>().message
+        );
+        let (_, snapshot) = save_files::read_save(&path).unwrap();
+        let loaded = snapshot.restore(expected.map().clone()).unwrap();
+        assert_eq!(
+            FrozenSimulation::capture(&loaded)
+                .unwrap()
+                .canonical_bytes()
+                .unwrap(),
+            FrozenSimulation::capture(&expected)
+                .unwrap()
+                .canonical_bytes()
+                .unwrap()
+        );
+        app.update();
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &expected
+        );
+        assert!(app.world().resource::<CommandQueue>().is_empty());
+    }
+
+    #[test]
+    fn failed_isolated_load_retains_exact_current_battle_and_pending_commands() {
+        let mut app = app();
+        for _ in 0..7 {
+            app.world_mut()
+                .resource_mut::<SimulationResource>()
+                .advance_one_tick();
+        }
+        app.world_mut().resource_mut::<CommandQueue>().push(
+            ech_sim::GameCommand::ClearMovementPlan {
+                unit_id: ech_sim::UnitId::new(1001),
+            },
+        );
+        let before = app.world().resource::<SimulationResource>().state().clone();
+        let (send, receive) = mpsc::channel();
+        send.send(JobResult::Loaded(Err("integrity check failed".into())))
+            .unwrap();
+        app.world_mut().resource_mut::<SaveLoad>().job = Some(Job {
+            generation: 0,
+            receive: Mutex::new(receive),
+            cancel: Arc::new(AtomicBool::new(false)),
+            handle: None,
+        });
+        poll_job(app.world_mut());
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
+        assert!(!app.world().resource::<CommandQueue>().is_empty());
+        assert!(
+            app.world()
+                .resource::<SaveLoad>()
+                .message
+                .contains("integrity check failed")
+        );
+    }
+
+    #[test]
+    fn stale_job_result_cannot_install_or_start_a_second_worker() {
+        let mut app = app();
+        let before = app.world().resource::<SimulationResource>().state().clone();
+        let (send, receive) = mpsc::channel();
+        send.send(JobResult::Loaded(Err("stale candidate".into())))
+            .unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        app.world_mut().resource_mut::<SaveLoad>().job = Some(Job {
+            generation: 0,
+            receive: Mutex::new(receive),
+            cancel: Arc::clone(&cancel),
+            handle: None,
+        });
+        invalidate_session(app.world_mut());
+        assert!(cancel.load(Ordering::Acquire));
+        open_load(app.world_mut());
+        assert!(matches!(
+            app.world().resource::<SaveLoad>().dialog,
+            Dialog::Closed
+        ));
+        poll_job(app.world_mut());
+        assert!(app.world().resource::<SaveLoad>().job.is_none());
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
+    }
+
+    #[test]
+    fn save_name_input_is_bounded_and_consumes_gameplay_shortcuts() {
+        let mut app = app();
+        app.add_message::<KeyboardInput>()
+            .add_systems(Update, edit_name);
+        open_save(app.world_mut());
+        app.world_mut().resource_mut::<SaveLoad>().name.clear();
+        let window = app.world_mut().spawn_empty().id();
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::Space,
+            logical_key: bevy::input::keyboard::Key::Character("a".into()),
+            state: ButtonState::Pressed,
+            text: Some(format!("o1 path/../invalid:{}", "x".repeat(90)).into()),
+            repeat: false,
+            window,
+        });
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Space);
+        app.update();
+        let saves = app.world().resource::<SaveLoad>();
+        assert_eq!(saves.name.len(), MAX_NAME);
+        assert!(!saves.name.contains(['/', ':', '.']));
+        assert!(
+            !app.world()
+                .resource::<ButtonInput<KeyCode>>()
+                .just_pressed(KeyCode::Space)
+        );
+        assert!(
+            app.world()
+                .resource::<crate::clock::ClockControl>()
+                .is_paused()
+        );
+    }
+
+    #[test]
+    fn actor_mismatch_rejects_even_integrity_valid_save_before_install() {
+        let app = app();
+        let state = app.world().resource::<SimulationResource>().state();
+        let snapshot = FrozenSimulation::capture(state).unwrap();
+        let metadata = SaveMetadata {
+            name: "Wrong actor".into(),
+            scenario: "original".into(),
+            map_fingerprint: ech_sim::map_fingerprint(state.map()),
+            content_fingerprint: save_files::content_fingerprint(None).unwrap(),
+            player_faction: Some(ech_sim::FactionId::SideA),
+            objective_demo: None,
+        };
+        let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/save-load-v1/app-validation");
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("wrong-actor.echsave");
+        save_files::write_save(&path, &metadata, &snapshot, true).unwrap();
+        assert!(load_candidate(&path).err().unwrap().contains("authority"));
+    }
+
+    #[test]
+    fn deleted_demo_source_round_trips_without_recreating_opening_orders() {
+        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/scenarios/northern_italy");
+        let imported = ech_core::imported_map::ImportedMap::load(&assets).unwrap();
+        let demo = ech_sim::build_objective_encounter(imported.map.clone()).unwrap();
+        let context = SavedObjectiveDemo {
+            player_formation: demo.player_formation,
+            player_source: demo.player_source,
+            focus: demo.focus,
+            hold_target: demo.hold_target,
+            capture_target: demo.capture_target,
+        };
+        let mut state = demo.state;
+        state
+            .apply_faction_command(
+                ech_sim::FactionId::SideA,
+                &ech_sim::GameCommand::DeleteFrontLineOrder {
+                    issuing_faction: ech_sim::FactionId::SideA,
+                    order_id: context.player_source,
+                },
+            )
+            .unwrap();
+        assert!(state.front_line_order(context.player_source).is_none());
+        let metadata = SaveMetadata {
+            name: "Deleted demo source".into(),
+            scenario: "italy-objectives".into(),
+            map_fingerprint: ech_sim::map_fingerprint(state.map()),
+            content_fingerprint: save_files::content_fingerprint(Some(&assets)).unwrap(),
+            player_faction: Some(ech_sim::FactionId::SideA),
+            objective_demo: Some(context),
+        };
+        let snapshot = FrozenSimulation::capture(&state).unwrap();
+        let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/save-load-v1/app-validation");
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("deleted-demo-source.echsave");
+        save_files::write_save(&path, &metadata, &snapshot, true).unwrap();
+        let (decoded_metadata, decoded) = save_files::read_save(&path).unwrap();
+        let restored = decoded.restore(imported.map).unwrap();
+        validate_demo_context(&decoded_metadata, &restored).unwrap();
+        assert!(
+            restored
+                .front_line_order(decoded_metadata.objective_demo.unwrap().player_source)
+                .is_none()
+        );
+        assert_eq!(
+            FrozenSimulation::capture(&restored)
+                .unwrap()
+                .canonical_bytes()
+                .unwrap(),
+            snapshot.canonical_bytes().unwrap()
+        );
+    }
+
+    #[test]
+    #[ignore = "opt-in wall-time evidence, without renderer or input device claims"]
+    fn measure_save_load_idle_and_tick_adapter_overhead() {
+        fn measured_app(state: ech_sim::GameState, enabled: bool, running: bool) -> App {
+            let mut app = App::new();
+            app.add_plugins(MinimalPlugins)
+                .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                    std::time::Duration::from_millis(16),
+                ))
+                .add_message::<KeyboardInput>()
+                .init_resource::<ButtonInput<KeyCode>>()
+                .init_resource::<ButtonInput<MouseButton>>()
+                .init_resource::<crate::simulation::CommandQueue>()
+                .init_resource::<crate::simulation::CommandOutcome>()
+                .init_resource::<crate::ui_theme::OperationalUiTheme>()
+                .insert_resource(SimulationResource::new(state))
+                .add_plugins(crate::clock::ClockPlugin);
+            if enabled {
+                app.add_plugins(SaveLoadPlugin);
+            }
+            if running {
+                crate::clock::apply_clock_button(
+                    &mut app.world_mut().resource_mut::<crate::clock::ClockControl>(),
+                    crate::clock::ClockButtonAction::SelectSpeed(crate::clock::SpeedLevel::Five),
+                );
+                crate::clock::apply_clock_button(
+                    &mut app.world_mut().resource_mut::<crate::clock::ClockControl>(),
+                    crate::clock::ClockButtonAction::PauseToggle,
+                );
+            }
+            for _ in 0..10 {
+                app.update();
+            }
+            app
+        }
+        let ordinary = SimulationResource::provisional().state().clone();
+        let map = ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::new(30)).unwrap();
+        let mut larger = ech_sim::build_provisional_scenario(map).unwrap();
+        let occupied = larger
+            .units()
+            .map(ech_sim::Unit::position)
+            .collect::<std::collections::BTreeSet<_>>();
+        let coordinates = larger
+            .map()
+            .iter()
+            .filter(|tile| tile.is_traversable() && !occupied.contains(&tile.coordinate()))
+            .take(1_000)
+            .map(|tile| tile.coordinate())
+            .collect::<Vec<_>>();
+        for (index, coordinate) in coordinates.into_iter().enumerate() {
+            larger
+                .insert_unit(ech_sim::Unit::new(
+                    ech_sim::UnitId::new(50_000 + index as u32),
+                    ech_sim::FactionId::SideA,
+                    format!("Larger {index}"),
+                    coordinate,
+                    ech_sim::MovementProfile::ProvisionalGround,
+                ))
+                .unwrap();
+        }
+        FrozenSimulation::capture(&larger).unwrap();
+        let mut csv =
+            "fixture,mode,run,adapter_enabled,frames,cells,units,ticks,wall_ns,ns_per_frame\n"
+                .to_owned();
+        for (fixture, state) in [("ordinary", ordinary), ("larger", larger)] {
+            for running in [false, true] {
+                for run in 1..=3 {
+                    let mut baseline_final = None;
+                    for enabled in [false, true] {
+                        let mut app = measured_app(state.clone(), enabled, running);
+                        let before = app.world().resource::<SimulationResource>().state().clone();
+                        let started = Instant::now();
+                        for _ in 0..1_000 {
+                            app.update();
+                        }
+                        let elapsed = started.elapsed().as_nanos();
+                        let after = app.world().resource::<SimulationResource>().state();
+                        if !running {
+                            assert_eq!(after, &before);
+                        }
+                        if let Some(expected) = &baseline_final {
+                            assert_eq!(after, expected);
+                        } else {
+                            baseline_final = Some(after.clone());
+                        }
+                        if enabled {
+                            assert!(app.world().resource::<SaveLoad>().job.is_none());
+                        }
+                        let ticks =
+                            after.clock().elapsed().value() - before.clock().elapsed().value();
+                        csv.push_str(&format!(
+                            "{fixture},{},{run},{enabled},1000,{},{},{ticks},{elapsed},{}\n",
+                            if running { "ticking" } else { "paused" },
+                            state.map().len(),
+                            state.units().count(),
+                            elapsed / 1_000
+                        ));
+                    }
+                }
+            }
+        }
+        let directory =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/save-load-v1");
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("app-adapter-overhead.csv"), &csv).unwrap();
+        eprintln!("{csv}");
+    }
+}

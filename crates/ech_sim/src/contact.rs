@@ -16,7 +16,7 @@ pub const PROVISIONUAL_CONTACT_FRICTION_TICKS: u64 = 8;
 /// The delay is added to a single movement edge's duration when the edge's
 /// origin or destination is adjacent to a unit hostile to the moving unit's
 /// faction. It is applied once per edge; the rule never forbids movement.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ContactFrictionRule {
     delay: TravelTicks,
 }

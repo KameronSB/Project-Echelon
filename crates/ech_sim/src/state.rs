@@ -15,6 +15,7 @@ mod offensive_reorganisation;
 mod offensive_reserves;
 mod offensive_safety;
 mod operational_diagnostics;
+mod persistence;
 mod physical_frontage;
 mod relocation;
 mod reserve_formations;
@@ -209,7 +210,7 @@ struct FrontLineDestinationSlot {
     stack_slot: u16,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 struct FrontLineReconcileRequest {
     projection: bool,
     membership: bool,
@@ -543,37 +544,46 @@ impl Error for UnitPlacementError {}
 /// separate ordered active-plan index limits fixed-tick iteration to live
 /// movers. An incremental [`ContactIndex`] answers faction-relative
 /// hostile-adjacency queries in `O(log n)` without scanning all units.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct GameState {
     frontline_objectives: crate::frontline_objective::FrontLineObjectives,
     pub(crate) encounter: Option<crate::EncounterState>,
     relocations: crate::relocation::FormationRelocations,
     pub(crate) command: crate::operational_command::OperationalCommandState,
+    #[serde(skip)]
     gap_diagnostics: NonAuthoritative<BTreeMap<FrontLineOrderId, Vec<crate::GapRepairDiagnostic>>>,
     reintegration: crate::cohesion::OperationalReintegration,
     defensive: crate::defensive::DefensiveOperations,
     fallback: crate::fallback::FallbackPlans,
     pub(crate) offensive: crate::offensive::OffensivePlans,
+    #[serde(skip)]
     map: MicroHexMap,
     control: BTreeMap<MicroHexCoord, TerritorialControl>,
     control_revision: u64,
     units: BTreeMap<UnitId, Unit>,
     next_unit_id: Option<UnitId>,
+    #[serde(skip)]
     occupancy: BTreeMap<MicroHexCoord, Vec<UnitId>>,
     occupancy_revision: u64,
     orders: BTreeMap<UnitId, MovementOrder>,
+    #[serde(skip)]
     active_movement_order_ids: BTreeSet<UnitId>,
     destination_intents: BTreeMap<UnitId, DestinationIntent>,
+    #[serde(skip)]
     active_destination_intent_ids: BTreeSet<UnitId>,
     combats: BTreeMap<CombatId, ActiveCombat>,
+    #[serde(skip)]
     active_combat_ids: BTreeSet<CombatId>,
+    #[serde(skip)]
     active_combat_by_target: BTreeMap<MicroHexCoord, CombatId>,
+    #[serde(skip)]
     engagements: BTreeMap<UnitId, CombatId>,
     next_combat_id: u64,
     next_combat_command_sequence: u64,
     combat_rules: CombatRules,
     combat_revision: u64,
     recovery_rules: OrganisationRecoveryRules,
+    #[serde(skip)]
     recovery_candidates: BTreeSet<UnitId>,
     unit_state_revision: u64,
     front_line_orders: BTreeMap<FrontLineOrderId, FrontLineOrder>,
@@ -585,8 +595,10 @@ pub struct GameState {
     /// Retained local failed-search wake regions; diagnostics never control retry.
     headquarters_retry_regions: BTreeMap<FormationId, (MicroHexCoord, u64)>,
     headquarters_positioning_policy: HeadquartersPositioningPolicy,
+    #[serde(skip)]
     headquarters_positioning_outcomes:
         NonAuthoritative<BTreeMap<FormationId, crate::HeadquartersPositioningOutcome>>,
+    #[serde(skip)]
     work_diagnostics: NonAuthoritative<crate::diagnostics::WorkCounters>,
     front_line_occupancy_dependencies: BTreeMap<MicroHexCoord, BTreeSet<FrontLineOrderId>>,
     front_line_dependency_coordinates: BTreeMap<FrontLineOrderId, BTreeSet<MicroHexCoord>>,
@@ -596,8 +608,10 @@ pub struct GameState {
     pub(crate) front_line_topologies: BTreeMap<FrontLineOrderId, crate::EffectiveFrontageTopology>,
     pub(crate) front_line_contact_continuations:
         BTreeMap<FrontLineOrderId, crate::frontline::continuation::FrontContactContinuation>,
+    #[serde(skip)]
     front_line_contact_audits:
         NonAuthoritative<BTreeMap<FrontLineOrderId, crate::FrontContactAudit>>,
+    #[serde(skip)]
     front_line_sector_partition_cache:
         NonAuthoritative<BTreeMap<FrontLineOrderId, CachedFrontLineSectorPartition>>,
     oob_structure_revision: u64,
@@ -609,28 +623,39 @@ pub struct GameState {
     next_operational_assignment_sequence: Option<u64>,
     next_front_line_order_id: u64,
     front_line_revision: u64,
+    #[serde(skip)]
     contact: ContactIndex,
     contact_friction: ContactFrictionRule,
     movement_rule_revision: u64,
     clock: SimClock,
+    #[serde(skip)]
     oob: OrderOfBattle,
     #[cfg(test)]
+    #[serde(skip)]
     front_line_route_search_count: NonAuthoritative<u64>,
     #[cfg(test)]
+    #[serde(skip)]
     effective_front_line_recomputation_count: NonAuthoritative<u64>,
     #[cfg(test)]
+    #[serde(skip)]
     front_line_sector_partition_recomputation_count: NonAuthoritative<u64>,
     #[cfg(test)]
+    #[serde(skip)]
     front_line_reconciliation_work_count: NonAuthoritative<u64>,
     #[cfg(test)]
+    #[serde(skip)]
     headquarters_positioning_work_count: NonAuthoritative<u64>,
     #[cfg(test)]
+    #[serde(skip)]
     headquarters_positioning_route_search_count: NonAuthoritative<u64>,
     #[cfg(test)]
+    #[serde(skip)]
     destination_intent_route_search_count: NonAuthoritative<u64>,
     #[cfg(test)]
+    #[serde(skip)]
     destination_intent_work_count: NonAuthoritative<u64>,
     #[cfg(test)]
+    #[serde(skip)]
     destination_contact_submission_count: NonAuthoritative<u64>,
 }
 

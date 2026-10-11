@@ -11,6 +11,11 @@ These candidates are provisional and are not used in package names, stable APIs,
 
 ## Current status
 
+**Save/Load v1** adds named **Save Game** and **Load Game** controls, including
+loading from the main menu after restarting the app. Loads validate full
+simulation state and matching immutable assets, then restore paused at the saved
+tick. See the [player workflow, format, measurements and verification](docs/save-load-v1.md).
+
 **Objective-driven Frontline Orders v1** adds explicit Hold and Capture and Hold
 tasks to existing frontline operations. The separate Northern Italy V2 workflow
 launches with `cargo run -p ech_app -- --scenario=italy-objectives`.

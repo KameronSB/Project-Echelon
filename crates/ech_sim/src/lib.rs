@@ -43,6 +43,8 @@ mod offensive_reserves;
 mod oob;
 mod operational_command;
 pub use operational_command::*;
+mod persistence;
+pub use persistence::*;
 mod playable_encounter;
 pub use playable_encounter::*;
 mod orders;
