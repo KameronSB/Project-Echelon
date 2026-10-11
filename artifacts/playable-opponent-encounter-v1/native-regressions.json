@@ -1,0 +1,37 @@
+[
+  {
+    "case": "relocation",
+    "executable": "target/debug/ech_app.exe",
+    "arguments": [
+      "--scenario=italy"
+    ],
+    "exit_code": 0,
+    "seconds": 37.9899516,
+    "input": "Existing framework-injected input probe; not manual OS gestures",
+    "output": "E:\\Project-Echelon\\target\\playable-opponent\\native-regressions\\relocation",
+    "executable_sha256": "08cc59a2366abe54601602f6cbb9f91055db06de9f587434122d2b77925ba107",
+    "environment": {
+      "ECH_RELOCATION_CAPTURE": "E:\\Project-Echelon\\target\\playable-opponent\\native-regressions\\relocation"
+    },
+    "assertions": "regression-relocation-assertions.txt",
+    "stderr": "regression-relocation-stderr.log"
+  },
+  {
+    "case": "command-input",
+    "executable": "target/debug/ech_app.exe",
+    "arguments": [
+      "--scenario=italy"
+    ],
+    "exit_code": 0,
+    "seconds": 37.9533232,
+    "input": "Existing framework-injected input probe; not manual OS gestures",
+    "output": "E:\\Project-Echelon\\target\\playable-opponent\\native-regressions\\command-input",
+    "executable_sha256": "08cc59a2366abe54601602f6cbb9f91055db06de9f587434122d2b77925ba107",
+    "environment": {
+      "ECH_COMMAND_INPUT_CAPTURE": "E:\\Project-Echelon\\target\\playable-opponent\\native-regressions\\command-input",
+      "ECH_COMMAND_INPUT_NORMAL_SOURCES": "1"
+    },
+    "assertions": "regression-command-input-assertions.txt",
+    "stderr": "regression-command-input-stderr.log"
+  }
+]

@@ -1,0 +1,486 @@
+{
+  "source_revision": "e66eec4fe3de3be3e351d6d378c29b280e616849",
+  "source_note": "Uncommitted task source; exact tested Rust file SHA256 manifest retained with raw results",
+  "authoritative_sources_unchanged_during_measurement": true,
+  "executable_sha256": {
+    "playable_encounter": "8b649f8d4da2f83d577a32aa932be5b10570ae4cc86c74bdd538357fcb0d5baa",
+    "defensive_encounter": "99e1b3f432d62478ef4e21592816224b95dfdf807d2ff045246ace29176edf42"
+  },
+  "map_version": 2,
+  "player_side": "SideA",
+  "input_provenance": "headless ordinary faction-authorised commands; not native UI or OS gestures",
+  "timing_scope": "advance_one_tick only; passive reads, index validation, external player commands and writing excluded; commander commands within ticks included",
+  "work_scope": "ordinary ticks and the declared player command; map construction excluded",
+  "timing_limit": "One sequential debug-build pass per case plus determinism repetition; not a performance improvement claim",
+  "rules": {
+    "deadline_ticks": 384,
+    "hold_ticks": 16,
+    "objective": {
+      "q": 0,
+      "r": -3
+    }
+  },
+  "runs": [
+    {
+      "case": "baseline",
+      "combat_movement_destination_indexes_valid_each_tick": true,
+      "first_capture_tick": 68,
+      "first_contact_tick": 36,
+      "fresh_restart_exact_authoritative_initial_state": true,
+      "map_unchanged": true,
+      "max_commands_per_decision": 3,
+      "outcome": {
+        "AttackerVictory": {
+          "tick": 84
+        }
+      },
+      "repeated_trace_and_final_state_equal": true,
+      "repeated_work_deltas_equal": true,
+      "tick": 84,
+      "tick_us_max": 118472,
+      "tick_us_median": 73.5,
+      "tick_us_p95": 503,
+      "work": {
+        "defensive_reconsiderations": 0,
+        "defensive_routes": 0,
+        "encounter_candidates": 30,
+        "encounter_commands": 6,
+        "encounter_decisions": 13,
+        "encounter_observations": 45,
+        "encounter_retained_orders": 11,
+        "front_line_routes": 0,
+        "headquarters_routes": 0,
+        "movement_nodes_visited": 12846,
+        "movement_searches": 6,
+        "offensive_candidate_groups": 0,
+        "offensive_identical_intents_avoided": 0,
+        "offensive_intent_writes": 0,
+        "offensive_path_requests": 0,
+        "offensive_plans_reconsidered": 0
+      },
+      "commander_final": {
+        "intent": "HoldObjective",
+        "committed": 3,
+        "approach": 0,
+        "last_decision_tick": 77
+      },
+      "commander_decision_count": 13,
+      "first_regroup_decision": null
+    },
+    {
+      "case": "reinforced",
+      "combat_movement_destination_indexes_valid_each_tick": true,
+      "first_capture_tick": 65,
+      "first_contact_tick": 37,
+      "fresh_restart_exact_authoritative_initial_state": true,
+      "map_unchanged": true,
+      "max_commands_per_decision": 3,
+      "outcome": {
+        "AttackerVictory": {
+          "tick": 81
+        }
+      },
+      "repeated_trace_and_final_state_equal": true,
+      "repeated_work_deltas_equal": true,
+      "tick": 81,
+      "tick_us_max": 103975,
+      "tick_us_median": 113.0,
+      "tick_us_p95": 31493,
+      "work": {
+        "defensive_reconsiderations": 0,
+        "defensive_routes": 0,
+        "encounter_candidates": 39,
+        "encounter_commands": 11,
+        "encounter_decisions": 16,
+        "encounter_observations": 33,
+        "encounter_retained_orders": 41,
+        "front_line_routes": 0,
+        "headquarters_routes": 0,
+        "movement_nodes_visited": 33647,
+        "movement_searches": 17,
+        "offensive_candidate_groups": 0,
+        "offensive_identical_intents_avoided": 0,
+        "offensive_intent_writes": 0,
+        "offensive_path_requests": 0,
+        "offensive_plans_reconsidered": 0
+      },
+      "player_action": {
+        "tick": 8,
+        "command": {
+          "IssueGroupAreaAdvance": {
+            "append": false,
+            "target": {
+              "q": 0,
+              "r": -3
+            },
+            "unit_ids": [
+              1002,
+              1003,
+              1004
+            ]
+          }
+        },
+        "all_requested_units_admitted": true,
+        "assigned": [
+          {
+            "unit_id": 1002,
+            "destination": {
+              "q": -1,
+              "r": -3
+            }
+          },
+          {
+            "unit_id": 1003,
+            "destination": {
+              "q": -1,
+              "r": -3
+            }
+          },
+          {
+            "unit_id": 1004,
+            "destination": {
+              "q": -1,
+              "r": -3
+            }
+          }
+        ]
+      },
+      "commander_final": {
+        "intent": "HoldObjective",
+        "committed": 6,
+        "approach": 0,
+        "last_decision_tick": 74
+      },
+      "commander_decision_count": 16,
+      "first_regroup_decision": null
+    },
+    {
+      "case": "fortified",
+      "combat_movement_destination_indexes_valid_each_tick": true,
+      "first_capture_tick": null,
+      "first_contact_tick": null,
+      "fresh_restart_exact_authoritative_initial_state": true,
+      "map_unchanged": true,
+      "max_commands_per_decision": 3,
+      "outcome": {
+        "DefenderVictory": {
+          "tick": 384
+        }
+      },
+      "repeated_trace_and_final_state_equal": true,
+      "repeated_work_deltas_equal": true,
+      "tick": 384,
+      "tick_us_max": 101185,
+      "tick_us_median": 87.0,
+      "tick_us_p95": 231,
+      "work": {
+        "defensive_reconsiderations": 0,
+        "defensive_routes": 0,
+        "encounter_candidates": 21,
+        "encounter_commands": 10,
+        "encounter_decisions": 53,
+        "encounter_observations": 225,
+        "encounter_retained_orders": 30,
+        "front_line_routes": 0,
+        "headquarters_routes": 0,
+        "movement_nodes_visited": 39413,
+        "movement_searches": 22,
+        "offensive_candidate_groups": 0,
+        "offensive_identical_intents_avoided": 0,
+        "offensive_intent_writes": 0,
+        "offensive_path_requests": 0,
+        "offensive_plans_reconsidered": 0
+      },
+      "player_action": {
+        "tick": 0,
+        "command": {
+          "IssueGroupAreaAdvance": {
+            "append": false,
+            "target": {
+              "q": 0,
+              "r": -3
+            },
+            "unit_ids": [
+              1002,
+              1003,
+              1004,
+              1005,
+              1006,
+              1007,
+              1008,
+              1009
+            ]
+          }
+        },
+        "all_requested_units_admitted": true,
+        "assigned": [
+          {
+            "unit_id": 1002,
+            "destination": {
+              "q": -1,
+              "r": -3
+            }
+          },
+          {
+            "unit_id": 1003,
+            "destination": {
+              "q": -1,
+              "r": -3
+            }
+          },
+          {
+            "unit_id": 1004,
+            "destination": {
+              "q": -1,
+              "r": -3
+            }
+          },
+          {
+            "unit_id": 1005,
+            "destination": {
+              "q": -1,
+              "r": -3
+            }
+          },
+          {
+            "unit_id": 1006,
+            "destination": {
+              "q": 0,
+              "r": -4
+            }
+          },
+          {
+            "unit_id": 1007,
+            "destination": {
+              "q": 0,
+              "r": -4
+            }
+          },
+          {
+            "unit_id": 1008,
+            "destination": {
+              "q": 0,
+              "r": -4
+            }
+          },
+          {
+            "unit_id": 1009,
+            "destination": {
+              "q": -1,
+              "r": -2
+            }
+          }
+        ]
+      },
+      "commander_final": {
+        "intent": "Regroup",
+        "committed": 6,
+        "approach": 0,
+        "last_decision_tick": 381
+      },
+      "commander_decision_count": 53,
+      "first_regroup_decision": {
+        "tick": 39,
+        "intent": "Regroup",
+        "reason": "DefenceTooStrong",
+        "commands": [
+          {
+            "command": {
+              "ClearMovementPlan": {
+                "unit_id": 2003
+              }
+            },
+            "result": {
+              "Ok": {
+                "MovementPlanCleared": {
+                  "coordinate": {
+                    "q": 1,
+                    "r": -2
+                  },
+                  "revision": 6,
+                  "unit_id": 2003
+                }
+              }
+            }
+          },
+          {
+            "command": {
+              "ClearMovementPlan": {
+                "unit_id": 2004
+              }
+            },
+            "result": {
+              "Ok": {
+                "MovementPlanCleared": {
+                  "coordinate": {
+                    "q": 2,
+                    "r": -5
+                  },
+                  "revision": 6,
+                  "unit_id": 2004
+                }
+              }
+            }
+          },
+          {
+            "command": {
+              "ClearMovementPlan": {
+                "unit_id": 2005
+              }
+            },
+            "result": {
+              "Ok": {
+                "MovementPlanCleared": {
+                  "coordinate": {
+                    "q": 2,
+                    "r": -4
+                  },
+                  "revision": 6,
+                  "unit_id": 2005
+                }
+              }
+            }
+          }
+        ],
+        "observation": {
+          "available_reserves": 3,
+          "committed_ready_battalions": 6,
+          "defence_power": 60,
+          "failed_orders": 0,
+          "friendly_attack_power": 26,
+          "known_defenders": 6,
+          "objective_combat": false,
+          "objective_controlled": false,
+          "ready_battalions": 9
+        }
+      }
+    }
+  ],
+  "adaptation": {
+    "comparison_tick": 25,
+    "baseline_last_decision": {
+      "tick": 21,
+      "intent": "Advance",
+      "reason": "ObjectiveAvailable",
+      "commands": [],
+      "observation": {
+        "available_reserves": 6,
+        "committed_ready_battalions": 3,
+        "defence_power": 10,
+        "failed_orders": 0,
+        "friendly_attack_power": 0,
+        "known_defenders": 1,
+        "objective_combat": false,
+        "objective_controlled": false,
+        "ready_battalions": 9
+      }
+    },
+    "reinforced_last_decision": {
+      "tick": 25,
+      "intent": "CommitReserve",
+      "reason": "DefenceReinforced",
+      "commands": [
+        {
+          "command": {
+            "IssueAdvanceTo": {
+              "append": false,
+              "destination": {
+                "q": 1,
+                "r": -4
+              },
+              "unit_id": 2004
+            }
+          },
+          "result": {
+            "Ok": {
+              "DestinationIntentSet": {
+                "destination": {
+                  "q": 1,
+                  "r": -4
+                },
+                "immediate_contact": null,
+                "issued_at": 25,
+                "revision": 1,
+                "unit_id": 2004
+              }
+            }
+          }
+        },
+        {
+          "command": {
+            "IssueAdvanceTo": {
+              "append": false,
+              "destination": {
+                "q": 1,
+                "r": -3
+              },
+              "unit_id": 2005
+            }
+          },
+          "result": {
+            "Ok": {
+              "DestinationIntentSet": {
+                "destination": {
+                  "q": 1,
+                  "r": -3
+                },
+                "immediate_contact": null,
+                "issued_at": 25,
+                "revision": 1,
+                "unit_id": 2005
+              }
+            }
+          }
+        },
+        {
+          "command": {
+            "IssueAdvanceTo": {
+              "append": false,
+              "destination": {
+                "q": 0,
+                "r": -2
+              },
+              "unit_id": 2006
+            }
+          },
+          "result": {
+            "Ok": {
+              "DestinationIntentSet": {
+                "destination": {
+                  "q": 0,
+                  "r": -2
+                },
+                "immediate_contact": null,
+                "issued_at": 25,
+                "revision": 1,
+                "unit_id": 2006
+              }
+            }
+          }
+        }
+      ],
+      "observation": {
+        "available_reserves": 6,
+        "committed_ready_battalions": 3,
+        "defence_power": 20,
+        "failed_orders": 0,
+        "friendly_attack_power": 0,
+        "known_defenders": 2,
+        "objective_combat": false,
+        "objective_controlled": false,
+        "ready_battalions": 9
+      }
+    }
+  },
+  "assets": {
+    "v2": {
+      "files": 8,
+      "all_paths_sizes_sha256_equal": true
+    },
+    "v3": {
+      "files": 75,
+      "all_paths_sizes_sha256_equal": true
+    }
+  },
+  "raw_results": "target/playable-opponent/final"
+}

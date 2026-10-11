@@ -1,0 +1,805 @@
+{
+  "application": "Project Echelon",
+  "executable": "E:\\Project-Echelon\\target\\debug\\ech_app.exe",
+  "executable_sha256": "08CC59A2366ABE54601602F6CBB9F91055DB06DE9F587434122D2B77925BA107",
+  "git_head": "e66eec4fe3de3be3e351d6d378c29b280e616849",
+  "input_provenance": "Framework ButtonInput pointer events for visible Speed 3, Resume and Restart encounter buttons; optional explicitly logged ordinary player CommandQueue commands. No manual OS gestures, clock injection or direct gameplay state changes.",
+  "timing_note": "Native wall durations are execution records, not performance benchmarks; required checks may run concurrently.",
+  "source_files": [
+    {
+      "path": "Cargo.lock",
+      "sha256": "0BAD0449F57DD7D93CDAB5F469C16281DECC6284015E51A119AE727D867CCB0B"
+    },
+    {
+      "path": "Cargo.toml",
+      "sha256": "123ED264C3AB72173BE3E846FE21D96E5CD71D229CEFCBCBA7E0D403E6A0D64D"
+    },
+    {
+      "path": "crates\\ech_app\\build.rs",
+      "sha256": "1429241B9F60E7B9B18B4D03C3B277B256FB6B520C9E4953EE9A44C6C07F2035"
+    },
+    {
+      "path": "crates\\ech_app\\Cargo.toml",
+      "sha256": "0E057A9F53E2F056B1A7F48DBE57B707D44450C9BDCC396B887CDDE0520B381C"
+    },
+    {
+      "path": "crates\\ech_app\\src\\battle_probe.rs",
+      "sha256": "C8FF0FABF9B27EBF69BD0F6D0E6112C7E524611FB008D696F42FD07667B7F7D0"
+    },
+    {
+      "path": "crates\\ech_app\\src\\battle_probe\\performance.rs",
+      "sha256": "83F36A3DCE20C72AE97FDCF54E940CEABC529569B0A9090BED80BF2DE2D1275D"
+    },
+    {
+      "path": "crates\\ech_app\\src\\camera.rs",
+      "sha256": "0CF7C37DD188DD83D3DEC342751D2C59DE69CB6BBF5E98ACC216307EC10EE990"
+    },
+    {
+      "path": "crates\\ech_app\\src\\clock.rs",
+      "sha256": "9637A2111C3492327F63AA762885159F6E89126837E9C8064896D3B1E1089CC3"
+    },
+    {
+      "path": "crates\\ech_app\\src\\combat.rs",
+      "sha256": "ECDE4CAEB04EB8B7BDB78F18DCF7C8A10AB95E51C17360F0D9E95EDEB04E09D6"
+    },
+    {
+      "path": "crates\\ech_app\\src\\combat\\inspector.rs",
+      "sha256": "6A4B2C466AA75C6CE2326CC9E1B3B2310759D8174CDE1EBB4180FD8BEF77B183"
+    },
+    {
+      "path": "crates\\ech_app\\src\\command_cards.rs",
+      "sha256": "666DD238A88895127BBD2BEFBA4158BE2974C6DD5E9E78911E2C7F52FEDCAA7C"
+    },
+    {
+      "path": "crates\\ech_app\\src\\command_input_probe.rs",
+      "sha256": "F9293958B1F22E74448B0A85873E87A9FB9B1CC8BDDC3025B0C494B8278E0FCA"
+    },
+    {
+      "path": "crates\\ech_app\\src\\command_lines.rs",
+      "sha256": "B220145A9809E3819A9330781304B5A91928AE6DB8D7DC057A69BC7E2EA5EDFE"
+    },
+    {
+      "path": "crates\\ech_app\\src\\control_presentation.rs",
+      "sha256": "37455ADDC0F12312DC19C13D04AAE8B79D25B1863285B50FACE0C883DDD844CB"
+    },
+    {
+      "path": "crates\\ech_app\\src\\counter_access.rs",
+      "sha256": "01B9FC8105107F78116885C14D5CD846492E7F2F2197E4E7194C5446BF7F0229"
+    },
+    {
+      "path": "crates\\ech_app\\src\\counter_hover.rs",
+      "sha256": "260A63E5E114208B27ECFEF5A9FCCE83E75131C1D2891D853FF2E56968B06E74"
+    },
+    {
+      "path": "crates\\ech_app\\src\\counter_readability_probe.rs",
+      "sha256": "E85CEE69D340E8C0ABD3DFDE9EDFC41766395D3589CA13C5DD8411728DCC23D7"
+    },
+    {
+      "path": "crates\\ech_app\\src\\counter_style.rs",
+      "sha256": "75D3DB455A4B0BA0DB4944577B4400BF947404A4EF413082D2CAE9A07AAFCAE4"
+    },
+    {
+      "path": "crates\\ech_app\\src\\counter_ui_probe.rs",
+      "sha256": "C451F2394360201D7D42F49A817985DE4817F6C2226DBF911B5FE1FC3A3ED911"
+    },
+    {
+      "path": "crates\\ech_app\\src\\defensive.rs",
+      "sha256": "2E132143F5E58551A88D4AFD3CE77D67E7F9E490D0F44451A61C71CBD58EBBA3"
+    },
+    {
+      "path": "crates\\ech_app\\src\\defensive_encounter_probe.rs",
+      "sha256": "344F574D2EF2C622178B1D24EF8E9B2ACFF6FEA35919748D7441667B50EF02B2"
+    },
+    {
+      "path": "crates\\ech_app\\src\\diagnostics.rs",
+      "sha256": "82EAC510D3FDAC39BC7B829030EEE419D395F4A4AACF87A1DCE3990B77E63408"
+    },
+    {
+      "path": "crates\\ech_app\\src\\force_presentation_probe.rs",
+      "sha256": "B5D9B64262D3131001DBAE2F59E5C8C460C497BCD35EE160D175609F18463482"
+    },
+    {
+      "path": "crates\\ech_app\\src\\formation_overview_ui.rs",
+      "sha256": "530E184F6FD116660B595F643545CB503DB95280CBFE94FC7438FFA4F02BE323"
+    },
+    {
+      "path": "crates\\ech_app\\src\\frontline.rs",
+      "sha256": "997C46D078539097C6C1D44209C738A0A08E83A8F9EE932E32FD6C8DEB6F8899"
+    },
+    {
+      "path": "crates\\ech_app\\src\\frontline\\army_sectors.rs",
+      "sha256": "65C82260FDD74AF75A6E38428429F638B3CA35F93197D17BE1D8177C45415B04"
+    },
+    {
+      "path": "crates\\ech_app\\src\\frontline\\contact_audit.rs",
+      "sha256": "B6C088EEDBF3BCC1CE2B5335648B1A93ECAB1D7789F60DABADDC89FC5068CB38"
+    },
+    {
+      "path": "crates\\ech_app\\src\\frontline_authoring_tests.rs",
+      "sha256": "2CF3AFC30B99BE6D1F925C54BB25013178132D91510EC08E4C0FF8F2C765B6EA"
+    },
+    {
+      "path": "crates\\ech_app\\src\\frontline_integrity_tests.rs",
+      "sha256": "6D058125DFF6F03B626D69AF8C3F1A8086938CD95E3A228826A9A9C548410939"
+    },
+    {
+      "path": "crates\\ech_app\\src\\generated_mesh.rs",
+      "sha256": "5F236D50AD5851481B1CCBCAFAC41FA682C29056D38C5E40D9B106DEADF5775E"
+    },
+    {
+      "path": "crates\\ech_app\\src\\geographic_labels.rs",
+      "sha256": "4CB20C5A79C54026E1354570D14475BCC20A97F636BA060BA2512E61965E7ED5"
+    },
+    {
+      "path": "crates\\ech_app\\src\\geographic_probe.rs",
+      "sha256": "DB6F44E35CBD7767F94DFE8D8222D297F8D2F463BE32BA80214D92B264B65781"
+    },
+    {
+      "path": "crates\\ech_app\\src\\hierarchy_input.rs",
+      "sha256": "E5BF57FDF348989A1FF4AE034B0C14E6327D2A9874BB4932FEB3A11355AE2A27"
+    },
+    {
+      "path": "crates\\ech_app\\src\\hierarchy_toolbar_tests.rs",
+      "sha256": "923E627F3CC0DBD7B61767C72962EAF15AB964E29797CA0AE0441B835F4D2A9B"
+    },
+    {
+      "path": "crates\\ech_app\\src\\inspector_macro_probe.rs",
+      "sha256": "92FBD0A240799924C57434FADB065DB58D2BA72B2686FEEDC7929C850D06451D"
+    },
+    {
+      "path": "crates\\ech_app\\src\\macro_overview_probe.rs",
+      "sha256": "F0BBAEA728119DDC69E2D33610D7B095278139A971BA4CF4CBA5D0C88668E521"
+    },
+    {
+      "path": "crates\\ech_app\\src\\macro_overview_ui.rs",
+      "sha256": "F495EB540DFEB76AEE8E686AA971D0DC2552BA60D1A1C7E67626F0EB775EC71C"
+    },
+    {
+      "path": "crates\\ech_app\\src\\macro_units.rs",
+      "sha256": "90C68857DC9902F8322747045FF3F61DFD8D5935C5CF15CFD93CA13793325B6D"
+    },
+    {
+      "path": "crates\\ech_app\\src\\main.rs",
+      "sha256": "C2C9E10BE6D6E6D8F86B93F073B195476EB985AC4186716750968006F5488A07"
+    },
+    {
+      "path": "crates\\ech_app\\src\\map_layout.rs",
+      "sha256": "7D517772032363681709291D14A218194A9F1BDF9BE2910CF8B8DDFBD02F1180"
+    },
+    {
+      "path": "crates\\ech_app\\src\\movement.rs",
+      "sha256": "8312E9048123AD36400EB8F80B39A1CDCD326CCF80368FD05D395F3AAA581172"
+    },
+    {
+      "path": "crates\\ech_app\\src\\offensive.rs",
+      "sha256": "E151816C511A2020B0457EDDF96B84EA9D85E886F74248423DE6131DD0360771"
+    },
+    {
+      "path": "crates\\ech_app\\src\\offensive_authoring_tests.rs",
+      "sha256": "B110E467CFFEFEB53A70217224122726DD61B14563FEDB55074AA3D83C450CD9"
+    },
+    {
+      "path": "crates\\ech_app\\src\\offensive_observability_tests.rs",
+      "sha256": "6B24970C6CCEC0C5E1DE4BD15B71765E491087E54669F2D4E441C07E7C3EFF3C"
+    },
+    {
+      "path": "crates\\ech_app\\src\\offensive_roles.rs",
+      "sha256": "E4A6581BC0DD99D3AD00A3D8344C37381C3F2E41CAA131A2A36F8CEC231CDFC3"
+    },
+    {
+      "path": "crates\\ech_app\\src\\oob_panel.rs",
+      "sha256": "37A7A5116C084FCD1C55B989D7E4F29BAC9087EC1DA902056899F8FDFFD873D4"
+    },
+    {
+      "path": "crates\\ech_app\\src\\oob_panel\\model.rs",
+      "sha256": "DA7B37E7D103F9815A3EE234283EBDEAF57D5C1F849DAB09C090169B7F48E4B6"
+    },
+    {
+      "path": "crates\\ech_app\\src\\oob_panel\\tests.rs",
+      "sha256": "60A961B16C69F7AD88FB3F89B6C8B9E595ACF3ADBDD191508F1EC1BC31CF97EB"
+    },
+    {
+      "path": "crates\\ech_app\\src\\operational_ui.rs",
+      "sha256": "D5CA1ED76341E62A2BADD0A9AED7AAB3B49E6E625A61DD782F232C0F66CAD5F5"
+    },
+    {
+      "path": "crates\\ech_app\\src\\operational_ui\\local_inspector.rs",
+      "sha256": "43EB9241FF9C02DAF8BD4EC9A7BC4F871AEF2C3E5A5935BD61688336EEF405FD"
+    },
+    {
+      "path": "crates\\ech_app\\src\\operational_ui\\unit_inspector.rs",
+      "sha256": "D88B5DE1D7480A019CC6E9A1AE6230FBA7BA6361913C0782F5135E62ECC95506"
+    },
+    {
+      "path": "crates\\ech_app\\src\\overview.rs",
+      "sha256": "A7C4D8252DFCAFA87BCF91A49950EDFEDA934B02FECAAF7F481CB5647493A831"
+    },
+    {
+      "path": "crates\\ech_app\\src\\picking.rs",
+      "sha256": "C5790879974E5F6F1E0E568809849E6DA0AFEEBEAA4172299E67DCF6D81CC0CD"
+    },
+    {
+      "path": "crates\\ech_app\\src\\playable_encounter.rs",
+      "sha256": "14528E9679F411D4FCC18C94044B45C7B1D5395C343D036EC596F05FDFA0317F"
+    },
+    {
+      "path": "crates\\ech_app\\src\\playable_encounter_probe.rs",
+      "sha256": "961203B2C91665A7ECBB8B79CA77DCE1EA5BF0F22A3099B20BE20540B7B67489"
+    },
+    {
+      "path": "crates\\ech_app\\src\\product.rs",
+      "sha256": "70374616558E0865C0FDD52433342EDE49547CCD180881F718F50F1707087334"
+    },
+    {
+      "path": "crates\\ech_app\\src\\reachability.rs",
+      "sha256": "B291493152386C9F4EF589E6B363A13B5CB113E67B3FE2974D49B3C49FAA3E16"
+    },
+    {
+      "path": "crates\\ech_app\\src\\readiness.rs",
+      "sha256": "E44F8EC7C4E5E8B534F1726D73E0675BF2FFD935350C2642EC7014F40923B9F0"
+    },
+    {
+      "path": "crates\\ech_app\\src\\relocation.rs",
+      "sha256": "9D4A3C3F63974FF98F5E9198641A408470E98FAC2E67DECF3CB8E928E5ADAC9F"
+    },
+    {
+      "path": "crates\\ech_app\\src\\relocation_probe.rs",
+      "sha256": "38392209534762117A5218977F0E9D50F3946B2EBB66073DFF9ABE7848667078"
+    },
+    {
+      "path": "crates\\ech_app\\src\\rivers.rs",
+      "sha256": "C0AA0B822C0474B78048EC21DBF07C1076BF19535179284F7DA0485FCF134809"
+    },
+    {
+      "path": "crates\\ech_app\\src\\selection.rs",
+      "sha256": "2335F827C52E0607DE2A8301D90CC91DEB00C70D6F6FE624D2CBC933FE5068F9"
+    },
+    {
+      "path": "crates\\ech_app\\src\\session.rs",
+      "sha256": "0D9B6C265E65C3B13FBDD7BD7D31BDEDA561EF13B440C809C5188C0397878B1F"
+    },
+    {
+      "path": "crates\\ech_app\\src\\simulation.rs",
+      "sha256": "25B70A1A7DF850E0D781E17F574F93642E9BE609EFBFC97B11E3710B051E97FF"
+    },
+    {
+      "path": "crates\\ech_app\\src\\terrain.rs",
+      "sha256": "632435EC0A44E50731A2EC2E3FCDFCCAC8F16DBEA46090E64E71BF35674C111E"
+    },
+    {
+      "path": "crates\\ech_app\\src\\timing_capture.rs",
+      "sha256": "8A497CAAD8B08B23CC129786976FF7D8C64BAC2B1CD627345DE0AB2F4151EBF2"
+    },
+    {
+      "path": "crates\\ech_app\\src\\toolbar.rs",
+      "sha256": "EC072ADA03AC299DCA4B088B23771FD1CC002C2F79699E290ABF60D1EF80F747"
+    },
+    {
+      "path": "crates\\ech_app\\src\\toolbar\\stabilisation_probe.rs",
+      "sha256": "1F9E5AFADE6594DB60879BBE8F0BB073CD490AE1046A34157810EC623176A752"
+    },
+    {
+      "path": "crates\\ech_app\\src\\toolbar_grouping_tests.rs",
+      "sha256": "20BAB927A273B1D2314B639C5333490E903E2A81D2A8DAAFA5428EE7E96905E0"
+    },
+    {
+      "path": "crates\\ech_app\\src\\toolbar_icon_tests.rs",
+      "sha256": "F5DEF1185B64671D4623EFA80910237B068D0C0827044A4FCF9D37C432AF71BE"
+    },
+    {
+      "path": "crates\\ech_app\\src\\toolbar_icons.rs",
+      "sha256": "0558ACD2A2DCDB26DC211213AC4EDB84405C91C7741BBFC410BF529CB632477B"
+    },
+    {
+      "path": "crates\\ech_app\\src\\ui_theme.rs",
+      "sha256": "0B867550BE3815FD3214E517D830CE6273A4D5ACF779DB06F3D258BA7F7764F9"
+    },
+    {
+      "path": "crates\\ech_app\\src\\ui_theme_input_tests.rs",
+      "sha256": "9D83F70251E1C52E8184C16DF92E0FCC3C76C23B428C6F431072054B787C1049"
+    },
+    {
+      "path": "crates\\ech_app\\src\\units.rs",
+      "sha256": "0918DF681107CDB0472EBCD14766A04FFEFFFA2572005FB19C5E3B43C9592807"
+    },
+    {
+      "path": "crates\\ech_app\\src\\units\\micro_stacks.rs",
+      "sha256": "7B32703EAB172A5995EA7C3F5858746407D8FFC8FB6ED79AAF7B2F8A1E1AB447"
+    },
+    {
+      "path": "crates\\ech_core\\Cargo.toml",
+      "sha256": "70E6A5E92456D77F03BF973D6323F678188032C0FD4AAA56AFF2D5E1E2731645"
+    },
+    {
+      "path": "crates\\ech_core\\src\\candidate_data.rs",
+      "sha256": "F8F19735EF1223355AEB20DA024D1A9C02D69186B4E4BD7D45D02003AACFB86E"
+    },
+    {
+      "path": "crates\\ech_core\\src\\candidate_places.rs",
+      "sha256": "23F0931A0403B278C07C4E270B6197A935EA4C7FC014F496D0E326A5EDDAA18B"
+    },
+    {
+      "path": "crates\\ech_core\\src\\candidate_urban.rs",
+      "sha256": "A047838F834688882177F090BB6789E37A67151D1682149FBF934B4F05B6D56C"
+    },
+    {
+      "path": "crates\\ech_core\\src\\imported_map.rs",
+      "sha256": "60D8065B6286C12678FB4419AD74AD1B66E751C3DE90C86E239D41A42D975509"
+    },
+    {
+      "path": "crates\\ech_core\\src\\imported_map_v2.rs",
+      "sha256": "4272EA772A74F7C249979580D0E6083F57E47696A01F1F368D315A4BACA76A22"
+    },
+    {
+      "path": "crates\\ech_core\\src\\imported_rivers.rs",
+      "sha256": "C39648F3618E04BE856703950C0712F0536D64802031B6FDCACD59638722B7B9"
+    },
+    {
+      "path": "crates\\ech_core\\src\\lib.rs",
+      "sha256": "16BB9923E72758A165C11680C492CA9851A22050C16C8B676B489CF9992A0C04"
+    },
+    {
+      "path": "crates\\ech_core\\src\\line_authoring.rs",
+      "sha256": "14D09D5918F1C3105896EB905D5220B5B3783AE1A03CF1A95F4D132CF504713F"
+    },
+    {
+      "path": "crates\\ech_core\\src\\macro_hex.rs",
+      "sha256": "36BD1959ADFE74E5185F7813746ED8BE4C22916F77286E3A8B086FDD80B1942D"
+    },
+    {
+      "path": "crates\\ech_core\\src\\map.rs",
+      "sha256": "C5DB0FC640E3F2274EB60027C721C48352F93D1DD62D6569AA7BA20CCCF29AD4"
+    },
+    {
+      "path": "crates\\ech_core\\src\\micro_hex.rs",
+      "sha256": "5148A78C3037A8D74D8E2BDEB947AEE7055F5FBEC01FA1E428F1722A1C656919"
+    },
+    {
+      "path": "crates\\ech_mapgen\\Cargo.toml",
+      "sha256": "C54D1785D470EDA41170DAB2D4C1566AEAD8FE6316947CFFF2A5B8E2AEB309B9"
+    },
+    {
+      "path": "crates\\ech_mapgen\\northern_italy\\echmap_loader.rs",
+      "sha256": "7F0E7621197F693D707A549F7EC3F8FEFD39B93B9457E4AB4EC71B1B1597E955"
+    },
+    {
+      "path": "crates\\ech_mapgen\\src\\main.rs",
+      "sha256": "F05C550CC490DDF4B286EDA10A648E473A2940214AD6E84B489B984835F62C35"
+    },
+    {
+      "path": "crates\\ech_mapgen\\tests\\cli.rs",
+      "sha256": "A74083A9771A3CA2562C89996FBD2A1ABF82D08A4760E2B6B67CE1B0FFA99B43"
+    },
+    {
+      "path": "crates\\ech_sim\\Cargo.toml",
+      "sha256": "5CA016D4AA615D56CEA85D0BA9F9E367136AA4244C92DB4065FDE33F9D258CE4"
+    },
+    {
+      "path": "crates\\ech_sim\\examples\\defensive_encounter.rs",
+      "sha256": "3A39C750FC84766416EC97C08FBAC915ECDC868322111887C302D35A9547C4B0"
+    },
+    {
+      "path": "crates\\ech_sim\\examples\\playable_encounter.rs",
+      "sha256": "2BE45BF592C943506715575E10ABF38EB3BBCC46F5568BCC8B7D4F9F6308CCEB"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\breakthrough.rs",
+      "sha256": "882FE8F5988072929A04CE001097CC7A8B6D042FB5D68BEE1635258AB221FDA9"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\clock.rs",
+      "sha256": "050903123DB6709095B2AD2829AB6F649FCB141BBFDEE80C7C51837161AE0207"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\cohesion.rs",
+      "sha256": "4499FBAED9F1C88349753D6158FD190F29EEBA599D302FEEE0E8DA38156FA7C7"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\combat.rs",
+      "sha256": "3639555CCB5937CE7210E45211120C798AD708E7467FDC8341F2CE49F9815F26"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\command_authority.rs",
+      "sha256": "39849C4456812C93A11DCF578416E63B15608347957C5010CECDCC9F8843B323"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\contact.rs",
+      "sha256": "A9E75660EC8F97E2ECFC3B8105DE090BB7683251B525C9DFBC5ACF8B48464F14"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\control.rs",
+      "sha256": "D0E594B3F199EB7F9154C57A8030202110486B72907BA7345096EA2545454F6A"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\defensive.rs",
+      "sha256": "ECDC656A71A1A552766DE04A5E27396C8D6F41FB146347B13289A3C78C1B9833"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\defensive_encounter.rs",
+      "sha256": "41E2CDBFC2DE7B95EF4F72BD12C76E14A374EF1A4EAC410DB175519482D35A63"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\defensive_encounter\\tests.rs",
+      "sha256": "96FA9371A536E805E6CB6CAFD906C3095496B5C8FF3B9EE461A745F3F4FCB545"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\diagnostics.rs",
+      "sha256": "7CA5E76CB6FF66BE6D966D74C6F00AC48C8B3C5F8068ED7903AFE44DE7F8B9F4"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\fallback.rs",
+      "sha256": "B1F314904D7CB340A1817CC1EDDA604E7CE9960B4443546045DFA134A71EC43B"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\frontline.rs",
+      "sha256": "0B5F4B9329AA699DF325A242FB4E5DE292E3BCD4BA8A8CDA5CDFB805F37AEE81"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\frontline\\boundary_anchor.rs",
+      "sha256": "4334573B7F7407786703C8ED7750047A3CB77AEA7D23D60DEAB69411033663B5"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\frontline\\component_validation.rs",
+      "sha256": "51ECAE84EA5D9A994EA77C1E8A88AA135CB7DABCE874E32ED60B3BB53CAB8BAC"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\frontline\\contact_audit.rs",
+      "sha256": "D58CA748A79F998433574A3C8E2773E76476626E30E66CBDF94373ED9F61917D"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\frontline\\continuation.rs",
+      "sha256": "B2EFD53C6A1E7F88DCA7217D5F71371C5469BB8A54B1812E3E764CB5B130FEEC"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\frontline\\topology.rs",
+      "sha256": "AAD873515BD8E2129D0DB2D24476094AA2F04A33653B64F6E987359337A15E45"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\headquarters.rs",
+      "sha256": "F9A63D4347EDF2E1DDFF560540091E3838079A1249A5490CE117E6BA5733AD3E"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\lib.rs",
+      "sha256": "F42A503B829E2D5BAB2ED3C6228E8820F1FEFC63853BCD18EB6ECE7854306C62"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\movement.rs",
+      "sha256": "0EC99A0FAFBF9EE584D877D7A59D92B33D08508DECEB73A5A0D791133B4AE187"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\northern_italy_tests.rs",
+      "sha256": "84DA0489CE311A7323FBF275EF87BF91BE3DA178C7DA4296AAD95FBD78F28322"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\offensive.rs",
+      "sha256": "82A747C85E1AA604B62AA7F746E194F547E3C27CC2459392CB854FA4F5E8D103"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\offensive_reserves.rs",
+      "sha256": "54F10457EEF3B8B0D0F70505CCDDA1E702674C4590D747A5A9C223C60C6703B7"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\oob.rs",
+      "sha256": "68BD4E0E4F90060AB15322F06A8C8C36594B15543857695DB8496E2B6964F300"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\operational_command.rs",
+      "sha256": "B801F85BB48A367467C6EC20E5EDC5A07EF0C992EC38F4CA47C42B081578941A"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\orders.rs",
+      "sha256": "D5A842533E9C4ECF4C41C50BE9CD0950EC7C0861633014C2A670615BD603995D"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\playable_encounter.rs",
+      "sha256": "DFFF3BE4F2304954856A92D28F628949F286303F5C560CAA4EA986E8692A6247"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\playable_encounter\\tests.rs",
+      "sha256": "9BE873478AB3550BB29A5AC0F265D2E17967022A40D061E1367B7041B2EE5E36"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\recovery.rs",
+      "sha256": "464282DCC53A7E7C20A6CF58D709A90283560D9D6FC1860D7C821F2727CEAB13"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\relocation.rs",
+      "sha256": "BE81FC0265EFBE0671A01756A668622043575083E1B094BF181050A1B550047B"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\scenario.rs",
+      "sha256": "425C05B44B983E3D5652C895502449EAE5A43EC5306D0292698231B97E228041"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state.rs",
+      "sha256": "9FDD668DD71E3150D4DCDDB5625CF2FA047CAF45AE87FFAC6A0B6E4CECDDD692"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\army_operations.rs",
+      "sha256": "6BF408170E82BBF2A4C45B86C32A8A46FA8310AF4EB1B49E8A1E44B07F6FB6DF"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\army_partition_tests.rs",
+      "sha256": "E501432ECC9EC818F4828A31CD134FC5ED541998F0D3E9DD965ECEFABA8B3416"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\cohesion.rs",
+      "sha256": "08693F0A7E1885E9461CC31CABBFE899224587334FE5E13E71779AF0E024E1D6"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\cohesion_tests.rs",
+      "sha256": "4C2BF9FA9F0B938EC7727C3B51B0BA9F7F6B0A24F65EB5CB6A8D2508DAD42257"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\command_hierarchy.rs",
+      "sha256": "1F7F44D253F39F5C8FA7D5BF6CE706E141D763EEB0B5B920D3940BD67A1DAD6D"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\command_summaries.rs",
+      "sha256": "35151EC96500A19FF6BD4AF5A1353DDA444EC4ECB7C83A8F040E22692A69DADD"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\command_v13_tests.rs",
+      "sha256": "A8542B6A0A211ADB1538A25AE6A55233CD3812E63DC21D57CCA739BB0FE13E45"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\continuity.rs",
+      "sha256": "F18C92E275F35E6D836BA07934252F54E729657A009BAF9EF0C95DCDDA6DB9EA"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\defensive.rs",
+      "sha256": "320E7EA836835A44853CED552A4AE1D374DDBE3A9BFAEF70F3AE078B764F733B"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\defensive_tests.rs",
+      "sha256": "3983DE1B1A93B7F04C792A230B36D2BF0DAFC9B0C7689AC9AA0D265A26334B5A"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\enemy_handling.rs",
+      "sha256": "5408E254B92FBAA894B8C7189CC95342871202819F65E5C84E3CA78CD85B45DA"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\enemy_handling_tests.rs",
+      "sha256": "81BD34CFAE7154E4BFA7C60887DC491F5A85CB3F1370C9914CE31211B6202A67"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\fallback.rs",
+      "sha256": "6BDB37CE0764DCFAB632A1979934288483A5EA9F33E14037430E904D065F0BD1"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\fallback_tests.rs",
+      "sha256": "0DBBB46AF8462760BBC08A9D09674AE42E99B416A9EB53CC293C5BC7C434D5DE"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\fallback_v12_tests.rs",
+      "sha256": "DF9B8CEABDB691AB2921D0BEC85C35067637F0D458AB263EAD1A016B73965F7D"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\first_playable_battle_tests.rs",
+      "sha256": "08C040E481E13F50A311C237D7E5F9683B0AA10459D737588877967638DEADB5"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\formation_reserve_tests.rs",
+      "sha256": "2194C56067CCF2F659514983DA90B9CE9E629EEFE471DC3680A983286972B487"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\frontage_completion_tests.rs",
+      "sha256": "CAB635ADDEF63018E32DFBE715D18645D520B4C2655F493F2C9B5096FDDA0FA4"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\frontage_topology.rs",
+      "sha256": "468A001FF501B78D11A4172F0B46C5DC7880693DA4B91390AF5E22F087C6248C"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\frontage_topology_tests.rs",
+      "sha256": "0089D8679F00C09682241E3937407A5F5016D983A643FCFF7929FC874401D943"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\headquarters_stabilisation_tests.rs",
+      "sha256": "77230AA1D0E02167CC4A543B71055DE5F24D979430C37B4CEE900D513F86CB18"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\offensive_attack_override_tests.rs",
+      "sha256": "B99338FEFE5421324B6BBBCDD12644AF8DC2B61AFF79C47D897E8AD9734BF0BC"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\offensive_breakthrough.rs",
+      "sha256": "D222297806A53AA7795B845CD11DD98DB2AEB44042D9623B551FFF126CA00183"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\offensive_breakthrough_tests.rs",
+      "sha256": "5179A72B2C53D2AFDB2304DCC03290F2F34ACB64A82923A04047B3F9F768192B"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\offensive_execution.rs",
+      "sha256": "426D05CF4E35C215AD3DF5031AC5777211F37C154B830DBFAD7334E403BB6E5A"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\offensive_execution_tests.rs",
+      "sha256": "31C715D1C1A6B7F561776D5C7EDA95C12E2BD8C29C5FD60DAAF2330276B310F9"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\offensive_locality_tests.rs",
+      "sha256": "BAA2C45A04A8A310B3D15048248711DC26DC34A73B82CF70EAEE136262AB1494"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\offensive_observation_tests.rs",
+      "sha256": "CFAADF735054574E51772A1BA53935A1CF12AEF9890E1F0853453C9A4E5C4A23"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\offensive_performance_tests.rs",
+      "sha256": "842AB9FECDFDA6E5567EE745F6BD1A4ACADB6D64BDFC8C1F8FDB0D7C24002859"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\offensive_planner.rs",
+      "sha256": "5E25EC3F1851EEFFE40FCA4E5694CCEC6C654E5E8557C9A860907A1288FD7501"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\offensive_planner_tests.rs",
+      "sha256": "D16F30C31608DE29C1FFF3235EB8315B3698B98304DB46F5BD1A030A9EA7BA40"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\offensive_reorganisation.rs",
+      "sha256": "CC62E804FDA242C0D6CD96C807688C8E32F148E6F5B83AF76BDA38642EDFB588"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\offensive_reserve_tests.rs",
+      "sha256": "075386CAB673A2B609442A75BC0F6383AE752DDE85B34E91325289629E69C8E4"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\offensive_reserves.rs",
+      "sha256": "063FE10F072E5C0163946DDEC960CC9F8FA9FA4D47752151B8FE99618166D88C"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\offensive_safety.rs",
+      "sha256": "32167777D6F9A6A1444D4C33CC6E66D1541F180955405FC36FCEA670321EF984"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\offensive_v3_sustained_tests.rs",
+      "sha256": "0B75AE48C031BDC439998C3DDCB50664C9996F76C210F1970A2D8CC186E736D7"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\operational_diagnostics.rs",
+      "sha256": "FA92418854BEAB47409FAA81E0DBAA57B450F3CBBA9A5DA02FFA3ECC1FDA012E"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\operational_ownership_tests.rs",
+      "sha256": "FE44C747CE1FC3DD71894AB873D09E7E5254C4ECC05F46CB29A41C2AA322FD06"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\physical_frontage.rs",
+      "sha256": "8ADF6140754BCBD77F2E9360FC4362076C6531B63329B95183F17761C080A917"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\physical_frontage_tests.rs",
+      "sha256": "BE33630ACD20EC64F1BEBAA59C228BE3438ECF00A8B41F17F94CA60A0FB473F7"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\relocation.rs",
+      "sha256": "16AB0E4D84404F6AA12C8103BAB9D042FA750FCC9207CBAE0C9D744BD013AF0A"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\relocation\\tests.rs",
+      "sha256": "B1B1A18DCA7447A1F5881AD52AF5994B592124CC2C4DF6432C482E92AA92C457"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\reserve_formations.rs",
+      "sha256": "A31AF04D7421B93E97AB77979D976AAB1EDBEFCF11461E9AD16E2FB4EC2A4AC9"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\unit_duty.rs",
+      "sha256": "2B2A70F8EF83FC2B1A041E9825AB021699E3483FDB55FCB90B4716561DCC7F7C"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\state\\unit_duty_tests.rs",
+      "sha256": "690C487A8D93DDEF6EF0909D9B471FBD20DA1CEDC248B2F66279CFDAACDF4F33"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\unit.rs",
+      "sha256": "C870A203F86996074C7ECBC0EB19A2EC461B5A13B4533F3C6B0F4110AFE51447"
+    },
+    {
+      "path": "crates\\ech_sim\\src\\unit_duty.rs",
+      "sha256": "16B07B9BDCC6F7D283A76B1D5FB2D02DAE017EE719BE8C9383DC07DE9F66BAFB"
+    },
+    {
+      "path": "crates\\ech_sim\\tests\\northern_italy_v3_rivers.rs",
+      "sha256": "9D8382695651C438C1B269FC41C8561FAB7EB410E19675A83CC34D01CE1935EA"
+    },
+    {
+      "path": "crates\\ech_sim\\tests\\playable_encounter_contract.rs",
+      "sha256": "8AC2C9979BE3C2B8ED3B423B0EA885A918B09867E7A92287B0F2DD60DDED1BBC"
+    }
+  ],
+  "runs": [
+    {
+      "case": "baseline",
+      "arguments": [
+        "--scenario=italy-encounter"
+      ],
+      "environment": {
+        "ECH_PLAYABLE_ENCOUNTER_CAPTURE": "target/playable-opponent/native/baseline",
+        "ECH_ENCOUNTER_REINFORCE": null,
+        "ECH_ENCOUNTER_FORTIFY": null
+      },
+      "window_style": "Hidden",
+      "exit_code": 0,
+      "wall_seconds": 16.8346827,
+      "stdout": "target/playable-opponent/native/baseline/stdout.log",
+      "stderr": "target/playable-opponent/native/baseline/stderr.log",
+      "trace": "target/playable-opponent/native/baseline/native-trace.txt",
+      "curated_trace": "native-baseline-trace.txt",
+      "restart_exact_initial_state": true
+    },
+    {
+      "case": "reinforced",
+      "arguments": [
+        "--scenario=italy-encounter"
+      ],
+      "environment": {
+        "ECH_PLAYABLE_ENCOUNTER_CAPTURE": "target/playable-opponent/native/reinforced",
+        "ECH_ENCOUNTER_REINFORCE": "1",
+        "ECH_ENCOUNTER_FORTIFY": null
+      },
+      "window_style": "Hidden",
+      "exit_code": 0,
+      "wall_seconds": 16.834581399999998,
+      "stdout": "target/playable-opponent/native/reinforced/stdout.log",
+      "stderr": "target/playable-opponent/native/reinforced/stderr.log",
+      "trace": "target/playable-opponent/native/reinforced/native-trace.txt",
+      "curated_trace": "native-reinforced-trace.txt",
+      "restart_exact_initial_state": true
+    },
+    {
+      "case": "fortified",
+      "arguments": [
+        "--scenario=italy-encounter"
+      ],
+      "environment": {
+        "ECH_PLAYABLE_ENCOUNTER_CAPTURE": "target/playable-opponent/native/fortified",
+        "ECH_ENCOUNTER_REINFORCE": null,
+        "ECH_ENCOUNTER_FORTIFY": "1"
+      },
+      "window_style": "Hidden",
+      "exit_code": 0,
+      "wall_seconds": 43.1408749,
+      "stdout": "target/playable-opponent/native/fortified/stdout.log",
+      "stderr": "target/playable-opponent/native/fortified/stderr.log",
+      "trace": "target/playable-opponent/native/fortified/native-trace.txt",
+      "curated_trace": "native-fortified-trace.txt",
+      "restart_exact_initial_state": true
+    }
+  ],
+  "curated_screenshots": [
+    {
+      "source": "target/playable-opponent/native/baseline/01-paused.png",
+      "artifact": "01-paused.png",
+      "sha256": "93b14d17e9109422cfe009f8de3c638067dacee90fda5875432ab179d3caa2d3"
+    },
+    {
+      "source": "target/playable-opponent/native/baseline/02-contact.png",
+      "artifact": "02-contact.png",
+      "sha256": "855aec9d9247e106d6f5b20524691a71716c8e543ed98be9c1b6d1268737cd17"
+    },
+    {
+      "source": "target/playable-opponent/native/baseline/03-objective-hold.png",
+      "artifact": "03-objective-hold.png",
+      "sha256": "6513e2e69d376bc073544b915b2d2370baea2704821e1a5764481b3d05f9f75b"
+    },
+    {
+      "source": "target/playable-opponent/native/baseline/04-outcome.png",
+      "artifact": "04-defeat.png",
+      "sha256": "c86ae287ec0ce49f4e92b55c1fe635ad52aaa8fbd7e0cff501798fc9166e274f"
+    },
+    {
+      "source": "target/playable-opponent/native/fortified/04-outcome.png",
+      "artifact": "05-victory.png",
+      "sha256": "6a1dc780d452ef9f4af9f94577e46a0e7c526951ef7b47b775f683b979a824dd"
+    },
+    {
+      "source": "target/playable-opponent/native/baseline/05-restarted.png",
+      "artifact": "06-restarted.png",
+      "sha256": "fdfe6e6920d59faf8609b4cabee1880deb752befff3fc5c4e619b28d2059a234"
+    }
+  ]
+}

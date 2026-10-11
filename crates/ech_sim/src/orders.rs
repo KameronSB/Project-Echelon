@@ -12,6 +12,14 @@ use crate::{
 /// Authoritative movement intent shared by human and future AI callers.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum GameCommand {
+    SetFrontLineObjective {
+        preview: Box<crate::FrontLineObjectivePreview>,
+    },
+    ClearFrontLineObjective {
+        issuing_faction: FactionId,
+        source: FrontLineOrderId,
+        expected_revision: u64,
+    },
     /// Revalidates a complete read-only proposal before ordinary movement admission.
     RepositionFormation {
         preview: Box<crate::RelocationPreview>,
@@ -231,6 +239,9 @@ pub enum InvalidWaypointReason {
 /// Explicit deterministic command outcome.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum CommandResult {
+    FrontLineObjective(crate::FrontLineObjectiveCommandResult),
+    /// This encounter has resolved; restart creates the next command session.
+    EncounterFinished,
     FormationRelocation(crate::RelocationCommandResult),
     ArmyResponsibility {
         source: FrontLineOrderId,
@@ -606,6 +617,10 @@ impl DestinationIntent {
 /// movement it issued while direct player commands remain explicit overrides.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub enum MovementPlanSource {
+    ObjectiveHold {
+        source: FrontLineOrderId,
+        revision: u64,
+    },
     FormationRelocation {
         plan_id: crate::RelocationPlanId,
     },

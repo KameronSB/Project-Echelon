@@ -11,6 +11,17 @@ These candidates are provisional and are not used in package names, stable APIs,
 
 ## Current status
 
+**Objective-driven Frontline Orders v1** adds explicit Hold and Capture and Hold
+tasks to existing frontline operations. The separate Northern Italy V2 workflow
+launches with `cargo run -p ech_app -- --scenario=italy-objectives`.
+See the [objective workflow and authority contract](docs/objective-driven-frontline-orders-v1.md).
+
+**Playable Opponent Encounter v1** is a separate Northern Italy V2 scenario:
+`cargo run -p ech_app -- --scenario=italy-encounter`.
+Play Side A, deny the marked objective to a recurring Side B commander, and use
+**Restart encounter** for a fresh paused session. See the
+[encounter rules, controls and verification](docs/playable-opponent-encounter-v1.md).
+
 The scenario menu retains **Northern Italy V2**: hybrid terrain, native-source
 cover/elevation, stored radius-eight macro membership and optional fitted rivers
 along shared hex edges. Games start paused with a fresh local battle. Run

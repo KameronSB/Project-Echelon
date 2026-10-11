@@ -798,7 +798,7 @@ fn reverse_front_line_chain(edges: &[FrontLineEdge]) -> Vec<FrontLineEdge> {
         .collect()
 }
 
-fn provisional_oob_definition(legacy_hierarchy: bool) -> OrderOfBattleDefinition {
+pub(crate) fn provisional_oob_definition(legacy_hierarchy: bool) -> OrderOfBattleDefinition {
     let mut formations = Vec::with_capacity(80);
     add_side_oob(
         &mut formations,
@@ -914,14 +914,14 @@ fn provisional_oob_definition(legacy_hierarchy: bool) -> OrderOfBattleDefinition
 }
 
 #[derive(Clone, Copy)]
-struct StandardDivisionSpec {
-    division: u32,
-    regiments: [u32; 3],
-    leaves: [u32; 9],
-    battalions: [u32; 9],
-    hq: u32,
-    designation: &'static str,
-    display_order: u16,
+pub(crate) struct StandardDivisionSpec {
+    pub(crate) division: u32,
+    pub(crate) regiments: [u32; 3],
+    pub(crate) leaves: [u32; 9],
+    pub(crate) battalions: [u32; 9],
+    pub(crate) hq: u32,
+    pub(crate) designation: &'static str,
+    pub(crate) display_order: u16,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1073,7 +1073,7 @@ fn add_side_oob(
     }
 }
 
-fn add_standard_division(
+pub(crate) fn add_standard_division(
     records: &mut Vec<FormationRecord>,
     faction: FactionId,
     parent: Option<FormationId>,

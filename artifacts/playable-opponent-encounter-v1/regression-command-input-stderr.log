@@ -1,0 +1,7 @@
+Starting Project Echelon with ech_core 0.1.0.
+Project Echelon session startup: Loading(Italy, 0)
+Project Echelon: discarding session entities and caches
+Project Echelon loaded scenario: Italy
+Project Echelon toolbar: Create Corps clicked; selected inspector unit=Some(UnitId(1290)); inspector focus=Unit; formation=None
+Project Echelon toolbar: Form Army clicked; selected inspector unit=Some(UnitId(1590)); inspector focus=Unit; formation=None
+Project Echelon normal-scenario grouping PASS: 23 checkpoints; original scenario remained paused; framework pointer only

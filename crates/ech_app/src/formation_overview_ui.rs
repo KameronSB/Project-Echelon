@@ -427,7 +427,8 @@ fn project_counters(
             cursor,
             view.time.as_deref().map_or(0., Time::elapsed_secs_f64),
             crate::selection::SelectionModifiers::from_keys(Some(&view.keyboard)),
-            window.focused
+            !context.objective_drafting()
+                && window.focused
                 && view.motion.as_deref().is_none_or(|motion| !motion.moving)
                 && !crate::selection::selection_cancel_key(&view.keyboard)
                 && view

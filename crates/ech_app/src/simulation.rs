@@ -21,12 +21,22 @@ pub(crate) struct SimulationMapBounds {
     pub(crate) maximum_elevation: Elevation,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ObjectiveDemoContext {
+    pub(crate) player_formation: ech_sim::FormationId,
+    pub(crate) player_source: ech_sim::FrontLineOrderId,
+    pub(crate) focus: MicroHexCoord,
+    pub(crate) hold_target: MicroHexCoord,
+    pub(crate) capture_target: MicroHexCoord,
+}
+
 /// Bevy resource wrapper around the pure-Rust authoritative simulation.
 #[derive(Resource)]
 pub(crate) struct SimulationResource {
     state: GameState,
     map_bounds: Option<SimulationMapBounds>,
     player_faction: Option<FactionId>,
+    pub(crate) objective_demo: Option<ObjectiveDemoContext>,
 }
 
 impl SimulationResource {
@@ -44,6 +54,7 @@ impl SimulationResource {
             state,
             map_bounds,
             player_faction: None,
+            objective_demo: None,
         }
     }
 
@@ -53,6 +64,10 @@ impl SimulationResource {
             player_faction: Some(faction),
             ..Self::new(state)
         }
+    }
+
+    pub(crate) fn can_command_faction(&self, faction: FactionId) -> bool {
+        self.player_faction.is_none_or(|player| player == faction)
     }
 
     /// Read-only actor boundary for client command adapters; admission still runs in ech_sim.
@@ -73,6 +88,13 @@ impl SimulationResource {
 
     pub(crate) const fn state(&self) -> &GameState {
         &self.state
+    }
+
+    /// A completed encounter stays inspectable but cannot resume gameplay.
+    pub(crate) fn encounter_finished(&self) -> bool {
+        self.state
+            .playable_encounter()
+            .is_some_and(ech_sim::EncounterState::terminal)
     }
 
     /// Returns the authoritative simulation clock.
@@ -178,6 +200,11 @@ pub(crate) struct CommandOutcome {
     pub(crate) relocation_result:
         Option<Result<ech_sim::RelocationCommandResult, ech_sim::CommandAuthorityRejection>>,
     pub(crate) relocation_revision: u64,
+    /// Dedicated outcome survives unrelated commands at the same boundary.
+    pub(crate) objective_result: Option<
+        Result<ech_sim::FrontLineObjectiveCommandResult, ech_sim::CommandAuthorityRejection>,
+    >,
+    pub(crate) objective_revision: u64,
 }
 
 fn simulation_map_bounds(state: &GameState) -> Option<SimulationMapBounds> {

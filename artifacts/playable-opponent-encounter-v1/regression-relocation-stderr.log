@@ -1,0 +1,21 @@
+Starting Project Echelon with ech_core 0.1.0.
+Project Echelon session startup: Loading(Italy, 0)
+Project Echelon: discarding session entities and caches
+Project Echelon loaded scenario: Italy
+Project Echelon relocation capture: 00-division-selected
+Project Echelon relocation capture: 01-rejected-destination
+Project Echelon relocation capture: 02-destination-facing-preview
+Project Echelon relocation capture: 03-accepted-paused
+Project Echelon relocation capture: travel-start
+Project Echelon relocation capture: travel-0010
+Project Echelon relocation capture: travel-0027
+Project Echelon relocation capture: travel-0042
+Project Echelon relocation capture: travel-0056
+Project Echelon relocation capture: travel-0071
+Project Echelon relocation capture: 04-arrived-all-participants
+Project Echelon relocation capture: 05a-partial-travel-before-cancel
+Project Echelon relocation capture: 05b-plan-cancelled-in-transit
+Project Echelon relocation capture: 06-manual-override-paused
+Project Echelon relocation capture: 07-manual-override-retained
+Project Echelon relocation capture: 08-stalled-plan-inspectable
+Project Echelon relocation native PASS: production framework selection, preview/rejection, paused admission, ordinary travel/all-participant arrival, cancellation after physical progress and manual override; elapsed 35.7096016s

@@ -413,6 +413,10 @@ fn complete_macro_browse(
     context: &mut SelectionContext,
     inspector: &mut InspectorState,
 ) {
+    if context.objective_drafting() {
+        gesture.cancel();
+        return;
+    }
     let Some((key, _)) = input.complete_action(gesture, hovered) else {
         return;
     };
@@ -1019,10 +1023,14 @@ mod tests {
         let point = Vec2::new(300., 200.);
         window.set_cursor_position(Some(point));
         let window = app.world_mut().spawn((window, PrimaryWindow)).id();
-        for cancel in [true, false] {
+        for (cancel, map_tool) in [
+            (true, crate::toolbar::ActiveMapTool::Move),
+            (false, crate::toolbar::ActiveMapTool::Move),
+            (false, crate::toolbar::ActiveMapTool::ObjectivePick),
+        ] {
+            *app.world_mut().resource_mut::<InspectorState>() = InspectorState::default();
             *app.world_mut()
-                .resource_mut::<crate::toolbar::ActiveMapTool>() =
-                crate::toolbar::ActiveMapTool::Move;
+                .resource_mut::<crate::toolbar::ActiveMapTool>() = map_tool;
             app.world_mut()
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .press(KeyCode::ControlLeft);
@@ -1058,12 +1066,13 @@ mod tests {
             app.update();
             assert_eq!(
                 app.world().resource::<InspectorState>().local_inspection(),
-                (!cancel).then_some(LocalInspection::Macro(key(7, FactionId::SideA)))
+                (!cancel && map_tool != crate::toolbar::ActiveMapTool::ObjectivePick)
+                    .then_some(LocalInspection::Macro(key(7, FactionId::SideA)))
             );
             assert_eq!(
                 *app.world().resource::<crate::toolbar::ActiveMapTool>(),
-                if cancel {
-                    crate::toolbar::ActiveMapTool::Move
+                if cancel || map_tool == crate::toolbar::ActiveMapTool::ObjectivePick {
+                    map_tool
                 } else {
                     crate::toolbar::ActiveMapTool::None
                 }

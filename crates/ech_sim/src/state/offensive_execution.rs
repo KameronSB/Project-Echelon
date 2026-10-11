@@ -360,6 +360,13 @@ impl GameState {
     }
 
     fn offensive_complete(&self, plan: &OffensivePlan) -> bool {
+        if let Some(objective) = self.point_objective_for_plan(plan.id) {
+            let observation = self.observe_objective_cell(plan.faction, objective.objective.target);
+            return observation.is_held()
+                && observation.eligible_holders.iter().any(|id| {
+                    objective.participants.contains(id) && !objective.released.contains(id)
+                });
+        }
         plan.objective_cells.iter().all(|cell| {
             self.control_at(*cell) == Some(TerritorialControl::Controlled(plan.faction))
         })
@@ -413,6 +420,9 @@ impl GameState {
                 _ => None,
             };
             if complete || reason.is_some() {
+                if complete {
+                    self.finish_point_objective_capture(id);
+                }
                 changed.extend(self.offensive_execution_affected_units(id));
                 self.release_offensive_execution(id);
                 let mut execution = plan.execution;

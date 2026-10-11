@@ -111,6 +111,17 @@ impl GameState {
         execution: &OffensiveExecution,
         planner: &OffensivePlannerInputs,
     ) -> ReserveSelectionInputs {
+        let point_primaries = self
+            .point_objective_for_plan(plan.id)
+            .into_iter()
+            .flat_map(|_| self.physical_frontage_observation(plan.source))
+            .flat_map(|observation| {
+                observation
+                    .positions
+                    .into_iter()
+                    .filter_map(|position| position.primary)
+            })
+            .collect::<BTreeSet<_>>();
         let edges = self
             .committed_effective_front_line_result(plan.source)
             .and_then(crate::EffectiveFrontLineResult::edges)
@@ -152,6 +163,7 @@ impl GameState {
                         committed: execution.breakthroughs.is_committed(p.unit_id)
                             || execution.breakthroughs.is_halted(p.unit_id),
                         selectable: eligible
+                            && !point_primaries.contains(&p.unit_id)
                             && !execution.safety.holds.contains_key(&p.unit_id)
                             && !execution
                                 .local_tasks

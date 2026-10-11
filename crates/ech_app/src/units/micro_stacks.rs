@@ -1376,9 +1376,10 @@ fn project_counters(
     let target = hovered
         .and_then(|index| projected.get(index))
         .and_then(|(entry, _, _)| click_target(entry));
-    let click = if front_line_capture
-        .as_deref()
-        .is_some_and(|capture| capture.blocks_map_pointer())
+    let click = if context.objective_drafting()
+        || front_line_capture
+            .as_deref()
+            .is_some_and(|capture| capture.blocks_map_pointer())
     {
         clicks.cancel();
         None

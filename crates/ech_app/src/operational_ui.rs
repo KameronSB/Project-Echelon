@@ -996,6 +996,7 @@ fn update_inspector(
     mut front_line_cache: ResMut<FrontLineInspectorCache>,
     combat: Option<Res<crate::combat::CombatPanelState>>,
     offensive: Option<Res<crate::offensive::OffensiveTool>>,
+    objective: Option<Res<crate::frontline_objective::ObjectiveTool>>,
     mut text: Query<&mut Text, With<InspectorText>>,
 ) {
     if focus.focus == InspectorFocus::Local {
@@ -1011,6 +1012,7 @@ fn update_inspector(
         && !matches!(
             context,
             crate::toolbar::ToolbarContext::OffensivePlan
+                | crate::toolbar::ToolbarContext::FrontLineObjective
                 | crate::toolbar::ToolbarContext::FrontLineSelection
                 | crate::toolbar::ToolbarContext::CombatSelection
         );
@@ -1024,6 +1026,11 @@ fn update_inspector(
                 |id| ownership_inspector_text(simulation.state(), id),
             )
         }
+    } else if context == crate::toolbar::ToolbarContext::FrontLineObjective {
+        objective.as_deref().map_or_else(
+            || "No frontline objective selected".into(),
+            |tool| tool.inspector.clone(),
+        )
     } else if context == crate::toolbar::ToolbarContext::OffensivePlan {
         offensive.as_deref().map_or_else(
             || "No objective selected".to_owned(),
@@ -1348,9 +1355,13 @@ fn update_inspector_layout(
         )>,
     >,
 ) {
-    let offensive = toolbar
-        .as_deref()
-        .is_some_and(|toolbar| toolbar.context() == crate::toolbar::ToolbarContext::OffensivePlan);
+    let offensive = toolbar.as_deref().is_some_and(|toolbar| {
+        matches!(
+            toolbar.context(),
+            crate::toolbar::ToolbarContext::OffensivePlan
+                | crate::toolbar::ToolbarContext::FrontLineObjective
+        )
+    });
     let unit_view = unit_inspector::is_unit_view(focus.as_deref(), toolbar.as_deref());
     let local_view = focus
         .as_deref()
@@ -1361,6 +1372,7 @@ fn update_inspector_layout(
             !matches!(
                 t.context(),
                 crate::toolbar::ToolbarContext::OffensivePlan
+                    | crate::toolbar::ToolbarContext::FrontLineObjective
                     | crate::toolbar::ToolbarContext::FrontLineSelection
                     | crate::toolbar::ToolbarContext::CombatSelection
             )
@@ -1740,6 +1752,7 @@ fn update_inspector_bars(
     let (strength_bps, organisation_bps) = if matches!(
         context,
         crate::toolbar::ToolbarContext::OffensivePlan
+            | crate::toolbar::ToolbarContext::FrontLineObjective
             | crate::toolbar::ToolbarContext::FrontLineSelection
             | crate::toolbar::ToolbarContext::CombatSelection
             | crate::toolbar::ToolbarContext::Hidden

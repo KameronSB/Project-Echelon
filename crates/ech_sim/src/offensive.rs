@@ -426,6 +426,7 @@ pub enum OffensivePlanRejection {
     SourceOwnershipChanged,
     PlanAlreadyExists,
     ExecutionMustBeCancelled,
+    PointObjectiveOwnsPlan,
     InvalidExecutionTransition,
     SourceBlocked,
     NoParticipants,
@@ -442,6 +443,9 @@ pub enum OffensivePlanRejection {
 impl std::fmt::Display for OffensivePlanRejection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::PointObjectiveOwnsPlan => {
+                write!(f, "Edit or clear the linked frontline objective first.")
+            }
             Self::ExecutionMustBeCancelled => {
                 write!(f, "Cancel execution before editing the objective.")
             }
@@ -595,12 +599,45 @@ impl GameState {
         source: FrontLineOrderId,
         cells: &[MicroHexCoord],
     ) -> OffensivePlanCommandResult {
+        self.create_offensive_plan_validated(faction, source, cells, false)
+    }
+
+    pub(crate) fn create_point_offensive_plan(
+        &mut self,
+        faction: FactionId,
+        source: FrontLineOrderId,
+        target: MicroHexCoord,
+    ) -> OffensivePlanCommandResult {
+        self.create_offensive_plan_validated(faction, source, &[target], true)
+    }
+
+    fn create_offensive_plan_validated(
+        &mut self,
+        faction: FactionId,
+        source: FrontLineOrderId,
+        cells: &[MicroHexCoord],
+        point: bool,
+    ) -> OffensivePlanCommandResult {
         let result = (|| {
             let owner = self.offensive_source_eligibility(source, faction)?;
             if self.offensive.by_source.contains_key(&source) {
                 return Err(OffensivePlanRejection::PlanAlreadyExists);
             }
-            validate_offensive_objective(self.map(), cells)?;
+            if point {
+                let Some(target) = cells.first().copied() else {
+                    return Err(OffensivePlanRejection::TooShort);
+                };
+                if cells.len() != 1
+                    || !self
+                        .map()
+                        .get(target)
+                        .is_some_and(|tile| tile.is_traversable())
+                {
+                    return Err(OffensivePlanRejection::OutOfMap(target));
+                }
+            } else {
+                validate_offensive_objective(self.map(), cells)?;
+            }
             let value = self
                 .offensive
                 .next_id

@@ -1,0 +1,88 @@
+Project Echelon native regression assertions
+Input: production framework pointer/ButtonInput, not manual OS gestures.
+All final jobs exit0; exact frozen source/executable guards match required checks and isolated measurements.
+
+relocation
+Command: cargo run -p ech_app -- --scenario=italy
+Exit: 0; wall seconds: 37.027
+PASS step 0, tick 0, retained plan None
+PASS step 1, tick 0, retained plan None
+PASS step 2, tick 0, retained plan None
+PASS step 3, tick 0, retained plan None
+PASS step 4, tick 0, retained plan None
+PASS step 5, tick 0, retained plan None
+PASS step 6, tick 0, retained plan None
+PASS step 7, tick 0, retained plan Some(RelocationPlanId(1))
+PASS step 8, tick 0, retained plan Some(RelocationPlanId(1))
+PASS step 9, tick 6, retained plan Some(RelocationPlanId(1))
+PASS step 10, tick 76, retained plan Some(RelocationPlanId(1))
+PASS step 11, tick 80, retained plan Some(RelocationPlanId(1))
+PASS step 12, tick 80, retained plan Some(RelocationPlanId(1))
+PASS step 13, tick 80, retained plan Some(RelocationPlanId(1))
+PASS step 14, tick 80, retained plan Some(RelocationPlanId(1))
+PASS step 15, tick 80, retained plan Some(RelocationPlanId(2))
+PASS step 27, tick 83, retained plan Some(RelocationPlanId(2))
+PASS second deployment physically advanced before cancellation: tick 89, 1 advanced, 10 still away from destination.
+PASS step 29, tick 92, retained plan Some(RelocationPlanId(2))
+PASS in-transit cancellation: all physical units and hierarchy unchanged; only current owned routes cleared, other routes/plans preserved, zero new movement searches. Cancelled ownership/routes checked on every subsequent native frame.
+PASS step 30, tick 92, retained plan Some(RelocationPlanId(2))
+PASS step 17, tick 92, retained plan Some(RelocationPlanId(2))
+PASS step 18, tick 92, retained plan Some(RelocationPlanId(2))
+PASS step 19, tick 92, retained plan Some(RelocationPlanId(3))
+PASS step 20, tick 92, retained plan Some(RelocationPlanId(3))
+PASS step 21, tick 92, retained plan Some(RelocationPlanId(3))
+PASS step 22, tick 95, retained plan Some(RelocationPlanId(3))
+PASS step 23, tick 107, retained plan Some(RelocationPlanId(3))
+PASS step 24, tick 110, retained plan Some(RelocationPlanId(3))
+PASS step 25, tick 110, retained plan Some(RelocationPlanId(3))
+PASS step 26, tick 110, retained plan Some(RelocationPlanId(3))
+Project Echelon relocation native PASS: production framework selection, preview/rejection, paused admission, ordinary travel/all-participant arrival, cancellation after physical progress and manual override; elapsed 34.6150849s
+
+command-input
+Command: cargo run -p ech_app -- --scenario=italy
+Exit: 0; wall seconds: 37.236
+PASS step 0: Some(Unit(UnitId(1190), false)); physical selection={UnitId(1190)}; formations=[]; units=78; HQs=10
+PASS step 1: Some(Unit(UnitId(1290), true)); physical selection={UnitId(1190), UnitId(1290)}; formations=[]; units=78; HQs=10
+PASS step 2: Some(Unit(UnitId(1490), true)); physical selection={UnitId(1190), UnitId(1290), UnitId(1490)}; formations=[]; units=78; HQs=10
+PASS step 3: Some(Unit(UnitId(1290), true)); physical selection={UnitId(1190), UnitId(1490)}; formations=[]; units=78; HQs=10
+PASS step 4: Some(Unit(UnitId(1290), true)); physical selection={UnitId(1190), UnitId(1290), UnitId(1490)}; formations=[]; units=78; HQs=10
+PASS selection-tactical: units={UnitId(1190), UnitId(1290), UnitId(1490)}; formations=[]; macro_generation=1; macro_source_visits=156; micro_generation=1; camera_source_visits=0; exact paused GameState
+PASS selection-formations: units={UnitId(1190), UnitId(1290), UnitId(1490)}; formations=[]; macro_generation=1; macro_source_visits=156; micro_generation=1; camera_source_visits=0; exact paused GameState
+PASS selection-macro: units={UnitId(1190), UnitId(1290), UnitId(1490)}; formations=[]; macro_generation=1; macro_source_visits=156; micro_generation=1; camera_source_visits=0; exact paused GameState
+PASS selection-resized-macro: units={UnitId(1190), UnitId(1290), UnitId(1490)}; formations=[]; macro_generation=1; macro_source_visits=156; micro_generation=1; camera_source_visits=0; exact paused GameState
+PASS selection-resized-formations: units={UnitId(1190), UnitId(1290), UnitId(1490)}; formations=[]; macro_generation=1; macro_source_visits=156; micro_generation=1; camera_source_visits=0; exact paused GameState
+PASS selection-resized-tactical: units={UnitId(1190), UnitId(1290), UnitId(1490)}; formations=[]; macro_generation=1; macro_source_visits=156; micro_generation=1; camera_source_visits=0; exact paused GameState
+PASS selection-restored-tactical: units={UnitId(1190), UnitId(1290), UnitId(1490)}; formations=[]; macro_generation=1; macro_source_visits=156; micro_generation=1; camera_source_visits=0; exact paused GameState
+PASS step 5: Some(Button(CreateCorps)); physical selection={UnitId(1190), UnitId(1290), UnitId(1490)}; formations=[FormationId(20049)]; units=79; HQs=11
+PASS step 6: Some(Unit(UnitId(2591), false)); physical selection={UnitId(2591)}; formations=[]; units=79; HQs=11
+PASS step 7: Some(Unit(UnitId(1590), true)); physical selection={UnitId(1590), UnitId(2591)}; formations=[]; units=79; HQs=11
+PASS step 8: Some(Button(CreateCorps)); physical selection={UnitId(1590), UnitId(2591)}; formations=[]; units=79; HQs=11
+PASS step 9: Some(Button(FormArmy)); physical selection={UnitId(1590), UnitId(2591)}; formations=[FormationId(20050)]; units=81; HQs=13
+PASS step 10: Some(Unit(UnitId(1190), false)); physical selection={UnitId(1190)}; formations=[]; units=81; HQs=13
+PASS step 11: Some(Unit(UnitId(1001), true)); physical selection={UnitId(1001), UnitId(1190)}; formations=[]; units=81; HQs=13
+PASS step 12: Some(Button(CreateCorps)); physical selection={UnitId(1001), UnitId(1190)}; formations=[]; units=81; HQs=13
+PASS step 13: Some(Button(FormArmy)); physical selection={UnitId(1001), UnitId(1190)}; formations=[]; units=81; HQs=13
+PASS step 14: Some(Unit(UnitId(1490), false)); physical selection={UnitId(1490)}; formations=[]; units=81; HQs=13
+PASS step 15: Some(GuardedRight(UnitId(2592))); physical selection={UnitId(1490)}; formations=[]; units=81; HQs=13
+Project Echelon normal-scenario grouping PASS: 23 checkpoints; original scenario remained paused; framework pointer only
+
+playable-baseline
+Command: cargo run -p ech_app -- --scenario=italy-encounter
+Exit: 0; wall seconds: 16.284
+tick=84 hold=16 outcome=Some(AttackerVictory { tick: SimTick(84) }) objective_control=Some(Controlled(SideB)) occupants=[UnitId(2001), UnitId(2002), UnitId(2003)] active_combat=false
+PASS rendered Restart encounter button: exact initial authoritative state restored; paused tick zero, empty queue.
+Project Echelon playable encounter native PASS: normal clock/outcome/restart; reinforced=false; fortified=false; active_combat_seen=true; objective_hold_seen=true; elapsed=13.9791944s
+
+playable-reinforced
+Command: cargo run -p ech_app -- --scenario=italy-encounter
+Exit: 0; wall seconds: 15.948
+tick=81 hold=16 outcome=Some(AttackerVictory { tick: SimTick(81) }) objective_control=Some(Controlled(SideB)) occupants=[UnitId(2002), UnitId(2003), UnitId(2004), UnitId(2005)] active_combat=false
+PASS rendered Restart encounter button: exact initial authoritative state restored; paused tick zero, empty queue.
+Project Echelon playable encounter native PASS: normal clock/outcome/restart; reinforced=true; fortified=false; active_combat_seen=true; objective_hold_seen=true; elapsed=13.6880727s
+
+playable-fortified
+Command: cargo run -p ech_app -- --scenario=italy-encounter
+Exit: 0; wall seconds: 41.530
+tick=384 hold=0 outcome=Some(DefenderVictory { tick: SimTick(384) }) objective_control=Some(Controlled(SideA)) occupants=[UnitId(1001)] active_combat=false
+PASS rendered Restart encounter button: exact initial authoritative state restored; paused tick zero, empty queue.
+Project Echelon playable encounter native PASS: normal clock/outcome/restart; reinforced=false; fortified=true; active_combat_seen=false; objective_hold_seen=false; elapsed=39.2763851s

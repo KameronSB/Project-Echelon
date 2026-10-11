@@ -42,6 +42,7 @@ impl Plugin for OffensivePresentationPlugin {
                 objective_pointer
                     .after(crate::selection::MapHoverResolved)
                     .after(crate::defensive::DefensivePointerResolved)
+                    .after(crate::frontline_objective::ObjectivePointerResolved)
                     .before(crate::selection::FrontLineAssignmentResolved),
             )
             .add_session_systems(

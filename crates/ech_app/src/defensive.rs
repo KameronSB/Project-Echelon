@@ -432,7 +432,12 @@ fn maintain(
         }
         panel.source = source;
     }
-    if front.blocks_map_orders() || toolbar.context() == ToolbarContext::OffensivePlan {
+    if front.blocks_map_orders()
+        || matches!(
+            toolbar.context(),
+            ToolbarContext::OffensivePlan | ToolbarContext::FrontLineObjective
+        )
+    {
         panel.source = None;
     }
     if panel.awaiting {
@@ -889,7 +894,10 @@ fn pointer(
         || context.frontline.blocks_map_orders()
         || context.offensive.drawing
         || *context.map_tool != ActiveMapTool::None
-        || context.toolbar.context() == ToolbarContext::OffensivePlan
+        || matches!(
+            context.toolbar.context(),
+            ToolbarContext::OffensivePlan | ToolbarContext::FrontLineObjective
+        )
         || !mouse.just_pressed(MouseButton::Left)
     {
         return;

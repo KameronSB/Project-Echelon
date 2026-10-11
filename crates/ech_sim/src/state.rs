@@ -6,6 +6,8 @@ mod continuity;
 mod defensive;
 mod enemy_handling;
 mod fallback;
+mod frontline_objective;
+mod objective_hold;
 mod offensive_breakthrough;
 mod offensive_execution;
 mod offensive_planner;
@@ -543,6 +545,8 @@ impl Error for UnitPlacementError {}
 /// hostile-adjacency queries in `O(log n)` without scanning all units.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GameState {
+    frontline_objectives: crate::frontline_objective::FrontLineObjectives,
+    pub(crate) encounter: Option<crate::EncounterState>,
     relocations: crate::relocation::FormationRelocations,
     pub(crate) command: crate::operational_command::OperationalCommandState,
     gap_diagnostics: NonAuthoritative<BTreeMap<FrontLineOrderId, Vec<crate::GapRepairDiagnostic>>>,
@@ -659,6 +663,8 @@ impl GameState {
     pub fn new_at_epoch(map: MicroHexMap, epoch: SimEpoch) -> Self {
         let control = crate::control::neutral_control(&map);
         Self {
+            frontline_objectives: Default::default(),
+            encounter: None,
             relocations: Default::default(),
             command: Default::default(),
             gap_diagnostics: Default::default(),
@@ -995,7 +1001,16 @@ impl GameState {
 
     /// Advances one tick and reports the stable IDs whose unit or order state changed.
     pub fn advance_one_tick_detailed(&mut self) -> TickOutcome {
+        if self
+            .playable_encounter()
+            .is_some_and(crate::EncounterState::terminal)
+        {
+            return TickOutcome {
+                changed_units: Vec::new(),
+            };
+        }
         self.clock.advance();
+        let commander_changes = self.process_encounter_commander();
         self.refresh_front_line_operational_revision();
         self.refresh_command_graph();
         let mut relocation_changes = self.refresh_formation_relocations();
@@ -1003,6 +1018,8 @@ impl GameState {
         self.process_reserve_formations();
         self.process_operational_reintegration();
         let mut changed_units = self.reconcile_pending_front_lines();
+        changed_units.extend(self.refresh_frontline_objective_lifecycle());
+        changed_units.extend(commander_changes);
         changed_units.extend(self.process_fallback_plans());
         changed_units.extend(self.process_defensive_operations());
         self.process_reorganisation_timers();
@@ -1028,6 +1045,8 @@ impl GameState {
         changed_units.dedup();
         self.note_command_unit_changes(&changed_units);
         self.refresh_operational_summaries();
+        self.resolve_encounter_objective();
+        self.observe_frontline_objective_progress();
         TickOutcome { changed_units }
     }
 
@@ -1641,16 +1660,52 @@ impl GameState {
     /// mutate presentation state. Issuing a movement order does not move the
     /// unit immediately; movement executes through [`Self::advance_one_tick`].
     pub fn apply_command(&mut self, command: &GameCommand) -> CommandResult {
+        if self
+            .playable_encounter()
+            .is_some_and(crate::EncounterState::terminal)
+        {
+            return CommandResult::EncounterFinished;
+        }
+        if self.frontline_objective_blocks_offensive_command(command) {
+            return CommandResult::OffensivePlan(crate::OffensivePlanCommandResult::Rejected(
+                crate::OffensivePlanRejection::PointObjectiveOwnsPlan,
+            ));
+        }
         if let Some(result) = self.army_command(command) {
             return result;
         }
         let result = self.apply_local_command(command);
         self.relocation_manual_result(command, &result);
+        self.encounter_manual_result(&result);
+        self.frontline_objective_manual_result(&result);
+        self.frontline_objective_operation_result(command, &result);
         result
     }
 
     fn apply_local_command(&mut self, command: &GameCommand) -> CommandResult {
+        if let GameCommand::EditOffensivePlan { plan_id, .. } = command
+            && self.frontline_objectives.records.values().any(|objective| {
+                objective.phase != crate::FrontLineObjectivePhase::Cleared
+                    && objective.offensive_plan == Some(*plan_id)
+            })
+        {
+            return CommandResult::OffensivePlan(crate::OffensivePlanCommandResult::Rejected(
+                crate::OffensivePlanRejection::PointObjectiveOwnsPlan,
+            ));
+        }
         match command {
+            GameCommand::SetFrontLineObjective { preview } => {
+                CommandResult::FrontLineObjective(self.admit_frontline_objective(preview))
+            }
+            GameCommand::ClearFrontLineObjective {
+                issuing_faction,
+                source,
+                expected_revision,
+            } => CommandResult::FrontLineObjective(self.clear_frontline_objective(
+                *issuing_faction,
+                *source,
+                *expected_revision,
+            )),
             GameCommand::RepositionFormation { preview } => {
                 CommandResult::FormationRelocation(self.admit_formation_relocation(preview))
             }
@@ -2460,6 +2515,7 @@ impl GameState {
             .copied()
             .chain(std::iter::once(formation))
             .collect::<Vec<_>>();
+        self.clear_objectives_for_deleted_source(id);
         self.pending_headquarters_positioning
             .extend(affected_headquarters);
         self.release_front_line_deployment(id, true);
@@ -3816,6 +3872,7 @@ impl GameState {
                         MovementPlanSource::FrontLine { .. }
                         | MovementPlanSource::OffensivePlan { .. }
                         | MovementPlanSource::DefensiveResponse { .. }
+                        | MovementPlanSource::ObjectiveHold { .. }
                         | MovementPlanSource::OperationalReserve { .. }
                         | MovementPlanSource::Fallback { .. }
                         | MovementPlanSource::FormationRelocation { .. } => false,
@@ -4980,6 +5037,7 @@ impl GameState {
                     | MovementPlanSource::HeadquartersPositioning { .. }
                     | MovementPlanSource::OffensivePlan { .. }
                     | MovementPlanSource::DefensiveResponse { .. }
+                    | MovementPlanSource::ObjectiveHold { .. }
                     | MovementPlanSource::OperationalReserve { .. }
                     | MovementPlanSource::Fallback { .. } => continue,
                     MovementPlanSource::FrontLine {
@@ -7857,6 +7915,7 @@ impl GameState {
                 MovementPlanSource::FrontLine { .. }
                 | MovementPlanSource::FormationRelocation { .. }
                 | MovementPlanSource::DefensiveResponse { .. }
+                | MovementPlanSource::ObjectiveHold { .. }
                 | MovementPlanSource::Fallback { .. }
                 | MovementPlanSource::OperationalReserve { .. }
                 | MovementPlanSource::HeadquartersPositioning { .. } => {
@@ -9399,6 +9458,8 @@ mod order_tests {
 
 #[cfg(test)]
 mod elastic_front_line_state_tests {
+    include!("state/objective_hold_tests.rs");
+    include!("state/frontline_objective_tests.rs");
     include!("state/formation_reserve_tests.rs");
     include!("state/defensive_tests.rs");
     include!("state/fallback_tests.rs");

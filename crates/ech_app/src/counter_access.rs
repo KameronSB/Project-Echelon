@@ -342,6 +342,11 @@ fn input(
                     && computed.contains_point(*transform, point)
             })
         });
+    if context.objective_drafting() {
+        access.navigation.cancel();
+        access.clicks.cancel();
+        return;
+    }
     // These are dedicated UI actions. A world tool's capture cannot veto their
     // completed gesture; canonical inspection/selection cancels that context.
     if !gesture.allowed() || mouse.pressed(MouseButton::Middle) || mouse.pressed(MouseButton::Right)

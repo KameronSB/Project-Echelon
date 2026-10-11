@@ -837,6 +837,12 @@ pub(crate) struct SelectionContext<'w> {
 }
 
 impl SelectionContext<'_> {
+    /// A point draft picks geography beneath presentation counters and must not
+    /// turn a summary or physical face into a selection gesture.
+    pub(crate) fn objective_drafting(&self) -> bool {
+        self.map_tool.as_deref() == Some(&crate::toolbar::ActiveMapTool::ObjectivePick)
+    }
+
     /// Opening a membership browser changes only inspector/tool context. Existing
     /// stable unit and formation selections remain available when browsing ends.
     pub(crate) fn activate_inspection(&mut self) {
@@ -2229,7 +2235,8 @@ fn queue_movement_commands(
     if matches!(
         order_mode.as_deref(),
         Some(
-            crate::toolbar::ActiveMapTool::OffensiveDraw
+            crate::toolbar::ActiveMapTool::ObjectivePick
+                | crate::toolbar::ActiveMapTool::OffensiveDraw
                 | crate::toolbar::ActiveMapTool::OffensiveEdit
                 | crate::toolbar::ActiveMapTool::FallbackDraw
         )
@@ -2272,7 +2279,8 @@ fn queue_movement_commands(
                 keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
             let mode = order_mode.as_deref().copied().unwrap_or_default();
             match mode {
-                crate::toolbar::ActiveMapTool::OffensiveDraw
+                crate::toolbar::ActiveMapTool::ObjectivePick
+                | crate::toolbar::ActiveMapTool::OffensiveDraw
                 | crate::toolbar::ActiveMapTool::OffensiveEdit
                 | crate::toolbar::ActiveMapTool::FallbackDraw
                 | crate::toolbar::ActiveMapTool::FrontLineDraw
@@ -3839,7 +3847,8 @@ mod tests {
             );
             let commands = right_click_commands_for_tool(tool);
             match tool {
-                crate::toolbar::ActiveMapTool::OffensiveDraw
+                crate::toolbar::ActiveMapTool::ObjectivePick
+                | crate::toolbar::ActiveMapTool::OffensiveDraw
                 | crate::toolbar::ActiveMapTool::OffensiveEdit
                 | crate::toolbar::ActiveMapTool::FallbackDraw
                 | crate::toolbar::ActiveMapTool::FrontLineDraw

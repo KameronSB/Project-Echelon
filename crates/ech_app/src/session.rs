@@ -16,6 +16,8 @@ use std::path::PathBuf;
 pub(crate) enum Scenario {
     Original,
     Italy,
+    ItalyEncounter,
+    ItalyObjectives,
     ItalyCandidate,
     ItalyV3,
     ItalyV3Defence(DefensiveEncounterCase),
@@ -23,6 +25,13 @@ pub(crate) enum Scenario {
 impl Scenario {
     fn is_v3(self) -> bool {
         matches!(self, Self::ItalyV3 | Self::ItalyV3Defence(_))
+    }
+
+    fn is_encounter(self) -> bool {
+        matches!(
+            self,
+            Self::ItalyEncounter | Self::ItalyObjectives | Self::ItalyV3Defence(_)
+        )
     }
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -77,7 +86,11 @@ pub(crate) fn playing_encounter(world: &World) -> bool {
 }
 
 pub(crate) fn restart_encounter(world: &mut World) {
-    if let Some(choice @ Scenario::ItalyV3Defence(_)) = world.resource::<Session>().active {
+    if let Some(choice) = world
+        .resource::<Session>()
+        .active
+        .filter(|choice| choice.is_encounter())
+    {
         let mut session = world.resource_mut::<Session>();
         session.phase = Phase::Loading(choice, 0);
         session.error = None;
@@ -168,7 +181,7 @@ impl Plugin for SessionPlugin {
             (
                 button_surfaces,
                 refresh_view_labels,
-                refresh_encounter_status,
+                refresh_encounter_status.after(crate::clock::AuthoritativeTick),
             ),
         )
         .add_systems(Last, transition)
@@ -184,6 +197,8 @@ impl Plugin for SessionPlugin {
 fn imported_choice(choice: Option<&str>) -> Option<Scenario> {
     match choice {
         Some("italy") => Some(Scenario::Italy),
+        Some("italy-encounter") => Some(Scenario::ItalyEncounter),
+        Some("italy-objectives") => Some(Scenario::ItalyObjectives),
         Some("italy-candidate") => Some(Scenario::ItalyCandidate),
         Some("italy-v3") => Some(Scenario::ItalyV3),
         Some("italy-v3-defence-adequate") => {
@@ -216,22 +231,69 @@ fn encounter_status(choice: Scenario, rejected: bool) -> String {
 
 fn refresh_encounter_status(
     session: Res<Session>,
+    simulation: Res<SimulationResource>,
     outcome: Option<Res<crate::simulation::CommandOutcome>>,
     mut labels: Query<&mut Text, With<EncounterStatus>>,
 ) {
     let Some(choice) = session.active else { return };
-    if !session.is_changed() && outcome.as_ref().is_none_or(|o| !o.is_changed()) {
+    if !session.is_changed()
+        && (choice != Scenario::ItalyEncounter || !simulation.is_changed())
+        && outcome.as_ref().is_none_or(|o| !o.is_changed())
+    {
         return;
     }
-    let label = encounter_status(
-        choice,
-        outcome
-            .as_ref()
-            .is_some_and(|o| o.authority_rejection.is_some()),
-    );
+    let rejected = outcome
+        .as_ref()
+        .is_some_and(|o| o.authority_rejection.is_some());
+    let label = if choice == Scenario::ItalyEncounter {
+        playable_encounter_status(simulation.state(), rejected)
+    } else if choice == Scenario::ItalyObjectives {
+        objective_demo_status(&simulation)
+    } else {
+        encounter_status(choice, rejected)
+    };
     for mut text in &mut labels {
         text.0.clone_from(&label);
     }
+}
+
+fn simulation_duration(ticks: u64) -> String {
+    let minutes = ticks.saturating_mul(ech_sim::MINUTES_PER_SIMULATION_TICK);
+    format!("{}h {:02}m", minutes / 60, minutes % 60)
+}
+
+/// Normal-play information: objective facts only, never the commander's private reasoning.
+fn playable_encounter_status(state: &ech_sim::GameState, rejected: bool) -> String {
+    let Some(encounter) = state.playable_encounter() else {
+        return String::new();
+    };
+    let rules = &encounter.rules;
+    let remaining = rules
+        .deadline_ticks
+        .saturating_sub(state.clock().elapsed().value());
+    let mut text = format!(
+        "Objective encounter | Side A\nDefend the gold-ring objective ({}, {})\nPrevent a continuous Side B hold of {}.\nTime remaining: {}\nEnemy hold: {} / {}",
+        rules.objective.q(),
+        rules.objective.r(),
+        simulation_duration(rules.hold_ticks),
+        simulation_duration(remaining),
+        simulation_duration(encounter.hold_progress),
+        simulation_duration(rules.hold_ticks),
+    );
+    match encounter.outcome {
+        Some(ech_sim::EncounterOutcome::AttackerVictory { .. }) => text.push_str(
+            "\nDEFEAT: Side B held the objective continuously.\nEncounter ended. Restart to play again.",
+        ),
+        Some(ech_sim::EncounterOutcome::DefenderVictory { .. }) => text.push_str(
+            "\nVICTORY: the deadline passed without the required enemy hold.\nEncounter ended. Restart to play again.",
+        ),
+        None if state.clock().elapsed() == ech_sim::SimTick::ZERO => text.push_str("\nPress Resume to begin. Use existing formation and unit orders."),
+        None => text.push_str("\nDefend using existing formation and unit orders."),
+    }
+    if rejected && !encounter.terminal() {
+        text.push_str("\nOrder rejected: Side A command authority only.");
+    }
+    text
 }
 
 fn refresh_view_labels(
@@ -310,6 +372,16 @@ fn clear_battle(world: &mut World) {
 fn italy_path() -> PathBuf {
     PathBuf::from("assets/scenarios/northern_italy")
 }
+
+fn parse_encounter_limit(value: &str) -> Result<u64, String> {
+    value
+        .parse::<u64>()
+        .ok()
+        .filter(|ticks| *ticks > 0)
+        .ok_or_else(|| {
+            "Encounter limit must be a positive integer number of simulation ticks".to_owned()
+        })
+}
 /// An explicit preview starts a new session; loaded sessions never watch files.
 fn v3_preview_path(argument: &str) -> Result<PathBuf, String> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -370,6 +442,8 @@ fn load_scenario_from(
     match choice {
         Scenario::Original => Ok((SimulationResource::provisional(), None)),
         Scenario::Italy
+        | Scenario::ItalyEncounter
+        | Scenario::ItalyObjectives
         | Scenario::ItalyCandidate
         | Scenario::ItalyV3
         | Scenario::ItalyV3Defence(_) => {
@@ -410,7 +484,30 @@ fn load_scenario_from(
                     manifest["checksums_sha256"]["candidate-places.json"],
                 );
             }
-            let simulation = if let Scenario::ItalyV3Defence(case) = choice {
+            let simulation = if choice == Scenario::ItalyObjectives {
+                let demo = ech_sim::build_objective_encounter(data.map.clone())?;
+                let context = crate::simulation::ObjectiveDemoContext {
+                    player_formation: demo.player_formation,
+                    player_source: demo.player_source,
+                    focus: demo.focus,
+                    hold_target: demo.hold_target,
+                    capture_target: demo.capture_target,
+                };
+                let mut simulation =
+                    SimulationResource::for_player(demo.state, ech_sim::FactionId::SideA);
+                simulation.objective_demo = Some(context);
+                simulation
+            } else if choice == Scenario::ItalyEncounter {
+                let mut rules = ech_sim::EncounterRules::default();
+                if let Some(value) = std::env::args().find_map(|arg| {
+                    arg.strip_prefix("--encounter-limit-ticks=")
+                        .map(str::to_owned)
+                }) {
+                    rules.deadline_ticks = parse_encounter_limit(&value)?;
+                }
+                let encounter = ech_sim::build_playable_encounter(data.map.clone(), rules)?;
+                SimulationResource::for_player(encounter.state, ech_sim::FactionId::SideA)
+            } else if let Scenario::ItalyV3Defence(case) = choice {
                 let encounter = ech_sim::build_defensive_encounter(data.map.clone(), case)?;
                 SimulationResource::for_player(encounter.state, ech_sim::FactionId::SideA)
             } else {
@@ -467,6 +564,8 @@ fn finish_load(
             if matches!(
                 choice,
                 Scenario::Italy
+                    | Scenario::ItalyEncounter
+                    | Scenario::ItalyObjectives
                     | Scenario::ItalyCandidate
                     | Scenario::ItalyV3
                     | Scenario::ItalyV3Defence(_)
@@ -479,6 +578,12 @@ fn finish_load(
             world.run_schedule(SessionSetup);
             if matches!(choice, Scenario::ItalyV3Defence(_)) {
                 focus_encounter(world);
+            }
+            if choice == Scenario::ItalyEncounter {
+                focus_playable_encounter(world);
+            }
+            if choice == Scenario::ItalyObjectives {
+                focus_objective_demo(world);
             }
             world.resource_mut::<Session>().phase = Phase::Playing;
             world.resource_mut::<Session>().active = Some(choice);
@@ -493,6 +598,75 @@ fn finish_load(
     world.resource_mut::<ButtonInput<MouseButton>>().reset_all();
     world.resource_mut::<ButtonInput<KeyCode>>().reset_all();
     world.resource_mut::<Session>().dirty = true;
+}
+
+fn focus_objective_demo(world: &mut World) {
+    let Some(context) = world.resource::<SimulationResource>().objective_demo else {
+        return;
+    };
+    let ground = crate::map_layout::micro_hex_center_xz(context.focus);
+    let height = world
+        .resource::<SimulationResource>()
+        .tile(context.focus)
+        .map_or(0., |tile| {
+            crate::terrain::elevation_to_world_height(tile.elevation())
+        });
+    world
+        .resource_mut::<crate::operational_ui::FormationSelection>()
+        .select(context.player_formation);
+    world
+        .resource_mut::<crate::operational_ui::InspectorState>()
+        .focus_formation();
+    world
+        .resource_mut::<crate::frontline::FrontLineToolState>()
+        .select_order(Some(context.player_source));
+    world
+        .resource_mut::<crate::toolbar::ToolbarState>()
+        .activate(crate::toolbar::ToolbarContext::FrontLineSelection);
+    world.resource_mut::<crate::camera::CameraFocusRequest>().0 =
+        Some(Vec3::new(ground.x, height, ground.y));
+}
+
+fn objective_demo_status(simulation: &SimulationResource) -> String {
+    let Some(context) = simulation.objective_demo else {
+        return String::new();
+    };
+    format!(
+        "Frontline objective demo | Side A\nSelect Add objective, then click a loaded hex.\nTry Hold ({}, {}) or Capture and Hold ({}, {}).\nReview the target and Confirm objective.\nPress Resume for ordinary movement and combat.",
+        context.hold_target.q(),
+        context.hold_target.r(),
+        context.capture_target.q(),
+        context.capture_target.r()
+    )
+}
+
+fn focus_playable_encounter(world: &mut World) {
+    let context = world
+        .resource::<SimulationResource>()
+        .state()
+        .playable_encounter()
+        .map(|encounter| (encounter.player_formation, encounter.rules.objective));
+    let Some((formation, objective)) = context else {
+        return;
+    };
+    let ground = crate::map_layout::micro_hex_center_xz(objective);
+    let height = world
+        .resource::<SimulationResource>()
+        .tile(objective)
+        .map_or(0.0, |tile| {
+            crate::terrain::elevation_to_world_height(tile.elevation())
+        });
+    world
+        .resource_mut::<crate::operational_ui::FormationSelection>()
+        .select(formation);
+    world
+        .resource_mut::<crate::operational_ui::InspectorState>()
+        .focus_formation();
+    world
+        .resource_mut::<crate::toolbar::ToolbarState>()
+        .activate(crate::toolbar::ToolbarContext::FormationSelection);
+    world.resource_mut::<crate::camera::CameraFocusRequest>().0 =
+        Some(Vec3::new(ground.x, height, ground.y));
 }
 
 fn focus_encounter(world: &mut World) {
@@ -546,7 +720,12 @@ fn interact(world: &mut World) {
                 .is_some_and(|panel| panel.selected().is_some())
             || world
                 .get_resource::<crate::relocation::RelocationUi>()
-                .is_some_and(|relocation| relocation.drafting || relocation.queued));
+                .is_some_and(|relocation| relocation.drafting || relocation.queued)
+            || world
+                .get_resource::<crate::toolbar::ToolbarState>()
+                .is_some_and(|toolbar| {
+                    toolbar.context() == crate::toolbar::ToolbarContext::FrontLineObjective
+                }));
     if world
         .resource::<ButtonInput<KeyCode>>()
         .just_pressed(KeyCode::Escape)
@@ -621,6 +800,15 @@ fn rebuild_ui(world: &mut World) {
     let phase = world.resource::<Session>().phase;
     let error = world.resource::<Session>().error.clone();
     let active = world.resource::<Session>().active;
+    let playable_status = if active == Some(Scenario::ItalyObjectives) {
+        Some(objective_demo_status(
+            world.resource::<SimulationResource>(),
+        ))
+    } else {
+        (active == Some(Scenario::ItalyEncounter)).then(|| {
+            playable_encounter_status(world.resource::<SimulationResource>().state(), false)
+        })
+    };
     let camera = world
         .query_filtered::<(Entity, &mut Camera), With<MenuCamera>>()
         .iter_mut(world)
@@ -639,7 +827,14 @@ fn rebuild_ui(world: &mut World) {
         ..default()
     };
     if playing {
-        node.right = px(416);
+        if matches!(
+            active,
+            Some(Scenario::ItalyEncounter | Scenario::ItalyObjectives)
+        ) {
+            node.left = px(400);
+        } else {
+            node.right = px(416);
+        }
         node.top = px(12);
         node.padding = UiRect::all(px(8));
         node.row_gap = px(6);
@@ -674,7 +869,18 @@ fn rebuild_ui(world: &mut World) {
                 },
                 TextColor(theme.text),
                 Node {
-                    max_width: px(660),
+                    max_width: px(
+                        if playing
+                            && matches!(
+                                active,
+                                Some(Scenario::ItalyEncounter | Scenario::ItalyObjectives)
+                            )
+                        {
+                            296
+                        } else {
+                            660
+                        },
+                    ),
                     ..default()
                 },
             ))
@@ -703,6 +909,8 @@ fn rebuild_ui(world: &mut World) {
                 Action::Start(Scenario::Original),
             ));
             buttons.push(("Northern Italy — Experimental\nV2 hybrid terrain + fitted river edges · local battle\nNot verified for 1935".to_owned(),Action::Start(Scenario::Italy)));
+            buttons.push(("Northern Italy V2 - Frontline objective demo\nSide A authors Hold and Capture and Hold operations".into(), Action::Start(Scenario::ItalyObjectives)));
+            buttons.push(("Northern Italy V2 - Objective encounter\nSide A defends an objective against a recurring commander".into(), Action::Start(Scenario::ItalyEncounter)));
             buttons.push(("Northern Italy V3\nExperimental urban preset · city and lake names\nHybrid terrain + rivers · population: 2020 unscaled".to_owned(),Action::Start(Scenario::ItalyV3)));
             buttons.push(("Quit".into(), Action::Quit));
             buttons.insert(buttons.len() - 1, (
@@ -725,11 +933,24 @@ fn rebuild_ui(world: &mut World) {
             buttons.push(("Continue battle".into(), Action::Cancel));
         }
         Phase::Playing => {
-            if let Some(choice @ Scenario::ItalyV3Defence(_)) = active {
-                let label = add_text(encounter_status(choice, false), 13.0);
+            let status = playable_status.or_else(|| {
+                active
+                    .filter(|choice| matches!(choice, Scenario::ItalyV3Defence(_)))
+                    .map(|choice| encounter_status(choice, false))
+            });
+            if let Some(status) = status {
+                let label = add_text(status, 13.0);
                 world.entity_mut(label).insert(EncounterStatus);
                 buttons.push((
-                    "Restart encounter (discard current)".into(),
+                    if matches!(
+                        active,
+                        Some(Scenario::ItalyEncounter | Scenario::ItalyObjectives)
+                    ) {
+                        "Restart encounter"
+                    } else {
+                        "Restart encounter (discard current)"
+                    }
+                    .into(),
                     Action::RestartEncounter,
                 ));
             }
@@ -752,7 +973,20 @@ fn rebuild_ui(world: &mut World) {
                 crate::ui_theme::UiButtonEnabled(true),
                 action,
                 Node {
-                    width: px(if playing { 222.0 } else { 640.0 }),
+                    width: px(
+                        if playing
+                            && matches!(
+                                active,
+                                Some(Scenario::ItalyEncounter | Scenario::ItalyObjectives)
+                            )
+                        {
+                            296.0
+                        } else if playing {
+                            222.0
+                        } else {
+                            640.0
+                        },
+                    ),
                     max_width: percent(95),
                     padding: UiRect::all(px(14)),
                     ..default()
@@ -782,6 +1016,14 @@ pub(crate) fn starts_in_menu(app: &App) -> bool {
     app.world()
         .get_resource::<Session>()
         .is_some_and(|s| !s.direct)
+}
+
+/// Native input evidence resolves the same rendered restart button as a player.
+pub(crate) fn encounter_restart_button(world: &mut World) -> Option<Entity> {
+    world
+        .query::<(Entity, &Action)>()
+        .iter(world)
+        .find_map(|(entity, action)| (*action == Action::RestartEncounter).then_some(entity))
 }
 
 #[derive(Resource, Default)]
@@ -964,6 +1206,48 @@ fn button_surfaces(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn playable_encounter_has_separate_v2_launch_and_strict_time_limit() {
+        assert_eq!(
+            imported_choice(Some("italy-encounter")),
+            Some(Scenario::ItalyEncounter)
+        );
+        assert!(!Scenario::ItalyEncounter.is_v3());
+        for value in ["0", "-1", "1.5", "oops", "18446744073709551616"] {
+            assert!(parse_encounter_limit(value).is_err(), "{value}");
+        }
+        assert_eq!(parse_encounter_limit("384"), Ok(384));
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/scenarios/northern_italy");
+        let (encounter, map) = load_scenario_from(Scenario::ItalyEncounter, &path).unwrap();
+        let (sandbox, original_map) = load_scenario_from(Scenario::Italy, &path).unwrap();
+        assert_eq!(encounter.state().map(), sandbox.state().map());
+        assert_eq!(map.unwrap().metadata["format"], "ECHMAP02");
+        assert_eq!(original_map.unwrap().metadata["format"], "ECHMAP02");
+        assert!(sandbox.state().playable_encounter().is_none());
+        let text = playable_encounter_status(encounter.state(), false);
+        assert!(text.contains("4h 00m"));
+        assert!(text.contains("96h 00m"));
+        assert!(!text.contains("Prepare"));
+    }
+
+    #[test]
+    fn playable_encounter_restart_uses_existing_full_reload_boundary() {
+        let mut app = App::new();
+        app.insert_resource(Session {
+            phase: Phase::Playing,
+            error: None,
+            dirty: false,
+            direct: false,
+            active: Some(Scenario::ItalyEncounter),
+        });
+        restart_encounter(app.world_mut());
+        assert_eq!(
+            app.world().resource::<Session>().phase,
+            Phase::Loading(Scenario::ItalyEncounter, 0)
+        );
+    }
+
     #[test]
     fn defensive_encounter_choices_use_v3_without_fallback() {
         for case in DefensiveEncounterCase::ALL {

@@ -6,6 +6,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// too, so keep frontend queries outside a measured simulation-only interval.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct SimulationWorkDiagnostics {
+    pub objective_capture_reconsiderations: u64,
+    pub objective_hold_reconsiderations: u64,
+    pub objective_hold_candidates: u64,
+    pub objective_hold_commands: u64,
+    pub objective_hold_retained: u64,
+    pub encounter_observations: u64,
+    pub encounter_decisions: u64,
+    pub encounter_candidates: u64,
+    pub encounter_commands: u64,
+    pub encounter_retained_orders: u64,
     pub army_child_summaries: u64,
     pub army_reconsiderations: u64,
     pub command_summary_children: u64,
@@ -81,6 +91,36 @@ impl SimulationWorkDiagnostics {
     #[must_use]
     pub fn since(self, earlier: Self) -> Self {
         Self {
+            objective_capture_reconsiderations: self
+                .objective_capture_reconsiderations
+                .saturating_sub(earlier.objective_capture_reconsiderations),
+            objective_hold_reconsiderations: self
+                .objective_hold_reconsiderations
+                .saturating_sub(earlier.objective_hold_reconsiderations),
+            objective_hold_candidates: self
+                .objective_hold_candidates
+                .saturating_sub(earlier.objective_hold_candidates),
+            objective_hold_commands: self
+                .objective_hold_commands
+                .saturating_sub(earlier.objective_hold_commands),
+            objective_hold_retained: self
+                .objective_hold_retained
+                .saturating_sub(earlier.objective_hold_retained),
+            encounter_observations: self
+                .encounter_observations
+                .saturating_sub(earlier.encounter_observations),
+            encounter_decisions: self
+                .encounter_decisions
+                .saturating_sub(earlier.encounter_decisions),
+            encounter_candidates: self
+                .encounter_candidates
+                .saturating_sub(earlier.encounter_candidates),
+            encounter_commands: self
+                .encounter_commands
+                .saturating_sub(earlier.encounter_commands),
+            encounter_retained_orders: self
+                .encounter_retained_orders
+                .saturating_sub(earlier.encounter_retained_orders),
             army_child_summaries: self
                 .army_child_summaries
                 .saturating_sub(earlier.army_child_summaries),
@@ -280,6 +320,16 @@ impl SimulationWorkDiagnostics {
 }
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum WorkMetric {
+    ObjectiveCaptureReconsiderations,
+    ObjectiveHoldReconsiderations,
+    ObjectiveHoldCandidates,
+    ObjectiveHoldCommands,
+    ObjectiveHoldRetained,
+    EncounterObservations,
+    EncounterDecisions,
+    EncounterCandidates,
+    EncounterCommands,
+    EncounterRetainedOrders,
     ArmyChildSummaries,
     ArmyReconsiderations,
     CommandSummaryChildren,
@@ -377,6 +427,28 @@ impl WorkCounters {
     }
     pub(crate) fn snapshot(&self) -> SimulationWorkDiagnostics {
         SimulationWorkDiagnostics {
+            objective_capture_reconsiderations: self.counts
+                [WorkMetric::ObjectiveCaptureReconsiderations as usize]
+                .load(Ordering::Relaxed),
+            objective_hold_reconsiderations: self.counts
+                [WorkMetric::ObjectiveHoldReconsiderations as usize]
+                .load(Ordering::Relaxed),
+            objective_hold_candidates: self.counts[WorkMetric::ObjectiveHoldCandidates as usize]
+                .load(Ordering::Relaxed),
+            objective_hold_commands: self.counts[WorkMetric::ObjectiveHoldCommands as usize]
+                .load(Ordering::Relaxed),
+            objective_hold_retained: self.counts[WorkMetric::ObjectiveHoldRetained as usize]
+                .load(Ordering::Relaxed),
+            encounter_observations: self.counts[WorkMetric::EncounterObservations as usize]
+                .load(Ordering::Relaxed),
+            encounter_decisions: self.counts[WorkMetric::EncounterDecisions as usize]
+                .load(Ordering::Relaxed),
+            encounter_candidates: self.counts[WorkMetric::EncounterCandidates as usize]
+                .load(Ordering::Relaxed),
+            encounter_commands: self.counts[WorkMetric::EncounterCommands as usize]
+                .load(Ordering::Relaxed),
+            encounter_retained_orders: self.counts[WorkMetric::EncounterRetainedOrders as usize]
+                .load(Ordering::Relaxed),
             army_child_summaries: self.counts[WorkMetric::ArmyChildSummaries as usize]
                 .load(Ordering::Relaxed),
             army_reconsiderations: self.counts[WorkMetric::ArmyReconsiderations as usize]

@@ -1393,6 +1393,45 @@ impl OobPanelState {
 pub(crate) struct BrowserDiagnostics<'w> {
     cache: Res<'w, BrowserCache>,
 }
+
+/// Read-only native evidence target for an already-visible stable formation row.
+#[cfg(debug_assertions)]
+pub(crate) fn probe_formation_row_point(
+    world: &mut World,
+    formation: ech_sim::FormationId,
+) -> Option<Vec2> {
+    let scale =
+        world.query::<&Window>().single(world).ok()?.scale_factor() * world.resource::<UiScale>().0;
+    let slot = {
+        let panel = world.resource::<OobPanelState>();
+        if !panel.visible {
+            return None;
+        }
+        world
+            .resource::<BrowserCache>()
+            .rows
+            .iter()
+            .skip(panel.scroll)
+            .take(MAX_ROWS)
+            .position(|row| row.key == Key::Formation(formation))?
+    };
+    world
+        .query::<(
+            &Widget,
+            &ComputedNode,
+            &UiGlobalTransform,
+            &InheritedVisibility,
+            &Node,
+        )>()
+        .iter(world)
+        .find(|(widget, node, _, inherited, layout)| {
+            **widget == Widget::Name(slot)
+                && node.size().min_element() > 0.
+                && inherited.get()
+                && layout.display != Display::None
+        })
+        .map(|(_, _, transform, _, _)| transform.affine().translation / scale)
+}
 impl BrowserDiagnostics<'_> {
     pub(crate) fn counts(&self) -> (usize, usize, u64, u64) {
         (

@@ -267,6 +267,8 @@ pub enum DefensiveConflict {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub(crate) struct DefensiveInputs {
     #[serde(default)]
+    pub objective_revision: Option<(u64, crate::FrontLineObjectivePhase)>,
+    #[serde(default)]
     pub formation_reserves: Vec<(FormationId, u64)>,
     #[serde(default)]
     pub deployment_revision: u64,

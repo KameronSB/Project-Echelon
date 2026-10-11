@@ -1,0 +1,917 @@
+{
+  "note": "Same scenario/map/profile/machine required. Wall-clock observations are not deterministic limits; target/order changes include both factions and HQs.",
+  "cases": {
+    "adequate": {
+      "before": {
+        "ticks": 600,
+        "tick_us_median": 12.0,
+        "tick_us_p95": 3140,
+        "tick_us_max": 31013,
+        "first_active_combat": 27,
+        "first_full_physical_occupancy": 0,
+        "unoccupied_snapshot_tick_ranges_inclusive": [],
+        "zero_required_snapshot_tick_ranges_inclusive": [],
+        "unoccupied_position_ticks_known": 0,
+        "ticks_with_empty_positions": [],
+        "empty_position_ticks": 0,
+        "incoming_position_ticks": 0,
+        "totals": {
+          "new_response_decisions": 2,
+          "response_arrivals": 2,
+          "new_incoming_targets": 0,
+          "new_physical_arrivals": 3,
+          "target_changes": 9,
+          "order_revision_changes": 17,
+          "order_replacements": 1,
+          "defensive_reconsiderations": 44,
+          "defensive_routes": 4,
+          "front_line_routes": 0,
+          "coverage_repairs": 0,
+          "headquarters_routes": 0
+        },
+        "last_300_ticks": {
+          "range_inclusive": [
+            301,
+            600
+          ],
+          "totals": {
+            "new_response_decisions": 0,
+            "response_arrivals": 0,
+            "new_incoming_targets": 0,
+            "new_physical_arrivals": 0,
+            "target_changes": 0,
+            "order_revision_changes": 0,
+            "order_replacements": 0,
+            "defensive_reconsiderations": 0,
+            "defensive_routes": 0,
+            "front_line_routes": 0,
+            "coverage_repairs": 0,
+            "headquarters_routes": 0
+          }
+        },
+        "side_a_battalion_target_history": {
+          "1001": [
+            {
+              "tick": 0,
+              "target": null
+            }
+          ],
+          "1002": [
+            {
+              "tick": 0,
+              "target": null
+            }
+          ],
+          "1003": [
+            {
+              "tick": 0,
+              "target": null
+            },
+            {
+              "tick": 216,
+              "target": [
+                -2,
+                -3
+              ]
+            },
+            {
+              "tick": 240,
+              "target": null
+            }
+          ],
+          "1004": [
+            {
+              "tick": 0,
+              "target": null
+            }
+          ],
+          "1005": [
+            {
+              "tick": 0,
+              "target": null
+            },
+            {
+              "tick": 177,
+              "target": [
+                0,
+                -3
+              ]
+            },
+            {
+              "tick": 203,
+              "target": null
+            }
+          ],
+          "1006": [
+            {
+              "tick": 0,
+              "target": null
+            },
+            {
+              "tick": 100,
+              "target": [
+                0,
+                -3
+              ]
+            },
+            {
+              "tick": 119,
+              "target": null
+            },
+            {
+              "tick": 216,
+              "target": [
+                -2,
+                -2
+              ]
+            },
+            {
+              "tick": 240,
+              "target": null
+            }
+          ],
+          "1007": [
+            {
+              "tick": 0,
+              "target": null
+            }
+          ],
+          "1008": [
+            {
+              "tick": 0,
+              "target": null
+            }
+          ],
+          "1009": [
+            {
+              "tick": 0,
+              "target": null
+            }
+          ]
+        },
+        "final": {
+          "tick": 600,
+          "required": 4,
+          "occupied": 4,
+          "incoming": 0,
+          "empty": 0,
+          "covered": 4,
+          "thin": 0,
+          "gap": 0,
+          "critical_gap": 0,
+          "active_combats": 0
+        }
+      },
+      "after": {
+        "ticks": 600,
+        "tick_us_median": 57.5,
+        "tick_us_p95": 4188,
+        "tick_us_max": 34322,
+        "first_active_combat": 27,
+        "first_full_physical_occupancy": 0,
+        "unoccupied_snapshot_tick_ranges_inclusive": [],
+        "zero_required_snapshot_tick_ranges_inclusive": [],
+        "unoccupied_position_ticks_known": 0,
+        "ticks_with_empty_positions": [],
+        "empty_position_ticks": 0,
+        "incoming_position_ticks": 0,
+        "totals": {
+          "new_response_decisions": 2,
+          "response_arrivals": 2,
+          "new_incoming_targets": 0,
+          "new_physical_arrivals": 3,
+          "target_changes": 9,
+          "order_revision_changes": 17,
+          "order_replacements": 1,
+          "defensive_reconsiderations": 44,
+          "defensive_routes": 4,
+          "front_line_routes": 0,
+          "coverage_repairs": 0,
+          "headquarters_routes": 0
+        },
+        "last_300_ticks": {
+          "range_inclusive": [
+            301,
+            600
+          ],
+          "totals": {
+            "new_response_decisions": 0,
+            "response_arrivals": 0,
+            "new_incoming_targets": 0,
+            "new_physical_arrivals": 0,
+            "target_changes": 0,
+            "order_revision_changes": 0,
+            "order_replacements": 0,
+            "defensive_reconsiderations": 0,
+            "defensive_routes": 0,
+            "front_line_routes": 0,
+            "coverage_repairs": 0,
+            "headquarters_routes": 0
+          }
+        },
+        "side_a_battalion_target_history": {
+          "1001": [
+            {
+              "tick": 0,
+              "target": null
+            }
+          ],
+          "1002": [
+            {
+              "tick": 0,
+              "target": null
+            }
+          ],
+          "1003": [
+            {
+              "tick": 0,
+              "target": null
+            },
+            {
+              "tick": 216,
+              "target": [
+                -2,
+                -3
+              ]
+            },
+            {
+              "tick": 240,
+              "target": null
+            }
+          ],
+          "1004": [
+            {
+              "tick": 0,
+              "target": null
+            }
+          ],
+          "1005": [
+            {
+              "tick": 0,
+              "target": null
+            },
+            {
+              "tick": 177,
+              "target": [
+                0,
+                -3
+              ]
+            },
+            {
+              "tick": 203,
+              "target": null
+            }
+          ],
+          "1006": [
+            {
+              "tick": 0,
+              "target": null
+            },
+            {
+              "tick": 100,
+              "target": [
+                0,
+                -3
+              ]
+            },
+            {
+              "tick": 119,
+              "target": null
+            },
+            {
+              "tick": 216,
+              "target": [
+                -2,
+                -2
+              ]
+            },
+            {
+              "tick": 240,
+              "target": null
+            }
+          ],
+          "1007": [
+            {
+              "tick": 0,
+              "target": null
+            }
+          ],
+          "1008": [
+            {
+              "tick": 0,
+              "target": null
+            }
+          ],
+          "1009": [
+            {
+              "tick": 0,
+              "target": null
+            }
+          ]
+        },
+        "final": {
+          "tick": 600,
+          "required": 4,
+          "occupied": 4,
+          "incoming": 0,
+          "empty": 0,
+          "covered": 4,
+          "thin": 0,
+          "gap": 0,
+          "critical_gap": 0,
+          "active_combats": 0
+        }
+      },
+      "trace_comparison_without_timing": {
+        "differing_tick_ranges": [],
+        "differing_columns": []
+      }
+    },
+    "gap": {
+      "before": {
+        "ticks": 600,
+        "tick_us_median": 12.0,
+        "tick_us_p95": 3258,
+        "tick_us_max": 11338,
+        "first_active_combat": 42,
+        "first_full_physical_occupancy": 12,
+        "unoccupied_snapshot_tick_ranges_inclusive": [
+          [
+            0,
+            11
+          ]
+        ],
+        "zero_required_snapshot_tick_ranges_inclusive": [],
+        "unoccupied_position_ticks_known": 12,
+        "ticks_with_empty_positions": [],
+        "empty_position_ticks": 0,
+        "incoming_position_ticks": 11,
+        "totals": {
+          "new_response_decisions": 2,
+          "response_arrivals": 2,
+          "new_incoming_targets": 0,
+          "new_physical_arrivals": 4,
+          "target_changes": 10,
+          "order_revision_changes": 21,
+          "order_replacements": 2,
+          "defensive_reconsiderations": 44,
+          "defensive_routes": 4,
+          "front_line_routes": 0,
+          "coverage_repairs": 0,
+          "headquarters_routes": 0
+        },
+        "last_300_ticks": {
+          "range_inclusive": [
+            301,
+            600
+          ],
+          "totals": {
+            "new_response_decisions": 0,
+            "response_arrivals": 0,
+            "new_incoming_targets": 0,
+            "new_physical_arrivals": 0,
+            "target_changes": 0,
+            "order_revision_changes": 0,
+            "order_replacements": 0,
+            "defensive_reconsiderations": 0,
+            "defensive_routes": 0,
+            "front_line_routes": 0,
+            "coverage_repairs": 0,
+            "headquarters_routes": 0
+          }
+        },
+        "side_a_battalion_target_history": {
+          "1001": [
+            {
+              "tick": 0,
+              "target": null
+            }
+          ],
+          "1002": [
+            {
+              "tick": 0,
+              "target": null
+            }
+          ],
+          "1003": [
+            {
+              "tick": 0,
+              "target": [
+                0,
+                -3
+              ]
+            },
+            {
+              "tick": 12,
+              "target": null
+            },
+            {
+              "tick": 232,
+              "target": [
+                -2,
+                -3
+              ]
+            },
+            {
+              "tick": 256,
+              "target": null
+            }
+          ],
+          "1004": [
+            {
+              "tick": 0,
+              "target": null
+            }
+          ],
+          "1005": [
+            {
+              "tick": 0,
+              "target": null
+            },
+            {
+              "tick": 193,
+              "target": [
+                0,
+                -3
+              ]
+            },
+            {
+              "tick": 219,
+              "target": null
+            }
+          ],
+          "1006": [
+            {
+              "tick": 0,
+              "target": null
+            },
+            {
+              "tick": 115,
+              "target": [
+                0,
+                -3
+              ]
+            },
+            {
+              "tick": 134,
+              "target": null
+            },
+            {
+              "tick": 232,
+              "target": [
+                -2,
+                -2
+              ]
+            },
+            {
+              "tick": 256,
+              "target": null
+            }
+          ],
+          "1007": [
+            {
+              "tick": 0,
+              "target": null
+            }
+          ],
+          "1008": [
+            {
+              "tick": 0,
+              "target": null
+            }
+          ],
+          "1009": [
+            {
+              "tick": 0,
+              "target": null
+            }
+          ]
+        },
+        "final": {
+          "tick": 600,
+          "required": 4,
+          "occupied": 4,
+          "incoming": 0,
+          "empty": 0,
+          "covered": 4,
+          "thin": 0,
+          "gap": 0,
+          "critical_gap": 0,
+          "active_combats": 0
+        }
+      },
+      "after": {
+        "ticks": 600,
+        "tick_us_median": 47.0,
+        "tick_us_p95": 3806,
+        "tick_us_max": 12426,
+        "first_active_combat": 42,
+        "first_full_physical_occupancy": 12,
+        "unoccupied_snapshot_tick_ranges_inclusive": [
+          [
+            0,
+            11
+          ]
+        ],
+        "zero_required_snapshot_tick_ranges_inclusive": [],
+        "unoccupied_position_ticks_known": 12,
+        "ticks_with_empty_positions": [],
+        "empty_position_ticks": 0,
+        "incoming_position_ticks": 11,
+        "totals": {
+          "new_response_decisions": 2,
+          "response_arrivals": 2,
+          "new_incoming_targets": 0,
+          "new_physical_arrivals": 4,
+          "target_changes": 10,
+          "order_revision_changes": 21,
+          "order_replacements": 2,
+          "defensive_reconsiderations": 44,
+          "defensive_routes": 4,
+          "front_line_routes": 0,
+          "coverage_repairs": 0,
+          "headquarters_routes": 0
+        },
+        "last_300_ticks": {
+          "range_inclusive": [
+            301,
+            600
+          ],
+          "totals": {
+            "new_response_decisions": 0,
+            "response_arrivals": 0,
+            "new_incoming_targets": 0,
+            "new_physical_arrivals": 0,
+            "target_changes": 0,
+            "order_revision_changes": 0,
+            "order_replacements": 0,
+            "defensive_reconsiderations": 0,
+            "defensive_routes": 0,
+            "front_line_routes": 0,
+            "coverage_repairs": 0,
+            "headquarters_routes": 0
+          }
+        },
+        "side_a_battalion_target_history": {
+          "1001": [
+            {
+              "tick": 0,
+              "target": null
+            }
+          ],
+          "1002": [
+            {
+              "tick": 0,
+              "target": null
+            }
+          ],
+          "1003": [
+            {
+              "tick": 0,
+              "target": [
+                0,
+                -3
+              ]
+            },
+            {
+              "tick": 12,
+              "target": null
+            },
+            {
+              "tick": 232,
+              "target": [
+                -2,
+                -3
+              ]
+            },
+            {
+              "tick": 256,
+              "target": null
+            }
+          ],
+          "1004": [
+            {
+              "tick": 0,
+              "target": null
+            }
+          ],
+          "1005": [
+            {
+              "tick": 0,
+              "target": null
+            },
+            {
+              "tick": 193,
+              "target": [
+                0,
+                -3
+              ]
+            },
+            {
+              "tick": 219,
+              "target": null
+            }
+          ],
+          "1006": [
+            {
+              "tick": 0,
+              "target": null
+            },
+            {
+              "tick": 115,
+              "target": [
+                0,
+                -3
+              ]
+            },
+            {
+              "tick": 134,
+              "target": null
+            },
+            {
+              "tick": 232,
+              "target": [
+                -2,
+                -2
+              ]
+            },
+            {
+              "tick": 256,
+              "target": null
+            }
+          ],
+          "1007": [
+            {
+              "tick": 0,
+              "target": null
+            }
+          ],
+          "1008": [
+            {
+              "tick": 0,
+              "target": null
+            }
+          ],
+          "1009": [
+            {
+              "tick": 0,
+              "target": null
+            }
+          ]
+        },
+        "final": {
+          "tick": 600,
+          "required": 4,
+          "occupied": 4,
+          "incoming": 0,
+          "empty": 0,
+          "covered": 4,
+          "thin": 0,
+          "gap": 0,
+          "critical_gap": 0,
+          "active_combats": 0
+        }
+      },
+      "trace_comparison_without_timing": {
+        "differing_tick_ranges": [],
+        "differing_columns": []
+      }
+    },
+    "overextended": {
+      "before": {
+        "ticks": 600,
+        "tick_us_median": 9.0,
+        "tick_us_p95": 44,
+        "tick_us_max": 30780,
+        "first_active_combat": null,
+        "first_full_physical_occupancy": null,
+        "unoccupied_snapshot_tick_ranges_inclusive": [
+          [
+            0,
+            41
+          ],
+          [
+            43,
+            45
+          ],
+          [
+            47,
+            600
+          ]
+        ],
+        "zero_required_snapshot_tick_ranges_inclusive": [
+          [
+            42,
+            42
+          ],
+          [
+            46,
+            46
+          ]
+        ],
+        "unoccupied_position_ticks_known": 2903,
+        "ticks_with_empty_positions": [
+          [
+            1,
+            41
+          ],
+          [
+            43,
+            45
+          ],
+          [
+            47,
+            600
+          ]
+        ],
+        "empty_position_ticks": 2905,
+        "incoming_position_ticks": 0,
+        "totals": {
+          "new_response_decisions": 0,
+          "response_arrivals": 0,
+          "new_incoming_targets": 0,
+          "new_physical_arrivals": 6,
+          "target_changes": 2,
+          "order_revision_changes": 12,
+          "order_replacements": 0,
+          "defensive_reconsiderations": 13,
+          "defensive_routes": 0,
+          "front_line_routes": 0,
+          "coverage_repairs": 0,
+          "headquarters_routes": 0
+        },
+        "last_300_ticks": {
+          "range_inclusive": [
+            301,
+            600
+          ],
+          "totals": {
+            "new_response_decisions": 0,
+            "response_arrivals": 0,
+            "new_incoming_targets": 0,
+            "new_physical_arrivals": 0,
+            "target_changes": 0,
+            "order_revision_changes": 0,
+            "order_replacements": 0,
+            "defensive_reconsiderations": 0,
+            "defensive_routes": 0,
+            "front_line_routes": 0,
+            "coverage_repairs": 0,
+            "headquarters_routes": 0
+          }
+        },
+        "side_a_battalion_target_history": {
+          "1001": [
+            {
+              "tick": 0,
+              "target": null
+            }
+          ],
+          "1002": [
+            {
+              "tick": 0,
+              "target": null
+            }
+          ],
+          "1003": [
+            {
+              "tick": 0,
+              "target": null
+            }
+          ]
+        },
+        "final": {
+          "tick": 600,
+          "required": 8,
+          "occupied": 3,
+          "incoming": 0,
+          "empty": 5,
+          "covered": 7,
+          "thin": 0,
+          "gap": 0,
+          "critical_gap": 1,
+          "active_combats": 0
+        }
+      },
+      "after": {
+        "ticks": 600,
+        "tick_us_median": 38.0,
+        "tick_us_p95": 107,
+        "tick_us_max": 28745,
+        "first_active_combat": null,
+        "first_full_physical_occupancy": null,
+        "unoccupied_snapshot_tick_ranges_inclusive": [
+          [
+            0,
+            41
+          ],
+          [
+            43,
+            45
+          ],
+          [
+            47,
+            600
+          ]
+        ],
+        "zero_required_snapshot_tick_ranges_inclusive": [
+          [
+            42,
+            42
+          ],
+          [
+            46,
+            46
+          ]
+        ],
+        "unoccupied_position_ticks_known": 2903,
+        "ticks_with_empty_positions": [
+          [
+            1,
+            41
+          ],
+          [
+            43,
+            45
+          ],
+          [
+            47,
+            600
+          ]
+        ],
+        "empty_position_ticks": 2905,
+        "incoming_position_ticks": 0,
+        "totals": {
+          "new_response_decisions": 0,
+          "response_arrivals": 0,
+          "new_incoming_targets": 0,
+          "new_physical_arrivals": 6,
+          "target_changes": 2,
+          "order_revision_changes": 12,
+          "order_replacements": 0,
+          "defensive_reconsiderations": 13,
+          "defensive_routes": 0,
+          "front_line_routes": 0,
+          "coverage_repairs": 0,
+          "headquarters_routes": 0
+        },
+        "last_300_ticks": {
+          "range_inclusive": [
+            301,
+            600
+          ],
+          "totals": {
+            "new_response_decisions": 0,
+            "response_arrivals": 0,
+            "new_incoming_targets": 0,
+            "new_physical_arrivals": 0,
+            "target_changes": 0,
+            "order_revision_changes": 0,
+            "order_replacements": 0,
+            "defensive_reconsiderations": 0,
+            "defensive_routes": 0,
+            "front_line_routes": 0,
+            "coverage_repairs": 0,
+            "headquarters_routes": 0
+          }
+        },
+        "side_a_battalion_target_history": {
+          "1001": [
+            {
+              "tick": 0,
+              "target": null
+            }
+          ],
+          "1002": [
+            {
+              "tick": 0,
+              "target": null
+            }
+          ],
+          "1003": [
+            {
+              "tick": 0,
+              "target": null
+            }
+          ]
+        },
+        "final": {
+          "tick": 600,
+          "required": 8,
+          "occupied": 3,
+          "incoming": 0,
+          "empty": 5,
+          "covered": 7,
+          "thin": 0,
+          "gap": 0,
+          "critical_gap": 1,
+          "active_combats": 0
+        }
+      },
+      "trace_comparison_without_timing": {
+        "differing_tick_ranges": [],
+        "differing_columns": []
+      }
+    }
+  }
+}

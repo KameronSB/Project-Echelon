@@ -480,6 +480,7 @@ fn spawn_clock_button<M: Component>(
         .spawn((
             Name::new("Clock button"),
             Button,
+            crate::ui_theme::UiButtonEnabled(true),
             action,
             Node {
                 position_type: PositionType::Absolute,
@@ -510,7 +511,14 @@ fn handle_clock_keyboard(
     keyboard: Res<ButtonInput<KeyCode>>,
     mut control: ResMut<ClockControl>,
     capture: Option<Res<crate::ui_theme::UiInputCapture>>,
+    simulation: Option<Res<SimulationResource>>,
 ) {
+    if simulation
+        .as_ref()
+        .is_some_and(|simulation| simulation.encounter_finished())
+    {
+        return;
+    }
     if capture
         .as_deref()
         .is_some_and(crate::ui_theme::UiInputCapture::keyboard_focused)
@@ -544,7 +552,14 @@ fn handle_clock_keyboard(
 fn handle_clock_click(
     interactions: Query<(&Interaction, &ClockButtonAction), (Changed<Interaction>, With<Button>)>,
     mut control: ResMut<ClockControl>,
+    simulation: Option<Res<SimulationResource>>,
 ) {
+    if simulation
+        .as_ref()
+        .is_some_and(|simulation| simulation.encounter_finished())
+    {
+        return;
+    }
     for (interaction, action) in &interactions {
         if *interaction == Interaction::Pressed {
             apply_clock_button(&mut control, *action);
@@ -687,6 +702,8 @@ pub(crate) fn apply_queued_commands(
         let front_line_plans_before = matches!(
             &command,
             ech_sim::GameCommand::FormArmy { .. }
+                | ech_sim::GameCommand::SetFrontLineObjective { .. }
+                | ech_sim::GameCommand::ClearFrontLineObjective { .. }
                 | ech_sim::GameCommand::SetReserveFormation { .. }
                 | ech_sim::GameCommand::CommitReserveFormation { .. }
                 | ech_sim::GameCommand::SetCorpsObjective { .. }
@@ -733,12 +750,24 @@ pub(crate) fn apply_queued_commands(
                     outcome.relocation_result = Some(Err(rejection));
                     outcome.relocation_revision = outcome.relocation_revision.saturating_add(1);
                 }
+                if matches!(
+                    command,
+                    ech_sim::GameCommand::SetFrontLineObjective { .. }
+                        | ech_sim::GameCommand::ClearFrontLineObjective { .. }
+                ) {
+                    outcome.objective_result = Some(Err(rejection));
+                    outcome.objective_revision = outcome.objective_revision.saturating_add(1);
+                }
                 outcome.result = None;
                 outcome.authority_rejection = Some(rejection);
                 continue;
             }
         };
         outcome.authority_rejection = None;
+        if let ech_sim::CommandResult::FrontLineObjective(objective) = &result {
+            outcome.objective_result = Some(Ok(objective.clone()));
+            outcome.objective_revision = outcome.objective_revision.saturating_add(1);
+        }
         if let ech_sim::CommandResult::FormationRelocation(relocation) = &result {
             outcome.relocation_result = Some(Ok(relocation.clone()));
             outcome.relocation_revision = outcome.relocation_revision.saturating_add(1);
@@ -787,6 +816,11 @@ fn advance_simulation_clock(
     mut invalidations: Option<ResMut<PresentationInvalidations>>,
     mut timing: Option<ResMut<crate::timing_capture::TimingCapture>>,
 ) {
+    if simulation.encounter_finished() {
+        control.paused = true;
+        control.accumulator_ns = 0;
+        return;
+    }
     let batch_started = timing.as_deref_mut().and_then(|capture| {
         capture.begin_driver(
             control.is_paused(),
@@ -804,6 +838,10 @@ fn advance_simulation_clock(
         }
         if let Some(invalidations) = invalidations.as_deref_mut() {
             invalidations.mark_units(outcome.changed_units());
+        }
+        if simulation.encounter_finished() {
+            control.paused = true;
+            break;
         }
     }
     if let (Some(started), Some(capture)) = (batch_started, timing.as_deref_mut()) {
@@ -826,7 +864,11 @@ fn advance_simulation_clock(
             discarded,
         );
     }
-    control.accumulator_ns = new_accumulator;
+    control.accumulator_ns = if simulation.encounter_finished() {
+        0
+    } else {
+        new_accumulator
+    };
 }
 
 #[allow(clippy::type_complexity)]
@@ -851,14 +893,22 @@ fn update_clock_ui(
         }
     }
 
-    let status_text = clock_status_text(&control);
+    let status_text = if simulation.encounter_finished() {
+        "Encounter ended - restart to play again".to_owned()
+    } else {
+        clock_status_text(&control)
+    };
     if let Ok(mut text) = clock_widgets.p1().single_mut()
         && text.as_str() != status_text
     {
         **text = status_text;
     }
 
-    let pause_label = pause_button_label(&control);
+    let pause_label = if simulation.encounter_finished() {
+        "Ended"
+    } else {
+        pause_button_label(&control)
+    };
     let pause_color = pause_button_color(&control);
     if let Ok((mut text, mut color)) = clock_widgets.p2().single_mut() {
         if text.as_str() != pause_label {
@@ -884,15 +934,27 @@ fn update_clock_ui(
 
 fn update_clock_button_surfaces(
     control: Res<ClockControl>,
+    simulation: Res<SimulationResource>,
     theme: Res<crate::ui_theme::OperationalUiTheme>,
-    mut buttons: Query<(&ClockButtonAction, &Interaction, &mut BackgroundColor), With<Button>>,
+    mut buttons: Query<
+        (
+            &ClockButtonAction,
+            &Interaction,
+            &mut BackgroundColor,
+            &mut crate::ui_theme::UiButtonEnabled,
+        ),
+        With<Button>,
+    >,
 ) {
-    for (action, interaction, mut background) in &mut buttons {
+    for (action, interaction, mut background, mut enabled) in &mut buttons {
+        if enabled.0 == simulation.encounter_finished() {
+            enabled.0 = !simulation.encounter_finished();
+        }
         let selected =
             matches!(action, ClockButtonAction::SelectSpeed(speed) if *speed == control.speed());
         background.set_if_neq(BackgroundColor(theme.button_color(
             *interaction,
-            true,
+            !simulation.encounter_finished(),
             selected,
         )));
     }
@@ -911,6 +973,140 @@ mod tests {
         cursor_over_clock_panel, mark_command_result_invalidations,
         movement_plan_invalidation_stamps, pause_button_label, simulation_ticks_for_frame,
     };
+
+    fn playable_clock_app(deadline_ticks: u64) -> App {
+        let map = ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration())
+            .unwrap();
+        let state = ech_sim::build_playable_encounter(
+            map,
+            ech_sim::EncounterRules {
+                deadline_ticks,
+                ..default()
+            },
+        )
+        .unwrap()
+        .state;
+        let mut app = App::new();
+        app.insert_resource(crate::simulation::SimulationResource::for_player(
+            state,
+            ech_sim::FactionId::SideA,
+        ))
+        .init_resource::<ClockControl>()
+        .init_resource::<Time>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<crate::overview::Overview>()
+        .init_resource::<crate::camera::OperationalCameraSettings>()
+        .add_systems(
+            Update,
+            (
+                super::handle_clock_keyboard,
+                super::advance_simulation_clock,
+            )
+                .chain(),
+        );
+        app
+    }
+
+    #[test]
+    fn playable_encounter_terminal_stops_tick_batch_and_cannot_resume() {
+        let mut app = playable_clock_app(2);
+        let initial = app
+            .world()
+            .resource::<crate::simulation::SimulationResource>()
+            .state()
+            .clone();
+        *app.world_mut().resource_mut::<ClockControl>() = ClockControl {
+            paused: false,
+            speed: SpeedLevel::Five,
+            accumulator_ns: 0,
+        };
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_secs(1));
+        app.update();
+        let simulation = app
+            .world()
+            .resource::<crate::simulation::SimulationResource>();
+        assert_eq!(simulation.clock().elapsed().value(), 2);
+        assert!(simulation.encounter_finished());
+        let terminal = simulation.state().clone();
+        assert!(app.world().resource::<ClockControl>().is_paused());
+        assert_eq!(app.world().resource::<ClockControl>().accumulator_ns, 0);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Space);
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<crate::simulation::SimulationResource>()
+                .state(),
+            &terminal
+        );
+        assert!(app.world().resource::<ClockControl>().is_paused());
+        let fresh = playable_clock_app(2);
+        assert_eq!(
+            fresh
+                .world()
+                .resource::<crate::simulation::SimulationResource>()
+                .state(),
+            &initial
+        );
+    }
+
+    #[test]
+    fn playable_encounter_fixed_ticks_match_across_pause_speed_and_view_changes() {
+        let mut slow = playable_clock_app(384);
+        let mut fast = playable_clock_app(384);
+        slow.world_mut().resource_mut::<ClockControl>().paused = false;
+        *fast.world_mut().resource_mut::<ClockControl>() = ClockControl {
+            paused: false,
+            speed: SpeedLevel::Three,
+            accumulator_ns: 0,
+        };
+        for step in 0..48 {
+            slow.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(Duration::from_secs(1));
+            slow.update();
+            if step % 12 == 0 {
+                fast.world_mut()
+                    .resource_mut::<crate::overview::Overview>()
+                    .toggle();
+                fast.world_mut()
+                    .resource_mut::<crate::camera::OperationalCameraSettings>()
+                    .initial_yaw += 0.3;
+                fast.world_mut().resource_mut::<ClockControl>().paused = true;
+                fast.world_mut()
+                    .resource_mut::<Time>()
+                    .advance_by(Duration::from_secs(3));
+                let before = fast
+                    .world()
+                    .resource::<crate::simulation::SimulationResource>()
+                    .state()
+                    .clone();
+                fast.update();
+                assert_eq!(
+                    fast.world()
+                        .resource::<crate::simulation::SimulationResource>()
+                        .state(),
+                    &before
+                );
+                fast.world_mut().resource_mut::<ClockControl>().paused = false;
+                fast.world_mut()
+                    .resource_mut::<Time>()
+                    .advance_by(Duration::from_secs(1));
+                fast.update();
+            }
+        }
+        let slow = slow
+            .world()
+            .resource::<crate::simulation::SimulationResource>();
+        let fast = fast
+            .world()
+            .resource::<crate::simulation::SimulationResource>();
+        assert_eq!(slow.clock().elapsed().value(), 48);
+        assert_eq!(slow.state(), fast.state());
+    }
 
     fn enqueue_test_command_once(
         mut queued: ResMut<crate::simulation::CommandQueue>,

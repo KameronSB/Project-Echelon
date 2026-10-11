@@ -1,0 +1,248 @@
+{
+  "normal_launch": "cargo run -p ech_app -- --scenario=italy-objectives",
+  "map": "checked-in Northern Italy V2, unchanged",
+  "player_side": "Side A",
+  "input_provenance": "Framework Window cursor/ButtonInput through production controls; no manual OS gestures or authoritative state writes. Camera poses alter presentation only.",
+  "runner_sha256": "ea6a5cb86fea7ac916875b10b39367dc51f6cad94a58fd0ec670564ba6bcc5c6",
+  "jobs": [
+    {
+      "job": "objective",
+      "directory": "target/objective-frontline/native-20261011/objective-attempt4",
+      "command": [
+        "cargo",
+        "run",
+        "-p",
+        "ech_app",
+        "--",
+        "--scenario=italy-objectives"
+      ],
+      "environment": {
+        "ECH_OBJECTIVE_CAPTURE_DIR": "E:\\Project-Echelon\\target\\objective-frontline\\native-20261011\\objective-attempt4"
+      },
+      "exit_code": 0,
+      "seconds": 33.45765549999942,
+      "executable_sha256_before": "9498f376c28398fde653950ea70f54bbaa173fe497fa6885d4cb3da51381f15e",
+      "executable_sha256_after": "9498f376c28398fde653950ea70f54bbaa173fe497fa6885d4cb3da51381f15e",
+      "source_unchanged": true,
+      "input_provenance": "framework pointer/ButtonInput through production UI; no manual OS gestures; view-only camera poses",
+      "matches_required_checks_and_authoritative_measurements": true
+    },
+    {
+      "job": "relocation",
+      "directory": "target/objective-frontline/native-20261011/relocation",
+      "command": [
+        "cargo",
+        "run",
+        "-p",
+        "ech_app",
+        "--",
+        "--scenario=italy"
+      ],
+      "environment": {
+        "ECH_RELOCATION_CAPTURE": "E:\\Project-Echelon\\target\\objective-frontline\\native-20261011\\relocation"
+      },
+      "exit_code": 0,
+      "seconds": 37.02713500000027,
+      "executable_sha256_before": "9498f376c28398fde653950ea70f54bbaa173fe497fa6885d4cb3da51381f15e",
+      "executable_sha256_after": "9498f376c28398fde653950ea70f54bbaa173fe497fa6885d4cb3da51381f15e",
+      "source_unchanged": true,
+      "input_provenance": "framework pointer/ButtonInput through production UI; no manual OS gestures; view-only camera poses",
+      "matches_required_checks_and_authoritative_measurements": true
+    },
+    {
+      "job": "command-input",
+      "directory": "target/objective-frontline/native-20261011/command-input",
+      "command": [
+        "cargo",
+        "run",
+        "-p",
+        "ech_app",
+        "--",
+        "--scenario=italy"
+      ],
+      "environment": {
+        "ECH_COMMAND_INPUT_CAPTURE": "E:\\Project-Echelon\\target\\objective-frontline\\native-20261011\\command-input",
+        "ECH_COMMAND_INPUT_NORMAL_SOURCES": "1"
+      },
+      "exit_code": 0,
+      "seconds": 37.235980700000255,
+      "executable_sha256_before": "9498f376c28398fde653950ea70f54bbaa173fe497fa6885d4cb3da51381f15e",
+      "executable_sha256_after": "9498f376c28398fde653950ea70f54bbaa173fe497fa6885d4cb3da51381f15e",
+      "source_unchanged": true,
+      "input_provenance": "framework pointer/ButtonInput through production UI; no manual OS gestures; view-only camera poses",
+      "matches_required_checks_and_authoritative_measurements": true
+    },
+    {
+      "job": "playable-baseline",
+      "directory": "target/objective-frontline/native-20261011/playable-baseline",
+      "command": [
+        "cargo",
+        "run",
+        "-p",
+        "ech_app",
+        "--",
+        "--scenario=italy-encounter"
+      ],
+      "environment": {
+        "ECH_PLAYABLE_ENCOUNTER_CAPTURE": "E:\\Project-Echelon\\target\\objective-frontline\\native-20261011\\playable-baseline"
+      },
+      "exit_code": 0,
+      "seconds": 16.28385369999978,
+      "executable_sha256_before": "9498f376c28398fde653950ea70f54bbaa173fe497fa6885d4cb3da51381f15e",
+      "executable_sha256_after": "9498f376c28398fde653950ea70f54bbaa173fe497fa6885d4cb3da51381f15e",
+      "source_unchanged": true,
+      "input_provenance": "framework pointer/ButtonInput through production UI; no manual OS gestures; view-only camera poses",
+      "matches_required_checks_and_authoritative_measurements": true
+    },
+    {
+      "job": "playable-reinforced",
+      "directory": "target/objective-frontline/native-20261011/playable-reinforced",
+      "command": [
+        "cargo",
+        "run",
+        "-p",
+        "ech_app",
+        "--",
+        "--scenario=italy-encounter"
+      ],
+      "environment": {
+        "ECH_PLAYABLE_ENCOUNTER_CAPTURE": "E:\\Project-Echelon\\target\\objective-frontline\\native-20261011\\playable-reinforced",
+        "ECH_ENCOUNTER_REINFORCE": "1"
+      },
+      "exit_code": 0,
+      "seconds": 15.948461199999656,
+      "executable_sha256_before": "9498f376c28398fde653950ea70f54bbaa173fe497fa6885d4cb3da51381f15e",
+      "executable_sha256_after": "9498f376c28398fde653950ea70f54bbaa173fe497fa6885d4cb3da51381f15e",
+      "source_unchanged": true,
+      "input_provenance": "framework pointer/ButtonInput through production UI; no manual OS gestures; view-only camera poses",
+      "matches_required_checks_and_authoritative_measurements": true
+    },
+    {
+      "job": "playable-fortified",
+      "directory": "target/objective-frontline/native-20261011/playable-fortified",
+      "command": [
+        "cargo",
+        "run",
+        "-p",
+        "ech_app",
+        "--",
+        "--scenario=italy-encounter"
+      ],
+      "environment": {
+        "ECH_PLAYABLE_ENCOUNTER_CAPTURE": "E:\\Project-Echelon\\target\\objective-frontline\\native-20261011\\playable-fortified",
+        "ECH_ENCOUNTER_FORTIFY": "1"
+      },
+      "exit_code": 0,
+      "seconds": 41.52966319999996,
+      "executable_sha256_before": "9498f376c28398fde653950ea70f54bbaa173fe497fa6885d4cb3da51381f15e",
+      "executable_sha256_after": "9498f376c28398fde653950ea70f54bbaa173fe497fa6885d4cb3da51381f15e",
+      "source_unchanged": true,
+      "input_provenance": "framework pointer/ButtonInput through production UI; no manual OS gestures; view-only camera poses",
+      "matches_required_checks_and_authoritative_measurements": true
+    }
+  ],
+  "failed_attempts_preserved_outside_release": [
+    {
+      "job": "objective",
+      "directory": "target/objective-frontline/native-20261011/objective",
+      "command": [
+        "cargo",
+        "run",
+        "-p",
+        "ech_app",
+        "--",
+        "--scenario=italy-objectives"
+      ],
+      "environment": {
+        "ECH_OBJECTIVE_CAPTURE_DIR": "E:\\Project-Echelon\\target\\objective-frontline\\native-20261011\\objective"
+      },
+      "exit_code": 101,
+      "seconds": 12.23856429999978,
+      "executable_sha256_before": "6898e963ab7149c317d56e84518b2f086c1d56afdc38d07b23b43379348eb8f8",
+      "executable_sha256_after": "6898e963ab7149c317d56e84518b2f086c1d56afdc38d07b23b43379348eb8f8",
+      "source_unchanged": true,
+      "input_provenance": "framework pointer/ButtonInput through production UI; no manual OS gestures; view-only camera poses",
+      "diagnosis": "Occupied target counter intercepted objective draft; fixed ObjectivePick-only selection/picking precedence."
+    },
+    {
+      "job": "objective",
+      "directory": "target/objective-frontline/native-20261011/objective-attempt2",
+      "command": [
+        "cargo",
+        "run",
+        "-p",
+        "ech_app",
+        "--",
+        "--scenario=italy-objectives"
+      ],
+      "environment": {
+        "ECH_OBJECTIVE_CAPTURE_DIR": "E:\\Project-Echelon\\target\\objective-frontline\\native-20261011\\objective-attempt2"
+      },
+      "exit_code": 101,
+      "seconds": 23.50781629999983,
+      "executable_sha256_before": "7990280e6a8c0868db614cda668dfd9bb20af52fe36304416c4f8a4c038a5901",
+      "executable_sha256_after": "7990280e6a8c0868db614cda668dfd9bb20af52fe36304416c4f8a4c038a5901",
+      "source_unchanged": true,
+      "input_provenance": "framework pointer/ButtonInput through production UI; no manual OS gestures; view-only camera poses",
+      "diagnosis": "Hardcoded probe camera scale remained Macro; replaced view-only poses with measured projected diameter."
+    },
+    {
+      "job": "objective",
+      "directory": "target/objective-frontline/native-20261011/objective-attempt3",
+      "command": [
+        "cargo",
+        "run",
+        "-p",
+        "ech_app",
+        "--",
+        "--scenario=italy-objectives"
+      ],
+      "environment": {
+        "ECH_OBJECTIVE_CAPTURE_DIR": "E:\\Project-Echelon\\target\\objective-frontline\\native-20261011\\objective-attempt3"
+      },
+      "exit_code": 101,
+      "seconds": 28.536714400000164,
+      "executable_sha256_before": "4c7100b32beba2be85c96b01a848d2b42477e04a0fb90a04f2571b477e8587b1",
+      "executable_sha256_after": "4c7100b32beba2be85c96b01a848d2b42477e04a0fb90a04f2571b477e8587b1",
+      "source_unchanged": true,
+      "input_provenance": "framework pointer/ButtonInput through production UI; no manual OS gestures; view-only camera poses",
+      "diagnosis": "Optional physical HQ helper read disabled/unpopulated diagnostic cache; final probe uses normal typed OOB formation row."
+    }
+  ],
+  "objective_assertions": {
+    "first_sampled_hold_secured_tick": 6,
+    "first_sampled_exact_target_contact_tick": 43,
+    "first_sampled_capture_holding_tick": 99,
+    "first_sampled_capture_secured_tick": 100,
+    "continuous_post_capture_secured_ticks_at_least": 20,
+    "target_and_selected_source_formation_exact_during_draft": true,
+    "no_command_during_draft": true,
+    "auto_view_projected_hex_logical_pixels": [
+      24.0,
+      64.0,
+      112.0
+    ],
+    "paused_authoritative_state_identical_for_all_views": true,
+    "manual_supersession_unit": 1005,
+    "manual_order_source": "Direct",
+    "participant_permanently_released": true,
+    "cancel_preserves_exact_later_manual_order": true,
+    "restart_exact_initial_authoritative_state": true,
+    "restart_queue_empty_and_objective_ui_reset": true,
+    "hq_helper_diagnostic_note": "Default MicroCounterDiagnostics.enabled=false; empty flags/rect in optional trace are not physical eligibility or visibility claims. Actual HQ remains visible; normal OOB selects Formation110. Separate legacy input probe enables diagnostics and covers HQ gestures."
+  },
+  "screenshots": {
+    "01-paused-frontline.png": "eddfe97bfbb9a360016a2d43bc25863cf3cf73edef9e7b28abdd0db0eef8f578",
+    "02-hold-preview.png": "36eb5333a8aa82d4516f3903ea1627bb3faed5ce00713f3b9665eaa267067e93",
+    "03-hold-secured.png": "2ed788ebbe70b043cb23eceda4825312befafabe1d84d78b71638a964914e4c4",
+    "04-capture-preview.png": "ed71a35fc0ac9c6ca5899bac7b08d9bad103259196599033b85e8df17f7cb1c9",
+    "05-capture-and-hold.png": "eb753bc347f3fdbf157a4f7febff4c48b9878aed58ecb62c2f27b3cf0e229e26",
+    "06-held-operation.png": "f59b1228b0abe6d3ad9c220b728fa210eadae3545eb4de4f1bca6bbd6f275b01",
+    "06-zoom-Formations.png": "d60f8f6ec5a70abd2d6e91230b912dbc4598d6d75b041f1dc987a2a5333313fd",
+    "06-zoom-Macro.png": "ce5f5433de34e29f6febc2af83b3d17d344d8715bd7f49b7bec4611e5b8e48f9",
+    "06-zoom-Tactical.png": "6b656afdc4cca434e0755e734c81541cc287aeac41d79e3608fcddf05671d4dd",
+    "07-cancelled.png": "a2ff168a3500645f63cb4b2aab5f87fc5c412df7d1fa61eac608d8483f454594",
+    "07-manual-supersession.png": "e7b9a2cc7836dcb080d92a30667a7e92f1c40140455652bf3955a57a6f4246fb",
+    "08-restarted.png": "44b0c37e6f73a9ca2573e3973ac6fa0ef5c15591607ecdd11f175d9c25b42660"
+  }
+}

@@ -421,6 +421,25 @@ impl GameState {
         let groups = self.separated_enemy_groups(plan, execution);
         self.reconcile_enemy_task_endings(plan, execution, &groups);
         let mut safety = self.coordinate_offensive_safety(plan, execution);
+        if self.point_objective_for_plan(plan.id).is_some() {
+            let primaries = self
+                .physical_frontage_observation(plan.source)
+                .into_iter()
+                .flat_map(|observation| {
+                    observation
+                        .positions
+                        .into_iter()
+                        .filter_map(|position| position.primary)
+                })
+                .collect::<BTreeSet<_>>();
+            for participant in &mut execution.participants {
+                if primaries.contains(&participant.unit_id) {
+                    safety.insert(participant.unit_id);
+                    participant.decision.role = Role::Hold;
+                    participant.decision.reason = Reason::FrontageSafety;
+                }
+            }
+        }
         for p in &mut execution.participants {
             if self.coherent_reserve_holds(p.unit_id) {
                 safety.insert(p.unit_id);
@@ -492,6 +511,17 @@ impl GameState {
             }
             if !self.offensive_ready(p.unit_id, execution.posture) {
                 p.decision.reason = Reason::InsufficientOrganisation;
+                continue;
+            }
+            if self.point_objective_for_plan(plan.id).is_some()
+                && !self.coverage_removal_safe(
+                    plan.source,
+                    self.defensive.records.get(&plan.source),
+                    &BTreeSet::from([p.unit_id]),
+                )
+            {
+                p.decision.role = Role::Hold;
+                p.decision.reason = Reason::FrontageSafety;
                 continue;
             }
             available.insert(index);
@@ -623,6 +653,27 @@ impl GameState {
             .iter()
             .filter(|p| p.status != Status::Removed)
             .count();
+        // A point operation cannot donate every individually replaceable member
+        // of a stack at once. Build one stable jointly safe subset before the
+        // existing coordinator estimates and admits local attack groups.
+        if self.point_objective_for_plan(plan.id).is_some() {
+            let mut donors = BTreeSet::new();
+            let candidates = available.iter().copied().collect::<Vec<_>>();
+            for index in candidates {
+                let id = execution.participants[index].unit_id;
+                donors.insert(id);
+                if !self.coverage_removal_safe(
+                    plan.source,
+                    self.defensive.records.get(&plan.source),
+                    &donors,
+                ) {
+                    donors.remove(&id);
+                    available.remove(&index);
+                    execution.participants[index].decision.reason = Reason::FrontageSafety;
+                }
+            }
+            steps.retain(|step| available.contains(&step.participant));
+        }
         execution.failed_contacts.extend(
             execution
                 .participants
@@ -694,6 +745,16 @@ impl GameState {
                 .map(|i| execution.participants[*i].unit_id)
                 .collect::<Vec<_>>();
             let primary = execution.participants[attack.primary].unit_id;
+            if self.point_objective_for_plan(plan.id).is_some()
+                && !self.coverage_removal_safe(
+                    plan.source,
+                    self.defensive.records.get(&plan.source),
+                    &ids.iter().copied().collect(),
+                )
+            {
+                execution.participants[attack.primary].decision.reason = Reason::FrontageSafety;
+                continue;
+            }
             let result = self.issue_attack_order(
                 &ids,
                 step.target,
@@ -733,6 +794,16 @@ impl GameState {
                 continue;
             }
             let p = &mut execution.participants[step.participant];
+            if self.point_objective_for_plan(plan.id).is_some()
+                && !self.coverage_removal_safe(
+                    plan.source,
+                    self.defensive.records.get(&plan.source),
+                    &BTreeSet::from([p.unit_id]),
+                )
+            {
+                p.decision.reason = Reason::FrontageSafety;
+                continue;
+            }
             if self.coordinate_has_hostile_occupant_for(p.unit_id, step.target) {
                 continue;
             }

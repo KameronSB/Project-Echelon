@@ -1,5 +1,18 @@
 # Architecture
 
+[Objective-driven Frontline Orders v1](objective-driven-frontline-orders-v1.md)
+adds optional point intent to an existing frontline source. Transactional commands,
+fixed targets, effective participant snapshots and retained holder duties live in
+`ech_sim`; existing defensive routing and offensive execution perform the work.
+The app owns only the draft, cached target label, marker and contextual controls.
+Operation progress remains separate from scenario victory.
+
+[Playable Opponent Encounter v1](playable-opponent-encounter-v1.md) adds a separate
+Northern Italy V2 scenario. Its recurring commander, objective interval and
+terminal outcome live in `ech_sim`; the app presents them and uses the existing
+fresh-session reset. The Italy sandbox and finite V3 regression scripts retain
+their own configuration.
+
 Current force representation and map gestures are described in [Three-level force presentation](force-presentation-v1.md). It supersedes the two-level overview and retired-HQ-double-click descriptions below. Tactical, local Formations and geographical Macro views share retained caches and preserve stable logical selection.
 
 [Formation Relocation and Deployment v1](formation-relocation-v1.md) adds a

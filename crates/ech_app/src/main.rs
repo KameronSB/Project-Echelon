@@ -13,6 +13,7 @@ mod defensive_encounter_probe;
 mod diagnostics;
 mod formation_overview_ui;
 mod frontline;
+mod frontline_objective;
 mod generated_mesh;
 mod geographic_labels;
 mod geographic_probe;
@@ -27,6 +28,8 @@ mod oob_panel;
 mod operational_ui;
 mod overview;
 mod picking;
+mod playable_encounter;
+mod playable_encounter_probe;
 mod product;
 mod reachability;
 mod readiness;
@@ -91,8 +94,10 @@ fn main() {
         .add_plugins(macro_overview_probe::MacroOverviewProbePlugin)
         .add_plugins(frontline::FrontLinePresentationPlugin)
         .add_plugins(offensive::OffensivePresentationPlugin)
+        .add_plugins(frontline_objective::FrontLineObjectivePlugin)
         .add_plugins(defensive::DefensivePresentationPlugin)
         .add_plugins(defensive_encounter_probe::DefensiveEncounterProbePlugin)
+        .add_plugins(playable_encounter::PlayableEncounterPlugin)
         .add_plugins(diagnostics::WorkDiagnosticsPlugin)
         .add_plugins(battle_probe::BattleProbePlugin)
         .add_plugins(timing_capture::TimingCapturePlugin)

@@ -98,6 +98,7 @@ pub(crate) enum ToolbarContext {
     FrontLineEditing,
     CombatSelection,
     OffensivePlan,
+    FrontLineObjective,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Resource)]
@@ -108,6 +109,7 @@ pub(crate) enum ActiveMapTool {
     Attack,
     FrontLineDraw,
     FrontLineEdit,
+    ObjectivePick,
     OffensiveDraw,
     OffensiveEdit,
     FallbackDraw,
@@ -228,13 +230,18 @@ fn toolbar_width(context: ToolbarContext) -> f32 {
         ToolbarContext::FormationSelection | ToolbarContext::GroupingSelection => {
             COMPACT_TOOLBAR_WIDTH
         }
-        ToolbarContext::OffensivePlan => OFFENSIVE_TOOLBAR_WIDTH,
+        ToolbarContext::OffensivePlan | ToolbarContext::FrontLineObjective => {
+            OFFENSIVE_TOOLBAR_WIDTH
+        }
         _ => TOOLBAR_WIDTH,
     }
 }
 
 const fn toolbar_height(context: ToolbarContext) -> f32 {
-    if matches!(context, ToolbarContext::OffensivePlan) {
+    if matches!(
+        context,
+        ToolbarContext::OffensivePlan | ToolbarContext::FrontLineObjective
+    ) {
         OFFENSIVE_TOOLBAR_HEIGHT
     } else if selection_context(context) {
         SELECTION_TOOLBAR_HEIGHT
@@ -270,6 +277,7 @@ pub(crate) enum ToolbarAction {
     CommitReserveFormation,
     FrontLine,
     OffensiveLine,
+    AddObjective,
     CautiousPosture,
     BalancedPosture,
     AggressivePosture,
@@ -312,7 +320,7 @@ pub(crate) enum ToolbarAction {
     CloseCombat,
 }
 
-const ACTIONS: [ToolbarAction; 50] = [
+const ACTIONS: [ToolbarAction; 51] = [
     ToolbarAction::Move,
     ToolbarAction::Attack,
     ToolbarAction::Halt,
@@ -324,6 +332,7 @@ const ACTIONS: [ToolbarAction; 50] = [
     ToolbarAction::CommitReserveFormation,
     ToolbarAction::FrontLine,
     ToolbarAction::OffensiveLine,
+    ToolbarAction::AddObjective,
     ToolbarAction::CautiousPosture,
     ToolbarAction::BalancedPosture,
     ToolbarAction::AggressivePosture,
@@ -495,6 +504,7 @@ impl ToolbarAction {
             Self::ResumeOffensive => "Resume",
             Self::CancelExecution => "Cancel Execution",
             Self::OffensiveLine => "Offensive Line",
+            Self::AddObjective => "Add objective",
             Self::EditOffensive => "Edit Objective",
             Self::DeleteOffensive => "Delete Objective",
             Self::CloseOffensive => "< Deselect",
@@ -602,6 +612,9 @@ impl ToolbarAction {
 
     const fn tooltip(self) -> &'static str {
         match self {
+            Self::AddObjective => {
+                "Attach a Hold or Capture and Hold objective to this formation frontline. Preview the exact target and explicitly confirm any ownership handoff."
+            }
             Self::Move => "Use explicit movement preview and move-only right-click orders.",
             Self::Attack => "Use explicit attack preview and attack-only right-click orders.",
             Self::Halt => {
@@ -970,7 +983,7 @@ fn toolbar_context_is_coherent(
         }
         ToolbarContext::FrontLineEditing => front_line.is_editing(),
         ToolbarContext::CombatSelection => combat.selected().is_some(),
-        ToolbarContext::OffensivePlan => true,
+        ToolbarContext::OffensivePlan | ToolbarContext::FrontLineObjective => true,
     }
 }
 
@@ -1050,20 +1063,29 @@ fn offensive_action_state(
                 ToolbarAction::EditOffensive | ToolbarAction::DeleteOffensive
             )
         );
-    let blocked = matches!(
-        action,
-        ToolbarAction::ExecuteOffensive | ToolbarAction::ResumeOffensive
-    ) && state.offensive_plan_status(plan.id)
-        != Some(ech_sim::OffensivePlanStatus::Ready);
+    let point_edit_blocked = action == ToolbarAction::EditOffensive
+        && state
+            .objective_for_source(plan.source)
+            .is_some_and(|objective| {
+                objective.phase != ech_sim::FrontLineObjectivePhase::Cleared
+                    && objective.offensive_plan == Some(plan.id)
+            });
+    let blocked = point_edit_blocked
+        || matches!(
+            action,
+            ToolbarAction::ExecuteOffensive | ToolbarAction::ResumeOffensive
+        ) && state.offensive_plan_status(plan.id) != Some(ech_sim::OffensivePlanStatus::Ready);
     (
         shown,
         shown && !blocked,
-        (shown && blocked).then(|| match state.offensive_plan_status(plan.id) {
+        (shown && blocked).then(|| if point_edit_blocked {
+            "Use Add objective, then Edit objective or Cancel objective before replacing this point task.".to_owned()
+        } else { match state.offensive_plan_status(plan.id) {
             Some(ech_sim::OffensivePlanStatus::Blocked(reason)) => {
                 crate::offensive::block_reason_text(reason)
             }
             _ => "The offensive objective is unavailable.".to_owned(),
-        }),
+        }}),
     )
 }
 
@@ -1102,6 +1124,7 @@ fn action_state(
         ) | (
             ToolbarContext::FrontLineSelection,
             ToolbarAction::OffensiveLine
+                | ToolbarAction::AddObjective
                 | ToolbarAction::EditFrontLine
                 | ToolbarAction::DeleteFrontLine
                 | ToolbarAction::DeselectFrontLine
@@ -1134,6 +1157,7 @@ fn action_state(
         return (false, false, None);
     }
     let disabled = match action {
+        ToolbarAction::AddObjective => crate::frontline_objective::player_source_for_context(simulation, formations, front_line).err(),
         ToolbarAction::Halt => (!units
             .units()
             .iter()
@@ -1167,6 +1191,9 @@ fn action_state(
             .and_then(|id| simulation.state().front_line_order(id))
             .map_or_else(|| Some("Create or select a source frontline first.".to_owned()), |line| {
                 if simulation.state().offensive_plan_for_source(line.id()).is_some() { None }
+                else if simulation.state().objective_for_source(line.id()).is_some_and(|objective| objective.phase != ech_sim::FrontLineObjectivePhase::Cleared) {
+                    Some("This frontline owns a point objective. Use Add objective, then Edit objective or Cancel objective before creating an Offensive Line.".to_owned())
+                }
                 else { simulation.state().offensive_source_eligibility(line.id(), line.owning_faction()).err().map(|e| e.to_string()) }
             }),
         ToolbarAction::FrontLine => formations.selected().map_or_else(
@@ -1418,7 +1445,10 @@ fn update_toolbar_nodes(
     if let Ok((mut visibility, mut node)) = roots.single_mut() {
         node.width = px(toolbar_width(toolbar.context));
         node.height = px(toolbar_height(toolbar.context));
-        *visibility = if toolbar.context == ToolbarContext::Hidden {
+        *visibility = if matches!(
+            toolbar.context,
+            ToolbarContext::Hidden | ToolbarContext::FrontLineObjective
+        ) {
             Visibility::Hidden
         } else {
             Visibility::Visible
@@ -1513,6 +1543,7 @@ fn update_toolbar_nodes(
             ToolbarContext::GroupingSelection => "GROUP SELECTED SOURCES",
             ToolbarContext::FrontLineSelection => "FRONTLINE COMMANDS",
             ToolbarContext::OffensivePlan => "OFFENSIVE / ENEMY HANDLING",
+            ToolbarContext::FrontLineObjective => "FRONTLINE OBJECTIVE",
             ToolbarContext::FrontLineDrawing => {
                 "Draw along a valid territorial boundary. Release to finish. Enter confirms. Escape cancels."
             }
@@ -1672,6 +1703,7 @@ fn handle_toolbar_buttons(
     mut feedback: ResMut<crate::selection::ContextualOrderFeedback>,
     mut offensive: Option<ResMut<crate::offensive::OffensiveTool>>,
     outcome: Res<CommandOutcome>,
+    mut objective: Option<ResMut<crate::frontline_objective::ObjectiveTool>>,
 ) {
     if outcome.is_changed()
         && let Some(CommandResult::FrontLineOrder(FrontLineCommandResult::Created {
@@ -1750,8 +1782,13 @@ fn handle_toolbar_buttons(
             continue;
         }
         if !state.enabled {
-            if matches!(action, ToolbarAction::CreateCorps | ToolbarAction::FormArmy)
-                && let Some(reason) = &state.disabled_reason
+            if matches!(
+                action,
+                ToolbarAction::CreateCorps
+                    | ToolbarAction::FormArmy
+                    | ToolbarAction::OffensiveLine
+                    | ToolbarAction::EditOffensive
+            ) && let Some(reason) = &state.disabled_reason
             {
                 feedback.set(reason.clone());
             }
@@ -1766,6 +1803,29 @@ fn handle_toolbar_buttons(
             formations.selected()
         );
         match action {
+            ToolbarAction::AddObjective => {
+                match crate::frontline_objective::player_source_for_context(
+                    &simulation,
+                    &formations,
+                    &front_line,
+                ) {
+                    Ok(source) => {
+                        if let Some(tool) = objective.as_deref_mut() {
+                            tool.open(simulation.state(), source);
+                            units.clear_units();
+                            inspector.focus_formation();
+                            combat.close();
+                            toolbar.activate(ToolbarContext::FrontLineObjective);
+                            *input_mode = if tool.drawing {
+                                ActiveMapTool::ObjectivePick
+                            } else {
+                                ActiveMapTool::None
+                            };
+                        }
+                    }
+                    Err(reason) => feedback.set(reason),
+                }
+            }
             ToolbarAction::HighlightAll
             | ToolbarAction::HighlightHold
             | ToolbarAction::HighlightAttack
@@ -3588,6 +3648,59 @@ mod tests {
                 .0
             );
         }
+    }
+
+    #[test]
+    fn objective_hold_requires_explicit_point_edit_before_legacy_offensive_line() {
+        let mut demo = ech_sim::build_objective_encounter(
+            ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration())
+                .unwrap(),
+        )
+        .unwrap();
+        let preview = demo
+            .state
+            .preview_frontline_objective(ech_sim::FrontLineObjectiveRequest {
+                issuing_faction: ech_sim::FactionId::SideA,
+                source: demo.player_source,
+                execution_source: None,
+                objective: ech_sim::FrontLineObjectiveSpec {
+                    target: demo.hold_target,
+                    ..Default::default()
+                },
+                relocation_handoffs: Vec::new(),
+                offensive_handoff: None,
+            })
+            .unwrap();
+        demo.state
+            .apply_faction_command(
+                ech_sim::FactionId::SideA,
+                &GameCommand::SetFrontLineObjective {
+                    preview: Box::new(preview),
+                },
+            )
+            .unwrap();
+        let simulation = SimulationResource::for_player(demo.state, ech_sim::FactionId::SideA);
+        let mut formations = FormationSelection::default();
+        formations.select(demo.player_formation);
+        let mut line = FrontLineToolState::default();
+        line.select_order(Some(demo.player_source));
+        let before = simulation.state().clone();
+        let (visible, enabled, reason) = action_state(
+            ToolbarAction::OffensiveLine,
+            ToolbarContext::FrontLineSelection,
+            &simulation,
+            &MapSelection::default(),
+            &formations,
+            &line,
+        );
+        assert!(visible);
+        assert!(!enabled);
+        assert!(
+            reason
+                .unwrap()
+                .contains("Edit objective or Cancel objective")
+        );
+        assert_eq!(simulation.state(), &before);
     }
 
     #[test]

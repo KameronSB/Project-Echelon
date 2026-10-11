@@ -61,7 +61,8 @@ impl GameState {
         source: FrontLineOrderId,
         unit: UnitId,
     ) -> bool {
-        !self.fallback_holds_unit(source, unit)
+        !self.objective_holds_unit(source, unit)
+            && !self.fallback_holds_unit(source, unit)
             && !self.defensive_manual(unit)
             && self.front_line_order(source).is_some_and(|line| {
                 self.reserve_authority_permits(line.commanding_formation(), unit)

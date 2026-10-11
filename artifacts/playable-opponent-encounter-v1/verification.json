@@ -1,0 +1,432 @@
+{
+  "required_final_source": [
+    {
+      "command": [
+        "cargo",
+        "fmt",
+        "--all",
+        "--",
+        "--check"
+      ],
+      "exit_code": 0,
+      "seconds": 2.223953300001085,
+      "log": "target/playable-opponent/checks/delivery/00.log"
+    },
+    {
+      "command": [
+        "rustfmt",
+        "--edition",
+        "2024",
+        "--check",
+        "E:\\Project-Echelon\\crates\\ech_app\\src\\frontline_authoring_tests.rs",
+        "E:\\Project-Echelon\\crates\\ech_app\\src\\frontline_integrity_tests.rs",
+        "E:\\Project-Echelon\\crates\\ech_app\\src\\hierarchy_toolbar_tests.rs",
+        "E:\\Project-Echelon\\crates\\ech_app\\src\\offensive_authoring_tests.rs",
+        "E:\\Project-Echelon\\crates\\ech_app\\src\\offensive_observability_tests.rs",
+        "E:\\Project-Echelon\\crates\\ech_app\\src\\toolbar_grouping_tests.rs",
+        "E:\\Project-Echelon\\crates\\ech_app\\src\\toolbar_icon_tests.rs",
+        "E:\\Project-Echelon\\crates\\ech_sim\\src\\state\\army_partition_tests.rs",
+        "E:\\Project-Echelon\\crates\\ech_sim\\src\\state\\cohesion_tests.rs",
+        "E:\\Project-Echelon\\crates\\ech_sim\\src\\state\\command_v13_tests.rs",
+        "E:\\Project-Echelon\\crates\\ech_sim\\src\\state\\defensive_tests.rs",
+        "E:\\Project-Echelon\\crates\\ech_sim\\src\\state\\enemy_handling_tests.rs",
+        "E:\\Project-Echelon\\crates\\ech_sim\\src\\state\\fallback_tests.rs",
+        "E:\\Project-Echelon\\crates\\ech_sim\\src\\state\\fallback_v12_tests.rs",
+        "E:\\Project-Echelon\\crates\\ech_sim\\src\\state\\first_playable_battle_tests.rs",
+        "E:\\Project-Echelon\\crates\\ech_sim\\src\\state\\formation_reserve_tests.rs",
+        "E:\\Project-Echelon\\crates\\ech_sim\\src\\state\\frontage_completion_tests.rs",
+        "E:\\Project-Echelon\\crates\\ech_sim\\src\\state\\frontage_topology_tests.rs",
+        "E:\\Project-Echelon\\crates\\ech_sim\\src\\state\\headquarters_stabilisation_tests.rs",
+        "E:\\Project-Echelon\\crates\\ech_sim\\src\\state\\offensive_attack_override_tests.rs",
+        "E:\\Project-Echelon\\crates\\ech_sim\\src\\state\\offensive_breakthrough_tests.rs",
+        "E:\\Project-Echelon\\crates\\ech_sim\\src\\state\\offensive_execution_tests.rs",
+        "E:\\Project-Echelon\\crates\\ech_sim\\src\\state\\offensive_locality_tests.rs",
+        "E:\\Project-Echelon\\crates\\ech_sim\\src\\state\\offensive_observation_tests.rs",
+        "E:\\Project-Echelon\\crates\\ech_sim\\src\\state\\offensive_performance_tests.rs",
+        "E:\\Project-Echelon\\crates\\ech_sim\\src\\state\\offensive_planner_tests.rs",
+        "E:\\Project-Echelon\\crates\\ech_sim\\src\\state\\offensive_reserve_tests.rs",
+        "E:\\Project-Echelon\\crates\\ech_sim\\src\\state\\offensive_v3_sustained_tests.rs",
+        "E:\\Project-Echelon\\crates\\ech_sim\\src\\state\\operational_ownership_tests.rs",
+        "E:\\Project-Echelon\\crates\\ech_sim\\src\\state\\physical_frontage_tests.rs",
+        "E:\\Project-Echelon\\crates\\ech_sim\\src\\state\\unit_duty_tests.rs"
+      ],
+      "exit_code": 0,
+      "seconds": 0.2857149000010395,
+      "log": "target/playable-opponent/checks/delivery/01.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "check",
+        "--workspace",
+        "--all-targets"
+      ],
+      "exit_code": 0,
+      "seconds": 3.1779127000008884,
+      "log": "target/playable-opponent/checks/delivery/02.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "clippy",
+        "--workspace",
+        "--all-targets",
+        "--all-features",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit_code": 0,
+      "seconds": 0.9042568000004394,
+      "log": "target/playable-opponent/checks/delivery/03.log"
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--workspace",
+        "--all-targets"
+      ],
+      "exit_code": 0,
+      "seconds": 33.964843499999915,
+      "log": "target/playable-opponent/checks/delivery/04.log",
+      "tests": {
+        "passed": 1301,
+        "failed": 0,
+        "ignored": 3
+      }
+    }
+  ],
+  "focused_and_build": [
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "ech_sim",
+        "playable",
+        "--",
+        "--nocapture"
+      ],
+      "exit_code": 0,
+      "seconds": 1.281684999999925,
+      "log": "target/playable-opponent/checks/05.log",
+      "tests": {
+        "passed": 15,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "ech_app",
+        "playable",
+        "--",
+        "--nocapture"
+      ],
+      "exit_code": 0,
+      "seconds": 15.568325500000356,
+      "log": "target/playable-opponent/checks/06.log",
+      "tests": {
+        "passed": 5,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "ech_sim",
+        "relocation",
+        "--",
+        "--nocapture"
+      ],
+      "exit_code": 0,
+      "seconds": 1.3439366000002337,
+      "log": "target/playable-opponent/checks/07.log",
+      "tests": {
+        "passed": 26,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "ech_app",
+        "relocation",
+        "--",
+        "--nocapture"
+      ],
+      "exit_code": 0,
+      "seconds": 1.2422143000003416,
+      "log": "target/playable-opponent/checks/08.log",
+      "tests": {
+        "passed": 9,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "ech_sim",
+        "group_",
+        "--",
+        "--nocapture"
+      ],
+      "exit_code": 0,
+      "seconds": 0.8649753999998211,
+      "log": "target/playable-opponent/checks/09.log",
+      "tests": {
+        "passed": 15,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "ech_app",
+        "selection",
+        "--",
+        "--nocapture"
+      ],
+      "exit_code": 0,
+      "seconds": 1.6018917000001238,
+      "log": "target/playable-opponent/checks/10.log",
+      "tests": {
+        "passed": 90,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "ech_app",
+        "hierarchy",
+        "--",
+        "--nocapture"
+      ],
+      "exit_code": 0,
+      "seconds": 1.7579760999997234,
+      "log": "target/playable-opponent/checks/11.log",
+      "tests": {
+        "passed": 13,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "ech_sim",
+        "membership",
+        "--",
+        "--nocapture"
+      ],
+      "exit_code": 0,
+      "seconds": 0.8974064999983966,
+      "log": "target/playable-opponent/checks/12.log",
+      "tests": {
+        "passed": 7,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "ech_sim",
+        "supersession",
+        "--",
+        "--nocapture"
+      ],
+      "exit_code": 0,
+      "seconds": 0.7995334000006551,
+      "log": "target/playable-opponent/checks/13.log",
+      "tests": {
+        "passed": 3,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "ech_sim",
+        "command_v13",
+        "--",
+        "--nocapture"
+      ],
+      "exit_code": 0,
+      "seconds": 1.522337399999742,
+      "log": "target/playable-opponent/checks/14.log",
+      "tests": {
+        "passed": 16,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "ech_app",
+        "macro",
+        "--",
+        "--nocapture"
+      ],
+      "exit_code": 0,
+      "seconds": 1.4285467999998218,
+      "log": "target/playable-opponent/checks/15.log",
+      "tests": {
+        "passed": 30,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "ech_app",
+        "overview",
+        "--",
+        "--nocapture"
+      ],
+      "exit_code": 0,
+      "seconds": 1.467479099999764,
+      "log": "target/playable-opponent/checks/16.log",
+      "tests": {
+        "passed": 22,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "ech_sim",
+        "defensive_encounter_italy_v3",
+        "--",
+        "--ignored",
+        "--nocapture"
+      ],
+      "exit_code": 0,
+      "seconds": 3.5895223999996233,
+      "log": "target/playable-opponent/checks/17.log",
+      "tests": {
+        "passed": 2,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "ech_app",
+        "defensive_encounter",
+        "--",
+        "--nocapture"
+      ],
+      "exit_code": 0,
+      "seconds": 1.9073668999990332,
+      "log": "target/playable-opponent/checks/18.log",
+      "tests": {
+        "passed": 4,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    {
+      "command": [
+        "cargo",
+        "test",
+        "-p",
+        "ech_app",
+        "defence_",
+        "--",
+        "--nocapture"
+      ],
+      "exit_code": 0,
+      "seconds": 1.749599800001306,
+      "log": "target/playable-opponent/checks/19.log",
+      "tests": {
+        "passed": 7,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    {
+      "command": [
+        "cargo",
+        "build",
+        "-p",
+        "ech_app"
+      ],
+      "exit_code": 0,
+      "seconds": 0.8662798000004841,
+      "log": "target/playable-opponent/checks/20.log"
+    },
+    {
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "exit_code": 0,
+      "seconds": 0.07957829999941168,
+      "log": "target/playable-opponent/checks/21.log"
+    }
+  ],
+  "include_file_count": 31,
+  "authoritative_source_test_limit": "Three existing external V3 asset tests ignored by the full suite; two defensive encounter tests run explicitly below.",
+  "source_sha256": {
+    "crates/ech_app/src/clock.rs": "9637a2111c3492327f63aa762885159f6e89126837e9c8064896d3b1e1089cc3",
+    "crates/ech_app/src/diagnostics.rs": "82eac510d3fdac39bc7b829030eee419d395f4a4aacf87a1dce3990b77e63408",
+    "crates/ech_app/src/main.rs": "c2c9e10be6d6e6d8f86b93f073b195476eb985ac4186716750968006f5488a07",
+    "crates/ech_app/src/playable_encounter.rs": "14528e9679f411d4fcc18c94044b45c7b1d5395c343d036ec596f05fdfa0317f",
+    "crates/ech_app/src/playable_encounter_probe.rs": "961203b2c91665a7ecbb8b79ca77dce1ea5bf0f22a3099b20be20540b7b67489",
+    "crates/ech_app/src/session.rs": "0d9b6c265e65c3b13fbdd7bd7d31bdeda561ef13b440c809c5188c0397878b1f",
+    "crates/ech_app/src/simulation.rs": "25b70a1a7df850e0d781e17f574f93642e9be609efbfc97b11e3710b051e97ff",
+    "crates/ech_core/src/lib.rs": "16bb9923e72758a165c11680c492ca9851a22050c16c8b676b489cf9992a0c04",
+    "crates/ech_mapgen/src/main.rs": "f05c550cc490ddf4b286eda10a648e473a2940214ad6e84b489b984835f62c35",
+    "crates/ech_sim/examples/playable_encounter.rs": "2be45bf592c943506715575e10abf38eb3bbcc46f5568bcc8b7d4f9f6308cceb",
+    "crates/ech_sim/src/clock.rs": "050903123db6709095b2ad2829ab6f649fcb141bbfdee80c7c51837161ae0207",
+    "crates/ech_sim/src/diagnostics.rs": "7ca5e76cb6ff66be6d966d74c6f00ac48c8b3c5f8068ed7903afe44de7f8b9f4",
+    "crates/ech_sim/src/lib.rs": "f42a503b829e2d5bab2ed3c6228e8820f1fefc63853bcd18eb6ece7854306c62",
+    "crates/ech_sim/src/orders.rs": "d5a842533e9c4ecf4c41c50be9cd0950ec7c0861633014c2a670615bd603995d",
+    "crates/ech_sim/src/playable_encounter/tests.rs": "9be873478ab3550bb29a5ac0f265d2e17967022a40d061e1367b7041b2ee5e36",
+    "crates/ech_sim/src/playable_encounter.rs": "dfff3be4f2304954856a92d28f628949f286303f5c560caa4ea986e8692a6247",
+    "crates/ech_sim/src/scenario.rs": "425c05b44b983e3d5652c895502449eae5a43ec5306d0292698231b97e228041",
+    "crates/ech_sim/src/state.rs": "9fdd668dd71e3150d4dcddb5625cf2fa047caf45ae87ffac6a0b6e4cecddd692",
+    "crates/ech_sim/tests/playable_encounter_contract.rs": "8ac2c9979be3c2b8ed3b423b0ea885a918b09867e7a92287b0f2dd60dded1bbc"
+  }
+}

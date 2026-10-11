@@ -1,0 +1,84 @@
+[
+  {
+    "label": "build-examples",
+    "command": [
+      "cargo",
+      "build",
+      "-p",
+      "ech_sim",
+      "--example",
+      "playable_encounter",
+      "--example",
+      "defensive_encounter"
+    ],
+    "exit_code": 0,
+    "wall_seconds": 5.7200047000005725
+  },
+  {
+    "label": "comparable",
+    "command": [
+      "target/debug/examples/playable_encounter.exe",
+      "--output=target/playable-opponent/final/comparable"
+    ],
+    "exit_code": 0,
+    "wall_seconds": 2.7463901999999507
+  },
+  {
+    "label": "fortified",
+    "command": [
+      "target/debug/examples/playable_encounter.exe",
+      "--case=fortified",
+      "--output=target/playable-opponent/final/fortified"
+    ],
+    "exit_code": 0,
+    "wall_seconds": 5.470531799999662
+  },
+  {
+    "label": "v3-adequate",
+    "command": [
+      "target/debug/examples/defensive_encounter.exe",
+      "--case=adequate",
+      "--ticks=600",
+      "--map=map-generation/output/northern-italy-v3",
+      "--output=target/playable-opponent/final/v3/adequate.csv"
+    ],
+    "exit_code": 0,
+    "wall_seconds": 3.2660958000014944
+  },
+  {
+    "label": "v3-gap",
+    "command": [
+      "target/debug/examples/defensive_encounter.exe",
+      "--case=gap",
+      "--ticks=600",
+      "--map=map-generation/output/northern-italy-v3",
+      "--output=target/playable-opponent/final/v3/gap.csv"
+    ],
+    "exit_code": 0,
+    "wall_seconds": 3.6211600999995426
+  },
+  {
+    "label": "v3-overextended",
+    "command": [
+      "target/debug/examples/defensive_encounter.exe",
+      "--case=overextended",
+      "--ticks=600",
+      "--map=map-generation/output/northern-italy-v3",
+      "--output=target/playable-opponent/final/v3/overextended.csv"
+    ],
+    "exit_code": 0,
+    "wall_seconds": 2.8044707999997627
+  },
+  {
+    "label": "compare-v3",
+    "command": [
+      "python",
+      "tools/analyse_defensive_encounter.py",
+      "target/playable-opponent/baseline",
+      "target/playable-opponent/final/v3",
+      "--output=target/playable-opponent/final/v3-comparison.json"
+    ],
+    "exit_code": 0,
+    "wall_seconds": 0.44869650000146066
+  }
+]

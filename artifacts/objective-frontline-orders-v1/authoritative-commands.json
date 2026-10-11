@@ -1,0 +1,90 @@
+[
+  {
+    "label": "objectives",
+    "command": [
+      "E:\\Project-Echelon\\target\\debug\\examples\\frontline_objectives.exe",
+      "--ticks=600",
+      "--case=all",
+      "--output=E:\\Project-Echelon\\target\\objective-frontline\\fresh-authoritative-final-4\\objectives"
+    ],
+    "exit_code": 0,
+    "wall_seconds": 14.581430100000034,
+    "log": "target/objective-frontline/fresh-authoritative-final-4/objectives.log"
+  },
+  {
+    "label": "playable",
+    "command": [
+      "E:\\Project-Echelon\\target\\debug\\examples\\playable_encounter.exe",
+      "--ticks=600",
+      "--case=all",
+      "--output=E:\\Project-Echelon\\target\\objective-frontline\\fresh-authoritative-final-4\\playable"
+    ],
+    "exit_code": 0,
+    "wall_seconds": 2.0791681999999128,
+    "log": "target/objective-frontline/fresh-authoritative-final-4/playable.log"
+  },
+  {
+    "label": "playable-fortified",
+    "command": [
+      "E:\\Project-Echelon\\target\\debug\\examples\\playable_encounter.exe",
+      "--ticks=600",
+      "--case=fortified",
+      "--output=E:\\Project-Echelon\\target\\objective-frontline\\fresh-authoritative-final-4\\playable-fortified"
+    ],
+    "exit_code": 0,
+    "wall_seconds": 4.036063599999579,
+    "log": "target/objective-frontline/fresh-authoritative-final-4/playable-fortified.log"
+  },
+  {
+    "label": "v3-adequate",
+    "command": [
+      "E:\\Project-Echelon\\target\\debug\\examples\\defensive_encounter.exe",
+      "--case=adequate",
+      "--ticks=600",
+      "--map=map-generation/output/northern-italy-v3",
+      "--output=E:\\Project-Echelon\\target\\objective-frontline\\fresh-authoritative-final-4\\v3\\adequate.csv"
+    ],
+    "exit_code": 0,
+    "wall_seconds": 2.5307033999997657,
+    "log": "target/objective-frontline/fresh-authoritative-final-4/v3-adequate.log"
+  },
+  {
+    "label": "v3-gap",
+    "command": [
+      "E:\\Project-Echelon\\target\\debug\\examples\\defensive_encounter.exe",
+      "--case=gap",
+      "--ticks=600",
+      "--map=map-generation/output/northern-italy-v3",
+      "--output=E:\\Project-Echelon\\target\\objective-frontline\\fresh-authoritative-final-4\\v3\\gap.csv"
+    ],
+    "exit_code": 0,
+    "wall_seconds": 2.0528550999997606,
+    "log": "target/objective-frontline/fresh-authoritative-final-4/v3-gap.log"
+  },
+  {
+    "label": "v3-overextended",
+    "command": [
+      "E:\\Project-Echelon\\target\\debug\\examples\\defensive_encounter.exe",
+      "--case=overextended",
+      "--ticks=600",
+      "--map=map-generation/output/northern-italy-v3",
+      "--output=E:\\Project-Echelon\\target\\objective-frontline\\fresh-authoritative-final-4\\v3\\overextended.csv"
+    ],
+    "exit_code": 0,
+    "wall_seconds": 2.0729325000002063,
+    "log": "target/objective-frontline/fresh-authoritative-final-4/v3-overextended.log"
+  },
+  {
+    "label": "analyse-v3",
+    "command": [
+      "python",
+      "tools/analyse_defensive_encounter.py",
+      "artifacts/defensive-encounter-v1/after",
+      "E:\\Project-Echelon\\target\\objective-frontline\\fresh-authoritative-final-4\\v3",
+      "--output=E:\\Project-Echelon\\target\\objective-frontline\\fresh-authoritative-final-4\\v3-comparison.json"
+    ],
+    "exit_code": 0,
+    "wall_seconds": 0.22079500000018015,
+    "log": "target/objective-frontline/fresh-authoritative-final-4/analyse-v3.log"
+  }
+]

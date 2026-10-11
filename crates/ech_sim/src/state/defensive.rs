@@ -220,7 +220,8 @@ impl GameState {
     }
 
     pub(super) fn defensive_holds_unit(&self, source: FrontLineOrderId, unit: UnitId) -> bool {
-        self.coherent_reserve_holds(unit)
+        self.objective_holds_unit(source, unit)
+            || self.coherent_reserve_holds(unit)
             || self.fallback_holds_unit(source, unit)
             || self.defensive.records.get(&source).is_some_and(|r| {
                 !r.suspended
@@ -250,6 +251,17 @@ impl GameState {
     }
 
     pub(super) fn defensive_available(&self, record: &DefensiveOperation, unit: UnitId) -> bool {
+        !self.objective_holds_unit(record.source, unit)
+            && self.defensive_available_for_objective(record, unit)
+    }
+
+    /// Shared defensive eligibility. The objective allocator may retain its own
+    /// hold duty; ordinary reserves and responses must yield to that duty.
+    pub(super) fn defensive_available_for_objective(
+        &self,
+        record: &DefensiveOperation,
+        unit: UnitId,
+    ) -> bool {
         self.reserve_authority_permits(record.owner, unit)
             && (!self.fallback_holds_unit(record.source, unit)
                 || self
@@ -300,7 +312,33 @@ impl GameState {
         target: MicroHexCoord,
         horizon_ticks: u32,
     ) -> bool {
-        if !self.defensive_available(record, unit) {
+        self.defensive_move_with_source(
+            record,
+            unit,
+            target,
+            horizon_ticks,
+            MovementPlanSource::DefensiveResponse {
+                source: record.source,
+            },
+        )
+    }
+
+    /// The existing friendly-only movement admission with explicit provenance.
+    /// A point objective changes ownership, never route or movement rules.
+    pub(super) fn defensive_move_with_source(
+        &mut self,
+        record: &DefensiveOperation,
+        unit: UnitId,
+        target: MicroHexCoord,
+        horizon_ticks: u32,
+        source: MovementPlanSource,
+    ) -> bool {
+        let eligible = if matches!(source, MovementPlanSource::ObjectiveHold { .. }) {
+            self.defensive_available_for_objective(record, unit)
+        } else {
+            self.defensive_available(record, unit)
+        };
+        if !eligible {
             return false;
         }
         let Some(position) = self.unit(unit).map(Unit::position) else {
@@ -312,12 +350,7 @@ impl GameState {
             return true;
         }
         if self.orders.get(&unit).is_some_and(|o| {
-            o.status().is_active()
-                && o.source()
-                    == (MovementPlanSource::DefensiveResponse {
-                        source: record.source,
-                    })
-                && o.destination() == Some(target)
+            o.status().is_active() && o.source() == source && o.destination() == Some(target)
         }) {
             return true;
         }
@@ -344,9 +377,7 @@ impl GameState {
                 self.clock.elapsed(),
                 revision,
                 UnitEntryCause::FrontlineDeployment,
-                MovementPlanSource::DefensiveResponse {
-                    source: record.source,
-                },
+                source,
             ),
         );
         self.active_movement_order_ids.insert(unit);
@@ -508,6 +539,7 @@ impl GameState {
                 // is itself emergency coverage work, ahead of ordinary staging.
                 self.repair_critical_continuity(&mut record, &topology);
                 self.repair_frontage_coverage(&mut record, now);
+                self.reinforce_frontline_objective(&mut record, &topology, now);
                 self.select_defensive_reserves(&mut record, &topology, now);
                 self.respond_defensively(&mut record, &topology, now);
                 self.consider_automatic_fallback(&record, &topology, now);
@@ -574,6 +606,10 @@ impl GameState {
             .chain(record.participants.iter().copied())
             .collect::<BTreeSet<_>>();
         DefensiveInputs {
+            objective_revision: self
+                .objective_for_source(record.source)
+                .filter(|objective| objective.phase != crate::FrontLineObjectivePhase::Cleared)
+                .map(|objective| (objective.revision, objective.phase)),
             formation_reserves: self.reserve_input_revisions(record.participants.iter().copied()),
             deployment_revision: self
                 .front_line_order(record.source)
@@ -696,6 +732,11 @@ impl GameState {
                     .map(|tick| tick.saturating_add(rules.loss_memory_ticks)),
             )
             .chain([record.replenish_after])
+            .chain(
+                self.objective_for_source(record.source)
+                    .filter(|objective| objective.phase == crate::FrontLineObjectivePhase::Holding)
+                    .map(|objective| objective.next_hold_decision),
+            )
             .filter(|tick| *tick > now)
             .min();
         if let Some(tick) = next {
