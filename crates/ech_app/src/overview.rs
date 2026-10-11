@@ -209,9 +209,12 @@ fn setup(
                 width: px(238),
                 padding: UiRect::all(px(8)),
                 flex_direction: FlexDirection::Column,
+                overflow: Overflow::scroll_y(),
                 ..default()
             },
             TerrainPanel,
+            crate::hud::HudPanel::TerrainLegend,
+            ScrollPosition::default(),
             GlobalZIndex(crate::ui_theme::PERSISTENT_PANEL_Z),
             BackgroundColor(theme.panel_background),
             crate::ui_theme::UiPointerSurface,
@@ -240,6 +243,7 @@ fn setup(
                 root.spawn((Node {
                     column_gap: px(8),
                     align_items: AlignItems::Center,
+                    flex_shrink: 0.,
                     ..default()
                 },))
                     .with_children(|row| {
@@ -325,9 +329,13 @@ fn update(
 }
 
 fn panels(
+    hud: Option<Res<crate::hud::HudLayout>>,
     front: Res<crate::frontline::FrontLineToolState>,
     mut panels: Query<&mut Visibility, With<TerrainPanel>>,
 ) {
+    if hud.is_some() {
+        return;
+    }
     for mut panel in &mut panels {
         *panel = if front.selected_order().is_some() {
             Visibility::Hidden

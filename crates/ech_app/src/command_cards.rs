@@ -31,7 +31,8 @@ impl Plugin for CorpsCommandCardsPlugin {
                     update_command_card_pointer_capture,
                 )
                     .chain()
-                    .before(crate::clock::GameplayCommandCollection::Toolbar),
+                    .before(crate::clock::GameplayCommandCollection::Toolbar)
+                    .before(crate::hud::HudApplied),
             );
     }
 }
@@ -52,6 +53,17 @@ struct CorpsCommandCardTrack;
 
 #[derive(Clone, Copy, Component, Debug, Eq, PartialEq)]
 struct CorpsCommandCard(FormationId);
+#[derive(Component, Clone, Copy)]
+enum CardPage {
+    Previous,
+    Next,
+}
+
+impl CorpsCommandCardCache {
+    pub(crate) fn count(&self) -> usize {
+        self.cards.len()
+    }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct CorpsCommandCardModel {
@@ -62,12 +74,15 @@ struct CorpsCommandCardModel {
 }
 
 #[derive(Default, Resource)]
-struct CorpsCommandCardCache {
+pub(crate) struct CorpsCommandCardCache {
     oob_structure_revision: u64,
     operational_revision: u64,
     initialized: bool,
     cards: Vec<CorpsCommandCardModel>,
     selection_revision: u64,
+    page: usize,
+    displayed_page: usize,
+    displayed_width: f32,
     #[cfg(test)]
     rebuild_count: u64,
 }
@@ -87,8 +102,8 @@ impl CardRect {
     }
 }
 
-fn setup_command_card_track(mut commands: Commands) {
-    commands.spawn((
+fn setup_command_card_track(mut commands: Commands, hud: Option<Res<crate::hud::HudLayout>>) {
+    let mut root = commands.spawn((
         Name::new("Created command formations"),
         CorpsCommandCardTrack,
         GlobalZIndex(crate::ui_theme::PERSISTENT_PANEL_Z),
@@ -104,6 +119,12 @@ fn setup_command_card_track(mut commands: Commands) {
         },
         Visibility::Hidden,
     ));
+    if hud.is_some() {
+        root.insert((
+            crate::hud::HudPanel::CommandCards,
+            crate::ui_theme::UiPointerSurface,
+        ));
+    }
 }
 
 fn runtime_corps_cards(simulation: &SimulationResource) -> Vec<CorpsCommandCardModel> {
@@ -134,19 +155,35 @@ fn runtime_corps_cards(simulation: &SimulationResource) -> Vec<CorpsCommandCardM
         .collect()
 }
 
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn rebuild_command_cards(
     mut commands: Commands,
+    hud: Option<Res<crate::hud::HudLayout>>,
+    navigation: Query<(&Interaction, &CardPage), Changed<Interaction>>,
     simulation: Res<SimulationResource>,
     theme: Res<crate::ui_theme::OperationalUiTheme>,
     mut cache: ResMut<CorpsCommandCardCache>,
     mut track: Query<(Entity, &mut Node, &mut Visibility), With<CorpsCommandCardTrack>>,
-    cards: Query<Entity, With<CorpsCommandCard>>,
+    cards: Query<Entity, Or<(With<CorpsCommandCard>, With<CardPage>)>>,
 ) {
+    for (interaction, action) in &navigation {
+        if *interaction == Interaction::Pressed {
+            match action {
+                CardPage::Previous => cache.page = cache.page.saturating_sub(1),
+                CardPage::Next => {
+                    cache.page = (cache.page + 1).min(cache.cards.len().saturating_sub(1) / 2)
+                }
+            }
+        }
+    }
+    let display_width = hud.as_ref().map_or(380., |h| h.dock_width());
     let oob_structure_revision = simulation.state().oob_structure_revision();
     let operational_revision = simulation.state().operational_membership_revision();
     if cache.initialized
         && cache.oob_structure_revision == oob_structure_revision
         && cache.operational_revision == operational_revision
+        && cache.displayed_page == cache.page
+        && cache.displayed_width == display_width
     {
         return;
     }
@@ -156,7 +193,15 @@ fn rebuild_command_cards(
     for entity in &cards {
         commands.entity(entity).despawn();
     }
-    cache.cards = runtime_corps_cards(&simulation);
+    if !cache.initialized
+        || cache.oob_structure_revision != oob_structure_revision
+        || cache.operational_revision != operational_revision
+    {
+        cache.cards = runtime_corps_cards(&simulation);
+    }
+    cache.page = cache.page.min(cache.cards.len().saturating_sub(1) / 2);
+    cache.displayed_page = cache.page;
+    cache.displayed_width = display_width;
     cache.oob_structure_revision = oob_structure_revision;
     cache.operational_revision = operational_revision;
     cache.initialized = true;
@@ -174,8 +219,19 @@ fn rebuild_command_cards(
     } else {
         Visibility::Visible
     };
+    if hud.is_some() {
+        node.flex_wrap = FlexWrap::Wrap;
+        node.row_gap = px(4);
+        node.padding = UiRect::all(px(4));
+        node.overflow = Overflow::clip();
+    }
     commands.entity(track_entity).with_children(|track| {
-        for model in &cache.cards {
+        let (first, end) = if hud.is_some() {
+            (cache.page * 2, (cache.page * 2 + 2).min(cache.cards.len()))
+        } else {
+            (0, cache.cards.len())
+        };
+        for (index, model) in cache.cards[first..end].iter().enumerate() {
             track
                 .spawn((
                     Name::new(format!("{} command card", model.label)),
@@ -183,8 +239,24 @@ fn rebuild_command_cards(
                     crate::ui_theme::UiPointerSurface,
                     Button,
                     Node {
-                        width: px(CARD_WIDTH),
-                        height: px(CARD_HEIGHT),
+                        position_type: if hud.is_some() {
+                            PositionType::Absolute
+                        } else {
+                            PositionType::Relative
+                        },
+                        left: if hud.is_some() {
+                            px(4. + index as f32 * ((display_width - 16.) / 2. + 8.))
+                        } else {
+                            Val::Auto
+                        },
+                        top: if hud.is_some() { px(4.) } else { Val::Auto },
+                        width: px(if hud.is_some() {
+                            (display_width - 16.) / 2.
+                        } else {
+                            CARD_WIDTH
+                        }),
+                        height: px(if hud.is_some() { 52. } else { CARD_HEIGHT }),
+                        flex_shrink: 0.,
                         padding: UiRect::all(px(7.0)),
                         align_items: AlignItems::Center,
                         justify_content: JustifyContent::Center,
@@ -193,13 +265,66 @@ fn rebuild_command_cards(
                     BackgroundColor(theme.button_normal),
                 ))
                 .with_child((
-                    Text::new(command_card_text(model)),
+                    Text::new(if hud.is_some() {
+                        let label: String = model.label.chars().take(14).collect();
+                        format!(
+                            "{}{}\n{} | {} commands",
+                            label,
+                            if model.label.chars().count() > 14 {
+                                "..."
+                            } else {
+                                ""
+                            },
+                            if model.kind == FormationKind::Army {
+                                "Army"
+                            } else {
+                                "Corps"
+                            },
+                            model.direct_subordinates
+                        )
+                    } else {
+                        command_card_text(model)
+                    }),
                     TextFont {
-                        font_size: FontSize::Px(theme.body_size),
+                        font_size: FontSize::Px(if hud.is_some() { 13. } else { theme.body_size }),
                         ..default()
                     },
                     TextColor(Color::WHITE),
                 ));
+        }
+        if hud.is_some() && cache.cards.len() > 2 {
+            for (index, (label, action)) in [
+                ("Previous", CardPage::Previous),
+                ("More formations", CardPage::Next),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                track
+                    .spawn((
+                        Button,
+                        action,
+                        crate::ui_theme::UiButtonEnabled(true),
+                        crate::ui_theme::UiPointerSurface,
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: px(4. + index as f32 * ((display_width - 16.) / 2. + 8.)),
+                            top: px(60),
+                            width: px((display_width - 16.) / 2.),
+                            height: px(24),
+                            ..default()
+                        },
+                        BackgroundColor(theme.button_normal),
+                    ))
+                    .with_child((
+                        Text::new(label),
+                        TextFont {
+                            font_size: FontSize::Px(13.),
+                            ..default()
+                        },
+                        TextColor(theme.text),
+                    ));
+            }
         }
     });
 }
@@ -291,12 +416,25 @@ fn update_command_card_visuals(
 }
 
 fn update_command_card_pointer_capture(
+    hud: Option<Res<crate::hud::HudLayout>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     ui_scale: Option<Res<bevy::ui::UiScale>>,
     cache: Res<CorpsCommandCardCache>,
     mut capture: ResMut<CorpsCommandCardPointerCapture>,
 ) {
     capture.active = windows.single().ok().is_some_and(|window| {
+        if let Some(hud) = &hud {
+            return hud
+                .rect(crate::hud::HudPanel::CommandCards)
+                .is_some_and(|r| {
+                    crate::ui_theme::UiScaleContext::from_window(
+                        window,
+                        ui_scale.as_deref().map_or(1., |s| s.0),
+                    )
+                    .cursor_to_ui(window.cursor_position())
+                    .is_some_and(|p| r.contains(p))
+                });
+        }
         cursor_over_command_cards(
             window.cursor_position(),
             crate::ui_theme::UiScaleContext::from_window(

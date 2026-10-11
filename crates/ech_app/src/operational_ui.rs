@@ -59,6 +59,7 @@ impl Plugin for OperationalUiPlugin {
                 )
                     .chain()
                     .after(crate::selection::SelectionResolved)
+                    .before(crate::hud::HudApplied)
                     .before(bevy::ui::UiSystems::Layout),
             );
     }
@@ -278,6 +279,9 @@ pub(crate) struct InspectorViewport;
 
 #[derive(Component)]
 pub(crate) struct InspectorPanel;
+#[derive(Component)]
+struct InspectorBody;
+const MIN_INSPECTOR_BODY_HEIGHT: f32 = 300.0;
 
 #[derive(Component)]
 struct InspectorStrengthFill;
@@ -428,6 +432,7 @@ struct FrontLineInspectorStamp {
     deployment_revision: u64,
     operational_membership_revision: u64,
     manoeuvre_roster_revision: u64,
+    defensive_revision: Option<u64>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -444,8 +449,10 @@ struct FrontLineSectorInspectorStamp {
 #[derive(Default, Resource)]
 struct FrontLineInspectorCache {
     stamp: Option<FrontLineInspectorStamp>,
+    raw_stamp: Option<FrontLineInspectorStamp>,
     assigned_ids: Vec<UnitId>,
     output: String,
+    player_output: String,
     sector_stamp: Option<FrontLineSectorInspectorStamp>,
     sector_text: Option<String>,
     #[cfg(test)]
@@ -522,11 +529,13 @@ fn setup_operational_ui(
     mut commands: Commands,
     theme: Res<crate::ui_theme::OperationalUiTheme>,
     browser_font: Option<Res<crate::oob_panel::BrowserFont>>,
+    hud: Option<Res<crate::hud::HudLayout>>,
 ) {
     commands
         .spawn((
             Name::new("Operational inspector panel"),
             InspectorPanel,
+            crate::hud::HudPanel::Inspector,
             crate::ui_theme::UiPointerSurface,
             GlobalZIndex(crate::ui_theme::PERSISTENT_PANEL_Z),
             ZIndex(10),
@@ -536,126 +545,144 @@ fn setup_operational_ui(
                 bottom: px(INSPECTOR_BOTTOM),
                 width: px(INSPECTOR_WIDTH),
                 height: px(INSPECTOR_HEIGHT),
-                padding: UiRect::all(px(theme.spacing)),
+                padding: UiRect::all(px(if hud.is_some() { 0.0 } else { theme.spacing })),
                 border: UiRect::all(px(1.0)),
+                overflow: if hud.is_some() {
+                    Overflow::scroll_y()
+                } else {
+                    Overflow::DEFAULT
+                },
                 ..default()
             },
             theme.panel_border(),
             BackgroundColor(theme.panel_background),
+            ScrollPosition::default(),
         ))
-        .with_children(|panel| {
-            panel
-                .spawn((
-                    Name::new("Reusable neutral portrait placeholder"),
-                    PortraitPlaceholder,
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: px(10.0),
-                        top: px(12.0),
-                        width: px(theme.portrait_size),
-                        height: px(theme.portrait_size),
-                        border: UiRect::all(px(1.0)),
-                        ..default()
-                    },
-                    BorderColor::all(Color::srgb(0.42, 0.46, 0.52)),
-                    BackgroundColor(Color::srgb(0.12, 0.14, 0.17)),
-                ))
-                .with_children(|portrait| {
-                    portrait.spawn((
-                        Node {
-                            position_type: PositionType::Absolute,
-                            left: px(18.0),
-                            top: px(8.0),
-                            width: px(18.0),
-                            height: px(18.0),
-                            border_radius: BorderRadius::MAX,
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgb(0.5, 0.52, 0.56)),
-                    ));
-                    portrait.spawn((
+        .with_children(|root| {
+            root.spawn((
+                InspectorBody,
+                Node {
+                    position_type: PositionType::Relative,
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+            ))
+            .with_children(|panel| {
+                panel
+                    .spawn((
+                        Name::new("Reusable neutral portrait placeholder"),
+                        PortraitPlaceholder,
                         Node {
                             position_type: PositionType::Absolute,
                             left: px(10.0),
-                            bottom: px(7.0),
-                            width: px(34.0),
-                            height: px(20.0),
-                            border_radius: BorderRadius::top(px(12.0)),
+                            top: px(12.0),
+                            width: px(theme.portrait_size),
+                            height: px(theme.portrait_size),
+                            border: UiRect::all(px(1.0)),
                             ..default()
                         },
-                        BackgroundColor(Color::srgb(0.5, 0.52, 0.56)),
-                    ));
-                });
-            panel
-                .spawn((
-                    InspectorViewport,
-                    ScrollPosition::default(),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: px(76.0),
-                        top: px(9.0),
-                        width: px(INSPECTOR_WIDTH - 86.0),
-                        height: px(245.0),
-                        max_height: px(245.0),
-                        overflow: Overflow::scroll_y(),
+                        BorderColor::all(Color::srgb(0.42, 0.46, 0.52)),
+                        BackgroundColor(Color::srgb(0.12, 0.14, 0.17)),
+                    ))
+                    .with_children(|portrait| {
+                        portrait.spawn((
+                            Node {
+                                position_type: PositionType::Absolute,
+                                left: px(18.0),
+                                top: px(8.0),
+                                width: px(18.0),
+                                height: px(18.0),
+                                border_radius: BorderRadius::MAX,
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgb(0.5, 0.52, 0.56)),
+                        ));
+                        portrait.spawn((
+                            Node {
+                                position_type: PositionType::Absolute,
+                                left: px(10.0),
+                                bottom: px(7.0),
+                                width: px(34.0),
+                                height: px(20.0),
+                                border_radius: BorderRadius::top(px(12.0)),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgb(0.5, 0.52, 0.56)),
+                        ));
+                    });
+                panel
+                    .spawn((
+                        InspectorViewport,
+                        ScrollPosition::default(),
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: px(76.0),
+                            top: px(9.0),
+                            width: px(INSPECTOR_WIDTH - 86.0),
+                            height: px(245.0),
+                            max_height: px(245.0),
+                            overflow: Overflow::scroll_y(),
+                            ..default()
+                        },
+                    ))
+                    .with_children(|viewport| {
+                        viewport.spawn((
+                            InspectorText,
+                            Text::new(
+                                "INSPECTOR\n\nSelect a unit, formation, frontline, or combat",
+                            ),
+                            TextFont {
+                                font: browser_font
+                                    .as_ref()
+                                    .map(|f| f.0.clone().into())
+                                    .unwrap_or_default(),
+                                font_size: FontSize::Px(15.0),
+                                ..default()
+                            },
+                            TextColor(theme.text),
+                            Node {
+                                width: percent(100.0),
+                                flex_shrink: 0.0,
+                                ..default()
+                            },
+                        ));
+                        unit_inspector::spawn_sections(viewport, &theme, browser_font.as_deref());
+                        local_inspector::spawn_sections(viewport, &theme, browser_font.as_deref());
+                    });
+                panel.spawn((
+                    unit_inspector::LegacyHint,
+                    Text::new("Scroll for details"),
+                    TextFont {
+                        font_size: FontSize::Px(11.0),
                         ..default()
                     },
-                ))
-                .with_children(|viewport| {
-                    viewport.spawn((
-                        InspectorText,
-                        Text::new("INSPECTOR\n\nSelect a unit, formation, frontline, or combat"),
-                        TextFont {
-                            font: browser_font
-                                .as_ref()
-                                .map(|f| f.0.clone().into())
-                                .unwrap_or_default(),
-                            font_size: FontSize::Px(15.0),
-                            ..default()
-                        },
-                        TextColor(theme.text),
-                        Node {
-                            width: percent(100.0),
-                            flex_shrink: 0.0,
-                            ..default()
-                        },
-                    ));
-                    unit_inspector::spawn_sections(viewport, &theme, browser_font.as_deref());
-                    local_inspector::spawn_sections(viewport, &theme, browser_font.as_deref());
-                });
-            panel.spawn((
-                unit_inspector::LegacyHint,
-                Text::new("Scroll for details"),
-                TextFont {
-                    font_size: FontSize::Px(11.0),
-                    ..default()
-                },
-                TextColor(theme.accent),
-                Node {
-                    position_type: PositionType::Absolute,
-                    right: px(10.0),
-                    bottom: px(4.0),
-                    ..default()
-                },
-            ));
-            spawn_inspector_bar(
-                panel,
-                "Personnel strength",
-                264.0,
-                Color::srgb(0.25, 0.72, 0.35),
-                InspectorStrengthFill,
-                &theme,
-            );
-            unit_inspector::spawn_controls(panel, &theme, browser_font.as_deref());
-            local_inspector::spawn_controls(panel, &theme, browser_font.as_deref());
-            spawn_inspector_bar(
-                panel,
-                "Organisation",
-                284.0,
-                Color::srgb(0.22, 0.58, 0.92),
-                InspectorOrganisationFill,
-                &theme,
-            );
+                    TextColor(theme.accent),
+                    Node {
+                        position_type: PositionType::Absolute,
+                        right: px(10.0),
+                        bottom: px(4.0),
+                        ..default()
+                    },
+                ));
+                spawn_inspector_bar(
+                    panel,
+                    "Personnel strength",
+                    264.0,
+                    Color::srgb(0.25, 0.72, 0.35),
+                    InspectorStrengthFill,
+                    &theme,
+                );
+                unit_inspector::spawn_controls(panel, &theme, browser_font.as_deref());
+                local_inspector::spawn_controls(panel, &theme, browser_font.as_deref());
+                spawn_inspector_bar(
+                    panel,
+                    "Organisation",
+                    284.0,
+                    Color::srgb(0.22, 0.58, 0.92),
+                    InspectorOrganisationFill,
+                    &theme,
+                );
+            });
         });
 }
 
@@ -711,7 +738,16 @@ fn toggle_debug_overlay(
     keyboard: Res<ButtonInput<KeyCode>>,
     mut state: ResMut<DebugOverlayState>,
     mut readouts: Query<&mut Visibility, With<DevelopmentReadout>>,
+    hud: Option<Res<crate::hud::HudLayout>>,
+    capture: Option<Res<crate::ui_theme::UiInputCapture>>,
 ) {
+    if hud.is_some()
+        || capture
+            .as_deref()
+            .is_some_and(crate::ui_theme::UiInputCapture::keyboard_focused)
+    {
+        return;
+    }
     if !keyboard.just_pressed(KeyCode::F3) {
         return;
     }
@@ -981,6 +1017,20 @@ fn build_formation_summary(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[derive(bevy::ecs::system::SystemParam)]
+struct InspectorTools<'w> {
+    toolbar: Option<Res<'w, crate::toolbar::ToolbarState>>,
+    map_tool: Option<Res<'w, crate::toolbar::ActiveMapTool>>,
+    hud: Option<Res<'w, crate::hud::HudLayout>>,
+}
+
+#[derive(Default)]
+struct PlayerOffensiveCache {
+    stamp: Option<(Option<ech_sim::OffensivePlanId>, u64, Option<Entity>)>,
+    text: String,
+}
+
+#[allow(clippy::too_many_arguments)]
 fn update_inspector(
     cache: Res<FormationSummaryCache>,
     mut reserve_cache: ResMut<ReserveInspectorCache>,
@@ -989,16 +1039,27 @@ fn update_inspector(
     simulation: Res<SimulationResource>,
     invalidations: Res<PresentationInvalidations>,
     readiness: Res<SelectionReadinessCache>,
-    toolbar: Option<Res<crate::toolbar::ToolbarState>>,
-    map_tool: Option<Res<crate::toolbar::ActiveMapTool>>,
+    tools: InspectorTools,
     front_line: Option<Res<crate::frontline::FrontLineToolState>>,
     mut front_line_projections: Option<ResMut<crate::frontline::EffectiveFrontLineCache>>,
     mut front_line_cache: ResMut<FrontLineInspectorCache>,
     combat: Option<Res<crate::combat::CombatPanelState>>,
     offensive: Option<Res<crate::offensive::OffensiveTool>>,
+    mut offensive_text: Local<PlayerOffensiveCache>,
     objective: Option<Res<crate::frontline_objective::ObjectiveTool>>,
-    mut text: Query<&mut Text, With<InspectorText>>,
+    mut text: Query<(Entity, &mut Text), With<InspectorText>>,
 ) {
+    let InspectorTools {
+        toolbar,
+        map_tool,
+        hud,
+    } = tools;
+    if hud
+        .as_deref()
+        .is_some_and(|hud| !hud.visible(crate::hud::HudPanel::Inspector))
+    {
+        return;
+    }
     if focus.focus == InspectorFocus::Local {
         return;
     }
@@ -1007,7 +1068,8 @@ fn update_inspector(
         .map_or(crate::toolbar::ToolbarContext::Hidden, |state| {
             state.context()
         });
-    let details = focus.ownership_details
+    let details = hud.is_none()
+        && focus.ownership_details
         && focus.focus == InspectorFocus::Formation
         && !matches!(
             context,
@@ -1034,7 +1096,26 @@ fn update_inspector(
     } else if context == crate::toolbar::ToolbarContext::OffensivePlan {
         offensive.as_deref().map_or_else(
             || "No objective selected".to_owned(),
-            |tool| tool.inspector.clone(),
+            |tool| {
+                if hud.is_some() {
+                    if tool
+                        .selected
+                        .and_then(|id| simulation.state().offensive_plan(id))
+                        .is_some_and(|plan| !simulation.can_command_faction(plan.faction))
+                    {
+                        return "Enemy operational details are unavailable.".into();
+                    }
+                    let retained = text.iter_mut().next().map(|(entity, _)| entity);
+                    let stamp = (tool.selected, tool.revision, retained);
+                    if offensive_text.stamp != Some(stamp) {
+                        offensive_text.text = player_offensive_text(simulation.state(), tool);
+                        offensive_text.stamp = Some(stamp);
+                    }
+                    offensive_text.text.clone()
+                } else {
+                    tool.inspector.clone()
+                }
+            },
         )
     } else if context == crate::toolbar::ToolbarContext::FrontLineSelection {
         let selected = front_line
@@ -1050,13 +1131,27 @@ fn update_inspector(
             .map_or_else(
                 || "FRONTLINE INSPECTOR\n\nNo authoritative order selected".to_owned(),
                 |(_, order)| {
-                    cached_front_line_inspector_text(
+                    if hud.is_none() {
+                        return cached_front_line_inspector_text(
+                            simulation.state(),
+                            order,
+                            front_line_projections.as_deref_mut(),
+                            &invalidations,
+                            front_line.as_deref().map_or(0, |tool| tool.revision()),
+                            &mut front_line_cache,
+                        );
+                    }
+                    if !simulation.can_command_faction(order.owning_faction()) {
+                        return "Enemy operational details are unavailable.".into();
+                    }
+                    cached_front_line_inspector_text_with_mode(
                         simulation.state(),
                         order,
                         front_line_projections.as_deref_mut(),
                         &invalidations,
                         front_line.as_deref().map_or(0, |tool| tool.revision()),
                         &mut front_line_cache,
+                        false,
                     )
                 },
             )
@@ -1066,14 +1161,20 @@ fn update_inspector(
             .and_then(|panel| panel.selected())
             .map_or_else(
                 || "COMBAT INSPECTOR\n\nNo combat selected".to_owned(),
-                |combat_id| format!("COMBAT INSPECTOR\n\nCombat {combat_id}\nDetailed participants and progress are shown in the right-side battle panel."),
+                |combat_id| format!("COMBAT INSPECTOR\n\nCombat {combat_id}\nOpen Battle details in the command dock for participants and progress."),
             )
     } else if focus.focus == InspectorFocus::Formation {
         cache.summary.as_ref().map_or_else(
             || "FORMATION INSPECTOR\n\nSelect a formation".to_owned(),
             |summary| {
-                let mut text = formation_summary_text(summary, selection.units().len());
-                {
+                let private_details = hud.is_none()
+                    || simulation
+                        .state()
+                        .oob()
+                        .formation(summary.formation)
+                        .is_some_and(|record| simulation.can_command_faction(record.faction()));
+                let mut text = formation_summary_text(summary, private_details);
+                if private_details {
                     let id = summary.formation;
                     if let Some(reserve) = reserve_inspector_text(
                         simulation.state(),
@@ -1090,6 +1191,13 @@ fn update_inspector(
                             s.power, s.ready_power, s.reserve_power, s.frontage, s.critical_gaps
                         ));
                     }
+                }
+                if hud.is_some() {
+                    text = text
+                        .lines()
+                        .filter(|line| !line.starts_with("Diagnostic formation ID:"))
+                        .collect::<Vec<_>>()
+                        .join("\n");
                 }
                 text
             },
@@ -1156,7 +1264,7 @@ fn update_inspector(
     } else {
         "INSPECTOR\n\nSelect a unit or formation".to_owned()
     };
-    if let Ok(mut current) = text.single_mut()
+    if let Ok((_, mut current)) = text.single_mut()
         && current.as_str() != output
     {
         **current = output;
@@ -1167,12 +1275,17 @@ fn toggle_ownership_details(
     keyboard: Option<Res<ButtonInput<KeyCode>>>,
     capture: Option<Res<crate::ui_theme::UiInputCapture>>,
     mut focus: ResMut<InspectorState>,
+    mut hud: Option<ResMut<crate::hud::HudLayout>>,
 ) {
     if capture.is_some_and(|capture| capture.keyboard_focused()) {
         return;
     }
     if keyboard.is_some_and(|keys| keys.just_pressed(KeyCode::F10)) {
-        focus.ownership_details = !focus.ownership_details;
+        if let Some(hud) = hud.as_deref_mut() {
+            hud.toggle_ownership();
+        } else {
+            focus.ownership_details = !focus.ownership_details;
+        }
     }
 }
 
@@ -1203,6 +1316,239 @@ fn ownership_inspector_text(state: &ech_sim::GameState, unit: UnitId) -> String 
     )
 }
 
+/// Development-only retained detail; the drawer controls its visibility and refresh stamp.
+pub(crate) fn developer_inspector_text(
+    state: &ech_sim::GameState,
+    unit: Option<UnitId>,
+    formation: Option<FormationId>,
+) -> String {
+    if let Some(unit) = unit {
+        return state.unit_duty(unit).map_or_else(
+            || "Selected unit unavailable".into(),
+            |duty| {
+                unit_inspector::section_text(state, unit, &duty, unit_inspector::Section::Details)
+            },
+        );
+    }
+    formation.and_then(|id| state.oob().formation(id)).map_or_else(|| "Select a unit or formation for ownership diagnostics.".into(), |record| {
+        let summary = state.operational_summary(record.id());
+        format!("OPERATIONAL OWNERSHIP\n{} [{}]\nAdministrative parent: {:?}\nEffective parent: {:?}\n{}", record.technical_label(), record.id(), record.administrative_parent(), state.oob().effective_parent(record.id(), state.clock().elapsed()).map(ech_sim::FormationRecord::id), summary.map_or_else(|| "Operational summary unavailable".into(), |summary| format!("{summary:?}")))
+    })
+}
+
+/// Reads the selected line's committed state and retained inspector sectors.
+/// Opening diagnostics never reconciles topology or runs an operational solver.
+pub(crate) fn developer_frontline_text(world: &mut World) -> String {
+    if !world.contains_resource::<FrontLineInspectorCache>() {
+        return String::new();
+    }
+    world.resource_scope(|world, mut cache: Mut<FrontLineInspectorCache>| {
+        let Some(state) = world
+            .get_resource::<SimulationResource>()
+            .map(SimulationResource::state)
+        else {
+            return String::new();
+        };
+        let Some(order) = world
+            .get_resource::<crate::frontline::FrontLineToolState>()
+            .and_then(crate::frontline::FrontLineToolState::selected_order)
+            .and_then(|id| state.front_line_order(id))
+        else {
+            return String::new();
+        };
+        let empty = PresentationInvalidations::default();
+        let invalidations = world
+            .get_resource::<PresentationInvalidations>()
+            .unwrap_or(&empty);
+        let revision = world
+            .get_resource::<crate::frontline::FrontLineToolState>()
+            .map_or(0, |tool| tool.revision());
+        cached_front_line_inspector_text(state, order, None, invalidations, revision, &mut cache)
+    })
+}
+
+fn player_offensive_text(
+    state: &ech_sim::GameState,
+    tool: &crate::offensive::OffensiveTool,
+) -> String {
+    if tool.drawing {
+        return tool
+            .inspector
+            .lines()
+            .filter(|line| !line.starts_with("Source frontline:"))
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
+    let Some(plan) = tool.selected.and_then(|id| state.offensive_plan(id)) else {
+        return "No offensive objective selected".into();
+    };
+    let owner = state.oob().formation(plan.owner).map_or(
+        "Unavailable formation",
+        ech_sim::FormationRecord::technical_label,
+    );
+    let phase = match plan.execution.phase {
+        ech_sim::OffensiveExecutionPhase::Planned => "Planned",
+        ech_sim::OffensiveExecutionPhase::Paused => "Paused",
+        ech_sim::OffensiveExecutionPhase::Completed => "Completed",
+        ech_sim::OffensiveExecutionPhase::Active => match plan.execution.reorganisation.lifecycle {
+            ech_sim::OffensiveLifecycle::Executing => "Executing",
+            ech_sim::OffensiveLifecycle::Culminated => "Culminated",
+            ech_sim::OffensiveLifecycle::Reorganising => "Reorganising",
+            ech_sim::OffensiveLifecycle::Ready => "Ready",
+        },
+    };
+    let roles = |role| {
+        plan.execution
+            .participants
+            .iter()
+            .filter(|p| p.decision.role == role)
+            .count()
+    };
+    let manual = plan
+        .execution
+        .participants
+        .iter()
+        .filter(|p| p.status == ech_sim::OffensiveParticipantStatus::ManualOverride)
+        .count();
+    let mut text = format!(
+        "OFFENSIVE | {phase}\n{owner}\nMain objective: {} fixed cells\nPosture: {:?}\nEnemy handling: {}\nParticipants: {} | Hold {} / Attack {} / Support {}\nReserve: {} | {} waiting\nFailed contacts: {} | Manual priority: {manual}\nManual orders retain priority.",
+        plan.objective_cells.len(),
+        plan.execution.posture,
+        crate::offensive::enemy_handling_label(plan.enemy_handling),
+        plan.execution.participants.len(),
+        roles(ech_sim::OffensiveLocalRole::Hold),
+        roles(ech_sim::OffensiveLocalRole::Attack),
+        roles(ech_sim::OffensiveLocalRole::Support),
+        crate::offensive::reserve_policy_label(plan.execution.reserve_policy),
+        roles(ech_sim::OffensiveLocalRole::Reserve),
+        plan.execution.failed_contacts.len()
+    );
+    if let Some(reason) = plan.execution.suspended {
+        text.push_str(&format!(
+            "\nSUSPENDED: {}",
+            crate::offensive::block_reason_text(reason)
+        ));
+    }
+    if let Some(reason) = plan.execution.reorganisation.reason {
+        text.push_str(match reason {
+            ech_sim::CulminationReason::InsufficientReadyPower => {
+                "\nRecovering: insufficient ready combat power"
+            }
+            ech_sim::CulminationReason::FailedContactRequiresReactivation => {
+                "\nFailed contact: explicit reactivation required"
+            }
+            ech_sim::CulminationReason::FrontageSafety => {
+                "\nHolding gains while Critical frontage is repaired"
+            }
+        });
+    }
+    if plan.execution.safety.critical_deficit > 0 {
+        text.push_str(&format!(
+            "\nWARNING: {} Critical frontage gaps constrain the offensive",
+            plan.execution.safety.critical_deficit
+        ));
+    }
+    if let Some(ech_sim::OffensivePlanStatus::Blocked(reason)) =
+        state.offensive_plan_status(plan.id)
+    {
+        text.push_str(&format!(
+            "\nBLOCKED: {}",
+            crate::offensive::block_reason_text(reason)
+        ));
+    }
+    for line in tool
+        .inspector
+        .lines()
+        .filter(|line| line.starts_with("Command: "))
+    {
+        text.push('\n');
+        text.push_str(line);
+    }
+    text.push_str("\nDetails opens retained Hold, breach and reserve observations in Developer.");
+    text
+}
+
+fn player_front_line_text(
+    state: &ech_sim::GameState,
+    order: &ech_sim::FrontLineOrder,
+    effective: Option<&ech_sim::EffectiveFrontLineResult>,
+) -> String {
+    let owner = state.oob().formation(order.commanding_formation()).map_or(
+        "Unavailable formation",
+        ech_sim::FormationRecord::technical_label,
+    );
+    let phase = if order.is_active() {
+        "Active"
+    } else {
+        "Inactive"
+    };
+    let mut text = format!("FRONTLINE | {phase}\n{owner}");
+    let Some(effective) = effective else {
+        text.push_str("\nPENDING: awaiting frontline reconciliation\nCoverage and sectors become available after the next simulation tick.");
+        return text;
+    };
+    match effective {
+        ech_sim::EffectiveFrontLineResult::Resolved { .. } => {
+            text.push_str("\nEffective frontline: current")
+        }
+        ech_sim::EffectiveFrontLineResult::Unresolved { reason, .. } => {
+            text.push_str(&format!(
+                "\nUNRESOLVED: {}",
+                crate::frontline::unresolved_reason_text(*reason)
+            ));
+        }
+    }
+    if let Some(coverage) = state.front_line_coverage_for_effective(order.id(), effective) {
+        text.push_str(&format!(
+            "\nCoverage: {}\nFrontage: {} hexes | Assigned {} / Usable {} / Aligned {}",
+            coverage
+                .level()
+                .map_or("Unresolved", crate::frontline::coverage_level_label),
+            coverage.frontage_hex_count(),
+            coverage.assigned_unit_count(),
+            coverage.usable_unit_count(),
+            coverage.aligned_unit_count()
+        ));
+    }
+    if let Some(topology) = state.last_committed_frontage_presentation(order.id()) {
+        let uncovered = topology
+            .components
+            .iter()
+            .filter(|c| !topology.responsibilities.values().any(|id| *id == c.id))
+            .count();
+        text.push_str(&format!(
+            "\nComponents: {} | [ / ] inspect",
+            topology.components.len()
+        ));
+        if uncovered > 0 {
+            text.push_str(&format!(
+                "\nWARNING: {uncovered} components have no assigned Battalions"
+            ));
+        }
+        if state.committed_frontage_topology(order.id()).is_none() {
+            text.push_str("\nPENDING: replacement geometry is being reconciled");
+        }
+    }
+    if let Some(delegation) = state.army_delegation(order.id()) {
+        text.push_str(&format!(
+            "\nDelegated to {} Corps\nCorps own combat-unit execution.",
+            delegation.children.len()
+        ));
+    }
+    if let Some(defence) = state.defensive_operation(order.id()) {
+        text.push_str(&format!("\nDefence: {:?} | reserve {}\nResponses: {} | Counterattacks {}{}\nF5 Defence off | F6 Posture | F7 Reserve | F8 Counterattack",
+            defence.intent.posture, crate::offensive::reserve_policy_label(defence.intent.reserve_policy),
+            defence.responses.len(), if defence.intent.counterattacks { "allowed" } else { "disabled" },
+            if defence.suspended { " | SUSPENDED" } else { "" }));
+    } else {
+        text.push_str("\nF5 Enable defensive operations");
+    }
+    text.push_str(
+        "\nReference intent changes through Edit. Use Edit or Delete in the command dock.",
+    );
+    text
+}
+
 fn cached_front_line_inspector_text(
     state: &ech_sim::GameState,
     order: &ech_sim::FrontLineOrder,
@@ -1210,6 +1556,26 @@ fn cached_front_line_inspector_text(
     invalidations: &PresentationInvalidations,
     selection_revision: u64,
     cache: &mut FrontLineInspectorCache,
+) -> String {
+    cached_front_line_inspector_text_with_mode(
+        state,
+        order,
+        projections,
+        invalidations,
+        selection_revision,
+        cache,
+        true,
+    )
+}
+
+fn cached_front_line_inspector_text_with_mode(
+    state: &ech_sim::GameState,
+    order: &ech_sim::FrontLineOrder,
+    projections: Option<&mut crate::frontline::EffectiveFrontLineCache>,
+    invalidations: &PresentationInvalidations,
+    selection_revision: u64,
+    cache: &mut FrontLineInspectorCache,
+    diagnostics: bool,
 ) -> String {
     let stamp = FrontLineInspectorStamp {
         order_id: order.id(),
@@ -1223,12 +1589,16 @@ fn cached_front_line_inspector_text(
         deployment_revision: order.deployment().revision(),
         operational_membership_revision: state.operational_membership_revision(),
         manoeuvre_roster_revision: state.manoeuvre_roster_revision(),
+        defensive_revision: state.defensive_operation(order.id()).map(|d| d.revision),
     };
     let relevant_unit_changed = invalidations
         .changed_units()
         .iter()
         .any(|id| cache.assigned_ids.binary_search(id).is_ok());
-    if cache.stamp != Some(stamp) || relevant_unit_changed {
+    if cache.stamp != Some(stamp)
+        || relevant_unit_changed
+        || (diagnostics && cache.raw_stamp != Some(stamp))
+    {
         let effective = projections.map_or_else(
             || {
                 state
@@ -1238,34 +1608,44 @@ fn cached_front_line_inspector_text(
             |projections| projections.result(state, order.id()),
         );
         if let Some(effective) = effective {
-            let sector_text = cached_front_line_sector_text(state, order, &effective, cache);
-            cache.output = front_line_inspector_text_with_sector_text(
-                state,
-                order,
-                &effective,
-                sector_text.as_deref(),
-            );
+            if diagnostics {
+                let sector_text = cached_front_line_sector_text(state, order, &effective, cache);
+                cache.output = front_line_inspector_text_with_sector_text(
+                    state,
+                    order,
+                    &effective,
+                    sector_text.as_deref(),
+                );
+            }
+            cache.player_output = player_front_line_text(state, order, Some(&effective));
             cache.assigned_ids = order.deployment().unit_ids().to_vec();
         } else {
-            let owner = state
-                .oob()
-                .formation(order.commanding_formation())
-                .map_or("Unavailable", ech_sim::FormationRecord::technical_label);
-            cache.output = format!(
-                "FRONTLINE INSPECTOR\nOwner: {owner} [{}] | Reference intent: {} edges\nPENDING: awaiting frontline reconciliation\nEffective coverage and sectors are unavailable until the next simulation tick.",
-                order.commanding_formation(),
-                order.reference_edges().len()
-            );
+            if diagnostics {
+                let owner = state
+                    .oob()
+                    .formation(order.commanding_formation())
+                    .map_or("Unavailable", ech_sim::FormationRecord::technical_label);
+                cache.output = format!(
+                    "FRONTLINE INSPECTOR\nOwner: {owner} [{}] | Reference intent: {} edges\nPENDING: awaiting frontline reconciliation\nEffective coverage and sectors are unavailable until the next simulation tick.",
+                    order.commanding_formation(),
+                    order.reference_edges().len()
+                );
+            }
+            cache.player_output = player_front_line_text(state, order, None);
             cache.assigned_ids.clear();
             cache.sector_stamp = None;
             cache.sector_text = None;
         }
         cache.assigned_ids.sort_unstable();
         cache.stamp = Some(stamp);
+        cache.raw_stamp = diagnostics.then_some(stamp);
         #[cfg(test)]
         {
             cache.rebuild_count = cache.rebuild_count.saturating_add(1);
         }
+    }
+    if !diagnostics {
+        return cache.player_output.clone();
     }
     if let Some(defence) = state.defensive_operation(order.id()) {
         let summary = cache.output.lines().take(7).collect::<Vec<_>>().join("\n");
@@ -1346,7 +1726,13 @@ fn cached_front_line_sector_text(
 fn update_inspector_layout(
     focus: Option<Res<InspectorState>>,
     toolbar: Option<Res<crate::toolbar::ToolbarState>>,
+    hud: Option<Res<crate::hud::HudLayout>>,
     mut text: Query<&mut Node, With<InspectorViewport>>,
+    mut body: Query<&mut Node, (With<InspectorBody>, Without<InspectorViewport>)>,
+    mut outer_scroll: Query<
+        &mut ScrollPosition,
+        (With<InspectorPanel>, Without<InspectorViewport>),
+    >,
     mut decorations: Query<
         &mut Visibility,
         Or<(
@@ -1378,15 +1764,54 @@ fn update_inspector_layout(
             )
         });
     let expanded = offensive || ownership || unit_view || local_view;
+    let dock_rect = hud
+        .as_deref()
+        .and_then(|hud| hud.rect(crate::hud::HudPanel::Inspector));
+    let body_height = dock_rect.map_or(INSPECTOR_HEIGHT, |rect| {
+        rect.height().max(MIN_INSPECTOR_BODY_HEIGHT)
+    });
+    let body_width = dock_rect.map_or(INSPECTOR_WIDTH, |rect| rect.width());
+    if let Some(rect) = dock_rect
+        && let Ok(mut scroll) = outer_scroll.single_mut()
+    {
+        let maximum = (body_height - rect.height()).max(0.0);
+        let value = scroll.y.clamp(0.0, maximum);
+        if scroll.y != value {
+            scroll.y = value;
+        }
+    }
+    if let Ok(mut node) = body.single_mut() {
+        if node.width != px(body_width) {
+            node.width = px(body_width);
+        }
+        if node.height != px(body_height) {
+            node.height = px(body_height);
+        }
+    }
     if let Ok(mut node) = text.single_mut() {
-        let (left, width, height) = if unit_view || local_view {
+        let (left, width, height) = if let Some(rect) = dock_rect {
+            (
+                10.0,
+                rect.width() - 20.0,
+                (body_height - if unit_view || local_view { 144.0 } else { 40.0 }).max(40.0),
+            )
+        } else if unit_view || local_view {
             (10.0, INSPECTOR_WIDTH - 20.0, 216.0)
         } else if expanded {
             (10.0, INSPECTOR_WIDTH - 20.0, 310.0)
         } else {
             (76.0, INSPECTOR_WIDTH - 86.0, 245.0)
         };
-        node.top = px(if unit_view || local_view { 40.0 } else { 9.0 });
+        let top = if dock_rect.is_some() {
+            if unit_view || local_view { 61.0 } else { 30.0 }
+        } else if unit_view || local_view {
+            40.0
+        } else {
+            9.0
+        };
+        if node.top != px(top) {
+            node.top = px(top);
+        }
         if node.left != px(left) {
             node.left = px(left);
         }
@@ -1399,7 +1824,7 @@ fn update_inspector_layout(
         }
     }
     for mut visibility in &mut decorations {
-        visibility.set_if_neq(if expanded {
+        visibility.set_if_neq(if expanded || dock_rect.is_some() {
             Visibility::Hidden
         } else {
             Visibility::Inherited
@@ -1407,14 +1832,26 @@ fn update_inspector_layout(
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn scroll_inspector(
     wheel: Option<Res<bevy::input::mouse::AccumulatedMouseScroll>>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    hud: Option<Res<crate::hud::HudLayout>>,
     mut viewports: Query<
         (&ComputedNode, &UiGlobalTransform, &mut ScrollPosition),
         With<InspectorViewport>,
     >,
+    mut outer: Query<
+        (&ComputedNode, &UiGlobalTransform, &mut ScrollPosition),
+        (With<InspectorPanel>, Without<InspectorViewport>),
+    >,
 ) {
+    if hud
+        .as_deref()
+        .is_some_and(|hud| !hud.visible(crate::hud::HudPanel::Inspector))
+    {
+        return;
+    }
     let Some(wheel) = wheel.filter(|wheel| wheel.delta.y != 0.0) else {
         return;
     };
@@ -1425,16 +1862,44 @@ fn scroll_inspector(
     else {
         return;
     };
-    for (computed, transform, mut scroll) in &mut viewports {
-        if computed.contains_point(*transform, cursor) {
-            let step = match wheel.unit {
-                bevy::input::mouse::MouseScrollUnit::Line => 36.0,
-                bevy::input::mouse::MouseScrollUnit::Pixel => 1.0,
-            };
+    let step = match wheel.unit {
+        bevy::input::mouse::MouseScrollUnit::Line => 36.0,
+        bevy::input::mouse::MouseScrollUnit::Pixel => 1.0,
+    };
+    let delta = -wheel.delta.y * step;
+    let short_rect = hud
+        .as_deref()
+        .and_then(|hud| hud.rect(crate::hud::HudPanel::Inspector))
+        .filter(|rect| rect.height() < MIN_INSPECTOR_BODY_HEIGHT);
+    if let Some(rect) = short_rect {
+        let Ok((computed, transform, mut scroll)) = outer.single_mut() else {
+            return;
+        };
+        if !computed.contains_point(*transform, cursor) {
+            return;
+        }
+        // The short outer clip must still expose long command/condition text.
+        // Scroll the inner viewport first when it can consume this direction;
+        // its edges and the header/footer then scroll the whole retained body.
+        for (computed, transform, mut inner) in &mut viewports {
             let max = ((computed.content_size().y - computed.size().y)
                 * computed.inverse_scale_factor())
             .max(0.0);
-            scroll.0.y = (scroll.0.y - wheel.delta.y * step).clamp(0.0, max);
+            let next = (inner.y + delta).clamp(0.0, max);
+            if computed.contains_point(*transform, cursor) && next != inner.y {
+                inner.y = next;
+                return;
+            }
+        }
+        scroll.y = (scroll.y + delta).clamp(0.0, MIN_INSPECTOR_BODY_HEIGHT - rect.height());
+        return;
+    }
+    for (computed, transform, mut scroll) in &mut viewports {
+        if computed.contains_point(*transform, cursor) {
+            let max = ((computed.content_size().y - computed.size().y)
+                * computed.inverse_scale_factor())
+            .max(0.0);
+            scroll.0.y = (scroll.0.y + delta).clamp(0.0, max);
         }
     }
 }
@@ -1880,7 +2345,7 @@ pub(crate) fn attack_rejection_text(reason: AttackUnitFailureReason) -> String {
     }
 }
 
-fn formation_summary_text(summary: &FormationSummary, _selection_count: usize) -> String {
+fn formation_summary_text(summary: &FormationSummary, private_details: bool) -> String {
     let admin = summary
         .administrative_parent
         .as_deref()
@@ -1926,7 +2391,11 @@ fn formation_summary_text(summary: &FormationSummary, _selection_count: usize) -
         summary.moving_units,
         summary.engaged_units,
         summary.blocked_units,
-        summary.operational_summary,
+        if private_details {
+            summary.operational_summary.as_str()
+        } else {
+            ""
+        },
         composition_label(&summary.organic),
         composition_label(&summary.attached),
         composition_label(&summary.detached),
@@ -2234,6 +2703,154 @@ mod tests {
     }
 
     #[test]
+    fn short_hud_inspector_keeps_footer_inside_a_scrollable_minimum_body() {
+        let mut app = App::new();
+        app.insert_resource(SimulationResource::provisional())
+            .init_resource::<crate::ui_theme::OperationalUiTheme>()
+            .init_resource::<InspectorState>()
+            .init_resource::<MapSelection>()
+            .init_resource::<crate::hud::HudLayout>()
+            .insert_resource(UiScale(2.0))
+            .add_systems(Startup, setup_operational_ui)
+            .add_systems(Update, update_inspector_layout);
+        app.world_mut().resource_mut::<MapSelection>().select_unit(
+            UnitId::new(1001),
+            FactionId::SideA,
+            false,
+        );
+        app.world_mut().spawn((
+            Window {
+                resolution: (1280, 720).into(),
+                ..default()
+            },
+            bevy::window::PrimaryWindow,
+        ));
+        app.world_mut()
+            .resource_mut::<crate::hud::HudLayout>()
+            .open_details(crate::hud::HudDetails::Selection);
+        crate::hud::refresh_layout(app.world_mut());
+        app.update();
+        let rect = app
+            .world()
+            .resource::<crate::hud::HudLayout>()
+            .rect(crate::hud::HudPanel::Inspector)
+            .unwrap();
+        assert!(rect.height() < MIN_INSPECTOR_BODY_HEIGHT);
+        let body = app
+            .world_mut()
+            .query_filtered::<&Node, With<InspectorBody>>()
+            .single(app.world())
+            .unwrap();
+        assert_eq!(body.height, px(MIN_INSPECTOR_BODY_HEIGHT));
+        let viewport = app
+            .world_mut()
+            .query_filtered::<&Node, With<InspectorViewport>>()
+            .single(app.world())
+            .unwrap();
+        assert_eq!(viewport.top, px(61.0));
+        assert_eq!(viewport.height, px(MIN_INSPECTOR_BODY_HEIGHT - 144.0));
+        let panel = app
+            .world_mut()
+            .query_filtered::<(&Node, &ScrollPosition), With<InspectorPanel>>()
+            .single(app.world())
+            .unwrap();
+        assert_eq!(panel.0.overflow, Overflow::scroll_y());
+    }
+
+    #[test]
+    fn short_hud_inspector_scrolls_all_inner_text_then_outer_footer_once() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut world = World::new();
+        world.insert_resource(SimulationResource::provisional());
+        world.init_resource::<crate::hud::HudLayout>();
+        world.init_resource::<MapSelection>();
+        world.insert_resource(UiScale(2.0));
+        world.insert_resource(bevy::input::mouse::AccumulatedMouseScroll {
+            delta: Vec2::new(0.0, -1.0),
+            unit: bevy::input::mouse::MouseScrollUnit::Line,
+        });
+        world.resource_mut::<MapSelection>().select_unit(
+            UnitId::new(1001),
+            FactionId::SideA,
+            false,
+        );
+        let window = world
+            .spawn((
+                Window {
+                    resolution: (1280, 720).into(),
+                    ..default()
+                },
+                bevy::window::PrimaryWindow,
+            ))
+            .id();
+        crate::hud::refresh_layout(&mut world);
+        let rect = world
+            .resource::<crate::hud::HudLayout>()
+            .rect(crate::hud::HudPanel::Inspector)
+            .unwrap();
+        assert!(rect.height() < MIN_INSPECTOR_BODY_HEIGHT);
+        let center = rect.center() * 2.0;
+        world
+            .get_mut::<Window>(window)
+            .unwrap()
+            .set_physical_cursor_position(Some(center.as_dvec2()));
+        // Published physical layout at scale two, including long text in the
+        // retained inner viewport. No renderer or authoritative work is needed.
+        let outer = world
+            .spawn((
+                InspectorPanel,
+                ComputedNode {
+                    size: rect.size() * 2.0,
+                    content_size: Vec2::new(rect.width(), MIN_INSPECTOR_BODY_HEIGHT) * 2.0,
+                    inverse_scale_factor: 0.5,
+                    ..default()
+                },
+                UiGlobalTransform::from(bevy::math::Affine2::from_translation(center)),
+                ScrollPosition::default(),
+            ))
+            .id();
+        let inner = world
+            .spawn((
+                InspectorViewport,
+                ComputedNode {
+                    size: Vec2::new(rect.width() - 20.0, 156.0) * 2.0,
+                    content_size: Vec2::new(rect.width() - 20.0, 600.0) * 2.0,
+                    inverse_scale_factor: 0.5,
+                    ..default()
+                },
+                UiGlobalTransform::from(bevy::math::Affine2::from_translation(
+                    rect.min * 2.0 + Vec2::new(rect.width(), 61.0 * 2.0 + 156.0),
+                )),
+                ScrollPosition::default(),
+            ))
+            .id();
+        let before = world.resource::<SimulationResource>().state().clone();
+        world.run_system_once(scroll_inspector).unwrap();
+        assert_eq!(world.get::<ScrollPosition>(inner).unwrap().y, 36.0);
+        assert_eq!(world.get::<ScrollPosition>(outer).unwrap().y, 0.0);
+        for _ in 0..30 {
+            world.run_system_once(scroll_inspector).unwrap();
+        }
+        assert_eq!(world.get::<ScrollPosition>(inner).unwrap().y, 444.0);
+        assert_eq!(
+            world.get::<ScrollPosition>(outer).unwrap().y,
+            MIN_INSPECTOR_BODY_HEIGHT - rect.height()
+        );
+        world
+            .get_mut::<Window>(window)
+            .unwrap()
+            .set_physical_cursor_position(Some((rect.max * 2.0 + Vec2::ONE).as_dvec2()));
+        world
+            .resource_mut::<bevy::input::mouse::AccumulatedMouseScroll>()
+            .delta
+            .y = 1.0;
+        world.run_system_once(scroll_inspector).unwrap();
+        assert_eq!(world.get::<ScrollPosition>(inner).unwrap().y, 444.0);
+        assert_eq!(world.resource::<SimulationResource>().state(), &before);
+    }
+
+    #[test]
     fn inspector_region_consumes_pointer_input() {
         for (viewport, scale) in [
             (Vec2::new(1280.0, 720.0), 0.75),
@@ -2388,6 +3005,12 @@ mod tests {
         assert!(output.contains("Coverage:"));
         assert!(output.contains("Assigned units:"));
         assert!(output.contains("Use Edit or Delete"));
+        let player = player_front_line_text(&state, order, Some(&effective));
+        assert!(player.contains("UNRESOLVED:"));
+        assert!(player.contains("Edit or Delete"));
+        assert!(!player.contains("Generation"));
+        assert!(!player.contains("Created: tick"));
+        assert!(!player.contains("Assigned units:"));
     }
 
     fn state_with_corps_frontline() -> (ech_sim::GameState, ech_sim::FrontLineOrderId) {
@@ -2421,6 +3044,193 @@ mod tests {
     }
 
     #[test]
+    fn player_inspector_hides_enemy_intent_but_keeps_public_formation_condition() {
+        let mut state = simulation().state().clone();
+        let edge = state.territorial_boundary(FactionId::SideA).edges()[0];
+        let source = match state.apply_command(&GameCommand::CreateFrontLineOrder {
+            issuing_faction: FactionId::SideA,
+            commanding_formation: FormationId::new(110),
+            edges: vec![edge],
+        }) {
+            CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::Created {
+                order_id,
+                ..
+            }) => order_id,
+            result => panic!("legal Division frontline expected: {result:?}"),
+        };
+        let result = state.apply_command(&GameCommand::CreateOffensivePlan {
+            issuing_faction: FactionId::SideA,
+            source,
+            objective_cells: vec![
+                ech_core::MicroHexCoord::new(4, 0),
+                ech_core::MicroHexCoord::new(4, 1),
+            ],
+        });
+        assert!(matches!(
+            result,
+            CommandResult::OffensivePlan(ech_sim::OffensivePlanCommandResult::Created(_))
+        ));
+        let owner = state
+            .front_line_order(source)
+            .unwrap()
+            .commanding_formation();
+        let mut tool = crate::offensive::OffensiveTool::default();
+        assert!(tool.open(&state, source));
+        tool.inspector = "LEGACY PRIVATE OFFENSIVE OBSERVATIONS".into();
+        let before = state.clone();
+        let work = state.work_diagnostics();
+        let mut app = App::new();
+        app.insert_resource(SimulationResource::for_player(
+            state.clone(),
+            FactionId::SideB,
+        ))
+        .insert_resource(tool)
+        .init_resource::<FormationSelection>()
+        .init_resource::<FormationSummaryCache>()
+        .init_resource::<ReserveInspectorCache>()
+        .init_resource::<InspectorState>()
+        .init_resource::<MapSelection>()
+        .init_resource::<PresentationInvalidations>()
+        .init_resource::<SelectionReadinessCache>()
+        .init_resource::<crate::frontline::FrontLineToolState>()
+        .init_resource::<FrontLineInspectorCache>()
+        .init_resource::<crate::toolbar::ToolbarState>()
+        .init_resource::<crate::hud::HudLayout>()
+        .add_systems(
+            Update,
+            (
+                update_summary_cache,
+                update_selection_readiness_cache,
+                update_inspector,
+            )
+                .chain(),
+        );
+        app.world_mut().spawn((
+            Window {
+                resolution: (1280, 720).into(),
+                ..default()
+            },
+            bevy::window::PrimaryWindow,
+        ));
+        let mut text = app.world_mut().spawn((InspectorText, Text::default())).id();
+        app.world_mut()
+            .resource_mut::<crate::toolbar::ToolbarState>()
+            .activate(crate::toolbar::ToolbarContext::OffensivePlan);
+        app.world_mut()
+            .resource_mut::<crate::hud::HudLayout>()
+            .open_details(crate::hud::HudDetails::Selection);
+        crate::hud::refresh_layout(app.world_mut());
+        app.update();
+        assert_eq!(
+            app.world().get::<Text>(text).unwrap().as_str(),
+            "Enemy operational details are unavailable."
+        );
+        app.insert_resource(SimulationResource::for_player(
+            state.clone(),
+            FactionId::SideA,
+        ));
+        app.update();
+        assert!(app.world().get::<Text>(text).unwrap().contains("OFFENSIVE"));
+
+        let expected = app.world().get::<Text>(text).unwrap().0.clone();
+        app.world_mut()
+            .resource_mut::<crate::hud::HudLayout>()
+            .open_browser();
+        crate::hud::refresh_layout(app.world_mut());
+        app.world_mut().despawn(text);
+        text = app.world_mut().spawn((InspectorText, Text::default())).id();
+        app.update();
+        app.update();
+        app.world_mut()
+            .resource_mut::<crate::hud::HudLayout>()
+            .open_details(crate::hud::HudDetails::Selection);
+        crate::hud::refresh_layout(app.world_mut());
+        app.update();
+        assert_eq!(app.world().get::<Text>(text).unwrap().0, expected);
+
+        app.world_mut()
+            .resource_mut::<crate::frontline::FrontLineToolState>()
+            .select_order(Some(source));
+        app.world_mut()
+            .resource_mut::<crate::toolbar::ToolbarState>()
+            .activate(crate::toolbar::ToolbarContext::FrontLineSelection);
+        app.insert_resource(SimulationResource::for_player(
+            state.clone(),
+            FactionId::SideB,
+        ));
+        app.update();
+        assert_eq!(
+            app.world().get::<Text>(text).unwrap().as_str(),
+            "Enemy operational details are unavailable."
+        );
+        app.insert_resource(SimulationResource::for_player(
+            state.clone(),
+            FactionId::SideA,
+        ));
+        app.update();
+        assert!(app.world().get::<Text>(text).unwrap().contains("FRONTLINE"));
+
+        app.world_mut()
+            .resource_mut::<FormationSelection>()
+            .select(owner);
+        app.world_mut()
+            .resource_mut::<InspectorState>()
+            .focus_formation();
+        app.world_mut()
+            .resource_mut::<crate::toolbar::ToolbarState>()
+            .activate(crate::toolbar::ToolbarContext::FormationSelection);
+        app.insert_resource(SimulationResource::for_player(
+            state.clone(),
+            FactionId::SideB,
+        ));
+        app.update();
+        let public = app.world().get::<Text>(text).unwrap();
+        assert!(public.contains(state.oob().formation(owner).unwrap().technical_label()));
+        assert!(public.contains("Strength") && public.contains("Organisation"));
+        assert!(!public.contains("Power ") && !public.contains("Frontage "));
+        let operational = &app
+            .world()
+            .resource::<FormationSummaryCache>()
+            .summary
+            .as_ref()
+            .unwrap()
+            .operational_summary;
+        assert!(!operational.is_empty());
+        assert!(!public.contains(operational));
+
+        // Explicit labelled Developer reads and the legacy fixture retain raw facts.
+        assert!(
+            developer_inspector_text(&state, None, Some(owner)).contains("OPERATIONAL OWNERSHIP")
+        );
+        app.world_mut().remove_resource::<crate::hud::HudLayout>();
+        app.world_mut()
+            .resource_mut::<crate::toolbar::ToolbarState>()
+            .activate(crate::toolbar::ToolbarContext::OffensivePlan);
+        app.update();
+        assert_eq!(
+            app.world().get::<Text>(text).unwrap().as_str(),
+            "LEGACY PRIVATE OFFENSIVE OBSERVATIONS"
+        );
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
+        assert_eq!(
+            app.world()
+                .resource::<SimulationResource>()
+                .state()
+                .work_diagnostics(),
+            work
+        );
+        assert_eq!(
+            app.world()
+                .resource::<SimulationResource>()
+                .player_faction(),
+            Some(FactionId::SideB)
+        );
+    }
+
+    #[test]
     fn corps_frontline_inspector_compacts_all_sector_rows_inside_the_text_budget() {
         let (state, order_id) = state_with_corps_frontline();
         let effective = state.effective_front_line(order_id);
@@ -2437,6 +3247,52 @@ mod tests {
             output.lines().count() <= 12,
             "compact Corps inspector should not consume the fixed panel with detailed deployment rows: {output}",
         );
+    }
+
+    #[test]
+    fn player_frontline_keeps_pending_warning_and_actions_without_raw_identifiers() {
+        let (state, order_id) = state_with_corps_frontline();
+        let before = state.clone();
+        let order = state.front_line_order(order_id).unwrap();
+        let pending = player_front_line_text(&state, order, None);
+        assert!(pending.contains("PENDING:"));
+        assert!(pending.contains("next simulation tick"));
+        let effective = state.effective_front_line(order_id);
+        let current = player_front_line_text(&state, order, Some(&effective));
+        assert!(current.contains("Coverage:"));
+        assert!(current.contains("F5 Enable defensive operations"));
+        assert!(current.contains("Use Edit or Delete"));
+        assert!(!current.contains("Generation"));
+        assert!(!current.contains("[110]"));
+        assert_eq!(state, before);
+    }
+
+    #[test]
+    fn player_frontline_defers_raw_sector_formatting_until_diagnostics_open() {
+        let (state, order_id) = state_with_corps_frontline();
+        let before = state.clone();
+        let order = state.front_line_order(order_id).unwrap();
+        let invalidations = PresentationInvalidations::default();
+        let mut cache = FrontLineInspectorCache::default();
+        let player = cached_front_line_inspector_text_with_mode(
+            &state,
+            order,
+            None,
+            &invalidations,
+            0,
+            &mut cache,
+            false,
+        );
+        assert!(!player.is_empty());
+        assert!(cache.output.is_empty());
+        assert!(cache.raw_stamp.is_none());
+        assert!(cache.sector_text.is_none());
+        assert_eq!(cache.sector_rebuild_count, 0);
+        let diagnostic =
+            cached_front_line_inspector_text(&state, order, None, &invalidations, 0, &mut cache);
+        assert!(diagnostic.contains("FRONTLINE INSPECTOR"));
+        assert!(cache.raw_stamp.is_some());
+        assert_eq!(state, before);
     }
 
     #[test]

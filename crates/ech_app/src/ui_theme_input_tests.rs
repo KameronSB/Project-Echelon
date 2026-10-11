@@ -283,3 +283,65 @@ fn battle_surface_retains_shortcut_focus_until_map_click_escape_or_close() {
         "explicit map click restores gameplay shortcuts"
     );
 }
+
+#[test]
+fn clipped_surface_uses_only_the_drawn_area_for_pointer_capture() {
+    let mut app = input_app();
+    app.world_mut().spawn((
+        Node::default(),
+        ComputedNode {
+            size: Vec2::new(300., 200.),
+            ..default()
+        },
+        UiGlobalTransform::from_xy(200., 150.),
+        InheritedVisibility::VISIBLE,
+        Visibility::Visible,
+        UiPointerSurface,
+        CalculatedClip {
+            clip: Rect::from_corners(Vec2::new(50., 50.), Vec2::new(350., 130.)),
+        },
+    ));
+    cursor(&mut app, Vec2::new(200., 200.));
+    app.update();
+    assert!(
+        !app.world()
+            .resource::<UiInputCapture>()
+            .blocks_map_pointer(),
+        "a clipped-away child must leave the map accessible"
+    );
+    cursor(&mut app, Vec2::new(200., 100.));
+    app.update();
+    assert!(
+        app.world()
+            .resource::<UiInputCapture>()
+            .blocks_map_pointer()
+    );
+}
+
+#[test]
+fn clipped_buttons_leave_keyboard_traversal_and_release_stale_focus() {
+    let mut app = input_app();
+    let clipped = button(&mut app, 20.);
+    app.world_mut().entity_mut(clipped).insert(CalculatedClip {
+        clip: Rect::from_corners(Vec2::new(0., 100.), Vec2::new(200., 200.)),
+    });
+    let shown = button(&mut app, 150.);
+    keyboard_frame(&mut app, &[KeyCode::Tab]);
+    assert_eq!(
+        app.world().resource::<UiInputCapture>().focused,
+        Some(shown)
+    );
+    app.world_mut().entity_mut(shown).insert(CalculatedClip {
+        clip: Rect::from_corners(Vec2::new(0., 300.), Vec2::new(200., 400.)),
+    });
+    keyboard_frame(&mut app, &[KeyCode::Space]);
+    assert!(!app.world().resource::<UiInputCapture>().keyboard_focused());
+    assert_eq!(
+        app.world().get::<Interaction>(shown),
+        Some(&Interaction::None)
+    );
+    assert_eq!(
+        app.world().get::<Interaction>(clipped),
+        Some(&Interaction::None)
+    );
+}

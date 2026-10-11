@@ -15,6 +15,7 @@ impl Plugin for WorkDiagnosticsPlugin {
         app.add_session_systems(Startup, setup).add_session_systems(
             PostUpdate,
             update
+                .before(crate::hud::HudApplied)
                 .after(crate::selection::SelectionResolved)
                 .after(crate::frontline::contact_audit::FrontContactAuditUpdated),
         );
@@ -31,6 +32,7 @@ struct WorkReadout {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct DiagnosticStamp {
     tick: u64,
+    camera_pitch: Option<i32>,
     offensive: Option<ech_sim::OffensivePlanId>,
     formation: Option<ech_sim::FormationId>,
     frontline: Option<(ech_sim::FrontLineOrderId, Option<ech_sim::FrontComponentId>)>,
@@ -42,30 +44,50 @@ struct DiagnosticStamp {
     contact_audit_revision: u64,
 }
 
-fn setup(mut commands: Commands) {
-    commands.spawn((
-        Name::new("Project Echelon simulation work and HQ diagnostics"),
-        WorkReadout::default(),
-        DevelopmentReadout,
-        Visibility::Hidden,
-        Text::new("Simulation work: awaiting ticks"),
-        TextFont {
-            font_size: FontSize::Px(12.0),
-            ..default()
-        },
-        TextColor(Color::WHITE),
-        BackgroundColor(Color::srgba(0.02, 0.03, 0.04, 0.88)),
-        Node {
-            position_type: PositionType::Absolute,
-            top: px(144),
-            right: px(12),
-            width: px(470),
-            padding: UiRect::all(px(8)),
-            ..default()
-        },
-    ));
+fn setup(mut commands: Commands, hud: Option<Res<crate::hud::HudLayout>>) {
+    commands
+        .spawn((
+            Name::new("Developer work observations"),
+            crate::hud::HudPanel::WorkDiagnostics,
+            Visibility::Hidden,
+            crate::ui_theme::UiPointerSurface,
+            ScrollPosition::default(),
+            GlobalZIndex(30),
+            Node {
+                position_type: PositionType::Absolute,
+                overflow: Overflow::scroll_y(),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.02, 0.03, 0.04, 0.88)),
+        ))
+        .with_children(|parent| {
+            parent.spawn((
+                Name::new("Project Echelon simulation work and HQ diagnostics"),
+                WorkReadout::default(),
+                DevelopmentReadout,
+                if hud.is_some() {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                },
+                Text::new("Simulation work: awaiting ticks"),
+                TextFont {
+                    font_size: FontSize::Px(12.0),
+                    ..default()
+                },
+                TextColor(Color::WHITE),
+                BackgroundColor(Color::srgba(0.02, 0.03, 0.04, 0.88)),
+                Node {
+                    width: percent(100),
+                    flex_shrink: 0.,
+                    padding: UiRect::all(px(8)),
+                    ..default()
+                },
+            ));
+        });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn update(
     simulation: Res<SimulationResource>,
     selection: Res<FormationSelection>,
@@ -73,17 +95,25 @@ fn update(
     rendering: Option<Res<crate::frontline::FrontLineRenderDiagnostics>>,
     frontline: Option<Res<crate::frontline::FrontLineToolState>>,
     contact_audit: Option<Res<crate::frontline::contact_audit::FrontContactPresentationAudit>>,
+    hud: Option<Res<crate::hud::HudLayout>>,
+    cameras: Query<&crate::camera::OperationalCamera>,
     mut readouts: Query<(&Visibility, &mut Text, &mut WorkReadout)>,
 ) {
     let state = simulation.state();
     let tick = state.clock().elapsed().value();
     for (visibility, mut text, mut readout) in &mut readouts {
-        if *visibility == Visibility::Hidden {
+        if hud.as_ref().map_or(*visibility == Visibility::Hidden, |h| {
+            !h.visible(crate::hud::HudPanel::WorkDiagnostics)
+        }) {
             continue;
         }
         let totals = state.work_diagnostics();
         let key = DiagnosticStamp {
             tick,
+            camera_pitch: cameras
+                .single()
+                .ok()
+                .map(|camera| camera.diagnostic_pitch_degrees()),
             offensive: offensive.as_deref().and_then(|tool| tool.selected),
             formation: selection.selected(),
             frontline: frontline.as_deref().and_then(|tool| {
@@ -130,6 +160,9 @@ fn update(
             .completed
             .unwrap_or((elapsed, totals.since(baseline)));
         let mut value = String::new();
+        if let Some(pitch) = key.camera_pitch {
+            value.push_str(&format!("Camera pitch: {pitch} deg (R/F)\n\n"));
+        }
         if let Some(audit) = contact_audit.as_deref()
             && !audit.summary.is_empty()
         {

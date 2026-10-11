@@ -319,6 +319,274 @@ fn statistics_refresh_preserves_hierarchy_expansion_scroll_and_selection() {
 }
 
 #[test]
+fn hidden_browser_skips_roster_summaries_and_reopens_with_retained_navigation() {
+    let mut app = browser_app();
+    let keys = app
+        .world()
+        .resource::<BrowserCache>()
+        .catalog
+        .entries
+        .keys()
+        .copied()
+        .collect();
+    {
+        let mut state = app.world_mut().resource_mut::<OobPanelState>();
+        state.expanded = keys;
+        state.dirty = true;
+    }
+    app.update();
+    {
+        let mut state = app.world_mut().resource_mut::<OobPanelState>();
+        state.scroll = 14;
+        state.visible = false;
+    }
+    let count = app.world().resource::<BrowserCache>().summary_builds;
+    let before = app.world().resource::<SimulationResource>().state().clone();
+    app.update();
+    assert_eq!(
+        app.world().resource::<SimulationResource>().state(),
+        &before
+    );
+    app.world_mut()
+        .resource_mut::<SimulationResource>()
+        .advance_one_tick();
+    app.update();
+    assert_eq!(app.world().resource::<BrowserCache>().summary_builds, count);
+    assert_eq!(app.world().resource::<OobPanelState>().scroll, 14);
+    app.world_mut().resource_mut::<OobPanelState>().visible = true;
+    app.update();
+    assert_eq!(
+        app.world().resource::<BrowserCache>().summary_builds,
+        count + 1
+    );
+    assert_eq!(app.world().resource::<OobPanelState>().scroll, 14);
+    assert!(!app.world().resource::<BrowserCache>().hidden_dirty);
+}
+
+#[test]
+fn narrow_hud_rows_keep_full_condition_and_status_in_disjoint_boxes() {
+    use bevy::ecs::system::RunSystemOnce;
+    let mut app = browser_app();
+    let result = app
+        .world_mut()
+        .resource_mut::<SimulationResource>()
+        .apply_command(&ech_sim::GameCommand::FormArmy {
+            issuing_faction: FactionId::SideA,
+            subordinate_formations: [112, 115, 130, 140].map(FormationId::new).to_vec(),
+        });
+    let ech_sim::CommandResult::ArmyFormation(ech_sim::ArmyFormationResult::Created {
+        army, ..
+    }) = result
+    else {
+        panic!("{result:?}");
+    };
+    app.world_mut()
+        .resource_mut::<FormationSelection>()
+        .select(army);
+    app.update();
+    app.init_resource::<crate::hud::HudLayout>();
+    app.init_resource::<Assets<Font>>();
+    app.world_mut().run_system_once(setup).unwrap();
+    let window = app
+        .world_mut()
+        .query_filtered::<Entity, With<PrimaryWindow>>()
+        .single(app.world())
+        .unwrap();
+    app.world_mut()
+        .get_mut::<Window>(window)
+        .unwrap()
+        .resolution
+        .set(1280.0, 720.0);
+    crate::hud::refresh_layout(app.world_mut());
+    let before = app.world().resource::<SimulationResource>().state().clone();
+    let work = before.work_diagnostics();
+    let mut builds = None;
+    let px_value = |value| match value {
+        Val::Px(value) => value,
+        value => panic!("expected pixel geometry, got {value:?}"),
+    };
+    for scale in [1.0, 1.25, 2.0] {
+        for width in [320.0, 340.0, 380.0, 440.0] {
+            app.world_mut().resource_mut::<UiScale>().0 = scale;
+            {
+                let mut hud = app.world_mut().resource_mut::<crate::hud::HudLayout>();
+                hud.set_dock_width(width);
+                hud.open_browser();
+            }
+            crate::hud::refresh_layout(app.world_mut());
+            assert!(
+                app.world()
+                    .resource::<crate::hud::HudLayout>()
+                    .visible(crate::hud::HudPanel::Oob)
+            );
+            // Resizing preserves manual browsing. Keep this target row in view
+            // while checking the independent condition/status layout at each size.
+            let position = app
+                .world()
+                .resource::<BrowserCache>()
+                .rows
+                .iter()
+                .position(|row| row.key == Key::Formation(army))
+                .unwrap();
+            app.world_mut().resource_mut::<OobPanelState>().scroll = position;
+            app.update();
+            let slot = {
+                let cache = app.world().resource::<BrowserCache>();
+                let state = app.world().resource::<OobPanelState>();
+                let position = cache
+                    .rows
+                    .iter()
+                    .position(|row| row.key == Key::Formation(army))
+                    .unwrap();
+                position.checked_sub(state.scroll).unwrap()
+            };
+            let mut query =
+                app.world_mut()
+                    .query::<(&Widget, &Node, &Text, &TextFont, &TextLayout, &Visibility)>();
+            let parts = query
+                .iter(app.world())
+                .filter(|(widget, ..)| {
+                    **widget == Widget::Condition(slot) || **widget == Widget::Badge(slot)
+                })
+                .collect::<Vec<_>>();
+            let condition = parts
+                .iter()
+                .find(|(widget, ..)| **widget == Widget::Condition(slot))
+                .unwrap();
+            let badge = parts
+                .iter()
+                .find(|(widget, ..)| **widget == Widget::Badge(slot))
+                .unwrap();
+            assert!(
+                px_value(condition.1.left) + px_value(condition.1.width) + 8.0
+                    <= px_value(badge.1.left),
+                "condition and status must be separate at width {width}, scale {scale}"
+            );
+            assert!(px_value(condition.1.width) >= 159.0);
+            assert_eq!(condition.2.0, "STR 100%   ORG 100%");
+            assert_eq!(badge.2.0, "Holding");
+            for (_, node, _, font, text_layout, visibility) in parts {
+                assert_eq!(font.font_size, FontSize::Px(14.0));
+                assert_eq!(text_layout.linebreak, bevy::text::LineBreak::NoWrap);
+                assert_eq!(node.overflow, Overflow::clip());
+                assert_eq!(px_value(node.top), 27.0);
+                assert!(px_value(node.top) + px_value(node.height) < ROW_HEIGHT - 2.0);
+                assert_eq!(*visibility, Visibility::Inherited);
+            }
+            let cache = app.world().resource::<BrowserCache>();
+            let current_builds = (cache.structure_builds, cache.summary_builds);
+            if let Some(builds) = builds {
+                assert_eq!(current_builds, builds);
+            } else {
+                builds = Some(current_builds);
+            }
+            assert_eq!(
+                app.world().resource::<SimulationResource>().state(),
+                &before
+            );
+            assert_eq!(
+                app.world()
+                    .resource::<SimulationResource>()
+                    .state()
+                    .work_diagnostics(),
+                work
+            );
+            assert!(
+                app.world()
+                    .resource::<crate::simulation::CommandQueue>()
+                    .is_empty()
+            );
+        }
+    }
+}
+
+#[test]
+fn short_hud_browser_keeps_a_scrolled_row_and_clips_manual_actions_to_published_bounds() {
+    use bevy::ecs::system::RunSystemOnce;
+    let mut app = browser_app();
+    app.init_resource::<crate::hud::HudLayout>();
+    app.init_resource::<Assets<Font>>();
+    app.world_mut().run_system_once(setup).unwrap();
+    let window = app
+        .world_mut()
+        .query_filtered::<Entity, With<PrimaryWindow>>()
+        .single(app.world())
+        .unwrap();
+    app.world_mut()
+        .get_mut::<Window>(window)
+        .unwrap()
+        .resolution
+        .set(1280.0, 720.0);
+    app.world_mut().resource_mut::<UiScale>().0 = 2.0;
+    app.world_mut()
+        .resource_mut::<crate::hud::HudLayout>()
+        .open_browser();
+    crate::hud::refresh_layout(app.world_mut());
+    let root = app
+        .world_mut()
+        .query::<(Entity, &Widget)>()
+        .iter(app.world())
+        .find_map(|(id, widget)| (*widget == Widget::Root).then_some(id))
+        .unwrap();
+    app.world_mut().get_mut::<ScrollPosition>(root).unwrap().y = 110.0;
+    app.update();
+    let ui = UiScaleContext::new(Vec2::new(1280.0, 720.0), 2.0);
+    let layout = Layout::for_hud(
+        app.world().resource::<OobPanelState>(),
+        ui,
+        Some(app.world().resource::<crate::hud::HudLayout>()),
+    );
+    assert!(layout.viewport_height < MIN_HUD_CONTENT_HEIGHT);
+    assert_eq!(layout.height, MIN_HUD_CONTENT_HEIGHT);
+    assert_eq!(layout.rows, 1);
+    let row_point = Vec2::new(
+        layout.left + 100.0,
+        layout.top + LIST_TOP + ROW_HEIGHT / 2.0,
+    );
+    assert!(layout.contains(row_point));
+    assert_eq!(layout.row(row_point), Some(0));
+    let clipped = Vec2::new(
+        layout.left + 100.0,
+        layout.viewport_top + layout.viewport_height + 1.0,
+    );
+    assert!(!layout.contains(clipped));
+    let row = app.world().resource::<BrowserCache>().rows[0].key;
+    let before = app.world().resource::<SimulationResource>().state().clone();
+    app.world_mut()
+        .get_mut::<Window>(window)
+        .unwrap()
+        .set_physical_cursor_position(Some((row_point * 2.0).as_dvec2()));
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+    app.update();
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .clear();
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .release(MouseButton::Left);
+    app.update();
+    let Key::Formation(formation) = row else {
+        panic!("fixture first row is a formation");
+    };
+    assert_eq!(
+        app.world().resource::<FormationSelection>().selected(),
+        Some(formation)
+    );
+    let page = app.world().resource::<OobPanelState>().scroll;
+    app.world_mut()
+        .resource_mut::<AccumulatedMouseScroll>()
+        .delta = Vec2::new(0.0, -1.0);
+    app.update();
+    assert_eq!(app.world().resource::<OobPanelState>().scroll, page);
+    assert_eq!(
+        app.world().resource::<SimulationResource>().state(),
+        &before
+    );
+}
+
+#[test]
 fn map_selection_reveals_once_and_hidden_selection_requires_explicit_reveal() {
     let mut app = browser_app();
     app.world_mut().resource_mut::<MapSelection>().select_unit(

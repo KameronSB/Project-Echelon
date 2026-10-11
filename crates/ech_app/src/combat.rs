@@ -68,7 +68,8 @@ impl Plugin for CombatPresentationPlugin {
                     inspector::update_battle_inspector,
                 )
                     .chain()
-                    .after(SelectionResolved),
+                    .after(SelectionResolved)
+                    .before(crate::hud::HudApplied),
             );
     }
 }
@@ -114,6 +115,11 @@ pub(crate) struct CombatPanelState {
     position: Option<Vec2>,
     drag_offset: Option<Vec2>,
     page: usize,
+    // Disposable dock geometry, never simulation or save authority.
+    hud_bounds: Option<Rect>,
+    hud_visible: Option<bool>,
+    hud_scroll: f32,
+    browse_side: usize,
 }
 
 impl CombatPanelState {
@@ -126,7 +132,9 @@ impl CombatPanelState {
         cursor: Option<Vec2>,
         ui: crate::ui_theme::UiScaleContext,
     ) -> bool {
-        self.visible && (self.drag_offset.is_some() || inspector::panel_contains(self, cursor, ui))
+        self.visible
+            && self.hud_visible != Some(false)
+            && (self.drag_offset.is_some() || inspector::panel_contains(self, cursor, ui))
     }
 
     pub(crate) fn select(&mut self, combat_id: CombatId) {

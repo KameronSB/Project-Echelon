@@ -83,6 +83,92 @@ fn zoom(world: &mut World, scale: f32) {
     }
 }
 
+fn assert_v3_context_fits(world: &mut World) {
+    use crate::hud::{HudLayout, HudPanel};
+    if world
+        .get_resource::<HudLayout>()
+        .is_none_or(|hud| hud.visible(HudPanel::TerrainDiagnostics))
+    {
+        crate::selection::assert_selection_readout_fits(world);
+        return;
+    }
+    let hud = world.resource::<HudLayout>();
+    assert!(hud.rect(HudPanel::TerrainDiagnostics).is_none());
+    assert!(hud.visible(HudPanel::Inspector));
+    let raw_hidden = world
+        .query::<(&HudPanel, &Node, &ComputedNode)>()
+        .iter(world)
+        .find_map(|(panel, node, computed)| {
+            (*panel == HudPanel::TerrainDiagnostics)
+                .then_some(node.display == Display::None && computed.size() == Vec2::ZERO)
+        });
+    assert_eq!(
+        raw_hidden,
+        Some(true),
+        "hidden diagnostics have no layout or hit surface"
+    );
+    let readout_hidden = world
+        .query::<(&Name, &ComputedNode)>()
+        .iter(world)
+        .find_map(|(name, computed)| {
+            (name.as_str() == "Micro hex selection readout")
+                .then_some(computed.size() == Vec2::ZERO)
+        });
+    assert_eq!(
+        readout_hidden,
+        Some(true),
+        "hidden raw text has no rendered bounds"
+    );
+    let viewport = {
+        let window = world
+            .query::<&Window>()
+            .single(world)
+            .expect("one V3 window");
+        Vec2::new(
+            window.physical_width() as f32,
+            window.physical_height() as f32,
+        )
+    };
+    let inspector = world
+        .query::<(
+            &HudPanel,
+            &Node,
+            &ComputedNode,
+            &UiGlobalTransform,
+            &InheritedVisibility,
+        )>()
+        .iter(world)
+        .find_map(|(panel, node, computed, transform, visibility)| {
+            (*panel == HudPanel::Inspector).then(|| {
+                let half = computed.size() * 0.5;
+                let rect = Rect::from_corners(
+                    transform.affine().transform_point2(-half),
+                    transform.affine().transform_point2(half),
+                );
+                node.display != Display::None
+                    && node.overflow == Overflow::scroll_y()
+                    && visibility.get()
+                    && computed.size().min_element() > 0.0
+                    && rect.min.cmpge(Vec2::ZERO).all()
+                    && rect.max.cmple(viewport).all()
+            })
+        });
+    assert_eq!(
+        inspector,
+        Some(true),
+        "contextual Inspector is visible, bounded and scrollable"
+    );
+    let focus = world.resource::<crate::operational_ui::InspectorState>();
+    assert_eq!(focus.focus(), crate::operational_ui::InspectorFocus::Local);
+    assert!(
+        focus.local_inspection().is_some(),
+        "local breakdown context retained"
+    );
+    eprintln!(
+        "Project Echelon V3 contextual fit: local Inspector visible and bounded; hidden raw diagnostics have no rendered bounds or HUD hit rectangle"
+    );
+}
+
 fn screenshot(world: &mut World, name: &str) {
     if candidate_capture() {
         let data = world
@@ -111,7 +197,7 @@ fn screenshot(world: &mut World, name: &str) {
             data.rivers.edges.len()
         );
         if v3_capture() {
-            crate::selection::assert_selection_readout_fits(world);
+            assert_v3_context_fits(world);
             let visible = world
                 .query_filtered::<&Visibility, With<crate::geographic_labels::GeographicLabel>>()
                 .iter(world)
@@ -131,14 +217,18 @@ fn screenshot(world: &mut World, name: &str) {
             "candidate river mesh must be present"
         );
     }
-    let directory = std::path::Path::new(if v3_capture() {
-        "map-generation/output/northern-italy-v3/captures"
-    } else if candidate_capture() {
-        "map-generation/output/northern-italy-candidate/captures"
-    } else {
-        "artifacts/zoom-macro-overview-v1"
-    });
-    if let Err(error) = std::fs::create_dir_all(directory) {
+    let directory = std::env::var_os("ECH_OVERVIEW_CAPTURE_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(if v3_capture() {
+                "map-generation/output/northern-italy-v3/captures"
+            } else if candidate_capture() {
+                "map-generation/output/northern-italy-candidate/captures"
+            } else {
+                "artifacts/zoom-macro-overview-v1"
+            })
+        });
+    if let Err(error) = std::fs::create_dir_all(&directory) {
         panic!("native overview capture directory: {error}");
     }
     let path = directory.join(format!("{name}.ppm"));
@@ -323,6 +413,18 @@ fn capture(world: &mut World) {
                     Some(Vec3::new(center.x, height, center.y));
             }
             zoom(world, close_zoom(world));
+        }
+        5 if v3_capture() && world.contains_resource::<crate::hud::HudLayout>() => {
+            assert!(
+                crate::hud_probe::click_hud_button(world, "Developer"),
+                "rendered developer drawer tab"
+            );
+        }
+        10 if v3_capture() && world.contains_resource::<crate::hud::HudLayout>() => {
+            assert!(
+                crate::hud_probe::click_hud_button(world, "Terrain / GIS"),
+                "rendered terrain diagnostics tab"
+            );
         }
         35 => {
             let pixels = projected_hex_pixels(world);

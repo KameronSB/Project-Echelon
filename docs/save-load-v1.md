@@ -18,8 +18,10 @@ On the tested machine this resolves to
 `ECH_SAVE_DIRECTORY` can select an isolated directory for tests or a portable
 installation; it is not required for normal play.
 
-The named **Save Game** and **Load Game** controls are available during play;
+The named **Save Game** and **Load Game** controls are available in **Menu** during play;
 **Load Game** is also available from the main menu after restarting the process.
+The [Player HUD Consolidation v1](player-hud-v1.md) relocates these controls
+without changing this save format or transaction boundary.
 The save dialog accepts a name of 1–48 ASCII letters, numbers, spaces,
 underscores or hyphens. Existing filenames require explicit overwrite
 confirmation. Windows device names and path separators are rejected.
@@ -28,9 +30,9 @@ Loading starts paused at the saved authoritative tick. Use the existing
 The existing selection, movement, hierarchy, relocation, objective, camera,
 speed and view gestures keep their meanings outside the dialog.
 
-1. Start the encounter, then choose **Save Game**, enter a name and choose
+1. Start the encounter, then choose **Menu** → **Save Game**, enter a name and choose
    **Save**. An existing name requires **Overwrite save**.
-2. Wait for the saved notice, choose **Close**, **Return to Menu**,
+2. Wait for the saved notice, choose **Close**, open **Menu** if needed, **Return to Menu**,
    **Discard battle and return**, then **Quit**.
 3. Relaunch with the command above.
 4. In the main menu choose **Load Game**, select the named save, confirm

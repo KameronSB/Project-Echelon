@@ -11,6 +11,12 @@ These candidates are provisional and are not used in package names, stable APIs,
 
 ## Current status
 
+**Player HUD Consolidation v1** puts the clock, view controls, objective status
+and Menu in one top strip, with a collapsible command dock for OOB, inspection,
+orders, battle, relocation and terrain. Save/Load remains in Menu; raw diagnostics
+are in the off-by-default Developer drawer. See the
+[controls, layout and native verification](docs/player-hud-v1.md).
+
 **Save/Load v1** adds named **Save Game** and **Load Game** controls, including
 loading from the main menu after restarting the app. Loads validate full
 simulation state and matching immutable assets, then restore paused at the saved
@@ -116,9 +122,9 @@ The repository currently contains:
 - Seventy-eight lightweight startup counters derived from authoritative units: sixty-eight infantry Battalions and ten physical HQs. Each side begins with three independent Divisions, one independent Brigade and one independent Regiment, each with its own HQ. There is no startup Force, Army or Corps grouping or HQ. Runtime Create Corps and Form Army allocate real stable HQ units and reconcile their counters after successful commands.
 - Height-aware mouse hover, click, Shift-click, and drag-box selection against authoritative raised tile tops, with sorted same-faction unit selection, distinct tile/unit highlights, and development coordinate, elevation, and unit readouts.
 - A command-oriented, collapsible OOB browser showing Force, Army, Corps, Division, and independently commandable formations, with a separate formation inspector, Ctrl-based formation multi-selection, explicit descendant-unit selection, independent HQ selection, cached viewport rows, and `O` visibility control. Two or more canonical eligible formations can be submitted through one deterministic transactional command to create a runtime Corps with a stable `FormationId` and direct operational attachments while leaving administrative parentage unchanged.
-- A dark operational shell with the OOB at upper-left, the clock at upper-right, a themed lower-left inspector with neutral reusable portrait geometry and readiness bars, a persistent bottom card for each runtime-created Corps, and a contextual lower-centre toolbar made from reusable interactive buttons. One client-local UI-scale boundary converts viewport and camera-projection pixels into authored Bevy UI coordinates for every manual hit region; presentation responds consistently to 720p, 1080p, and 4K-class viewports. There is deliberately no minimap.
+- A dark operational shell with a compact top strip and collapsible left command dock. OOB, contextual inspection, paged runtime Corps/Army cards and compact actions share the dock; narrow windows switch panes. Terrain and raw Developer diagnostics open on demand. One client-local UI-scale boundary converts viewport and camera-projection pixels into authored Bevy UI coordinates for clipped input regions. There is deliberately no minimap.
 - A 24-game-hour reachable-area display and stable route preview using authoritative 15-minute travel ticks. Validated, persistent batched route layers show connected explicit-Move waypoint plans and the current peaceful leg of a contextual advance without uploading empty meshes; an advance's ultimate geographic destination remains separately visible without presenting a guaranteed route beyond contact. The selected route is strongest and other locally commandable active legs remain subdued after deselection. Both factions are locally commandable in the provisional sandbox; a future ownership/intelligence policy can narrow visibility.
-- A deterministic continuous simulation clock with a provisional `1 January 1935, 00:00` epoch, a 15-minute authoritative tick, pause/resume controls, five selectable speeds, a fixed-step real-time accumulator with a per-frame catch-up cap, and a compact top-right clock interface.
+- A deterministic continuous simulation clock with a provisional `1 January 1935, 00:00` epoch, a 15-minute authoritative tick, pause/resume controls, five selectable speeds, a fixed-step real-time accumulator with a per-frame catch-up cap, and clock controls in the compact top strip.
 - An offline map-generation placeholder; GIS generation and ingestion are not implemented.
 - Automated tests cover deterministic coordinates and map generation, OOB and operational membership, Brigade composition, transactional Corps/HQ creation and placement, automatic/manual HQ positioning, single/double-click selection, contextual and explicit order collection, Corps-line participation/cleanup/sector weighting, indexed movement/destination-intent/combat/recovery scheduling, move-to-contact and post-combat outcomes, unified entry and territorial capture, frontline projection/deployment/retry policy, focused presentation invalidation, scaled UI hit regions, generated-mesh lifecycles, clock controls, and the map-generator command. Graphical appearance and native pointer interaction still require manual verification.
 
@@ -277,14 +283,17 @@ Camera controls:
 - Middle-mouse drag: pan by dragging the map.
 - `Home`: restore the startup view.
 
-The optional `F3` development overlay reports camera pitch and other technical diagnostics. Pitch is clamped from 25 degrees to 75 degrees; startup and `Home` reset use the configured maximum.
+The optional `F3` Developer drawer reports camera pitch in Work / AI and retains
+the other technical diagnostics. Pitch is clamped from 25 degrees to 75 degrees;
+startup and `Home` reset use the configured maximum.
 
 Macro overview controls:
 
-- The view button cycles `Auto -> Macro -> Micro -> Auto`. Auto enters overview
-  at a projected microhex diameter of 22 UI pixels or less and returns to close
-  view at 28 pixels or more. It uses the actual camera projection, not wheel
-  counts; changing the mode itself does not move the camera.
+- The top-strip view button cycles `Auto -> Macro totals -> Formations -> Tactical -> Auto`.
+  Auto uses the actual projected microhex diameter: it enters Formations at
+  72 UI pixels and returns to Tactical at 88, enters Macro at 36 and returns to
+  Formations at 44. These are the existing force-view thresholds; this HUD
+  milestone does not change them. Changing the mode itself does not move the camera.
 - Overview suppresses ordinary counters/labels while retaining selected units,
   selected formation HQs and clickable active-battle markers. It softens the
   inset territorial-tint seams and preserves stored macro boundaries.
@@ -311,23 +320,23 @@ the lower edge of the V2 map; terrain geometry is unchanged.
 Selection controls:
 
 - Move the pointer over the map: highlight the nearest in-bounds micro hex in gold.
-- Left click an occupied hex: a normal combat-unit click selects the hex and authoritative unit. A single click on an independently commandable physical HQ selects its represented formation without bulk-selecting descendants; Ctrl-click toggles an eligible HQ formation in ordinary formation multi-selection. A second click on the same HQ within 350 ms and eight authored UI pixels selects that formation's effective operational combat descendants through the same query as `Select combat units`. Double-click timing and pointer position are client-local only, and the remembered first HQ keeps this working in a stack.
+- Left click an occupied hex: a normal Battalion or HQ click selects its physical stable UnitId. Ctrl-click toggles physical unit selection; an unmodified HQ double-click explicitly selects its represented formation without bulk-selecting descendants. OOB formation rows retain their separate Ctrl multi-selection, and `Select combat units` explicitly selects effective combat descendants. Double-click tracking is client-local and follows stable identity through stacks and view changes.
 - Friendly stacks hold four provisional stack points in stable `UnitId` order; both Battalions and HQs currently cost one point. Enemy co-occupancy is prohibited. One representative counter is rendered, prioritising the selected formation's HQ, selected units, the primary selection, combat units, HQs, and stable `UnitId`; stacks show a pale high-contrast black `load/capacity` badge. The stack tray retains every occupant for explicit selection.
 - Left click an empty valid hex: select the hex and clear unit selection.
 - Shift-left-click a same-faction unit: add or remove it without disturbing the rest of the selection. Opposing factions never coexist in one selection.
 - Drag with the left button and release: select projected on-map counters inside the box. Shift-drag adds matching same-faction units. Small pointer motion remains a click.
 - Move or click beyond the generated radius-10 map: reject the coordinate; clicking clears the selection.
-- Press `F3` to show or hide selected-coordinate, unit, camera, route, and command diagnostics.
+- Press `F3` to open or close the Developer drawer. Its Work / AI, Terrain / GIS and Ownership tabs retain diagnostics; `F10` toggles Ownership.
 
 Order of Battle controls:
 
 - Press `O` to show or hide the OOB panel.
 - Click the disclosure area on a formation row to expand or collapse it.
 - Command mode follows the current operational hierarchy and normally shows Force, Army, Corps, Division, and independently commandable subordinates. Use the header's `[DETAIL]` control for the full administrative hierarchy.
-- Click an independently commandable formation label or its map HQ normally to replace the current formation selection. Ctrl-click toggles an eligible Division or independent Regiment/Brigade in the client-local multi-selection; selected rows receive primary/additional feedback. Clicking empty map space or using the normal deselection path clears it according to the active context.
+- Click an independently commandable OOB formation label normally to replace the current formation selection. Ctrl-click toggles an eligible Division or independent Regiment/Brigade in the client-local formation multi-selection; selected rows receive primary/additional feedback. Physical HQ map clicks retain the unit-selection behavior above. Clicking empty map space or using the normal deselection path clears it according to the active context.
 - Formation multi-selection is canonicalised deterministically: if both an ancestor and one of its administrative or current-effective operational descendants are selected, the ancestor is retained and the redundant descendant is removed. This prevents a Battalion roster from being represented twice.
 - With two or more canonical eligible formations under the same administrative Army, use `Create Corps`. One transactional gameplay command carries sorted stable `FormationId` values, allocates a stable Corps identity and a dedicated stable Corps-HQ `UnitId`, and makes the selected formations direct operational children without changing their administrative parents or consuming any subordinate HQ/Battalion. Initial HQ placement first prefers a capacity-safe friendly traversable rear cell in the 4–8-microhex Corps band, then minimises summed distance to the selected subordinate HQs and uses coordinate order for the final tie. When no boundary/rear-band candidate exists, the same stable subordinate-centrality order supplies a friendly traversable capacity-safe fallback; only the absence of every legal cell rejects the command. A formation already reporting directly to a runtime-created Corps is rejected before identity, HQ, assignment, or card mutation.
-- Runtime-created Corps appear as persistent bottom command cards showing their designation, echelon, direct-child summary, and selection state. Clicking a card selects that Corps through the same formation toolbar and shared UI-scale/hit-testing boundary as other formation controls.
+- Runtime-created Corps and Armies appear in the paged command-formation strip below the OOB. Clicking a card selects that formation through the same canonical handler; full names and membership remain available in OOB/Inspect.
 - For a selected operationally capable Army, Corps, or Division, `Front Line` begins drawing when that formation has no order; when it already owns one, the same button focuses the committed line for inspection, editing, or deletion. Deselecting that line returns to the formation commands.
 - Use `Select combat units` in the formation toolbar to replace unit selection with deterministic descendant battalions.
 - Click a formation's `[HQ]` area to select its on-map HQ as an individual unit; this explicit unit-selection path clears the formation multi-selection. Selecting descendant combat units does not implicitly include the HQ.
@@ -359,7 +368,7 @@ Movement orders:
 - Defeated, out-of-roster, and invalid-owner cases remain unavailable until order or membership state changes. `NoCapacity`, temporary `NoRoute`, engagement, routing, and direct/group movement overrides are transient: focused occupancy, reservation, combat, readiness, membership, geometry, and control invalidations retry only affected lines at a deterministic tick boundary. An idle settled line is not retried every tick.
 - While a Corps-owned frontline is selected, select an eligible direct subordinate Division, Brigade, or independent-Regiment HQ. The frontline context remains active and the toolbar shows `Remove from Front` when assigned or `Assign to Front` when unassigned. That reliable button and the optional Ctrl-click HQ shortcut both queue the same authoritative `SetFrontLineParticipation` command. Repeated Ctrl-clicks over a same-hex HQ stack cycle eligible HQs in stable `UnitId` order and wrap; outside a Corps-line context, Ctrl-click remains ordinary formation multi-selection. Removing participation does not detach or reparent the formation: it receives no sector or weight, its Battalions release that Corps line's claims/routes without being automatically moved elsewhere, its own authored line remains intact, and its HQ remains a dotted-line Corps subordinate. Re-adding it triggers deterministic repartitioning; if it later leaves the Corps operational hierarchy, validation removes its stale participation and releases the same derived state.
 - Separate authored formation-owned orders may overlap the same physical sector; they are not merged or jointly owned. Creating or attaching a Corps never silently deletes a subordinate's existing order. Each Battalion has at most one responsible order, with the deeper current effective formation taking precedence and the lower stable frontline order ID breaking equal-depth ties. A Corps line's participation/derived sectors are internal deployment responsibility under that one Corps order, not operational attachment or joint authorship. Frontlines never automate attacks.
-- An ordinary single click on an independently commandable on-map HQ counter selects its formation. A qualifying second click selects effective operational combat descendants without selecting the HQ; explicitly selecting the physical HQ through the OOB `[HQ]` control or stack tray selects only its `UnitId`. Thus right-click after a single HQ selection moves the physical HQ, while right-click after double-click/`Select combat units` orders the selected combat descendants. Every toolbar click prints a development diagnostic to the terminal, including the selected inspector unit and formation for Front Line activation.
+- An ordinary single click on an on-map HQ selects its physical `UnitId`; an unmodified double-click explicitly selects the represented formation. Use `Select combat units` for effective operational combat descendants without the HQ. Right-click after physical HQ selection uses the HQ movement path; right-click after explicit combat-unit selection orders those selected descendants. Every toolbar click prints a development diagnostic to the terminal, including the selected inspector unit and formation for Front Line activation.
 - Press `H` to clear the remaining movement plan and any active destination intent without changing the unit's authoritative hex.
 - The client keeps active formation, selected physical HQ/unit, and selected frontline context as separate local concepts. The contextual toolbar shows optional explicit Move, Attack, and Halt actions for unit selection; Select combat units, Create Corps when eligible, and the create-or-focus Front Line action for formation selection; Edit/Delete/Deselect plus context-sensitive Assign/Remove for a committed Corps frontline; and Confirm/Cancel while drawing or editing. Clicking a Corps-owned line focuses its owning Corps, clears generic unit selection instead of bulk-populating descendant `UnitId`s, retains the line for edit/delete/assignment, and exposes compact assigned/unassigned and derived-sector responsibility. Selecting an eligible subordinate HQ changes the participation subject without discarding that line context; Deselect explicitly exits it. Delayed button tooltips describe enabled actions and typed disabled reasons, and hidden toolbar nodes do not capture map input.
 - Left click retains the existing hex/unit-selection behavior and does not itself issue an order.
@@ -367,7 +376,7 @@ Movement orders:
 Simulation clock:
 
 - The application starts paused at `1 January 1935, 00:00` with Speed 1 selected.
-- The top-right strip shows the current date, 24-hour time, paused/running state, and selected speed level, plus clickable `[-] [Pause/Resume] [+]` and `1 2 3 4 5` controls.
+- The top strip shows the current date, 24-hour time, paused/running state, and selected speed level, plus clickable `[-] [Pause/Resume] [+]` and `1 2 3 4 5` controls.
 - `Space`: pause or resume. `Minus`: decrease selected speed. `Plus`/`Equals`: increase selected speed. `1` through `5`: select Speed 1 through Speed 5.
 - The provisional speeds advance `1, 4, 12, 32, and 96` authoritative ticks per real second; with a 15-minute tick this is `15 minutes, 1 hour, 3 hours, 8 hours, and 24 hours` of in-game time per real second.
 - Changing speed while paused does not resume time. Speed does not wrap below Speed 1 or above Speed 5.

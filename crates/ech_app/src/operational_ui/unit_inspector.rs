@@ -40,7 +40,7 @@ const ACTIONS: [(Action, &str, f32); 7] = [
     (Action::Reveal, "Reveal", 52.),
     (Action::Formation, "Formation", 70.),
     (Action::Orders, "Orders", 49.),
-    (Action::Details, "Details +", 57.),
+    (Action::Details, "Details +", 78.),
     (Action::BackLocal, "Local", 72.),
 ];
 
@@ -48,6 +48,7 @@ const ACTIONS: [(Action, &str, f32); 7] = [
 pub(super) struct LegacyHint;
 #[derive(Component)]
 pub(super) enum Widget {
+    SelectionSummary,
     Header,
     Controls,
     Body,
@@ -71,6 +72,23 @@ pub(super) struct SelectionSummaryCache {
         crate::combat::CombatVisibilityPolicy,
     )>,
     text: String,
+}
+
+type UnitContentStamp = (Option<UnitId>, bool, bool, usize, [u64; 7]);
+type MovementContentStamp = (
+    u64,
+    ech_sim::OrderStatus,
+    ech_sim::MovementPlanSource,
+    Option<ech_sim::MovementBlockReason>,
+);
+#[derive(Default)]
+pub(super) struct UnitUpdateCache {
+    summary: SelectionSummaryCache,
+    previous: Option<(Option<UnitId>, bool)>,
+    displayed: Option<UnitContentStamp>,
+    retained_title: Option<Entity>,
+    displayed_duty: Option<ech_sim::UnitDuty>,
+    displayed_order: Option<MovementContentStamp>,
 }
 
 pub(super) fn is_unit_view(focus: Option<&InspectorState>, toolbar: Option<&ToolbarState>) -> bool {
@@ -152,8 +170,8 @@ pub(super) fn spawn_controls(
     browser_font: Option<&BrowserFont>,
 ) {
     parent.spawn((
+        Widget::SelectionSummary,
         Content::SelectionSummary,
-        crate::ui_theme::UiPointerSurface,
         Text::new("Selected: 0 units | 0 formations"),
         font(browser_font, 11.),
         TextColor(theme.text),
@@ -212,7 +230,7 @@ pub(super) fn spawn_controls(
                 left: px(10.),
                 bottom: px(10.),
                 height: px(52.),
-                width: px(360.),
+                right: px(10.),
                 flex_wrap: FlexWrap::Wrap,
                 row_gap: px(3.),
                 column_gap: px(4.),
@@ -312,7 +330,7 @@ fn command_text(state: &ech_sim::GameState, unit: UnitId, duty: &ech_sim::UnitDu
     )
 }
 
-fn section_text(
+pub(super) fn section_text(
     state: &ech_sim::GameState,
     unit: UnitId,
     duty: &ech_sim::UnitDuty,
@@ -421,19 +439,33 @@ pub(super) fn update(
     simulation: Res<SimulationResource>,
     selection: Res<MapSelection>,
     formations: Option<Res<FormationSelection>>,
-    mut summary: Local<SelectionSummaryCache>,
+    mut cache: Local<UnitUpdateCache>,
     policy: Option<Res<crate::combat::CombatVisibilityPolicy>>,
     focus: Res<InspectorState>,
     overlaps: Option<Res<crate::selection::CounterOverlapState>>,
     toolbar: Option<Res<ToolbarState>>,
-    mut content: Query<(&Content, &mut Text)>,
+    mut content: Query<(Entity, &Content, &mut Text)>,
     mut widgets: Query<(&Widget, &mut Node), Without<InspectorText>>,
     mut legacy: Query<&mut Node, (With<InspectorText>, Without<Widget>)>,
     mut hint: Query<&mut Visibility, With<LegacyHint>>,
     mut buttons: Query<(&Action, &mut UiButtonEnabled)>,
     mut viewport: Query<&mut ScrollPosition, With<InspectorViewport>>,
-    mut previous: Local<Option<(Option<UnitId>, bool)>>,
+    hud: Option<Res<crate::hud::HudLayout>>,
 ) {
+    let UnitUpdateCache {
+        summary,
+        previous,
+        displayed,
+        retained_title,
+        displayed_duty,
+        displayed_order,
+    } = &mut *cache;
+    if hud
+        .as_deref()
+        .is_some_and(|hud| !hud.visible(crate::hud::HudPanel::Inspector))
+    {
+        return;
+    }
     let ids = selection.units().iter().collect::<Vec<_>>();
     let count = formations
         .as_deref()
@@ -486,6 +518,46 @@ pub(super) fn update(
     let duty = selected
         .filter(|_| visible)
         .and_then(|unit| simulation.state().unit_duty(unit));
+    let stamp = (
+        selected,
+        visible,
+        focus.ownership_details,
+        selection.units().len(),
+        [
+            simulation.state().unit_state_revision(),
+            simulation.state().operational_membership_revision(),
+            simulation.oob_version(),
+            simulation.state().front_line_revision(),
+            simulation.state().offensive_plan_revision(),
+            simulation.clock().elapsed().value(),
+            simulation.state().combat_revision(),
+        ],
+    );
+    let order = selected.filter(|_| visible).and_then(|id| {
+        simulation.order(id).map(|order| {
+            (
+                order.revision(),
+                order.status(),
+                order.source(),
+                order.block_reason(),
+            )
+        })
+    });
+    // The system-local stamp survives session teardown. Entity generations also
+    // detect widgets that were replaced while this pane was hidden after load.
+    let title = content
+        .iter_mut()
+        .find_map(|(entity, kind, _)| matches!(kind, Content::Title).then_some(entity));
+    let content_changed = *displayed != Some(stamp)
+        || *retained_title != title
+        || displayed_duty.as_ref() != duty.as_ref()
+        || *displayed_order != order;
+    *displayed = Some(stamp);
+    *retained_title = title;
+    if content_changed {
+        displayed_duty.clone_from(&duty);
+        *displayed_order = order;
+    }
     let identity = (selected, visible);
     if previous.as_ref() != Some(&identity) {
         if let Ok(mut scroll) = viewport.single_mut() {
@@ -508,22 +580,53 @@ pub(super) fn update(
         });
     }
     for (widget, mut node) in &mut widgets {
-        let shown = visible
-            && match widget {
-                Widget::Section(section) => {
-                    if duty.is_none() {
-                        *section == Section::Identity
-                    } else {
-                        *section != Section::Details || focus.ownership_details
+        let shown = matches!(widget, Widget::SelectionSummary)
+            || visible
+                && match widget {
+                    Widget::Section(section) => {
+                        if duty.is_none() {
+                            *section == Section::Identity
+                        } else {
+                            *section != Section::Details
+                                || (focus.ownership_details && hud.is_none())
+                        }
                     }
-                }
-                Widget::Controls | Widget::ScrollHint => duty.is_some(),
-                _ => true,
-            };
-        node.display = if shown { Display::Flex } else { Display::None };
+                    Widget::Controls | Widget::ScrollHint => duty.is_some(),
+                    _ => true,
+                };
+        let display = if shown { Display::Flex } else { Display::None };
+        if node.display != display {
+            node.display = display;
+        }
+        let top = match widget {
+            Widget::SelectionSummary => Some(if hud.is_some() { 0.0 } else { -23.0 }),
+            Widget::Header => Some(if hud.is_some() { 21.0 } else { 0.0 }),
+            _ => None,
+        };
+        if let Some(top) = top
+            && node.top != px(top)
+        {
+            node.top = px(top);
+        }
+        if matches!(widget, Widget::ScrollHint) && hud.is_some() {
+            if node.top != Val::Auto {
+                node.top = Val::Auto;
+            }
+            if node.bottom != px(66.0) {
+                node.bottom = px(66.0);
+            }
+        }
     }
-    for (text_kind, mut text) in &mut content {
+    for (_, text_kind, mut text) in &mut content {
         if !visible && !matches!(text_kind, Content::SelectionSummary) {
+            continue;
+        }
+        if !content_changed
+            && !matches!(
+                text_kind,
+                Content::SelectionSummary | Content::Action(Action::BackLocal)
+            )
+        {
             continue;
         }
         let output = match text_kind {
@@ -534,7 +637,7 @@ pub(super) fn update(
             Content::Section(section) => selected.zip(duty.as_ref()).map_or_else(|| if restricted { "Unit details unavailable for the current viewing policy.".to_owned() } else { "Select a battalion or physical HQ.\nMap, stack and battle rows share selection.".to_owned() },
                 |(unit, duty)| section_text(simulation.state(), unit, duty, *section)),
             Content::Action(Action::BackLocal) => if overlaps.as_deref().is_some_and(|state| state.choices.len() > 1) { "Overlaps".to_owned() } else { "Local".to_owned() },
-            Content::Action(Action::Details) => if focus.ownership_details { "Details −".to_owned() } else { "Details +".to_owned() },
+            Content::Action(Action::Details) => if hud.is_some() { "Developer".into() } else if focus.ownership_details { "Details −".to_owned() } else { "Details +".to_owned() },
             Content::Action(_) => continue,
         };
         if text.as_str() != output {
@@ -579,7 +682,15 @@ pub(super) fn interact(
         &UiButtonEnabled,
         &mut BackgroundColor,
     )>,
+    mut hud: Option<ResMut<crate::hud::HudLayout>>,
 ) {
+    if hud
+        .as_deref()
+        .is_some_and(|hud| !hud.visible(crate::hud::HudPanel::Inspector))
+    {
+        gesture.cancel();
+        return;
+    }
     let hovered = buttons
         .iter()
         .find_map(|(interaction, action, enabled, _)| {
@@ -642,8 +753,19 @@ pub(super) fn interact(
                     }
                 }
             }
-            Action::Reveal => browser.request_reveal_selected(),
-            Action::Details => inspector.ownership_details = !inspector.ownership_details,
+            Action::Reveal => {
+                browser.request_reveal_selected();
+                if let Some(hud) = hud.as_deref_mut() {
+                    hud.open_browser();
+                }
+            }
+            Action::Details => {
+                if let Some(hud) = hud.as_deref_mut() {
+                    hud.open_ownership();
+                } else {
+                    inspector.ownership_details = !inspector.ownership_details;
+                }
+            }
             Action::Formation => {
                 if let Some(formation) = formation_target(simulation.state(), unit, &duty) {
                     context.select_explicit_formation(
@@ -732,6 +854,165 @@ mod tests {
             };
         }
         app.update();
+    }
+
+    #[test]
+    fn respawned_unit_inspector_refreshes_same_identity_and_revision() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut app = inspector_app();
+        app.update();
+        let before = app.world().resource::<SimulationResource>().state().clone();
+        let mut expected = app
+            .world_mut()
+            .query::<(&Content, &Text)>()
+            .iter(app.world())
+            .filter(|(kind, _)| matches!(kind, Content::Title | Content::Section(_)))
+            .map(|(_, text)| text.0.clone())
+            .collect::<Vec<_>>();
+        expected.sort();
+        app.init_resource::<crate::hud::HudLayout>();
+        app.world_mut().spawn((
+            Window {
+                resolution: (1280, 720).into(),
+                ..default()
+            },
+            bevy::window::PrimaryWindow,
+        ));
+        crate::hud::refresh_layout(app.world_mut());
+        app.world_mut()
+            .resource_mut::<crate::hud::HudLayout>()
+            .open_browser();
+        crate::hud::refresh_layout(app.world_mut());
+        app.update();
+        let root = app
+            .world_mut()
+            .query_filtered::<Entity, With<InspectorPanel>>()
+            .single(app.world())
+            .unwrap();
+        app.world_mut().despawn(root);
+        app.world_mut()
+            .run_system_once(super::super::setup_operational_ui)
+            .unwrap();
+        app.update();
+        app.update();
+        app.world_mut()
+            .resource_mut::<crate::hud::HudLayout>()
+            .open_details(crate::hud::HudDetails::Selection);
+        crate::hud::refresh_layout(app.world_mut());
+        app.update();
+        let mut actual = app
+            .world_mut()
+            .query::<(&Content, &Text)>()
+            .iter(app.world())
+            .filter(|(kind, _)| matches!(kind, Content::Title | Content::Section(_)))
+            .map(|(_, text)| text.0.clone())
+            .collect::<Vec<_>>();
+        actual.sort();
+        assert_eq!(actual, expected);
+        assert!(actual.iter().any(|text| text.contains("A-01")));
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
+    }
+
+    #[test]
+    fn paused_movement_commands_refresh_unit_duty_at_the_same_tick() {
+        let mut app = inspector_app();
+        app.update();
+        let before = app.world().resource::<SimulationResource>().state().clone();
+        let unit = UnitId::new(1001);
+        let position = before.unit(unit).unwrap().position();
+        let destination = before
+            .map()
+            .iter()
+            .find_map(|tile| {
+                let destination = tile.coordinate();
+                if destination == position {
+                    return None;
+                }
+                let mut probe = before.clone();
+                matches!(
+                    probe.apply_command(&ech_sim::GameCommand::ReplaceMovementPlan {
+                        unit_id: unit,
+                        destination
+                    }),
+                    ech_sim::CommandResult::MovementPlanReplaced { .. }
+                )
+                .then_some(destination)
+            })
+            .unwrap();
+        let result = app
+            .world_mut()
+            .resource_mut::<SimulationResource>()
+            .apply_command(&ech_sim::GameCommand::ReplaceMovementPlan {
+                unit_id: unit,
+                destination,
+            });
+        assert!(matches!(
+            result,
+            ech_sim::CommandResult::MovementPlanReplaced { .. }
+        ));
+        assert_eq!(
+            app.world()
+                .resource::<SimulationResource>()
+                .state()
+                .unit_state_revision(),
+            before.unit_state_revision()
+        );
+        app.update();
+        let execution = app
+            .world_mut()
+            .query::<(&Content, &Text)>()
+            .iter(app.world())
+            .find_map(|(kind, text)| {
+                matches!(kind, Content::Section(Section::Execution)).then_some(text)
+            })
+            .unwrap();
+        assert!(execution.contains(&format!("({}, {})", destination.q(), destination.r())));
+        assert!(!execution.contains("No destination assigned"));
+
+        app.init_resource::<crate::hud::HudLayout>();
+        app.world_mut().spawn((
+            Window {
+                resolution: (1280, 720).into(),
+                ..default()
+            },
+            bevy::window::PrimaryWindow,
+        ));
+        crate::hud::refresh_layout(app.world_mut());
+        app.world_mut()
+            .resource_mut::<crate::hud::HudLayout>()
+            .open_browser();
+        crate::hud::refresh_layout(app.world_mut());
+        app.update();
+        app.world_mut()
+            .resource_mut::<SimulationResource>()
+            .apply_command(&ech_sim::GameCommand::ClearMovementPlan { unit_id: unit });
+        app.update();
+        app.update();
+        app.world_mut()
+            .resource_mut::<crate::hud::HudLayout>()
+            .open_details(crate::hud::HudDetails::Selection);
+        crate::hud::refresh_layout(app.world_mut());
+        app.update();
+        assert!(
+            app.world_mut()
+                .query::<(&Content, &Text)>()
+                .iter(app.world())
+                .any(
+                    |(kind, text)| matches!(kind, Content::Section(Section::Execution))
+                        && text.contains("No destination assigned")
+                )
+        );
+        assert_eq!(
+            app.world()
+                .resource::<SimulationResource>()
+                .clock()
+                .elapsed(),
+            before.clock().elapsed()
+        );
     }
 
     #[test]

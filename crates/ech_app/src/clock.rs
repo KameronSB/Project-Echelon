@@ -98,7 +98,8 @@ impl Plugin for ClockPlugin {
                 )
                     .chain()
                     .in_set(AuthoritativeTick)
-                    .before(GameplayCommandCollection::Toolbar),
+                    .before(GameplayCommandCollection::Toolbar)
+                    .before(crate::hud::HudApplied),
             );
     }
 }
@@ -336,147 +337,154 @@ impl ClockSpeedButton {
     }
 }
 
-fn setup_clock_ui(mut commands: Commands, simulation: Res<SimulationResource>) {
+fn setup_clock_ui(
+    mut commands: Commands,
+    simulation: Res<SimulationResource>,
+    hud: Option<Res<crate::hud::HudLayout>>,
+) {
+    let compact = hud.is_some();
     let default_control = ClockControl::default();
     let initial_date = clock_readout_text(simulation.clock());
     let initial_status = clock_status_text(&default_control);
     let initial_pause_label = pause_button_label(&default_control);
     let initial_pause_color = pause_button_color(&default_control);
 
-    commands
-        .spawn((
-            Name::new("Simulation clock"),
-            ClockPanel,
-            crate::ui_theme::UiPointerSurface,
-            GlobalZIndex(crate::ui_theme::PERSISTENT_PANEL_Z),
-            ZIndex(10),
-            Node {
-                position_type: PositionType::Absolute,
-                top: px(CLOCK_PANEL_TOP),
-                right: px(CLOCK_PANEL_RIGHT),
-                width: px(CLOCK_PANEL_WIDTH),
-                height: px(CLOCK_PANEL_HEIGHT),
+    let mut root = commands.spawn((
+        Name::new("Simulation clock"),
+        ClockPanel,
+        crate::ui_theme::UiPointerSurface,
+        GlobalZIndex(crate::ui_theme::PERSISTENT_PANEL_Z),
+        ZIndex(10),
+        Node {
+            position_type: PositionType::Absolute,
+            top: px(CLOCK_PANEL_TOP),
+            right: px(CLOCK_PANEL_RIGHT),
+            width: px(CLOCK_PANEL_WIDTH),
+            height: px(CLOCK_PANEL_HEIGHT),
+            ..default()
+        },
+        BackgroundColor(crate::ui_theme::OperationalUiTheme::default().panel_background),
+    ));
+    if compact {
+        root.insert((crate::hud::HudPanel::Clock, Visibility::Visible));
+    }
+    root.with_children(|panel| {
+        panel.spawn((
+            Name::new("Clock date and time"),
+            Text::new(initial_date),
+            TextFont {
+                font_size: FontSize::Px(if compact { 15. } else { 20. }),
                 ..default()
             },
-            BackgroundColor(crate::ui_theme::OperationalUiTheme::default().panel_background),
-        ))
-        .with_children(|panel| {
-            panel.spawn((
-                Name::new("Clock date and time"),
-                Text::new(initial_date),
-                TextFont {
-                    font_size: FontSize::Px(20.0),
-                    ..default()
-                },
-                TextColor(READOUT_COLOR),
-                Node {
-                    position_type: PositionType::Absolute,
-                    top: px(8.0),
-                    left: px(12.0),
-                    ..default()
-                },
-                ClockReadout,
-            ));
-            panel.spawn((
-                Name::new("Clock status"),
-                Text::new(initial_status),
-                TextFont {
-                    font_size: FontSize::Px(16.0),
-                    ..default()
-                },
-                TextColor(STATUS_COLOR),
-                Node {
-                    position_type: PositionType::Absolute,
-                    top: px(36.0),
-                    left: px(12.0),
-                    ..default()
-                },
-                ClockStatusReadout,
-            ));
+            TextColor(READOUT_COLOR),
+            Node {
+                position_type: PositionType::Absolute,
+                top: px(if compact { 2. } else { 8. }),
+                left: px(12.0),
+                ..default()
+            },
+            ClockReadout,
+        ));
+        panel.spawn((
+            Name::new("Clock status"),
+            Text::new(initial_status),
+            TextFont {
+                font_size: FontSize::Px(if compact { 14. } else { 16. }),
+                ..default()
+            },
+            TextColor(STATUS_COLOR),
+            Node {
+                position_type: PositionType::Absolute,
+                top: px(if compact { 2. } else { 36. }),
+                left: px(if compact { 232. } else { 12. }),
+                ..default()
+            },
+            ClockStatusReadout,
+        ));
 
-            spawn_clock_button(
-                panel,
-                initial_pause_label,
-                initial_pause_color,
-                12.0,
-                96.0,
-                ClockButtonAction::PauseToggle,
-                ClockPauseButton,
-            );
-            spawn_clock_button(
-                panel,
-                "-",
-                DEFAULT_SPEED_COLOR,
-                116.0,
-                36.0,
-                ClockButtonAction::SpeedDown,
-                ClockStaticButton,
-            );
-            spawn_clock_button(
-                panel,
-                "+",
-                DEFAULT_SPEED_COLOR,
-                158.0,
-                36.0,
-                ClockButtonAction::SpeedUp,
-                ClockStaticButton,
-            );
-            spawn_clock_button(
-                panel,
-                "1",
-                SELECTED_SPEED_COLOR,
-                210.0,
-                30.0,
-                ClockButtonAction::SelectSpeed(SpeedLevel::One),
-                ClockSpeedButton(SpeedLevel::One),
-            );
-            spawn_clock_button(
-                panel,
-                "2",
-                DEFAULT_SPEED_COLOR,
-                244.0,
-                30.0,
-                ClockButtonAction::SelectSpeed(SpeedLevel::Two),
-                ClockSpeedButton(SpeedLevel::Two),
-            );
-            spawn_clock_button(
-                panel,
-                "3",
-                DEFAULT_SPEED_COLOR,
-                278.0,
-                30.0,
-                ClockButtonAction::SelectSpeed(SpeedLevel::Three),
-                ClockSpeedButton(SpeedLevel::Three),
-            );
-            spawn_clock_button(
-                panel,
-                "4",
-                DEFAULT_SPEED_COLOR,
-                312.0,
-                30.0,
-                ClockButtonAction::SelectSpeed(SpeedLevel::Four),
-                ClockSpeedButton(SpeedLevel::Four),
-            );
-            spawn_clock_button(
-                panel,
-                "5",
-                DEFAULT_SPEED_COLOR,
-                346.0,
-                30.0,
-                ClockButtonAction::SelectSpeed(SpeedLevel::Five),
-                ClockSpeedButton(SpeedLevel::Five),
-            );
-        });
+        spawn_clock_button(
+            panel,
+            initial_pause_label,
+            initial_pause_color,
+            (12.0, 96.0),
+            ClockButtonAction::PauseToggle,
+            ClockPauseButton,
+            compact,
+        );
+        spawn_clock_button(
+            panel,
+            "-",
+            DEFAULT_SPEED_COLOR,
+            (116.0, 36.0),
+            ClockButtonAction::SpeedDown,
+            ClockStaticButton,
+            compact,
+        );
+        spawn_clock_button(
+            panel,
+            "+",
+            DEFAULT_SPEED_COLOR,
+            (158.0, 36.0),
+            ClockButtonAction::SpeedUp,
+            ClockStaticButton,
+            compact,
+        );
+        spawn_clock_button(
+            panel,
+            "1",
+            SELECTED_SPEED_COLOR,
+            (210.0, 30.0),
+            ClockButtonAction::SelectSpeed(SpeedLevel::One),
+            ClockSpeedButton(SpeedLevel::One),
+            compact,
+        );
+        spawn_clock_button(
+            panel,
+            "2",
+            DEFAULT_SPEED_COLOR,
+            (244.0, 30.0),
+            ClockButtonAction::SelectSpeed(SpeedLevel::Two),
+            ClockSpeedButton(SpeedLevel::Two),
+            compact,
+        );
+        spawn_clock_button(
+            panel,
+            "3",
+            DEFAULT_SPEED_COLOR,
+            (278.0, 30.0),
+            ClockButtonAction::SelectSpeed(SpeedLevel::Three),
+            ClockSpeedButton(SpeedLevel::Three),
+            compact,
+        );
+        spawn_clock_button(
+            panel,
+            "4",
+            DEFAULT_SPEED_COLOR,
+            (312.0, 30.0),
+            ClockButtonAction::SelectSpeed(SpeedLevel::Four),
+            ClockSpeedButton(SpeedLevel::Four),
+            compact,
+        );
+        spawn_clock_button(
+            panel,
+            "5",
+            DEFAULT_SPEED_COLOR,
+            (346.0, 30.0),
+            ClockButtonAction::SelectSpeed(SpeedLevel::Five),
+            ClockSpeedButton(SpeedLevel::Five),
+            compact,
+        );
+    });
 }
 
 fn spawn_clock_button<M: Component>(
     parent: &mut ChildSpawnerCommands,
     label: &str,
     text_color: Color,
-    left: f32,
-    width: f32,
+    bounds: (f32, f32),
     action: ClockButtonAction,
     marker: M,
+    compact: bool,
 ) {
     parent
         .spawn((
@@ -486,9 +494,9 @@ fn spawn_clock_button<M: Component>(
             action,
             Node {
                 position_type: PositionType::Absolute,
-                left: px(left),
-                top: px(BUTTON_ROW_TOP),
-                width: px(width),
+                left: px(bounds.0),
+                top: px(if compact { 26. } else { BUTTON_ROW_TOP }),
+                width: px(bounds.1),
                 height: px(BUTTON_HEIGHT),
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,

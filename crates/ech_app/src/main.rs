@@ -18,6 +18,8 @@ mod generated_mesh;
 mod geographic_labels;
 mod geographic_probe;
 mod hierarchy_input;
+mod hud;
+mod hud_probe;
 mod macro_overview_probe;
 mod macro_overview_ui;
 mod macro_units;
@@ -68,6 +70,8 @@ fn main() {
         }))
         .add_plugins(session::SessionPlugin)
         .add_plugins(save_load::SaveLoadPlugin)
+        .add_plugins(hud::PlayerHudPlugin)
+        .add_plugins(hud_probe::HudProbePlugin)
         .add_plugins((
             simulation::SimulationPlugin,
             ui_theme::OperationalUiThemePlugin,

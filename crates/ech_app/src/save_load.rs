@@ -49,7 +49,8 @@ impl Plugin for SaveLoadPlugin {
             .add_systems(Last, rebuild_ui.after(session::transition).after(poll_job))
             .add_systems(
                 Update,
-                button_surfaces.run_if(|saves: Res<SaveLoad>| saves.blocks_gameplay()),
+                (button_surfaces, scroll_dialog)
+                    .run_if(|saves: Res<SaveLoad>| saves.blocks_gameplay()),
             );
         if let Some(mode) = std::env::var_os("ECH_SAVE_LOAD_PROBE") {
             app.insert_resource(bevy::winit::WinitSettings::continuous())
@@ -72,6 +73,15 @@ struct NativeProbe {
     checkpoint: Option<ech_sim::GameState>,
 }
 
+fn probe_directory() -> PathBuf {
+    std::env::var_os("ECH_SAVE_LOAD_EVIDENCE_DIRECTORY")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("target/save-load-v1/native"))
+}
+fn probe_name() -> String {
+    std::env::var("ECH_SAVE_LOAD_PROBE_NAME").unwrap_or_else(|_| "Native Continuation".into())
+}
+
 fn probe_click(world: &mut World, predicate: impl Fn(Action) -> bool) {
     let button = world
         .query::<(Entity, &Action)>()
@@ -86,8 +96,12 @@ fn probe_click(world: &mut World, predicate: impl Fn(Action) -> bool) {
 }
 
 fn probe_session_button(world: &mut World, save: bool) {
-    let entity = session::persistence_button(world, save)
-        .expect("rendered session Save Game / Load Game control");
+    let expected = session::persistence_button(world, save)
+        .expect("normal-player session Save Game / Load Game action");
+    let entity =
+        crate::hud_probe::rendered_button(world, if save { "Save Game" } else { "Load Game" })
+            .expect("fully visible normal-player session Save Game / Load Game control");
+    assert_eq!(entity, expected);
     world.entity_mut(entity).insert(Interaction::Pressed);
     session::interact(world);
     if let Ok(mut button) = world.get_entity_mut(entity) {
@@ -113,8 +127,8 @@ fn probe_clock(world: &mut World, action: crate::clock::ClockButtonAction) {
 
 fn probe_capture(world: &mut World, label: &str) {
     use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
-    let directory = std::path::Path::new("target/save-load-v1/native");
-    std::fs::create_dir_all(directory).expect("native evidence directory");
+    let directory = probe_directory();
+    std::fs::create_dir_all(&directory).expect("native evidence directory");
     let path = directory.join(format!("{label}.ppm"));
     world
         .spawn(Screenshot::primary_window())
@@ -158,8 +172,16 @@ fn native_probe(world: &mut World) {
                 .value()
                 >= 50 =>
             {
+                assert!(
+                    crate::hud_probe::click_hud_button(world, "Menu"),
+                    "visible HUD Menu"
+                );
+                world.resource_mut::<NativeProbe>().phase = 8;
+                world.resource_mut::<NativeProbe>().frame = 0;
+            }
+            8 if frame >= 20 => {
                 probe_session_button(world, true);
-                world.resource_mut::<SaveLoad>().name = "Native Continuation".into();
+                world.resource_mut::<SaveLoad>().name = probe_name();
                 world.resource_mut::<SaveLoad>().dirty = true;
                 world.resource_mut::<NativeProbe>().phase = 2;
                 world.resource_mut::<NativeProbe>().frame = 0;
@@ -193,7 +215,7 @@ fn native_probe(world: &mut World) {
                     .canonical_digest()
                     .expect("canonical digest");
                 std::fs::write(
-                    "target/save-load-v1/native/checkpoint.txt",
+                    probe_directory().join("checkpoint.txt"),
                     format!("{}\n{}\n", checkpoint.clock().elapsed().value(), digest),
                 )
                 .expect("cross-process checkpoint evidence");
@@ -229,7 +251,7 @@ fn native_probe(world: &mut World) {
                     .resource::<SaveLoad>()
                     .entries
                     .iter()
-                    .position(|entry| entry.name == "Native Continuation")
+                    .position(|entry| entry.name == probe_name())
                     .expect("disk save listed after process restart");
                 probe_click(
                     world,
@@ -249,7 +271,7 @@ fn native_probe(world: &mut World) {
                     "{}",
                     world.resource::<SaveLoad>().message
                 );
-                let evidence = std::fs::read_to_string("target/save-load-v1/native/checkpoint.txt")
+                let evidence = std::fs::read_to_string(probe_directory().join("checkpoint.txt"))
                     .expect("prior process checkpoint");
                 let mut lines = evidence.lines();
                 let tick = lines
@@ -515,6 +537,8 @@ fn launch_job(
 
 #[derive(Component)]
 struct SaveLoadRoot;
+#[derive(Component)]
+struct SaveLoadViewport;
 #[derive(Component, Clone, Copy)]
 enum Action {
     Save,
@@ -984,9 +1008,13 @@ fn rebuild_ui(world: &mut World) {
     }
     let panel = world
         .spawn((
+            SaveLoadViewport,
+            ScrollPosition::default(),
             Node {
                 width: px(660),
                 max_width: percent(95),
+                max_height: percent(95),
+                overflow: Overflow::scroll_y(),
                 flex_direction: FlexDirection::Column,
                 row_gap: px(12),
                 padding: UiRect::all(px(24)),
@@ -1019,6 +1047,10 @@ fn rebuild_ui(world: &mut World) {
         let child = world
             .spawn((
                 Text::new(label),
+                Node {
+                    flex_shrink: 0.,
+                    ..default()
+                },
                 TextFont {
                     font: font.clone().into(),
                     font_size: FontSize::Px(size),
@@ -1071,6 +1103,7 @@ fn rebuild_ui(world: &mut World) {
                 crate::ui_theme::UiPointerSurface,
                 Node {
                     padding: UiRect::all(px(12)),
+                    flex_shrink: 0.,
                     ..default()
                 },
                 BackgroundColor(theme.button_normal),
@@ -1089,6 +1122,32 @@ fn rebuild_ui(world: &mut World) {
             .id();
         world.entity_mut(button).add_child(child);
         world.entity_mut(panel).add_child(button);
+    }
+}
+
+/// Scroll only the rendered modal body; the full-screen root retains input capture.
+fn scroll_dialog(
+    scroll: Option<Res<bevy::input::mouse::AccumulatedMouseScroll>>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    mut panels: Query<
+        (&ComputedNode, &UiGlobalTransform, &mut ScrollPosition),
+        With<SaveLoadViewport>,
+    >,
+) {
+    let Some(scroll) = scroll else { return };
+    if scroll.delta.y == 0. {
+        return;
+    }
+    let Ok(window) = windows.single() else { return };
+    let Some(point) = window.cursor_position().map(|p| p * window.scale_factor()) else {
+        return;
+    };
+    for (node, transform, mut position) in &mut panels {
+        let max = ((node.content_size().y - node.size().y) * node.inverse_scale_factor()).max(0.);
+        position.y = position.y.clamp(0., max);
+        if node.contains_point(*transform, point) {
+            position.y = (position.y - scroll.delta.y * 28.).clamp(0., max);
+        }
     }
 }
 

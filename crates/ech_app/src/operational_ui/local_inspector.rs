@@ -28,6 +28,8 @@ pub(super) enum Action {
 }
 #[derive(Component)]
 pub(super) struct LocalWidget;
+#[derive(Component)]
+pub(super) struct LocalHeader;
 #[derive(Clone, Copy, Component)]
 pub(super) enum Content {
     Title,
@@ -216,12 +218,13 @@ pub(super) fn spawn_controls(
     parent
         .spawn((
             LocalWidget,
+            LocalHeader,
             Node {
                 display: Display::None,
                 position_type: PositionType::Absolute,
                 left: px(10.),
                 top: px(9.),
-                width: px(360.),
+                right: px(10.),
                 ..default()
             },
         ))
@@ -239,7 +242,7 @@ pub(super) fn spawn_controls(
                 position_type: PositionType::Absolute,
                 left: px(10.),
                 bottom: px(8.),
-                width: px(360.),
+                right: px(10.),
                 height: px(54.),
                 flex_direction: FlexDirection::Column,
                 row_gap: px(3.),
@@ -253,12 +256,12 @@ pub(super) fn spawn_controls(
                     ..default()
                 })
                 .with_children(|row| {
-                    button(row, Action::Members, "Members", 65., None, theme, browser);
+                    button(row, Action::Members, "Members", 60., None, theme, browser);
                     button(
                         row,
                         Action::Formations,
                         "Formations",
-                        82.,
+                        75.,
                         Some(Content::FormationAction),
                         theme,
                         browser,
@@ -267,12 +270,12 @@ pub(super) fn spawn_controls(
                         row,
                         Action::SelectLocal,
                         "Select local BN",
-                        110.,
+                        105.,
                         None,
                         theme,
                         browser,
                     );
-                    button(row, Action::Overlaps, "Overlaps", 72., None, theme, browser);
+                    button(row, Action::Overlaps, "Overlaps", 68., None, theme, browser);
                 });
             footer
                 .spawn(Node {
@@ -280,21 +283,21 @@ pub(super) fn spawn_controls(
                     ..default()
                 })
                 .with_children(|row| {
-                    button(row, Action::Previous, "Prev", 42., None, theme, browser);
-                    button(row, Action::Next, "Next", 42., None, theme, browser);
+                    button(row, Action::Previous, "Prev", 40., None, theme, browser);
+                    button(row, Action::Next, "Next", 40., None, theme, browser);
                     row.spawn((
                         Content::Page,
                         Text::new(""),
                         font(browser, 11.),
                         TextColor(theme.text),
                         Node {
-                            width: px(95.),
+                            width: px(79.),
                             align_self: AlignSelf::Center,
                             ..default()
                         },
                     ));
-                    button(row, Action::Centre, "Centre", 66., None, theme, browser);
-                    button(row, Action::Zoom, "Zoom micro", 91., None, theme, browser);
+                    button(row, Action::Centre, "Centre", 60., None, theme, browser);
+                    button(row, Action::Zoom, "Zoom micro", 80., None, theme, browser);
                 });
         });
 }
@@ -535,7 +538,7 @@ pub(super) fn update(
     mut focus: ResMut<InspectorState>,
     mut model: Local<Model>,
     mut previous: Local<Option<LocalInspection>>,
-    mut widgets: Query<&mut Node, With<LocalWidget>>,
+    mut widgets: Query<(&mut Node, Has<LocalHeader>), With<LocalWidget>>,
     mut text: Query<(&Content, &mut Text)>,
     mut buttons: Query<
         (
@@ -547,9 +550,16 @@ pub(super) fn update(
         Without<LocalWidget>,
     >,
     mut viewport: Query<&mut ScrollPosition, With<InspectorViewport>>,
+    hud: Option<Res<crate::hud::HudLayout>>,
 ) {
+    if hud
+        .as_deref()
+        .is_some_and(|hud| !hud.visible(crate::hud::HudPanel::Inspector))
+    {
+        return;
+    }
     let visible = focus.focus == InspectorFocus::Local;
-    for mut node in &mut widgets {
+    for (mut node, header) in &mut widgets {
         let display = if visible {
             Display::Flex
         } else {
@@ -557,6 +567,12 @@ pub(super) fn update(
         };
         if node.display != display {
             node.display = display;
+        }
+        if header {
+            let top = px(if hud.is_some() { 30.0 } else { 9.0 });
+            if node.top != top {
+                node.top = top;
+            }
         }
     }
     if !visible {
@@ -690,7 +706,15 @@ pub(super) fn interact(
         &UiButtonEnabled,
         &mut BackgroundColor,
     )>,
+    hud: Option<Res<crate::hud::HudLayout>>,
 ) {
+    if hud
+        .as_deref()
+        .is_some_and(|hud| !hud.visible(crate::hud::HudPanel::Inspector))
+    {
+        gesture.cancel();
+        return;
+    }
     let hovered = buttons
         .iter()
         .find_map(|(interaction, action, enabled, _)| {

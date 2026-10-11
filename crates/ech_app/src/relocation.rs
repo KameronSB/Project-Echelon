@@ -26,6 +26,7 @@ impl Plugin for RelocationPlugin {
                 (observe_outcome, buttons, update_panel)
                     .chain()
                     .after(crate::clock::GameplayCommandCollection::Toolbar)
+                    .before(crate::hud::HudApplied)
                     .before(crate::clock::GameplayCommandCollection::FrontLine),
             )
             .add_session_systems(
@@ -245,6 +246,7 @@ fn setup(
         .spawn((
             Name::new("Formation relocation"),
             RelocationPanel,
+            crate::hud::HudPanel::Relocation,
             crate::ui_theme::UiPointerSurface,
             GlobalZIndex(crate::ui_theme::PERSISTENT_PANEL_Z),
             Node {
@@ -257,10 +259,12 @@ fn setup(
                 flex_direction: FlexDirection::Column,
                 border: UiRect::all(px(1.)),
                 display: Display::None,
+                overflow: Overflow::scroll_y(),
                 ..default()
             },
             BackgroundColor(theme.panel_background),
             theme.panel_border(),
+            ScrollPosition::default(),
         ))
         .with_children(|panel| {
             panel.spawn((
@@ -271,12 +275,17 @@ fn setup(
                     ..default()
                 },
                 TextColor(theme.text),
+                Node {
+                    flex_shrink: 0.,
+                    ..default()
+                },
             ));
             panel
                 .spawn(Node {
                     flex_wrap: FlexWrap::Wrap,
                     column_gap: px(5.),
                     row_gap: px(5.),
+                    flex_shrink: 0.,
                     ..default()
                 })
                 .with_children(|row| {
@@ -369,7 +378,14 @@ fn buttons(
     outcome: Res<CommandOutcome>,
     mut frontline: ResMut<crate::frontline::FrontLineToolState>,
     mut offensive: ResMut<crate::offensive::OffensiveTool>,
+    hud: Option<Res<crate::hud::HudLayout>>,
 ) {
+    if hud
+        .as_deref()
+        .is_some_and(|hud| !hud.visible(crate::hud::HudPanel::Relocation))
+    {
+        return;
+    }
     for (interaction, action, enabled) in &interactions {
         if *interaction != Interaction::Pressed || !enabled.0 || ui.queued {
             continue;
@@ -453,7 +469,7 @@ fn destination_input(
         ui.pointer_start = None;
         return;
     }
-    if keys.just_pressed(KeyCode::Escape) {
+    if keys.just_pressed(KeyCode::Escape) && !capture.keyboard_focused() {
         ui.drafting = false;
         ui.preview = None;
         ui.pointer_start = None;
@@ -526,6 +542,7 @@ fn update_panel(
         Without<RelocationPanel>,
     >,
     theme: Res<crate::ui_theme::OperationalUiTheme>,
+    hud: Option<Res<crate::hud::HudLayout>>,
 ) {
     let selected = formations.selected().filter(|_| {
         formations.iter().len() == 1
@@ -560,6 +577,12 @@ fn update_panel(
             },
             ..node.clone()
         });
+    }
+    if hud
+        .as_deref()
+        .is_some_and(|hud| !hud.visible(crate::hud::HudPanel::Relocation))
+    {
+        return;
     }
     let plan = ui
         .tracked_plan
@@ -1063,6 +1086,88 @@ mod tests {
             assert!(!destination_is_click(start, Vec2::NAN, coordinates));
             assert!(!destination_is_click(Vec2::NAN, start, coordinates));
         }
+    }
+
+    #[test]
+    fn relocation_escape_respects_text_focus_before_cancelling_the_draft() {
+        let (simulation, preview) = fixture();
+        let before = simulation.state().clone();
+        let mut app = app(simulation);
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<crate::ui_theme::UiInputCapture>()
+            .init_resource::<crate::selection::CameraGestureMotion>()
+            .add_systems(PostUpdate, destination_input);
+        app.insert_resource(RelocationUi {
+            formation: Some(preview.request.formation),
+            preview: Some(preview),
+            drafting: true,
+            ..default()
+        });
+        app.world_mut()
+            .resource_mut::<crate::ui_theme::UiInputCapture>()
+            .set_browser_keyboard(true);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Escape);
+        app.update();
+        assert!(app.world().resource::<RelocationUi>().drafting);
+        assert!(app.world().resource::<CommandQueue>().is_empty());
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
+        app.world_mut()
+            .resource_mut::<crate::ui_theme::UiInputCapture>()
+            .set_browser_keyboard(false);
+        app.update();
+        assert!(!app.world().resource::<RelocationUi>().drafting);
+        assert!(
+            app.world()
+                .resource::<RelocationUi>()
+                .feedback
+                .contains("cancelled")
+        );
+        assert!(app.world().resource::<CommandQueue>().is_empty());
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
+    }
+
+    #[test]
+    fn hidden_hud_relocation_skips_formatting_and_cannot_admit_stale_button_input() {
+        let (simulation, preview) = fixture();
+        let before = simulation.state().clone();
+        let mut app = app(simulation);
+        app.insert_resource(crate::hud::HudLayout::default());
+        app.insert_resource(RelocationUi {
+            formation: Some(preview.request.formation),
+            preview: Some(preview),
+            drafting: true,
+            ..default()
+        });
+        let text = app
+            .world_mut()
+            .spawn((RelocationText, Text::new("retained hidden content")))
+            .id();
+        app.world_mut().spawn((
+            RelocationAction::Confirm,
+            Interaction::Pressed,
+            crate::ui_theme::UiButtonEnabled(true),
+        ));
+        app.update();
+        assert_eq!(
+            app.world().get::<Text>(text).unwrap().0,
+            "retained hidden content"
+        );
+        assert!(app.world().resource::<RelocationUi>().drafting);
+        assert!(!app.world().resource::<RelocationUi>().queued);
+        assert!(app.world().resource::<CommandQueue>().is_empty());
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
     }
 
     #[test]

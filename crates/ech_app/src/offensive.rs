@@ -31,6 +31,7 @@ impl Plugin for OffensivePresentationPlugin {
                 Update,
                 maintain_objectives
                     .before(crate::clock::GameplayCommandCollection::Toolbar)
+                    .before(crate::hud::HudApplied)
                     .after(crate::clock::AuthoritativeTick),
             )
             .add_session_systems(
@@ -70,6 +71,9 @@ pub(crate) struct OffensiveTool {
 }
 
 impl OffensiveTool {
+    pub(crate) const fn draft_active(&self) -> bool {
+        self.drawing || self.awaiting
+    }
     pub(crate) fn open(&mut self, state: &GameState, source: FrontLineOrderId) -> bool {
         let Some(line) = state.front_line_order(source) else {
             return false;
@@ -299,6 +303,7 @@ struct CachedPreview {
     preview: OffensivePlanPreview,
     inspector: String,
     details: Vec<String>,
+    diagnostics_current: bool,
 }
 #[derive(Default, Resource)]
 struct PreviewCache {
@@ -308,6 +313,12 @@ struct PreviewCache {
 
 impl PreviewCache {
     fn refresh(&mut self, state: &GameState) {
+        self.refresh_geometry(state);
+        self.refresh_diagnostics(state, None);
+    }
+
+    // Geometry remains current independently of whether the developer drawer is open.
+    fn refresh_geometry(&mut self, state: &GameState) {
         let before = self.plans.len();
         self.plans
             .retain(|id, _| state.offensive_plan(*id).is_some());
@@ -333,6 +344,28 @@ impl PreviewCache {
             let Some(preview) = state.offensive_plan_preview(plan.id) else {
                 continue;
             };
+            self.plans.insert(
+                plan.id,
+                CachedPreview {
+                    stamp,
+                    plan: plan.clone(),
+                    preview,
+                    inspector: String::new(),
+                    details: Vec::new(),
+                    diagnostics_current: false,
+                },
+            );
+            self.revision = self.revision.saturating_add(1);
+        }
+    }
+
+    // Only formats retained decisions; this never invokes a planner or solver.
+    fn refresh_diagnostics(&mut self, state: &GameState, selected: Option<OffensivePlanId>) {
+        for cached in self.plans.values_mut().filter(|cached| {
+            !cached.diagnostics_current && selected.is_none_or(|id| cached.plan.id == id)
+        }) {
+            let plan = &cached.plan;
+            let preview = &cached.preview;
             let owner = state
                 .oob()
                 .formation(plan.owner)
@@ -481,17 +514,9 @@ impl PreviewCache {
                     plan.objective_cells.len(),
                 ));
             }
-            self.plans.insert(
-                plan.id,
-                CachedPreview {
-                    stamp,
-                    plan: plan.clone(),
-                    preview,
-                    inspector,
-                    details,
-                },
-            );
-            self.revision = self.revision.saturating_add(1);
+            cached.inspector = inspector;
+            cached.details = details;
+            cached.diagnostics_current = true;
         }
     }
 }
@@ -861,6 +886,7 @@ pub(crate) fn block_reason_text(reason: ech_sim::OffensivePlanBlockReason) -> St
 }
 
 fn maintain_objectives(
+    hud: Option<Res<crate::hud::HudLayout>>,
     simulation: Res<SimulationResource>,
     outcome: Res<CommandOutcome>,
     mut tool: ResMut<OffensiveTool>,
@@ -942,7 +968,22 @@ fn maintain_objectives(
     {
         tool.close();
     }
-    cache.refresh(state);
+    let revision = cache.revision;
+    let diagnostics = hud
+        .as_deref()
+        .is_none_or(|hud| hud.visible(crate::hud::HudPanel::OwnershipDiagnostics));
+    if hud.is_none() {
+        cache.refresh(state);
+    } else {
+        cache.refresh_geometry(state);
+        if diagnostics && let Some(selected) = tool.selected {
+            cache.refresh_diagnostics(state, Some(selected));
+        }
+    }
+    if cache.revision != revision {
+        // Normal player summaries are cached by tool revision, not raw diagnostic text.
+        tool.revision = tool.revision.saturating_add(1);
+    }
     let selected = tool.selected;
     tool.roles
         .refresh(state, selected.and_then(|id| state.offensive_plan(id)));
@@ -955,7 +996,7 @@ fn maintain_objectives(
                 .as_deref()
                 .unwrap_or("Connected objective; feasibility untested")
         )
-    } else {
+    } else if diagnostics {
         tool.selected
             .and_then(|id| cache.plans.get(&id))
             .map_or(String::new(), |p| {
@@ -963,6 +1004,8 @@ fn maintain_objectives(
                 if page == 0 { p.inspector.clone() }
                 else { format!("OFFENSIVE {} | Detail {}/{}\n{}\n\nDetails button: next / return to summary", p.plan.id, page, p.details.len(), p.details[page - 1]) }
             })
+    } else {
+        String::new()
     };
     if !tool.drawing
         && let Some(error) = &tool.error
@@ -1007,6 +1050,8 @@ fn objective_keyboard(
 
 #[derive(SystemParam)]
 struct PointerContext<'w> {
+    hud: Option<Res<'w, crate::hud::HudLayout>>,
+    ui_capture: Option<Res<'w, crate::ui_theme::UiInputCapture>>,
     relocation: Option<Res<'w, crate::relocation::RelocationUi>>,
     tool: ResMut<'w, OffensiveTool>,
     capture: ResMut<'w, crate::frontline::FrontLinePointerCapture>,
@@ -1052,7 +1097,14 @@ fn objective_pointer(
     };
     let cursor = window.cursor_position();
     let ui = crate::ui_theme::UiScaleContext::from_window(window, ui_scale.0);
-    let blocked = crate::operational_ui::cursor_over_operational_ui(cursor, &panel, ui)
+    let blocked = context
+        .ui_capture
+        .as_deref()
+        .is_some_and(crate::ui_theme::UiInputCapture::blocks_map_pointer)
+        || context.hud.as_deref().map_or_else(
+            || crate::operational_ui::cursor_over_operational_ui(cursor, &panel, ui),
+            |hud| hud.contains_pointer(cursor, ui),
+        )
         || toolbar_capture.blocks_map_pointer()
         || stack.blocks_map_pointer(cursor, ui)
         || cards.blocks_map_pointer()
@@ -1382,6 +1434,270 @@ mod tests {
             .init_resource::<Assets<StandardMaterial>>()
             .add_plugins(OffensivePresentationPlugin);
         app
+    }
+
+    fn pointer_app(state: GameState, source: FrontLineOrderId, hud: bool) -> App {
+        let mut tool = OffensiveTool::default();
+        assert!(tool.open(&state, source));
+        let mut app = App::new();
+        app.insert_resource(SimulationResource::new(state))
+            .insert_resource(tool)
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<UiScale>()
+            .init_resource::<PreviewCache>()
+            .init_resource::<CommandQueue>()
+            .init_resource::<crate::oob_panel::OobPanelState>()
+            .init_resource::<crate::toolbar::ToolbarPointerCapture>()
+            .init_resource::<crate::selection::StackTrayState>()
+            .init_resource::<crate::command_cards::CorpsCommandCardPointerCapture>()
+            .init_resource::<crate::combat::CombatPointerCapture>()
+            .init_resource::<crate::combat::CombatPanelState>()
+            .init_resource::<crate::selection::MapSelection>()
+            .init_resource::<crate::operational_ui::FormationSelection>()
+            .init_resource::<crate::frontline::FrontLineToolState>()
+            .init_resource::<crate::frontline::FrontLinePointerCapture>()
+            .init_resource::<crate::ui_theme::UiInputCapture>()
+            .insert_resource(ActiveMapTool::OffensiveDraw)
+            .init_resource::<ToolbarState>()
+            .add_systems(Update, objective_pointer);
+        app.world_mut()
+            .resource_mut::<ToolbarState>()
+            .activate(ToolbarContext::OffensivePlan);
+        app.world_mut()
+            .resource_mut::<crate::selection::MapSelection>()
+            .set_hovered(Some(MicroHexCoord::new(4, -2)));
+        let mut window = Window::default();
+        window.resolution.set(1920., 1080.);
+        app.world_mut().spawn((window, PrimaryWindow));
+        if hud {
+            app.init_resource::<crate::hud::HudLayout>();
+            crate::hud::refresh_layout(app.world_mut());
+        }
+        app
+    }
+
+    #[test]
+    fn hud_offensive_pointer_uses_published_bounds_and_preserves_legacy_fallback() {
+        let (state, source) = fixture();
+        let before = state.clone();
+        for hud in [false, true] {
+            let mut app = pointer_app(state.clone(), source, hud);
+            if hud {
+                app.world_mut()
+                    .resource_mut::<crate::hud::HudLayout>()
+                    .set_dock_width(320.);
+                crate::hud::refresh_layout(app.world_mut());
+            }
+            let point = Vec2::new(360., 950.);
+            let ui = crate::ui_theme::UiScaleContext::new(Vec2::new(1920., 1080.), 1.);
+            assert!(crate::operational_ui::cursor_over_inspector(
+                Some(point),
+                ui
+            ));
+            if hud {
+                assert!(
+                    !app.world()
+                        .resource::<crate::hud::HudLayout>()
+                        .contains_pointer(Some(point), ui)
+                );
+            }
+            app.world_mut()
+                .query::<&mut Window>()
+                .single_mut(app.world_mut())
+                .unwrap()
+                .set_cursor_position(Some(point));
+            app.world_mut()
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .press(MouseButton::Left);
+            app.update();
+            let tool = app.world().resource::<OffensiveTool>();
+            if hud {
+                assert_eq!(
+                    tool.draft,
+                    vec![MicroHexCoord::new(4, -2)],
+                    "legacy bounds outside the displayed dock do not consume a map stroke"
+                );
+                assert!(tool.stroke);
+            } else {
+                assert!(
+                    tool.draft.is_empty(),
+                    "legacy fixtures keep their original blocker"
+                );
+            }
+            assert_eq!(
+                app.world().resource::<SimulationResource>().state(),
+                &before
+            );
+            assert!(app.world().resource::<CommandQueue>().is_empty());
+        }
+    }
+
+    #[test]
+    fn hud_offensive_pointer_rejects_visible_panels_and_press_origin_capture() {
+        let (state, source) = fixture();
+        let before = state.clone();
+        let mut app = pointer_app(state, source, true);
+        let rect = app
+            .world()
+            .resource::<crate::hud::HudLayout>()
+            .rect(crate::hud::HudPanel::Inspector)
+            .expect("draft inspector controls are retained");
+        for (point, captured) in [(rect.center(), false), (Vec2::new(600., 950.), true)] {
+            app.world_mut()
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .reset_all();
+            app.world_mut()
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .press(MouseButton::Left);
+            app.world_mut()
+                .query::<&mut Window>()
+                .single_mut(app.world_mut())
+                .unwrap()
+                .set_cursor_position(Some(point));
+            if captured {
+                app.world_mut()
+                    .resource_mut::<crate::ui_theme::UiInputCapture>()
+                    .activate_for_test();
+            }
+            app.update();
+            assert!(app.world().resource::<OffensiveTool>().draft.is_empty());
+            assert!(!app.world().resource::<OffensiveTool>().stroke);
+        }
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
+        assert!(app.world().resource::<CommandQueue>().is_empty());
+    }
+
+    #[test]
+    fn hud_offensive_diagnostics_refresh_lazily_without_stale_player_summaries_or_work() {
+        let (mut state, source) = fixture();
+        let id = install_plan(&mut state, source);
+        let before = state.clone();
+        let work = state.work_diagnostics();
+        let mut app = pointer_app(state, source, true);
+        app.init_resource::<CommandOutcome>()
+            .add_systems(Update, maintain_objectives);
+        app.update();
+        let cache = app.world().resource::<PreviewCache>();
+        assert!(cache.plans.contains_key(&id), "map preview stays available");
+        assert!(!cache.plans[&id].diagnostics_current);
+        assert!(cache.plans[&id].inspector.is_empty());
+        assert!(cache.plans[&id].details.is_empty());
+        let preview_revision = cache.revision;
+        let tool_revision = app.world().resource::<OffensiveTool>().revision;
+        for _ in 0..8 {
+            app.update();
+        }
+        assert_eq!(
+            app.world().resource::<PreviewCache>().revision,
+            preview_revision
+        );
+        assert_eq!(
+            app.world().resource::<OffensiveTool>().revision,
+            tool_revision
+        );
+        app.world_mut()
+            .resource_mut::<crate::hud::HudLayout>()
+            .open_ownership();
+        crate::hud::refresh_layout(app.world_mut());
+        app.update();
+        assert!(app.world().resource::<PreviewCache>().plans[&id].diagnostics_current);
+        assert!(
+            !app.world().resource::<PreviewCache>().plans[&id]
+                .details
+                .is_empty()
+        );
+        assert!(
+            app.world()
+                .resource::<OffensiveTool>()
+                .inspector
+                .contains("Posture: Balanced")
+        );
+        assert_eq!(
+            app.world().resource::<PreviewCache>().revision,
+            preview_revision
+        );
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
+        assert_eq!(
+            app.world()
+                .resource::<SimulationResource>()
+                .state()
+                .work_diagnostics(),
+            work
+        );
+
+        app.world_mut()
+            .resource_mut::<crate::hud::HudLayout>()
+            .open_details(crate::hud::HudDetails::Selection);
+        crate::hud::refresh_layout(app.world_mut());
+        app.world_mut()
+            .resource_mut::<SimulationResource>()
+            .apply_command(&GameCommand::SetOffensivePosture {
+                issuing_faction: FactionId::SideA,
+                plan_id: id,
+                posture: ech_sim::OffensivePosture::Aggressive,
+            });
+        app.world_mut().resource_mut::<OffensiveTool>().error =
+            Some("Retained command feedback".into());
+        let before = app.world().resource::<SimulationResource>().state().clone();
+        let work = before.work_diagnostics();
+        let tool_revision = app.world().resource::<OffensiveTool>().revision;
+        app.update();
+        let cache = app.world().resource::<PreviewCache>();
+        assert_eq!(
+            cache.plans[&id].plan.execution.posture,
+            ech_sim::OffensivePosture::Aggressive
+        );
+        assert!(!cache.plans[&id].diagnostics_current);
+        assert!(cache.plans[&id].inspector.is_empty());
+        assert!(cache.plans[&id].details.is_empty());
+        assert!(
+            app.world().resource::<OffensiveTool>().revision > tool_revision,
+            "normal player summary invalidation must not depend on diagnostic formatting"
+        );
+        assert_eq!(
+            app.world().resource::<OffensiveTool>().inspector,
+            "\nCommand: Retained command feedback"
+        );
+        let preview_revision = cache.revision;
+        app.world_mut()
+            .resource_mut::<crate::hud::HudLayout>()
+            .open_ownership();
+        crate::hud::refresh_layout(app.world_mut());
+        app.update();
+        assert!(
+            app.world()
+                .resource::<OffensiveTool>()
+                .inspector
+                .contains("Posture: Aggressive")
+        );
+        assert!(
+            app.world()
+                .resource::<OffensiveTool>()
+                .inspector
+                .contains("Command: Retained command feedback")
+        );
+        assert_eq!(
+            app.world().resource::<PreviewCache>().revision,
+            preview_revision
+        );
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
+        assert_eq!(
+            app.world()
+                .resource::<SimulationResource>()
+                .state()
+                .work_diagnostics(),
+            work
+        );
+        assert!(app.world().resource::<CommandQueue>().is_empty());
     }
 
     #[test]

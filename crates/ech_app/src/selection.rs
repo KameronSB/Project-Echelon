@@ -67,6 +67,7 @@ fn update_camera_gesture_motion(
 
 #[derive(SystemParam)]
 struct SelectionUiInput<'w> {
+    hud: Option<Res<'w, crate::hud::HudLayout>>,
     relocation: Option<Res<'w, crate::relocation::RelocationUi>>,
     motion: Option<Res<'w, CameraGestureMotion>>,
     scale: Option<Res<'w, bevy::ui::UiScale>>,
@@ -1201,9 +1202,12 @@ fn cursor_over_ui(
     stack_tray: Option<&StackTrayState>,
     command_cards: Option<&crate::command_cards::CorpsCommandCardPointerCapture>,
     ui: crate::ui_theme::UiScaleContext,
+    hud: Option<&crate::hud::HudLayout>,
 ) -> bool {
-    crate::operational_ui::cursor_over_operational_ui(cursor, panel, ui)
-        || stack_tray.is_some_and(|tray| tray.blocks_map_pointer(cursor, ui))
+    hud.map_or_else(
+        || crate::operational_ui::cursor_over_operational_ui(cursor, panel, ui),
+        |hud| crate::ui_theme::hud_blocks_pointer(hud, cursor, ui),
+    ) || stack_tray.is_some_and(|tray| tray.blocks_map_pointer(cursor, ui))
         || command_cards
             .is_some_and(crate::command_cards::CorpsCommandCardPointerCapture::blocks_map_pointer)
 }
@@ -1382,6 +1386,7 @@ fn setup_selection(
     theme: Option<Res<crate::ui_theme::OperationalUiTheme>>,
     imported: Option<Res<crate::session::ImportedTerrain>>,
     font: Option<Res<crate::oob_panel::BrowserFont>>,
+    hud: Option<Res<crate::hud::HudLayout>>,
 ) {
     let theme = theme.as_deref().cloned().unwrap_or_default();
     let readout = commands
@@ -1458,6 +1463,50 @@ fn setup_selection(
                 crate::ui_theme::UiPointerSurface,
                 GlobalZIndex(crate::ui_theme::PERSISTENT_PANEL_Z),
             ));
+    }
+    if hud.is_some() {
+        commands
+            .entity(readout)
+            .remove::<crate::ui_theme::UiPointerSurface>()
+            .remove::<crate::overview::TerrainPanel>()
+            .insert((
+                crate::operational_ui::DevelopmentReadout,
+                Visibility::Inherited,
+                Node {
+                    width: percent(100.),
+                    padding: UiRect::all(px(8.)),
+                    flex_shrink: 0.,
+                    ..default()
+                },
+                TextFont {
+                    font: font
+                        .as_deref()
+                        .map(|f| f.0.clone().into())
+                        .unwrap_or_default(),
+                    font_size: FontSize::Px(14.),
+                    ..default()
+                },
+                BackgroundColor(Color::NONE),
+            ));
+        commands
+            .spawn((
+                Name::new("Developer terrain diagnostics"),
+                crate::hud::HudPanel::TerrainDiagnostics,
+                crate::ui_theme::UiPointerSurface,
+                ScrollPosition::default(),
+                Node {
+                    position_type: PositionType::Absolute,
+                    overflow: Overflow::scroll_y(),
+                    flex_direction: FlexDirection::Column,
+                    border: UiRect::all(px(1.)),
+                    ..default()
+                },
+                theme.panel_border(),
+                BackgroundColor(theme.panel_background),
+                GlobalZIndex(crate::ui_theme::PERSISTENT_PANEL_Z),
+                Visibility::Hidden,
+            ))
+            .add_child(readout);
     }
     commands.spawn((
         Name::new("Drag selection box"),
@@ -1848,6 +1897,7 @@ fn update_hovered_hex(
                 stack_tray.as_deref(),
                 command_cards.as_deref(),
                 crate::ui_theme::UiScaleContext::from_window(window, ui_scale.scale()),
+                ui_scale.hud.as_deref(),
             ) {
                 return None;
             }
@@ -1901,6 +1951,7 @@ fn update_drag_selection_box(
             stack_tray.as_deref(),
             command_cards.as_deref(),
             ui,
+            ui_scale.hud.as_deref(),
         );
     if mouse.just_pressed(MouseButton::Left) && !over_ui {
         drag.start = cursor;
@@ -2262,6 +2313,7 @@ fn queue_movement_commands(
                     stack_tray.as_deref(),
                     command_cards.as_deref(),
                     crate::ui_theme::UiScaleContext::from_window(window, ui_scale.scale()),
+                    ui_scale.hud.as_deref(),
                 )
             });
         if hierarchy_gesture {
@@ -2340,13 +2392,24 @@ fn update_selection_readout(
     mut readouts: Query<&mut Text, With<SelectionReadout>>,
     imported: Option<Res<crate::session::ImportedTerrain>>,
     overview: Option<Res<crate::overview::Overview>>,
+    hud: Option<Res<crate::hud::HudLayout>>,
+    mut was_visible: Local<bool>,
 ) {
-    if !selection.is_changed()
+    if hud
+        .as_deref()
+        .is_some_and(|hud| !hud.visible(crate::hud::HudPanel::TerrainDiagnostics))
+    {
+        *was_visible = false;
+        return;
+    }
+    if *was_visible
+        && !selection.is_changed()
         && !overview.as_ref().is_some_and(|v| v.is_changed())
         && !simulation.is_changed()
     {
         return;
     }
+    *was_visible = true;
     let Ok(mut text) = readouts.single_mut() else {
         return;
     };

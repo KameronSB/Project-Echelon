@@ -1,6 +1,10 @@
 use std::time::Duration;
 
-use bevy::{prelude::*, ui::UiScale, window::PrimaryWindow};
+use bevy::{
+    prelude::*,
+    ui::{CalculatedClip, UiScale},
+    window::PrimaryWindow,
+};
 
 /// Persistent blocking panels sit above map counters (including physical HQs
 /// at global layer 14) and combat markers, below existing OOB/modal layers.
@@ -128,6 +132,16 @@ impl UiScaleContext {
                 && cursor.y <= top + height
         })
     }
+}
+
+/// One occupied HUD boundary for legacy map adapters. Hidden roles contribute
+/// no rectangle; retained widget drawing uses these same layout rectangles.
+pub(crate) fn hud_blocks_pointer(
+    hud: &crate::hud::HudLayout,
+    cursor: Option<Vec2>,
+    ui: UiScaleContext,
+) -> bool {
+    hud.contains_pointer(cursor, ui)
 }
 
 /// Shared client-local sizing and colour vocabulary for operational UI panels.
@@ -298,6 +312,7 @@ pub(crate) fn route_ui_input(
             &InheritedVisibility,
             &Visibility,
             Option<&UiKeyboardSurface>,
+            Option<&CalculatedClip>,
         ),
         With<UiPointerSurface>,
     >,
@@ -310,6 +325,7 @@ pub(crate) fn route_ui_input(
             &InheritedVisibility,
             &Visibility,
             Option<&UiButtonEnabled>,
+            Option<&CalculatedClip>,
             &mut Interaction,
         ),
         With<Button>,
@@ -323,34 +339,36 @@ pub(crate) fn route_ui_input(
         .ok()
         .and_then(|window| window.physical_cursor_position());
     let over = cursor.is_some_and(|point| {
-        surfaces
-            .iter()
-            .any(|(_, computed, transform, node, inherited, visible, _)| {
+        surfaces.iter().any(
+            |(_, computed, transform, node, inherited, visible, _, clip)| {
                 node.display != Display::None
                     && *visible != Visibility::Hidden
                     && inherited.get()
-                    && computed.contains_point(*transform, point)
-            })
+                    && ui_node_contains_point(computed, transform, clip, point)
+            },
+        )
     });
     if capture.surface_focus.is_some_and(|entity| {
-        surfaces
-            .get(entity)
-            .ok()
-            .is_none_or(|(_, _, _, node, inherited, visible, _)| {
-                node.display == Display::None || *visible == Visibility::Hidden || !inherited.get()
-            })
+        surfaces.get(entity).ok().is_none_or(
+            |(_, computed, transform, node, inherited, visible, _, clip)| {
+                node.display == Display::None
+                    || *visible == Visibility::Hidden
+                    || !inherited.get()
+                    || !ui_node_has_visible_area(computed, transform, clip)
+            },
+        )
     }) {
         capture.surface_focus = None;
     }
     if mouse.get_just_pressed().next().is_some() {
         capture.surface_focus = cursor.and_then(|point| {
             surfaces.iter().find_map(
-                |(entity, computed, transform, node, inherited, visible, keyboard)| {
+                |(entity, computed, transform, node, inherited, visible, keyboard, clip)| {
                     (keyboard.is_some()
                         && node.display != Display::None
                         && *visible != Visibility::Hidden
                         && inherited.get()
-                        && computed.contains_point(*transform, point))
+                        && ui_node_contains_point(computed, transform, clip, point))
                     .then_some(entity)
                 },
             )
@@ -377,12 +395,15 @@ pub(crate) fn route_ui_input(
     }
     let mut eligible = buttons
         .iter()
-        .filter(|(_, node, _, _, inherited, visible, enabled, _)| {
-            node.display != Display::None
-                && *visible != Visibility::Hidden
-                && inherited.get()
-                && enabled.is_none_or(|value| value.0)
-        })
+        .filter(
+            |(_, node, computed, transform, inherited, visible, enabled, clip, _)| {
+                node.display != Display::None
+                    && *visible != Visibility::Hidden
+                    && inherited.get()
+                    && enabled.is_none_or(|value| value.0)
+                    && ui_node_has_visible_area(computed, transform, *clip)
+            },
+        )
         .map(|(entity, _, _, transform, ..)| (entity, transform.translation))
         .collect::<Vec<_>>();
     eligible.sort_by(|(a, pa), (b, pb)| {
@@ -446,7 +467,7 @@ fn show_keyboard_focus(
     }
 }
 
-fn update_ui_scale(
+pub(crate) fn update_ui_scale(
     windows: Query<&Window, With<PrimaryWindow>>,
     theme: Res<OperationalUiTheme>,
     mut ui_scale: ResMut<UiScale>,
@@ -464,8 +485,49 @@ fn responsive_scale(width: f32, height: f32, configured: f32) -> f32 {
     if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
         return 1.0;
     }
-    let fit = (width / 1920.0).min(height / 1080.0).clamp(0.75, 2.0);
-    fit * configured.clamp(0.5, 2.0)
+    // Collapse/switch HUD panes to fit the viewport; text keeps the player's
+    // explicit display scale instead of shrinking with the window.
+    configured.clamp(0.5, 2.0)
+}
+
+/// Shared hit boundary for occupied retained widgets, including their inherited
+/// clip. Bevy's computed node and clip use physical pixels at this boundary.
+pub(crate) fn ui_node_contains_point(
+    computed: &ComputedNode,
+    transform: &UiGlobalTransform,
+    clip: Option<&CalculatedClip>,
+    point: Vec2,
+) -> bool {
+    computed.contains_point(*transform, point) && clip.is_none_or(|clip| clip.clip.contains(point))
+}
+
+fn ui_node_has_visible_area(
+    computed: &ComputedNode,
+    transform: &UiGlobalTransform,
+    clip: Option<&CalculatedClip>,
+) -> bool {
+    let half = computed.size() * 0.5;
+    if half.x <= 0.0 || half.y <= 0.0 {
+        return false;
+    }
+    let Some(clip) = clip else {
+        return true;
+    };
+    let corners = [
+        -half,
+        half,
+        Vec2::new(-half.x, half.y),
+        Vec2::new(half.x, -half.y),
+    ]
+    .map(|point| transform.affine().transform_point2(point));
+    let min = corners
+        .into_iter()
+        .fold(Vec2::splat(f32::INFINITY), Vec2::min);
+    let max = corners
+        .into_iter()
+        .fold(Vec2::splat(f32::NEG_INFINITY), Vec2::max);
+    let intersection = Rect::from_corners(min, max).intersect(clip.clip);
+    intersection.width() > 0.0 && intersection.height() > 0.0
 }
 
 #[cfg(test)]
@@ -526,9 +588,10 @@ mod tests {
 
     #[test]
     fn supported_resolutions_produce_bounded_readable_scales() {
-        assert_eq!(responsive_scale(1280.0, 720.0, 1.0), 0.75);
+        assert_eq!(responsive_scale(1280.0, 720.0, 1.0), 1.0);
         assert_eq!(responsive_scale(1920.0, 1080.0, 1.0), 1.0);
-        assert_eq!(responsive_scale(3840.0, 2160.0, 1.0), 2.0);
+        assert_eq!(responsive_scale(3840.0, 2160.0, 1.0), 1.0);
+        assert_eq!(responsive_scale(1280.0, 720.0, 1.25), 1.25);
         assert_eq!(responsive_scale(f32::NAN, 1080.0, 1.0), 1.0);
     }
 

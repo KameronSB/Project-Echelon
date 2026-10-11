@@ -26,6 +26,7 @@ const LIST_TOP: f32 = 168.0;
 const ROW_HEIGHT: f32 = 48.0;
 const FOOTER: f32 = 38.0;
 const MAX_ROWS: usize = 12;
+const MIN_HUD_CONTENT_HEIGHT: f32 = 300.0;
 
 #[derive(Resource)]
 pub(crate) struct BrowserFont(pub(crate) Handle<Font>);
@@ -49,11 +50,14 @@ impl Plugin for OobPanelPlugin {
                 PreUpdate,
                 browser_input
                     .after(bevy::input::InputSystems)
+                    .after(crate::hud::refresh_layout)
                     .before(crate::ui_theme::route_ui_input),
             )
             .add_session_systems(
                 Update,
-                update_browser.after(crate::clock::AuthoritativeTick),
+                update_browser
+                    .after(crate::clock::AuthoritativeTick)
+                    .before(crate::hud::HudApplied),
             );
     }
 }
@@ -79,6 +83,7 @@ pub(crate) struct OobPanelState {
     expanded: BTreeSet<Key>,
     filter_collapsed: BTreeSet<Key>,
     scroll: usize,
+    hud_scroll: f32,
     scope: Option<FactionId>,
     search: String,
     filter: Filter,
@@ -99,6 +104,7 @@ impl Default for OobPanelState {
             expanded: BTreeSet::new(),
             filter_collapsed: BTreeSet::new(),
             scroll: 0,
+            hud_scroll: 0.0,
             scope: Some(FactionId::SideA),
             search: String::new(),
             filter: Filter::All,
@@ -116,8 +122,12 @@ impl Default for OobPanelState {
 
 #[derive(Clone, Copy)]
 struct Layout {
+    left: f32,
+    top: f32,
     width: f32,
     height: f32,
+    viewport_top: f32,
+    viewport_height: f32,
     rows: usize,
 }
 impl Layout {
@@ -128,16 +138,48 @@ impl Layout {
         let height = (viewport.y - 386.0).clamp(0.0, 700.0);
         let rows = ((height - LIST_TOP - FOOTER).max(0.0) / ROW_HEIGHT).floor() as usize;
         Self {
+            left: LEFT,
+            top: TOP,
             width,
             height,
+            viewport_top: TOP,
+            viewport_height: height,
             rows: rows.min(MAX_ROWS),
         }
     }
+    fn for_hud(
+        state: &OobPanelState,
+        ui: UiScaleContext,
+        hud: Option<&crate::hud::HudLayout>,
+    ) -> Self {
+        let Some(rect) = hud.and_then(|hud| hud.rect(crate::hud::HudPanel::Oob)) else {
+            return Self::new(state, ui);
+        };
+        let height = rect.height().max(MIN_HUD_CONTENT_HEIGHT);
+        let scroll = if rect.height() < MIN_HUD_CONTENT_HEIGHT {
+            state.hud_scroll.clamp(0.0, height - rect.height())
+        } else {
+            0.0
+        };
+        Self {
+            left: rect.min.x,
+            top: rect.min.y - scroll,
+            width: rect.width(),
+            height,
+            viewport_top: rect.min.y,
+            viewport_height: rect.height(),
+            rows: (((height - LIST_TOP - FOOTER).max(0.0) / ROW_HEIGHT).floor() as usize)
+                .min(MAX_ROWS),
+        }
+    }
     fn contains(self, p: Vec2) -> bool {
-        p.x >= LEFT && p.x <= LEFT + self.width && p.y >= TOP && p.y <= TOP + self.height
+        p.x >= self.left
+            && p.x <= self.left + self.width
+            && p.y >= self.viewport_top
+            && p.y <= self.viewport_top + self.viewport_height
     }
     fn row(self, p: Vec2) -> Option<usize> {
-        let y = p.y - TOP - LIST_TOP;
+        let y = p.y - self.top - LIST_TOP;
         (y >= 0.0 && y < self.rows as f32 * ROW_HEIGHT).then(|| (y / ROW_HEIGHT) as usize)
     }
 }
@@ -153,6 +195,7 @@ pub(crate) fn cursor_over_oob_panel(
 
 #[derive(Default, Resource)]
 struct BrowserCache {
+    hidden_dirty: bool,
     structure: Option<(u64, u64, crate::combat::CombatVisibilityPolicy)>,
     catalog: Catalog,
     summaries: BTreeMap<Key, Summary>,
@@ -164,6 +207,7 @@ struct BrowserCache {
 #[derive(Clone, Copy, PartialEq, Eq, Component)]
 enum Widget {
     Root,
+    Body,
     Title,
     Hide,
     Scope,
@@ -201,66 +245,78 @@ fn setup(mut commands: Commands, theme: Res<OperationalUiTheme>, mut fonts: ResM
         .spawn((
             Name::new("Order of Battle command browser"),
             Widget::Root,
+            crate::hud::HudPanel::Oob,
             crate::ui_theme::UiPointerSurface,
             GlobalZIndex(20),
             Node {
                 position_type: PositionType::Absolute,
-                overflow: Overflow::clip(),
+                overflow: Overflow::scroll_y(),
                 border: UiRect::all(px(1)),
                 ..default()
             },
             theme.panel_border(),
             BackgroundColor(theme.panel_background),
+            ScrollPosition::default(),
         ))
-        .with_children(|panel| {
-            for widget in [
-                Widget::Title,
-                Widget::Hide,
-                Widget::Scope,
-                Widget::Narrow,
-                Widget::Widen,
-                Widget::Search,
-                Widget::All,
-                Widget::Combat,
-                Widget::Reserve,
-                Widget::Attention,
-                Widget::Follow,
-                Widget::Notice,
-                Widget::Locate,
-                Widget::Previous,
-                Widget::Next,
-                Widget::Position,
-                Widget::Empty,
-                Widget::Scrollbar,
-            ] {
-                spawn_text(panel, widget, &font, &theme);
-            }
-            for slot in 0..MAX_ROWS {
-                panel
-                    .spawn((
-                        Widget::Row(slot),
-                        Node {
-                            position_type: PositionType::Absolute,
-                            border: UiRect::all(px(1)),
-                            overflow: Overflow::clip(),
-                            ..default()
-                        },
-                        theme.panel_border(),
-                        BackgroundColor(theme.panel_background),
-                    ))
-                    .with_children(|row| {
-                        for widget in [
-                            Widget::Chevron(slot),
-                            Widget::Symbol(slot),
-                            Widget::Name(slot),
-                            Widget::Count(slot),
-                            Widget::Condition(slot),
-                            Widget::Badge(slot),
-                        ] {
-                            spawn_text(row, widget, &font, &theme);
-                        }
-                    });
-            }
+        .with_children(|root| {
+            root.spawn((
+                Widget::Body,
+                Node {
+                    position_type: PositionType::Relative,
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+            ))
+            .with_children(|panel| {
+                for widget in [
+                    Widget::Title,
+                    Widget::Hide,
+                    Widget::Scope,
+                    Widget::Narrow,
+                    Widget::Widen,
+                    Widget::Search,
+                    Widget::All,
+                    Widget::Combat,
+                    Widget::Reserve,
+                    Widget::Attention,
+                    Widget::Follow,
+                    Widget::Notice,
+                    Widget::Locate,
+                    Widget::Previous,
+                    Widget::Next,
+                    Widget::Position,
+                    Widget::Empty,
+                    Widget::Scrollbar,
+                ] {
+                    spawn_text(panel, widget, &font, &theme);
+                }
+                for slot in 0..MAX_ROWS {
+                    panel
+                        .spawn((
+                            Widget::Row(slot),
+                            Node {
+                                position_type: PositionType::Absolute,
+                                border: UiRect::all(px(1)),
+                                overflow: Overflow::clip(),
+                                ..default()
+                            },
+                            theme.panel_border(),
+                            BackgroundColor(theme.panel_background),
+                        ))
+                        .with_children(|row| {
+                            for widget in [
+                                Widget::Chevron(slot),
+                                Widget::Symbol(slot),
+                                Widget::Name(slot),
+                                Widget::Count(slot),
+                                Widget::Condition(slot),
+                                Widget::Badge(slot),
+                            ] {
+                                spawn_text(row, widget, &font, &theme);
+                            }
+                        });
+                }
+            });
         });
     commands.spawn((
         Widget::Tooltip,
@@ -357,22 +413,47 @@ fn browser_input(
     battle: Res<crate::combat::CombatPanelState>,
     mut gesture: Local<crate::selection::UiSelectionGesture<Key>>,
     motion: Option<Res<crate::selection::CameraGestureMotion>>,
+    mut hud: Option<ResMut<crate::hud::HudLayout>>,
+    mut scroll_roots: Query<(&crate::hud::HudPanel, &mut ScrollPosition)>,
 ) {
     let Ok(window) = windows.single() else {
         text.clear();
         return;
     };
     let ui = UiScaleContext::from_window(window, scale.0);
-    let l = Layout::new(&state, ui);
+    state.hud_scroll = scroll_roots
+        .iter_mut()
+        .find_map(|(panel, mut scroll)| {
+            if *panel != crate::hud::HudPanel::Oob {
+                return None;
+            }
+            if let Some(rect) = hud
+                .as_deref()
+                .and_then(|hud| hud.rect(crate::hud::HudPanel::Oob))
+            {
+                let value = scroll
+                    .y
+                    .clamp(0.0, (MIN_HUD_CONTENT_HEIGHT - rect.height()).max(0.0));
+                if scroll.y != value {
+                    scroll.y = value;
+                }
+            }
+            Some(scroll.y)
+        })
+        .unwrap_or(0.0);
+    let l = Layout::for_hud(&state, ui, hud.as_deref());
+    let shown = hud
+        .as_deref()
+        .map_or(state.visible, |hud| hud.visible(crate::hud::HudPanel::Oob));
     let cursor = ui.cursor_to_ui(window.cursor_position());
-    let over = state.visible
+    let over = shown
         && cursor.is_some_and(|p| l.contains(p))
         && !battle.contains_pointer(window.cursor_position(), ui);
     let was_focused = state.focus != Focus::None;
     if mouse.just_pressed(MouseButton::Left) {
         state.focus = Focus::None;
         if over && let Some(point) = cursor {
-            let local = point - Vec2::new(LEFT, TOP);
+            let local = point - Vec2::new(l.left, l.top);
             let control = [
                 Widget::Hide,
                 Widget::Scope,
@@ -392,7 +473,12 @@ fn browser_input(
             .into_iter()
             .find(|w| in_rect(local, control_rect(*w, l)));
             match control {
-                Some(Widget::Hide) => state.visible = false,
+                Some(Widget::Hide) => {
+                    state.visible = false;
+                    if let Some(hud) = hud.as_deref_mut() {
+                        hud.close_browser();
+                    }
+                }
                 Some(Widget::Scope) => {
                     state.scope = match state.scope {
                         Some(FactionId::SideA) => Some(FactionId::SideB),
@@ -404,8 +490,26 @@ fn browser_input(
                     state.filter_collapsed.clear();
                     state.dirty = true;
                 }
-                Some(Widget::Narrow) => state.width = (state.width - 20.0).max(340.0),
-                Some(Widget::Widen) => state.width = (state.width + 20.0).min(380.0),
+                Some(Widget::Narrow) => {
+                    state.width = if hud.is_some() {
+                        (l.width - 20.0).max(320.0)
+                    } else {
+                        (state.width - 20.0).max(340.0)
+                    };
+                    if let Some(hud) = hud.as_deref_mut() {
+                        hud.set_dock_width(state.width);
+                    }
+                }
+                Some(Widget::Widen) => {
+                    state.width = if hud.is_some() {
+                        (l.width + 20.0).min(440.0)
+                    } else {
+                        (state.width + 20.0).min(380.0)
+                    };
+                    if let Some(hud) = hud.as_deref_mut() {
+                        hud.set_dock_width(state.width);
+                    }
+                }
                 Some(Widget::Search) => state.focus = Focus::Search,
                 Some(Widget::All | Widget::Combat | Widget::Reserve | Widget::Attention) => {
                     state.filter = match control {
@@ -459,7 +563,7 @@ fn browser_input(
             .row(point)
             .and_then(|i| cache.rows.get(state.scroll + i))?;
         let entry = cache.catalog.entries.get(&row.key)?;
-        let disclosure = point.x - LEFT < 32.0 + indent(entry) && !entry.children.is_empty();
+        let disclosure = point.x - l.left < 32.0 + indent(entry) && !entry.children.is_empty();
         (!disclosure).then_some(row.key)
     });
     if let Some((key, modifiers)) = gesture.observe(
@@ -474,7 +578,10 @@ fn browser_input(
     ) {
         state.pending.push(Action::Select(key, modifiers.control));
     }
-    if over && scroll.delta.y != 0.0 {
+    if over
+        && scroll.delta.y != 0.0
+        && (hud.is_none() || l.viewport_height >= MIN_HUD_CONTENT_HEIGHT)
+    {
         state.scroll = if scroll.delta.y > 0.0 {
             state.scroll.saturating_sub(3)
         } else {
@@ -485,7 +592,14 @@ fn browser_input(
         && keys.just_pressed(KeyCode::KeyO)
         && (!capture.keyboard_focused() || was_focused)
     {
-        state.visible = !state.visible;
+        state.visible = !shown;
+        if let Some(hud) = hud.as_deref_mut() {
+            if state.visible {
+                hud.open_browser();
+            } else {
+                hud.close_browser();
+            }
+        }
         state.focus = if state.visible {
             Focus::Tree
         } else {
@@ -493,7 +607,7 @@ fn browser_input(
         };
     }
     let input_focus = state.focus;
-    if state.visible && input_focus == Focus::Search {
+    if shown && input_focus == Focus::Search {
         for event in text.read().filter(|e| e.state == ButtonState::Pressed) {
             if event.key_code == KeyCode::Backspace {
                 if keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight) {
@@ -528,16 +642,50 @@ fn browser_input(
     } else {
         text.clear();
     }
-    if state.visible && input_focus == Focus::Tree {
+    if shown && input_focus == Focus::Tree {
         navigate_tree(&mut state, &cache, &keys, l.rows);
         if keys.just_pressed(KeyCode::Tab) {
             state.focus = Focus::Search;
         }
     }
+    if shown
+        && hud.is_some()
+        && l.viewport_height < MIN_HUD_CONTENT_HEIGHT
+        && state.focus == Focus::Tree
+        && keys.get_just_pressed().any(|key| {
+            matches!(
+                key,
+                KeyCode::ArrowUp
+                    | KeyCode::ArrowDown
+                    | KeyCode::ArrowLeft
+                    | KeyCode::ArrowRight
+                    | KeyCode::Enter
+                    | KeyCode::Tab
+            )
+        })
+    {
+        for (panel, mut scroll) in &mut scroll_roots {
+            if *panel != crate::hud::HudPanel::Oob {
+                continue;
+            }
+            let bottom = LIST_TOP + ROW_HEIGHT;
+            let value = if scroll.y > LIST_TOP {
+                LIST_TOP
+            } else if scroll.y + l.viewport_height < bottom {
+                bottom - l.viewport_height
+            } else {
+                scroll.y
+            };
+            let value = value.clamp(0.0, l.height - l.viewport_height);
+            if scroll.y != value {
+                scroll.y = value;
+            }
+        }
+    }
     if keys.just_pressed(KeyCode::Escape) {
         state.focus = Focus::None;
     }
-    if !state.visible {
+    if !shown {
         state.focus = Focus::None;
     }
     let owns_keyboard = was_focused || state.focus != Focus::None;
@@ -737,13 +885,29 @@ fn update_browser(
     theme: Res<OperationalUiTheme>,
     mouse: Res<ButtonInput<MouseButton>>,
     visibility_policy: Option<Res<crate::combat::CombatVisibilityPolicy>>,
+    hud: Option<Res<crate::hud::HudLayout>>,
+    scroll_roots: Query<(&crate::hud::HudPanel, &ScrollPosition)>,
     mut widgets: Widgets,
 ) {
     let Ok(window) = windows.single() else {
         return;
     };
     let ui = UiScaleContext::from_window(window, scale.0);
-    let l = Layout::new(&state, ui);
+    state.hud_scroll = scroll_roots
+        .iter()
+        .find_map(|(panel, scroll)| (*panel == crate::hud::HudPanel::Oob).then_some(scroll.y))
+        .unwrap_or(0.0);
+    let l = Layout::for_hud(&state, ui, hud.as_deref());
+    let shown = hud
+        .as_deref()
+        .map_or(state.visible, |hud| hud.visible(crate::hud::HudPanel::Oob));
+    if !shown && state.pending.is_empty() {
+        cache.hidden_dirty |= sim.is_changed();
+        for (_, _, _, _, mut visibility, _, _, _) in &mut widgets {
+            visibility.set_if_neq(Visibility::Hidden);
+        }
+        return;
+    }
     let policy = visibility_policy.as_deref().copied().unwrap_or_default();
     let stamp = (
         sim.oob_version(),
@@ -760,9 +924,10 @@ fn update_browser(
             .retain(|key| cache.catalog.entries.contains_key(key));
         state.dirty = true;
     }
-    if structural || sim.is_changed() {
+    if structural || sim.is_changed() || cache.hidden_dirty {
         cache.summaries = model::summaries(sim.state(), &cache.catalog);
         cache.summary_builds += 1;
+        cache.hidden_dirty = false;
         if state.filter != Filter::All {
             state.dirty = true;
         }
@@ -886,7 +1051,9 @@ fn update_browser(
     } else {
         ui.cursor_to_ui(window.cursor_position())
     };
-    let local = cursor.map(|p| p - Vec2::new(LEFT, TOP));
+    let local = cursor
+        .filter(|p| l.contains(*p))
+        .map(|p| p - Vec2::new(l.left, l.top));
     let hovered_row = cursor
         .filter(|p| l.contains(*p))
         .and_then(|p| l.row(p))
@@ -901,7 +1068,7 @@ fn update_browser(
     {
         let mut label = String::new();
         let mut tint = theme.text;
-        *visibility = if state.visible {
+        *visibility = if shown {
             Visibility::Inherited
         } else {
             Visibility::Hidden
@@ -909,20 +1076,28 @@ fn update_browser(
         background.0 = Color::NONE;
         *border = theme.panel_border();
         if *widget == Widget::Root {
-            node.left = px(LEFT);
-            node.top = px(TOP);
+            node.left = px(l.left);
+            node.top = px(l.viewport_top);
             node.width = px(l.width);
-            node.height = px(l.height);
+            node.height = px(l.viewport_height);
             background.0 = theme.panel_background;
             continue;
         }
+        if *widget == Widget::Body {
+            node.left = px(0.0);
+            node.top = px(0.0);
+            node.width = px(l.width);
+            node.height = px(l.height);
+            continue;
+        }
         if *widget == Widget::Tooltip {
-            if state.visible
+            if shown
                 && let Some(point) = cursor
                 && let Some(tip) = tooltip(hovered_row, local, l, &cache, locate)
             {
                 label = tip;
-                node.left = px((LEFT + l.width + 8.0).min((ui.logical_size().x - 460.0).max(0.0)));
+                node.left =
+                    px((l.left + l.width + 8.0).min((ui.logical_size().x - 460.0).max(0.0)));
                 let measured_height =
                     (computed.size.y * computed.inverse_scale_factor()).max(290.0);
                 node.top = px(point
@@ -952,6 +1127,10 @@ fn update_browser(
             let matching_selected = selected == Some(row.key);
             let hovered = hovered_row.is_some_and(|r| r.key == row.key);
             let focused = state.focus == Focus::Tree && state.focused_row == Some(row.key);
+            let badge_left = l.width - 127.0;
+            // Compact rows use the space beneath the symbol for the readiness summary.
+            // Keep an explicit gap to the status badge without changing row hit geometry.
+            let condition_left = if l.width < 380.0 { 26.0 } else { 74.0 };
             let (left, top, width, height) = match part {
                 0 => (
                     5.0,
@@ -963,8 +1142,13 @@ fn update_browser(
                 2 => (4.0 + x, 6.0, 22.0, 25.0),
                 3 => (74.0 + x, 4.0, (l.width - 144.0 - x).max(40.0), 25.0),
                 4 => (l.width - 64.0, 7.0, 50.0, 22.0),
-                5 => (74.0, 27.0, 134.0, 18.0),
-                _ => (l.width - 127.0, 27.0, 110.0, 18.0),
+                5 => (
+                    condition_left,
+                    27.0,
+                    (badge_left - 8.0 - condition_left).max(0.0),
+                    18.0,
+                ),
+                _ => (badge_left, 27.0, 110.0, 18.0),
             };
             node.left = px(left);
             node.top = px(top);
@@ -1098,6 +1282,7 @@ fn update_browser(
                         {
                             "No inspectable sides"
                         }
+                        None if hud.is_some() => "Inspectable sides",
                         None => "Inspectable sides - DEBUG",
                     }
                     .into()

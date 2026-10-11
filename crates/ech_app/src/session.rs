@@ -74,11 +74,25 @@ struct Persistent;
 #[derive(Component)]
 struct MenuRoot;
 #[derive(Component)]
+struct MenuScrollViewport;
+#[derive(Component)]
 struct MenuCamera;
 #[derive(Component)]
 struct EncounterStatus;
+
+pub(crate) fn hud_objective_status(world: &World) -> String {
+    let Some(simulation) = world.get_resource::<SimulationResource>() else {
+        return String::new();
+    };
+    match active_scenario(world) {
+        Some(Scenario::ItalyEncounter) => playable_encounter_status(simulation.state(), false),
+        Some(Scenario::ItalyObjectives) => objective_demo_status(simulation),
+        Some(choice @ Scenario::ItalyV3Defence(_)) => encounter_status(choice, false),
+        _ => "No scenario objective. Select a friendly frontline, then use Objectives to author an operation.".into(),
+    }
+}
 #[derive(Component, Clone, Copy, PartialEq)]
-enum Action {
+pub(crate) enum Action {
     Start(Scenario),
     Quit,
     Return,
@@ -223,6 +237,7 @@ impl Plugin for SessionPlugin {
             Update,
             (
                 button_surfaces,
+                scroll_menu,
                 refresh_view_labels,
                 refresh_encounter_status.after(crate::clock::AuthoritativeTick),
             ),
@@ -861,19 +876,29 @@ pub(crate) fn interact(world: &mut World) {
     let phase = world.resource::<Session>().phase;
     let window_owns_escape = phase == Phase::Playing
         && (world
-            .get_resource::<crate::ui_theme::UiInputCapture>()
-            .is_some_and(crate::ui_theme::UiInputCapture::keyboard_focused)
+            .get_resource::<crate::frontline::FrontLineToolState>()
+            .is_some_and(|tool| tool.blocks_map_orders())
             || world
-                .get_resource::<crate::combat::CombatPanelState>()
-                .is_some_and(|panel| panel.selected().is_some())
+                .get_resource::<crate::offensive::OffensiveTool>()
+                .is_some_and(|tool| tool.drawing)
             || world
-                .get_resource::<crate::relocation::RelocationUi>()
-                .is_some_and(|relocation| relocation.drafting || relocation.queued)
-            || world
-                .get_resource::<crate::toolbar::ToolbarState>()
-                .is_some_and(|toolbar| {
-                    toolbar.context() == crate::toolbar::ToolbarContext::FrontLineObjective
-                }));
+                .get_resource::<crate::defensive::DefensivePanel>()
+                .is_some_and(|panel| panel.is_drawing()))
+        || phase == Phase::Playing
+            && (world
+                .get_resource::<crate::ui_theme::UiInputCapture>()
+                .is_some_and(crate::ui_theme::UiInputCapture::keyboard_focused)
+                || world
+                    .get_resource::<crate::combat::CombatPanelState>()
+                    .is_some_and(|panel| panel.selected().is_some())
+                || world
+                    .get_resource::<crate::relocation::RelocationUi>()
+                    .is_some_and(|relocation| relocation.drafting || relocation.queued)
+                || world
+                    .get_resource::<crate::toolbar::ToolbarState>()
+                    .is_some_and(|toolbar| {
+                        toolbar.context() == crate::toolbar::ToolbarContext::FrontLineObjective
+                    }));
     if world
         .resource::<ButtonInput<KeyCode>>()
         .just_pressed(KeyCode::Escape)
@@ -920,12 +945,16 @@ pub(crate) fn interact(world: &mut World) {
             }
             (Phase::Playing, Action::Overview) => {
                 world.resource_mut::<crate::overview::Overview>().toggle();
-                world.resource_mut::<Session>().dirty = true;
+                if !world.contains_resource::<crate::hud::HudLayout>() {
+                    world.resource_mut::<Session>().dirty = true;
+                }
             }
             (Phase::Playing, Action::TerrainOnly) => {
                 let mut view = world.resource_mut::<crate::overview::Overview>();
                 view.terrain_only = !view.terrain_only;
-                world.resource_mut::<Session>().dirty = true;
+                if !world.contains_resource::<crate::hud::HudLayout>() {
+                    world.resource_mut::<Session>().dirty = true;
+                }
             }
             (Phase::Playing, Action::Save) => crate::save_load::open_save(world),
             (Phase::Menu | Phase::Playing, Action::Load) => crate::save_load::open_load(world),
@@ -990,11 +1019,13 @@ fn rebuild_ui(world: &mut World) {
         node.top = px(12);
         node.padding = UiRect::all(px(8));
         node.row_gap = px(6);
+        node.overflow = Overflow::scroll_y();
     } else {
         node.width = percent(100);
         node.height = percent(100);
         node.align_items = AlignItems::Center;
-        node.justify_content = JustifyContent::Center;
+        node.justify_content = JustifyContent::FlexStart;
+        node.overflow = Overflow::scroll_y();
     }
     let root = world
         .spawn((
@@ -1006,10 +1037,23 @@ fn rebuild_ui(world: &mut World) {
             crate::ui_theme::UiPointerSurface,
         ))
         .id();
+    if playing && world.contains_resource::<crate::hud::HudLayout>() {
+        world.entity_mut(root).insert((
+            crate::hud::HudPanel::Menu,
+            Visibility::Hidden,
+            bevy::ui::ScrollPosition::default(),
+        ));
+    }
+    if !playing {
+        world
+            .entity_mut(root)
+            .insert((MenuScrollViewport, ScrollPosition::default()));
+    }
     if !playing && let Some(camera) = camera {
         world.entity_mut(root).insert(UiTargetCamera(camera));
     }
     let font = world.resource::<crate::oob_panel::BrowserFont>().0.clone();
+    let hud_present = world.contains_resource::<crate::hud::HudLayout>();
     let mut add_text = |text: String, size: f32| {
         let e = world
             .spawn((
@@ -1046,7 +1090,10 @@ fn rebuild_ui(world: &mut World) {
     let mut buttons = Vec::new();
     match phase {
         Phase::Menu => {
-            add_text("Choose a scenario".into(), 18.0);
+            add_text(
+                "Choose a scenario | scroll for more choices and Quit".into(),
+                18.0,
+            );
             if let Some(error) = error {
                 add_text(
                     format!(
@@ -1065,7 +1112,7 @@ fn rebuild_ui(world: &mut World) {
             buttons.push(("Northern Italy V2 - Objective encounter\nSide A defends an objective against a recurring commander".into(), Action::Start(Scenario::ItalyEncounter)));
             buttons.push(("Northern Italy V3\nExperimental urban preset · city and lake names\nHybrid terrain + rivers · population: 2020 unscaled".to_owned(),Action::Start(Scenario::ItalyV3)));
             buttons.push(("Quit".into(), Action::Quit));
-            buttons.insert(buttons.len() - 1, ("Load Game".into(), Action::Load));
+            buttons.insert(0, ("Load Game".into(), Action::Load));
             buttons.insert(buttons.len() - 1, (
                 "Northern Italy V3 | Defensive encounter\nSide A defends against a limited scripted attack".into(),
                 Action::Start(Scenario::ItalyV3Defence(DefensiveEncounterCase::Adequate)),
@@ -1092,8 +1139,10 @@ fn rebuild_ui(world: &mut World) {
                     .map(|choice| encounter_status(choice, false))
             });
             if let Some(status) = status {
-                let label = add_text(status, 13.0);
-                world.entity_mut(label).insert(EncounterStatus);
+                if !hud_present {
+                    let label = add_text(status, 13.0);
+                    world.entity_mut(label).insert(EncounterStatus);
+                }
                 buttons.push((
                     if matches!(
                         active,
@@ -1111,15 +1160,26 @@ fn rebuild_ui(world: &mut World) {
             buttons.push(("Save Game".into(), Action::Save));
             buttons.push(("Load Game".into(), Action::Load));
             let view = world.resource::<crate::overview::Overview>();
-            buttons.push((view.label().into(), Action::Overview));
-            buttons.push((
-                format!(
-                    "Terrain only: {}",
-                    if view.terrain_only { "on" } else { "off" }
-                ),
-                Action::TerrainOnly,
-            ));
+            if !world.contains_resource::<crate::hud::HudLayout>() {
+                buttons.push((view.label().into(), Action::Overview));
+                buttons.push((
+                    format!(
+                        "Terrain only: {}",
+                        if view.terrain_only { "on" } else { "off" }
+                    ),
+                    Action::TerrainOnly,
+                ));
+            }
         }
+    }
+    if playing && world.contains_resource::<crate::hud::HudLayout>() {
+        buttons.sort_by_key(|(_, action)| match action {
+            Action::Save => 0,
+            Action::Load => 1,
+            Action::Return => 2,
+            _ => 3,
+        });
+        crate::hud::add_restore_button(world, root, &theme);
     }
     for (label, action) in buttons {
         let button = world
@@ -1143,6 +1203,7 @@ fn rebuild_ui(world: &mut World) {
                         },
                     ),
                     max_width: percent(95),
+                    flex_shrink: 0.,
                     padding: UiRect::all(px(14)),
                     ..default()
                 },
@@ -1363,6 +1424,36 @@ fn button_surfaces(
 ) {
     for (interaction, mut color) in &mut buttons {
         color.0 = theme.button_color(*interaction, true, false);
+    }
+}
+
+/// The main menu scrolls at the same configured scale as play. No session is active.
+fn scroll_menu(
+    scroll: Option<Res<bevy::input::mouse::AccumulatedMouseScroll>>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    mut panels: Query<
+        (&ComputedNode, &UiGlobalTransform, &mut ScrollPosition),
+        With<MenuScrollViewport>,
+    >,
+) {
+    let Some(scroll) = scroll else {
+        return;
+    };
+    if scroll.delta.y == 0. {
+        return;
+    }
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    let Some(point) = window.cursor_position().map(|p| p * window.scale_factor()) else {
+        return;
+    };
+    for (node, transform, mut position) in &mut panels {
+        if node.contains_point(*transform, point) {
+            let max =
+                ((node.content_size().y - node.size().y) * node.inverse_scale_factor()).max(0.);
+            position.y = (position.y - scroll.delta.y * 28.).clamp(0., max);
+        }
     }
 }
 

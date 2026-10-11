@@ -36,6 +36,7 @@ impl Plugin for FrontLineObjectivePlugin {
                 (maintain, buttons, keyboard, update_panel)
                     .chain()
                     .after(crate::clock::AuthoritativeTick)
+                    .before(crate::hud::HudApplied)
                     .before(crate::clock::GameplayCommandCollection::Toolbar),
             )
             .add_session_systems(
@@ -124,6 +125,14 @@ pub(crate) struct ObjectiveTool {
 }
 
 impl ObjectiveTool {
+    pub(crate) const fn draft_active(&self) -> bool {
+        self.drawing || self.awaiting
+    }
+
+    pub(crate) fn player_feedback(&self) -> Option<&str> {
+        self.error.as_deref().or(self.feedback.as_deref())
+    }
+
     pub(crate) fn open(&mut self, state: &GameState, source: FrontLineOrderId) {
         self.source = Some(source);
         self.error = None;
@@ -311,6 +320,8 @@ struct ObjectivePanel;
 #[derive(Component)]
 struct ObjectiveActionLabel(ObjectiveAction);
 #[derive(Component)]
+struct ObjectiveDetailText;
+#[derive(Component)]
 struct ObjectiveMapLabel;
 
 fn setup(mut commands: Commands, theme: Res<crate::ui_theme::OperationalUiTheme>) {
@@ -335,6 +346,7 @@ fn setup(mut commands: Commands, theme: Res<crate::ui_theme::OperationalUiTheme>
     commands
         .spawn((
             ObjectivePanel,
+            crate::hud::HudPanel::Objective,
             Name::new("Frontline objective contextual controls"),
             crate::ui_theme::UiPointerSurface,
             GlobalZIndex(crate::ui_theme::PERSISTENT_PANEL_Z),
@@ -349,10 +361,12 @@ fn setup(mut commands: Commands, theme: Res<crate::ui_theme::OperationalUiTheme>
                 row_gap: px(7.),
                 flex_wrap: FlexWrap::Wrap,
                 align_content: AlignContent::FlexStart,
+                overflow: Overflow::scroll_y(),
                 ..default()
             },
             BackgroundColor(theme.panel_background),
             Visibility::Hidden,
+            ScrollPosition::default(),
         ))
         .with_children(|root| {
             root.spawn((
@@ -394,6 +408,20 @@ fn setup(mut commands: Commands, theme: Res<crate::ui_theme::OperationalUiTheme>
                     ));
                 });
             }
+            root.spawn((
+                ObjectiveDetailText,
+                Text::new(""),
+                TextFont {
+                    font_size: FontSize::Px(14.),
+                    ..default()
+                },
+                TextColor(theme.text),
+                Node {
+                    width: percent(100.),
+                    flex_shrink: 0.,
+                    ..default()
+                },
+            ));
         });
 }
 
@@ -405,6 +433,7 @@ fn update_panel(
     windows: Query<&Window, With<PrimaryWindow>>,
     scale: Res<UiScale>,
     theme: Res<crate::ui_theme::OperationalUiTheme>,
+    hud: Option<Res<crate::hud::HudLayout>>,
     mut roots: Query<
         (&mut Visibility, &mut Node),
         (With<ObjectivePanel>, Without<ObjectiveAction>),
@@ -419,6 +448,7 @@ fn update_panel(
         Without<ObjectivePanel>,
     >,
     mut labels: Query<(&ObjectiveActionLabel, &mut Text)>,
+    mut details: Query<&mut Text, (With<ObjectiveDetailText>, Without<ObjectiveActionLabel>)>,
 ) {
     let visible = toolbar.context() == ToolbarContext::FrontLineObjective;
     if let Ok((mut visibility, mut node)) = roots.single_mut() {
@@ -432,11 +462,29 @@ fn update_panel(
             node.left = px(404_f32.min((ui.logical_size().x - 436.).max(12.)));
         }
     }
+    if hud
+        .as_deref()
+        .is_some_and(|hud| !hud.visible(crate::hud::HudPanel::Objective))
+    {
+        return;
+    }
+    if hud.is_some() {
+        for mut detail in &mut details {
+            detail.set_if_neq(Text::new(tool.inspector.clone()));
+        }
+    }
     let selected = tool
         .source
         .and_then(|s| simulation.state().objective_for_source(s))
         .is_some_and(|o| o.phase != FrontLineObjectivePhase::Cleared);
     for (action, mut node, mut enabled, mut color) in &mut actions {
+        if let Some(rect) = hud
+            .as_deref()
+            .and_then(|hud| hud.rect(crate::hud::HudPanel::Objective))
+        {
+            node.width = px(((rect.width() - 28.0) * 0.5).max(140.0));
+            node.flex_shrink = 0.0;
+        }
         let shown = match action {
             ObjectiveAction::Close => !tool.drawing,
             ObjectiveAction::Edit | ObjectiveAction::Clear => !tool.drawing && selected,
@@ -483,8 +531,15 @@ fn buttons(
     outcome: Res<CommandOutcome>,
     mut toolbar: ResMut<ToolbarState>,
     mut map_tool: ResMut<ActiveMapTool>,
+    hud: Option<Res<crate::hud::HudLayout>>,
 ) {
     if toolbar.context() != ToolbarContext::FrontLineObjective {
+        return;
+    }
+    if hud
+        .as_deref()
+        .is_some_and(|hud| !hud.visible(crate::hud::HudPanel::Objective))
+    {
         return;
     }
     for (interaction, action, enabled) in &interactions {
@@ -618,6 +673,7 @@ fn maintain(
     outcome: Res<CommandOutcome>,
     mut tool: ResMut<ObjectiveTool>,
     mut map_tool: ResMut<ActiveMapTool>,
+    hud: Option<Res<crate::hud::HudLayout>>,
 ) {
     if tool.awaiting && outcome.objective_revision != tool.feedback_revision {
         tool.awaiting = false;
@@ -648,6 +704,15 @@ fn maintain(
             None => {}
         }
         tool.dirty = true;
+    }
+    if hud
+        .as_deref()
+        .is_some_and(|hud| !hud.visible(crate::hud::HudPanel::Objective))
+    {
+        if !tool.dirty {
+            tool.dirty = true;
+        }
+        return;
     }
     if !tool.dirty && !simulation.is_changed() {
         return;
@@ -811,6 +876,7 @@ fn waiting_description(reason: ech_sim::FrontLineObjectiveWaitReason) -> &'stati
 
 #[derive(SystemParam)]
 struct PointerContext<'w> {
+    hud: Option<Res<'w, crate::hud::HudLayout>>,
     tool: ResMut<'w, ObjectiveTool>,
     capture: ResMut<'w, crate::frontline::FrontLinePointerCapture>,
     toolbar: ResMut<'w, ToolbarState>,
@@ -843,6 +909,7 @@ fn pointer(
             &Visibility,
             &InheritedVisibility,
             &Node,
+            Option<&bevy::ui::CalculatedClip>,
         ),
         (
             With<crate::ui_theme::UiPointerSurface>,
@@ -866,8 +933,10 @@ fn pointer(
     };
     let cursor = window.cursor_position();
     let ui = crate::ui_theme::UiScaleContext::from_window(window, scale.0);
-    if crate::operational_ui::cursor_over_operational_ui(cursor, &panel, ui)
-        || toolbar_capture.blocks_map_pointer()
+    if context.hud.as_deref().map_or_else(
+        || crate::operational_ui::cursor_over_operational_ui(cursor, &panel, ui),
+        |hud| crate::ui_theme::hud_blocks_pointer(hud, cursor, ui),
+    ) || toolbar_capture.blocks_map_pointer()
         || stack.blocks_map_pointer(cursor, ui)
         || cards.blocks_map_pointer()
         || !mouse.just_pressed(MouseButton::Left)
@@ -897,11 +966,11 @@ fn pointer(
             if window.physical_cursor_position().is_some_and(|point| {
                 surfaces
                     .iter()
-                    .any(|(node, transform, visible, inherited, layout)| {
+                    .any(|(node, transform, visible, inherited, layout, clip)| {
                         *visible != Visibility::Hidden
                             && inherited.get()
                             && layout.display != Display::None
-                            && node.contains_point(*transform, point)
+                            && crate::ui_theme::ui_node_contains_point(node, transform, clip, point)
                     })
             }) {
                 return;

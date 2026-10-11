@@ -15,7 +15,7 @@ pub(super) struct BattleInspectorCache {
     key: Option<CombatDetailCacheKey>,
     view: Option<CombatDetailView>,
     rows: [Vec<BattleRow>; 2],
-    rendered: Option<(usize, usize, bool, bool)>,
+    rendered: Option<(usize, usize, bool, bool, usize)>,
 }
 
 #[derive(Clone)]
@@ -43,6 +43,7 @@ pub(super) enum BattleAction {
     Pin,
     Centre,
     SelectSide(usize),
+    BrowseSide(usize),
     Unit(UnitId),
     Formation(ech_sim::FormationId),
     Previous,
@@ -52,6 +53,7 @@ pub(super) enum BattleAction {
 #[derive(Clone, Copy, Component)]
 pub(super) enum BattleWidget {
     Root,
+    Body,
     Title,
     Summary,
     TerrainIcon,
@@ -95,6 +97,12 @@ impl BattleRect {
 }
 
 fn panel_rect(panel: &CombatPanelState, ui: crate::ui_theme::UiScaleContext) -> BattleRect {
+    if let Some(rect) = panel.hud_bounds {
+        return BattleRect {
+            min: rect.min,
+            size: rect.size(),
+        };
+    }
     let viewport = ui.logical_size();
     let top = DETAIL_PANEL_TOP.max(HUD_BOTTOM);
     let minimum_height = ROW_TOP + ROW_HEIGHT + 78.0;
@@ -123,12 +131,28 @@ pub(super) fn panel_contains(
     cursor: Option<Vec2>,
     ui: crate::ui_theme::UiScaleContext,
 ) -> bool {
-    ui.cursor_to_ui(cursor)
-        .is_some_and(|cursor| panel_rect(panel, ui).contains(cursor))
+    panel.hud_visible != Some(false)
+        && ui
+            .cursor_to_ui(cursor)
+            .is_some_and(|cursor| panel_rect(panel, ui).contains(cursor))
 }
 
 fn visible_rows(rect: BattleRect) -> usize {
-    (((rect.size.y - ROW_TOP - 78.0) / ROW_HEIGHT).floor() as usize).clamp(1, MAX_ROWS)
+    let (row_top, footer) = if compact(rect) {
+        (164.0, 78.0)
+    } else {
+        (ROW_TOP, 78.0)
+    };
+    let height = if compact(rect) {
+        rect.size.y.max(300.0)
+    } else {
+        rect.size.y
+    };
+    (((height - row_top - footer) / ROW_HEIGHT).floor() as usize).clamp(1, MAX_ROWS)
+}
+
+fn compact(rect: BattleRect) -> bool {
+    rect.size.x < 600.0
 }
 
 fn row_slot(widget: BattleWidget) -> Option<(usize, usize)> {
@@ -146,18 +170,37 @@ fn row_slot(widget: BattleWidget) -> Option<(usize, usize)> {
 
 fn widget_rect(widget: BattleWidget, panel: BattleRect) -> BattleRect {
     let w = panel.size.x;
-    let h = panel.size.y;
-    let column = (w - 30.0) * 0.5;
+    let h = if compact(panel) {
+        panel.size.y.max(300.0)
+    } else {
+        panel.size.y
+    };
+    let column = if compact(panel) {
+        w - 24.0
+    } else {
+        (w - 30.0) * 0.5
+    };
     let bar_width = (column - 52.0) * 0.5;
     let (x, y, width, height) = match widget {
         BattleWidget::Root => return panel,
-        BattleWidget::Title => (0.0, 0.0, w, TITLE_HEIGHT),
+        BattleWidget::Body => (0.0, 0.0, w, h),
+        BattleWidget::Title => (
+            0.0,
+            0.0,
+            if compact(panel) { w - 118.0 } else { w },
+            TITLE_HEIGHT,
+        ),
         BattleWidget::TerrainIcon => (12.0, 44.0, 48.0, 39.0),
         BattleWidget::Summary => (66.0, 44.0, w - 78.0, 40.0),
+        BattleWidget::Side(_) if compact(panel) => (12.0, 114.0, column, 44.0),
         BattleWidget::Side(side) => (12.0 + side as f32 * (column + 6.0), 92.0, column, 70.0),
         BattleWidget::Row(side, row) => (
-            12.0 + side as f32 * (column + 6.0),
-            ROW_TOP + row as f32 * ROW_HEIGHT,
+            12.0 + if compact(panel) {
+                0.0
+            } else {
+                side as f32 * (column + 6.0)
+            },
+            if compact(panel) { 164.0 } else { ROW_TOP } + row as f32 * ROW_HEIGHT,
             column,
             ROW_HEIGHT - 3.0,
         ),
@@ -177,6 +220,14 @@ fn widget_rect(widget: BattleWidget, panel: BattleRect) -> BattleRect {
         BattleWidget::Button(action) => match action {
             BattleAction::Close => (w - 42.0, 4.0, 34.0, 30.0),
             BattleAction::Pin => (w - 112.0, 4.0, 64.0, 30.0),
+            BattleAction::BrowseSide(side) => (
+                12.0 + side as f32 * (w * 0.5 - 6.0),
+                86.0,
+                w * 0.5 - 18.0,
+                26.0,
+            ),
+            BattleAction::Centre if compact(panel) => (12.0, h - 34.0, 64.0, 26.0),
+            BattleAction::SelectSide(_) if compact(panel) => (82.0, h - 34.0, w - 228.0, 26.0),
             BattleAction::Centre => (12.0, h - 34.0, 76.0, 26.0),
             BattleAction::SelectSide(side) => (94.0 + side as f32 * 94.0, h - 34.0, 88.0, 26.0),
             BattleAction::Previous => (w - 134.0, h - 34.0, 56.0, 26.0),
@@ -243,6 +294,7 @@ pub(super) fn setup_battle_inspector(
             Node {
                 position_type: PositionType::Absolute,
                 border: UiRect::all(px(1.0)),
+                overflow: Overflow::scroll_y(),
                 ..default()
             },
             BackgroundColor(theme.panel_background),
@@ -253,80 +305,96 @@ pub(super) fn setup_battle_inspector(
             crate::ui_theme::UiKeyboardSurface,
             bevy::ui::FocusPolicy::Block,
             BattleWidget::Root,
+            crate::hud::HudPanel::Battle,
+            ScrollPosition::default(),
         ))
-        .with_children(|parent| {
-            for widget in [
-                BattleWidget::Title,
-                BattleWidget::TerrainIcon,
-                BattleWidget::Summary,
-                BattleWidget::Side(0),
-                BattleWidget::Side(1),
-                BattleWidget::Footer,
-            ] {
-                parent.spawn(text_widget(widget, &theme));
-            }
-            for side in 0..2 {
-                for row in 0..MAX_ROWS {
-                    parent
-                        .spawn((
-                            Button,
-                            crate::ui_theme::UiButtonEnabled(false),
-                            Node {
-                                position_type: PositionType::Absolute,
-                                border: UiRect::all(px(1.0)),
-                                overflow: Overflow::clip(),
-                                ..default()
-                            },
-                            BackgroundColor(theme.button_normal),
-                            theme.panel_border(),
-                            BattleWidget::Row(side, row),
-                        ))
-                        .with_children(|parent| {
-                            for widget in [
-                                BattleWidget::RowIcon(side, row),
-                                BattleWidget::RowName(side, row),
-                                BattleWidget::RowActivity(side, row),
-                            ] {
-                                parent.spawn(text_widget(widget, &theme));
-                            }
-                            for organisation in [false, true] {
+        .with_children(|root| {
+            root.spawn((
+                BattleWidget::Body,
+                Node {
+                    position_type: PositionType::Relative,
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                Visibility::Inherited,
+                BackgroundColor(Color::NONE),
+            ))
+            .with_children(|parent| {
+                for widget in [
+                    BattleWidget::Title,
+                    BattleWidget::TerrainIcon,
+                    BattleWidget::Summary,
+                    BattleWidget::Side(0),
+                    BattleWidget::Side(1),
+                    BattleWidget::Footer,
+                ] {
+                    parent.spawn(text_widget(widget, &theme));
+                }
+                for side in 0..2 {
+                    for row in 0..MAX_ROWS {
+                        parent
+                            .spawn((
+                                Button,
+                                crate::ui_theme::UiButtonEnabled(false),
+                                Node {
+                                    position_type: PositionType::Absolute,
+                                    border: UiRect::all(px(1.0)),
+                                    overflow: Overflow::clip(),
+                                    ..default()
+                                },
+                                BackgroundColor(theme.button_normal),
+                                theme.panel_border(),
+                                BattleWidget::Row(side, row),
+                            ))
+                            .with_children(|parent| {
                                 for widget in [
-                                    BattleWidget::RowBarTrack(side, row, organisation),
-                                    BattleWidget::RowBarFill(side, row, organisation),
+                                    BattleWidget::RowIcon(side, row),
+                                    BattleWidget::RowName(side, row),
+                                    BattleWidget::RowActivity(side, row),
                                 ] {
-                                    parent.spawn((
-                                        Node {
-                                            position_type: PositionType::Absolute,
-                                            ..default()
-                                        },
-                                        BackgroundColor(Color::NONE),
-                                        widget,
+                                    parent.spawn(text_widget(widget, &theme));
+                                }
+                                for organisation in [false, true] {
+                                    for widget in [
+                                        BattleWidget::RowBarTrack(side, row, organisation),
+                                        BattleWidget::RowBarFill(side, row, organisation),
+                                    ] {
+                                        parent.spawn((
+                                            Node {
+                                                position_type: PositionType::Absolute,
+                                                ..default()
+                                            },
+                                            BackgroundColor(Color::NONE),
+                                            widget,
+                                        ));
+                                    }
+                                    parent.spawn(text_widget(
+                                        BattleWidget::RowBarValue(side, row, organisation),
+                                        &theme,
                                     ));
                                 }
-                                parent.spawn(text_widget(
-                                    BattleWidget::RowBarValue(side, row, organisation),
-                                    &theme,
-                                ));
-                            }
-                        });
+                            });
+                    }
                 }
-            }
-            for action in [
-                BattleAction::Close,
-                BattleAction::Pin,
-                BattleAction::Centre,
-                BattleAction::SelectSide(0),
-                BattleAction::SelectSide(1),
-                BattleAction::Previous,
-                BattleAction::Next,
-            ] {
-                parent.spawn((
-                    text_widget(BattleWidget::Button(action), &theme),
-                    Button,
-                    crate::ui_theme::UiButtonEnabled(true),
-                    theme.panel_border(),
-                ));
-            }
+                for action in [
+                    BattleAction::Close,
+                    BattleAction::Pin,
+                    BattleAction::Centre,
+                    BattleAction::SelectSide(0),
+                    BattleAction::SelectSide(1),
+                    BattleAction::BrowseSide(0),
+                    BattleAction::BrowseSide(1),
+                    BattleAction::Previous,
+                    BattleAction::Next,
+                ] {
+                    parent.spawn((
+                        text_widget(BattleWidget::Button(action), &theme),
+                        Button,
+                        crate::ui_theme::UiButtonEnabled(true),
+                        theme.panel_border(),
+                    ));
+                }
+            });
         });
     commands.spawn((
         text_widget(BattleWidget::Tooltip, &theme),
@@ -578,8 +646,35 @@ pub(super) fn battle_window_input(
     mut panel: ResMut<CombatPanelState>,
     mut capture: ResMut<CombatPointerCapture>,
     mut selection: BattleSelection,
+    mut hud: Option<ResMut<crate::hud::HudLayout>>,
+    mut scroll_roots: Query<(&crate::hud::HudPanel, &mut ScrollPosition)>,
 ) {
     capture.panel_hovered = false;
+    panel.hud_bounds = hud
+        .as_deref()
+        .and_then(|hud| hud.rect(crate::hud::HudPanel::Battle));
+    panel.hud_visible = hud
+        .as_deref()
+        .map(|hud| hud.visible(crate::hud::HudPanel::Battle));
+    panel.hud_scroll = scroll_roots
+        .iter_mut()
+        .find_map(|(role, mut scroll)| {
+            if *role != crate::hud::HudPanel::Battle {
+                return None;
+            }
+            if let Some(rect) = panel.hud_bounds {
+                let value = scroll.y.clamp(0.0, (300.0 - rect.height()).max(0.0));
+                if scroll.y != value {
+                    scroll.y = value;
+                }
+            }
+            Some(scroll.y)
+        })
+        .unwrap_or(0.0);
+    if panel.hud_visible == Some(false) {
+        panel.drag_offset = None;
+        return;
+    }
     let Ok(window) = windows.single() else {
         return;
     };
@@ -591,7 +686,7 @@ pub(super) fn battle_window_input(
     let rect = panel_rect(&panel, ui);
     let hovered = cursor.is_some_and(|cursor| rect.contains(cursor));
     capture.panel_hovered = hovered || panel.drag_offset.is_some();
-    if let Some(offset) = panel.drag_offset {
+    if let Some(offset) = panel.drag_offset.filter(|_| hud.is_none()) {
         if mouse.pressed(MouseButton::Left) {
             if let Some(cursor) = cursor {
                 panel.position = Some(cursor - offset);
@@ -614,9 +709,13 @@ pub(super) fn battle_window_input(
                 }
                 match *widget {
                     BattleWidget::Button(action) => Some(action),
-                    BattleWidget::Row(side, row) if row < rows => cache.rows[side]
-                        .get(panel.page * rows + row)
-                        .map(|row| row.action),
+                    BattleWidget::Row(side, row)
+                        if row < rows && (!compact(rect) || side == panel.browse_side) =>
+                    {
+                        cache.rows[side]
+                            .get(panel.page * rows + row)
+                            .map(|row| row.action)
+                    }
                     _ => None,
                 }
             })
@@ -625,7 +724,7 @@ pub(super) fn battle_window_input(
     if !hovered && keyboard_action.is_none() {
         return;
     }
-    if hovered && scroll.delta.y != 0.0 {
+    if hovered && scroll.delta.y != 0.0 && (!compact(rect) || rect.size.y >= 300.0) {
         panel.page = if scroll.delta.y < 0.0 {
             (panel.page + 1).min(pages - 1)
         } else {
@@ -635,27 +734,36 @@ pub(super) fn battle_window_input(
     if !mouse.just_pressed(MouseButton::Left) && keyboard_action.is_none() {
         return;
     }
-    let local = cursor.map_or(Vec2::splat(-1.0), |cursor| cursor - rect.min);
+    let local = cursor.map_or(Vec2::splat(-1.0), |cursor| {
+        cursor - rect.min + Vec2::Y * panel.hud_scroll
+    });
     let actions = [
         BattleAction::Close,
         BattleAction::Pin,
         BattleAction::Centre,
         BattleAction::SelectSide(0),
         BattleAction::SelectSide(1),
+        BattleAction::BrowseSide(0),
+        BattleAction::BrowseSide(1),
         BattleAction::Previous,
         BattleAction::Next,
     ];
     let mut action = keyboard_action.or_else(|| {
-        actions
-            .into_iter()
-            .find(|&action| widget_rect(BattleWidget::Button(action), rect).contains(local))
+        actions.into_iter().find(|&action| {
+            (!matches!(action, BattleAction::BrowseSide(_)) || compact(rect))
+                && (!compact(rect) || !matches!(action, BattleAction::SelectSide(side) if side != panel.browse_side))
+                && widget_rect(BattleWidget::Button(action), rect).contains(local)
+        })
     });
-    if action.is_none() && local.y >= 0.0 && local.y < TITLE_HEIGHT {
+    if hud.is_none() && action.is_none() && local.y >= 0.0 && local.y < TITLE_HEIGHT {
         panel.drag_offset = Some(local);
         return;
     }
     if action.is_none() {
         for side in 0..2 {
+            if compact(rect) && side != panel.browse_side {
+                continue;
+            }
             for row in 0..rows {
                 if widget_rect(BattleWidget::Row(side, row), rect).contains(local) {
                     action = cache.rows[side]
@@ -674,10 +782,25 @@ pub(super) fn battle_window_input(
             })
     });
     match action.unwrap_or(BattleAction::None) {
-        BattleAction::Close => panel.close(),
+        BattleAction::Close => {
+            panel.close();
+            if let Some(hud) = hud.as_deref_mut() {
+                if selection.units.selected_unit().is_some()
+                    || selection.formations.selected().is_some()
+                {
+                    hud.open_details(crate::hud::HudDetails::Selection);
+                } else {
+                    hud.open_browser();
+                }
+            }
+        }
         BattleAction::Pin => panel.toggle_pin(),
         BattleAction::Previous => panel.page = panel.page.saturating_sub(1),
         BattleAction::Next => panel.page = (panel.page + 1).min(pages - 1),
+        BattleAction::BrowseSide(side) => {
+            panel.browse_side = side.min(1);
+            panel.page = 0;
+        }
         BattleAction::Centre => {
             if let Some(view) = current_view
                 && let Some(tile) = simulation.tile(view.target)
@@ -762,6 +885,30 @@ fn set_bounds(node: &mut Node, bounds: BattleRect) {
     }
 }
 
+fn marker_tooltip_label(combat: &ActiveCombat, policy: CombatVisibilityPolicy) -> String {
+    let count = |faction, value: usize| {
+        if policy.permits(faction) {
+            value.to_string()
+        } else {
+            "unknown".into()
+        }
+    };
+    format!(
+        "BATTLE {} | ({}, {})\nEngaged: attackers {} / defenders {}\nClick to inspect | active local engagement",
+        combat.id(),
+        combat.target().q(),
+        combat.target().r(),
+        count(
+            combat.attacking_faction(),
+            combat.active_attackers().count()
+        ),
+        count(
+            combat.defending_faction(),
+            combat.active_defenders().count()
+        )
+    )
+}
+
 fn participant_tooltip(view: &CombatDetailView, id: UnitId) -> Option<String> {
     let p = view.participants.iter().find(|p| p.unit_id == id)?;
     Some(format!(
@@ -790,6 +937,9 @@ fn row_tooltip(
 ) -> Option<String> {
     let local = cursor? - rect.min;
     for side in 0..2 {
+        if compact(rect) && side != panel.browse_side {
+            continue;
+        }
         for row in 0..rows {
             if !widget_rect(BattleWidget::Row(side, row), rect).contains(local) {
                 continue;
@@ -842,6 +992,8 @@ fn widget_label(
             BattleAction::Centre => "Centre",
             BattleAction::SelectSide(0) => "Attackers",
             BattleAction::SelectSide(_) => "Defenders",
+            BattleAction::BrowseSide(0) => "Attacker rows",
+            BattleAction::BrowseSide(_) => "Defender rows",
             BattleAction::Previous => "Prev",
             BattleAction::Next => "Next",
             _ => "",
@@ -865,11 +1017,63 @@ pub(super) fn update_battle_inspector(
     mouse: Res<ButtonInput<MouseButton>>,
     mut cache: ResMut<BattleInspectorCache>,
     mut widgets: BattleWidgetQuery,
+    hud: Option<Res<crate::hud::HudLayout>>,
 ) {
     let Ok(window) = windows.single() else {
         return;
     };
     let ui = crate::ui_theme::UiScaleContext::from_window(window, ui_scale.0);
+    panel.hud_bounds = hud
+        .as_deref()
+        .and_then(|hud| hud.rect(crate::hud::HudPanel::Battle));
+    panel.hud_visible = hud
+        .as_deref()
+        .map(|hud| hud.visible(crate::hud::HudPanel::Battle));
+    if panel.hud_visible == Some(false) {
+        let marker = capture
+            .hovered
+            .filter(|_| overlay.enabled)
+            .and_then(|id| simulation.state().combat(id));
+        for (widget, mut node, mut visibility, mut background, text, _, _) in &mut widgets {
+            let marker = marker.filter(|_| matches!(widget, BattleWidget::Tooltip));
+            visibility.set_if_neq(if marker.is_some() {
+                Visibility::Visible
+            } else {
+                Visibility::Hidden
+            });
+            if let Some(marker) = marker {
+                let size = Vec2::new(460.0_f32.min(ui.logical_size().x - 24.0), 78.0);
+                let cursor = ui
+                    .cursor_to_ui(window.cursor_position())
+                    .unwrap_or(Vec2::ZERO);
+                let position = (cursor + Vec2::splat(16.0))
+                    .min((ui.logical_size() - size - Vec2::splat(12.0)).max(Vec2::ZERO));
+                let bounds = BattleRect {
+                    min: position,
+                    size,
+                };
+                if node.left != px(position.x)
+                    || node.top != px(position.y)
+                    || node.width != px(size.x)
+                    || node.height != px(size.y)
+                {
+                    set_bounds(&mut node, bounds);
+                }
+                background.set_if_neq(BackgroundColor(theme.tooltip_background));
+                let label = marker_tooltip_label(marker, *policy);
+                if let Some(mut text) = text
+                    && **text != label
+                {
+                    **text = label;
+                }
+            }
+        }
+        // Do not retain an old refresh stamp while authoritative facts change hidden.
+        if cache.key.is_some() {
+            cache.key = None;
+        }
+        return;
+    }
     let rect = panel_rect(&panel, ui);
     let rows = visible_rows(rect);
     let state = simulation.state();
@@ -920,12 +1124,28 @@ pub(super) fn update_battle_inspector(
     if page != panel.page {
         panel.page = page;
     }
-    let rendered = (page, rows, panel.pinned, panel.visible && overlay.enabled);
+    let rendered = (
+        page,
+        rows,
+        panel.pinned,
+        panel.visible && overlay.enabled,
+        panel.browse_side,
+    );
     let content_changed = facts_changed || cache.rendered != Some(rendered);
     cache.rendered = Some(rendered);
     let cursor = ui.cursor_to_ui(window.cursor_position());
     let tooltip = (panel.visible && overlay.enabled)
-        .then(|| row_tooltip(&cache, &panel, rect, rows, cursor))
+        .then(|| {
+            row_tooltip(
+                &cache,
+                &panel,
+                rect,
+                rows,
+                cursor
+                    .filter(|cursor| rect.contains(*cursor))
+                    .map(|cursor| cursor + Vec2::Y * panel.hud_scroll),
+            )
+        })
         .flatten();
     for (
         widget,
@@ -942,11 +1162,9 @@ pub(super) fn update_battle_inspector(
                 .hovered
                 .filter(|_| overlay.enabled && !capture.panel_hovered)
                 .and_then(|id| simulation.state().combat(id));
-            let label = tooltip.clone().or_else(|| marker.map(|combat| {
-                let count = |faction, value: usize| if policy.permits(faction) { value.to_string() } else { "unknown".to_owned() };
-                format!("BATTLE {} | ({}, {})\nEngaged: attackers {} / defenders {}\nClick to inspect | active local engagement", combat.id(), combat.target().q(), combat.target().r(),
-                    count(combat.attacking_faction(), combat.active_attackers().count()), count(combat.defending_faction(), combat.active_defenders().count()))
-            }));
+            let label = tooltip
+                .clone()
+                .or_else(|| marker.map(|combat| marker_tooltip_label(combat, *policy)));
             visibility.set_if_neq(if label.is_some() {
                 Visibility::Visible
             } else {
@@ -980,6 +1198,52 @@ pub(super) fn update_battle_inspector(
             continue;
         }
         if !panel.visible || !overlay.enabled || panel.selected().is_none() {
+            let placeholder = panel.hud_visible == Some(true)
+                && matches!(
+                    widget,
+                    BattleWidget::Root | BattleWidget::Body | BattleWidget::Title
+                );
+            visibility.set_if_neq(if placeholder {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            });
+            if placeholder {
+                let bounds = if matches!(widget, BattleWidget::Root) {
+                    rect
+                } else {
+                    widget_rect(*widget, rect)
+                };
+                if node.left != px(bounds.min.x)
+                    || node.top != px(bounds.min.y)
+                    || node.width != px(bounds.size.x)
+                    || node.height != px(bounds.size.y)
+                {
+                    set_bounds(&mut node, bounds);
+                }
+                if let Some(mut text) = text {
+                    let label = if overlay.enabled {
+                        "BATTLE DETAILS\nSelect a battle marker."
+                    } else {
+                        "BATTLE DETAILS\nShow battles from Menu."
+                    };
+                    if **text != label {
+                        **text = label.into();
+                    }
+                }
+            }
+            continue;
+        }
+        let hidden_side = match *widget {
+            BattleWidget::Side(side) => compact(rect) && side != panel.browse_side,
+            BattleWidget::Button(BattleAction::SelectSide(side)) => {
+                compact(rect) && side != panel.browse_side
+            }
+            BattleWidget::Button(BattleAction::BrowseSide(_)) => !compact(rect),
+            _ => row_slot(*widget)
+                .is_some_and(|(side, _)| compact(rect) && side != panel.browse_side),
+        };
+        if hidden_side {
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         }
@@ -1008,12 +1272,20 @@ pub(super) fn update_battle_inspector(
             if matches!(widget, BattleWidget::RowName(..)) {
                 bounds.min.x = 8.0;
                 bounds.min.y = 8.0;
-                bounds.size.x = (rect.size.x - 30.0) * 0.5 - 16.0;
+                bounds.size.x = if compact(rect) {
+                    rect.size.x - 40.0
+                } else {
+                    (rect.size.x - 30.0) * 0.5 - 16.0
+                };
             }
             if matches!(widget, BattleWidget::RowActivity(..)) {
                 bounds.min.x = 8.0;
                 bounds.min.y = 30.0;
-                bounds.size.x = (rect.size.x - 30.0) * 0.5 - 16.0;
+                bounds.size.x = if compact(rect) {
+                    rect.size.x - 40.0
+                } else {
+                    (rect.size.x - 30.0) * 0.5 - 16.0
+                };
             }
         }
         if let BattleWidget::RowBarFill(_, _, organisation) = *widget {
@@ -1046,10 +1318,14 @@ pub(super) fn update_battle_inspector(
             BattleAction::Centre => view.is_some(),
             BattleAction::Previous => page > 0,
             BattleAction::Next => page + 1 < pages,
+            BattleAction::BrowseSide(_) => true,
             _ => true,
         };
         let colour = if matches!(widget, BattleWidget::Button(..) | BattleWidget::Row(..)) {
-            let hovered = cursor.is_some_and(|cursor| bounds.contains(cursor - rect.min));
+            let hovered = cursor.is_some_and(|cursor| {
+                rect.contains(cursor)
+                    && bounds.contains(cursor - rect.min + Vec2::Y * panel.hud_scroll)
+            });
             let interaction = if native_interaction == Some(&Interaction::Pressed)
                 || hovered && mouse.pressed(MouseButton::Left)
             {
@@ -1061,7 +1337,8 @@ pub(super) fn update_battle_inspector(
             };
             let selected = matches!(action, BattleAction::Unit(id) if units.units().contains(id))
                 || matches!(action, BattleAction::Formation(id) if formations.contains(id))
-                || action == BattleAction::Pin && panel.pinned;
+                || action == BattleAction::Pin && panel.pinned
+                || matches!(action, BattleAction::BrowseSide(side) if side == panel.browse_side);
             if item.is_some_and(|item| item.kind == BattleRowKind::Section) {
                 theme.title_background
             } else {
@@ -1089,24 +1366,132 @@ pub(super) fn update_battle_inspector(
         }
         if content_changed
             && let Some(mut text) = text
-            && let Some(label) = widget_label(
-                *widget,
-                view,
-                panel.selected(),
-                item,
-                panel.pinned,
-                page,
-                pages,
-            )
+            && let Some(label) = dock_widget_label(*widget, rect, view, page, pages).or_else(|| {
+                widget_label(
+                    *widget,
+                    view,
+                    panel.selected(),
+                    item,
+                    panel.pinned,
+                    page,
+                    pages,
+                )
+            })
             && **text != label
         {
             **text = label;
         }
     }
 }
+
+fn dock_widget_label(
+    widget: BattleWidget,
+    rect: BattleRect,
+    view: Option<&CombatDetailView>,
+    page: usize,
+    pages: usize,
+) -> Option<String> {
+    if !compact(rect) {
+        return None;
+    }
+    match widget {
+        BattleWidget::Title => view.map(|view| {
+            format!(
+                " BATTLE {} | {}",
+                view.id,
+                if view.status == CombatStatus::Active {
+                    "Active"
+                } else {
+                    "Ended"
+                }
+            )
+        }),
+        BattleWidget::Side(side) => view.map(|view| {
+            // Aggregate condition and battle-reserve meaning remain visible in three lines.
+            side_label(view, side)
+                .lines()
+                .take(3)
+                .collect::<Vec<_>>()
+                .join("\n")
+        }),
+        BattleWidget::Button(BattleAction::SelectSide(_)) if rect.size.x <= 340.0 => {
+            Some("Select side".into())
+        }
+        BattleWidget::Button(BattleAction::SelectSide(0)) => Some("Select attackers".into()),
+        BattleWidget::Button(BattleAction::SelectSide(_)) => Some("Select defenders".into()),
+        BattleWidget::Footer => view.map(|view| {
+            let status = if view.status == CombatStatus::Completed {
+                view.completion_reason
+                    .map_or("Ended", completion_reason_label)
+                    .to_owned()
+            } else if !view.attackers_visible {
+                "Attack axes and pressure unavailable".into()
+            } else {
+                format!(
+                    "{} attack axes | pressure +{}%",
+                    view.active_axes,
+                    view.multi_axis_bonus_basis_points / 100
+                )
+            };
+            format!("{status}\nPage {}/{} · Wheel: page", page + 1, pages)
+        }),
+        _ => None,
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_dock_battle_geometry_keeps_rows_and_actions_inside_without_overlap() {
+        for width in [320.0, 340.0, 380.0, 440.0] {
+            for height in [300.0, 420.0, 600.0] {
+                let rect = BattleRect {
+                    min: Vec2::new(12.0, 110.0),
+                    size: Vec2::new(width, height),
+                };
+                let last_row = widget_rect(BattleWidget::Row(0, visible_rows(rect) - 1), rect);
+                let footer = widget_rect(BattleWidget::Footer, rect);
+                assert!(last_row.min.y + last_row.size.y <= footer.min.y);
+                let actions = [
+                    BattleAction::Centre,
+                    BattleAction::SelectSide(0),
+                    BattleAction::Previous,
+                    BattleAction::Next,
+                ]
+                .map(|action| widget_rect(BattleWidget::Button(action), rect));
+                assert!(
+                    actions
+                        .windows(2)
+                        .all(|pair| pair[0].min.x + pair[0].size.x <= pair[1].min.x)
+                );
+                for bounds in actions.into_iter().chain([
+                    widget_rect(BattleWidget::Button(BattleAction::BrowseSide(0)), rect),
+                    widget_rect(BattleWidget::Button(BattleAction::BrowseSide(1)), rect),
+                ]) {
+                    assert!(bounds.min.cmpge(Vec2::ZERO).all());
+                    assert!((bounds.min + bounds.size).cmple(rect.size).all());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hidden_dock_battle_bounds_release_map_pointer_without_erasing_selection() {
+        let ui = crate::ui_theme::UiScaleContext::new(Vec2::new(1280.0, 720.0), 1.0);
+        let mut panel = CombatPanelState::default();
+        panel.select(CombatId::new(7));
+        panel.hud_bounds = Some(Rect::from_corners(
+            Vec2::new(12.0, 110.0),
+            Vec2::new(392.0, 610.0),
+        ));
+        panel.hud_visible = Some(true);
+        assert!(panel.contains_pointer(Some(Vec2::new(100.0, 200.0)), ui));
+        panel.hud_visible = Some(false);
+        assert!(!panel.contains_pointer(Some(Vec2::new(100.0, 200.0)), ui));
+        assert_eq!(panel.selected(), Some(CombatId::new(7)));
+        assert!(panel.pinned);
+    }
 
     #[test]
     fn idle_input_preserves_responsive_anchor_and_explicit_drag_position() {
@@ -1390,6 +1775,70 @@ mod tests {
             (update_battle_inspector, record_widget_writes).chain(),
         );
         app
+    }
+
+    #[test]
+    fn hidden_battle_pane_keeps_map_hover_tip_without_focusing_or_building_rows() {
+        let mut app = inspector_app();
+        app.init_resource::<crate::hud::HudLayout>();
+        crate::hud::refresh_layout(app.world_mut());
+        app.world_mut()
+            .resource_mut::<crate::hud::HudLayout>()
+            .open_details(crate::hud::HudDetails::Terrain);
+        crate::hud::refresh_layout(app.world_mut());
+        let battle = app.world().resource::<CombatPanelState>().selected();
+        app.world_mut()
+            .resource_mut::<CombatPointerCapture>()
+            .hovered = battle;
+        let before = app.world().resource::<SimulationResource>().state().clone();
+        app.update();
+        let tooltip = app
+            .world_mut()
+            .query::<(&BattleWidget, &Visibility, &Text)>()
+            .iter(app.world())
+            .find(|(widget, _, _)| matches!(widget, BattleWidget::Tooltip))
+            .unwrap();
+        assert_eq!(*tooltip.1, Visibility::Visible);
+        assert!(tooltip.2.as_str().contains("Click to inspect"));
+        assert_eq!(
+            app.world().resource::<CombatPanelState>().selected(),
+            battle
+        );
+        assert_eq!(
+            app.world().resource::<crate::hud::HudLayout>().details(),
+            crate::hud::HudDetails::Terrain
+        );
+        assert!(
+            app.world()
+                .resource::<BattleInspectorCache>()
+                .rows
+                .iter()
+                .all(Vec::is_empty)
+        );
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
+    }
+
+    #[test]
+    fn explicit_empty_battle_pane_has_retained_player_instruction() {
+        let mut app = inspector_app();
+        app.world_mut().resource_mut::<CombatPanelState>().close();
+        app.init_resource::<crate::hud::HudLayout>();
+        app.world_mut()
+            .resource_mut::<crate::hud::HudLayout>()
+            .open_details(crate::hud::HudDetails::Battle);
+        crate::hud::refresh_layout(app.world_mut());
+        app.update();
+        let title = app
+            .world_mut()
+            .query::<(&BattleWidget, &Visibility, &Text)>()
+            .iter(app.world())
+            .find(|(widget, _, _)| matches!(widget, BattleWidget::Title))
+            .unwrap();
+        assert_eq!(*title.1, Visibility::Inherited);
+        assert!(title.2.as_str().contains("Select a battle marker"));
     }
 
     #[test]

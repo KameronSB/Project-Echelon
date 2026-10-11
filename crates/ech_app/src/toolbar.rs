@@ -63,7 +63,8 @@ impl Plugin for ContextualToolbarPlugin {
                     update_toolbar_pointer_capture,
                 )
                     .chain()
-                    .in_set(crate::clock::GameplayCommandCollection::Toolbar),
+                    .in_set(crate::clock::GameplayCommandCollection::Toolbar)
+                    .before(crate::hud::HudApplied),
             );
         #[cfg(debug_assertions)]
         if matches!(
@@ -207,11 +208,15 @@ fn toolbar_left(ui: crate::ui_theme::UiScaleContext, context: ToolbarContext) ->
 }
 
 fn clamp_toolbar(
+    hud: Option<Res<crate::hud::HudLayout>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     scale: Res<bevy::ui::UiScale>,
     toolbar: Res<ToolbarState>,
     mut roots: Query<&mut Node, With<ToolbarRoot>>,
 ) {
+    if hud.is_some() {
+        return;
+    }
     if let Ok(window) = windows.single()
         && let Ok(mut node) = roots.single_mut()
     {
@@ -759,172 +764,205 @@ struct ToolbarTooltipDelay {
     elapsed: std::time::Duration,
 }
 
-fn setup_toolbar(mut commands: Commands, theme: Res<crate::ui_theme::OperationalUiTheme>) {
-    commands
-        .spawn((
-            Name::new("Contextual command toolbar"),
-            ToolbarRoot,
-            crate::ui_theme::UiPointerSurface,
-            GlobalZIndex(crate::ui_theme::PERSISTENT_PANEL_Z),
-            ZIndex(10),
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(TOOLBAR_LEFT),
-                bottom: px(TOOLBAR_BOTTOM),
-                width: px(TOOLBAR_WIDTH),
-                height: px(TOOLBAR_HEIGHT),
-                padding: UiRect::all(px(8.0)),
-                column_gap: px(7.0),
-                border: UiRect::all(px(1.0)),
-                align_items: AlignItems::FlexEnd,
+fn setup_toolbar(
+    mut commands: Commands,
+    theme: Res<crate::ui_theme::OperationalUiTheme>,
+    hud: Option<Res<crate::hud::HudLayout>>,
+) {
+    let compact = hud.is_some();
+    let mut root = commands.spawn((
+        Name::new("Contextual command toolbar"),
+        ToolbarRoot,
+        crate::ui_theme::UiPointerSurface,
+        GlobalZIndex(crate::ui_theme::PERSISTENT_PANEL_Z),
+        ZIndex(10),
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(TOOLBAR_LEFT),
+            bottom: px(TOOLBAR_BOTTOM),
+            width: px(TOOLBAR_WIDTH),
+            height: px(TOOLBAR_HEIGHT),
+            padding: UiRect::all(px(8.0)),
+            column_gap: px(7.0),
+            border: UiRect::all(px(1.0)),
+            align_items: if compact {
+                AlignItems::FlexStart
+            } else {
+                AlignItems::FlexEnd
+            },
+            flex_wrap: if compact {
+                FlexWrap::Wrap
+            } else {
+                FlexWrap::NoWrap
+            },
+            row_gap: px(6),
+            overflow: if compact {
+                Overflow::scroll_y()
+            } else {
+                Overflow::visible()
+            },
+            ..default()
+        },
+        BackgroundColor(theme.panel_background),
+        theme.panel_border(),
+        Visibility::Hidden,
+    ));
+    if compact {
+        root.insert((crate::hud::HudPanel::Toolbar, ScrollPosition::default()));
+    }
+    root.with_children(|root| {
+        root.spawn((
+            ToolbarInstruction,
+            Text::new(""),
+            TextFont {
+                font_size: FontSize::Px(if compact { 14. } else { theme.body_size }),
                 ..default()
             },
-            BackgroundColor(theme.panel_background),
-            theme.panel_border(),
-            Visibility::Hidden,
-        ))
-        .with_children(|root| {
+            TextColor(Color::srgb(0.8, 0.86, 0.94)),
+            Node {
+                position_type: if compact {
+                    PositionType::Relative
+                } else {
+                    PositionType::Absolute
+                },
+                left: if compact { Val::Auto } else { px(9.0) },
+                top: if compact { Val::Auto } else { px(5.0) },
+                width: if compact { percent(100.) } else { Val::Auto },
+                flex_shrink: 0.,
+                max_width: percent(96.0),
+                ..default()
+            },
+        ));
+        for action in ACTIONS {
             root.spawn((
-                ToolbarInstruction,
-                Text::new(""),
-                TextFont {
-                    font_size: FontSize::Px(theme.body_size),
-                    ..default()
+                Name::new(format!("{} toolbar button", action.label())),
+                Button,
+                action,
+                crate::ui_theme::UiButtonEnabled(true),
+                ToolbarButtonState {
+                    enabled: true,
+                    selected: false,
+                    disabled_reason: None,
                 },
-                TextColor(Color::srgb(0.8, 0.86, 0.94)),
                 Node {
-                    position_type: PositionType::Absolute,
-                    left: px(9.0),
-                    top: px(5.0),
-                    max_width: percent(96.0),
+                    position_type: if !compact
+                        && (action.policy_slot().is_some()
+                            || action.role_slot().is_some()
+                            || action.enemy_handling_slot().is_some())
+                    {
+                        PositionType::Absolute
+                    } else {
+                        PositionType::Relative
+                    },
+                    left: if compact {
+                        Val::Auto
+                    } else if let Some(slot) = action.enemy_handling_slot() {
+                        px(8.0 + f32::from(slot) * 137.0)
+                    } else {
+                        action
+                            .policy_slot()
+                            .or(action.role_slot())
+                            .map_or(Val::Auto, |slot| {
+                                px(8.0
+                                    + f32::from(slot) * (ICON_BUTTON_WIDTH + 7.0)
+                                    + if action.policy_slot().is_some() && slot >= 5 {
+                                        6.0
+                                    } else {
+                                        0.0
+                                    })
+                            })
+                    },
+                    top: if compact {
+                        Val::Auto
+                    } else if action.enemy_handling_slot().is_some() {
+                        px(32.0)
+                    } else if action.role_slot().is_some() {
+                        px(120.0)
+                    } else if action.policy_slot().is_some() {
+                        px(68.0)
+                    } else {
+                        Val::Auto
+                    },
+                    width: px(action.button_width()),
+                    flex_shrink: 0.0,
+                    border: UiRect::all(px(2.0)),
+                    height: px(if action.enemy_handling_slot().is_some() {
+                        28.0
+                    } else {
+                        42.0
+                    }),
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
                     ..default()
                 },
-            ));
-            for action in ACTIONS {
-                root.spawn((
-                    Name::new(format!("{} toolbar button", action.label())),
-                    Button,
-                    action,
-                    crate::ui_theme::UiButtonEnabled(true),
-                    ToolbarButtonState {
-                        enabled: true,
-                        selected: false,
-                        disabled_reason: None,
-                    },
+                BackgroundColor(theme.button_normal),
+                theme.panel_border(),
+                Visibility::Hidden,
+            ))
+            .with_children(|button| {
+                if let Some(icon) = action.icon().filter(|_| !action.hierarchy_action()) {
+                    icons::spawn_icon(button, icon);
+                } else {
+                    button.spawn((
+                        Text::new(action.label()),
+                        TextFont {
+                            font_size: FontSize::Px(theme.body_size),
+                            ..default()
+                        },
+                        TextColor(Color::WHITE),
+                    ));
+                }
+                button.spawn((
+                    ToolbarMark::Selected,
                     Node {
-                        position_type: if action.policy_slot().is_some()
-                            || action.role_slot().is_some()
-                            || action.enemy_handling_slot().is_some()
-                        {
-                            PositionType::Absolute
-                        } else {
-                            PositionType::Relative
-                        },
-                        left: if let Some(slot) = action.enemy_handling_slot() {
-                            px(8.0 + f32::from(slot) * 137.0)
-                        } else {
-                            action
-                                .policy_slot()
-                                .or(action.role_slot())
-                                .map_or(Val::Auto, |slot| {
-                                    px(8.0
-                                        + f32::from(slot) * (ICON_BUTTON_WIDTH + 7.0)
-                                        + if action.policy_slot().is_some() && slot >= 5 {
-                                            6.0
-                                        } else {
-                                            0.0
-                                        })
-                                })
-                        },
-                        top: if action.enemy_handling_slot().is_some() {
-                            px(32.0)
-                        } else if action.role_slot().is_some() {
-                            px(120.0)
-                        } else if action.policy_slot().is_some() {
-                            px(68.0)
-                        } else {
-                            Val::Auto
-                        },
-                        width: px(action.button_width()),
-                        flex_shrink: 0.0,
-                        border: UiRect::all(px(2.0)),
-                        height: px(if action.enemy_handling_slot().is_some() {
-                            28.0
-                        } else {
-                            42.0
-                        }),
-                        align_items: AlignItems::Center,
-                        justify_content: JustifyContent::Center,
+                        position_type: PositionType::Absolute,
+                        bottom: px(1.),
+                        left: percent(30.),
+                        width: percent(40.),
+                        height: px(3.),
                         ..default()
                     },
-                    BackgroundColor(theme.button_normal),
-                    theme.panel_border(),
+                    BackgroundColor(Color::WHITE),
                     Visibility::Hidden,
-                ))
-                .with_children(|button| {
-                    if let Some(icon) = action.icon().filter(|_| !action.hierarchy_action()) {
-                        icons::spawn_icon(button, icon);
-                    } else {
-                        button.spawn((
-                            Text::new(action.label()),
-                            TextFont {
-                                font_size: FontSize::Px(theme.body_size),
-                                ..default()
-                            },
-                            TextColor(Color::WHITE),
-                        ));
-                    }
-                    button.spawn((
-                        ToolbarMark::Selected,
-                        Node {
-                            position_type: PositionType::Absolute,
-                            bottom: px(1.),
-                            left: percent(30.),
-                            width: percent(40.),
-                            height: px(3.),
-                            ..default()
-                        },
-                        BackgroundColor(Color::WHITE),
-                        Visibility::Hidden,
-                        bevy::ui::FocusPolicy::Pass,
-                    ));
-                    button.spawn((
-                        ToolbarMark::Disabled,
-                        Node {
-                            position_type: PositionType::Absolute,
-                            top: px(5.),
-                            right: px(0.),
-                            width: px(10.),
-                            height: px(2.),
-                            ..default()
-                        },
-                        UiTransform::from_rotation(Rot2::degrees(-45.)),
-                        BackgroundColor(Color::WHITE),
-                        Visibility::Hidden,
-                        bevy::ui::FocusPolicy::Pass,
-                    ));
-                });
-            }
-            root.spawn((
-                ToolbarTooltip,
-                Text::new(""),
-                TextFont {
-                    font_size: FontSize::Px(theme.body_size),
-                    ..default()
-                },
-                TextColor(Color::WHITE),
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(0.0),
-                    bottom: px(TOOLBAR_TOOLTIP_BOTTOM),
-                    max_width: px(TOOLBAR_TOOLTIP_MAX_WIDTH),
-                    padding: UiRect::all(px(7.0)),
-                    ..default()
-                },
-                BackgroundColor(theme.tooltip_background),
-                Visibility::Hidden,
-            ));
-        });
+                    bevy::ui::FocusPolicy::Pass,
+                ));
+                button.spawn((
+                    ToolbarMark::Disabled,
+                    Node {
+                        position_type: PositionType::Absolute,
+                        top: px(5.),
+                        right: px(0.),
+                        width: px(10.),
+                        height: px(2.),
+                        ..default()
+                    },
+                    UiTransform::from_rotation(Rot2::degrees(-45.)),
+                    BackgroundColor(Color::WHITE),
+                    Visibility::Hidden,
+                    bevy::ui::FocusPolicy::Pass,
+                ));
+            });
+        }
+        root.spawn((
+            ToolbarTooltip,
+            Text::new(""),
+            TextFont {
+                font_size: FontSize::Px(theme.body_size),
+                ..default()
+            },
+            TextColor(Color::WHITE),
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0.0),
+                bottom: px(TOOLBAR_TOOLTIP_BOTTOM),
+                max_width: px(TOOLBAR_TOOLTIP_MAX_WIDTH),
+                padding: UiRect::all(px(7.0)),
+                ..default()
+            },
+            BackgroundColor(theme.tooltip_background),
+            Visibility::Hidden,
+        ));
+    });
 }
 
 fn derive_toolbar_state(
@@ -1327,6 +1365,7 @@ fn update_toolbar_nodes(
         (
             &ToolbarAction,
             &mut ToolbarButtonState,
+            Option<&mut crate::ui_theme::UiButtonEnabled>,
             &mut Visibility,
             &mut BackgroundColor,
             &mut Node,
@@ -1336,6 +1375,7 @@ fn update_toolbar_nodes(
     mut instructions: Query<&mut Text, With<ToolbarInstruction>>,
     offensive: Option<Res<crate::offensive::OffensiveTool>>,
     theme: Res<crate::ui_theme::OperationalUiTheme>,
+    hud: Option<Res<crate::hud::HudLayout>>,
 ) {
     let selected_front_line_order = front_line
         .selected_order()
@@ -1454,7 +1494,7 @@ fn update_toolbar_nodes(
             Visibility::Visible
         };
     }
-    for (action, mut state, mut visibility, mut colour, mut node) in &mut buttons {
+    for (action, mut state, ui_enabled, mut visibility, mut colour, mut node) in &mut buttons {
         let (mut shown, mut enabled, mut reason) = action_state(
             *action,
             toolbar.context,
@@ -1484,6 +1524,9 @@ fn update_toolbar_nodes(
         };
         node.display = if shown { Display::Flex } else { Display::None };
         state.enabled = enabled;
+        if let Some(mut ui_enabled) = ui_enabled {
+            ui_enabled.0 = enabled;
+        }
         state.selected = shown
             && match action {
                 ToolbarAction::FrontLine => formations.selected().is_some_and(|f| {
@@ -1535,6 +1578,29 @@ fn update_toolbar_nodes(
         };
     }
     if let Ok(mut text) = instructions.single_mut() {
+        if hud.is_some() {
+            text.0 = match toolbar.context {
+                ToolbarContext::FrontLineDrawing | ToolbarContext::FrontLineEditing => {
+                    "Frontline draft | Enter confirms\nEscape cancels; scroll for more actions"
+                        .into()
+                }
+                ToolbarContext::FrontLineSelection => {
+                    "Frontline orders | details above\nScroll for more actions".into()
+                }
+                ToolbarContext::OffensivePlan => {
+                    "Offensive orders | details above\nScroll for policies and participant roles"
+                        .into()
+                }
+                ToolbarContext::CombatSelection => "Battle presentation controls".into(),
+                ToolbarContext::Hidden | ToolbarContext::FrontLineObjective => String::new(),
+                _ => format!(
+                    "Sources: {} units | {} formations\nCtrl: multi-select | Shift: add to queue",
+                    units.units().iter().len(),
+                    formations.iter().len()
+                ),
+            };
+            return;
+        }
         let instruction = match toolbar.context {
             ToolbarContext::UnitSelection => {
                 "UNIT COMMANDS | Right-click: advance | Shift: append | H: halt"
@@ -1704,6 +1770,7 @@ fn handle_toolbar_buttons(
     mut offensive: Option<ResMut<crate::offensive::OffensiveTool>>,
     outcome: Res<CommandOutcome>,
     mut objective: Option<ResMut<crate::frontline_objective::ObjectiveTool>>,
+    mut hud: Option<ResMut<crate::hud::HudLayout>>,
 ) {
     if outcome.is_changed()
         && let Some(CommandResult::FrontLineOrder(FrontLineCommandResult::Created {
@@ -1861,8 +1928,10 @@ fn handle_toolbar_buttons(
             }
             ToolbarAction::OffensiveDetails => {
                 if let Some(tool) = offensive.as_deref_mut() {
-                    tool.detail_page = tool.detail_page.saturating_add(1);
-                    tool.revision = tool.revision.saturating_add(1);
+                    next_operational_detail(tool);
+                    if let Some(hud) = hud.as_deref_mut() {
+                        hud.open_ownership();
+                    }
                 }
             }
             ToolbarAction::NoReserve
@@ -2104,6 +2173,12 @@ fn handle_toolbar_buttons(
     }
 }
 
+/// Shared client-local detail paging for the ordinary action and Developer drawer.
+pub(crate) fn next_operational_detail(tool: &mut crate::offensive::OffensiveTool) {
+    tool.detail_page = tool.detail_page.saturating_add(1);
+    tool.revision = tool.revision.saturating_add(1);
+}
+
 fn activate_formation_front_line(
     state: &ech_sim::GameState,
     formation: ech_sim::FormationId,
@@ -2229,6 +2304,7 @@ fn update_button_visuals(
 }
 
 fn update_toolbar_pointer_capture(
+    hud: Option<Res<crate::hud::HudLayout>>,
     defence: Option<Res<crate::defensive::DefensivePanel>>,
     army_legend: Query<
         (&ComputedNode, &UiGlobalTransform, &Visibility),
@@ -2240,6 +2316,13 @@ fn update_toolbar_pointer_capture(
     mut capture: ResMut<ToolbarPointerCapture>,
 ) {
     capture.active = windows.single().ok().is_some_and(|window| {
+        let ui = crate::ui_theme::UiScaleContext::from_window(
+            window,
+            ui_scale.as_deref().map_or(1., |s| s.0),
+        );
+        if let Some(hud) = &hud {
+            return hud.contains_pointer(window.cursor_position(), ui);
+        }
         army_legend
             .single()
             .ok()
@@ -2628,6 +2711,33 @@ mod tests {
             );
             app.world_mut().despawn(entity);
         }
+        app.init_resource::<crate::hud::HudLayout>();
+        let entity = app
+            .world_mut()
+            .spawn((
+                Interaction::Pressed,
+                ToolbarAction::OffensiveDetails,
+                ToolbarButtonState {
+                    enabled: true,
+                    selected: false,
+                    disabled_reason: None,
+                },
+            ))
+            .id();
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<crate::offensive::OffensiveTool>()
+                .detail_page,
+            1
+        );
+        assert_eq!(
+            app.world().resource::<crate::hud::HudLayout>().details(),
+            crate::hud::HudDetails::Developer
+        );
+        assert_eq!(app.world().resource::<SimulationResource>().state(), &state);
+        assert!(app.world().resource::<CommandQueue>().is_empty());
+        app.world_mut().despawn(entity);
     }
 
     #[test]

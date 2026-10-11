@@ -18,7 +18,11 @@ struct Probe {
     frame: u64,
     stage: u8,
     stage_frame: u64,
+    hud_stage: Option<u8>,
     pointer: Option<Vec2>,
+    scroll: Option<(Vec2, f32)>,
+    toolbar_scroll_attempts: u8,
+    toolbar_prepared: Option<u8>,
     baseline: Option<ech_sim::GameState>,
     camera_baseline: Option<ech_sim::GameState>,
     last_tick: u64,
@@ -31,24 +35,43 @@ struct Probe {
     manual_order: Option<ech_sim::MovementOrder>,
 }
 pub(super) fn install(app: &mut App, directory: PathBuf) {
-    app.insert_resource(Probe { directory, frame:0, stage:0, stage_frame:0, pointer:None, baseline:None, camera_baseline:None,
+    app.insert_resource(Probe { directory, frame:0, stage:0, stage_frame:0, hud_stage:None, pointer:None, scroll:None, toolbar_scroll_attempts:0, toolbar_prepared:None, baseline:None, camera_baseline:None,
         last_tick:u64::MAX, trace:"Project Echelon Objective-driven Frontline Orders v1 native evidence\nInput: framework pointer events through normal UI and map picking; no manual OS gestures. Camera-only probe poses use existing presentation projection controls.\n".into(), started:Instant::now(), contact:false, captured_at:None, manual_unit:None, manual_destination:None, manual_order:None })
         .insert_resource(bevy::winit::WinitSettings::continuous())
         .add_systems(PreUpdate, input.after(bevy::input::InputSystems).before(bevy::ui::UiSystems::Focus).before(crate::ui_theme::route_ui_input))
         .add_systems(Last, route);
 }
 fn button_point(world: &mut World, entity: Entity) -> Option<Vec2> {
+    if !crate::hud_probe::rendered_entity(world, entity) {
+        return None;
+    }
     let scale =
         world.query::<&Window>().single(world).ok()?.scale_factor() * world.resource::<UiScale>().0;
     let node = world.get::<ComputedNode>(entity)?;
     if node.size().min_element() <= 0. {
         return None;
     }
-    Some(world.get::<UiGlobalTransform>(entity)?.affine().translation / scale)
+    if !world.get::<InheritedVisibility>(entity)?.get()
+        || world.get::<Node>(entity)?.display == Display::None
+    {
+        return None;
+    }
+    let transform = world.get::<UiGlobalTransform>(entity)?;
+    let point = transform.affine().translation;
+    crate::ui_theme::ui_node_contains_point(
+        node,
+        transform,
+        world.get::<bevy::ui::CalculatedClip>(entity),
+        point,
+    )
+    .then_some(point / scale)
 }
 fn input(world: &mut World) {
     world.resource_mut::<ButtonInput<KeyCode>>().reset_all();
     world.resource_mut::<ButtonInput<MouseButton>>().reset_all();
+    world
+        .resource_mut::<bevy::input::mouse::AccumulatedMouseScroll>()
+        .delta = Vec2::ZERO;
     let probe = world.resource::<Probe>();
     let (stage, offset) = (probe.stage, probe.frame.saturating_sub(probe.stage_frame));
     let active =
@@ -162,6 +185,17 @@ fn input(world: &mut World) {
             .bypass_change_detection()
             .set_cursor_position(point.map(|p| p * scale));
     }
+    if let Some((point, lines)) = world.resource_mut::<Probe>().scroll.take() {
+        for mut window in world.query::<&mut Window>().iter_mut(world) {
+            window
+                .bypass_change_detection()
+                .set_cursor_position(Some(point * scale));
+        }
+        world
+            .resource_mut::<bevy::input::mouse::AccumulatedMouseScroll>()
+            .delta
+            .y = lines;
+    }
     if active && point.is_some() {
         let mut mouse = world.resource_mut::<ButtonInput<MouseButton>>();
         let button = if stage == 39 {
@@ -182,7 +216,78 @@ fn stage(world: &mut World, stage: u8) {
     let mut probe = world.resource_mut::<Probe>();
     probe.stage = stage;
     probe.stage_frame = probe.frame;
+    probe.toolbar_scroll_attempts = 0;
+    probe.toolbar_prepared = None;
     probe.trace.push_str(&format!("stage={stage}\n"));
+}
+/// Reach the retained toolbar action through its ordinary visible scroll face.
+fn prepare_toolbar_action(world: &mut World, stage: u8) -> bool {
+    let wanted = match stage {
+        43 => crate::toolbar::ToolbarAction::FrontLine,
+        44 => crate::toolbar::ToolbarAction::AddObjective,
+        _ => return true,
+    };
+    if world.resource::<Probe>().toolbar_prepared == Some(stage) {
+        return true;
+    }
+    let (frame, ready_after, attempts) = {
+        let probe = world.resource::<Probe>();
+        (
+            probe.frame,
+            probe.stage_frame,
+            probe.toolbar_scroll_attempts,
+        )
+    };
+    if frame < ready_after {
+        return false;
+    }
+    let entity = world
+        .query::<(Entity, &crate::toolbar::ToolbarAction)>()
+        .iter(world)
+        .find_map(|(entity, action)| (*action == wanted).then_some(entity))
+        .expect("ordinary retained toolbar action");
+    if crate::hud_probe::rendered_entity(world, entity) {
+        world.resource_mut::<Probe>().toolbar_prepared = Some(stage);
+        return true;
+    }
+    assert!(
+        attempts < 8,
+        "stage {stage} toolbar action remains unavailable after bounded framework scrolling"
+    );
+    assert!(
+        world
+            .get::<crate::ui_theme::UiButtonEnabled>(entity)
+            .is_some_and(|enabled| enabled.0),
+        "stage {stage} requires the canonical enabled toolbar action"
+    );
+    let rect = world
+        .resource::<crate::hud::HudLayout>()
+        .rect(crate::hud::HudPanel::Toolbar)
+        .expect("visible contextual toolbar scroll face");
+    let scale = world
+        .query::<&Window>()
+        .single(world)
+        .expect("ordinary primary window")
+        .scale_factor()
+        * world.resource::<UiScale>().0;
+    let target_y = world
+        .get::<UiGlobalTransform>(entity)
+        .expect("laid out toolbar action")
+        .affine()
+        .translation
+        .y
+        / scale;
+    let lines = ((rect.center().y - target_y) / 28.).clamp(-2., 2.);
+    let mut probe = world.resource_mut::<Probe>();
+    probe.scroll = Some((rect.center(), lines));
+    probe.toolbar_scroll_attempts += 1;
+    probe.stage_frame = frame + 20;
+    probe.trace.push_str(&format!(
+        "hud_stage={stage}; toolbar_scroll_attempt={}; framework_wheel={lines}; visible_toolbar_center={:?}; layout_wait_frames=20\n",
+        attempts + 1,
+        rect.center()
+    ));
+    false
 }
 fn assert_draft_target(
     world: &World,
@@ -218,6 +323,29 @@ fn route(world: &mut World) {
         world.resource::<Probe>().started.elapsed().as_secs() < 240,
         "objective native probe timed out"
     );
+    let current = world.resource::<Probe>().stage;
+    let bootstrap = match current {
+        2 | 43 | 44 => Some("Inspect"),
+        9 | 18 | 45 => Some("Objectives"),
+        41 => Some("OOB"),
+        19 => Some("Menu"),
+        _ => None,
+    };
+    if let Some(label) = bootstrap
+        && world.resource::<Probe>().hud_stage != Some(current)
+    {
+        assert!(
+            crate::hud_probe::click_hud_button(world, label),
+            "the rendered {label} control is available before stage {current}"
+        );
+        let mut probe = world.resource_mut::<Probe>();
+        probe.hud_stage = Some(current);
+        probe.stage_frame = probe.frame + 20;
+        probe.trace.push_str(&format!("hud_stage={current}; rendered_tab={label}; production_handler=true; layout_wait_frames=20\n"));
+    }
+    if !prepare_toolbar_action(world, current) {
+        return;
+    }
     let simulation = world.resource::<SimulationResource>();
     let Some(context) = simulation.objective_demo else {
         return;
@@ -237,7 +365,7 @@ fn route(world: &mut World) {
         probe.contact |= contact;
     }
     let probe = world.resource::<Probe>();
-    let (current, elapsed) = (probe.stage, probe.frame - probe.stage_frame);
+    let (current, elapsed) = (probe.stage, probe.frame.saturating_sub(probe.stage_frame));
     match current {
         0 => {
             assert_eq!(tick, 0);
@@ -726,13 +854,14 @@ fn unblocked_map_target(world: &mut World, coordinate: ech_core::MicroHexCoord) 
             &Visibility,
             &InheritedVisibility,
             &Node,
+            Option<&bevy::ui::CalculatedClip>,
         ), With<crate::ui_theme::UiPointerSurface>>()
         .iter(world)
-        .any(|(node, transform, visible, inherited, layout)| {
+        .any(|(node, transform, visible, inherited, layout, clip)| {
             *visible != Visibility::Hidden
                 && inherited.get()
                 && layout.display != Display::None
-                && node.contains_point(*transform, physical_point)
+                && crate::ui_theme::ui_node_contains_point(node, transform, clip, physical_point)
         })
 }
 /// Passive view measurement used by the existing Auto representation policy.

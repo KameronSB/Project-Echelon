@@ -30,6 +30,8 @@ struct Probe {
     frame: u32,
     step: u32,
     phase: u32,
+    hud_step: Option<u32>,
+    hud_wait: u8,
     pointer: Option<Vec2>,
     started: Instant,
     baseline: Option<GameState>,
@@ -57,6 +59,8 @@ pub(super) fn install(app: &mut App, directory: PathBuf) {
         frame: 0,
         step: 0,
         phase: 0,
+        hud_step: None,
+        hud_wait: 0,
         pointer: None,
         started: Instant::now(),
         baseline: None,
@@ -198,15 +202,22 @@ fn button_point<T: Component + PartialEq>(world: &mut World, wanted: T) -> Optio
             &UiGlobalTransform,
             &InheritedVisibility,
             &Node,
+            Option<&bevy::ui::CalculatedClip>,
         )>()
         .iter(world)
-        .find(|(action, computed, _, visibility, node)| {
+        .find(|(action, computed, transform, visibility, node, clip)| {
             **action == wanted
                 && computed.size().min_element() > 0.
                 && visibility.get()
                 && node.display != Display::None
+                && crate::ui_theme::ui_node_contains_point(
+                    computed,
+                    transform,
+                    *clip,
+                    transform.affine().translation,
+                )
         })
-        .map(|(_, _, transform, _, _)| transform.affine().translation / scale)
+        .map(|(_, _, transform, _, _, _)| transform.affine().translation / scale)
 }
 
 fn hq_point(world: &World) -> Option<Vec2> {
@@ -722,6 +733,20 @@ fn route(world: &mut World) {
         "bounded native relocation probe exceeded five minutes"
     );
     if frame < 70 {
+        return;
+    }
+    if matches!(step, 1 | 4 | 12 | 17 | 30) && world.resource::<Probe>().hud_step != Some(step) {
+        assert!(
+            crate::hud_probe::click_hud_button(world, "Relocate"),
+            "the rendered Relocate tab is available before step {step}"
+        );
+        let mut probe = world.resource_mut::<Probe>();
+        probe.hud_step = Some(step);
+        probe.hud_wait = 20;
+        probe.checks.push_str(&format!("HUD step {step}: rendered Relocate tab through production handler; twenty layout frames before body input.\n"));
+    }
+    if world.resource::<Probe>().hud_wait > 0 {
+        world.resource_mut::<Probe>().hud_wait -= 1;
         return;
     }
     trace(world);

@@ -29,6 +29,7 @@ pub(crate) struct CameraFocusRequest(pub(crate) Option<Vec3>);
 
 #[derive(SystemParam)]
 struct CameraPointerBlockers<'w> {
+    hud: Option<Res<'w, crate::hud::HudLayout>>,
     shared: Option<Res<'w, crate::ui_theme::UiInputCapture>>,
     oob_panel: Option<Res<'w, crate::oob_panel::OobPanelState>>,
     stack_tray: Option<Res<'w, crate::selection::StackTrayState>>,
@@ -92,15 +93,24 @@ impl CameraPointerBlockers<'_> {
             .is_some_and(crate::ui_theme::UiInputCapture::blocks_map_pointer)
             || current_stack
             || current_combat
-            || camera_pointer_blocked(
-                cursor,
-                ui,
-                self.oob_panel.as_deref(),
-                self.stack_tray.as_deref(),
-                self.combat.as_deref(),
-                self.command_cards.as_deref(),
-                self.toolbar.as_deref(),
-                self.toolbar_state.as_deref(),
+            || self.hud.as_deref().map_or_else(
+                || camera_pointer_blocked(
+                    cursor,
+                    ui,
+                    self.oob_panel.as_deref(),
+                    self.stack_tray.as_deref(),
+                    self.combat.as_deref(),
+                    self.command_cards.as_deref(),
+                    self.toolbar.as_deref(),
+                    self.toolbar_state.as_deref(),
+                ),
+                |hud| {
+                    hud.contains_pointer(cursor, ui)
+                        || self.stack_tray.as_deref().is_some_and(|tray| tray.blocks_map_pointer(cursor, ui))
+                        || self.combat.as_deref().is_some_and(crate::combat::CombatPointerCapture::blocks_map_pointer)
+                        || self.command_cards.as_deref().is_some_and(crate::command_cards::CorpsCommandCardPointerCapture::blocks_map_pointer)
+                        || self.toolbar.as_deref().is_some_and(crate::toolbar::ToolbarPointerCapture::blocks_map_pointer)
+                },
             )
     }
 }
@@ -262,12 +272,18 @@ impl OperationalCameraSettings {
 }
 
 #[derive(Clone, Copy, Debug, Component)]
-struct OperationalCamera {
+pub(crate) struct OperationalCamera {
     target: Vec3,
     yaw: f32,
     pitch: f32,
     local_pan_velocity: Vec2,
     yaw_velocity: f32,
+}
+
+impl OperationalCamera {
+    pub(crate) fn diagnostic_pitch_degrees(&self) -> i32 {
+        camera_pitch_degrees(self.pitch)
+    }
 }
 
 #[derive(Component)]
@@ -1262,6 +1278,135 @@ mod tests {
             None,
             None,
         ));
+    }
+
+    #[test]
+    fn hud_camera_system_ignores_hidden_legacy_bounds_and_preserves_capture() {
+        let settings = OperationalCameraSettings::default();
+        let initial = settings.initial_state();
+        let mut app = App::new();
+        app.insert_resource(settings.clone())
+            .init_resource::<Time>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<AccumulatedMouseMotion>()
+            .init_resource::<AccumulatedMouseScroll>()
+            .init_resource::<crate::ui_theme::UiInputCapture>()
+            .init_resource::<crate::oob_panel::OobPanelState>()
+            .init_resource::<crate::toolbar::ToolbarState>()
+            .init_resource::<crate::toolbar::ToolbarPointerCapture>()
+            .init_resource::<crate::hud::HudLayout>()
+            .init_resource::<bevy::ui::UiScale>()
+            .init_resource::<crate::simulation::CommandQueue>()
+            .insert_resource(crate::simulation::SimulationResource::provisional())
+            .add_systems(Update, update_operational_camera);
+        app.world_mut()
+            .resource_mut::<crate::toolbar::ToolbarState>()
+            .activate(crate::toolbar::ToolbarContext::UnitSelection);
+        let mut window = Window::default();
+        window.resolution.set(1920., 1080.);
+        let window = app
+            .world_mut()
+            .spawn((window, bevy::window::PrimaryWindow))
+            .id();
+        let camera = app
+            .world_mut()
+            .spawn((
+                Camera3d::default(),
+                Projection::from(OrthographicProjection::default_3d()),
+                camera_transform(initial, &settings),
+                initial,
+            ))
+            .id();
+        crate::hud::refresh_layout(app.world_mut());
+        let baseline = app
+            .world()
+            .resource::<crate::simulation::SimulationResource>()
+            .state()
+            .clone();
+        let ui = crate::ui_theme::UiScaleContext::new(Vec2::new(1920., 1080.), 1.);
+        let read = |world: &World| {
+            let controller = *world.get::<OperationalCamera>(camera).unwrap();
+            let Projection::Orthographic(projection) = world.get::<Projection>(camera).unwrap()
+            else {
+                panic!("orthographic controller");
+            };
+            (controller.target, projection.scale)
+        };
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Middle);
+        app.world_mut()
+            .resource_mut::<AccumulatedMouseMotion>()
+            .delta = Vec2::new(12., 5.);
+        app.world_mut()
+            .resource_mut::<AccumulatedMouseScroll>()
+            .delta
+            .y = 1.;
+        for point in [Vec2::new(600., 950.), Vec2::new(600., 1040.)] {
+            assert!(
+                camera_pointer_blocked(
+                    Some(point),
+                    ui,
+                    Some(app.world().resource::<crate::oob_panel::OobPanelState>()),
+                    None,
+                    None,
+                    None,
+                    None,
+                    Some(app.world().resource::<crate::toolbar::ToolbarState>())
+                ),
+                "regression point was blocked by the legacy inspector/footer"
+            );
+            assert!(
+                !app.world()
+                    .resource::<crate::hud::HudLayout>()
+                    .contains_pointer(Some(point), ui)
+            );
+            app.world_mut()
+                .get_mut::<Window>(window)
+                .unwrap()
+                .set_cursor_position(Some(point));
+            let before = read(app.world());
+            app.update();
+            let after = read(app.world());
+            assert_ne!(after.0, before.0, "middle drag uses the uncovered map");
+            assert!(after.1 < before.1, "wheel zoom uses the uncovered map");
+        }
+        app.world_mut()
+            .get_mut::<Window>(window)
+            .unwrap()
+            .set_cursor_position(Some(Vec2::new(120., 20.)));
+        let before = read(app.world());
+        app.update();
+        assert_eq!(
+            read(app.world()),
+            before,
+            "published HUD bounds block camera input"
+        );
+        app.world_mut()
+            .get_mut::<Window>(window)
+            .unwrap()
+            .set_cursor_position(Some(Vec2::new(600., 950.)));
+        app.world_mut()
+            .resource_mut::<crate::ui_theme::UiInputCapture>()
+            .activate_for_test();
+        app.update();
+        assert_eq!(
+            read(app.world()),
+            before,
+            "press-origin capture stays owned over open map"
+        );
+        assert_eq!(
+            app.world()
+                .resource::<crate::simulation::SimulationResource>()
+                .state(),
+            &baseline
+        );
+        assert!(
+            app.world()
+                .resource::<crate::simulation::CommandQueue>()
+                .is_empty()
+        );
     }
 
     #[test]

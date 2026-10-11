@@ -39,6 +39,9 @@ struct Probe {
     last_click: Instant,
     interval_ns: u128,
     pointer: Option<Vec2>,
+    toolbar_scroll: Option<(Vec2, f32)>,
+    toolbar_wait_frame: u32,
+    toolbar_attempts: u8,
     baseline: Option<GameState>,
     hqs: [UnitId; 4],
     battalion: UnitId,
@@ -77,6 +80,7 @@ pub(super) fn install(app: &mut App, directory: PathBuf) {
         record_clips: std::env::var_os("ECH_COMMAND_INPUT_CLIPS").is_some(),
         started: now, previous: now, last_click: now,
         interval_ns: 0, pointer: None, baseline: None,
+        toolbar_scroll: None, toolbar_wait_frame: 0, toolbar_attempts: 0,
         hqs: [UnitId::new(0); 4], battalion: UnitId::new(1001),
         corps: None, army: None, created_corps: None, corps_hq: None, army_hq: None,
         assertions: 0,
@@ -281,22 +285,72 @@ fn focus_unit(world: &mut World, id: UnitId) {
 }
 
 fn button_point(world: &mut World, action: ToolbarAction) -> Option<Vec2> {
+    let label = hierarchy_button_label(action);
+    // Negative admission cases still press a visible disabled control. Geometry
+    // must be complete in both cases; enabled state remains canonical UI policy.
+    let entity = crate::hud_probe::rendered_button_geometry(world, label)?;
     let scale =
         world.query::<&Window>().single(world).ok()?.scale_factor() * world.resource::<UiScale>().0;
-    world
-        .query::<(
-            &ToolbarAction,
-            &ComputedNode,
-            &UiGlobalTransform,
-            &Visibility,
-        )>()
+    Some(world.get::<UiGlobalTransform>(entity)?.affine().translation / scale)
+}
+
+fn hierarchy_button_label(action: ToolbarAction) -> &'static str {
+    match action {
+        ToolbarAction::CreateCorps => "Create Corps",
+        ToolbarAction::FormArmy => "Form Army",
+        _ => unreachable!("hierarchy probe only requests its two command controls"),
+    }
+}
+
+/// Follow the normal HUD tabs and wheel routing before the original pointer
+/// gesture. This preparation never changes selection or authoritative state.
+fn prepare_hierarchy_button(world: &mut World, action: ToolbarAction) -> bool {
+    let frame = world.resource::<Probe>().frame;
+    if frame < world.resource::<Probe>().toolbar_wait_frame {
+        return false;
+    }
+    if !world
+        .resource::<crate::hud::HudLayout>()
+        .visible(crate::hud::HudPanel::Toolbar)
+    {
+        assert!(crate::hud_probe::click_hud_button(world, "Inspect"));
+        let mut probe = world.resource_mut::<Probe>();
+        probe.toolbar_attempts += 1;
+        assert!(probe.toolbar_attempts <= 8, "bounded HUD tab preparation");
+        probe.toolbar_wait_frame = frame + 20;
+        return false;
+    }
+    if button_point(world, action).is_some() {
+        return true;
+    }
+    let rect = world
+        .resource::<crate::hud::HudLayout>()
+        .rect(crate::hud::HudPanel::Toolbar)
+        .expect("visible toolbar geometry");
+    let scale = world
+        .query::<&Window>()
+        .single(world)
+        .expect("one evidence window")
+        .scale_factor()
+        * world.resource::<UiScale>().0;
+    let target_y = world
+        .query::<(&ToolbarAction, &UiGlobalTransform)>()
         .iter(world)
-        .find(|(candidate, node, _, visibility)| {
-            **candidate == action
-                && node.size().min_element() > 0.
-                && **visibility != Visibility::Hidden
+        .find_map(|(candidate, transform)| {
+            (*candidate == action).then_some(transform.affine().translation.y / scale)
         })
-        .map(|(_, _, transform, _)| transform.affine().translation / scale)
+        .expect("retained hierarchy control");
+    let direction = ((rect.center().y - target_y) / 28.).clamp(-2., 2.);
+    let mut probe = world.resource_mut::<Probe>();
+    probe.toolbar_attempts += 1;
+    assert!(
+        probe.toolbar_attempts <= 8,
+        "bounded wheel preparation for {}",
+        hierarchy_button_label(action)
+    );
+    probe.toolbar_scroll = Some((rect.center(), direction));
+    probe.toolbar_wait_frame = frame + 20;
+    false
 }
 
 fn unit_point(world: &mut World, id: UnitId) -> Option<Vec2> {
@@ -380,6 +434,18 @@ fn framework_input(world: &mut World) {
     use crate::counter_access::AccessAction;
     world.resource_mut::<ButtonInput<KeyCode>>().reset_all();
     world.resource_mut::<ButtonInput<MouseButton>>().reset_all();
+    if let Some((point, delta)) = world.resource_mut::<Probe>().toolbar_scroll.take() {
+        let scale = world.resource::<UiScale>().0;
+        for mut window in world.query::<&mut Window>().iter_mut(world) {
+            window
+                .bypass_change_detection()
+                .set_cursor_position(Some(point * scale));
+        }
+        world
+            .resource_mut::<bevy::input::mouse::AccumulatedMouseScroll>()
+            .delta = Vec2::new(0., delta);
+        return;
+    }
     if world.resource::<Probe>().step >= 16 {
         clock_pointer(world);
         return;
@@ -1090,6 +1156,9 @@ fn route(world: &mut World) {
     }
     let phase = world.resource::<Probe>().phase;
     if phase == 0 {
+        let mut probe = world.resource_mut::<Probe>();
+        probe.toolbar_attempts = 0;
+        probe.toolbar_wait_frame = 0;
         if let Some(Gesture::Unit(id, _) | Gesture::GuardedRight(id)) =
             gesture(world.resource::<Probe>())
         {
@@ -1109,6 +1178,12 @@ fn route(world: &mut World) {
         }
     }
     if phase == 30 && world.resource::<Probe>().last_click.elapsed().as_secs_f32() < 0.7 {
+        return;
+    }
+    if phase == 30
+        && let Some(Gesture::Button(action)) = gesture(world.resource::<Probe>())
+        && !prepare_hierarchy_button(world, action)
+    {
         return;
     }
     if phase == 35 {

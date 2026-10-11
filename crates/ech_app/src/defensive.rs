@@ -30,9 +30,10 @@ impl Plugin for DefensivePresentationPlugin {
             .add_session_systems(Startup, setup)
             .add_session_systems(
                 Update,
-                (maintain, buttons)
+                (maintain, buttons, cancel_draft_keyboard)
                     .chain()
                     .after(crate::clock::AuthoritativeTick)
+                    .before(crate::hud::HudApplied)
                     .before(crate::clock::GameplayCommandCollection::Toolbar),
             )
             .add_session_systems(
@@ -44,7 +45,9 @@ impl Plugin for DefensivePresentationPlugin {
             )
             .add_session_systems(
                 PostUpdate,
-                render.after(crate::selection::SelectionResolved),
+                render
+                    .after(crate::selection::SelectionResolved)
+                    .before(crate::hud::HudApplied),
             );
     }
 }
@@ -66,8 +69,25 @@ pub(crate) struct DefensivePanel {
     physical: Option<ech_sim::PhysicalFrontageObservation>,
     gap_diagnostics: Vec<ech_sim::GapRepairDiagnostic>,
     coverage_watch: crate::frontline::army_sectors::CoverageWatch,
+    diagnostic_text: String,
 }
 impl DefensivePanel {
+    pub(crate) fn diagnostic_text(&self) -> &str {
+        &self.diagnostic_text
+    }
+
+    pub(crate) fn player_feedback(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+    pub(crate) const fn is_drawing(&self) -> bool {
+        self.drawing
+    }
+    fn cancel_drawing(&mut self, map_tool: &mut ActiveMapTool) {
+        self.drawing = false;
+        self.awaiting = false;
+        self.stroke = false;
+        *map_tool = ActiveMapTool::None;
+    }
     #[cfg(debug_assertions)]
     pub(crate) fn enable_coverage_probe(&mut self) {
         self.coverage_overlay = true;
@@ -324,6 +344,7 @@ fn setup(mut commands: Commands, theme: Res<crate::ui_theme::OperationalUiTheme>
         .spawn((
             Name::new("Defensive Operations panel"),
             PanelRoot,
+            crate::hud::HudPanel::Defensive,
             crate::ui_theme::UiPointerSurface,
             GlobalZIndex(crate::ui_theme::PERSISTENT_PANEL_Z),
             ZIndex(10),
@@ -333,12 +354,20 @@ fn setup(mut commands: Commands, theme: Res<crate::ui_theme::OperationalUiTheme>
                 top: px(TOP),
                 width: px(WIDTH),
                 height: px(HEIGHT),
+                overflow: Overflow::scroll_y(),
                 ..default()
             },
             BackgroundColor(theme.panel_background),
             Visibility::Hidden,
+            ScrollPosition::default(),
         ))
         .with_children(|root| {
+            root.spawn(Node {
+                width: percent(100.),
+                height: px(HEIGHT),
+                flex_shrink: 0.,
+                ..default()
+            }).with_children(|root| {
             root.spawn((
                 PanelText,
                 Text::new(""),
@@ -398,9 +427,10 @@ fn setup(mut commands: Commands, theme: Res<crate::ui_theme::OperationalUiTheme>
                     ..default()
                 },
             ));
+            });
         });
 }
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn maintain(
     simulation: Res<SimulationResource>,
     invalidations: Res<crate::simulation::PresentationInvalidations>,
@@ -412,11 +442,18 @@ fn maintain(
     mut panel: ResMut<DefensivePanel>,
     mut map_tool: ResMut<ActiveMapTool>,
     mut root: Query<&mut Visibility, With<PanelRoot>>,
-    mut text: Query<&mut Text, With<PanelText>>,
+    mut text: Query<(&mut Text, &mut Node), (With<PanelText>, Without<Action>)>,
     mut actions: Query<
-        (&Action, &Interaction, &mut Visibility, &mut BackgroundColor),
-        Without<PanelRoot>,
+        (
+            &Action,
+            &Interaction,
+            &mut Visibility,
+            &mut BackgroundColor,
+            &mut Node,
+        ),
+        (Without<PanelRoot>, Without<PanelText>),
     >,
+    hud: Option<Res<crate::hud::HudLayout>>,
 ) {
     let state = simulation.state();
     if panel.drawing && *map_tool != ActiveMapTool::FallbackDraw {
@@ -429,6 +466,7 @@ fn maintain(
         if source != panel.source {
             panel.selected_plan = None;
             panel.selected_segment = 0;
+            panel.diagnostic_text.clear();
         }
         panel.source = source;
     }
@@ -476,6 +514,7 @@ fn maintain(
         }
     }
     let Some(line) = panel.source.and_then(|s| state.front_line_order(s)) else {
+        panel.diagnostic_text.clear();
         panel.coverage_stamp = None;
         panel.coverage = None;
         panel.physical = None;
@@ -483,10 +522,41 @@ fn maintain(
         if let Ok(mut visibility) = root.single_mut() {
             *visibility = Visibility::Hidden;
         }
+        if hud.is_some() {
+            if let Ok((mut text, _)) = text.single_mut() {
+                text.set_if_neq(Text::new("Select a friendly frontline or its command formation to view defensive orders."));
+            }
+            for (_, _, mut visible, _, _) in &mut actions {
+                visible.set_if_neq(Visibility::Hidden);
+            }
+        }
         return;
     };
     if let Ok(mut visibility) = root.single_mut() {
         *visibility = Visibility::Visible;
+    }
+    if hud.is_some() && !simulation.can_command_faction(line.owning_faction()) {
+        panel.diagnostic_text.clear();
+        if let Ok((mut text, _)) = text.single_mut() {
+            text.set_if_neq(Text::new("Enemy operational details are unavailable."));
+        }
+        for (_, _, mut visible, _, _) in &mut actions {
+            visible.set_if_neq(Visibility::Hidden);
+        }
+        return;
+    }
+    let diagnostics = hud
+        .as_deref()
+        .is_none_or(|hud| hud.visible(crate::hud::HudPanel::OwnershipDiagnostics));
+    if !diagnostics
+        && hud
+            .as_deref()
+            .is_some_and(|hud| !hud.visible(crate::hud::HudPanel::Defensive))
+    {
+        if panel.coverage_overlay {
+            refresh_coverage(&mut panel, state, &invalidations, line.id());
+        }
+        return;
     }
     let record = state.defensive_operation(line.id());
     let intent = record.map(|r| r.intent).unwrap_or_default();
@@ -501,24 +571,32 @@ fn maintain(
     {
         panel.selected_plan = Some(current.id);
     }
-    let strongest = record
-        .and_then(|r| r.threats.values().max_by_key(|t| t.severity))
-        .map_or("Quiet".to_owned(), |t| {
-            format!("{:?} {:?}", t.severity, t.kind)
-        });
-    let continuity = record
-        .and_then(|r| r.continuity.values().max_by_key(|t| t.severity))
-        .map_or("Acceptable".to_owned(), |r| {
-            format!(
-                "{:?} | rear connection {}",
-                r.severity,
-                if r.rear_connection {
-                    "present"
-                } else {
-                    "not found locally"
-                }
-            )
-        });
+    let strongest = if diagnostics {
+        record
+            .and_then(|r| r.threats.values().max_by_key(|t| t.severity))
+            .map_or("Quiet".to_owned(), |t| {
+                format!("{:?} {:?}", t.severity, t.kind)
+            })
+    } else {
+        String::new()
+    };
+    let continuity = if diagnostics {
+        record
+            .and_then(|r| r.continuity.values().max_by_key(|t| t.severity))
+            .map_or("Acceptable".to_owned(), |r| {
+                format!(
+                    "{:?} | rear connection {}",
+                    r.severity,
+                    if r.rear_connection {
+                        "present"
+                    } else {
+                        "not found locally"
+                    }
+                )
+            })
+    } else {
+        String::new()
+    };
     let fallback = plan.map_or("No fallback line".to_owned(), |p| {
         format!(
             "Fallback #{} {:?}{} | {} segments",
@@ -547,27 +625,7 @@ fn maintain(
                 }
             )
         });
-    let coverage_stamp = (
-        line.id(),
-        crate::frontline::army_sectors::source_stamp(state, line.id()),
-    );
-    if panel.coverage_stamp != Some(coverage_stamp)
-        || panel.coverage_watch.changed(state, &invalidations)
-    {
-        panel.coverage_watch.refresh(state, [line.id()]);
-        if state.army_delegation(line.id()).is_some() {
-            panel.coverage = None;
-            panel.physical = None;
-            panel.gap_diagnostics.clear();
-        } else {
-            panel.physical = state.physical_frontage_observation(line.id());
-            panel.coverage = crate::frontline::army_sectors::coverage_is_current(state, line.id())
-                .then(|| state.frontage_coverage_observation(line.id()))
-                .flatten();
-            panel.gap_diagnostics = state.critical_gap_diagnostics(line.id());
-        }
-        panel.coverage_stamp = Some(coverage_stamp);
-    }
+    refresh_coverage(&mut panel, state, &invalidations, line.id());
     let coverage = &panel.coverage;
     let mut coverage_text = coverage.as_ref().map_or("Coverage unavailable".to_owned(), |coverage| {
         use ech_sim::FrontageCoverageCondition as C;
@@ -588,93 +646,151 @@ fn maintain(
         coverage_text.push_str(&format!("\nPhysical {}/{} | incoming {}\nEmpty {} | stacked surplus {}\nReserve {} available / {} committed",
             physical.occupied(), physical.required(), physical.incoming(), physical.empty(), physical.ordinary_stacked_surplus,
             physical.reserve_available, physical.reserve_committed));
-        let empty = physical
-            .positions
-            .iter()
-            .filter(|p| p.primary.is_none() && p.incoming.is_none())
-            .collect::<Vec<_>>();
-        if let Some(position) = empty.get(panel.coverage_gap_index % empty.len().max(1)) {
-            coverage_text.push_str(&format!(
-                "\nPhysical empty ({},{}): {:?}",
-                position.coordinate.q(),
-                position.coordinate.r(),
-                position.reason
-            ));
+        if diagnostics {
+            let empty = physical
+                .positions
+                .iter()
+                .filter(|p| p.primary.is_none() && p.incoming.is_none())
+                .collect::<Vec<_>>();
+            if let Some(position) = empty.get(panel.coverage_gap_index % empty.len().max(1)) {
+                coverage_text.push_str(&format!(
+                    "\nPhysical empty ({},{}): {:?}",
+                    position.coordinate.q(),
+                    position.coordinate.r(),
+                    position.reason
+                ));
+            }
         }
     }
-    if let Some(gap) = panel.gap_diagnostics.first() {
+    if diagnostics && let Some(gap) = panel.gap_diagnostics.first() {
         coverage_text.push_str(&format!("\nGap repair: {:?}", gap.reasons));
     }
-    let output = format!(
-        "DEFENSIVE OPERATIONS | Owner {}\n{} | {} | {:?} | Reserve {}\nReserve power {} / {} target | {} units\nThreat: {}\nContinuity: {}\nResponses: {} | Counterattacks {}\nCounter decision: {}\n{}\n{}\n{}\nStatus: {}\n{}",
-        line.commanding_formation(),
-        if record.is_some() {
-            "ENABLED"
-        } else {
-            "DISABLED"
-        },
-        match intent.policy {
-            DefensivePolicy::Hold => "Hold",
-            DefensivePolicy::PreserveLine => "Preserve Line",
-            DefensivePolicy::AllowLocalWithdrawal => "Allow local withdrawal",
-        },
-        intent.posture,
-        reserve_label(intent.reserve_policy),
-        record.map_or(0, |r| r.reserve_available_power),
-        record.map_or(0, |r| r.reserve_target_power),
-        record.map_or(0, |r| r.reserves.len()),
-        strongest,
-        continuity,
-        record.map_or(0, |r| r
-            .responses
-            .values()
-            .filter(|r| matches!(
-                r.status,
-                ech_sim::DefensiveResponseStatus::Moving
-                    | ech_sim::DefensiveResponseStatus::Committed
-            ))
-            .count()),
-        if intent.counterattacks {
-            "allowed"
-        } else {
-            "disabled"
-        },
-        record.map_or("Not assessed", |r| counter_label(r.counterattack_reason)),
-        coverage_text,
-        fallback,
-        segment,
-        panel
-            .error
-            .clone()
-            .or_else(|| plan
-                .and_then(|p| p.reason)
-                .map(|r| fallback_reason_label(r).to_owned()))
-            .or_else(|| record.and_then(|r| r.conflict).map(|r| match r {
-                ech_sim::DefensiveConflict::PlayerOffensivePlan =>
-                    "Offensive authority allocates frontage safety",
-                ech_sim::DefensiveConflict::FallbackResponsibility =>
-                    "Coordinating fallback movement",
-                ech_sim::DefensiveConflict::SourceUnresolved =>
-                    "Frontage unresolved; defence suspended",
-            }
-            .to_owned()))
-            .unwrap_or_else(|| if panel.drawing {
+    let status = panel
+        .error
+        .clone()
+        .or_else(|| {
+            plan.and_then(|p| p.reason)
+                .map(|r| fallback_reason_label(r).to_owned())
+        })
+        .or_else(|| {
+            record.and_then(|r| r.conflict).map(|r| {
+                match r {
+                    ech_sim::DefensiveConflict::PlayerOffensivePlan => {
+                        "Offensive authority allocates frontage safety"
+                    }
+                    ech_sim::DefensiveConflict::FallbackResponsibility => {
+                        "Coordinating fallback movement"
+                    }
+                    ech_sim::DefensiveConflict::SourceUnresolved => {
+                        "Frontage unresolved; defence suspended"
+                    }
+                }
+                .to_owned()
+            })
+        })
+        .unwrap_or_else(|| {
+            if panel.drawing {
                 format!("Drawing {} rear cells", panel.draft.len())
             } else {
                 "Ready; movement requires running clock".to_owned()
-            }),
-        if panel.drawing {
-            "Drag a new stroke to replace; retrace to erase."
-        } else {
-            ""
-        }
-    );
-    if let Ok(mut text) = text.single_mut()
+            }
+        });
+    let output = if diagnostics {
+        format!(
+            "DEFENSIVE OPERATIONS | Owner {}\n{} | {} | {:?} | Reserve {}\nReserve power {} / {} target | {} units\nThreat: {}\nContinuity: {}\nResponses: {} | Counterattacks {}\nCounter decision: {}\n{}\n{}\n{}\nStatus: {}\n{}",
+            line.commanding_formation(),
+            if record.is_some() {
+                "ENABLED"
+            } else {
+                "DISABLED"
+            },
+            match intent.policy {
+                DefensivePolicy::Hold => "Hold",
+                DefensivePolicy::PreserveLine => "Preserve Line",
+                DefensivePolicy::AllowLocalWithdrawal => "Allow local withdrawal",
+            },
+            intent.posture,
+            reserve_label(intent.reserve_policy),
+            record.map_or(0, |r| r.reserve_available_power),
+            record.map_or(0, |r| r.reserve_target_power),
+            record.map_or(0, |r| r.reserves.len()),
+            strongest,
+            continuity,
+            record.map_or(0, |r| r
+                .responses
+                .values()
+                .filter(|r| matches!(
+                    r.status,
+                    ech_sim::DefensiveResponseStatus::Moving
+                        | ech_sim::DefensiveResponseStatus::Committed
+                ))
+                .count()),
+            if intent.counterattacks {
+                "allowed"
+            } else {
+                "disabled"
+            },
+            record.map_or("Not assessed", |r| counter_label(r.counterattack_reason)),
+            coverage_text,
+            fallback,
+            segment,
+            status,
+            if panel.drawing {
+                "Drag a new stroke to replace; retrace to erase."
+            } else {
+                ""
+            }
+        )
+    } else {
+        format!(
+            "DEFENSIVE OPERATIONS\n{} | {} | Reserve {}\n{}\n{}\n{}\nStatus: {}{}",
+            if record.is_some() {
+                "Enabled"
+            } else {
+                "Disabled"
+            },
+            match intent.policy {
+                DefensivePolicy::Hold => "Hold",
+                DefensivePolicy::PreserveLine => "Preserve Line",
+                DefensivePolicy::AllowLocalWithdrawal => "Allow local withdrawal",
+            },
+            reserve_label(intent.reserve_policy),
+            coverage_text,
+            fallback,
+            segment,
+            status,
+            if panel.drawing {
+                "\nDraft: Confirm line or Cancel drawing."
+            } else {
+                ""
+            },
+        )
+    };
+    if diagnostics && panel.diagnostic_text != output {
+        panel.diagnostic_text.clone_from(&output);
+    }
+    if let Ok((mut text, _)) = text.single_mut()
         && text.as_str() != output
     {
         **text = output;
     }
-    for (action, interaction, mut visible, mut color) in &mut actions {
+    if let Some(rect) = hud
+        .as_deref()
+        .and_then(|hud| hud.rect(crate::hud::HudPanel::Defensive))
+        && let Ok((_, mut node)) = text.single_mut()
+    {
+        node.width = px((rect.width() - 16.).max(200.));
+    }
+    for (action, interaction, mut visible, mut color, mut node) in &mut actions {
+        if let Some(rect) = hud
+            .as_deref()
+            .and_then(|hud| hud.rect(crate::hud::HudPanel::Defensive))
+        {
+            let ratio = rect.width() / WIDTH;
+            let (left, _, width) = action.placement();
+            node.left = px(left * ratio);
+            node.width = px(width * ratio);
+        }
         let shown = match action {
             Action::NextGap => panel.coverage_overlay,
             Action::Reconsider => !panel.drawing && state.army_delegation(line.id()).is_some(),
@@ -712,6 +828,32 @@ fn maintain(
         );
     }
 }
+fn refresh_coverage(
+    panel: &mut DefensivePanel,
+    state: &GameState,
+    invalidations: &crate::simulation::PresentationInvalidations,
+    source: FrontLineOrderId,
+) {
+    let stamp = (
+        source,
+        crate::frontline::army_sectors::source_stamp(state, source),
+    );
+    if panel.coverage_stamp != Some(stamp) || panel.coverage_watch.changed(state, invalidations) {
+        panel.coverage_watch.refresh(state, [source]);
+        if state.army_delegation(source).is_some() {
+            panel.coverage = None;
+            panel.physical = None;
+            panel.gap_diagnostics.clear();
+        } else {
+            panel.physical = state.physical_frontage_observation(source);
+            panel.coverage = crate::frontline::army_sectors::coverage_is_current(state, source)
+                .then(|| state.frontage_coverage_observation(source))
+                .flatten();
+            panel.gap_diagnostics = state.critical_gap_diagnostics(source);
+        }
+        panel.coverage_stamp = Some(stamp);
+    }
+}
 fn buttons(
     simulation: Res<SimulationResource>,
     mut panel: ResMut<DefensivePanel>,
@@ -719,7 +861,14 @@ fn buttons(
     mut map_tool: ResMut<ActiveMapTool>,
     mut units: ResMut<crate::selection::MapSelection>,
     buttons: Query<(&Interaction, &Action, &Visibility), Changed<Interaction>>,
+    hud: Option<Res<crate::hud::HudLayout>>,
 ) {
+    if hud
+        .as_deref()
+        .is_some_and(|hud| !hud.visible(crate::hud::HudPanel::Defensive))
+    {
+        return;
+    }
     let Some(line) = panel
         .source
         .and_then(|s| simulation.state().front_line_order(s))
@@ -765,9 +914,7 @@ fn buttons(
                 *map_tool = ActiveMapTool::FallbackDraw;
             }
             Action::StopDrawing => {
-                panel.drawing = false;
-                panel.awaiting = false;
-                *map_tool = ActiveMapTool::None;
+                panel.cancel_drawing(&mut map_tool);
             }
             Action::Confirm => {
                 if panel.draft.len() < 2 {
@@ -840,8 +987,26 @@ fn buttons(
         }
     }
 }
+fn cancel_draft_keyboard(
+    keys: Res<ButtonInput<KeyCode>>,
+    capture: Option<Res<crate::ui_theme::UiInputCapture>>,
+    mut panel: ResMut<DefensivePanel>,
+    mut map_tool: ResMut<ActiveMapTool>,
+) {
+    if panel.drawing
+        && !panel.awaiting
+        && keys.just_pressed(KeyCode::Escape)
+        && !capture
+            .as_deref()
+            .is_some_and(crate::ui_theme::UiInputCapture::keyboard_focused)
+    {
+        panel.cancel_drawing(&mut map_tool);
+    }
+}
 #[derive(SystemParam)]
 struct FallbackPointerContext<'w> {
+    hud: Option<Res<'w, crate::hud::HudLayout>>,
+    shared_input: Option<Res<'w, crate::ui_theme::UiInputCapture>>,
     selection: ResMut<'w, crate::selection::MapSelection>,
     formations: ResMut<'w, crate::operational_ui::FormationSelection>,
     frontline: ResMut<'w, crate::frontline::FrontLineToolState>,
@@ -870,7 +1035,20 @@ fn pointer(
     };
     let ui = crate::ui_theme::UiScaleContext::from_window(window, ui_scale.0);
     let blocked = toolbar.blocks_map_pointer()
-        || crate::operational_ui::cursor_over_operational_ui(window.cursor_position(), &oob, ui)
+        || context
+            .shared_input
+            .as_deref()
+            .is_some_and(crate::ui_theme::UiInputCapture::blocks_map_pointer)
+        || context.hud.as_deref().map_or_else(
+            || {
+                crate::operational_ui::cursor_over_operational_ui(
+                    window.cursor_position(),
+                    &oob,
+                    ui,
+                )
+            },
+            |hud| crate::ui_theme::hud_blocks_pointer(hud, window.cursor_position(), ui),
+        )
         || stack.blocks_map_pointer(window.cursor_position(), ui)
         || cards.blocks_map_pointer()
         || combat.blocks_map_pointer();
@@ -1449,6 +1627,115 @@ mod tests {
             assert!(ui.contains_top_right(Some(point), RIGHT, TOP, WIDTH, HEIGHT));
         }
     }
+    #[test]
+    fn fallback_escape_cancels_only_an_unconfirmed_unfocused_draft() {
+        let (state, _) = fixture();
+        let before = state.clone();
+        let mut app = App::new();
+        app.insert_resource(SimulationResource::new(state))
+            .init_resource::<CommandQueue>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<crate::ui_theme::UiInputCapture>()
+            .insert_resource(ActiveMapTool::FallbackDraw)
+            .insert_resource(DefensivePanel {
+                drawing: true,
+                draft: vec![MicroHexCoord::new(0, 0)],
+                ..default()
+            })
+            .add_systems(Update, cancel_draft_keyboard);
+        app.world_mut()
+            .resource_mut::<crate::ui_theme::UiInputCapture>()
+            .set_browser_keyboard(true);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Escape);
+        app.update();
+        assert!(app.world().resource::<DefensivePanel>().is_drawing());
+        app.world_mut()
+            .resource_mut::<crate::ui_theme::UiInputCapture>()
+            .set_browser_keyboard(false);
+        app.world_mut().resource_mut::<DefensivePanel>().awaiting = true;
+        app.update();
+        assert!(
+            app.world().resource::<DefensivePanel>().is_drawing(),
+            "confirmed admission stays pending"
+        );
+        app.world_mut().resource_mut::<DefensivePanel>().awaiting = false;
+        app.update();
+        assert!(!app.world().resource::<DefensivePanel>().is_drawing());
+        assert_eq!(
+            *app.world().resource::<ActiveMapTool>(),
+            ActiveMapTool::None
+        );
+        assert!(app.world().resource::<CommandQueue>().is_empty());
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
+    }
+    #[test]
+    fn managed_orders_without_a_source_clear_stale_text_and_controls() {
+        let (state, source) = fixture();
+        let before = state.clone();
+        let mut app = App::new();
+        app.insert_resource(SimulationResource::new(state))
+            .insert_resource(DefensivePanel {
+                source: Some(source),
+                ..default()
+            })
+            .init_resource::<crate::simulation::PresentationInvalidations>()
+            .init_resource::<crate::operational_ui::FormationSelection>()
+            .init_resource::<crate::selection::MapSelection>()
+            .init_resource::<crate::frontline::FrontLineToolState>()
+            .init_resource::<ToolbarState>()
+            .init_resource::<CommandOutcome>()
+            .init_resource::<CommandQueue>()
+            .init_resource::<ActiveMapTool>()
+            .init_resource::<crate::hud::HudLayout>()
+            .init_resource::<bevy::ui::UiScale>()
+            .add_systems(Update, maintain);
+        app.world_mut().spawn((Window::default(), PrimaryWindow));
+        app.world_mut()
+            .resource_mut::<crate::hud::HudLayout>()
+            .open_details(crate::hud::HudDetails::Defensive);
+        crate::hud::refresh_layout(app.world_mut());
+        app.world_mut().spawn((PanelRoot, Visibility::Visible));
+        let text = app
+            .world_mut()
+            .spawn((
+                PanelText,
+                Text::new("Stale previous formation orders"),
+                Node::default(),
+            ))
+            .id();
+        let confirm = app
+            .world_mut()
+            .spawn((
+                Action::Confirm,
+                Interaction::None,
+                Visibility::Inherited,
+                BackgroundColor(Color::WHITE),
+                Node::default(),
+            ))
+            .id();
+        app.update();
+        assert!(app.world().resource::<DefensivePanel>().source.is_none());
+        let message = app.world().get::<Text>(text).expect("retained Orders text");
+        assert!(
+            message.as_str().contains("Select") && message.as_str().contains("frontline"),
+            "invalid Orders context must explain source eligibility: {message:?}"
+        );
+        assert_eq!(
+            app.world().get::<Visibility>(confirm),
+            Some(&Visibility::Hidden)
+        );
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
+        assert!(app.world().resource::<CommandQueue>().is_empty());
+    }
+
     fn fallback_ui_fixture() -> (GameState, FrontLineOrderId, ech_sim::FallbackPlanId) {
         let (mut state, source) = fixture();
         state.advance_ticks(30);

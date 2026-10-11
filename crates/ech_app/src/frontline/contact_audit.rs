@@ -91,6 +91,7 @@ pub(super) fn compare(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn update(
     mut commands: Commands,
+    hud: Option<Res<crate::hud::HudLayout>>,
     simulation: Res<SimulationResource>,
     tool: Res<FrontLineToolState>,
     projections: Res<EffectiveFrontLineCache>,
@@ -109,7 +110,10 @@ pub(super) fn update(
     mut query: Query<(&mut MeshMaterial3d<StandardMaterial>, &mut Visibility), With<LayerKind>>,
 ) {
     let state = simulation.state();
-    let enabled = readouts.iter().any(|v| *v != Visibility::Hidden);
+    let enabled = hud.as_deref().map_or_else(
+        || readouts.iter().any(|v| *v != Visibility::Hidden),
+        |hud| hud.visible(crate::hud::HudPanel::WorkDiagnostics),
+    );
     let selected = tool.selected_order();
     let observation = selected.and_then(|id| state.front_line_contact_audit(id));
     let entry = selected.and_then(|id| projections.entries.get(&id));
@@ -352,6 +356,162 @@ fn dump_lines(audit: &FrontContactPresentationAudit) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hud_contact_audit_hidden_show_hide_preserves_authority_and_solver_work() {
+        let mut simulation = SimulationResource::provisional();
+        let edge = *simulation
+            .state()
+            .territorial_boundary(FactionId::SideA)
+            .edges()
+            .first()
+            .unwrap();
+        let result = simulation.apply_command(&GameCommand::CreateFrontLineOrder {
+            issuing_faction: FactionId::SideA,
+            commanding_formation: FormationId::new(110),
+            edges: vec![edge],
+        });
+        let ech_sim::CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::Created {
+            order_id,
+            ..
+        }) = result
+        else {
+            panic!("valid frontline expected, got {result:?}");
+        };
+        simulation.advance_one_tick();
+        assert!(
+            simulation
+                .state()
+                .front_line_contact_audit(order_id)
+                .is_some()
+        );
+        let before = simulation.state().clone();
+        let work = before.work_diagnostics();
+        let mut app = App::new();
+        app.insert_resource(simulation)
+            .init_resource::<FrontLineToolState>()
+            .init_resource::<EffectiveFrontLineCache>()
+            .init_resource::<FrontLineRenderCache>()
+            .init_resource::<FrontContactPresentationAudit>()
+            .init_resource::<FrontLineLayers>()
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<crate::hud::HudLayout>()
+            .init_resource::<UiScale>()
+            .add_systems(Startup, setup_front_line_materials)
+            .add_systems(Update, update);
+        app.world_mut()
+            .resource_mut::<FrontLineToolState>()
+            .select_order(Some(order_id));
+        let mut window = Window::default();
+        window.resolution.set(1920., 1080.);
+        app.world_mut().spawn((window, bevy::window::PrimaryWindow));
+        let parent = app.world_mut().spawn(Visibility::Hidden).id();
+        app.world_mut().spawn((
+            Visibility::Inherited,
+            crate::operational_ui::DevelopmentReadout,
+            ChildOf(parent),
+        ));
+        crate::hud::refresh_layout(app.world_mut());
+        app.update();
+        let audit = app.world().resource::<FrontContactPresentationAudit>();
+        assert!(!audit.stamp.as_ref().unwrap().enabled);
+        assert!(audit.summary.is_empty());
+        assert!(audit.rows.is_empty());
+        assert_eq!(app.world().resource::<Assets<Mesh>>().len(), 0);
+        let rebuilds = audit.rebuilds;
+        for _ in 0..4 {
+            app.update();
+        }
+        assert_eq!(
+            app.world()
+                .resource::<FrontContactPresentationAudit>()
+                .rebuilds,
+            rebuilds
+        );
+
+        app.world_mut()
+            .resource_mut::<crate::hud::HudLayout>()
+            .open_developer();
+        crate::hud::refresh_layout(app.world_mut());
+        app.update();
+        let audit = app.world().resource::<FrontContactPresentationAudit>();
+        assert!(audit.stamp.as_ref().unwrap().enabled);
+        assert!(!audit.summary.is_empty());
+        assert!(!audit.rows.is_empty());
+        assert!(!app.world().resource::<Assets<Mesh>>().is_empty());
+        let rebuilds = audit.rebuilds;
+        for _ in 0..4 {
+            app.update();
+        }
+        assert_eq!(
+            app.world()
+                .resource::<FrontContactPresentationAudit>()
+                .rebuilds,
+            rebuilds
+        );
+
+        app.world_mut()
+            .resource_mut::<crate::hud::HudLayout>()
+            .open_details(crate::hud::HudDetails::Selection);
+        crate::hud::refresh_layout(app.world_mut());
+        app.update();
+        let audit = app.world().resource::<FrontContactPresentationAudit>();
+        assert!(!audit.stamp.as_ref().unwrap().enabled);
+        assert!(audit.summary.is_empty());
+        assert!(audit.rows.is_empty());
+        for (_, visibility) in app
+            .world_mut()
+            .query_filtered::<(&LayerKind, &Visibility), With<Mesh3d>>()
+            .iter(app.world())
+        {
+            assert_eq!(
+                *visibility,
+                Visibility::Hidden,
+                "diagnostic witnesses are hidden with the drawer"
+            );
+        }
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
+        assert_eq!(
+            app.world()
+                .resource::<SimulationResource>()
+                .state()
+                .work_diagnostics(),
+            work
+        );
+
+        // The minimal legacy route still honors its original readout toggle.
+        app.world_mut().remove_resource::<crate::hud::HudLayout>();
+        app.update();
+        assert!(
+            app.world()
+                .resource::<FrontContactPresentationAudit>()
+                .stamp
+                .as_ref()
+                .unwrap()
+                .enabled
+        );
+        assert!(
+            !app.world()
+                .resource::<FrontContactPresentationAudit>()
+                .summary
+                .is_empty()
+        );
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
+        assert_eq!(
+            app.world()
+                .resource::<SimulationResource>()
+                .state()
+                .work_diagnostics(),
+            work
+        );
+    }
 
     #[test]
     fn contact_audit_f4_retains_unresolved_reason_without_discovered_edges() {
