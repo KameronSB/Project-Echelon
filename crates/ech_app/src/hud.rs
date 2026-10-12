@@ -1250,12 +1250,19 @@ fn update_text(world: &mut World) {
                 Some(ech_sim::EncounterOutcome::DefenderVictory { .. }) => {
                     "Objectives: VICTORY".into()
                 }
-                None => format!(
-                    "Objective: defend | {} ticks left",
-                    e.rules
-                        .deadline_ticks
-                        .saturating_sub(s.clock().elapsed().value())
-                ),
+                None => {
+                    let name = world
+                        .get_resource::<crate::session::V3PlayablePresentation>()
+                        .and_then(|cache| cache.0.as_ref())
+                        .map_or("defend", |binding| binding.name.as_str());
+                    format!(
+                        "Objective: {} | {} ticks left",
+                        name,
+                        e.rules
+                            .deadline_ticks
+                            .saturating_sub(s.clock().elapsed().value())
+                    )
+                }
             },
         );
     for mut text in world
@@ -1312,10 +1319,18 @@ fn update_text(world: &mut World) {
                             )
                     });
                 format!(
-                    "Selected terrain\nMicro hex ({}, {})\n{}\nNorth is up at initial rotation.",
+                    "Selected terrain\nMicro hex ({}, {})\n{}{}\nNorth is up at initial rotation.",
                     c.q(),
                     c.r(),
-                    detail
+                    detail,
+                    world
+                        .get_resource::<crate::session::V3PlayablePresentation>()
+                        .and_then(|cache| cache.0.as_ref())
+                        .filter(|binding| binding.target == c)
+                        .map_or_else(String::new, |binding| format!(
+                            "\n{} [{}] | global {}\nScenario target: this one cell.",
+                            binding.name, binding.place_id, binding.target_global_id,
+                        )),
                 )
             },
         );

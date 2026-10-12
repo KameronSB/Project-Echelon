@@ -39,7 +39,7 @@ pub(super) fn install(app: &mut App, directory: PathBuf) {
         last_tick:u64::MAX, trace:"Project Echelon Objective-driven Frontline Orders v1 native evidence\nInput: framework pointer events through normal UI and map picking; no manual OS gestures. Camera-only probe poses use existing presentation projection controls.\n".into(), started:Instant::now(), contact:false, captured_at:None, manual_unit:None, manual_destination:None, manual_order:None })
         .insert_resource(bevy::winit::WinitSettings::continuous())
         .add_systems(PreUpdate, input.after(bevy::input::InputSystems).before(bevy::ui::UiSystems::Focus).before(crate::ui_theme::route_ui_input))
-        .add_systems(Last, route);
+        .add_systems(Last, route.in_set(crate::timing_capture::ProbeFrameComplete));
 }
 fn button_point(world: &mut World, entity: Entity) -> Option<Vec2> {
     if !crate::hud_probe::rendered_entity(world, entity) {
@@ -66,6 +66,33 @@ fn button_point(world: &mut World, entity: Entity) -> Option<Vec2> {
     )
     .then_some(point / scale)
 }
+
+/// Reuse the accepted objective control probe without installing the separate
+/// V2 objective-demo authority into the V3 encounter.
+fn context(world: &World) -> Option<crate::simulation::ObjectiveDemoContext> {
+    let simulation = world.get_resource::<SimulationResource>()?;
+    simulation.objective_demo.or_else(|| {
+        let binding = world
+            .get_resource::<crate::session::V3PlayablePresentation>()?
+            .0
+            .as_ref()?;
+        let encounter = simulation.state().playable_encounter()?;
+        let source = simulation
+            .state()
+            .front_line_order_for_formation(encounter.player_formation)?;
+        Some(crate::simulation::ObjectiveDemoContext {
+            player_formation: encounter.player_formation,
+            player_source: source.id(),
+            focus: binding.target,
+            hold_target: binding.target,
+            capture_target: ech_sim::V3_PLAYABLE_CAPTURE_TARGET,
+        })
+    })
+}
+
+fn v3(world: &World) -> bool {
+    crate::session::active_scenario(world) == Some(crate::session::Scenario::ItalyV3Playable)
+}
 fn input(world: &mut World) {
     world.resource_mut::<ButtonInput<KeyCode>>().reset_all();
     world.resource_mut::<ButtonInput<MouseButton>>().reset_all();
@@ -79,7 +106,7 @@ fn input(world: &mut World) {
     if active && offset == 8 {
         let point = if matches!(stage, 3 | 11 | 39) {
             let simulation = world.resource::<SimulationResource>();
-            let context = simulation.objective_demo.expect("objective demo");
+            let context = context(world).expect("loaded objective probe context");
             let cell = if stage == 39 {
                 world
                     .resource::<Probe>()
@@ -120,10 +147,8 @@ fn input(world: &mut World) {
         } else if stage == 41 {
             crate::oob_panel::probe_formation_row_point(
                 world,
-                world
-                    .resource::<SimulationResource>()
-                    .objective_demo
-                    .unwrap()
+                context(world)
+                    .expect("objective probe context")
                     .player_formation,
             )
         } else {
@@ -302,12 +327,15 @@ fn assert_draft_target(
         tool.preview.as_ref().unwrap().request.objective.target,
         target
     );
-    let simulation = world.resource::<SimulationResource>();
     assert_eq!(
         world
             .resource::<crate::operational_ui::FormationSelection>()
             .selected(),
-        Some(simulation.objective_demo.unwrap().player_formation)
+        Some(
+            context(world)
+                .expect("objective probe context")
+                .player_formation
+        )
     );
     assert_eq!(
         world
@@ -347,14 +375,15 @@ fn route(world: &mut World) {
         return;
     }
     let simulation = world.resource::<SimulationResource>();
-    let Some(context) = simulation.objective_demo else {
+    let Some(context) = context(world) else {
         return;
     };
     let state = simulation.state();
     let tick = state.clock().elapsed().value();
     let objective = state.objective_for_source(context.player_source).cloned();
     let contact = state.combats().any(|combat| {
-        combat.target() == context.capture_target
+        (combat.target() == context.capture_target
+            || (v3(world) && combat.target() == context.hold_target))
             && combat.status() == ech_sim::CombatStatus::Active
     });
     if tick != world.resource::<Probe>().last_tick {
@@ -371,8 +400,31 @@ fn route(world: &mut World) {
             assert_eq!(tick, 0);
             assert!(world.resource::<ClockControl>().is_paused());
             let state = world.resource::<SimulationResource>().state().clone();
+            if v3(world) {
+                assert_eq!(
+                    state.control_at(context.capture_target),
+                    Some(ech_sim::TerritorialControl::Controlled(
+                        ech_sim::FactionId::SideB
+                    ))
+                );
+            }
             fs::create_dir_all(&world.resource::<Probe>().directory).expect("evidence directory");
             world.resource_mut::<Probe>().baseline = Some(state);
+            if v3(world) {
+                let binding = world
+                    .resource::<crate::session::V3PlayablePresentation>()
+                    .0
+                    .as_ref()
+                    .expect("validated cached named target");
+                let line = format!(
+                    "scenario=italy-v3-playable; named_place={}; exact_target_global={}; exact_target={:?}; operational_capture_target={:?}; scenario_victory_and_operational_objectives_separate=true\n",
+                    binding.place_id,
+                    binding.target_global_id,
+                    binding.target,
+                    context.capture_target,
+                );
+                world.resource_mut::<Probe>().trace.push_str(&line);
+            }
             stage(world, 1);
         }
         1 if elapsed >= 35 => {
@@ -477,6 +529,27 @@ fn route(world: &mut World) {
         }
         17 if elapsed >= 15 => {
             capture(world, "06-held-operation");
+            if v3(world) {
+                assert_eq!(
+                    world
+                        .resource::<SimulationResource>()
+                        .state()
+                        .control_at(context.capture_target),
+                    Some(ech_sim::TerritorialControl::Controlled(
+                        ech_sim::FactionId::SideA
+                    ))
+                );
+                assert!(
+                    objective
+                        .as_ref()
+                        .is_some_and(|objective| !objective.holders.is_empty())
+                );
+                world.resource_mut::<Probe>().trace.push_str(
+                    "v3_existing_Hold_and_CaptureAndHold_controls=true; ordinary_capture_secured=true; capture_held_20_ticks=true\n",
+                );
+                stage(world, 18);
+                return;
+            }
             let state = world.resource::<SimulationResource>().state().clone();
             world.resource_mut::<Probe>().camera_baseline = Some(state);
             zoom(world, 24.0);
@@ -667,10 +740,17 @@ fn route(world: &mut World) {
         }
         21 if elapsed >= 25 => {
             let probe = world.resource::<Probe>();
-            assert!(
-                probe.contact,
-                "native capture must include ordinary combat contact"
-            );
+            if v3(world) {
+                assert!(
+                    probe.captured_at.is_some(),
+                    "V3 must capture and retain a real hostile cell"
+                );
+            } else {
+                assert!(
+                    probe.contact,
+                    "native capture must include ordinary combat contact"
+                );
+            }
             fs::write(probe.directory.join("native-trace.txt"), &probe.trace)
                 .expect("native trace");
             eprintln!(

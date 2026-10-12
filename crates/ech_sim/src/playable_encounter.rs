@@ -187,6 +187,38 @@ pub struct EncounterState {
 }
 
 impl EncounterState {
+    pub(crate) fn new(
+        rules: EncounterRules,
+        player_formation: FormationId,
+        opponent_formation: FormationId,
+        participants: Vec<UnitId>,
+    ) -> Self {
+        Self {
+            rules,
+            player_formation,
+            opponent_formation,
+            hold_started_at: None,
+            hold_progress: 0,
+            outcome: None,
+            commander: EncounterCommander {
+                policy_version: CommanderRules::VERSION,
+                participants,
+                intent: CommanderIntent::Prepare,
+                decisions: Vec::new(),
+                committed: 3,
+                approach: 0,
+                last_decision_tick: 0,
+                last_progress_tick: 0,
+                reconsider_at: 0,
+                last_observation: None,
+                orders: BTreeMap::new(),
+                retries: BTreeMap::new(),
+                released: Vec::new(),
+                approaches_tried: 0,
+            },
+        }
+    }
+
     #[must_use]
     pub const fn terminal(&self) -> bool {
         self.outcome.is_some()
@@ -588,11 +620,12 @@ impl GameState {
         decision: &mut CommanderDecision,
     ) {
         let objective = encounter.rules.objective;
-        let approaches = [
-            MicroHexCoord::new(1, -4),
-            MicroHexCoord::new(1, -3),
-            MicroHexCoord::new(0, -2),
-        ];
+        // The same three local approach offsets are interpreted against the
+        // authored encounter point. The original V2 point yields its exact
+        // existing cells; scenario configuration never changes commander policy.
+        let Some(approaches) = encounter_approaches(objective) else {
+            return;
+        };
         self.record_work(WorkMetric::EncounterCandidates, 3);
         let effective =
             self.effective_operational_manoeuvre_battalion_ids(encounter.opponent_formation);
@@ -766,6 +799,14 @@ impl GameState {
         }
         self.encounter = Some(encounter);
     }
+}
+
+pub(crate) fn encounter_approaches(objective: MicroHexCoord) -> Option<[MicroHexCoord; 3]> {
+    Some([
+        MicroHexCoord::new(objective.q().checked_add(1)?, objective.r().checked_sub(1)?),
+        MicroHexCoord::new(objective.q().checked_add(1)?, objective.r()),
+        MicroHexCoord::new(objective.q(), objective.r().checked_add(1)?),
+    ])
 }
 
 fn commander_ready(unit: &Unit) -> bool {

@@ -20,6 +20,7 @@ pub(crate) enum Scenario {
     ItalyObjectives,
     ItalyCandidate,
     ItalyV3,
+    ItalyV3Playable,
     ItalyV3Defence(DefensiveEncounterCase),
 }
 impl Scenario {
@@ -31,6 +32,7 @@ impl Scenario {
             Self::ItalyObjectives => "italy-objectives",
             Self::ItalyCandidate => "italy-candidate",
             Self::ItalyV3 => "italy-v3",
+            Self::ItalyV3Playable => ech_sim::V3_PLAYABLE_SCENARIO_ID,
             Self::ItalyV3Defence(DefensiveEncounterCase::Adequate) => "italy-v3-defence-adequate",
             Self::ItalyV3Defence(DefensiveEncounterCase::Reinforcement) => "italy-v3-defence-gap",
             Self::ItalyV3Defence(DefensiveEncounterCase::Overextended) => {
@@ -40,14 +42,24 @@ impl Scenario {
     }
 
     fn is_v3(self) -> bool {
-        matches!(self, Self::ItalyV3 | Self::ItalyV3Defence(_))
+        matches!(
+            self,
+            Self::ItalyV3 | Self::ItalyV3Playable | Self::ItalyV3Defence(_)
+        )
     }
 
     fn is_encounter(self) -> bool {
         matches!(
             self,
-            Self::ItalyEncounter | Self::ItalyObjectives | Self::ItalyV3Defence(_)
+            Self::ItalyEncounter
+                | Self::ItalyV3Playable
+                | Self::ItalyObjectives
+                | Self::ItalyV3Defence(_)
         )
+    }
+
+    fn is_playable_encounter(self) -> bool {
+        matches!(self, Self::ItalyEncounter | Self::ItalyV3Playable)
     }
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -85,7 +97,11 @@ pub(crate) fn hud_objective_status(world: &World) -> String {
         return String::new();
     };
     match active_scenario(world) {
-        Some(Scenario::ItalyEncounter) => playable_encounter_status(simulation.state(), false),
+        Some(choice) if choice.is_playable_encounter() => named_playable_status(
+            simulation.state(),
+            world.get_resource::<V3PlayablePresentation>(),
+            false,
+        ),
         Some(Scenario::ItalyObjectives) => objective_demo_status(simulation),
         Some(choice @ Scenario::ItalyV3Defence(_)) => encounter_status(choice, false),
         _ => "No scenario objective. Select a friendly frontline, then use Objectives to author an operation.".into(),
@@ -106,6 +122,26 @@ pub(crate) enum Action {
 }
 #[derive(Resource, Default)]
 pub(crate) struct ImportedTerrain(pub(crate) Option<ImportedMap>);
+
+/// Derived once at session installation from validated immutable map records.
+/// It is a display cache; simulation objectives retain their exact coordinates.
+#[derive(Resource, Default)]
+pub(crate) struct V3PlayablePresentation(pub(crate) Option<ech_sim::NamedObjectiveBinding>);
+
+fn cache_v3_playable_presentation(world: &mut World, choice: Scenario) {
+    let binding = if choice == Scenario::ItalyV3Playable {
+        world
+            .resource::<ImportedTerrain>()
+            .0
+            .as_ref()
+            .and_then(|imported| ech_sim::v3_playable_objective(imported).ok())
+    } else {
+        None
+    };
+    // Fresh construction and isolated restore both validate this binding before
+    // installation; this cache performs no routing, commands or state mutation.
+    world.insert_resource(V3PlayablePresentation(binding));
+}
 
 pub(crate) fn base_session_playing(session: Option<Res<Session>>) -> bool {
     session.is_none_or(|s| s.phase == Phase::Playing)
@@ -224,6 +260,7 @@ impl Plugin for SessionPlugin {
         })
         .init_resource::<Resets>()
         .init_resource::<ImportedTerrain>()
+        .init_resource::<V3PlayablePresentation>()
         .init_schedule(SessionSetup)
         .add_systems(Startup, start)
         .add_systems(
@@ -259,6 +296,7 @@ fn imported_choice(choice: Option<&str>) -> Option<Scenario> {
         Some("italy-objectives") => Some(Scenario::ItalyObjectives),
         Some("italy-candidate") => Some(Scenario::ItalyCandidate),
         Some("italy-v3") => Some(Scenario::ItalyV3),
+        Some("italy-v3-playable" | "italy-v3-playable-v1") => Some(Scenario::ItalyV3Playable),
         Some("italy-v3-defence-adequate") => {
             Some(Scenario::ItalyV3Defence(DefensiveEncounterCase::Adequate))
         }
@@ -273,6 +311,11 @@ fn imported_choice(choice: Option<&str>) -> Option<Scenario> {
 }
 
 pub(crate) fn scenario_from_slug(slug: &str) -> Result<Scenario, String> {
+    if slug == "italy-v3-playable" {
+        return Err(
+            "V3 playable saves require explicit scenario version: italy-v3-playable-v1".into(),
+        );
+    }
     if slug == "original" {
         Ok(Scenario::Original)
     } else {
@@ -290,13 +333,21 @@ pub(crate) fn asset_directory(choice: Scenario) -> Result<Option<PathBuf>, Strin
     {
         return v3_preview_path(&preview).map(Some);
     }
-    Ok(Some(if choice.is_v3() {
+    let relative = if choice.is_v3() {
         PathBuf::from("map-generation/output/northern-italy-v3")
     } else if choice == Scenario::ItalyCandidate {
         PathBuf::from("map-generation/output/northern-italy-candidate")
     } else {
         italy_path()
-    }))
+    };
+    // Cargo's test worker runs from its crate directory. Resolve the same
+    // repository package for fresh identity and isolated restore; paths remain
+    // excluded from metadata/fingerprints. No alternate map is searched.
+    Ok(Some(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(relative),
+    ))
 }
 
 /// Reads immutable terrain only. A restore never constructs a new scenario or
@@ -324,6 +375,9 @@ pub(crate) fn load_saved_assets(
     {
         return Err("Saved scenario needs validated Northern Italy V3 assets with places".into());
     }
+    if choice == Scenario::ItalyV3Playable {
+        ech_sim::v3_playable_objective(&imported)?;
+    }
     Ok((imported.map.clone(), Some(imported), directory))
 }
 
@@ -337,6 +391,7 @@ pub(crate) fn install_saved_session(
     clear_battle(world);
     world.insert_resource(simulation);
     world.insert_resource(ImportedTerrain(imported));
+    cache_v3_playable_presentation(world, choice);
     if choice != Scenario::Original {
         let mut camera = world.resource_mut::<crate::camera::OperationalCameraSettings>();
         camera.initial_yaw = -std::f32::consts::FRAC_PI_2;
@@ -387,11 +442,12 @@ fn refresh_encounter_status(
     session: Res<Session>,
     simulation: Res<SimulationResource>,
     outcome: Option<Res<crate::simulation::CommandOutcome>>,
+    named: Option<Res<V3PlayablePresentation>>,
     mut labels: Query<&mut Text, With<EncounterStatus>>,
 ) {
     let Some(choice) = session.active else { return };
     if !session.is_changed()
-        && (choice != Scenario::ItalyEncounter || !simulation.is_changed())
+        && (!choice.is_playable_encounter() || !simulation.is_changed())
         && outcome.as_ref().is_none_or(|o| !o.is_changed())
     {
         return;
@@ -399,8 +455,8 @@ fn refresh_encounter_status(
     let rejected = outcome
         .as_ref()
         .is_some_and(|o| o.authority_rejection.is_some());
-    let label = if choice == Scenario::ItalyEncounter {
-        playable_encounter_status(simulation.state(), rejected)
+    let label = if choice.is_playable_encounter() {
+        named_playable_status(simulation.state(), named.as_deref(), rejected)
     } else if choice == Scenario::ItalyObjectives {
         objective_demo_status(&simulation)
     } else {
@@ -414,6 +470,28 @@ fn refresh_encounter_status(
 fn simulation_duration(ticks: u64) -> String {
     let minutes = ticks.saturating_mul(ech_sim::MINUTES_PER_SIMULATION_TICK);
     format!("{}h {:02}m", minutes / 60, minutes % 60)
+}
+
+fn named_playable_status(
+    state: &ech_sim::GameState,
+    presentation: Option<&V3PlayablePresentation>,
+    rejected: bool,
+) -> String {
+    let mut text = playable_encounter_status(state, rejected);
+    if let Some(binding) = presentation.and_then(|cache| cache.0.as_ref()) {
+        text = format!(
+            "Northern Italy V{} | playable scenario v{}\nDefend {} [{}]\nExact target: global {} · ({}, {})\nScope: this one loaded cell.\n{}",
+            binding.map_version,
+            binding.scenario_version,
+            binding.name,
+            binding.place_id,
+            binding.target_global_id,
+            binding.target.q(),
+            binding.target.r(),
+            text,
+        );
+    }
+    text
 }
 
 /// Normal-play information: objective facts only, never the commander's private reasoning.
@@ -516,6 +594,7 @@ fn clear_battle(world: &mut World) {
         reset(world);
     }
     world.insert_resource(ImportedTerrain::default());
+    world.insert_resource(V3PlayablePresentation::default());
     world.insert_resource(SimulationResource::new(ech_sim::GameState::new(
         ech_core::MicroHexMap::new(),
     )));
@@ -585,7 +664,7 @@ fn load_scenario(choice: Scenario) -> Result<(SimulationResource, Option<Importe
             std::path::Path::new(directory),
         )
         .map_err(|e| {
-            format!("{name} unavailable: {e}. Build its offline map first; startup does not generate maps.")
+            format!("{name} unavailable: {e}. Restore the existing validated asset package; startup does not generate maps.")
         })
     } else {
         load_scenario_from(choice, &italy_path())
@@ -602,6 +681,7 @@ fn load_scenario_from(
         | Scenario::ItalyObjectives
         | Scenario::ItalyCandidate
         | Scenario::ItalyV3
+        | Scenario::ItalyV3Playable
         | Scenario::ItalyV3Defence(_) => {
             let data = ImportedMap::load(path)?;
             if choice == Scenario::ItalyCandidate
@@ -653,6 +733,10 @@ fn load_scenario_from(
                     SimulationResource::for_player(demo.state, ech_sim::FactionId::SideA);
                 simulation.objective_demo = Some(context);
                 simulation
+            } else if choice == Scenario::ItalyV3Playable {
+                let rules = ech_sim::v3_playable_rules();
+                let encounter = ech_sim::build_v3_playable_encounter(&data, rules)?;
+                SimulationResource::for_player(encounter.state, ech_sim::FactionId::SideA)
             } else if choice == Scenario::ItalyEncounter {
                 let mut rules = ech_sim::EncounterRules::default();
                 if let Some(value) = std::env::args().find_map(|arg| {
@@ -717,6 +801,7 @@ fn finish_load(
             eprintln!("Project Echelon loaded scenario: {choice:?}");
             world.insert_resource(simulation);
             world.insert_resource(ImportedTerrain(import));
+            cache_v3_playable_presentation(world, choice);
             crate::save_load::cache_identity(world, choice);
             if matches!(
                 choice,
@@ -725,6 +810,7 @@ fn finish_load(
                     | Scenario::ItalyObjectives
                     | Scenario::ItalyCandidate
                     | Scenario::ItalyV3
+                    | Scenario::ItalyV3Playable
                     | Scenario::ItalyV3Defence(_)
             ) {
                 let mut camera = world.resource_mut::<crate::camera::OperationalCameraSettings>();
@@ -736,7 +822,7 @@ fn finish_load(
             if matches!(choice, Scenario::ItalyV3Defence(_)) {
                 focus_encounter(world);
             }
-            if choice == Scenario::ItalyEncounter {
+            if choice.is_playable_encounter() {
                 focus_playable_encounter(world);
             }
             if choice == Scenario::ItalyObjectives {
@@ -822,6 +908,22 @@ fn focus_playable_encounter(world: &mut World) {
     world
         .resource_mut::<crate::toolbar::ToolbarState>()
         .activate(crate::toolbar::ToolbarContext::FormationSelection);
+    if world
+        .get_resource::<V3PlayablePresentation>()
+        .is_some_and(|cache| cache.0.is_some())
+        && let Some(source) = world
+            .resource::<SimulationResource>()
+            .state()
+            .front_line_order_for_formation(formation)
+            .map(ech_sim::FrontLineOrder::id)
+    {
+        world
+            .resource_mut::<crate::frontline::FrontLineToolState>()
+            .select_order(Some(source));
+        world
+            .resource_mut::<crate::toolbar::ToolbarState>()
+            .activate(crate::toolbar::ToolbarContext::FrontLineSelection);
+    }
     world.resource_mut::<crate::camera::CameraFocusRequest>().0 =
         Some(Vec3::new(ground.x, height, ground.y));
 }
@@ -986,9 +1088,15 @@ fn rebuild_ui(world: &mut World) {
             world.resource::<SimulationResource>(),
         ))
     } else {
-        (active == Some(Scenario::ItalyEncounter)).then(|| {
-            playable_encounter_status(world.resource::<SimulationResource>().state(), false)
-        })
+        active
+            .filter(|choice| choice.is_playable_encounter())
+            .map(|_| {
+                named_playable_status(
+                    world.resource::<SimulationResource>().state(),
+                    world.get_resource::<V3PlayablePresentation>(),
+                    false,
+                )
+            })
     };
     let camera = world
         .query_filtered::<(Entity, &mut Camera), With<MenuCamera>>()
@@ -1010,7 +1118,7 @@ fn rebuild_ui(world: &mut World) {
     if playing {
         if matches!(
             active,
-            Some(Scenario::ItalyEncounter | Scenario::ItalyObjectives)
+            Some(Scenario::ItalyEncounter | Scenario::ItalyV3Playable | Scenario::ItalyObjectives)
         ) {
             node.left = px(400);
         } else {
@@ -1069,7 +1177,11 @@ fn rebuild_ui(world: &mut World) {
                         if playing
                             && matches!(
                                 active,
-                                Some(Scenario::ItalyEncounter | Scenario::ItalyObjectives)
+                                Some(
+                                    Scenario::ItalyEncounter
+                                        | Scenario::ItalyV3Playable
+                                        | Scenario::ItalyObjectives
+                                )
                             )
                         {
                             296
@@ -1111,6 +1223,7 @@ fn rebuild_ui(world: &mut World) {
             buttons.push(("Northern Italy V2 - Frontline objective demo\nSide A authors Hold and Capture and Hold operations".into(), Action::Start(Scenario::ItalyObjectives)));
             buttons.push(("Northern Italy V2 - Objective encounter\nSide A defends an objective against a recurring commander".into(), Action::Start(Scenario::ItalyEncounter)));
             buttons.push(("Northern Italy V3\nExperimental urban preset · city and lake names\nHybrid terrain + rivers · population: 2020 unscaled".to_owned(),Action::Start(Scenario::ItalyV3)));
+            buttons.push(("Northern Italy V3 - Piacenza encounter\nSide A defends Piacenza against the recurring Side B opponent\nScenario v1 · map v3 · external package required".into(), Action::Start(Scenario::ItalyV3Playable)));
             buttons.push(("Quit".into(), Action::Quit));
             buttons.insert(0, ("Load Game".into(), Action::Load));
             buttons.insert(buttons.len() - 1, (
@@ -1146,7 +1259,11 @@ fn rebuild_ui(world: &mut World) {
                 buttons.push((
                     if matches!(
                         active,
-                        Some(Scenario::ItalyEncounter | Scenario::ItalyObjectives)
+                        Some(
+                            Scenario::ItalyEncounter
+                                | Scenario::ItalyV3Playable
+                                | Scenario::ItalyObjectives
+                        )
                     ) {
                         "Restart encounter"
                     } else {
@@ -1192,7 +1309,11 @@ fn rebuild_ui(world: &mut World) {
                         if playing
                             && matches!(
                                 active,
-                                Some(Scenario::ItalyEncounter | Scenario::ItalyObjectives)
+                                Some(
+                                    Scenario::ItalyEncounter
+                                        | Scenario::ItalyV3Playable
+                                        | Scenario::ItalyObjectives
+                                )
                             )
                         {
                             296.0
@@ -1503,6 +1624,87 @@ mod tests {
     }
 
     #[test]
+    fn v3_playable_choice_and_restart_preserve_old_scenario_routes() {
+        assert_eq!(
+            imported_choice(Some("italy-v3-playable")),
+            Some(Scenario::ItalyV3Playable)
+        );
+        assert_eq!(Scenario::ItalyV3Playable.slug(), "italy-v3-playable-v1");
+        assert!(scenario_from_slug("italy-v3-playable").is_err());
+        assert_eq!(
+            scenario_from_slug("italy-v3-playable-v1"),
+            Ok(Scenario::ItalyV3Playable)
+        );
+        assert!(Scenario::ItalyV3Playable.is_v3());
+        assert!(Scenario::ItalyV3Playable.is_encounter());
+        assert_eq!(Scenario::ItalyEncounter.slug(), "italy-encounter");
+        assert_eq!(Scenario::ItalyV3.slug(), "italy-v3");
+        let mut app = App::new();
+        app.insert_resource(Session {
+            phase: Phase::Playing,
+            error: None,
+            dirty: false,
+            direct: false,
+            active: Some(Scenario::ItalyV3Playable),
+        });
+        restart_encounter(app.world_mut());
+        assert_eq!(
+            app.world().resource::<Session>().phase,
+            Phase::Loading(Scenario::ItalyV3Playable, 0)
+        );
+    }
+
+    #[test]
+    fn v3_playable_loading_never_substitutes_v2_or_missing_assets() {
+        let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/scenarios/northern_italy");
+        assert!(
+            load_scenario_from(Scenario::ItalyV3Playable, &directory)
+                .err()
+                .is_some_and(|e| e.contains("not a validated Northern Italy V3"))
+        );
+        assert!(
+            load_scenario_from(Scenario::ItalyV3Playable, &directory.join("missing-v3")).is_err()
+        );
+    }
+
+    #[test]
+    #[ignore = "requires the existing external Northern Italy V3 package; run explicitly"]
+    fn v3_playable_external_package_hud_cache_and_exact_restart() {
+        let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../map-generation/output/northern-italy-v3");
+        let (simulation, imported) =
+            load_scenario_from(Scenario::ItalyV3Playable, &directory).unwrap();
+        let (restart, _) = load_scenario_from(Scenario::ItalyV3Playable, &directory).unwrap();
+        assert_eq!(simulation.state(), restart.state());
+        assert_eq!(simulation.player_faction(), Some(ech_sim::FactionId::SideA));
+        let mut app = App::new();
+        app.insert_resource(simulation)
+            .insert_resource(ImportedTerrain(imported));
+        let before = app.world().resource::<SimulationResource>().state().clone();
+        cache_v3_playable_presentation(app.world_mut(), Scenario::ItalyV3Playable);
+        let cache = app.world().resource::<V3PlayablePresentation>();
+        let text = named_playable_status(&before, Some(cache), false);
+        for expected in [
+            "Northern Italy V3",
+            "scenario v1",
+            "Piacenza",
+            "geonames:3171058",
+            "9609489",
+            "(1, -5)",
+            "this one loaded cell",
+        ] {
+            assert!(text.contains(expected), "missing {expected}: {text}");
+        }
+        assert!(!text.contains("Prepare"));
+        assert!(!text.contains("CommanderObservation"));
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
+    }
+
+    #[test]
     fn defensive_encounter_choices_use_v3_without_fallback() {
         for case in DefensiveEncounterCase::ALL {
             let choice =
@@ -1584,7 +1786,12 @@ mod tests {
             .iter(app.world())
             .copied()
             .collect::<Vec<_>>();
-        for scenario in [Scenario::Original, Scenario::Italy, Scenario::ItalyV3] {
+        for scenario in [
+            Scenario::Original,
+            Scenario::Italy,
+            Scenario::ItalyV3,
+            Scenario::ItalyV3Playable,
+        ] {
             assert_eq!(
                 actions
                     .iter()

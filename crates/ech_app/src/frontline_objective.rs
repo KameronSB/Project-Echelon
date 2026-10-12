@@ -645,16 +645,30 @@ fn keyboard(
     }
 }
 
-fn target_description(imported: &crate::session::ImportedTerrain, target: MicroHexCoord) -> String {
+fn target_description(
+    imported: &crate::session::ImportedTerrain,
+    target: MicroHexCoord,
+    named: Option<&ech_sim::NamedObjectiveBinding>,
+) -> String {
     let mut text = format!("Microhex ({},{})", target.q(), target.r());
     if let Some(data) = &imported.0
         && let Some(cell) = data.cells.get(&target)
     {
         text.push_str(&format!("\nLoaded global ID {}", cell.global_id));
-        if let Some(places) = data
-            .candidate_data
-            .as_ref()
-            .and_then(|data| data.places.as_ref())
+        let named = named.filter(|binding| {
+            binding.target == target && binding.target_global_id == cell.global_id
+        });
+        if let Some(binding) = named {
+            text.push_str(&format!(
+                "\nNamed target: {} [{}]",
+                binding.name, binding.place_id
+            ));
+        }
+        if named.is_none()
+            && let Some(places) = data
+                .candidate_data
+                .as_ref()
+                .and_then(|data| data.places.as_ref())
         {
             if let Some(place) = places.city_for_cell(cell.global_id) {
                 text.push_str(&format!("\n{} [{}]", place.name, place.id));
@@ -670,6 +684,7 @@ fn target_description(imported: &crate::session::ImportedTerrain, target: MicroH
 fn maintain(
     simulation: Res<SimulationResource>,
     imported: Res<crate::session::ImportedTerrain>,
+    named: Option<Res<crate::session::V3PlayablePresentation>>,
     outcome: Res<CommandOutcome>,
     mut tool: ResMut<ObjectiveTool>,
     mut map_tool: ResMut<ActiveMapTool>,
@@ -743,7 +758,14 @@ fn maintain(
             .as_ref()
             .is_none_or(|(cached, _)| *cached != target)
         {
-            tool.target_metadata = Some((target, target_description(&imported, target)));
+            tool.target_metadata = Some((
+                target,
+                target_description(
+                    &imported,
+                    target,
+                    named.as_deref().and_then(|cache| cache.0.as_ref()),
+                ),
+            ));
         }
         if let Some((_, metadata)) = &tool.target_metadata {
             text.push_str(metadata);
@@ -1216,6 +1238,28 @@ fn render_marker(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires the existing external Northern Italy V3 package; run explicitly"]
+    fn v3_playable_objective_inspector_uses_exact_named_binding_only() {
+        let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../map-generation/output/northern-italy-v3");
+        let imported = ech_core::imported_map::ImportedMap::load(&directory).unwrap();
+        let binding = ech_sim::v3_playable_objective(&imported).unwrap();
+        let terrain = crate::session::ImportedTerrain(Some(imported));
+        let exact = target_description(&terrain, binding.target, Some(&binding));
+        assert!(exact.contains("Microhex (1,-5)"));
+        assert!(exact.contains("Loaded global ID 9609489"));
+        assert!(exact.contains("Named target: Piacenza [geonames:3171058]"));
+        assert!(exact.contains("Exact scope: this one loaded cell."));
+        let nearby = target_description(
+            &terrain,
+            ech_sim::V3_PLAYABLE_CAPTURE_TARGET,
+            Some(&binding),
+        );
+        assert!(!nearby.contains("Named target: Piacenza"));
+        assert!(nearby.contains("Exact scope: this one loaded cell."));
+    }
 
     fn fixture() -> ech_sim::ObjectiveEncounter {
         ech_sim::build_objective_encounter(

@@ -15,6 +15,10 @@ const MAX_DURATION: Duration = Duration::from_secs(60);
 
 pub(crate) struct TimingCapturePlugin;
 
+/// Opt-in evidence routes publish exit only after their final observed frame.
+#[derive(SystemSet, Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(crate) struct ProbeFrameComplete;
+
 impl Plugin for TimingCapturePlugin {
     fn build(&self, app: &mut App) {
         let Some(directory) = std::env::var_os("ECH_TIMING_CAPTURE") else {
@@ -37,7 +41,7 @@ impl Plugin for TimingCapturePlugin {
                 .after(TimeSystems)
                 .run_if(crate::session::playing),
         )
-        .add_systems(Last, end_frame);
+        .add_systems(Last, end_frame.after(ProbeFrameComplete));
         eprintln!("Timing capture enabled: F11 starts/stops a buffered capture (maximum 60 s).");
     }
 }
@@ -202,6 +206,10 @@ fn end_frame(world: &mut World) {
             || capture
                 .started
                 .is_some_and(|started| started.elapsed() >= MAX_DURATION)
+            || (capture.started.is_some()
+                && world
+                    .get_resource::<Messages<bevy::app::AppExit>>()
+                    .is_some_and(|messages| !messages.is_empty()))
         {
             finish(world, &mut capture);
         }

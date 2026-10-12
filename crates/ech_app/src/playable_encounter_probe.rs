@@ -46,10 +46,13 @@ pub(crate) fn install(app: &mut App, directory: PathBuf) {
     })
     .insert_resource(bevy::winit::WinitSettings::continuous())
     .add_systems(PreUpdate, input.after(bevy::input::InputSystems).before(bevy::ui::UiSystems::Focus).before(crate::ui_theme::route_ui_input))
-    .add_systems(Last, route);
+    .add_systems(Last, route.in_set(crate::timing_capture::ProbeFrameComplete));
 }
 
 fn button_point(world: &mut World, entity: Entity) -> Option<Vec2> {
+    if !crate::hud_probe::rendered_entity(world, entity) {
+        return None;
+    }
     let scale =
         world.query::<&Window>().single(world).ok()?.scale_factor() * world.resource::<UiScale>().0;
     let node = world.get::<ComputedNode>(entity)?;
@@ -63,7 +66,14 @@ fn input(world: &mut World) {
     world.resource_mut::<ButtonInput<KeyCode>>().reset_all();
     world.resource_mut::<ButtonInput<MouseButton>>().reset_all();
     let probe = world.resource::<Probe>();
-    let (stage, offset) = (probe.stage, probe.frame.saturating_sub(probe.stage_frame));
+    let stage = probe.stage;
+    let offset = probe.frame.saturating_sub(probe.stage_frame);
+    // The accepted HUD puts restart in Menu. Wait for its ordinary layout.
+    let offset = if stage == 6 {
+        offset.saturating_sub(20)
+    } else {
+        offset
+    };
     let active = matches!(stage, 2 | 3 | 6) && (8..=10).contains(&offset);
     if active && offset == 8 {
         let entity = if stage == 6 {
@@ -238,13 +248,16 @@ fn route(world: &mut World) {
                 stage(world, 6);
             }
         }
-        6 if elapsed < 8 => {
+        6 if elapsed == 1 => {
+            assert!(crate::hud_probe::click_hud_button(world, "Menu"));
+        }
+        6 if elapsed < 28 => {
             assert_eq!(
                 Some(world.resource::<SimulationResource>().state()),
                 world.resource::<Probe>().terminal.as_ref()
             );
         }
-        6 if tick == 0 && elapsed >= 12 => {
+        6 if tick == 0 && elapsed >= 32 => {
             assert!(world.resource::<ClockControl>().is_paused());
             assert!(world.resource::<CommandQueue>().is_empty());
             assert_eq!(

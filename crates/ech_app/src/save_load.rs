@@ -60,7 +60,12 @@ impl Plugin for SaveLoadPlugin {
                     phase: 0,
                     checkpoint: None,
                 })
-                .add_systems(Last, native_probe.after(rebuild_ui));
+                .add_systems(
+                    Last,
+                    native_probe
+                        .after(rebuild_ui)
+                        .in_set(crate::timing_capture::ProbeFrameComplete),
+                );
         }
     }
 }
@@ -165,13 +170,26 @@ fn native_probe(world: &mut World) {
                 probe_clock(world, crate::clock::ClockButtonAction::PauseToggle);
                 world.resource_mut::<NativeProbe>().phase = 1;
             }
-            1 if world
-                .resource::<SimulationResource>()
-                .clock()
-                .elapsed()
-                .value()
-                >= 50 =>
+            1 if if session::active_scenario(world) == Some(Scenario::ItalyV3Playable) {
+                world
+                    .resource::<SimulationResource>()
+                    .state()
+                    .combats()
+                    .any(|combat| combat.status() == ech_sim::CombatStatus::Active)
+            } else {
+                world
+                    .resource::<SimulationResource>()
+                    .clock()
+                    .elapsed()
+                    .value()
+                    >= 50
+            } =>
             {
+                if session::active_scenario(world) == Some(Scenario::ItalyV3Playable) {
+                    // Actual contact, not a guessed timestamp. Normal Pause keeps
+                    // the complete combat boundary stable while the dialog lays out.
+                    probe_clock(world, crate::clock::ClockButtonAction::PauseToggle);
+                }
                 assert!(
                     crate::hud_probe::click_hud_button(world, "Menu"),
                     "visible HUD Menu"
@@ -188,6 +206,14 @@ fn native_probe(world: &mut World) {
             }
             2 if frame >= 20 => {
                 let checkpoint = world.resource::<SimulationResource>().state().clone();
+                if session::active_scenario(world) == Some(Scenario::ItalyV3Playable) {
+                    assert!(
+                        checkpoint
+                            .combats()
+                            .any(|combat| { combat.status() == ech_sim::CombatStatus::Active }),
+                        "V3 native save is taken during ordinary combat"
+                    );
+                }
                 world.resource_mut::<NativeProbe>().checkpoint = Some(checkpoint);
                 probe_capture(world, "01-save-dialog");
                 probe_click(world, |action| matches!(action, Action::Save));
@@ -219,6 +245,23 @@ fn native_probe(world: &mut World) {
                     format!("{}\n{}\n", checkpoint.clock().elapsed().value(), digest),
                 )
                 .expect("cross-process checkpoint evidence");
+                let identity = world
+                    .resource::<SaveLoad>()
+                    .identity
+                    .as_ref()
+                    .expect("native scenario identity")
+                    .as_ref()
+                    .expect("valid identity");
+                std::fs::write(
+                    probe_directory().join("save-identity.txt"),
+                    format!(
+                        "scenario={}\nmap_fingerprint={}\ncontent_fingerprint={}\n",
+                        identity.scenario.slug(),
+                        identity.map_fingerprint,
+                        identity.content_fingerprint
+                    ),
+                )
+                .expect("native immutable scenario identity evidence");
                 world.resource_mut::<NativeProbe>().phase = 4;
                 world.resource_mut::<NativeProbe>().frame = 0;
             }
@@ -471,7 +514,7 @@ pub(crate) fn cache_identity(world: &mut World, choice: Scenario) {
             map_fingerprint: ech_sim::map_fingerprint(
                 world.resource::<SimulationResource>().state().map(),
             ),
-            content_fingerprint: save_files::content_fingerprint(directory.as_deref())?,
+            content_fingerprint: scenario_content_fingerprint(choice, directory.as_deref())?,
         })
     });
     world.resource_mut::<SaveLoad>().identity = Some(result);
@@ -742,14 +785,36 @@ fn start_load(world: &mut World) {
     });
 }
 
+/// Preserve every existing v1 identity; only the separately named V3 encounter
+/// adds its versioned configuration to the immutable asset/rule digest.
+fn scenario_content_fingerprint(
+    choice: Scenario,
+    directory: Option<&std::path::Path>,
+) -> Result<String, String> {
+    let assets = save_files::content_fingerprint(directory)?;
+    if choice != Scenario::ItalyV3Playable {
+        return Ok(assets);
+    }
+    let mut hash = blake3::Hasher::new();
+    hash.update(b"ech-v3-playable-integration-v1\0");
+    hash.update(assets.as_bytes());
+    hash.update(ech_sim::V3_PLAYABLE_SCENARIO_ID.as_bytes());
+    hash.update(ech_sim::V3_PLAYABLE_PLACE_ID.as_bytes());
+    hash.update(&ech_sim::V3_PLAYABLE_TARGET_GLOBAL_ID.to_le_bytes());
+    hash.update(&ech_sim::V3_PLAYABLE_MAP_VERSION.to_le_bytes());
+    hash.update(&ech_sim::V3_PLAYABLE_SCENARIO_VERSION.to_le_bytes());
+    Ok(hash.finalize().to_hex().to_string())
+}
+
 fn load_candidate(path: &std::path::Path) -> Result<LoadedSession, String> {
     let started = Instant::now();
     let (metadata, snapshot) = save_files::read_save(path)?;
     let choice = session::scenario_from_slug(&metadata.scenario)?;
     let expected_player = match choice {
-        Scenario::ItalyEncounter | Scenario::ItalyObjectives | Scenario::ItalyV3Defence(_) => {
-            Some(ech_sim::FactionId::SideA)
-        }
+        Scenario::ItalyEncounter
+        | Scenario::ItalyObjectives
+        | Scenario::ItalyV3Playable
+        | Scenario::ItalyV3Defence(_) => Some(ech_sim::FactionId::SideA),
         _ => None,
     };
     if metadata.player_faction != expected_player {
@@ -759,7 +824,7 @@ fn load_candidate(path: &std::path::Path) -> Result<LoadedSession, String> {
         return Err("Saved objective-demo context does not match its scenario".into());
     }
     let expected_directory = session::asset_directory(choice)?;
-    let content_before = save_files::content_fingerprint(expected_directory.as_deref())?;
+    let content_before = scenario_content_fingerprint(choice, expected_directory.as_deref())?;
     if content_before != metadata.content_fingerprint {
         return Err("Content fingerprint mismatch; restore the exact saved scenario assets".into());
     }
@@ -767,11 +832,14 @@ fn load_candidate(path: &std::path::Path) -> Result<LoadedSession, String> {
     if ech_sim::map_fingerprint(&map) != metadata.map_fingerprint {
         return Err("Map fingerprint mismatch; restore the exact saved map assets".into());
     }
-    if save_files::content_fingerprint(directory.as_deref())? != content_before {
+    if scenario_content_fingerprint(choice, directory.as_deref())? != content_before {
         return Err("Content fingerprint mismatch; restore the exact saved scenario assets".into());
     }
     let state = snapshot.restore(map).map_err(|error| error.to_string())?;
     validate_demo_context(&metadata, &state)?;
+    if choice == Scenario::ItalyV3Playable {
+        validate_v3_playable_context(&state, imported.as_ref())?;
+    }
     let tick = state.clock().elapsed().value();
     let mut simulation = match metadata.player_faction {
         Some(faction) => SimulationResource::for_player(state, faction),
@@ -797,6 +865,34 @@ fn load_candidate(path: &std::path::Path) -> Result<LoadedSession, String> {
         name: metadata.name,
         load_ms: started.elapsed().as_secs_f64() * 1000.0,
     })
+}
+
+fn validate_v3_playable_context(
+    state: &ech_sim::GameState,
+    imported: Option<&ech_core::imported_map::ImportedMap>,
+) -> Result<(), String> {
+    let imported = imported.ok_or("V3 playable save requires its exact imported map package")?;
+    let objective = ech_sim::v3_playable_objective(imported)?;
+    let encounter = state
+        .playable_encounter()
+        .ok_or("V3 playable save has no retained encounter authority")?;
+    if encounter.rules.objective != objective.target
+        || encounter.rules.hold_ticks == 0
+        || encounter.rules.deadline_ticks == 0
+        || encounter.player_formation != ech_sim::V3_PLAYABLE_PLAYER
+        || encounter.opponent_formation != ech_sim::V3_PLAYABLE_OPPONENT
+        || !state
+            .oob()
+            .formation(encounter.player_formation)
+            .is_some_and(|f| f.faction() == ech_sim::FactionId::SideA)
+        || !state
+            .oob()
+            .formation(encounter.opponent_formation)
+            .is_some_and(|f| f.faction() == ech_sim::FactionId::SideB)
+    {
+        return Err("V3 playable saved encounter does not match its named target/actors".into());
+    }
+    Ok(())
 }
 
 fn validate_demo_context(
@@ -1188,6 +1284,81 @@ mod tests {
             .init_resource::<crate::ui_theme::UiInputCapture>();
         cache_identity(app.world_mut(), Scenario::Original);
         app
+    }
+
+    #[test]
+    fn v3_playable_identity_keeps_existing_v1_scenario_fingerprints() {
+        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/scenarios/northern_italy");
+        let old = save_files::content_fingerprint(Some(&assets)).unwrap();
+        for choice in [
+            Scenario::Italy,
+            Scenario::ItalyEncounter,
+            Scenario::ItalyObjectives,
+        ] {
+            assert_eq!(
+                scenario_content_fingerprint(choice, Some(&assets)).unwrap(),
+                old
+            );
+        }
+        assert_ne!(
+            scenario_content_fingerprint(Scenario::ItalyV3Playable, Some(&assets)).unwrap(),
+            old
+        );
+        assert_eq!(ech_sim::SAVE_FORMAT_VERSION, 1);
+    }
+
+    #[test]
+    #[ignore = "requires the unchanged external Northern Italy V3 package"]
+    fn v3_playable_restore_validates_scenario_identity_and_named_target() {
+        let choice = Scenario::ItalyV3Playable;
+        let directory = session::asset_directory(choice).unwrap().unwrap();
+        let imported = ech_core::imported_map::ImportedMap::load(&directory).unwrap();
+        let mut encounter =
+            ech_sim::build_v3_playable_encounter(&imported, ech_sim::v3_playable_rules()).unwrap();
+        encounter.state.advance_ticks(16);
+        let expected = FrozenSimulation::capture(&encounter.state).unwrap();
+        let metadata = SaveMetadata {
+            name: "V3 playable restored".into(),
+            scenario: choice.slug().into(),
+            map_fingerprint: ech_sim::map_fingerprint(encounter.state.map()),
+            content_fingerprint: scenario_content_fingerprint(choice, Some(&directory)).unwrap(),
+            player_faction: Some(ech_sim::FactionId::SideA),
+            objective_demo: None,
+        };
+        let scratch = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/v3-playable-integration-v1/app-save-validation");
+        std::fs::create_dir_all(&scratch).unwrap();
+        let path = scratch.join("v3-identity.echsave");
+        save_files::write_save(&path, &metadata, &expected, true).unwrap();
+        let loaded = load_candidate(&path).unwrap();
+        assert_eq!(loaded.choice, choice);
+        assert_eq!(
+            FrozenSimulation::capture(loaded.simulation.state())
+                .unwrap()
+                .canonical_bytes()
+                .unwrap(),
+            expected.canonical_bytes().unwrap()
+        );
+        let mut wrong = metadata.clone();
+        wrong.scenario = Scenario::ItalyV3.slug().into();
+        save_files::write_save(&path, &wrong, &expected, true).unwrap();
+        assert!(load_candidate(&path).err().unwrap().contains("authority"));
+        let mut wrong = metadata.clone();
+        wrong.scenario = Scenario::ItalyEncounter.slug().into();
+        save_files::write_save(&path, &wrong, &expected, true).unwrap();
+        assert!(load_candidate(&path).err().unwrap().contains("fingerprint"));
+        let mut wrong = metadata;
+        wrong.content_fingerprint = save_files::content_fingerprint(Some(&directory)).unwrap();
+        save_files::write_save(&path, &wrong, &expected, true).unwrap();
+        assert!(load_candidate(&path).err().unwrap().contains("fingerprint"));
+        let wrong_state = ech_sim::build_playable_encounter(
+            imported.map.clone(),
+            ech_sim::EncounterRules::default(),
+        )
+        .unwrap()
+        .state;
+        assert!(validate_v3_playable_context(&wrong_state, Some(&imported)).is_err());
     }
 
     #[test]

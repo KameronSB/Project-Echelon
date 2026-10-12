@@ -1,6 +1,28 @@
 use super::*;
 use ech_core::{Elevation, MicroHexTile, TerrainClass};
 
+#[test]
+fn encounter_approach_configuration_preserves_original_exact_cells() {
+    assert_eq!(
+        encounter_approaches(EncounterRules::default().objective),
+        Some([
+            MicroHexCoord::new(1, -4),
+            MicroHexCoord::new(1, -3),
+            MicroHexCoord::new(0, -2),
+        ])
+    );
+    assert_eq!(
+        encounter_approaches(crate::V3_PLAYABLE_TARGET),
+        Some([
+            MicroHexCoord::new(2, -6),
+            MicroHexCoord::new(2, -5),
+            MicroHexCoord::new(1, -4),
+        ])
+    );
+    assert_eq!(encounter_approaches(MicroHexCoord::new(i32::MAX, 0)), None);
+    assert_eq!(encounter_approaches(MicroHexCoord::new(0, i32::MIN)), None);
+}
+
 fn fixture() -> GameState {
     let mut map = MicroHexMap::new();
     for q in -9..=9 {

@@ -30,6 +30,7 @@ fn setup_objective_marker(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     font: Res<crate::oob_panel::BrowserFont>,
+    named: Option<Res<crate::session::V3PlayablePresentation>>,
 ) {
     let Some(encounter) = simulation.state().playable_encounter() else {
         return;
@@ -48,7 +49,15 @@ fn setup_objective_marker(
     });
     commands.spawn((
         ObjectiveLabel(Vec3::new(center.x, height, center.y)),
-        Text::new("OBJECTIVE"),
+        Text::new(
+            named
+                .as_deref()
+                .and_then(|cache| cache.0.as_ref())
+                .map_or_else(
+                    || "OBJECTIVE".to_owned(),
+                    |binding| format!("{} · ({}, {})", binding.name, objective.q(), objective.r()),
+                ),
+        ),
         TextFont {
             font: font.0.clone().into(),
             font_size: FontSize::Px(13.0),

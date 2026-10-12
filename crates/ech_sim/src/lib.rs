@@ -47,6 +47,8 @@ mod persistence;
 pub use persistence::*;
 mod playable_encounter;
 pub use playable_encounter::*;
+mod v3_playable;
+pub use v3_playable::*;
 mod orders;
 mod recovery;
 mod relocation;
