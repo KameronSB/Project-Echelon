@@ -34,6 +34,8 @@ mod objective_encounter;
 pub use objective_encounter::*;
 mod headquarters;
 mod movement;
+mod rivers;
+pub use rivers::{AdjacentTravelCost, RiverCrossingRules, RiverCrossings};
 mod offensive;
 pub use offensive::{
     EnemyHandlingRules, OffensiveEnemyHandling, OffensiveEnemyHandlingSummary, OffensiveLocalTask,
@@ -138,8 +140,8 @@ pub use recovery::{
     RecoveryTerritorialModifier,
 };
 pub use scenario::{
-    ProvisionalScenarioError, build_northern_italy_scenario, build_provisional_scenario,
-    install_provisional_front_lines,
+    ProvisionalScenarioError, build_northern_italy_river_scenario, build_northern_italy_scenario,
+    build_provisional_scenario, install_provisional_front_lines,
 };
 pub use state::{
     CombatIndexInvariantError, DestinationIntentIndexInvariantError, GameState,

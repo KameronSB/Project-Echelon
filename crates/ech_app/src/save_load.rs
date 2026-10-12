@@ -520,6 +520,21 @@ pub(crate) fn cache_identity(world: &mut World, choice: Scenario) {
     world.resource_mut::<SaveLoad>().identity = Some(result);
 }
 
+#[cfg(test)]
+pub(crate) fn cached_identity_for_test(world: &World) -> Option<(Scenario, String, String)> {
+    let identity = world
+        .get_resource::<SaveLoad>()?
+        .identity
+        .as_ref()?
+        .as_ref()
+        .ok()?;
+    Some((
+        identity.scenario,
+        identity.map_fingerprint.clone(),
+        identity.content_fingerprint.clone(),
+    ))
+}
+
 pub(crate) fn open_save(world: &mut World) {
     let Some(mut saves) = world.get_resource_mut::<SaveLoad>() else {
         return;
@@ -785,13 +800,28 @@ fn start_load(world: &mut World) {
     });
 }
 
-/// Preserve every existing v1 identity; only the separately named V3 encounter
-/// adds its versioned configuration to the immutable asset/rule digest.
+/// Preserve every existing v1 identity. Separately named V3 options add their
+/// versioned configuration to the immutable asset/rule digest.
 fn scenario_content_fingerprint(
     choice: Scenario,
     directory: Option<&std::path::Path>,
 ) -> Result<String, String> {
     let assets = save_files::content_fingerprint(directory)?;
+    if choice == Scenario::ItalyV3Rivers {
+        let rules = ech_sim::RiverCrossingRules::v1();
+        let mut hash = blake3::Hasher::new();
+        hash.update(b"ech-v3-river-crossing-integration-v1\0");
+        hash.update(assets.as_bytes());
+        hash.update(choice.slug().as_bytes());
+        hash.update(&rules.version.to_le_bytes());
+        for value in rules.movement_extra_ticks {
+            hash.update(&value.to_le_bytes());
+        }
+        for value in rules.attack_remaining_basis_points {
+            hash.update(&value.to_le_bytes());
+        }
+        return Ok(hash.finalize().to_hex().to_string());
+    }
     if choice != Scenario::ItalyV3Playable {
         return Ok(assets);
     }
@@ -810,13 +840,7 @@ fn load_candidate(path: &std::path::Path) -> Result<LoadedSession, String> {
     let started = Instant::now();
     let (metadata, snapshot) = save_files::read_save(path)?;
     let choice = session::scenario_from_slug(&metadata.scenario)?;
-    let expected_player = match choice {
-        Scenario::ItalyEncounter
-        | Scenario::ItalyObjectives
-        | Scenario::ItalyV3Playable
-        | Scenario::ItalyV3Defence(_) => Some(ech_sim::FactionId::SideA),
-        _ => None,
-    };
+    let expected_player = crate::scenario_catalogue::definition(choice).player;
     if metadata.player_faction != expected_player {
         return Err("Saved player authority does not match its scenario".into());
     }
@@ -835,7 +859,20 @@ fn load_candidate(path: &std::path::Path) -> Result<LoadedSession, String> {
     if scenario_content_fingerprint(choice, directory.as_deref())? != content_before {
         return Err("Content fingerprint mismatch; restore the exact saved scenario assets".into());
     }
-    let state = snapshot.restore(map).map_err(|error| error.to_string())?;
+    let state = if choice == Scenario::ItalyV3Rivers {
+        let imported = imported
+            .as_ref()
+            .ok_or("River crossing saves require their V3 imported map")?;
+        let crossings = ech_sim::RiverCrossings::from_imported(
+            &imported.rivers,
+            &map,
+            ech_sim::RiverCrossingRules::v1(),
+        )?;
+        snapshot.restore_with_rivers(map, crossings)
+    } else {
+        snapshot.restore(map)
+    }
+    .map_err(|error| error.to_string())?;
     validate_demo_context(&metadata, &state)?;
     if choice == Scenario::ItalyV3Playable {
         validate_v3_playable_context(&state, imported.as_ref())?;
@@ -1305,7 +1342,197 @@ mod tests {
             scenario_content_fingerprint(Scenario::ItalyV3Playable, Some(&assets)).unwrap(),
             old
         );
+        assert_ne!(
+            scenario_content_fingerprint(Scenario::ItalyV3Rivers, Some(&assets)).unwrap(),
+            old
+        );
         assert_eq!(ech_sim::SAVE_FORMAT_VERSION, 1);
+    }
+
+    #[test]
+    #[ignore = "fresh-process helper, invoked by the river V3 continuation test"]
+    fn river_crossing_v3_fresh_process_worker() {
+        let Some(path) = std::env::var_os("ECH_RIVER_CONTINUATION_SAVE") else {
+            // Explicit broad --ignored filters also discover this helper. The
+            // parent continuation test supplies its fresh-process inputs.
+            return;
+        };
+        let output = std::env::var_os("ECH_RIVER_CONTINUATION_OUTPUT").expect("worker output");
+        let loaded = load_candidate(std::path::Path::new(&path)).unwrap();
+        assert_eq!(loaded.choice, Scenario::ItalyV3Rivers);
+        assert!(loaded.simulation.state().river_crossings().enabled());
+        let mut simulation = loaded.simulation;
+        for _ in 0..48 {
+            simulation.advance_one_tick();
+        }
+        std::fs::write(
+            output,
+            FrozenSimulation::capture(simulation.state())
+                .unwrap()
+                .canonical_bytes()
+                .unwrap(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires the unchanged external Northern Italy V3 package; run explicitly"]
+    fn river_crossing_v3_save_mid_crossing_fresh_process_continuation() {
+        use ech_core::imported_rivers::RiverPresence;
+        use ech_sim::{CommandResult, GameCommand, RoutePlan, TravelTicks};
+        let choice = Scenario::ItalyV3Rivers;
+        let directory = session::asset_directory(choice).unwrap().unwrap();
+        let imported = ech_core::imported_map::ImportedMap::load(&directory).unwrap();
+        assert_eq!(
+            ech_sim::map_fingerprint(&imported.map),
+            "28306f2d83c47a9ab193acf2055df9c1c402de420f6ee7be18ada8279c4b7f95"
+        );
+        assert_eq!(
+            scenario_content_fingerprint(Scenario::ItalyV3Playable, Some(&directory)).unwrap(),
+            "69c5bfe4fcce0d44624a929cbe1155456fd55043c739a803ec5009b97c92047f"
+        );
+        let rivers = ech_sim::RiverCrossings::from_imported(
+            &imported.rivers,
+            &imported.map,
+            ech_sim::RiverCrossingRules::v1(),
+        )
+        .unwrap();
+        let mut state =
+            ech_sim::build_northern_italy_river_scenario(imported.map.clone(), rivers).unwrap();
+        let mut candidates = Vec::new();
+        for unit in state
+            .units()
+            .filter(|unit| unit.role() == ech_sim::UnitRole::Battalion)
+        {
+            for tile in state.map().iter().filter(|tile| {
+                tile.is_traversable() && unit.position().distance_to(tile.coordinate()) <= 6
+            }) {
+                candidates.push((
+                    unit.position().distance_to(tile.coordinate()),
+                    unit.id(),
+                    tile.coordinate(),
+                ));
+            }
+        }
+        candidates.sort_unstable();
+        let (unit_id, destination) = candidates
+            .into_iter()
+            .find_map(|(_, unit_id, destination)| {
+                let RoutePlan::Found(route) =
+                    ech_sim::plan_route(&state, unit_id, destination, TravelTicks::new(120))
+                        .ok()?
+                else {
+                    return None;
+                };
+                route
+                    .path()
+                    .windows(2)
+                    .any(|pair| {
+                        matches!(
+                            state.river_crossings().presence(pair[0], pair[1]),
+                            RiverPresence::Present { .. }
+                        )
+                    })
+                    .then_some((unit_id, destination))
+            })
+            .expect("existing V3 roster has a legal ordinary route through a resolved river side");
+        assert!(matches!(
+            state.apply_command(&GameCommand::ReplaceMovementPlan {
+                unit_id,
+                destination
+            }),
+            CommandResult::MovementPlanReplaced { .. }
+        ));
+        let mut crossing = None;
+        for _ in 0..120 {
+            state.advance_one_tick();
+            if let Some(leg) = state.order(unit_id).and_then(|plan| plan.active_route())
+                && let Some(next) = leg.next_coordinate()
+                && leg.ticks_remaining_on_edge() > TravelTicks::ZERO
+                && matches!(
+                    state
+                        .river_crossings()
+                        .presence(leg.current_coordinate(), next),
+                    RiverPresence::Present { .. }
+                )
+            {
+                crossing = Some((
+                    leg.current_coordinate(),
+                    next,
+                    leg.ticks_remaining_on_edge(),
+                ));
+                break;
+            }
+        }
+        let crossing = crossing.expect("ordinary executor enters the crossing before snapshot");
+        let snapshot = FrozenSimulation::capture(&state).unwrap();
+        let metadata = SaveMetadata {
+            name: "V3 river continuation".into(),
+            scenario: choice.slug().into(),
+            map_fingerprint: ech_sim::map_fingerprint(state.map()),
+            content_fingerprint: scenario_content_fingerprint(choice, Some(&directory)).unwrap(),
+            player_faction: None,
+            objective_demo: None,
+        };
+        let scratch = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/river-crossing-v1/save-continuation");
+        std::fs::create_dir_all(&scratch).unwrap();
+        let path = scratch.join("mid-crossing.echsave");
+        let output = scratch.join("fresh-process.canonical");
+        save_files::write_save(&path, &metadata, &snapshot, true).unwrap();
+        let encoded = std::fs::read(&path).unwrap();
+        assert_eq!(
+            &encoded[8..12],
+            &ech_sim::RIVER_SAVE_FORMAT_VERSION.to_le_bytes()
+        );
+        let loaded = load_candidate(&path).unwrap();
+        assert_eq!(
+            FrozenSimulation::capture(loaded.simulation.state())
+                .unwrap()
+                .canonical_bytes()
+                .unwrap(),
+            snapshot.canonical_bytes().unwrap()
+        );
+        for _ in 0..48 {
+            state.advance_one_tick();
+        }
+        let expected = FrozenSimulation::capture(&state)
+            .unwrap()
+            .canonical_bytes()
+            .unwrap();
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "--nocapture",
+                "save_load::tests::river_crossing_v3_fresh_process_worker",
+            ])
+            .env("ECH_RIVER_CONTINUATION_SAVE", &path)
+            .env("ECH_RIVER_CONTINUATION_OUTPUT", &output)
+            .output()
+            .unwrap();
+        assert!(
+            child.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&child.stdout),
+            String::from_utf8_lossy(&child.stderr)
+        );
+        assert_eq!(std::fs::read(&output).unwrap(), expected);
+        let mut legacy = metadata;
+        legacy.scenario = Scenario::ItalyV3.slug().into();
+        legacy.content_fingerprint =
+            scenario_content_fingerprint(Scenario::ItalyV3, Some(&directory)).unwrap();
+        save_files::write_save(&path, &legacy, &snapshot, true).unwrap();
+        assert!(
+            load_candidate(&path).is_err(),
+            "river-on snapshot cannot become a legacy river-off save"
+        );
+        eprintln!(
+            "V3 river continuation: unit {unit_id:?}, destination {destination:?}, crossing {crossing:?}, saved tick {}, map {}, content {}",
+            state.clock().elapsed().value() - 48,
+            legacy.map_fingerprint,
+            scenario_content_fingerprint(choice, Some(&directory)).unwrap()
+        );
     }
 
     #[test]

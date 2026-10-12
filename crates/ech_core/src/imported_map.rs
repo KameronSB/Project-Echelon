@@ -10,6 +10,38 @@ use std::{
     path::Path,
 };
 
+/// Cheap package identity for a scenario catalogue. This proves declared
+/// versions only; `ImportedMap::load` still validates the complete map on Start.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ImportedPackageIdentity {
+    pub map_format: String,
+    pub map_version: u64,
+    pub candidate_schema_version: Option<u64>,
+    pub candidate_scenario_version: Option<u64>,
+}
+
+impl ImportedPackageIdentity {
+    pub fn read(directory: &Path) -> Result<Self, String> {
+        use std::io::Read;
+        let file = std::fs::File::open(directory.join("northern_italy_metadata.json"))
+            .map_err(|error| format!("Required map metadata unavailable: {error}"))?;
+        let mut bytes = Vec::new();
+        file.take(256 * 1024 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|error| format!("Cannot read map metadata: {error}"))?;
+        if bytes.len() > 256 * 1024 {
+            return Err("Map metadata exceeds the catalogue's 256 KiB limit".into());
+        }
+        let value: Value = serde_json::from_slice(&bytes)
+            .map_err(|error| format!("Invalid map metadata: {error}"))?;
+        Ok(Self {
+            map_format: value["format"].as_str().ok_or("Missing map format")?.into(),
+            map_version: value["version"].as_u64().ok_or("Missing map version")?,
+            candidate_schema_version: value["candidate"]["schema_version"].as_u64(),
+            candidate_scenario_version: value["candidate"]["scenario_version"].as_u64(),
+        })
+    }
+}
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LandCover {
     Built,

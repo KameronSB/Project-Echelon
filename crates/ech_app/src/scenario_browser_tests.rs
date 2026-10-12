@@ -1,0 +1,373 @@
+//! Browser interaction tests use retained Bevy widgets, not OS pointer gestures.
+use super::*;
+use ech_sim::{CommandResult, FactionId, FormationId, GameCommand, UnitId};
+
+fn fixture(scenario: Scenario, simulation: SimulationResource) -> App {
+    let mut app = App::new();
+    app.insert_resource(Session {
+        phase: Phase::Playing,
+        error: None,
+        dirty: true,
+        direct: false,
+        active: Some(scenario),
+    })
+    .insert_resource(simulation)
+    .init_resource::<Resets>()
+    .init_resource::<ImportedTerrain>()
+    .init_resource::<crate::ui_theme::UiInputCapture>()
+    .init_resource::<OperationalUiTheme>()
+    .init_resource::<ScenarioCatalogue>()
+    .init_resource::<ScenarioBrowser>()
+    .init_resource::<crate::overview::Overview>()
+    .init_resource::<crate::camera::OperationalCameraSettings>()
+    .init_resource::<ButtonInput<KeyCode>>()
+    .init_resource::<ButtonInput<MouseButton>>()
+    .insert_resource(crate::oob_panel::BrowserFont(Handle::default()))
+    .init_schedule(SessionSetup);
+    app.init_session_resource::<crate::clock::ClockControl>()
+        .init_session_resource::<crate::selection::MapSelection>()
+        .init_session_resource::<crate::operational_ui::FormationSelection>()
+        .init_session_resource::<crate::simulation::CommandQueue>();
+    rebuild_ui(app.world_mut());
+    app
+}
+
+fn click(app: &mut App, action: Action) {
+    let entity = app
+        .world_mut()
+        .query::<(Entity, &Action)>()
+        .iter(app.world())
+        .find_map(|(entity, candidate)| (*candidate == action).then_some(entity))
+        .expect("rendered browser action exists");
+    app.world_mut()
+        .entity_mut(entity)
+        .insert(Interaction::Pressed);
+    interact(app.world_mut());
+    if let Ok(mut entity) = app.world_mut().get_entity_mut(entity) {
+        entity.insert(Interaction::None);
+    }
+    rebuild_ui(app.world_mut());
+}
+
+#[test]
+fn scenario_browser_back_and_replacement_cancel_preserve_selection_progress_and_pause_policy() {
+    for running in [false, true] {
+        let mut app = fixture(Scenario::Original, SimulationResource::provisional());
+        for _ in 0..9 {
+            app.world_mut()
+                .resource_mut::<SimulationResource>()
+                .advance_one_tick();
+        }
+        app.world_mut()
+            .resource_mut::<crate::selection::MapSelection>()
+            .select_unit(UnitId::new(1190), FactionId::SideA, true);
+        app.world_mut()
+            .resource_mut::<crate::operational_ui::FormationSelection>()
+            .select(FormationId::new(112));
+        if running {
+            crate::clock::apply_clock_button(
+                &mut app.world_mut().resource_mut::<crate::clock::ClockControl>(),
+                crate::clock::ClockButtonAction::PauseToggle,
+            );
+        }
+        let state = app.world().resource::<SimulationResource>().state().clone();
+        let units = app
+            .world()
+            .resource::<crate::selection::MapSelection>()
+            .units()
+            .clone();
+        let formation = app
+            .world()
+            .resource::<crate::operational_ui::FormationSelection>()
+            .selected();
+        let route_work = state.work_diagnostics();
+        click(&mut app, Action::Scenarios);
+        assert_eq!(app.world().resource::<Session>().phase, Phase::Browsing);
+        click(&mut app, Action::Group(ScenarioGroup::Sandbox));
+        click(&mut app, Action::SelectScenario(Scenario::Original));
+        click(&mut app, Action::Start(Scenario::Original));
+        assert_eq!(
+            app.world().resource::<Session>().phase,
+            Phase::Replace(Scenario::Original)
+        );
+        click(&mut app, Action::Cancel);
+        click(&mut app, Action::Back);
+        assert_eq!(app.world().resource::<Session>().phase, Phase::Playing);
+        assert_eq!(app.world().resource::<SimulationResource>().state(), &state);
+        assert_eq!(
+            app.world()
+                .resource::<SimulationResource>()
+                .state()
+                .work_diagnostics(),
+            route_work
+        );
+        assert_eq!(
+            app.world()
+                .resource::<crate::selection::MapSelection>()
+                .units(),
+            &units
+        );
+        assert_eq!(
+            app.world()
+                .resource::<crate::operational_ui::FormationSelection>()
+                .selected(),
+            formation
+        );
+        assert_eq!(
+            app.world()
+                .resource::<crate::clock::ClockControl>()
+                .is_paused(),
+            !running
+        );
+        assert!(
+            app.world()
+                .resource::<crate::simulation::CommandQueue>()
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn scenario_browser_group_visibility_and_start_admission_use_cached_metadata() {
+    let mut app = fixture(Scenario::Original, SimulationResource::provisional());
+    click(&mut app, Action::Scenarios);
+    let actions = |app: &mut App| {
+        app.world_mut()
+            .query::<&Action>()
+            .iter(app.world())
+            .copied()
+            .collect::<Vec<_>>()
+    };
+    let shown = actions(&mut app);
+    assert!(shown.contains(&Action::SelectScenario(Scenario::ItalyEncounter)));
+    assert!(shown.contains(&Action::SelectScenario(Scenario::ItalyV3Playable)));
+    assert!(!shown.contains(&Action::Group(ScenarioGroup::DeveloperLegacy)));
+    assert!(!shown.contains(&Action::Load));
+    click(&mut app, Action::ToggleDeveloper);
+    click(&mut app, Action::Group(ScenarioGroup::DeveloperLegacy));
+    assert!(actions(&mut app).contains(&Action::SelectScenario(Scenario::ItalyCandidate)));
+    click(&mut app, Action::ToggleDeveloper);
+    assert_eq!(
+        app.world().resource::<ScenarioBrowser>().group,
+        ScenarioGroup::Playable
+    );
+    click(&mut app, Action::Group(ScenarioGroup::Sandbox));
+    click(&mut app, Action::SelectScenario(Scenario::ItalyV3Rivers));
+    // Simulate a cached missing package; disabled Start and production admission
+    // both fail without touching the currently installed scenario.
+    app.world_mut()
+        .resource_mut::<ScenarioCatalogue>()
+        .0
+        .iter_mut()
+        .find(|entry| entry.definition.scenario == Scenario::ItalyV3Rivers)
+        .unwrap()
+        .availability = Err("Required asset is missing: candidate-rivers.json".into());
+    rebuild_ui(app.world_mut());
+    let before = app.world().resource::<SimulationResource>().state().clone();
+    click(&mut app, Action::Start(Scenario::ItalyV3Rivers));
+    assert_eq!(app.world().resource::<Session>().phase, Phase::Browsing);
+    assert_eq!(
+        app.world().resource::<SimulationResource>().state(),
+        &before
+    );
+    assert!(
+        app.world_mut()
+            .query::<&Text>()
+            .iter(app.world())
+            .any(|text| text.0.contains("candidate-rivers.json"))
+    );
+}
+
+#[test]
+fn scenario_browser_confirmed_switch_clears_runtime_hierarchy_and_starts_fresh_paused() {
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/scenarios/northern_italy");
+    let (mut simulation, _) = load_scenario_from(Scenario::Italy, &directory).unwrap();
+    let result = simulation
+        .apply_player_command(&GameCommand::CreateCorps {
+            issuing_faction: FactionId::SideA,
+            subordinate_formations: [112, 115, 130].map(FormationId::new).to_vec(),
+        })
+        .unwrap();
+    let CommandResult::CorpsCreation(ech_sim::CorpsCreationResult::Created { corps_id, .. }) =
+        result
+    else {
+        panic!("existing sandbox Corps sources must admit")
+    };
+    let result = simulation
+        .apply_player_command(&GameCommand::FormArmy {
+            issuing_faction: FactionId::SideA,
+            subordinate_formations: vec![corps_id, FormationId::new(140)],
+        })
+        .unwrap();
+    let CommandResult::ArmyFormation(ech_sim::ArmyFormationResult::Created { army, .. }) = result
+    else {
+        panic!("existing sandbox Army sources must admit")
+    };
+    let mut app = fixture(Scenario::Italy, simulation);
+    app.world_mut()
+        .resource_mut::<crate::operational_ui::FormationSelection>()
+        .select(army);
+    app.world_mut()
+        .resource_mut::<crate::selection::MapSelection>()
+        .select_unit(UnitId::new(1190), FactionId::SideA, true);
+    crate::clock::apply_clock_button(
+        &mut app.world_mut().resource_mut::<crate::clock::ClockControl>(),
+        crate::clock::ClockButtonAction::PauseToggle,
+    );
+    let old = app.world().resource::<SimulationResource>().state().clone();
+    click(&mut app, Action::Scenarios);
+    click(&mut app, Action::Group(ScenarioGroup::Sandbox));
+    click(&mut app, Action::SelectScenario(Scenario::Original));
+    click(&mut app, Action::Start(Scenario::Original));
+    assert_eq!(app.world().resource::<SimulationResource>().state(), &old);
+    click(&mut app, Action::Discard);
+    assert_eq!(
+        app.world().resource::<Session>().phase,
+        Phase::Loading(Scenario::Original, 0)
+    );
+    for _ in 0..3 {
+        transition(app.world_mut());
+    }
+    assert_eq!(app.world().resource::<Session>().phase, Phase::Playing);
+    assert_eq!(
+        app.world().resource::<Session>().active,
+        Some(Scenario::Original)
+    );
+    assert_eq!(
+        app.world().resource::<SimulationResource>().state(),
+        SimulationResource::provisional().state()
+    );
+    assert!(
+        app.world()
+            .resource::<SimulationResource>()
+            .state()
+            .oob()
+            .formation(army)
+            .is_none()
+    );
+    assert!(
+        app.world()
+            .resource::<SimulationResource>()
+            .state()
+            .oob()
+            .formation(corps_id)
+            .is_none()
+    );
+    assert!(
+        app.world()
+            .resource::<crate::selection::MapSelection>()
+            .units()
+            .is_empty()
+    );
+    assert!(
+        app.world()
+            .resource::<crate::operational_ui::FormationSelection>()
+            .selected()
+            .is_none()
+    );
+    assert!(
+        app.world()
+            .resource::<crate::simulation::CommandQueue>()
+            .is_empty()
+    );
+    assert!(
+        app.world()
+            .resource::<crate::clock::ClockControl>()
+            .is_paused()
+    );
+}
+
+#[test]
+fn scenario_browser_failed_replacement_keeps_current_hierarchy_and_running_control() {
+    let mut app = fixture(Scenario::Original, SimulationResource::provisional());
+    crate::clock::apply_clock_button(
+        &mut app.world_mut().resource_mut::<crate::clock::ClockControl>(),
+        crate::clock::ClockButtonAction::PauseToggle,
+    );
+    let before = app.world().resource::<SimulationResource>().state().clone();
+    finish_load(
+        app.world_mut(),
+        Scenario::ItalyV3Rivers,
+        Err("Required candidate-rivers.json is unavailable".into()),
+    );
+    rebuild_ui(app.world_mut());
+    assert_eq!(app.world().resource::<Session>().phase, Phase::Browsing);
+    assert_eq!(
+        app.world().resource::<Session>().active,
+        Some(Scenario::Original)
+    );
+    assert_eq!(
+        app.world().resource::<SimulationResource>().state(),
+        &before
+    );
+    click(&mut app, Action::Back);
+    assert!(
+        !app.world()
+            .resource::<crate::clock::ClockControl>()
+            .is_paused()
+    );
+}
+
+#[test]
+fn scenario_browser_failed_replacement_and_restart_preserve_cached_save_identity() {
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/scenarios/northern_italy");
+    for restart in [false, true] {
+        let active = Scenario::ItalyEncounter;
+        let (simulation, _) = load_scenario_from(active, &directory).unwrap();
+        let mut app = fixture(active, simulation);
+        app.init_resource::<crate::save_load::SaveLoad>();
+        crate::save_load::cache_identity(app.world_mut(), active);
+        let identity = crate::save_load::cached_identity_for_test(app.world()).unwrap();
+        let before = app.world().resource::<SimulationResource>().state().clone();
+        let replacement = if restart {
+            restart_encounter(app.world_mut());
+            active
+        } else {
+            click(&mut app, Action::Scenarios);
+            click(&mut app, Action::Group(ScenarioGroup::Sandbox));
+            click(&mut app, Action::SelectScenario(Scenario::Original));
+            click(&mut app, Action::Start(Scenario::Original));
+            click(&mut app, Action::Discard);
+            Scenario::Original
+        };
+        assert_eq!(
+            app.world().resource::<Session>().phase,
+            Phase::Loading(replacement, 0)
+        );
+        assert_eq!(
+            crate::save_load::cached_identity_for_test(app.world()),
+            Some(identity.clone())
+        );
+        finish_load(
+            app.world_mut(),
+            replacement,
+            Err("Injected selected-package validation failure".into()),
+        );
+        rebuild_ui(app.world_mut());
+        click(&mut app, Action::Back);
+        assert_eq!(app.world().resource::<Session>().phase, Phase::Playing);
+        assert_eq!(app.world().resource::<Session>().active, Some(active));
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
+        assert_eq!(
+            crate::save_load::cached_identity_for_test(app.world()),
+            Some(identity)
+        );
+        // Save's capture boundary consumes this same retained identity; opening
+        // its ordinary dialog still leaves authority unchanged after failure.
+        click(&mut app, Action::Save);
+        assert!(
+            app.world()
+                .resource::<crate::save_load::SaveLoad>()
+                .blocks_gameplay()
+        );
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
+    }
+}

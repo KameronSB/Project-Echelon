@@ -620,12 +620,25 @@ fn build_scenario_divisions(
 /// Fictional local battle on imported geography. Ownership and deployment are scenario data.
 /// The full regional split is visible; only a seven-edge sector receives formation orders.
 pub fn build_northern_italy_scenario(map: MicroHexMap) -> Result<GameState, String> {
+    build_northern_italy_from_state(GameState::new(map))
+}
+
+/// Same multi-formation sandbox with an explicit immutable river rule binding.
+pub fn build_northern_italy_river_scenario(
+    map: MicroHexMap,
+    crossings: crate::RiverCrossings,
+) -> Result<GameState, String> {
+    let mut state = GameState::new(map);
+    state.set_river_crossings(crossings)?;
+    build_northern_italy_from_state(state)
+}
+
+fn build_northern_italy_from_state(mut state: GameState) -> Result<GameState, String> {
     let template = build_provisional_scenario(
         ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration())
             .map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
-    let mut state = GameState::new(map);
     let coordinates = state
         .map()
         .iter()

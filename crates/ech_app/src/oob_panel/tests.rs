@@ -692,6 +692,196 @@ fn plain_explicit_formation_replaces_physical_set_without_moving_camera() {
 }
 
 #[test]
+fn hierarchy_oob_ctrl_clicks_admit_real_corps_and_army_with_exact_subordinates() {
+    fn click(app: &mut App, source: FormationId, ctrl: bool) {
+        let name = app
+            .world()
+            .resource::<SimulationResource>()
+            .state()
+            .oob()
+            .formation(source)
+            .unwrap()
+            .technical_label()
+            .to_owned();
+        app.world_mut()
+            .resource_mut::<OobPanelState>()
+            .configure_hierarchy_probe_view(&name);
+        app.update();
+        let row = app
+            .world()
+            .resource::<BrowserCache>()
+            .rows
+            .iter()
+            .position(|row| row.key == Key::Formation(source))
+            .unwrap();
+        app.world_mut().resource_mut::<OobPanelState>().scroll = row;
+        let layout = Layout::new(
+            app.world().resource::<OobPanelState>(),
+            UiScaleContext::new(Vec2::new(1920., 1080.), 1.),
+        );
+        let point = Vec2::new(layout.left + 220., layout.top + LIST_TOP + ROW_HEIGHT / 2.);
+        let window = app
+            .world_mut()
+            .query_filtered::<Entity, With<PrimaryWindow>>()
+            .single(app.world())
+            .unwrap();
+        app.world_mut()
+            .get_mut::<Window>(window)
+            .unwrap()
+            .set_cursor_position(Some(point));
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .reset_all();
+        if ctrl {
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::ControlLeft);
+        }
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .reset_all();
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .clear();
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .release(MouseButton::Left);
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .reset_all();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .reset_all();
+    }
+    fn submit(app: &mut App, action: crate::hierarchy_input::HierarchyAction) {
+        let command = crate::hierarchy_input::resolve(
+            action,
+            app.world().resource::<SimulationResource>(),
+            app.world().resource::<MapSelection>(),
+            app.world().resource::<FormationSelection>(),
+        )
+        .unwrap();
+        app.world_mut()
+            .resource_mut::<crate::simulation::CommandQueue>()
+            .push(command);
+        app.update();
+        assert!(
+            app.world()
+                .resource::<crate::simulation::CommandQueue>()
+                .is_empty()
+        );
+    }
+    let mut app = browser_app();
+    app.init_resource::<crate::simulation::CommandOutcome>()
+        .add_systems(
+            PreUpdate,
+            crate::clock::apply_queued_commands.before(browser_input),
+        );
+    let before = app.world().resource::<SimulationResource>().state().clone();
+    click(&mut app, FormationId::new(112), false);
+    click(&mut app, FormationId::new(115), true);
+    click(&mut app, FormationId::new(130), true);
+    click(&mut app, FormationId::new(115), true);
+    assert_eq!(
+        app.world()
+            .resource::<FormationSelection>()
+            .iter()
+            .collect::<Vec<_>>(),
+        [112, 130].map(FormationId::new)
+    );
+    click(&mut app, FormationId::new(115), true);
+    assert_eq!(
+        app.world().resource::<SimulationResource>().state(),
+        &before
+    );
+    assert!(
+        app.world()
+            .resource::<crate::camera::CameraFocusRequest>()
+            .0
+            .is_none()
+    );
+    submit(
+        &mut app,
+        crate::hierarchy_input::HierarchyAction::CreateCorps,
+    );
+    let Some(ech_sim::CommandResult::CorpsCreation(ech_sim::CorpsCreationResult::Created {
+        corps_id,
+        direct_subordinates,
+        ..
+    })) = app
+        .world()
+        .resource::<crate::simulation::CommandOutcome>()
+        .result
+        .clone()
+    else {
+        panic!("OOB Corps must admit");
+    };
+    assert_eq!(direct_subordinates, [112, 115, 130].map(FormationId::new));
+    click(&mut app, corps_id, false);
+    click(&mut app, FormationId::new(140), true);
+    submit(&mut app, crate::hierarchy_input::HierarchyAction::FormArmy);
+    let Some(ech_sim::CommandResult::ArmyFormation(ech_sim::ArmyFormationResult::Created {
+        army,
+        corps,
+        created_corps,
+    })) = app
+        .world()
+        .resource::<crate::simulation::CommandOutcome>()
+        .result
+        .clone()
+    else {
+        panic!("OOB Army must admit");
+    };
+    assert_eq!(created_corps.len(), 1);
+    assert!(corps.contains(&corps_id));
+    let after = app.world().resource::<SimulationResource>().state();
+    assert_eq!(
+        after
+            .oob()
+            .effective_children(army, after.clock().elapsed())
+            .len(),
+        2
+    );
+    let mut actual_sources = after
+        .oob()
+        .effective_children(corps_id, after.clock().elapsed())
+        .iter()
+        .map(|record| record.id())
+        .collect::<Vec<_>>();
+    actual_sources.sort_unstable();
+    assert_eq!(actual_sources, direct_subordinates);
+    assert_eq!(
+        after
+            .oob()
+            .effective_children(created_corps[0], after.clock().elapsed())
+            .iter()
+            .map(|record| record.id())
+            .collect::<Vec<_>>(),
+        [FormationId::new(140)]
+    );
+    assert_eq!(
+        after
+            .effective_operational_manoeuvre_battalion_ids(army)
+            .len(),
+        25
+    );
+    assert_eq!(after.units().len(), before.units().len() + 3);
+    for unit in before.units() {
+        assert_eq!(after.unit(unit.id()), Some(unit));
+        assert_eq!(after.order(unit.id()), before.order(unit.id()));
+        assert_eq!(
+            after.destination_intent(unit.id()),
+            before.destination_intent(unit.id())
+        );
+    }
+}
+
+#[test]
 fn removed_selection_is_cleared_and_missing_hq_locate_does_nothing() {
     let mut app = browser_app();
     app.world_mut().resource_mut::<MapSelection>().select_unit(

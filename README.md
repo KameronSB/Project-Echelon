@@ -11,6 +11,15 @@ These candidates are provisional and are not used in package names, stable APIs,
 
 ## Current status
 
+**River Crossing Mechanics v1** adds versioned shared-edge movement costs and
+per-attacker combat penalties in one labelled V3 sandbox. Launch with
+`cargo run -p ech_app -- --scenario=italy-v3-rivers`, or use **Main Menu ->
+Scenarios -> Sandbox -> Northern Italy V3 - River Crossing Sandbox v1 -> Start**.
+The [scenario browser](docs/scenario-browser-v1.md) keeps Load separate and
+preserves live sessions on Back. See the [rules](docs/river-crossing-mechanics-v1.md),
+[Corps/Army controls](docs/hierarchy-river-compatibility-v1.md), and
+[delivery verification](docs/river-crossing-v1-delivery.md).
+
 **Player HUD Consolidation v1** puts the clock, view controls, objective status
 and Menu in one top strip, with a collapsible command dock for OOB, inspection,
 orders, battle, relocation and terrain. Save/Load remains in Menu; raw diagnostics
@@ -36,11 +45,12 @@ Play Side A, deny the marked objective to a recurring Side B commander, and use
 The scenario menu retains **Northern Italy V2**: hybrid terrain, native-source
 cover/elevation, stored radius-eight macro membership and optional fitted rivers
 along shared hex edges. Games start paused with a fresh local battle. Run
-`cargo run -p ech_app --locked` **from the repository root**, then choose Original
-Test Scenario, Northern Italy - Experimental (V2), or **Northern Italy V3**.
+`cargo run -p ech_app --locked` **from the repository root**, then open **Scenarios**
+and choose a Playable or Sandbox entry. Original and every existing Italy scenario
+retain their CLI aliases and saved identities.
 V3 loads the separately generated modern map with a configurable experimental
 urban preset, major-city labels, lake names and per-cell 2020 population.
-See the [ ](docs/northern-italy-v3.md).
+See the [V3 terrain guide](docs/northern-italy-v3.md).
 Return to Menu (or Esc) discards
 a battle with confirmation. Direct launches remain `-- --scenario=original` and
 `-- --scenario=italy`; existing probe paths remain available. See the

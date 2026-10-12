@@ -766,7 +766,7 @@ pub(crate) fn plan_deployment_routes_with_budget(
 }
 
 /// Computes the authoritative duration of one movement edge, including
-/// contact-friction delay.
+/// contact-friction delay and the resolved canonical river crossing proxy.
 ///
 /// The base cost is the moving unit's terrain/elevation entry cost. When either
 /// `source` or `destination` is adjacent to a unit hostile to the moving unit's
@@ -784,6 +784,11 @@ pub(crate) fn edge_duration(
     source: MicroHexCoord,
     destination: MicroHexCoord,
 ) -> TravelTicks {
+    if state.river_crossings().enabled()
+        && let Some(cost) = state.adjacent_travel_cost(unit.id(), source, destination)
+    {
+        return cost.total;
+    }
     let source_tile = state.map().get(source);
     let dest_tile = state.map().get(destination);
     let base = match (source_tile, dest_tile) {

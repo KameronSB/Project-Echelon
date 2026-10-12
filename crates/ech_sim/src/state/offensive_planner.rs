@@ -122,7 +122,7 @@ impl GameState {
         let active_axes = axes.values().filter(|count| **count > 0).count() as u32;
         FriendlyAttackEstimate {
             attack_power: crate::combat::apply_basis_points(
-                aggregate_combat_value(&self.units, &active, true),
+                self.aggregate_attacker_value(&active, target),
                 self.combat_rules.multi_axis_bonus(active_axes),
             ),
             active_attackers: active.len(),

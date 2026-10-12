@@ -729,6 +729,14 @@ pub(crate) fn apply_basis_points(value: u32, bonus: BasisPoints) -> u32 {
     value.saturating_mul(10_000_u32.saturating_add(u32::from(bonus.value()))) / 10_000
 }
 
+/// Remaining attack fraction is applied once to each Strength-scaled attacker;
+/// upward rounding preserves the existing minimum positive combat contribution.
+pub(crate) fn scale_attack_remaining(value: u32, remaining_basis_points: u16) -> u32 {
+    (u64::from(value) * u64::from(remaining_basis_points))
+        .div_ceil(10_000)
+        .min(u64::from(u32::MAX)) as u32
+}
+
 /// Simultaneous aggregate loss budget for one side of one pulse.
 #[must_use]
 pub(crate) fn loss_budget(attack: u32, defence: u32, rules: CombatRules) -> (u32, u32) {

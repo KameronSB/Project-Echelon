@@ -1,4 +1,5 @@
-//! Optional fitted rivers are presentation only; simulation never reads this layer.
+//! Fitted river presentation. Simulation uses independently indexed validated
+//! canonical edges in the explicit river-enabled scenario, never this mesh.
 use crate::{
     generated_mesh::{GeneratedGeometry, ManagedMeshChange, ManagedMeshLayer, MeshData},
     map_layout::{HEX_SIDE, micro_hex_center_xz},

@@ -98,10 +98,10 @@ mod tests {
         );
         let valid = encode_save(&metadata(&state), &snapshot).unwrap();
         let mut bytes = valid.clone();
-        bytes[8..12].copy_from_slice(&2_u32.to_le_bytes());
+        bytes[8..12].copy_from_slice(&3_u32.to_le_bytes());
         assert!(matches!(
             decode_save(&bytes),
-            Err(SaveError::UnsupportedVersion(2))
+            Err(SaveError::UnsupportedVersion(3))
         ));
         let mut bytes = valid.clone();
         let last = bytes.len() - 1;
@@ -1441,6 +1441,7 @@ impl GameState {
             fallback: self.fallback.clone(),
             offensive: self.offensive.clone(),
             map: Default::default(),
+            river_crossings: Default::default(),
             control: self.control.clone(),
             control_revision: self.control_revision,
             units: self.units.clone(),

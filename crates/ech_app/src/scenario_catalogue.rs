@@ -1,0 +1,285 @@
+//! Shared launch/save identities and cheap, session-independent browser metadata.
+use crate::session::{self, Scenario};
+use bevy::prelude::*;
+use ech_sim::{DefensiveEncounterCase, FactionId};
+use std::{collections::BTreeMap, io::Read, path::Path};
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum ScenarioGroup {
+    #[default]
+    Playable,
+    Sandbox,
+    DeveloperLegacy,
+}
+impl ScenarioGroup {
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Playable => "Playable",
+            Self::Sandbox => "Sandbox",
+            Self::DeveloperLegacy => "Developer / Legacy",
+        }
+    }
+}
+
+pub(crate) struct ScenarioDefinition {
+    pub(crate) scenario: Scenario,
+    pub(crate) aliases: &'static [&'static str],
+    pub(crate) name: &'static str,
+    pub(crate) group: ScenarioGroup,
+    pub(crate) map_rules: &'static str,
+    pub(crate) purpose: &'static str,
+    pub(crate) player: Option<FactionId>,
+}
+impl ScenarioDefinition {
+    pub(crate) fn player_label(&self) -> &'static str {
+        match self.player {
+            Some(FactionId::SideA) => "Side A",
+            Some(FactionId::SideB) => "Side B",
+            None => "Both sides (sandbox)",
+        }
+    }
+}
+
+// These identities are shared by CLI admission, the browser, and save authority.
+pub(crate) const SCENARIOS: &[ScenarioDefinition] = &[
+    ScenarioDefinition {
+        scenario: Scenario::ItalyEncounter,
+        aliases: &["italy-encounter"],
+        name: "Northern Italy V2 - Objective encounter",
+        group: ScenarioGroup::Playable,
+        map_rules: "Map V2 · scenario v1 · rules v1 · rivers off",
+        purpose: "Defend an objective against the recurring Side B commander.",
+        player: Some(FactionId::SideA),
+    },
+    ScenarioDefinition {
+        scenario: Scenario::ItalyV3Playable,
+        aliases: &["italy-v3-playable", "italy-v3-playable-v1"],
+        name: "Northern Italy V3 - Piacenza encounter",
+        group: ScenarioGroup::Playable,
+        map_rules: "Map V3 · scenario v1 · rules v1 · rivers off",
+        purpose: "Defend Piacenza; uses the existing balanced encounter roster.",
+        player: Some(FactionId::SideA),
+    },
+    ScenarioDefinition {
+        scenario: Scenario::Italy,
+        aliases: &["italy"],
+        name: "Northern Italy V2 - Command sandbox",
+        group: ScenarioGroup::Sandbox,
+        map_rules: "Map V2 · rules v1 · rivers display only",
+        purpose: "Existing multi-formation roster for Corps, Army and manual command experiments.",
+        player: None,
+    },
+    ScenarioDefinition {
+        scenario: Scenario::ItalyV3Rivers,
+        aliases: &["italy-v3-rivers", "italy-v3-rivers-v1"],
+        name: "Northern Italy V3 - River Crossing Sandbox v1",
+        group: ScenarioGroup::Sandbox,
+        map_rules: "Map V3 · rules v1 + crossing v1 · rivers on",
+        purpose: "Existing multi-formation roster; resolved shared-side rivers affect movement and attacks.",
+        player: None,
+    },
+    ScenarioDefinition {
+        scenario: Scenario::ItalyObjectives,
+        aliases: &["italy-objectives"],
+        name: "Northern Italy V2 - Frontline objective demo",
+        group: ScenarioGroup::Sandbox,
+        map_rules: "Map V2 · rules v1 · rivers off",
+        purpose: "Author Hold and Capture and Hold operations as Side A.",
+        player: Some(FactionId::SideA),
+    },
+    ScenarioDefinition {
+        scenario: Scenario::ItalyV3,
+        aliases: &["italy-v3"],
+        name: "Northern Italy V3 - Terrain sandbox",
+        group: ScenarioGroup::Sandbox,
+        map_rules: "Map V3 · rules v1 · rivers display only",
+        purpose: "Preserved experimental urban preset, named places and existing roster.",
+        player: None,
+    },
+    ScenarioDefinition {
+        scenario: Scenario::Original,
+        aliases: &["original"],
+        name: "Original Test Scenario",
+        group: ScenarioGroup::Sandbox,
+        map_rules: "Synthetic radius-10 map v1 · rules v1 · rivers off",
+        purpose: "Synthetic regression map and independent formations.",
+        player: None,
+    },
+    ScenarioDefinition {
+        scenario: Scenario::ItalyCandidate,
+        aliases: &["italy-candidate"],
+        name: "Northern Italy candidate - Legacy terrain",
+        group: ScenarioGroup::DeveloperLegacy,
+        map_rules: "Candidate schema v1 · rules v1 · rivers display only",
+        purpose: "Preserved developer candidate package; requires its own assets.",
+        player: None,
+    },
+    ScenarioDefinition {
+        scenario: Scenario::ItalyV3Defence(DefensiveEncounterCase::Adequate),
+        aliases: &["italy-v3-defence-adequate"],
+        name: "Northern Italy V3 - Adequate defence fixture",
+        group: ScenarioGroup::DeveloperLegacy,
+        map_rules: "Map V3 · defence fixture v1 · rules v1 · rivers off",
+        purpose: "Developer defence encounter with adequate coverage.",
+        player: Some(FactionId::SideA),
+    },
+    ScenarioDefinition {
+        scenario: Scenario::ItalyV3Defence(DefensiveEncounterCase::Reinforcement),
+        aliases: &["italy-v3-defence-gap"],
+        name: "Northern Italy V3 - Reinforcement gap fixture",
+        group: ScenarioGroup::DeveloperLegacy,
+        map_rules: "Map V3 · defence fixture v1 · rules v1 · rivers off",
+        purpose: "Developer reinforcement and coverage-gap encounter.",
+        player: Some(FactionId::SideA),
+    },
+    ScenarioDefinition {
+        scenario: Scenario::ItalyV3Defence(DefensiveEncounterCase::Overextended),
+        aliases: &["italy-v3-defence-overextended"],
+        name: "Northern Italy V3 - Overextended defence fixture",
+        group: ScenarioGroup::DeveloperLegacy,
+        map_rules: "Map V3 · defence fixture v1 · rules v1 · rivers off",
+        purpose: "Developer overextension warning encounter.",
+        player: Some(FactionId::SideA),
+    },
+];
+
+pub(crate) fn from_alias(alias: &str) -> Option<Scenario> {
+    SCENARIOS
+        .iter()
+        .find(|entry| entry.aliases.contains(&alias))
+        .map(|entry| entry.scenario)
+}
+pub(crate) fn definition(scenario: Scenario) -> &'static ScenarioDefinition {
+    // Scenario is closed and every variant has a tested immutable catalogue
+    // entry. A missing programming-time registration must never select a map.
+    SCENARIOS
+        .iter()
+        .find(|entry| entry.scenario == scenario)
+        .expect("every Scenario variant has a catalogue entry")
+}
+
+pub(crate) struct CatalogueEntry {
+    pub(crate) definition: &'static ScenarioDefinition,
+    pub(crate) availability: Result<(), String>,
+}
+#[derive(Resource)]
+pub(crate) struct ScenarioCatalogue(pub(crate) Vec<CatalogueEntry>);
+impl FromWorld for ScenarioCatalogue {
+    fn from_world(_: &mut World) -> Self {
+        let mut families = BTreeMap::new();
+        Self(
+            SCENARIOS
+                .iter()
+                .map(|definition| {
+                    let availability =
+                        session::asset_directory(definition.scenario).and_then(|path| match path {
+                            None => Ok(()),
+                            Some(path) => families
+                                .entry(path.clone())
+                                .or_insert_with(|| inspect_package(&path, definition.scenario))
+                                .clone(),
+                        });
+                    CatalogueEntry {
+                        definition,
+                        availability,
+                    }
+                })
+                .collect(),
+        )
+    }
+}
+
+/// Browse only checks package metadata, required filenames, and the eight-byte
+/// binary magic. Full geometry/canonical-edge validation belongs to Start/Load.
+fn inspect_package(directory: &Path, scenario: Scenario) -> Result<(), String> {
+    let metadata = ech_core::imported_map::ImportedPackageIdentity::read(directory)?;
+    let mut magic = [0_u8; 8];
+    std::fs::File::open(directory.join("northern_italy.echmap"))
+        .and_then(|mut file| file.read_exact(&mut magic))
+        .map_err(|error| format!("Required map binary unavailable: {error}"))?;
+    if &magic != b"ECHMAP02" || metadata.map_format != "ECHMAP02" || metadata.map_version != 2 {
+        return Err("Package does not identify validated Northern Italy V2/V3 terrain".into());
+    }
+    let mut required = vec![
+        "northern_italy_macrohexes.geojson",
+        "macro_membership.json",
+        "terrain_catalogue.json",
+        "terrain_rules_used.json",
+    ];
+    if scenario == Scenario::ItalyCandidate || scenario.is_v3() {
+        if metadata.candidate_schema_version != Some(1) {
+            return Err("Required candidate schema v1 metadata is missing".into());
+        }
+        required.extend(["candidate-data.json", "candidate-rivers.json"]);
+    }
+    if scenario.is_v3() {
+        if metadata.candidate_scenario_version != Some(3) {
+            return Err("Required V3 package metadata is missing; V2 is not a fallback".into());
+        }
+        required.extend(["candidate-places.json", "urban-observations.json"]);
+    }
+    for name in required {
+        if !directory.join(name).is_file() {
+            return Err(format!("Required asset is missing: {name}"));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Resource, Default)]
+pub(crate) struct ScenarioBrowser {
+    pub(crate) group: ScenarioGroup,
+    pub(crate) selected: Option<Scenario>,
+    pub(crate) show_developer: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn scenario_catalogue_preserves_all_aliases_and_saved_ids() {
+        let mut aliases = std::collections::BTreeSet::new();
+        let mut ids = std::collections::BTreeSet::new();
+        for entry in SCENARIOS {
+            assert!(ids.insert(entry.scenario.slug()));
+            assert_eq!(
+                session::scenario_from_slug(entry.scenario.slug()).unwrap(),
+                entry.scenario
+            );
+            for alias in entry.aliases {
+                assert!(aliases.insert(*alias));
+                assert_eq!(from_alias(alias), Some(entry.scenario));
+            }
+        }
+        assert_eq!(from_alias("italy"), Some(Scenario::Italy));
+        assert_eq!(
+            from_alias("italy-v3-playable"),
+            Some(Scenario::ItalyV3Playable)
+        );
+        assert!(session::scenario_from_slug("italy-v3-playable").is_err());
+        assert!(session::scenario_from_slug("italy-v3-rivers").is_err());
+        assert_eq!(definition(Scenario::Italy).group, ScenarioGroup::Sandbox);
+        assert!(!ScenarioBrowser::default().show_developer);
+    }
+    #[test]
+    fn scenario_catalogue_checks_versions_without_loading_map() {
+        let v2 =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/scenarios/northern_italy");
+        assert!(inspect_package(&v2, Scenario::Italy).is_ok());
+        assert!(
+            inspect_package(&v2, Scenario::ItalyV3Rivers)
+                .unwrap_err()
+                .contains("schema")
+        );
+        assert!(
+            inspect_package(&v2.join("missing-v3"), Scenario::ItalyV3Rivers)
+                .unwrap_err()
+                .contains("metadata")
+        );
+        let v3 = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../map-generation/output/northern-italy-v3");
+        if v3.is_dir() {
+            assert!(inspect_package(&v3, Scenario::ItalyV3Rivers).is_ok());
+        }
+    }
+}

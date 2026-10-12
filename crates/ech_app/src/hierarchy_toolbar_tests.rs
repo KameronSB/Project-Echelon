@@ -62,6 +62,133 @@ fn child_ids(state: &GameState, parent: FormationId) -> Vec<FormationId> {
     ids
 }
 
+fn hierarchy_sandbox() -> SimulationResource {
+    let map = ech_core::imported_map::ImportedMap::load(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/scenarios/northern_italy"),
+    )
+    .unwrap()
+    .map;
+    SimulationResource::for_player(
+        ech_sim::build_northern_italy_scenario(map).unwrap(),
+        FactionId::SideA,
+    )
+}
+
+#[test]
+fn hierarchy_sandbox_toolbar_transactions_admit_paused_and_running_without_duplicate_units() {
+    for running in [false, true] {
+        let mut app = hierarchy_toolbar_app(hierarchy_sandbox());
+        let mut clock = crate::clock::ClockControl::default();
+        if running {
+            crate::clock::apply_clock_button(
+                &mut clock,
+                crate::clock::ClockButtonAction::PauseToggle,
+            );
+        }
+        app.insert_resource(clock);
+        let initial = app.world().resource::<SimulationResource>().state().clone();
+        let sources = [112, 115, 130].map(FormationId::new);
+        let original_rosters =
+            sources.map(|id| initial.effective_operational_manoeuvre_battalion_ids(id));
+        select_hierarchy_hqs(&mut app, &[1190, 1290, 1490]);
+        interact_icon(&mut app, ToolbarAction::CreateCorps, Interaction::Pressed);
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &initial
+        );
+        app.update();
+        let CommandResult::CorpsCreation(ech_sim::CorpsCreationResult::Created {
+            corps_id,
+            direct_subordinates,
+            ..
+        }) = app
+            .world()
+            .resource::<CommandOutcome>()
+            .result
+            .clone()
+            .unwrap()
+        else {
+            panic!("legal sandbox Corps must admit");
+        };
+        assert_eq!(direct_subordinates, sources);
+        // The existing Corps remains explicitly selected; the fourth source HQ
+        // is added to the physical selection exactly as a Ctrl-left gesture does.
+        select_hierarchy_hqs(&mut app, &[1590]);
+        interact_icon(&mut app, ToolbarAction::FormArmy, Interaction::Pressed);
+        app.update();
+        let CommandResult::ArmyFormation(ech_sim::ArmyFormationResult::Created {
+            army,
+            corps,
+            created_corps,
+        }) = app
+            .world()
+            .resource::<CommandOutcome>()
+            .result
+            .clone()
+            .unwrap()
+        else {
+            panic!("legal sandbox Army must admit");
+        };
+        let after = app.world().resource::<SimulationResource>().state();
+        assert_eq!(created_corps.len(), 1);
+        let mut expected_children = vec![corps_id, created_corps[0]];
+        expected_children.sort_unstable();
+        assert_eq!(corps, expected_children);
+        assert_eq!(child_ids(after, army), expected_children);
+        assert_eq!(child_ids(after, corps_id), sources);
+        assert_eq!(child_ids(after, created_corps[0]), [FormationId::new(140)]);
+        for (id, roster) in sources.into_iter().zip(original_rosters) {
+            assert_eq!(
+                after.effective_operational_manoeuvre_battalion_ids(id),
+                roster
+            );
+            assert_eq!(after.oob().formation(id), initial.oob().formation(id));
+        }
+        let expected_roster = [112, 115, 130, 140]
+            .into_iter()
+            .flat_map(|id| {
+                initial.effective_operational_manoeuvre_battalion_ids(FormationId::new(id))
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        let army_roster = after.effective_operational_manoeuvre_battalion_ids(army);
+        assert_eq!(army_roster.len(), expected_roster.len());
+        assert_eq!(
+            army_roster
+                .into_iter()
+                .collect::<std::collections::BTreeSet<_>>(),
+            expected_roster
+        );
+        assert_eq!(after.units().len(), initial.units().len() + 3);
+        assert_eq!(physical_hqs(after).len(), physical_hqs(&initial).len() + 3);
+        assert_eq!(after.clock(), initial.clock());
+        for unit in initial.units() {
+            assert_eq!(after.unit(unit.id()), Some(unit));
+            assert_eq!(after.order(unit.id()), initial.order(unit.id()));
+            assert_eq!(
+                after.destination_intent(unit.id()),
+                initial.destination_intent(unit.id())
+            );
+        }
+        assert_eq!(
+            app.world()
+                .resource::<crate::clock::ClockControl>()
+                .is_paused(),
+            !running
+        );
+        let stable = after.clone();
+        // A retained Pressed interaction and repeated updates may not repeat
+        // structural transactions or create incidental Move orders.
+        app.update();
+        app.update();
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &stable
+        );
+        assert!(app.world().resource::<CommandQueue>().is_empty());
+    }
+}
+
 #[test]
 fn hierarchy_toolbar_creates_corps_from_hqs_and_explicit_sources_at_admission_only() {
     let mut app = hierarchy_toolbar_app(simulation());
@@ -84,6 +211,12 @@ fn hierarchy_toolbar_creates_corps_from_hqs_and_explicit_sources_at_admission_on
         &before
     );
     assert!(!app.world().resource::<CommandQueue>().is_empty());
+    assert_eq!(
+        app.world()
+            .resource::<crate::selection::ContextualOrderFeedback>()
+            .message(),
+        "Create Corps queued for authoritative admission."
+    );
     app.update();
     let CommandResult::CorpsCreation(ech_sim::CorpsCreationResult::Created {
         corps_id,
@@ -105,6 +238,12 @@ fn hierarchy_toolbar_creates_corps_from_hqs_and_explicit_sources_at_admission_on
         vec![FormationId::new(110), FormationId::new(112)]
     );
     assert_eq!(child_ids(after, corps_id), direct_subordinates);
+    assert!(
+        app.world()
+            .resource::<crate::selection::ContextualOrderFeedback>()
+            .message()
+            .contains("Corps created: 2 command sources")
+    );
     assert_eq!(
         after.oob().formation(corps_id).unwrap().hq_unit(),
         Some(headquarters_unit)
@@ -181,6 +320,12 @@ fn hierarchy_toolbar_forms_army_preserving_existing_corps_and_creating_missing_h
     let existing_children = child_ids(&before, existing_corps);
     interact_icon(&mut app, ToolbarAction::FormArmy, Interaction::Pressed);
     assert_eq!(
+        app.world()
+            .resource::<crate::selection::ContextualOrderFeedback>()
+            .message(),
+        "Form Army queued for authoritative admission."
+    );
+    assert_eq!(
         app.world().resource::<SimulationResource>().state(),
         &before
     );
@@ -206,6 +351,12 @@ fn hierarchy_toolbar_forms_army_preserving_existing_corps_and_creating_missing_h
     corps.sort_unstable();
     assert_eq!(corps, expected_corps);
     assert_eq!(child_ids(after, army), expected_corps);
+    assert!(
+        app.world()
+            .resource::<crate::selection::ContextualOrderFeedback>()
+            .message()
+            .contains("Army formed: 2 Corps (1 new)")
+    );
     assert_eq!(child_ids(after, existing_corps), existing_children);
     assert_eq!(
         after.oob().formation(existing_corps),
@@ -261,6 +412,8 @@ fn hierarchy_toolbar_rejects_battalion_mix_and_actor_mismatch_without_silent_exc
             vec![1090, 1190],
             "cannot issue",
         ),
+        (hierarchy_sandbox(), vec![1190, 2090], "different factions"),
+        (hierarchy_sandbox(), vec![2190, 2290], "cannot issue"),
     ] {
         let mut app = hierarchy_toolbar_app(sim);
         select_hierarchy_hqs(&mut app, &ids);

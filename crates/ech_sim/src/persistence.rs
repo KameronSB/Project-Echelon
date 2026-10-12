@@ -13,6 +13,8 @@ use crate::{
 /// Hard file/decode budget. The fixed schema has no recursive record types.
 pub const MAX_SAVE_BYTES: usize = 64 * 1024 * 1024;
 pub const SAVE_FORMAT_VERSION: u32 = 1;
+/// River-bound envelope. The legacy river-off encoding remains version one.
+pub const RIVER_SAVE_FORMAT_VERSION: u32 = 2;
 const MAGIC: &[u8; 8] = b"ECHSAVE1";
 const HEADER_BYTES: usize = 8 + 4 + 8 + 32;
 
@@ -66,6 +68,14 @@ pub struct FrozenSimulation {
     pub(crate) state: GameState,
     pub(crate) oob: OrderOfBattleDefinition,
     map_fingerprint: String,
+    #[serde(skip)]
+    river_binding: Option<RiverSaveBinding>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+struct RiverSaveBinding {
+    fingerprint: String,
+    rules: crate::RiverCrossingRules,
 }
 
 impl FrozenSimulation {
@@ -84,12 +94,49 @@ impl FrozenSimulation {
             state: state.freeze_persistence_state(),
             oob: state.oob().definition().clone(),
             map_fingerprint: map_fingerprint(state.map()),
+            river_binding: state
+                .river_crossings()
+                .rules()
+                .map(|rules| RiverSaveBinding {
+                    fingerprint: state.river_crossings().fingerprint().to_owned(),
+                    rules,
+                }),
         })
     }
 
     /// Restores isolated state without issuing commands, advancing time, opening
     /// scenario orders, projection, pathfinding or planner execution.
     pub fn restore(mut self, map: MicroHexMap) -> Result<GameState, SaveError> {
+        if self.river_binding.is_some() {
+            return Err(SaveError::RiverMismatch);
+        }
+        self.state.river_crossings = Default::default();
+        self.restore_environment(map)
+    }
+
+    /// Requires the original exact immutable river index and versioned tuning.
+    /// An unbound legacy save cannot silently acquire river mechanics.
+    pub fn restore_with_rivers(
+        mut self,
+        map: MicroHexMap,
+        crossings: crate::RiverCrossings,
+    ) -> Result<GameState, SaveError> {
+        let Some(binding) = &self.river_binding else {
+            return Err(SaveError::RiverMismatch);
+        };
+        if binding.fingerprint != crossings.fingerprint()
+            || Some(binding.rules) != crossings.rules()
+        {
+            return Err(SaveError::RiverMismatch);
+        }
+        crossings
+            .validate_map(&map)
+            .map_err(|_| SaveError::RiverMismatch)?;
+        self.state.river_crossings = crossings;
+        self.restore_environment(map)
+    }
+
+    fn restore_environment(mut self, map: MicroHexMap) -> Result<GameState, SaveError> {
         if map_fingerprint(&map) != self.map_fingerprint {
             return Err(SaveError::MapMismatch);
         }
@@ -102,6 +149,12 @@ impl FrozenSimulation {
     /// Validates map-independent bounds and structural relationships. Restore
     /// additionally validates immutable-map presence, occupancy and ownership.
     pub fn validate(&self) -> Result<(), SaveError> {
+        if let Some(binding) = &self.river_binding {
+            if !valid_digest(&binding.fingerprint) {
+                return Err(SaveError::RiverMismatch);
+            }
+            binding.rules.validate().map_err(SaveError::InvalidState)?;
+        }
         if !valid_digest(&self.map_fingerprint) {
             return Err(SaveError::InvalidState("invalid map fingerprint".into()));
         }
@@ -133,7 +186,11 @@ impl FrozenSimulation {
 
     /// Deterministic authority-only encoding suitable for continuation evidence.
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, SaveError> {
-        codec().serialize(self).map_err(codec_error)
+        if let Some(binding) = &self.river_binding {
+            codec().serialize(&(self, binding)).map_err(codec_error)
+        } else {
+            codec().serialize(self).map_err(codec_error)
+        }
     }
 
     pub fn canonical_digest(&self) -> Result<String, SaveError> {
@@ -148,6 +205,7 @@ pub enum SaveError {
     UnsupportedVersion(u32),
     IntegrityMismatch,
     MapMismatch,
+    RiverMismatch,
     Codec(String),
     InvalidState(String),
 }
@@ -162,6 +220,9 @@ impl fmt::Display for SaveError {
             Self::MapMismatch => {
                 f.write_str("saved map fingerprint does not match the loaded immutable map")
             }
+            Self::RiverMismatch => f.write_str(
+                "saved river rules/index binding does not match the loaded immutable environment",
+            ),
             Self::Codec(e) => write!(f, "save decoding/encoding failed: {e}"),
             Self::InvalidState(e) => write!(f, "invalid saved simulation: {e}"),
         }
@@ -179,15 +240,27 @@ pub fn encode_save(
     if metadata.map_fingerprint != snapshot.map_fingerprint {
         return Err(SaveError::MapMismatch);
     }
-    let payload = codec()
-        .serialize(&(metadata, snapshot))
-        .map_err(codec_error)?;
+    let (version, payload) = if let Some(binding) = &snapshot.river_binding {
+        (
+            RIVER_SAVE_FORMAT_VERSION,
+            codec()
+                .serialize(&(metadata, snapshot, binding))
+                .map_err(codec_error)?,
+        )
+    } else {
+        (
+            SAVE_FORMAT_VERSION,
+            codec()
+                .serialize(&(metadata, snapshot))
+                .map_err(codec_error)?,
+        )
+    };
     if payload.len() > MAX_SAVE_BYTES.saturating_sub(HEADER_BYTES) {
         return Err(SaveError::TooLarge);
     }
     let mut bytes = Vec::with_capacity(HEADER_BYTES + payload.len());
     bytes.extend_from_slice(MAGIC);
-    bytes.extend_from_slice(&SAVE_FORMAT_VERSION.to_le_bytes());
+    bytes.extend_from_slice(&version.to_le_bytes());
     bytes.extend_from_slice(&(payload.len() as u64).to_le_bytes());
     bytes.extend_from_slice(blake3::hash(&payload).as_bytes());
     bytes.extend_from_slice(&payload);
@@ -209,7 +282,7 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
             .try_into()
             .map_err(|_| SaveError::InvalidHeader)?,
     );
-    if version != SAVE_FORMAT_VERSION {
+    if version != SAVE_FORMAT_VERSION && version != RIVER_SAVE_FORMAT_VERSION {
         return Err(SaveError::UnsupportedVersion(version));
     }
     let length = u64::from_le_bytes(
@@ -224,8 +297,22 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
     if blake3::hash(payload).as_bytes().as_slice() != &bytes[20..HEADER_BYTES] {
         return Err(SaveError::IntegrityMismatch);
     }
-    let (metadata, snapshot): (SaveMetadata, FrozenSimulation) =
-        codec().deserialize(payload).map_err(codec_error)?;
+    let (metadata, snapshot, canonical) = if version == RIVER_SAVE_FORMAT_VERSION {
+        let (metadata, mut snapshot, binding): (SaveMetadata, FrozenSimulation, RiverSaveBinding) =
+            codec().deserialize(payload).map_err(codec_error)?;
+        let canonical = codec()
+            .serialize(&(&metadata, &snapshot, &binding))
+            .map_err(codec_error)?;
+        snapshot.river_binding = Some(binding);
+        (metadata, snapshot, canonical)
+    } else {
+        let (metadata, snapshot): (SaveMetadata, FrozenSimulation) =
+            codec().deserialize(payload).map_err(codec_error)?;
+        let canonical = codec()
+            .serialize(&(&metadata, &snapshot))
+            .map_err(codec_error)?;
+        (metadata, snapshot, canonical)
+    };
     metadata.validate()?;
     snapshot.validate()?;
     if metadata.map_fingerprint != snapshot.map_fingerprint {
@@ -234,11 +321,7 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
     // A decoded BTreeMap alone cannot prove that its input had unique keys.
     // Canonical byte equality rejects overwritten duplicates and unordered keys
     // throughout the whole schema, including nested continuation histories.
-    if codec()
-        .serialize(&(&metadata, &snapshot))
-        .map_err(codec_error)?
-        != payload
-    {
+    if canonical != payload {
         return Err(SaveError::InvalidState(
             "noncanonical or duplicate saved keys".into(),
         ));

@@ -295,6 +295,32 @@ fn projected_combat_marker_region(
     }
 }
 
+/// Opt-in evidence uses the exact rendered marker, without selecting authority.
+pub(crate) fn probe_marker_point(world: &mut World, id: CombatId) -> Option<Vec2> {
+    let ui_scale = world.resource::<bevy::ui::UiScale>().0;
+    let window = world.query::<&Window>().single(world).ok()?;
+    let ui = crate::ui_theme::UiScaleContext::from_window(window, ui_scale);
+    let target = world
+        .resource::<SimulationResource>()
+        .state()
+        .combat(id)?
+        .target();
+    let tile = world.resource::<SimulationResource>().tile(target)?;
+    let center = micro_hex_center_xz(target);
+    let position = Vec3::new(
+        center.x,
+        elevation_to_world_height(tile.elevation()) + MARKER_WORLD_CLEARANCE,
+        center.y,
+    );
+    let (camera, transform) = world
+        .query_filtered::<(&Camera, &GlobalTransform), With<Camera3d>>()
+        .single(world)
+        .ok()?;
+    let screen = camera.world_to_viewport(transform, position).ok()?;
+    let region = projected_combat_marker_region(id, screen, ui);
+    Some((region.minimum + region.maximum) * 0.5)
+}
+
 const fn combat_markers_own_input(tool: crate::toolbar::ActiveMapTool) -> bool {
     !matches!(
         tool,
@@ -409,6 +435,7 @@ struct CombatParticipantView {
     formation_label: String,
     organic_formation_label: String,
     duty_label: String,
+    river_label: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1027,6 +1054,22 @@ fn build_visible_combat_detail_view(
                     || "Unavailable".to_owned(),
                     |duty| format!("{} | {}", duty.role.label(), duty.execution.label()),
                 ),
+            river_label: (side == ParticipantSide::Attacker
+                && simulation.state().river_crossings().enabled())
+            .then(|| {
+                let rivers = simulation.state().river_crossings();
+                match rivers.presence(participant.origin(), combat.target()) {
+                    ech_core::imported_rivers::RiverPresence::Present { class } => format!(
+                        "River class {class}: attack {}%",
+                        rivers.attack_remaining_basis_points(participant.origin(), combat.target())
+                            / 100
+                    ),
+                    ech_core::imported_rivers::RiverPresence::Absent => "No river penalty".into(),
+                    ech_core::imported_rivers::RiverPresence::Unresolved => {
+                        "River unknown: no effect".into()
+                    }
+                }
+            }),
         });
     }
     participants.sort_unstable_by_key(|participant| {
@@ -1967,5 +2010,110 @@ mod tests {
         app.insert_resource(Assets::<Mesh>::default());
         app.add_systems(Update, update_combat_presentation);
         app.update();
+    }
+
+    #[test]
+    #[ignore = "requires unchanged external Northern Italy V3 package"]
+    fn river_battle_inspector_distinguishes_crossing_and_same_bank_visible_attackers() {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../map-generation/output/northern-italy-v3");
+        let imported =
+            ech_core::imported_map::ImportedMap::load(&path).expect("existing V3 assets");
+        let rivers = ech_sim::RiverCrossings::from_imported(
+            &imported.rivers,
+            &imported.map,
+            ech_sim::RiverCrossingRules::v1(),
+        )
+        .unwrap();
+        let a = MicroHexCoord::new(0, 8);
+        let b = MicroHexCoord::new(1, 7);
+        let same_bank = b
+            .checked_neighbours()
+            .unwrap()
+            .into_iter()
+            .find(|cell| {
+                imported
+                    .map
+                    .get(*cell)
+                    .is_some_and(|tile| tile.is_traversable())
+                    && rivers.presence(*cell, b) == ech_core::imported_rivers::RiverPresence::Absent
+            })
+            .unwrap();
+        let mut state = ech_sim::GameState::new(imported.map.clone());
+        state.set_river_crossings(rivers).unwrap();
+        for (id, faction, position) in [
+            (1, FactionId::SideA, a),
+            (2, FactionId::SideB, b),
+            (3, FactionId::SideA, same_bank),
+        ] {
+            state
+                .set_control(position, ech_sim::TerritorialControl::Controlled(faction))
+                .unwrap();
+            state
+                .insert_unit(ech_sim::Unit::new(
+                    UnitId::new(id),
+                    faction,
+                    "river inspector fixture",
+                    position,
+                    ech_sim::MovementProfile::ProvisionalGround,
+                ))
+                .unwrap();
+        }
+        state.apply_command(&ech_sim::GameCommand::IssueAttackOrder {
+            attacker_ids: vec![UnitId::new(1), UnitId::new(3)],
+            target: b,
+        });
+        let id = state.engagement_for_unit(UnitId::new(1)).unwrap();
+        let before = state.clone();
+        let work = state.work_diagnostics();
+        let simulation = SimulationResource::new(state);
+        let combat = simulation.state().combat(id).unwrap();
+        let view = build_visible_combat_detail_view(
+            &simulation,
+            combat,
+            CombatVisibilityPolicy::default(),
+        );
+        assert_eq!(
+            view.participants
+                .iter()
+                .find(|p| p.unit_id == UnitId::new(1))
+                .unwrap()
+                .river_label
+                .as_deref(),
+            Some("River class 3: attack 55%")
+        );
+        assert_eq!(
+            view.participants
+                .iter()
+                .find(|p| p.unit_id == UnitId::new(3))
+                .unwrap()
+                .river_label
+                .as_deref(),
+            Some("No river penalty")
+        );
+        assert!(
+            view.participants
+                .iter()
+                .find(|p| p.unit_id == UnitId::new(2))
+                .unwrap()
+                .river_label
+                .is_none()
+        );
+        let hidden = build_visible_combat_detail_view(
+            &simulation,
+            combat,
+            CombatVisibilityPolicy {
+                side_a_visible: false,
+                side_b_visible: true,
+            },
+        );
+        assert!(
+            hidden
+                .participants
+                .iter()
+                .all(|p| p.side == ParticipantSide::Defender)
+        );
+        assert_eq!(simulation.state(), &before);
+        assert_eq!(simulation.state().work_diagnostics(), work);
     }
 }

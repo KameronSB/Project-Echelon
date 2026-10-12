@@ -1,5 +1,9 @@
 //! Small Menu -> Loading -> Playing lifecycle; session caches reset at one boundary.
-use crate::{simulation::SimulationResource, ui_theme::OperationalUiTheme};
+use crate::{
+    scenario_catalogue::{ScenarioBrowser, ScenarioCatalogue, ScenarioGroup},
+    simulation::SimulationResource,
+    ui_theme::OperationalUiTheme,
+};
 use bevy::{
     app::AppExit,
     ecs::{
@@ -12,6 +16,10 @@ use ech_core::imported_map::ImportedMap;
 use ech_sim::DefensiveEncounterCase;
 use std::path::PathBuf;
 
+#[cfg(test)]
+#[path = "scenario_browser_tests.rs"]
+mod browser_tests;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Scenario {
     Original,
@@ -20,6 +28,7 @@ pub(crate) enum Scenario {
     ItalyObjectives,
     ItalyCandidate,
     ItalyV3,
+    ItalyV3Rivers,
     ItalyV3Playable,
     ItalyV3Defence(DefensiveEncounterCase),
 }
@@ -32,6 +41,7 @@ impl Scenario {
             Self::ItalyObjectives => "italy-objectives",
             Self::ItalyCandidate => "italy-candidate",
             Self::ItalyV3 => "italy-v3",
+            Self::ItalyV3Rivers => "italy-v3-rivers-v1",
             Self::ItalyV3Playable => ech_sim::V3_PLAYABLE_SCENARIO_ID,
             Self::ItalyV3Defence(DefensiveEncounterCase::Adequate) => "italy-v3-defence-adequate",
             Self::ItalyV3Defence(DefensiveEncounterCase::Reinforcement) => "italy-v3-defence-gap",
@@ -41,10 +51,10 @@ impl Scenario {
         }
     }
 
-    fn is_v3(self) -> bool {
+    pub(crate) fn is_v3(self) -> bool {
         matches!(
             self,
-            Self::ItalyV3 | Self::ItalyV3Playable | Self::ItalyV3Defence(_)
+            Self::ItalyV3 | Self::ItalyV3Rivers | Self::ItalyV3Playable | Self::ItalyV3Defence(_)
         )
     }
 
@@ -65,6 +75,8 @@ impl Scenario {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Phase {
     Menu,
+    Browsing,
+    Replace(Scenario),
     Loading(Scenario, u8),
     Playing,
     Confirm,
@@ -109,6 +121,11 @@ pub(crate) fn hud_objective_status(world: &World) -> String {
 }
 #[derive(Component, Clone, Copy, PartialEq)]
 pub(crate) enum Action {
+    Scenarios,
+    Group(ScenarioGroup),
+    ToggleDeveloper,
+    SelectScenario(Scenario),
+    Back,
     Start(Scenario),
     Quit,
     Return,
@@ -177,7 +194,6 @@ pub(crate) fn playing_encounter(world: &World) -> bool {
 }
 
 pub(crate) fn restart_encounter(world: &mut World) {
-    crate::save_load::invalidate_session(world);
     if let Some(choice) = world
         .resource::<Session>()
         .active
@@ -261,6 +277,8 @@ impl Plugin for SessionPlugin {
         .init_resource::<Resets>()
         .init_resource::<ImportedTerrain>()
         .init_resource::<V3PlayablePresentation>()
+        .init_resource::<ScenarioCatalogue>()
+        .init_resource::<ScenarioBrowser>()
         .init_schedule(SessionSetup)
         .add_systems(Startup, start)
         .add_systems(
@@ -290,31 +308,16 @@ impl Plugin for SessionPlugin {
 }
 
 fn imported_choice(choice: Option<&str>) -> Option<Scenario> {
-    match choice {
-        Some("italy") => Some(Scenario::Italy),
-        Some("italy-encounter") => Some(Scenario::ItalyEncounter),
-        Some("italy-objectives") => Some(Scenario::ItalyObjectives),
-        Some("italy-candidate") => Some(Scenario::ItalyCandidate),
-        Some("italy-v3") => Some(Scenario::ItalyV3),
-        Some("italy-v3-playable" | "italy-v3-playable-v1") => Some(Scenario::ItalyV3Playable),
-        Some("italy-v3-defence-adequate") => {
-            Some(Scenario::ItalyV3Defence(DefensiveEncounterCase::Adequate))
-        }
-        Some("italy-v3-defence-gap") => Some(Scenario::ItalyV3Defence(
-            DefensiveEncounterCase::Reinforcement,
-        )),
-        Some("italy-v3-defence-overextended") => Some(Scenario::ItalyV3Defence(
-            DefensiveEncounterCase::Overextended,
-        )),
-        _ => None,
-    }
+    choice
+        .and_then(crate::scenario_catalogue::from_alias)
+        .filter(|choice| *choice != Scenario::Original)
 }
 
 pub(crate) fn scenario_from_slug(slug: &str) -> Result<Scenario, String> {
-    if slug == "italy-v3-playable" {
-        return Err(
-            "V3 playable saves require explicit scenario version: italy-v3-playable-v1".into(),
-        );
+    if matches!(slug, "italy-v3-playable" | "italy-v3-rivers") {
+        return Err(format!(
+            "V3 saves require explicit scenario version: {slug}-v1"
+        ));
     }
     if slug == "original" {
         Ok(Scenario::Original)
@@ -641,34 +644,17 @@ fn v3_preview_path(argument: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 fn load_scenario(choice: Scenario) -> Result<(SimulationResource, Option<ImportedMap>), String> {
-    if choice.is_v3()
-        && let Some(preview) =
-            std::env::args().find_map(|a| a.strip_prefix("--v3-preview=").map(str::to_owned))
-    {
-        return load_scenario_from(choice, &v3_preview_path(&preview)?);
-    }
-    if choice == Scenario::ItalyCandidate || choice.is_v3() {
-        let (name, directory) = if choice.is_v3() {
-            (
-                "Northern Italy V3",
-                "map-generation/output/northern-italy-v3",
-            )
-        } else {
-            (
-                "Northern Italy candidate",
-                "map-generation/output/northern-italy-candidate",
-            )
-        };
-        load_scenario_from(
-            choice,
-            std::path::Path::new(directory),
+    let directory = asset_directory(choice)?;
+    load_scenario_from(
+        choice,
+        directory.as_deref().unwrap_or(std::path::Path::new("")),
+    )
+    .map_err(|error| {
+        format!(
+            "{} unavailable: {error}. Restore its validated assets; no alternate map is loaded.",
+            crate::scenario_catalogue::definition(choice).name
         )
-        .map_err(|e| {
-            format!("{name} unavailable: {e}. Restore the existing validated asset package; startup does not generate maps.")
-        })
-    } else {
-        load_scenario_from(choice, &italy_path())
-    }
+    })
 }
 fn load_scenario_from(
     choice: Scenario,
@@ -681,6 +667,7 @@ fn load_scenario_from(
         | Scenario::ItalyObjectives
         | Scenario::ItalyCandidate
         | Scenario::ItalyV3
+        | Scenario::ItalyV3Rivers
         | Scenario::ItalyV3Playable
         | Scenario::ItalyV3Defence(_) => {
             let data = ImportedMap::load(path)?;
@@ -750,6 +737,16 @@ fn load_scenario_from(
             } else if let Scenario::ItalyV3Defence(case) = choice {
                 let encounter = ech_sim::build_defensive_encounter(data.map.clone(), case)?;
                 SimulationResource::for_player(encounter.state, ech_sim::FactionId::SideA)
+            } else if choice == Scenario::ItalyV3Rivers {
+                let crossings = ech_sim::RiverCrossings::from_imported(
+                    &data.rivers,
+                    &data.map,
+                    ech_sim::RiverCrossingRules::v1(),
+                )?;
+                SimulationResource::new(ech_sim::build_northern_italy_river_scenario(
+                    data.map.clone(),
+                    crossings,
+                )?)
             } else {
                 SimulationResource::new(ech_sim::build_northern_italy_scenario(data.map.clone())?)
             };
@@ -795,9 +792,9 @@ fn finish_load(
     choice: Scenario,
     result: Result<(SimulationResource, Option<ImportedMap>), String>,
 ) {
-    clear_battle(world);
     match result {
         Ok((simulation, import)) => {
+            clear_battle(world);
             eprintln!("Project Echelon loaded scenario: {choice:?}");
             world.insert_resource(simulation);
             world.insert_resource(ImportedTerrain(import));
@@ -810,6 +807,7 @@ fn finish_load(
                     | Scenario::ItalyObjectives
                     | Scenario::ItalyCandidate
                     | Scenario::ItalyV3
+                    | Scenario::ItalyV3Rivers
                     | Scenario::ItalyV3Playable
                     | Scenario::ItalyV3Defence(_)
             ) {
@@ -833,8 +831,15 @@ fn finish_load(
             world.resource_mut::<Session>().error = None;
         }
         Err(error) => {
+            if world.resource::<Session>().active.is_none() {
+                clear_battle(world);
+            }
             let mut session = world.resource_mut::<Session>();
-            session.phase = Phase::Menu;
+            session.phase = if session.active.is_some() {
+                Phase::Browsing
+            } else {
+                Phase::Menu
+            };
             session.error = Some(error);
         }
     }
@@ -971,9 +976,15 @@ pub(crate) fn interact(world: &mut World) {
         return;
     }
     let mut actions = world
-        .query_filtered::<(&Interaction, &Action), Changed<Interaction>>()
+        .query_filtered::<(
+            &Interaction,
+            &Action,
+            Option<&crate::ui_theme::UiButtonEnabled>,
+        ), Changed<Interaction>>()
         .iter(world)
-        .filter_map(|(i, a)| (*i == Interaction::Pressed).then_some(*a))
+        .filter_map(|(i, a, enabled)| {
+            (*i == Interaction::Pressed && enabled.is_none_or(|enabled| enabled.0)).then_some(*a)
+        })
         .collect::<Vec<_>>();
     let phase = world.resource::<Session>().phase;
     let window_owns_escape = phase == Phase::Playing
@@ -1006,18 +1017,79 @@ pub(crate) fn interact(world: &mut World) {
         .just_pressed(KeyCode::Escape)
         && !window_owns_escape
     {
-        actions.push(if phase == Phase::Playing {
-            Action::Return
-        } else {
-            Action::Cancel
+        actions.push(match phase {
+            Phase::Playing => Action::Return,
+            Phase::Browsing => Action::Back,
+            _ => Action::Cancel,
         });
     }
     for action in actions {
         match (phase, action) {
-            (Phase::Menu, Action::Start(choice)) => {
-                crate::save_load::invalidate_session(world);
+            (Phase::Menu | Phase::Playing, Action::Scenarios) => {
+                world.init_resource::<ScenarioCatalogue>();
+                world.init_resource::<ScenarioBrowser>();
+                let mut session = world.resource_mut::<Session>();
+                session.phase = Phase::Browsing;
+                session.dirty = true;
+                session.error = None;
+            }
+            (Phase::Browsing, Action::Group(group)) => {
+                let mut browser = world.resource_mut::<ScenarioBrowser>();
+                if group != ScenarioGroup::DeveloperLegacy || browser.show_developer {
+                    browser.group = group;
+                    browser.selected = None;
+                    world.resource_mut::<Session>().dirty = true;
+                }
+            }
+            (Phase::Browsing, Action::ToggleDeveloper) => {
+                let mut browser = world.resource_mut::<ScenarioBrowser>();
+                browser.show_developer = !browser.show_developer;
+                if !browser.show_developer && browser.group == ScenarioGroup::DeveloperLegacy {
+                    browser.group = ScenarioGroup::Playable;
+                    browser.selected = None;
+                }
+                world.resource_mut::<Session>().dirty = true;
+            }
+            (Phase::Browsing, Action::SelectScenario(choice)) => {
+                let mut browser = world.resource_mut::<ScenarioBrowser>();
+                browser.selected = Some(choice);
+                world.resource_mut::<Session>().dirty = true;
+            }
+            (Phase::Browsing, Action::Start(choice)) => {
+                let available =
+                    world.resource::<ScenarioCatalogue>().0.iter().any(|entry| {
+                        entry.definition.scenario == choice && entry.availability.is_ok()
+                    });
+                if !available || world.resource::<ScenarioBrowser>().selected != Some(choice) {
+                    continue;
+                }
+                let mut s = world.resource_mut::<Session>();
+                s.phase = if s.active.is_some() {
+                    Phase::Replace(choice)
+                } else {
+                    Phase::Loading(choice, 0)
+                };
+                s.error = None;
+                s.dirty = true;
+            }
+            (Phase::Replace(choice), Action::Discard) => {
                 let mut s = world.resource_mut::<Session>();
                 s.phase = Phase::Loading(choice, 0);
+                s.error = None;
+                s.dirty = true;
+            }
+            (Phase::Replace(_), Action::Cancel) => {
+                let mut s = world.resource_mut::<Session>();
+                s.phase = Phase::Browsing;
+                s.dirty = true;
+            }
+            (Phase::Browsing, Action::Back | Action::Cancel) => {
+                let mut s = world.resource_mut::<Session>();
+                s.phase = if s.active.is_some() {
+                    Phase::Playing
+                } else {
+                    Phase::Menu
+                };
                 s.error = None;
                 s.dirty = true;
             }
@@ -1162,6 +1234,47 @@ fn rebuild_ui(world: &mut World) {
     }
     let font = world.resource::<crate::oob_panel::BrowserFont>().0.clone();
     let hud_present = world.contains_resource::<crate::hud::HudLayout>();
+    let browser_rows = if phase == Phase::Browsing {
+        world.init_resource::<ScenarioCatalogue>();
+        world.init_resource::<ScenarioBrowser>();
+        let browser = world.resource::<ScenarioBrowser>();
+        Some((
+            browser.group,
+            browser.selected,
+            browser.show_developer,
+            world
+                .resource::<ScenarioCatalogue>()
+                .0
+                .iter()
+                .filter(|entry| entry.definition.group == browser.group)
+                .map(|entry| {
+                    let definition = entry.definition;
+                    let availability = match &entry.availability {
+                        Ok(()) => "Available · validated on Start".to_owned(),
+                        Err(reason) => format!("Unavailable: {reason}"),
+                    };
+                    (
+                        definition.scenario,
+                        format!(
+                            "{}{}\n{}\nPlayer: {} · {}\n{}",
+                            if browser.selected == Some(definition.scenario) {
+                                "Selected: "
+                            } else {
+                                ""
+                            },
+                            definition.name,
+                            definition.map_rules,
+                            definition.player_label(),
+                            definition.purpose,
+                            availability
+                        ),
+                    )
+                })
+                .collect::<Vec<_>>(),
+        ))
+    } else {
+        None
+    };
     let mut add_text = |text: String, size: f32| {
         let e = world
             .spawn((
@@ -1202,34 +1315,70 @@ fn rebuild_ui(world: &mut World) {
     let mut buttons = Vec::new();
     match phase {
         Phase::Menu => {
-            add_text(
-                "Choose a scenario | scroll for more choices and Quit".into(),
-                18.0,
-            );
+            add_text("Main Menu".into(), 18.0);
             if let Some(error) = error {
                 add_text(
-                    format!(
-                        "Could not load Northern Italy.\n{error}\nRestore the assets and try again, or choose another scenario."
-                    ),
+                    format!("Could not load the selected scenario.\n{error}"),
                     14.0,
                 );
             }
-            buttons.push((
-                "Original Test Scenario\nSynthetic regression map · independent formations"
-                    .to_owned(),
-                Action::Start(Scenario::Original),
-            ));
-            buttons.push(("Northern Italy — Experimental\nV2 hybrid terrain + fitted river edges · local battle\nNot verified for 1935".to_owned(),Action::Start(Scenario::Italy)));
-            buttons.push(("Northern Italy V2 - Frontline objective demo\nSide A authors Hold and Capture and Hold operations".into(), Action::Start(Scenario::ItalyObjectives)));
-            buttons.push(("Northern Italy V2 - Objective encounter\nSide A defends an objective against a recurring commander".into(), Action::Start(Scenario::ItalyEncounter)));
-            buttons.push(("Northern Italy V3\nExperimental urban preset · city and lake names\nHybrid terrain + rivers · population: 2020 unscaled".to_owned(),Action::Start(Scenario::ItalyV3)));
-            buttons.push(("Northern Italy V3 - Piacenza encounter\nSide A defends Piacenza against the recurring Side B opponent\nScenario v1 · map v3 · external package required".into(), Action::Start(Scenario::ItalyV3Playable)));
+            buttons.push(("Scenarios".into(), Action::Scenarios));
+            buttons.push(("Load Game".into(), Action::Load));
             buttons.push(("Quit".into(), Action::Quit));
-            buttons.insert(0, ("Load Game".into(), Action::Load));
-            buttons.insert(buttons.len() - 1, (
-                "Northern Italy V3 | Defensive encounter\nSide A defends against a limited scripted attack".into(),
-                Action::Start(Scenario::ItalyV3Defence(DefensiveEncounterCase::Adequate)),
-            ));
+        }
+        Phase::Browsing => {
+            if let Some((group, selected, show_developer, rows)) = browser_rows {
+                add_text(format!("Scenarios · {}", group.label()), 18.0);
+                add_text("Select a scenario, then Start. Back preserves the current session and pause/speed setting. Terrain uses modern sources, not verified 1935 geography.".into(), 14.0);
+                if let Some(error) = error {
+                    add_text(
+                        format!("Could not start: {error}\nCurrent session retained."),
+                        14.0,
+                    );
+                }
+                buttons.push(("Playable".into(), Action::Group(ScenarioGroup::Playable)));
+                buttons.push(("Sandbox".into(), Action::Group(ScenarioGroup::Sandbox)));
+                buttons.push((
+                    format!(
+                        "Developer / Legacy: {}",
+                        if show_developer { "shown" } else { "hidden" }
+                    ),
+                    Action::ToggleDeveloper,
+                ));
+                if show_developer {
+                    buttons.push((
+                        "Developer / Legacy".into(),
+                        Action::Group(ScenarioGroup::DeveloperLegacy),
+                    ));
+                }
+                buttons.push((
+                    "Start selected scenario".into(),
+                    Action::Start(selected.unwrap_or(Scenario::ItalyEncounter)),
+                ));
+                buttons.push((
+                    if active.is_some() {
+                        "Back to current session [Esc]"
+                    } else {
+                        "Back to Main Menu [Esc]"
+                    }
+                    .into(),
+                    Action::Back,
+                ));
+                for (scenario, label) in rows {
+                    buttons.push((label, Action::SelectScenario(scenario)));
+                }
+            }
+        }
+        Phase::Replace(choice) => {
+            add_text(
+                format!(
+                    "Replace the current session with {}? Unsaved progress will be discarded after the new scenario validates.",
+                    crate::scenario_catalogue::definition(choice).name
+                ),
+                18.0,
+            );
+            buttons.push(("Replace session and Start".into(), Action::Discard));
+            buttons.push(("Back to Scenarios".into(), Action::Cancel));
         }
         Phase::Loading(..) => {
             add_text(
@@ -1274,6 +1423,7 @@ fn rebuild_ui(world: &mut World) {
                 ));
             }
             buttons.push(("Return to Menu [Esc]".into(), Action::Return));
+            buttons.push(("Scenarios".into(), Action::Scenarios));
             buttons.push(("Save Game".into(), Action::Save));
             buttons.push(("Load Game".into(), Action::Load));
             let view = world.resource::<crate::overview::Overview>();
@@ -1293,20 +1443,64 @@ fn rebuild_ui(world: &mut World) {
         buttons.sort_by_key(|(_, action)| match action {
             Action::Save => 0,
             Action::Load => 1,
-            Action::Return => 2,
-            _ => 3,
+            Action::Scenarios => 2,
+            Action::Return => 3,
+            _ => 4,
         });
         crate::hud::add_restore_button(world, root, &theme);
     }
+    let browser_rows = if phase == Phase::Browsing {
+        let mut row = || {
+            let entity = world
+                .spawn((Node {
+                    width: px(640),
+                    max_width: percent(95),
+                    flex_direction: FlexDirection::Row,
+                    flex_wrap: FlexWrap::Wrap,
+                    column_gap: px(8),
+                    row_gap: px(8),
+                    ..default()
+                },))
+                .id();
+            world.entity_mut(root).add_child(entity);
+            entity
+        };
+        Some((row(), row()))
+    } else {
+        None
+    };
     for (label, action) in buttons {
+        let enabled = match action {
+            Action::Start(choice) => {
+                world
+                    .get_resource::<ScenarioBrowser>()
+                    .is_some_and(|browser| browser.selected == Some(choice))
+                    && world
+                        .get_resource::<ScenarioCatalogue>()
+                        .is_some_and(|catalogue| {
+                            catalogue.0.iter().any(|entry| {
+                                entry.definition.scenario == choice && entry.availability.is_ok()
+                            })
+                        })
+            }
+            _ => true,
+        };
         let button = world
             .spawn((
                 Button,
-                crate::ui_theme::UiButtonEnabled(true),
+                crate::ui_theme::UiButtonEnabled(enabled),
                 action,
                 Node {
                     width: px(
-                        if playing
+                        if browser_rows.is_some()
+                            && matches!(action, Action::Group(_) | Action::ToggleDeveloper)
+                        {
+                            150.0
+                        } else if browser_rows.is_some()
+                            && matches!(action, Action::Start(_) | Action::Back)
+                        {
+                            316.0
+                        } else if playing
                             && matches!(
                                 active,
                                 Some(
@@ -1325,7 +1519,7 @@ fn rebuild_ui(world: &mut World) {
                     ),
                     max_width: percent(95),
                     flex_shrink: 0.,
-                    padding: UiRect::all(px(14)),
+                    padding: UiRect::all(px(if browser_rows.is_some() { 10 } else { 14 })),
                     ..default()
                 },
                 BackgroundColor(theme.button_normal),
@@ -1337,14 +1531,23 @@ fn rebuild_ui(world: &mut World) {
                 Text::new(label),
                 TextFont {
                     font: font.clone().into(),
-                    font_size: FontSize::Px(if playing { 14.0 } else { 18.0 }),
+                    font_size: FontSize::Px(if playing || browser_rows.is_some() {
+                        14.0
+                    } else {
+                        18.0
+                    }),
                     ..default()
                 },
                 TextColor(theme.text),
             ))
             .id();
         world.entity_mut(button).add_child(text);
-        world.entity_mut(root).add_child(button);
+        let parent = match (browser_rows, action) {
+            (Some((categories, _)), Action::Group(_) | Action::ToggleDeveloper) => categories,
+            (Some((_, controls)), Action::Start(_) | Action::Back) => controls,
+            _ => root,
+        };
+        world.entity_mut(parent).add_child(button);
     }
     world.resource_mut::<Session>().dirty = false;
 }
@@ -1380,6 +1583,11 @@ fn native_probe(world: &mut World) {
     world.resource_mut::<NativeProbe>().frame += 1;
     let frame = world.resource::<NativeProbe>().frame;
     let action = match frame {
+        40 | 190 | 305 | 490 => Some(Action::Scenarios),
+        310 => Some(Action::Back),
+        45 | 195 | 495 => Some(Action::Group(ScenarioGroup::Sandbox)),
+        50 | 500 => Some(Action::SelectScenario(Scenario::Original)),
+        200 => Some(Action::SelectScenario(Scenario::Italy)),
         60 => Some(Action::Start(Scenario::Original)),
         140 | 460 => Some(Action::Return),
         160 | 480 => Some(Action::Discard),
@@ -1471,6 +1679,20 @@ fn native_probe(world: &mut World) {
             world.resource::<NativeProbe>().baseline.as_ref().unwrap()
         );
     }
+    if frame == 315 {
+        assert_eq!(world.resource::<Session>().phase, Phase::Playing);
+        assert_eq!(
+            world.resource::<SimulationResource>().state(),
+            world.resource::<NativeProbe>().baseline.as_ref().unwrap()
+        );
+        assert_eq!(
+            world
+                .resource::<crate::selection::MapSelection>()
+                .selected(),
+            Some(ech_core::MicroHexCoord::new(0, 0))
+        );
+        assert!(world.resource::<crate::clock::ClockControl>().is_paused());
+    }
     if frame == 370 {
         for _ in 0..400 {
             world
@@ -1498,8 +1720,10 @@ fn native_probe(world: &mut World) {
     }
     let name = match frame {
         30 => Some("01-menu"),
+        43 => Some("08-scenarios-playable"),
         120 => Some("02-original"),
         180 => Some("03-returned-menu"),
+        205 => Some("09-scenarios-sandbox"),
         270 => Some("04-italy-local"),
         330 => Some("05-italy-overview"),
         430 => Some("06-italy-deployed"),
@@ -1508,8 +1732,9 @@ fn native_probe(world: &mut World) {
     };
     if let Some(name) = name {
         use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
-        let directory = std::path::Path::new("target/scenario-menu-v2");
-        std::fs::create_dir_all(directory).unwrap();
+        let directory = std::env::var_os("ECH_SCENARIO_CAPTURE_DIRECTORY")
+            .map_or_else(|| PathBuf::from("target/scenario-menu-v2"), PathBuf::from);
+        std::fs::create_dir_all(&directory).unwrap();
         let path = directory.join(format!("{name}.ppm"));
         world
             .spawn(Screenshot::primary_window())
@@ -1541,10 +1766,17 @@ fn native_probe(world: &mut World) {
 
 fn button_surfaces(
     theme: Res<OperationalUiTheme>,
-    mut buttons: Query<(&Interaction, &mut BackgroundColor), With<Action>>,
+    mut buttons: Query<
+        (
+            &Interaction,
+            &crate::ui_theme::UiButtonEnabled,
+            &mut BackgroundColor,
+        ),
+        With<Action>,
+    >,
 ) {
-    for (interaction, mut color) in &mut buttons {
-        color.0 = theme.button_color(*interaction, true, false);
+    for (interaction, enabled, mut color) in &mut buttons {
+        color.0 = theme.button_color(*interaction, enabled.0, false);
     }
 }
 
@@ -1786,21 +2018,38 @@ mod tests {
             .iter(app.world())
             .copied()
             .collect::<Vec<_>>();
+        assert!(actions.contains(&Action::Scenarios));
+        assert!(actions.contains(&Action::Load));
+        assert!(
+            !actions
+                .iter()
+                .any(|action| matches!(action, Action::Start(_)))
+        );
+        app.world_mut().resource_mut::<Session>().phase = Phase::Browsing;
+        app.init_resource::<ScenarioBrowser>();
+        app.world_mut().resource_mut::<ScenarioBrowser>().group = ScenarioGroup::Sandbox;
+        rebuild_ui(app.world_mut());
+        let actions = app
+            .world_mut()
+            .query::<&Action>()
+            .iter(app.world())
+            .copied()
+            .collect::<Vec<_>>();
         for scenario in [
             Scenario::Original,
             Scenario::Italy,
             Scenario::ItalyV3,
-            Scenario::ItalyV3Playable,
+            Scenario::ItalyV3Rivers,
         ] {
             assert_eq!(
                 actions
                     .iter()
-                    .filter(|&&a| a == Action::Start(scenario))
+                    .filter(|&&action| action == Action::SelectScenario(scenario))
                     .count(),
                 1
             );
         }
-        assert!(!actions.contains(&Action::Start(Scenario::ItalyCandidate)));
+        assert!(!actions.contains(&Action::SelectScenario(Scenario::ItalyCandidate)));
     }
     #[test]
     fn v3_loading_rejects_missing_assets_and_shipped_v2() {
@@ -2198,20 +2447,39 @@ mod tests {
             std::fs::write(root.join(name), b"{}").unwrap();
         }
         for path in [root.join("missing"), root] {
+            let before = app
+                .world()
+                .get_resource::<SimulationResource>()
+                .map(|simulation| simulation.state().clone());
+            let active = app.world().resource::<Session>().active;
             finish_load(
                 app.world_mut(),
                 Scenario::Italy,
                 load_scenario_from(Scenario::Italy, &path),
             );
-            assert_eq!(app.world().resource::<Session>().phase, Phase::Menu);
-            assert!(app.world().resource::<Session>().error.is_some());
-            assert!(
-                app.world()
-                    .resource::<SimulationResource>()
-                    .state()
-                    .map()
-                    .is_empty()
+            assert_eq!(
+                app.world().resource::<Session>().phase,
+                if active.is_some() {
+                    Phase::Browsing
+                } else {
+                    Phase::Menu
+                }
             );
+            assert!(app.world().resource::<Session>().error.is_some());
+            if let Some(before) = before {
+                assert_eq!(
+                    app.world().resource::<SimulationResource>().state(),
+                    &before
+                );
+            } else {
+                assert!(
+                    app.world()
+                        .resource::<SimulationResource>()
+                        .state()
+                        .map()
+                        .is_empty()
+                );
+            }
             finish_load(
                 app.world_mut(),
                 Scenario::Original,

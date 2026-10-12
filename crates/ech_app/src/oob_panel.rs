@@ -698,6 +698,20 @@ fn indent(entry: &Entry) -> f32 {
     entry.depth.min(6) as f32 * 12.0
 }
 impl OobPanelState {
+    /// Native evidence changes only browser filters to expose one real row.
+    /// The actual pointer gesture still goes through ordinary OOB selection.
+    pub(crate) fn configure_hierarchy_probe_view(&mut self, name: &str) {
+        self.search = name.into();
+        self.filter = Filter::All;
+        self.scope = Some(FactionId::SideA);
+        self.scroll = 0;
+        self.hud_scroll = 0.0;
+        self.focus = Focus::None;
+        self.follow_selection = false;
+        self.revealed = None;
+        self.dirty = true;
+    }
+
     /// Reveals the current inspection target without changing filters or authority.
     pub(crate) fn request_reveal_selected(&mut self) {
         self.visible = true;
@@ -1580,7 +1594,6 @@ pub(crate) struct BrowserDiagnostics<'w> {
 }
 
 /// Read-only native evidence target for an already-visible stable formation row.
-#[cfg(debug_assertions)]
 pub(crate) fn probe_formation_row_point(
     world: &mut World,
     formation: ech_sim::FormationId,

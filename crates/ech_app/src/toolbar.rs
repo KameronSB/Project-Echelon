@@ -1784,9 +1784,14 @@ fn handle_toolbar_buttons(
     if outcome.is_changed()
         && let Some(CommandResult::CorpsCreation(ech_sim::CorpsCreationResult::Created {
             corps_id,
+            direct_subordinates,
             ..
         })) = outcome.result.as_ref()
     {
+        feedback.set(format!(
+            "Corps created: {} command sources. Select its card to command.",
+            direct_subordinates.len()
+        ));
         formations.select(*corps_id);
         inspector.focus_formation();
         front_line.cancel();
@@ -2063,6 +2068,8 @@ fn handle_toolbar_buttons(
                     &mut queue,
                 ) {
                     feedback.set(reason);
+                } else {
+                    feedback.set("Form Army queued for authoritative admission.");
                 }
             }
             ToolbarAction::ToggleReserveFormation | ToolbarAction::CommitReserveFormation => {
@@ -2099,6 +2106,8 @@ fn handle_toolbar_buttons(
                     &mut queue,
                 ) {
                     feedback.set(reason);
+                } else {
+                    feedback.set("Create Corps queued for authoritative admission.");
                 }
             }
             ToolbarAction::FrontLine => {

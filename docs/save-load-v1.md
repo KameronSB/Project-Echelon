@@ -6,11 +6,18 @@ versioned compiled synthetic recipe and map digest. This is not
 a fog-filtered client packet, replay file, networking implementation or map
 generation workflow.
 
+The later [River Crossing Mechanics v1](river-crossing-mechanics-v1.md) adds a
+version-two envelope only for its explicitly river-enabled V3 scenario. Legacy
+river-off saves retain this version-one layout and identity; loading either
+requires its matching immutable environment.
+
 ## Normal player workflow
 
 From `E:\Project-Echelon`, run `cargo run -p ech_app`. The tested map is the
-checked-in Northern Italy V2, selected as **Northern Italy V2 - Objective
-encounter** in the main menu.
+checked-in Northern Italy V2, selected through **Main Menu → Scenarios →
+Playable → Northern Italy V2 - Objective encounter → Start selected scenario**.
+The [Scenario Browser v1](scenario-browser-v1.md) keeps Load separate and
+preserves existing save identities.
 
 Player saves use `%LOCALAPPDATA%\Project Echelon\saves\<name>.echsave`.
 On the tested machine this resolves to

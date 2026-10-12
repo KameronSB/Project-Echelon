@@ -36,9 +36,11 @@ mod product;
 mod reachability;
 mod readiness;
 mod relocation;
+mod river_probe;
 mod rivers;
 mod save_files;
 mod save_load;
+mod scenario_catalogue;
 mod selection;
 mod session;
 mod simulation;
@@ -72,6 +74,7 @@ fn main() {
         .add_plugins(save_load::SaveLoadPlugin)
         .add_plugins(hud::PlayerHudPlugin)
         .add_plugins(hud_probe::HudProbePlugin)
+        .add_plugins(river_probe::RiverProbePlugin)
         .add_plugins((
             simulation::SimulationPlugin,
             ui_theme::OperationalUiThemePlugin,

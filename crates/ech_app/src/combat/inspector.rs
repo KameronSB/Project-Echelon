@@ -507,7 +507,10 @@ fn side_rows(view: &CombatDetailView, side: ParticipantSide) -> Vec<BattleRow> {
             }
             rows.push(BattleRow {
                 label: format!("{} | {}", participant.unit_id, participant.label),
-                activity: participant_activity(view, participant).to_owned(),
+                activity: participant.river_label.as_ref().map_or_else(
+                    || participant_activity(view, participant).to_owned(),
+                    |river| format!("{} | {river}", participant_activity(view, participant)),
+                ),
                 icon: participant.type_symbol,
                 strength: participant.strength.zip(participant.maximum_strength),
                 organisation: participant

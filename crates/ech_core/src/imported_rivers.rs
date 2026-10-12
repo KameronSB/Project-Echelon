@@ -1,6 +1,6 @@
 //! Validated shared-side rivers on the imported microhex lattice.
 //! Candidate queries and presentation consume the same canonical edge records;
-//! river fields do not change movement, combat or crossing rules.
+//! mechanics opt in separately to resolved records through a versioned policy.
 use crate::{
     MicroHexCoord,
     imported_map::{ImportedMap, local_coordinate},
@@ -78,6 +78,12 @@ fn ensure(condition: bool, message: &str) -> Result<(), String> {
 }
 
 impl ImportedRivers {
+    /// Validated active coordinate identities, in stable order. Consumers can
+    /// require exact immutable-map coverage before indexing resolved sides.
+    pub fn validated_active_cells(&self) -> impl Iterator<Item = MicroHexCoord> + '_ {
+        self.active_cells.iter().copied()
+    }
+
     /// Symmetric shared-side lookup. Hydrological direction is stored separately
     /// on the edge and never reverses the crossing classification.
     pub fn river_between(&self, a: MicroHexCoord, b: MicroHexCoord) -> RiverPresence {

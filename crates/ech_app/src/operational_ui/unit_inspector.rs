@@ -411,15 +411,50 @@ pub(super) fn section_text(
             result
         }
         Section::Command => command_text(state, unit, duty),
-        Section::Execution => format!(
-            "{}\nDestination: {}\n{}",
-            duty.execution.label(),
-            duty.destination.map_or_else(
-                || "No destination assigned".to_owned(),
-                |cell| format!("({}, {})", cell.q(), cell.r())
-            ),
-            duty.reason
-        ),
+        Section::Execution => {
+            let mut text = format!(
+                "{}\nDestination: {}\n{}",
+                duty.execution.label(),
+                duty.destination.map_or_else(
+                    || "No destination assigned".to_owned(),
+                    |cell| format!("({}, {})", cell.q(), cell.r())
+                ),
+                duty.reason
+            );
+            if state.river_crossings().enabled() {
+                if let Some(leg) = state
+                    .order(unit)
+                    .and_then(ech_sim::MovementOrder::active_route)
+                    && let Some(next) = leg.next_coordinate()
+                    && let Some(cost) = state.adjacent_travel_cost(unit, record.position(), next)
+                {
+                    text.push_str(&format!(
+                        "\nNext edge ({}, {}) -> ({}, {}): {} ticks\nTerrain/elevation {} + contact {} + river {}\nRiver: {} | edge remaining {} ticks",
+                        record.position().q(), record.position().r(), next.q(), next.r(),
+                        cost.total.value(), cost.terrain_and_elevation.value(),
+                        cost.contact_friction.value(), cost.river_crossing.value(),
+                        river_presence_label(cost.river_presence), leg.ticks_remaining_on_edge().value()
+                    ));
+                }
+                if let Some(combat) = state
+                    .engagement_for_unit(unit)
+                    .and_then(|id| state.combat(id))
+                    && let Some(participant) = combat.attackers().find(|p| p.unit_id() == unit)
+                {
+                    let rivers = state.river_crossings();
+                    let remaining =
+                        rivers.attack_remaining_basis_points(participant.origin(), combat.target());
+                    text.push_str(&format!(
+                        "\nAttack edge river: {} | attack value retained {}%",
+                        river_presence_label(
+                            rivers.presence(participant.origin(), combat.target())
+                        ),
+                        remaining / 100
+                    ));
+                }
+            }
+            text
+        }
         Section::Details => format!(
             "Unit ID: {unit}\nController ID: {:?}\nReserve owner ID: {:?}\nFrontline: {:?}\nOffensive: {:?}\nMovement: {:?}\n\n{}",
             duty.controller,
@@ -431,6 +466,94 @@ pub(super) fn section_text(
                 .map(|order| (order.status(), order.source(), order.block_reason())),
             super::ownership_inspector_text(state, unit)
         ),
+    }
+}
+
+fn river_presence_label(presence: ech_core::imported_rivers::RiverPresence) -> String {
+    match presence {
+        ech_core::imported_rivers::RiverPresence::Present { class } => {
+            format!("proxy class {class}")
+        }
+        ech_core::imported_rivers::RiverPresence::Absent => "no selected river on this edge".into(),
+        ech_core::imported_rivers::RiverPresence::Unresolved => {
+            "unknown; no crossing effect applied".into()
+        }
+    }
+}
+
+#[cfg(test)]
+mod river_tests {
+    use super::*;
+    use ech_core::imported_rivers::RiverPresence;
+
+    #[test]
+    fn river_inspector_preserves_unknown_and_does_not_invent_crossing_details() {
+        assert_eq!(
+            river_presence_label(RiverPresence::Present { class: 3 }),
+            "proxy class 3"
+        );
+        assert!(
+            river_presence_label(RiverPresence::Unresolved).contains("unknown; no crossing effect")
+        );
+        assert!(river_presence_label(RiverPresence::Absent).contains("on this edge"));
+    }
+
+    #[test]
+    #[ignore = "requires unchanged external Northern Italy V3 package"]
+    fn river_movement_inspector_reports_authoritative_edge_cost_without_planning() {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../map-generation/output/northern-italy-v3");
+        let imported =
+            ech_core::imported_map::ImportedMap::load(&path).expect("existing V3 assets");
+        // An explicit small fixture supplements the production native-control route.
+        let mut state = ech_sim::GameState::new(imported.map.clone());
+        state
+            .set_river_crossings(
+                ech_sim::RiverCrossings::from_imported(
+                    &imported.rivers,
+                    &imported.map,
+                    ech_sim::RiverCrossingRules::v1(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let a = ech_core::MicroHexCoord::new(0, 8);
+        let b = ech_core::MicroHexCoord::new(1, 7);
+        let id = UnitId::new(1);
+        for cell in [a, b] {
+            state
+                .set_control(
+                    cell,
+                    ech_sim::TerritorialControl::Controlled(ech_sim::FactionId::SideA),
+                )
+                .unwrap();
+        }
+        state
+            .insert_unit(ech_sim::Unit::new(
+                id,
+                ech_sim::FactionId::SideA,
+                "river fixture",
+                a,
+                ech_sim::MovementProfile::ProvisionalGround,
+            ))
+            .unwrap();
+        state.apply_command(&ech_sim::GameCommand::IssueAdvanceTo {
+            unit_id: id,
+            destination: b,
+            append: false,
+        });
+        let before = state.clone();
+        let work = state.work_diagnostics();
+        let text = section_text(
+            &state,
+            id,
+            &state.unit_duty(id).unwrap(),
+            Section::Execution,
+        );
+        assert!(text.contains("river 12"), "{text}");
+        assert!(text.contains("proxy class 3"), "{text}");
+        assert_eq!(state, before);
+        assert_eq!(state.work_diagnostics(), work);
     }
 }
 

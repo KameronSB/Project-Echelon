@@ -558,6 +558,8 @@ pub struct GameState {
     pub(crate) offensive: crate::offensive::OffensivePlans,
     #[serde(skip)]
     map: MicroHexMap,
+    #[serde(skip)]
+    pub(crate) river_crossings: crate::RiverCrossings,
     control: BTreeMap<MicroHexCoord, TerritorialControl>,
     control_revision: u64,
     units: BTreeMap<UnitId, Unit>,
@@ -660,6 +662,45 @@ pub struct GameState {
 }
 
 impl GameState {
+    /// Installs immutable river rules before scenario orders/ticks. Changing
+    /// execution policy during a session is never a presentation operation.
+    pub fn set_river_crossings(&mut self, crossings: crate::RiverCrossings) -> Result<(), String> {
+        if self.clock().elapsed().value() != 0
+            || !self.orders.is_empty()
+            || !self.combats.is_empty()
+            || !self.front_line_orders.is_empty()
+        {
+            return Err(
+                "river environment must be installed before scenario orders or simulation ticks"
+                    .into(),
+            );
+        }
+        crossings.validate_map(self.map())?;
+        self.river_crossings = crossings;
+        Ok(())
+    }
+
+    /// Strength-scaled per-attacker edge effects, shared by resolution and the
+    /// faction-aware estimator. Axis pressure is applied after this sum once.
+    pub(crate) fn aggregate_attacker_value(
+        &self,
+        participants: &[UnitId],
+        target: MicroHexCoord,
+    ) -> u32 {
+        participants
+            .iter()
+            .filter_map(|id| self.units.get(id))
+            .map(|unit| {
+                let ordinary = aggregate_combat_value(&self.units, &[unit.id()], true);
+                crate::combat::scale_attack_remaining(
+                    ordinary,
+                    self.river_crossings
+                        .attack_remaining_basis_points(unit.position(), target),
+                )
+            })
+            .sum()
+    }
+
     /// Disposable work totals, excluded from authoritative equality and history.
     #[must_use]
     pub fn work_diagnostics(&self) -> crate::SimulationWorkDiagnostics {
@@ -694,6 +735,7 @@ impl GameState {
             command: Default::default(),
             gap_diagnostics: Default::default(),
             map,
+            river_crossings: Default::default(),
             control,
             control_revision: 0,
             units: BTreeMap::new(),
@@ -6958,7 +7000,7 @@ impl GameState {
         }
 
         let attacker_attack = crate::combat::apply_basis_points(
-            aggregate_combat_value(&self.units, &attackers, true),
+            self.aggregate_attacker_value(&attackers, combat.target()),
             self.combat_rules
                 .multi_axis_bonus(combat.active_attack_axis_count()),
         );
@@ -7341,6 +7383,14 @@ impl GameState {
                 (
                     self.hostile_adjacency_count(faction, *candidate),
                     Reverse(separation),
+                    // Preserve legacy retreat ordering; river-enabled rules use
+                    // the ordinary edge cost after immediate safety/separation.
+                    if self.river_crossings.enabled() {
+                        crate::movement::edge_duration(self, unit, combat.target(), *candidate)
+                            .value()
+                    } else {
+                        0
+                    },
                     Reverse(remaining),
                     *candidate,
                 )

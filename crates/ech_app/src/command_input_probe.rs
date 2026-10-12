@@ -22,6 +22,7 @@ use crate::{
 #[derive(Clone, Copy, Debug)]
 enum Gesture {
     Unit(UnitId, bool),
+    Formation(FormationId, bool),
     Button(ToolbarAction),
     GuardedRight(UnitId),
 }
@@ -50,6 +51,10 @@ struct Probe {
     created_corps: Option<FormationId>,
     corps_hq: Option<UnitId>,
     army_hq: Option<UnitId>,
+    oob_source: Option<FormationId>,
+    running_admission: bool,
+    running_start_tick: u64,
+    running_started: Option<Instant>,
     assertions: usize,
     csv: String,
     checks: String,
@@ -83,6 +88,7 @@ pub(super) fn install(app: &mut App, directory: PathBuf) {
         toolbar_scroll: None, toolbar_wait_frame: 0, toolbar_attempts: 0,
         hqs: [UnitId::new(0); 4], battalion: UnitId::new(1001),
         corps: None, army: None, created_corps: None, corps_hq: None, army_hq: None,
+        oob_source: None, running_admission: false, running_start_tick: 0, running_started: None,
         assertions: 0,
         view_sweep: None, clock_frames: 0, clock_start_tick: 0,
         clock_original_speed: crate::clock::SpeedLevel::One, clock_selection: None,
@@ -198,6 +204,7 @@ fn initialize(world: &mut World) {
     {
         let mut probe = world.resource_mut::<Probe>();
         probe.hqs = hqs;
+        probe.oob_source = Some(FormationId::new(source_ids[3]));
         probe.baseline = Some(state);
         probe
             .checks
@@ -255,7 +262,7 @@ fn gesture(probe: &Probe) -> Option<Gesture> {
         3 | 4 => Gesture::Unit(probe.hqs[1], true),
         5 => Gesture::Button(ToolbarAction::CreateCorps),
         6 => Gesture::Unit(probe.corps_hq?, false),
-        7 => Gesture::Unit(probe.hqs[3], true),
+        7 => Gesture::Formation(probe.oob_source?, true),
         8 => Gesture::Button(ToolbarAction::CreateCorps),
         9 => Gesture::Button(ToolbarAction::FormArmy),
         10 => Gesture::Unit(probe.hqs[0], false),
@@ -458,7 +465,10 @@ fn framework_input(world: &mut World) {
         _ => None,
     };
     let group = target.and_then(|id| unit_group(world, id));
+    let clock_segment = world.resource::<Probe>().step == 9 && matches!(phase, 27..=29 | 37..=39);
     let segment = match phase {
+        27..=29 if clock_segment => Some((27, 29)),
+        37..=39 if clock_segment => Some((37, 39)),
         11..=13 if group.is_some() => Some((11, 13)),
         17..=19 if group.is_some() => Some((17, 19)),
         31..=33 if gesture.is_some() => Some((31, 33)),
@@ -468,6 +478,9 @@ fn framework_input(world: &mut World) {
     let (press, release) = segment.unwrap_or((0, 0));
     if phase == press && segment.is_some() {
         let point = match press {
+            27 | 37 if clock_segment => {
+                clock_button_point(world, crate::clock::ClockButtonAction::PauseToggle)
+            }
             11 => group.and_then(|key| access_point(world, AccessAction::Open(key))),
             17 => {
                 if target
@@ -489,6 +502,9 @@ fn framework_input(world: &mut World) {
                         }
                     }
                     Gesture::GuardedRight(id) => unit_point(world, id),
+                    Gesture::Formation(id, _) => {
+                        crate::oob_panel::probe_formation_row_point(world, id)
+                    }
                     Gesture::Button(action) => button_point(world, action),
                 }
                 .expect("visible target has an exposed production hit point"),
@@ -512,7 +528,12 @@ fn framework_input(world: &mut World) {
     }
     if active {
         let gesture = gesture.expect("active gesture");
-        if press == 31 && matches!(gesture, Gesture::Unit(_, true) | Gesture::GuardedRight(_)) {
+        if press == 31
+            && matches!(
+                gesture,
+                Gesture::Unit(_, true) | Gesture::Formation(_, true) | Gesture::GuardedRight(_)
+            )
+        {
             world
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .press(KeyCode::ControlLeft);
@@ -554,6 +575,53 @@ fn children(state: &GameState, parent: FormationId) -> BTreeSet<FormationId> {
         .collect()
 }
 
+/// Ordinary defensive work may progress elsewhere while the clock runs. The
+/// four explicit hierarchy sources and their physical HQs must remain intact
+/// and acquire no incidental tactical movement from this input route.
+fn assert_hierarchy_sources_unchanged(
+    before: &GameState,
+    after: &GameState,
+    source_hqs: [UnitId; 4],
+    corps_hq: Option<UnitId>,
+) {
+    let mut units = source_hqs.into_iter().collect::<BTreeSet<_>>();
+    units.extend(corps_hq);
+    for hq in source_hqs {
+        let formation = before
+            .oob()
+            .hq_formation_for_unit(hq)
+            .expect("source HQ identity")
+            .id();
+        assert_eq!(
+            after.oob().hq_formation_for_unit(hq).map(|f| f.id()),
+            Some(formation)
+        );
+        let original = before.effective_operational_manoeuvre_battalion_ids(formation);
+        assert_eq!(
+            after.effective_operational_manoeuvre_battalion_ids(formation),
+            original
+        );
+        units.extend(original);
+    }
+    for id in units {
+        assert_eq!(
+            after.unit(id),
+            before.unit(id),
+            "hierarchy source {id} retains its physical state"
+        );
+        assert_eq!(
+            after.order(id),
+            before.order(id),
+            "hierarchy source {id} receives no accidental Move"
+        );
+        assert_eq!(
+            after.destination_intent(id),
+            before.destination_intent(id),
+            "hierarchy source {id} retains destination authority"
+        );
+    }
+}
+
 fn verify(world: &mut World) {
     let step = world.resource::<Probe>().step;
     let before = world
@@ -570,10 +638,7 @@ fn verify(world: &mut World) {
         2 | 4 => Some(source_hqs[..3].to_vec()),
         3 => Some(vec![source_hqs[0], source_hqs[2]]),
         6 => Some(vec![world.resource::<Probe>().corps_hq.expect("Corps HQ")]),
-        7 => Some(vec![
-            world.resource::<Probe>().corps_hq.expect("Corps HQ"),
-            source_hqs[3],
-        ]),
+        7 => Some(vec![world.resource::<Probe>().corps_hq.expect("Corps HQ")]),
         10 => Some(vec![source_hqs[0]]),
         11 => Some(vec![source_hqs[0], world.resource::<Probe>().battalion]),
         14 | 15 => Some(vec![source_hqs[2]]),
@@ -636,6 +701,14 @@ fn verify(world: &mut World) {
             probe.baseline = Some(after.clone());
         }
         9 => {
+            assert!(
+                world.resource::<Probe>().running_admission,
+                "Form Army reached the normal boundary while running"
+            );
+            assert!(
+                before.clock().elapsed().value() > world.resource::<Probe>().running_start_tick,
+                "a real authoritative tick precedes Army admission"
+            );
             let Some(CommandResult::ArmyFormation(ech_sim::ArmyFormationResult::Created {
                 army,
                 corps,
@@ -672,6 +745,37 @@ fn verify(world: &mut World) {
                 before.oob().formation(existing)
             );
             assert_eq!(children(&after, existing), children(&before, existing));
+            assert_hierarchy_sources_unchanged(
+                &before,
+                &after,
+                source_hqs,
+                world.resource::<Probe>().corps_hq,
+            );
+            for unit in before.units() {
+                assert!(
+                    after.unit(unit.id()).is_some(),
+                    "existing UnitId is retained"
+                );
+            }
+            let expected_battalions = before
+                .effective_operational_manoeuvre_battalion_ids(existing)
+                .into_iter()
+                .chain(
+                    before.effective_operational_manoeuvre_battalion_ids(
+                        before
+                            .oob()
+                            .hq_formation_for_unit(source_hqs[3])
+                            .unwrap()
+                            .id(),
+                    ),
+                )
+                .collect::<BTreeSet<_>>();
+            let actual_battalions = after.effective_operational_manoeuvre_battalion_ids(army);
+            assert_eq!(actual_battalions.len(), expected_battalions.len());
+            assert_eq!(
+                actual_battalions.into_iter().collect::<BTreeSet<_>>(),
+                expected_battalions
+            );
             let army_hq = after.oob().formation(army).unwrap().hq_unit().unwrap();
             let new_corps_hq = after
                 .oob()
@@ -731,7 +835,11 @@ fn verify(world: &mut World) {
             "selection gesture changes no authoritative state"
         ),
     }
-    assert_eq!(after.clock(), before.clock());
+    if step == 9 {
+        assert!(after.clock().elapsed() >= before.clock().elapsed());
+    } else {
+        assert_eq!(after.clock(), before.clock());
+    }
     assert!(world.resource::<CommandQueue>().is_empty());
     let expected = after
         .units()
@@ -1145,7 +1253,7 @@ fn route(world: &mut World) {
         if world.resource::<Probe>().normal_sources {
             checkpoint(world);
             eprintln!(
-                "Project Echelon normal-scenario grouping PASS: {} checkpoints; original scenario remained paused; framework pointer only",
+                "Project Echelon normal-scenario grouping PASS: {} checkpoints; Corps paused and Army running admission; framework pointer and OOB row inputs, no OS gestures",
                 world.resource::<Probe>().assertions
             );
             world.write_message(AppExit::Success);
@@ -1159,10 +1267,40 @@ fn route(world: &mut World) {
         let mut probe = world.resource_mut::<Probe>();
         probe.toolbar_attempts = 0;
         probe.toolbar_wait_frame = 0;
+        if step == 9 {
+            let tick = world
+                .resource::<SimulationResource>()
+                .state()
+                .clock()
+                .elapsed()
+                .value();
+            let mut probe = world.resource_mut::<Probe>();
+            probe.running_start_tick = tick;
+            probe.running_started = Some(Instant::now());
+        }
         if let Some(Gesture::Unit(id, _) | Gesture::GuardedRight(id)) =
             gesture(world.resource::<Probe>())
         {
             focus_unit(world, id);
+        }
+        if let Some(Gesture::Formation(id, _)) = gesture(world.resource::<Probe>()) {
+            let name = world
+                .resource::<SimulationResource>()
+                .state()
+                .oob()
+                .formation(id)
+                .expect("existing OOB hierarchy source")
+                .technical_label()
+                .to_owned();
+            world
+                .resource_mut::<crate::oob_panel::OobPanelState>()
+                .configure_hierarchy_probe_view(&name);
+            if !world
+                .resource::<crate::hud::HudLayout>()
+                .visible(crate::hud::HudPanel::Oob)
+            {
+                assert!(crate::hud_probe::click_hud_button(world, "OOB"));
+            }
         }
         world.resource_mut::<Probe>().pointer = None;
         let label = format!(
@@ -1186,10 +1324,74 @@ fn route(world: &mut World) {
     {
         return;
     }
+    if step == 9 && phase == 30 {
+        assert!(!world.resource::<crate::clock::ClockControl>().is_paused());
+        let state = world.resource::<SimulationResource>().state();
+        if state.clock().elapsed().value() <= world.resource::<Probe>().running_start_tick {
+            assert!(
+                world
+                    .resource::<Probe>()
+                    .running_started
+                    .expect("running wait began")
+                    .elapsed()
+                    .as_secs()
+                    < 20,
+                "ordinary clock advances within the bounded native wait"
+            );
+            append_timing(world);
+            return;
+        }
+        let state = state.clone();
+        let probe = world.resource::<Probe>();
+        let before = probe.baseline.as_ref().expect("pre-Resume baseline");
+        assert_eq!(
+            state.oob().definition(),
+            before.oob().definition(),
+            "elapsed ordinary work changes no hierarchy"
+        );
+        assert_eq!(
+            state
+                .units()
+                .map(ech_sim::Unit::id)
+                .collect::<BTreeSet<_>>(),
+            before
+                .units()
+                .map(ech_sim::Unit::id)
+                .collect::<BTreeSet<_>>()
+        );
+        assert_hierarchy_sources_unchanged(before, &state, probe.hqs, probe.corps_hq);
+        let elapsed = state.clock().elapsed().value();
+        let start = probe.running_start_tick;
+        let mut probe = world.resource_mut::<Probe>();
+        probe.baseline = Some(state);
+        probe.assertions += 1;
+        probe.checks.push_str(&format!("PASS real running clock before Form Army: start_tick={start}; current_tick={elapsed}; exact source HQs, Battalions, orders, UnitIds and OOB retained\n"));
+    }
     if phase == 35 {
         verify(world);
         capture(world, &format!("step-{step:02}"));
         checkpoint(world);
+    }
+    // Resume (27..29), Form Army (31..33) and Pause (37..39) use
+    // framework pointer press/hold/release on their rendered controls.
+    if step == 9 && phase == 31 {
+        assert!(!world.resource::<CommandQueue>().is_empty());
+        assert!(!world.resource::<crate::clock::ClockControl>().is_paused());
+    }
+    if step == 9 && phase == 32 {
+        assert!(!world.resource::<crate::clock::ClockControl>().is_paused());
+        assert!(matches!(
+            world.resource::<CommandOutcome>().result,
+            Some(CommandResult::ArmyFormation(
+                ech_sim::ArmyFormationResult::Created { .. }
+            ))
+        ));
+        world.resource_mut::<Probe>().running_admission = true;
+    }
+    if step == 9 && phase == 40 {
+        assert!(world.resource::<crate::clock::ClockControl>().is_paused());
+        let state = world.resource::<SimulationResource>().state().clone();
+        world.resource_mut::<Probe>().baseline = Some(state);
     }
     let opened = phase == 15
         && world

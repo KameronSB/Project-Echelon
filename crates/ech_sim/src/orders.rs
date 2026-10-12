@@ -849,13 +849,18 @@ impl MovementPlan {
         let path = leg.route.path();
         let mut total = leg.ticks_remaining_on_edge;
         let unit = state.unit(self.unit_id);
-        for edge in leg.edge_index + 1..path.len() {
-            if let Some(unit) = unit
-                && let (Some(src), Some(dst)) =
-                    (state.map().get(path[edge - 1]), state.map().get(path[edge]))
-            {
+        // A started edge already contributes its retained countdown. Estimate
+        // only following edges; an unstarted edge still needs its full cost.
+        let first_edge = leg.edge_index + 1 + usize::from(total != TravelTicks::ZERO);
+        for edge in first_edge..path.len() {
+            if let Some(unit) = unit {
                 total = total
-                    .checked_add(unit.movement_profile().adjacent_entry_duration(src, dst))
+                    .checked_add(crate::movement::edge_duration(
+                        state,
+                        unit,
+                        path[edge - 1],
+                        path[edge],
+                    ))
                     .unwrap_or(total);
             }
         }
