@@ -19,6 +19,7 @@ mod persistence;
 mod physical_frontage;
 mod relocation;
 mod reserve_formations;
+mod supply;
 mod unit_duty;
 
 use std::{
@@ -482,6 +483,7 @@ impl TickOutcome {
 /// Authoritative unit-placement failure.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UnitPlacementError {
+    SupplyUnitBudgetExceeded,
     DuplicateUnitId(UnitId),
     AbsentCoordinate(MicroHexCoord),
     UntraversableCoordinate(MicroHexCoord),
@@ -498,6 +500,7 @@ pub enum UnitPlacementError {
 impl fmt::Display for UnitPlacementError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::SupplyUnitBudgetExceeded => formatter.write_str("supply unit budget exceeded"),
             Self::DuplicateUnitId(id) => write!(formatter, "unit ID {id} already exists"),
             Self::AbsentCoordinate(coordinate) => write!(
                 formatter,
@@ -546,6 +549,8 @@ impl Error for UnitPlacementError {}
 /// hostile-adjacency queries in `O(log n)` without scanning all units.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct GameState {
+    #[serde(skip)]
+    pub(crate) supply: crate::SupplyState,
     frontline_objectives: crate::frontline_objective::FrontLineObjectives,
     pub(crate) encounter: Option<crate::EncounterState>,
     relocations: crate::relocation::FormationRelocations,
@@ -691,7 +696,7 @@ impl GameState {
             .iter()
             .filter_map(|id| self.units.get(id))
             .map(|unit| {
-                let ordinary = aggregate_combat_value(&self.units, &[unit.id()], true);
+                let ordinary = self.aggregate_unit_combat_value(&[unit.id()], true);
                 crate::combat::scale_attack_remaining(
                     ordinary,
                     self.river_crossings
@@ -729,6 +734,7 @@ impl GameState {
     pub fn new_at_epoch(map: MicroHexMap, epoch: SimEpoch) -> Self {
         let control = crate::control::neutral_control(&map);
         Self {
+            supply: Default::default(),
             frontline_objectives: Default::default(),
             encounter: None,
             relocations: Default::default(),
@@ -1105,6 +1111,7 @@ impl GameState {
         for unit_id in changed_units.iter().copied() {
             self.refresh_recovery_candidate(unit_id);
         }
+        changed_units.extend(self.process_supply());
         changed_units.extend(self.process_organisation_recovery());
         relocation_changes.extend(self.refresh_formation_relocations());
         changed_units.extend(relocation_changes);
@@ -1136,6 +1143,9 @@ impl GameState {
     }
 
     fn validate_unit_placement(&self, unit: &Unit) -> Result<(), UnitPlacementError> {
+        if self.supply.config.is_some() && self.units.len() >= crate::supply::MAX_SUPPLY_UNITS {
+            return Err(UnitPlacementError::SupplyUnitBudgetExceeded);
+        }
         let id = unit.id();
         let coordinate = unit.position();
         if self.units.contains_key(&id) {
@@ -1175,6 +1185,7 @@ impl GameState {
     }
 
     fn insert_validated_unit(&mut self, unit: Unit) {
+        self.supply.insert_unit(&unit, false);
         let id = unit.id();
         let coordinate = unit.position();
         let represents_manoeuvre_strength = unit_represents_manoeuvre_strength(&unit);
@@ -7005,7 +7016,7 @@ impl GameState {
                 .multi_axis_bonus(combat.active_attack_axis_count()),
         );
         let attacker_defence = aggregate_combat_value(&self.units, &attackers, false);
-        let defender_attack = aggregate_combat_value(&self.units, &defenders, true);
+        let defender_attack = self.aggregate_unit_combat_value(&defenders, true);
         let defender_defence = aggregate_combat_value(&self.units, &defenders, false);
         let (defender_org_loss, defender_strength_loss) =
             crate::combat::loss_budget(attacker_attack, defender_defence, self.combat_rules);
@@ -7709,6 +7720,16 @@ impl GameState {
                 },
                 self.recovery_rules,
             );
+            // Supply scales derived recovery only, never base stats.
+            let amount = if self.supply.config.is_some() {
+                crate::supply::apply_supply_modifier(
+                    u32::from(amount),
+                    self.supply.modifiers(unit).1,
+                )
+                .min(u32::from(u16::MAX)) as u16
+            } else {
+                amount
+            };
             let threshold = crate::recovery::threshold(
                 unit.maximum_organisation().value(),
                 self.recovery_rules.reactivation_threshold,
@@ -9550,6 +9571,7 @@ mod elastic_front_line_state_tests {
     include!("state/offensive_planner_tests.rs");
     include!("state/offensive_attack_override_tests.rs");
     include!("state/offensive_locality_tests.rs");
+    include!("state/offensive_supply_tests.rs");
     include!("state/offensive_performance_tests.rs");
     include!("state/offensive_reserve_tests.rs");
     include!("state/offensive_breakthrough_tests.rs");

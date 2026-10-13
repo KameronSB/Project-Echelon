@@ -152,6 +152,7 @@ fn scenario_browser_group_visibility_and_start_admission_use_cached_metadata() {
         ScenarioGroup::Playable
     );
     click(&mut app, Action::Group(ScenarioGroup::Sandbox));
+    assert!(actions(&mut app).contains(&Action::SelectScenario(Scenario::ItalyV3Supply)));
     click(&mut app, Action::SelectScenario(Scenario::ItalyV3Rivers));
     // Simulate a cached missing package; disabled Start and production admission
     // both fail without touching the currently installed scenario.
@@ -175,6 +176,60 @@ fn scenario_browser_group_visibility_and_start_admission_use_cached_metadata() {
             .query::<&Text>()
             .iter(app.world())
             .any(|text| text.0.contains("candidate-rivers.json"))
+    );
+}
+
+#[test]
+#[ignore = "requires unchanged external Northern Italy V3 package"]
+fn supply_sandbox_reuses_roster_rivers_and_restarts_fresh_paused() {
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../map-generation/output/northern-italy-v3");
+    let (legacy, _) = load_scenario_from(Scenario::ItalyV3Rivers, &directory).unwrap();
+    let (supply, _) = load_scenario_from(Scenario::ItalyV3Supply, &directory).unwrap();
+    assert_eq!(supply.state().map(), legacy.state().map());
+    assert_eq!(supply.state().oob(), legacy.state().oob());
+    assert_eq!(
+        supply.state().river_crossings(),
+        legacy.state().river_crossings()
+    );
+    assert_eq!(
+        supply.state().units().collect::<Vec<_>>(),
+        legacy.state().units().collect::<Vec<_>>()
+    );
+    assert!(legacy.state().supply_config().is_none());
+    assert_eq!(
+        supply.state().supply_config(),
+        Some(&ech_sim::northern_italy_supply_config())
+    );
+    let initial = supply.state().clone();
+    let mut app = fixture(Scenario::ItalyV3Supply, supply);
+    for _ in 0..20 {
+        app.world_mut()
+            .resource_mut::<SimulationResource>()
+            .advance_one_tick();
+    }
+    restart_encounter(app.world_mut());
+    assert_eq!(
+        app.world().resource::<Session>().phase,
+        Phase::Loading(Scenario::ItalyV3Supply, 0)
+    );
+    for _ in 0..3 {
+        transition(app.world_mut());
+    }
+    assert_eq!(app.world().resource::<Session>().phase, Phase::Playing);
+    assert_eq!(
+        app.world().resource::<SimulationResource>().state(),
+        &initial
+    );
+    assert!(
+        app.world()
+            .resource::<crate::clock::ClockControl>()
+            .is_paused()
+    );
+    assert!(
+        app.world()
+            .resource::<crate::simulation::CommandQueue>()
+            .is_empty()
     );
 }
 

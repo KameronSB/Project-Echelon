@@ -29,6 +29,7 @@ pub(crate) enum Scenario {
     ItalyCandidate,
     ItalyV3,
     ItalyV3Rivers,
+    ItalyV3Supply,
     ItalyV3Playable,
     ItalyV3Defence(DefensiveEncounterCase),
 }
@@ -42,6 +43,7 @@ impl Scenario {
             Self::ItalyCandidate => "italy-candidate",
             Self::ItalyV3 => "italy-v3",
             Self::ItalyV3Rivers => "italy-v3-rivers-v1",
+            Self::ItalyV3Supply => "italy-v3-supply-v1",
             Self::ItalyV3Playable => ech_sim::V3_PLAYABLE_SCENARIO_ID,
             Self::ItalyV3Defence(DefensiveEncounterCase::Adequate) => "italy-v3-defence-adequate",
             Self::ItalyV3Defence(DefensiveEncounterCase::Reinforcement) => "italy-v3-defence-gap",
@@ -54,7 +56,11 @@ impl Scenario {
     pub(crate) fn is_v3(self) -> bool {
         matches!(
             self,
-            Self::ItalyV3 | Self::ItalyV3Rivers | Self::ItalyV3Playable | Self::ItalyV3Defence(_)
+            Self::ItalyV3
+                | Self::ItalyV3Rivers
+                | Self::ItalyV3Supply
+                | Self::ItalyV3Playable
+                | Self::ItalyV3Defence(_)
         )
     }
 
@@ -65,6 +71,7 @@ impl Scenario {
                 | Self::ItalyV3Playable
                 | Self::ItalyObjectives
                 | Self::ItalyV3Defence(_)
+                | Self::ItalyV3Supply
         )
     }
 
@@ -116,6 +123,7 @@ pub(crate) fn hud_objective_status(world: &World) -> String {
         ),
         Some(Scenario::ItalyObjectives) => objective_demo_status(simulation),
         Some(choice @ Scenario::ItalyV3Defence(_)) => encounter_status(choice, false),
+        Some(Scenario::ItalyV3Supply) => crate::supply::scenario_description().into(),
         _ => "No scenario objective. Select a friendly frontline, then use Objectives to author an operation.".into(),
     }
 }
@@ -314,7 +322,10 @@ fn imported_choice(choice: Option<&str>) -> Option<Scenario> {
 }
 
 pub(crate) fn scenario_from_slug(slug: &str) -> Result<Scenario, String> {
-    if matches!(slug, "italy-v3-playable" | "italy-v3-rivers") {
+    if matches!(
+        slug,
+        "italy-v3-playable" | "italy-v3-rivers" | "italy-v3-supply"
+    ) {
         return Err(format!(
             "V3 saves require explicit scenario version: {slug}-v1"
         ));
@@ -668,6 +679,7 @@ fn load_scenario_from(
         | Scenario::ItalyCandidate
         | Scenario::ItalyV3
         | Scenario::ItalyV3Rivers
+        | Scenario::ItalyV3Supply
         | Scenario::ItalyV3Playable
         | Scenario::ItalyV3Defence(_) => {
             let data = ImportedMap::load(path)?;
@@ -737,16 +749,18 @@ fn load_scenario_from(
             } else if let Scenario::ItalyV3Defence(case) = choice {
                 let encounter = ech_sim::build_defensive_encounter(data.map.clone(), case)?;
                 SimulationResource::for_player(encounter.state, ech_sim::FactionId::SideA)
-            } else if choice == Scenario::ItalyV3Rivers {
+            } else if matches!(choice, Scenario::ItalyV3Rivers | Scenario::ItalyV3Supply) {
                 let crossings = ech_sim::RiverCrossings::from_imported(
                     &data.rivers,
                     &data.map,
                     ech_sim::RiverCrossingRules::v1(),
                 )?;
-                SimulationResource::new(ech_sim::build_northern_italy_river_scenario(
-                    data.map.clone(),
-                    crossings,
-                )?)
+                let state = if choice == Scenario::ItalyV3Supply {
+                    ech_sim::build_northern_italy_supply_scenario(data.map.clone(), crossings)?
+                } else {
+                    ech_sim::build_northern_italy_river_scenario(data.map.clone(), crossings)?
+                };
+                SimulationResource::new(state)
             } else {
                 SimulationResource::new(ech_sim::build_northern_italy_scenario(data.map.clone())?)
             };
@@ -808,6 +822,7 @@ fn finish_load(
                     | Scenario::ItalyCandidate
                     | Scenario::ItalyV3
                     | Scenario::ItalyV3Rivers
+                    | Scenario::ItalyV3Supply
                     | Scenario::ItalyV3Playable
                     | Scenario::ItalyV3Defence(_)
             ) {
@@ -1395,18 +1410,25 @@ fn rebuild_ui(world: &mut World) {
             buttons.push(("Continue battle".into(), Action::Cancel));
         }
         Phase::Playing => {
-            let status = playable_status.or_else(|| {
-                active
-                    .filter(|choice| matches!(choice, Scenario::ItalyV3Defence(_)))
-                    .map(|choice| encounter_status(choice, false))
-            });
+            let status = playable_status
+                .or_else(|| {
+                    active
+                        .filter(|choice| matches!(choice, Scenario::ItalyV3Defence(_)))
+                        .map(|choice| encounter_status(choice, false))
+                })
+                .or_else(|| {
+                    (active == Some(Scenario::ItalyV3Supply))
+                        .then(|| crate::supply::scenario_description().into())
+                });
             if let Some(status) = status {
                 if !hud_present {
                     let label = add_text(status, 13.0);
                     world.entity_mut(label).insert(EncounterStatus);
                 }
                 buttons.push((
-                    if matches!(
+                    if active == Some(Scenario::ItalyV3Supply) {
+                        "Restart supply sandbox"
+                    } else if matches!(
                         active,
                         Some(
                             Scenario::ItalyEncounter

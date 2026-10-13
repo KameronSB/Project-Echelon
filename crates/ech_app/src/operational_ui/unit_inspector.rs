@@ -74,7 +74,7 @@ pub(super) struct SelectionSummaryCache {
     text: String,
 }
 
-type UnitContentStamp = (Option<UnitId>, bool, bool, usize, [u64; 7]);
+type UnitContentStamp = (Option<UnitId>, bool, bool, usize, [u64; 8]);
 type MovementContentStamp = (
     u64,
     ech_sim::OrderStatus,
@@ -359,14 +359,22 @@ pub(super) fn section_text(
                 "Off map".to_owned()
             }
         ),
-        Section::Condition => format!(
-            "Strength {}/{} · Org {}/{}\nDisposition: {:?}",
-            record.strength().value(),
-            record.maximum_strength().value(),
-            record.organisation().value(),
-            record.maximum_organisation().value(),
-            record.disposition()
-        ),
+        Section::Condition => {
+            let mut text = format!(
+                "Strength {}/{} · Org {}/{}\nDisposition: {:?}",
+                record.strength().value(),
+                record.maximum_strength().value(),
+                record.organisation().value(),
+                record.maximum_organisation().value(),
+                record.disposition()
+            );
+            let supply = crate::supply::unit_text(state, unit);
+            if !supply.is_empty() {
+                text.push_str("\n\n");
+                text.push_str(&supply);
+            }
+            text
+        }
         Section::Task => {
             let mut result = format!(
                 "{} · {}\nManual priority: {}",
@@ -654,6 +662,7 @@ pub(super) fn update(
             simulation.state().offensive_plan_revision(),
             simulation.clock().elapsed().value(),
             simulation.state().combat_revision(),
+            simulation.state().supply_revision(),
         ],
     );
     let order = selected.filter(|_| visible).and_then(|id| {

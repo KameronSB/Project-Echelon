@@ -83,7 +83,7 @@ impl GameState {
                     .collect()
             };
         EnemyStrengthEstimate {
-            defence_power: aggregate_combat_value(&self.units, &defenders, false),
+            defence_power: self.aggregate_unit_combat_value(&defenders, false),
             known_defenders: defenders.len(),
         }
     }
@@ -246,7 +246,7 @@ impl GameState {
                         id: p.unit_id,
                         position: unit.map(Unit::position),
                         movement_profile: unit.map(Unit::movement_profile),
-                        attack_power: aggregate_combat_value(&self.units, &[p.unit_id], true),
+                        attack_power: self.aggregate_unit_combat_value(&[p.unit_id], true),
                         ready: self.offensive_ready(p.unit_id, execution.posture),
                         organised: unit.is_some_and(Unit::is_organised_combat_unit),
                         member: members.contains(&p.unit_id)
@@ -298,8 +298,7 @@ impl GameState {
                                 .participants()
                                 .map(|p| (p.unit_id(), p.state(), p.axis()))
                                 .collect(),
-                            active_attack_power: aggregate_combat_value(
-                                &self.units,
+                            active_attack_power: self.aggregate_unit_combat_value(
                                 &combat
                                     .active_attackers()
                                     .map(CombatParticipant::unit_id)

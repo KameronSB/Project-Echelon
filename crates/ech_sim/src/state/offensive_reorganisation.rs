@@ -46,7 +46,7 @@ impl GameState {
             {
                 continue;
             }
-            let power = u64::from(aggregate_combat_value(&self.units, &[p.unit_id], true));
+            let power = u64::from(self.aggregate_unit_combat_value(&[p.unit_id], true));
             total = total.saturating_add(power);
             if p.status == crate::OffensiveParticipantStatus::Failed {
                 failed += 1;

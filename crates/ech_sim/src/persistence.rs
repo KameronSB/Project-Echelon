@@ -15,6 +15,8 @@ pub const MAX_SAVE_BYTES: usize = 64 * 1024 * 1024;
 pub const SAVE_FORMAT_VERSION: u32 = 1;
 /// River-bound envelope. The legacy river-off encoding remains version one.
 pub const RIVER_SAVE_FORMAT_VERSION: u32 = 2;
+/// Supply-bound envelope. Supply-off saves retain their exact v1/v2 encoding.
+pub const SUPPLY_SAVE_FORMAT_VERSION: u32 = 3;
 const MAGIC: &[u8; 8] = b"ECHSAVE1";
 const HEADER_BYTES: usize = 8 + 4 + 8 + 32;
 
@@ -70,6 +72,8 @@ pub struct FrozenSimulation {
     map_fingerprint: String,
     #[serde(skip)]
     river_binding: Option<RiverSaveBinding>,
+    #[serde(skip)]
+    supply_binding: Option<crate::SupplyState>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -84,7 +88,7 @@ impl FrozenSimulation {
         // Count the authority encoding without allocating a buffer before any
         // snapshot copy. A small reserved margin covers metadata/header/digests.
         if codec()
-            .serialized_size(&(state, state.oob().definition()))
+            .serialized_size(&(state, state.oob().definition(), state.supply_state()))
             .map_err(codec_error)?
             > MAX_SAVE_BYTES.saturating_sub(2048) as u64
         {
@@ -101,12 +105,16 @@ impl FrozenSimulation {
                     fingerprint: state.river_crossings().fingerprint().to_owned(),
                     rules,
                 }),
+            supply_binding: state.supply_config().map(|_| state.supply_state().clone()),
         })
     }
 
     /// Restores isolated state without issuing commands, advancing time, opening
     /// scenario orders, projection, pathfinding or planner execution.
     pub fn restore(mut self, map: MicroHexMap) -> Result<GameState, SaveError> {
+        if self.supply_binding.is_some() {
+            return Err(SaveError::SupplyMismatch);
+        }
         if self.river_binding.is_some() {
             return Err(SaveError::RiverMismatch);
         }
@@ -121,6 +129,9 @@ impl FrozenSimulation {
         map: MicroHexMap,
         crossings: crate::RiverCrossings,
     ) -> Result<GameState, SaveError> {
+        if self.supply_binding.is_some() {
+            return Err(SaveError::SupplyMismatch);
+        }
         let Some(binding) = &self.river_binding else {
             return Err(SaveError::RiverMismatch);
         };
@@ -136,12 +147,46 @@ impl FrozenSimulation {
         self.restore_environment(map)
     }
 
+    /// Restores a supply save only into the original authored configuration and
+    /// immutable river environment. Restoring never consumes demand or delivers
+    /// supply, and an old supply-off save cannot acquire stock on load.
+    pub fn restore_with_supply_environment(
+        mut self,
+        map: MicroHexMap,
+        crossings: crate::RiverCrossings,
+        config: crate::SupplyConfig,
+    ) -> Result<GameState, SaveError> {
+        let Some(supply) = &self.supply_binding else {
+            return Err(SaveError::SupplyMismatch);
+        };
+        if supply.config() != Some(&config) {
+            return Err(SaveError::SupplyMismatch);
+        }
+        match &self.river_binding {
+            Some(binding)
+                if binding.fingerprint == crossings.fingerprint()
+                    && Some(binding.rules) == crossings.rules() => {}
+            None if !crossings.enabled() => {}
+            _ => return Err(SaveError::RiverMismatch),
+        }
+        crossings
+            .validate_map(&map)
+            .map_err(|_| SaveError::RiverMismatch)?;
+        self.state.river_crossings = crossings;
+        self.restore_environment(map)
+    }
+
     fn restore_environment(mut self, map: MicroHexMap) -> Result<GameState, SaveError> {
         if map_fingerprint(&map) != self.map_fingerprint {
             return Err(SaveError::MapMismatch);
         }
         self.validate()?;
         self.state.restore_persistence_indexes(map, self.oob)?;
+        if let Some(supply) = self.supply_binding {
+            self.state
+                .restore_supply(supply)
+                .map_err(SaveError::InvalidState)?;
+        }
         self.state.validate_persistence()?;
         Ok(self.state)
     }
@@ -154,6 +199,14 @@ impl FrozenSimulation {
                 return Err(SaveError::RiverMismatch);
             }
             binding.rules.validate().map_err(SaveError::InvalidState)?;
+        }
+        if let Some(supply) = &self.supply_binding {
+            self.state
+                .validate_supply_snapshot(supply)
+                .map_err(SaveError::InvalidState)?;
+            if supply.config().is_none() {
+                return Err(SaveError::SupplyMismatch);
+            }
         }
         if !valid_digest(&self.map_fingerprint) {
             return Err(SaveError::InvalidState("invalid map fingerprint".into()));
@@ -186,7 +239,11 @@ impl FrozenSimulation {
 
     /// Deterministic authority-only encoding suitable for continuation evidence.
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, SaveError> {
-        if let Some(binding) = &self.river_binding {
+        if let Some(supply) = &self.supply_binding {
+            codec()
+                .serialize(&(self, &self.river_binding, supply))
+                .map_err(codec_error)
+        } else if let Some(binding) = &self.river_binding {
             codec().serialize(&(self, binding)).map_err(codec_error)
         } else {
             codec().serialize(self).map_err(codec_error)
@@ -206,6 +263,7 @@ pub enum SaveError {
     IntegrityMismatch,
     MapMismatch,
     RiverMismatch,
+    SupplyMismatch,
     Codec(String),
     InvalidState(String),
 }
@@ -222,6 +280,9 @@ impl fmt::Display for SaveError {
             }
             Self::RiverMismatch => f.write_str(
                 "saved river rules/index binding does not match the loaded immutable environment",
+            ),
+            Self::SupplyMismatch => f.write_str(
+                "saved supply rules/sources do not match the selected scenario environment",
             ),
             Self::Codec(e) => write!(f, "save decoding/encoding failed: {e}"),
             Self::InvalidState(e) => write!(f, "invalid saved simulation: {e}"),
@@ -240,7 +301,14 @@ pub fn encode_save(
     if metadata.map_fingerprint != snapshot.map_fingerprint {
         return Err(SaveError::MapMismatch);
     }
-    let (version, payload) = if let Some(binding) = &snapshot.river_binding {
+    let (version, payload) = if let Some(supply) = &snapshot.supply_binding {
+        (
+            SUPPLY_SAVE_FORMAT_VERSION,
+            codec()
+                .serialize(&(metadata, snapshot, &snapshot.river_binding, supply))
+                .map_err(codec_error)?,
+        )
+    } else if let Some(binding) = &snapshot.river_binding {
         (
             RIVER_SAVE_FORMAT_VERSION,
             codec()
@@ -282,7 +350,13 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
             .try_into()
             .map_err(|_| SaveError::InvalidHeader)?,
     );
-    if version != SAVE_FORMAT_VERSION && version != RIVER_SAVE_FORMAT_VERSION {
+    if ![
+        SAVE_FORMAT_VERSION,
+        RIVER_SAVE_FORMAT_VERSION,
+        SUPPLY_SAVE_FORMAT_VERSION,
+    ]
+    .contains(&version)
+    {
         return Err(SaveError::UnsupportedVersion(version));
     }
     let length = u64::from_le_bytes(
@@ -297,7 +371,20 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
     if blake3::hash(payload).as_bytes().as_slice() != &bytes[20..HEADER_BYTES] {
         return Err(SaveError::IntegrityMismatch);
     }
-    let (metadata, snapshot, canonical) = if version == RIVER_SAVE_FORMAT_VERSION {
+    let (metadata, snapshot, canonical) = if version == SUPPLY_SAVE_FORMAT_VERSION {
+        let (metadata, mut snapshot, rivers, supply): (
+            SaveMetadata,
+            FrozenSimulation,
+            Option<RiverSaveBinding>,
+            crate::SupplyState,
+        ) = codec().deserialize(payload).map_err(codec_error)?;
+        let canonical = codec()
+            .serialize(&(&metadata, &snapshot, &rivers, &supply))
+            .map_err(codec_error)?;
+        snapshot.river_binding = rivers;
+        snapshot.supply_binding = Some(supply);
+        (metadata, snapshot, canonical)
+    } else if version == RIVER_SAVE_FORMAT_VERSION {
         let (metadata, mut snapshot, binding): (SaveMetadata, FrozenSimulation, RiverSaveBinding) =
             codec().deserialize(payload).map_err(codec_error)?;
         let canonical = codec()
@@ -367,5 +454,207 @@ fn codec_error(error: Box<bincode::ErrorKind>) -> SaveError {
         SaveError::TooLarge
     } else {
         SaveError::Codec(error.to_string())
+    }
+}
+
+#[cfg(test)]
+mod supply_tests {
+    use super::*;
+    use crate::{
+        MovementProfile, SupplyConfig, SupplySource, SupplySourceId, TerritorialControl, Unit,
+        UnitId,
+    };
+
+    fn fixture() -> (GameState, SupplyConfig, SaveMetadata) {
+        let map = ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration())
+            .unwrap();
+        let mut state = GameState::new(map);
+        let cells = state
+            .map()
+            .iter()
+            .map(|tile| tile.coordinate())
+            .collect::<Vec<_>>();
+        for cell in cells {
+            state
+                .set_control(cell, TerritorialControl::Controlled(FactionId::SideA))
+                .unwrap();
+        }
+        for id in 1..=3 {
+            state
+                .insert_unit(Unit::new(
+                    UnitId::new(id),
+                    FactionId::SideA,
+                    "Supply save fixture",
+                    MicroHexCoord::new(id as i32 - 2, 0),
+                    MovementProfile::ProvisionalGround,
+                ))
+                .unwrap();
+        }
+        let config = SupplyConfig::v1(vec![SupplySource {
+            id: SupplySourceId::new(1),
+            faction: FactionId::SideA,
+            location: MicroHexCoord::new(0, 0),
+            output_per_cycle: 5,
+            range_cost: 20,
+        }]);
+        state.enable_supply(config.clone()).unwrap();
+        state.advance_ticks(5);
+        let metadata = SaveMetadata {
+            name: "Supply test".into(),
+            scenario: "supply-test-v1".into(),
+            map_fingerprint: map_fingerprint(state.map()),
+            content_fingerprint: config.fingerprint(),
+            player_faction: None,
+            objective_demo: None,
+        };
+        (state, config, metadata)
+    }
+
+    #[test]
+    fn supply_envelope_retains_cadence_stock_remainders_and_has_no_load_refill() {
+        let (mut state, config, metadata) = fixture();
+        let snapshot = FrozenSimulation::capture(&state).unwrap();
+        assert!(
+            !snapshot
+                .supply_binding
+                .as_ref()
+                .unwrap()
+                .rationing_remainders
+                .is_empty()
+        );
+        let before = snapshot.canonical_bytes().unwrap();
+        let bytes = encode_save(&metadata, &snapshot).unwrap();
+        assert_eq!(&bytes[8..12], &SUPPLY_SAVE_FORMAT_VERSION.to_le_bytes());
+        let (_, decoded) = decode_save(&bytes).unwrap();
+        assert_eq!(decoded.canonical_bytes().unwrap(), before);
+        let mut restored = decoded
+            .restore_with_supply_environment(
+                state.map().clone(),
+                crate::RiverCrossings::default(),
+                config,
+            )
+            .unwrap();
+        assert_eq!(
+            FrozenSimulation::capture(&restored)
+                .unwrap()
+                .canonical_bytes()
+                .unwrap(),
+            before
+        );
+        for _ in 0..36 {
+            assert_eq!(
+                state.advance_one_tick_detailed(),
+                restored.advance_one_tick_detailed()
+            );
+            assert_eq!(
+                FrozenSimulation::capture(&state)
+                    .unwrap()
+                    .canonical_bytes()
+                    .unwrap(),
+                FrozenSimulation::capture(&restored)
+                    .unwrap()
+                    .canonical_bytes()
+                    .unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn supply_restore_rejects_environment_upgrades_and_wrong_authored_identity() {
+        let (state, config, _) = fixture();
+        let snapshot = FrozenSimulation::capture(&state).unwrap();
+        assert_eq!(
+            snapshot.clone().restore(state.map().clone()),
+            Err(SaveError::SupplyMismatch)
+        );
+        assert_eq!(
+            snapshot
+                .clone()
+                .restore_with_rivers(state.map().clone(), crate::RiverCrossings::default(),),
+            Err(SaveError::SupplyMismatch)
+        );
+        let mut different = config.clone();
+        different.sources[0].output_per_cycle += 1;
+        assert_eq!(
+            snapshot.restore_with_supply_environment(
+                state.map().clone(),
+                crate::RiverCrossings::default(),
+                different,
+            ),
+            Err(SaveError::SupplyMismatch)
+        );
+        let old = GameState::new(state.map().clone());
+        assert_eq!(
+            FrozenSimulation::capture(&old)
+                .unwrap()
+                .restore_with_supply_environment(
+                    old.map().clone(),
+                    crate::RiverCrossings::default(),
+                    config,
+                ),
+            Err(SaveError::SupplyMismatch)
+        );
+    }
+
+    #[test]
+    fn supply_save_host_validation_rejects_stock_cadence_rules_and_foreign_remainders() {
+        let (state, _, _) = fixture();
+        let original = FrozenSimulation::capture(&state).unwrap();
+        for corruption in 0..8 {
+            let mut snapshot = original.clone();
+            let supply = snapshot.supply_binding.as_mut().unwrap();
+            match corruption {
+                0 => supply.stocks.get_mut(&UnitId::new(1)).unwrap().stock = u32::MAX,
+                1 => supply.next_cycle_tick += 1,
+                2 => supply.cycle += 1,
+                3 => supply.config.as_mut().unwrap().version = 2,
+                4 => supply.config.as_mut().unwrap().sources[0].faction = FactionId::SideB,
+                5 => {
+                    supply
+                        .rationing_remainders
+                        .insert((SupplySourceId::new(999), UnitId::new(1)), 1);
+                }
+                6 => {
+                    supply
+                        .rationing_remainders
+                        .insert((SupplySourceId::new(1), UnitId::new(999)), 1);
+                }
+                _ => {
+                    supply
+                        .rationing_remainders
+                        .insert((SupplySourceId::new(1), UnitId::new(1)), i64::MAX);
+                }
+            }
+            assert!(
+                snapshot.validate().is_err(),
+                "corruption {corruption} passed host validation"
+            );
+        }
+        let mut snapshot = original;
+        snapshot
+            .supply_binding
+            .as_mut()
+            .unwrap()
+            .config
+            .as_mut()
+            .unwrap()
+            .sources[0]
+            .location = MicroHexCoord::new(999, 999);
+        let config = snapshot
+            .supply_binding
+            .as_ref()
+            .unwrap()
+            .config()
+            .unwrap()
+            .clone();
+        assert!(
+            snapshot
+                .restore_with_supply_environment(
+                    state.map().clone(),
+                    crate::RiverCrossings::default(),
+                    config,
+                )
+                .is_err()
+        );
     }
 }

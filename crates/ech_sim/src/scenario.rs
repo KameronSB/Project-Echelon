@@ -620,7 +620,7 @@ fn build_scenario_divisions(
 /// Fictional local battle on imported geography. Ownership and deployment are scenario data.
 /// The full regional split is visible; only a seven-edge sector receives formation orders.
 pub fn build_northern_italy_scenario(map: MicroHexMap) -> Result<GameState, String> {
-    build_northern_italy_from_state(GameState::new(map))
+    build_northern_italy_from_state(GameState::new(map), None)
 }
 
 /// Same multi-formation sandbox with an explicit immutable river rule binding.
@@ -630,10 +630,23 @@ pub fn build_northern_italy_river_scenario(
 ) -> Result<GameState, String> {
     let mut state = GameState::new(map);
     state.set_river_crossings(crossings)?;
-    build_northern_italy_from_state(state)
+    build_northern_italy_from_state(state, None)
 }
 
-fn build_northern_italy_from_state(mut state: GameState) -> Result<GameState, String> {
+/// Same V3 sandbox, enabling authored supply before its opening orders.
+pub fn build_northern_italy_supply_scenario(
+    map: MicroHexMap,
+    crossings: crate::RiverCrossings,
+) -> Result<GameState, String> {
+    let mut state = GameState::new(map);
+    state.set_river_crossings(crossings)?;
+    build_northern_italy_from_state(state, Some(crate::northern_italy_supply_config()))
+}
+
+fn build_northern_italy_from_state(
+    mut state: GameState,
+    supply: Option<crate::SupplyConfig>,
+) -> Result<GameState, String> {
     let template = build_provisional_scenario(
         ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration())
             .map_err(|e| e.to_string())?,
@@ -680,6 +693,9 @@ fn build_northern_italy_from_state(mut state: GameState) -> Result<GameState, St
     state
         .install_order_of_battle(provisional_oob_definition(false))
         .map_err(|e| e.to_string())?;
+    if let Some(config) = supply {
+        state.enable_supply(config)?;
+    }
     let mut edges = Vec::new();
     for r in -3..=0 {
         let friendly = MicroHexCoord::new(0, r);

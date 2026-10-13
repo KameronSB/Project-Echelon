@@ -79,6 +79,15 @@ pub(crate) const SCENARIOS: &[ScenarioDefinition] = &[
         player: None,
     },
     ScenarioDefinition {
+        scenario: Scenario::ItalyV3Supply,
+        aliases: &["italy-v3-supply", "italy-v3-supply-v1"],
+        name: "Northern Italy V3 - Supply and Isolation Sandbox v1",
+        group: ScenarioGroup::Sandbox,
+        map_rules: "Map V3 · rules v1 + crossing v1 + supply v1 · rivers on",
+        purpose: "Finite abstract faction sources, capped unit stock and gradual isolation effects; scenario abstractions, not historical infrastructure.",
+        player: None,
+    },
+    ScenarioDefinition {
         scenario: Scenario::ItalyObjectives,
         aliases: &["italy-objectives"],
         name: "Northern Italy V2 - Frontline objective demo",
@@ -258,6 +267,8 @@ mod tests {
         );
         assert!(session::scenario_from_slug("italy-v3-playable").is_err());
         assert!(session::scenario_from_slug("italy-v3-rivers").is_err());
+        assert!(session::scenario_from_slug("italy-v3-supply").is_err());
+        assert_eq!(from_alias("italy-v3-supply"), Some(Scenario::ItalyV3Supply));
         assert_eq!(definition(Scenario::Italy).group, ScenarioGroup::Sandbox);
         assert!(!ScenarioBrowser::default().show_developer);
     }

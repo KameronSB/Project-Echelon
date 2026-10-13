@@ -57,6 +57,7 @@ mod relocation;
 pub use relocation::*;
 mod scenario;
 mod state;
+mod supply;
 mod unit;
 mod unit_duty;
 pub use unit_duty::{UnitDuty, UnitDutyExecution, UnitDutyRole};
@@ -141,14 +142,40 @@ pub use recovery::{
 };
 pub use scenario::{
     ProvisionalScenarioError, build_northern_italy_river_scenario, build_northern_italy_scenario,
-    build_provisional_scenario, install_provisional_front_lines,
+    build_northern_italy_supply_scenario, build_provisional_scenario,
+    install_provisional_front_lines,
 };
 pub use state::{
     CombatIndexInvariantError, DestinationIntentIndexInvariantError, GameState,
     GroupAreaMoveConfig, MAX_UNITS_PER_HEX, MovementOrderIndexInvariantError, TickOutcome,
     UnitEntryRejection, UnitEntryResult, UnitPlacementError,
 };
+pub use supply::{
+    FormationSupplySummary, SupplyAccessReason, SupplyConfig, SupplySource, SupplySourceId,
+    SupplySourceStatus, SupplyState, SupplyWorkDiagnostics, UnitSupplyStatus, UnitSupplyStock,
+};
 pub use unit::{FactionId, StackCapacity, StackCost, StackLoad, Unit, UnitId, UnitRole};
+
+/// Provisional symmetrical supply abstractions for the separate V3 supply sandbox.
+#[must_use]
+pub fn northern_italy_supply_config() -> SupplyConfig {
+    SupplyConfig::v1(vec![
+        SupplySource {
+            id: SupplySourceId::new(1),
+            faction: FactionId::SideA,
+            location: ech_core::MicroHexCoord::new(-5, 1),
+            output_per_cycle: 96,
+            range_cost: 16,
+        },
+        SupplySource {
+            id: SupplySourceId::new(2),
+            faction: FactionId::SideB,
+            location: ech_core::MicroHexCoord::new(5, -1),
+            output_per_cycle: 96,
+            range_cost: 16,
+        },
+    ])
+}
 
 pub use offensive::{
     EnemyStrengthEstimate, FriendlyAttackEstimate, OffensiveDecisionReason, OffensiveExecution,

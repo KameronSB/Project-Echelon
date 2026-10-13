@@ -413,8 +413,8 @@ impl GameState {
             }
         }
         (
-            u64::from(aggregate_combat_value(&self.units, &friends, false)),
-            u64::from(aggregate_combat_value(&self.units, &enemies, true)),
+            u64::from(self.aggregate_unit_combat_value(&friends, false)),
+            u64::from(self.aggregate_unit_combat_value(&enemies, true)),
             depleted,
         )
     }
@@ -565,7 +565,7 @@ impl GameState {
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .filter(|id| self.defensive_available(&record, *id))
-                .map(|id| u64::from(aggregate_combat_value(&self.units, &[id], false)))
+                .map(|id| u64::from(self.aggregate_unit_combat_value(&[id], false)))
                 .sum();
             self.register_defensive_inputs(&record, &topology, now);
             record.last_inputs = Some(self.defensive_inputs(&record, &topology));
@@ -639,8 +639,8 @@ impl GameState {
                         organised: unit.is_organised_combat_unit(),
                         organisation: unit.organisation().value(),
                         maximum_organisation: unit.maximum_organisation().value(),
-                        attack_power: aggregate_combat_value(&self.units, &[id], true),
-                        defence_power: aggregate_combat_value(&self.units, &[id], false),
+                        attack_power: self.aggregate_unit_combat_value(&[id], true),
+                        defence_power: self.aggregate_unit_combat_value(&[id], false),
                         manual: self.defensive_manual(id),
                         engagement: self.engagement_for_unit(id),
                     })
@@ -948,7 +948,7 @@ impl GameState {
             return false;
         }
         let (_, enemy, _) = self.defensive_local_power(record.faction, position);
-        u64::from(aggregate_combat_value(&self.units, &remaining, false)) >= enemy
+        u64::from(self.aggregate_unit_combat_value(&remaining, false)) >= enemy
     }
 
     fn select_defensive_reserves(
@@ -983,7 +983,7 @@ impl GameState {
             .participants
             .iter()
             .filter(|id| self.unit(**id).is_some_and(Unit::is_organised_combat_unit))
-            .map(|id| u64::from(aggregate_combat_value(&self.units, &[*id], false)))
+            .map(|id| u64::from(self.aggregate_unit_combat_value(&[*id], false)))
             .sum();
         let percent = record
             .intent
@@ -1000,13 +1000,13 @@ impl GameState {
             .collect::<BTreeSet<_>>();
         let formation_power: u64 = formation_units
             .iter()
-            .map(|id| u64::from(aggregate_combat_value(&self.units, &[*id], false)))
+            .map(|id| u64::from(self.aggregate_unit_combat_value(&[*id], false)))
             .sum();
         let mut selected: u64 = formation_power
             + record
                 .reserves
                 .keys()
-                .map(|id| u64::from(aggregate_combat_value(&self.units, &[*id], false)))
+                .map(|id| u64::from(self.aggregate_unit_combat_value(&[*id], false)))
                 .sum::<u64>();
         let crisis = self
             .derive_frontage_coverage(record.source, Some(record), &BTreeSet::new())
@@ -1024,11 +1024,8 @@ impl GameState {
                     continue;
                 }
                 record.reserves.remove(&id);
-                selected = selected.saturating_sub(u64::from(aggregate_combat_value(
-                    &self.units,
-                    &[id],
-                    false,
-                )));
+                selected = selected
+                    .saturating_sub(u64::from(self.aggregate_unit_combat_value(&[id], false)));
                 self.clear_defensive_movement(record.source, id);
                 self.mark_assigned_front_line_pending(id);
             }
@@ -1102,7 +1099,7 @@ impl GameState {
                 })
                 .count();
             for id in candidates {
-                let power = u64::from(aggregate_combat_value(&self.units, &[id], false));
+                let power = u64::from(self.aggregate_unit_combat_value(&[id], false));
                 if record.reserves.len() + formation_units.len() >= usable.saturating_sub(required)
                     || selected >= record.reserve_target_power
                     || selected + power > record.reserve_target_power + (total / 10).min(power)

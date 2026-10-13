@@ -1018,6 +1018,100 @@ mod tests {
     }
 
     #[test]
+    fn basic_supply_pause_speed_and_frame_partitions_preserve_authority() {
+        fn supply_clock_app() -> App {
+            let mut state = crate::simulation::SimulationResource::provisional()
+                .state()
+                .clone();
+            let mut config = ech_sim::northern_italy_supply_config();
+            for source in &mut config.sources {
+                source.range_cost = 1;
+            }
+            state.enable_supply(config).unwrap();
+            state.apply_command(&ech_sim::GameCommand::IssueAdvanceTo {
+                unit_id: ech_sim::UnitId::new(1010),
+                destination: ech_core::MicroHexCoord::new(-5, 4),
+                append: false,
+            });
+            let mut app = App::new();
+            app.insert_resource(crate::simulation::SimulationResource::new(state))
+                .init_resource::<ClockControl>()
+                .init_resource::<Time>()
+                .add_systems(Update, super::advance_simulation_clock);
+            app
+        }
+        let mut slow = supply_clock_app();
+        let mut fast = supply_clock_app();
+        apply_clock_button(
+            &mut slow.world_mut().resource_mut::<ClockControl>(),
+            ClockButtonAction::PauseToggle,
+        );
+        apply_clock_button(
+            &mut fast.world_mut().resource_mut::<ClockControl>(),
+            ClockButtonAction::SelectSpeed(SpeedLevel::Three),
+        );
+        apply_clock_button(
+            &mut fast.world_mut().resource_mut::<ClockControl>(),
+            ClockButtonAction::PauseToggle,
+        );
+        for step in 0..120 {
+            // One slow tick in two equal wall-time partitions.
+            for _ in 0..2 {
+                slow.world_mut()
+                    .resource_mut::<Time>()
+                    .advance_by(Duration::from_millis(500));
+                slow.update();
+            }
+            if step % 12 == 0 {
+                apply_clock_button(
+                    &mut fast.world_mut().resource_mut::<ClockControl>(),
+                    ClockButtonAction::PauseToggle,
+                );
+                let paused = fast
+                    .world()
+                    .resource::<crate::simulation::SimulationResource>()
+                    .state()
+                    .clone();
+                fast.world_mut()
+                    .resource_mut::<Time>()
+                    .advance_by(Duration::from_secs(3));
+                fast.update();
+                assert_eq!(
+                    fast.world()
+                        .resource::<crate::simulation::SimulationResource>()
+                        .state(),
+                    &paused
+                );
+                apply_clock_button(
+                    &mut fast.world_mut().resource_mut::<ClockControl>(),
+                    ClockButtonAction::PauseToggle,
+                );
+                // Twelve fast ticks in unequal wall-time partitions.
+                for millis in [250, 750] {
+                    fast.world_mut()
+                        .resource_mut::<Time>()
+                        .advance_by(Duration::from_millis(millis));
+                    fast.update();
+                }
+            }
+        }
+        let slow = slow
+            .world()
+            .resource::<crate::simulation::SimulationResource>();
+        let fast = fast
+            .world()
+            .resource::<crate::simulation::SimulationResource>();
+        assert_eq!(slow.clock().elapsed().value(), 120);
+        assert_eq!(slow.state(), fast.state());
+        let status = slow
+            .state()
+            .unit_supply_status(ech_sim::UnitId::new(1010))
+            .unwrap();
+        assert_eq!(status.reason, ech_sim::SupplyAccessReason::NoConnection);
+        assert!(status.stock < status.capacity);
+    }
+
+    #[test]
     fn playable_encounter_terminal_stops_tick_batch_and_cannot_resume() {
         let mut app = playable_clock_app(2);
         let initial = app

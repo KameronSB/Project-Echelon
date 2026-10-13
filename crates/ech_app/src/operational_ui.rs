@@ -319,6 +319,7 @@ struct FormationSummary {
     attached_units: usize,
     detached_units: usize,
     operational_summary: String,
+    supply_summary: String,
     idle_units: usize,
     moving_units: usize,
     blocked_units: usize,
@@ -339,6 +340,7 @@ struct FormationSummaryCache {
     selection_revision: u64,
     oob_version: u64,
     operational_revision: u64,
+    supply_revision: u64,
     summary: Option<FormationSummary>,
     rebuild_count: u64,
 }
@@ -496,6 +498,7 @@ impl Default for FormationSummaryCache {
             selection_revision: u64::MAX,
             oob_version: u64::MAX,
             operational_revision: u64::MAX,
+            supply_revision: u64::MAX,
             summary: None,
             rebuild_count: 0,
         }
@@ -782,6 +785,7 @@ fn update_summary_cache(
 ) {
     let tick = simulation.clock().elapsed();
     let operational_revision = simulation.state().operational_membership_revision();
+    let supply_revision = simulation.state().supply_revision();
     let dependencies_changed = cache
         .summary
         .as_ref()
@@ -789,6 +793,7 @@ fn update_summary_cache(
     let needs_rebuild = cache.selection_revision != selection.revision()
         || cache.oob_version != simulation.oob_version()
         || cache.operational_revision != operational_revision
+        || cache.supply_revision != supply_revision
         || dependencies_changed
         || simulation.is_changed();
     if !needs_rebuild {
@@ -797,6 +802,7 @@ fn update_summary_cache(
     cache.selection_revision = selection.revision();
     cache.oob_version = simulation.oob_version();
     cache.operational_revision = operational_revision;
+    cache.supply_revision = supply_revision;
     cache.summary = selection
         .selected()
         .and_then(|id| build_formation_summary(&simulation, id, tick));
@@ -997,6 +1003,7 @@ fn build_formation_summary(
         attached_units: attached_ids.len(),
         detached_units: detached_ids.len(),
         operational_summary,
+        supply_summary: crate::supply::formation_text(simulation.state(), formation),
         idle_units,
         moving_units,
         blocked_units,
@@ -2376,6 +2383,11 @@ fn formation_summary_text(summary: &FormationSummary, private_details: bool) -> 
             summary.readiness.personnel_strength_bps / 100,
             summary.readiness.organisation_bps / 100
         )
+    };
+    let condition = if summary.supply_summary.is_empty() {
+        condition
+    } else {
+        format!("{condition}\n\n{}", summary.supply_summary)
     };
     format!(
         "FORMATION\n{} {}\n{}\n{} unique battalions in effective command\n\nCommand chain: {}\nAdministrative parent: {admin}\nOperational attachment: {attachment}\nHQ host: {host}\n{hq}\n\nOrganic {} | attached {} | detached {}\nPhysically idle {} | moving {}\nEngaged {} | blocked {}\nRouted {routed} | defeated {defeated}\n{}\n\nCondition scope: surviving combat battalions in the full effective roster; physical HQs excluded.\nSTR = total current / maximum personnel.\nORG = individual ratios weighted by maximum personnel, not child averages.\n\nOrganic: {}\nAttached: {}\nDetached: {}\nDiagnostic formation ID: {}",

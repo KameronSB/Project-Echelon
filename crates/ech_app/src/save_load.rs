@@ -93,11 +93,75 @@ fn probe_click(world: &mut World, predicate: impl Fn(Action) -> bool) {
         .iter(world)
         .find_map(|(entity, action)| predicate(*action).then_some(entity))
         .expect("native persistence probe has the rendered normal-player control");
+    assert!(
+        crate::hud_probe::rendered_entity(world, button),
+        "native persistence action must be fully rendered before activation"
+    );
     world.entity_mut(button).insert(Interaction::Pressed);
     interact(world);
     if let Ok(mut button) = world.get_entity_mut(button) {
         button.insert(Interaction::None);
     }
+}
+
+/// Opt-in native framework evidence reuses the rendered production save flow.
+pub(crate) fn probe_enter_save_name(world: &mut World, name: &str) {
+    assert!(name.len() <= MAX_NAME, "bounded native evidence save name");
+    let mut saves = world.resource_mut::<SaveLoad>();
+    saves.name = name.to_owned();
+    saves.dirty = true;
+}
+
+pub(crate) fn probe_submit_save(world: &mut World) {
+    let overwrite = matches!(world.resource::<SaveLoad>().dialog, Dialog::Overwrite(_));
+    probe_click(world, |action| {
+        if overwrite {
+            matches!(action, Action::Overwrite)
+        } else {
+            matches!(action, Action::Save)
+        }
+    });
+}
+
+pub(crate) fn probe_assert_save_rendered(world: &mut World) {
+    let button = world
+        .query::<(Entity, &Action)>()
+        .iter(world)
+        .find_map(|(entity, action)| matches!(action, Action::Save).then_some(entity))
+        .expect("normal save dialog control");
+    assert!(
+        crate::hud_probe::rendered_entity(world, button),
+        "visible save dialog control"
+    );
+}
+
+pub(crate) fn probe_assert_notice_rendered(world: &mut World) {
+    assert!(matches!(
+        world.resource::<SaveLoad>().dialog,
+        Dialog::Notice
+    ));
+    let button = world
+        .query::<(Entity, &Action)>()
+        .iter(world)
+        .find_map(|(entity, action)| matches!(action, Action::Close).then_some(entity))
+        .expect("normal notice close control");
+    assert!(
+        crate::hud_probe::rendered_entity(world, button),
+        "visible notice close control"
+    );
+}
+
+pub(crate) fn probe_saved_notice(world: &World) -> bool {
+    let saves = world.resource::<SaveLoad>();
+    matches!(saves.dialog, Dialog::Notice) && saves.message.starts_with("Saved ")
+}
+
+pub(crate) fn probe_close_notice(world: &mut World) {
+    assert!(matches!(
+        world.resource::<SaveLoad>().dialog,
+        Dialog::Notice
+    ));
+    probe_click(world, |action| matches!(action, Action::Close));
 }
 
 fn probe_session_button(world: &mut World, save: bool) {
@@ -807,10 +871,14 @@ fn scenario_content_fingerprint(
     directory: Option<&std::path::Path>,
 ) -> Result<String, String> {
     let assets = save_files::content_fingerprint(directory)?;
-    if choice == Scenario::ItalyV3Rivers {
+    if matches!(choice, Scenario::ItalyV3Rivers | Scenario::ItalyV3Supply) {
         let rules = ech_sim::RiverCrossingRules::v1();
         let mut hash = blake3::Hasher::new();
-        hash.update(b"ech-v3-river-crossing-integration-v1\0");
+        hash.update(if choice == Scenario::ItalyV3Supply {
+            b"ech-v3-basic-supply-integration-v1\0"
+        } else {
+            b"ech-v3-river-crossing-integration-v1\0"
+        });
         hash.update(assets.as_bytes());
         hash.update(choice.slug().as_bytes());
         hash.update(&rules.version.to_le_bytes());
@@ -819,6 +887,13 @@ fn scenario_content_fingerprint(
         }
         for value in rules.attack_remaining_basis_points {
             hash.update(&value.to_le_bytes());
+        }
+        if choice == Scenario::ItalyV3Supply {
+            hash.update(
+                ech_sim::northern_italy_supply_config()
+                    .fingerprint()
+                    .as_bytes(),
+            );
         }
         return Ok(hash.finalize().to_hex().to_string());
     }
@@ -859,7 +934,7 @@ fn load_candidate(path: &std::path::Path) -> Result<LoadedSession, String> {
     if scenario_content_fingerprint(choice, directory.as_deref())? != content_before {
         return Err("Content fingerprint mismatch; restore the exact saved scenario assets".into());
     }
-    let state = if choice == Scenario::ItalyV3Rivers {
+    let state = if matches!(choice, Scenario::ItalyV3Rivers | Scenario::ItalyV3Supply) {
         let imported = imported
             .as_ref()
             .ok_or("River crossing saves require their V3 imported map")?;
@@ -868,7 +943,15 @@ fn load_candidate(path: &std::path::Path) -> Result<LoadedSession, String> {
             &map,
             ech_sim::RiverCrossingRules::v1(),
         )?;
-        snapshot.restore_with_rivers(map, crossings)
+        if choice == Scenario::ItalyV3Supply {
+            snapshot.restore_with_supply_environment(
+                map,
+                crossings,
+                ech_sim::northern_italy_supply_config(),
+            )
+        } else {
+            snapshot.restore_with_rivers(map, crossings)
+        }
     } else {
         snapshot.restore(map)
     }
@@ -1346,7 +1429,81 @@ mod tests {
             scenario_content_fingerprint(Scenario::ItalyV3Rivers, Some(&assets)).unwrap(),
             old
         );
+        assert_ne!(
+            scenario_content_fingerprint(Scenario::ItalyV3Supply, Some(&assets)).unwrap(),
+            scenario_content_fingerprint(Scenario::ItalyV3Rivers, Some(&assets)).unwrap()
+        );
         assert_eq!(ech_sim::SAVE_FORMAT_VERSION, 1);
+    }
+
+    #[test]
+    #[ignore = "requires existing Northern Italy V3 assets; never falls back or regenerates"]
+    fn basic_supply_v3_save_load_identity_and_legacy_environment_guard() {
+        let choice = Scenario::ItalyV3Supply;
+        let (map, imported, directory) = session::load_saved_assets(choice).unwrap();
+        let imported = imported.unwrap();
+        let crossings = ech_sim::RiverCrossings::from_imported(
+            &imported.rivers,
+            &map,
+            ech_sim::RiverCrossingRules::v1(),
+        )
+        .unwrap();
+        let supply_off =
+            ech_sim::build_northern_italy_river_scenario(map.clone(), crossings.clone()).unwrap();
+        let mut state =
+            ech_sim::build_northern_italy_supply_scenario(map.clone(), crossings).unwrap();
+        state.advance_ticks(9);
+        let identity = SaveMetadata {
+            name: "Supply adapter guard".into(),
+            scenario: choice.slug().into(),
+            map_fingerprint: ech_sim::map_fingerprint(&map),
+            content_fingerprint: scenario_content_fingerprint(choice, directory.as_deref())
+                .unwrap(),
+            player_faction: None,
+            objective_demo: None,
+        };
+        let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/basic-supply-v1/app-save-guard");
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join(format!("supply-{}.echsave", std::process::id()));
+        let snapshot = FrozenSimulation::capture(&state).unwrap();
+        std::fs::write(&path, ech_sim::encode_save(&identity, &snapshot).unwrap()).unwrap();
+        let loaded = load_candidate(&path).unwrap();
+        assert_eq!(loaded.choice, choice);
+        assert_eq!(
+            FrozenSimulation::capture(loaded.simulation.state())
+                .unwrap()
+                .canonical_bytes()
+                .unwrap(),
+            snapshot.canonical_bytes().unwrap()
+        );
+        assert_eq!(
+            loaded.simulation.state().clock().elapsed(),
+            state.clock().elapsed()
+        );
+        let mut old_identity = identity.clone();
+        old_identity.scenario = Scenario::ItalyV3Rivers.slug().into();
+        old_identity.content_fingerprint = scenario_content_fingerprint(
+            Scenario::ItalyV3Rivers,
+            session::asset_directory(Scenario::ItalyV3Rivers)
+                .unwrap()
+                .as_deref(),
+        )
+        .unwrap();
+        std::fs::write(
+            &path,
+            ech_sim::encode_save(&old_identity, &snapshot).unwrap(),
+        )
+        .unwrap();
+        assert!(load_candidate(&path).err().unwrap().contains("supply"));
+        // Forged supply scenario metadata cannot upgrade a genuine river-only save.
+        std::fs::write(
+            &path,
+            ech_sim::encode_save(&identity, &FrozenSimulation::capture(&supply_off).unwrap())
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(load_candidate(&path).err().unwrap().contains("supply"));
     }
 
     #[test]

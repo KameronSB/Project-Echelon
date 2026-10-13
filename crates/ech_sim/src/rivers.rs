@@ -59,6 +59,25 @@ pub struct RiverCrossings {
 }
 
 impl RiverCrossings {
+    #[cfg(test)]
+    pub(crate) fn test_environment(map: &MicroHexMap, sides: &[([MicroHexCoord; 2], u8)]) -> Self {
+        let mut environment = Self {
+            rules: Some(RiverCrossingRules::v1()),
+            map_fingerprint: crate::map_fingerprint(map),
+            cells: map.iter().map(|tile| tile.coordinate()).collect(),
+            sides: sides
+                .iter()
+                .map(|&(mut pair, class)| {
+                    pair.sort_unstable();
+                    IndexedRiverSide { pair, class }
+                })
+                .collect(),
+            fingerprint: String::new(),
+        };
+        environment.sides.sort_unstable_by_key(|side| side.pair);
+        environment.fingerprint = environment.calculate_fingerprint();
+        environment
+    }
     pub fn from_imported(
         layer: &ImportedRivers,
         map: &MicroHexMap,

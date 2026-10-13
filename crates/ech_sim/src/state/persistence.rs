@@ -98,10 +98,10 @@ mod tests {
         );
         let valid = encode_save(&metadata(&state), &snapshot).unwrap();
         let mut bytes = valid.clone();
-        bytes[8..12].copy_from_slice(&3_u32.to_le_bytes());
+        bytes[8..12].copy_from_slice(&4_u32.to_le_bytes());
         assert!(matches!(
             decode_save(&bytes),
-            Err(SaveError::UnsupportedVersion(3))
+            Err(SaveError::UnsupportedVersion(4))
         ));
         let mut bytes = valid.clone();
         let last = bytes.len() - 1;
@@ -281,6 +281,8 @@ fn persistence_rejects_forged_graph_endpoints_factions_and_hq_work() {
 
 impl GameState {
     pub(crate) fn validate_persistence_bounds(&self) -> Result<(), SaveError> {
+        self.validate_supply_snapshot(&self.supply)
+            .map_err(invalid)?;
         if self.oob.definition().formations.len() > MAX_RECORDS
             || self.oob.definition().operational_assignments.len() > MAX_RECORDS
             || self
@@ -464,6 +466,9 @@ impl GameState {
 
     pub(crate) fn validate_persistence(&self) -> Result<(), SaveError> {
         self.validate_persistence_bounds()?;
+        if let Some(config) = self.supply_config() {
+            config.validate_map(&self.map).map_err(invalid)?;
+        }
         let epoch = self.clock.epoch();
         SimEpoch::new(
             epoch.year(),
@@ -1442,6 +1447,7 @@ impl GameState {
             offensive: self.offensive.clone(),
             map: Default::default(),
             river_crossings: Default::default(),
+            supply: Default::default(),
             control: self.control.clone(),
             control_revision: self.control_revision,
             units: self.units.clone(),
