@@ -43,6 +43,15 @@ impl ScenarioDefinition {
 // These identities are shared by CLI admission, the browser, and save authority.
 pub(crate) const SCENARIOS: &[ScenarioDefinition] = &[
     ScenarioDefinition {
+        scenario: Scenario::ItalyV3Logistics,
+        aliases: &["italy-v3-logistics", "italy-v3-logistics-v1"],
+        name: "Northern Italy V3 - Logistics encounter v1",
+        group: ScenarioGroup::Playable,
+        map_rules: "Map V3 · crossing v1 + supply v1 · opponent logistics policy v1",
+        purpose: "Defend Piacenza against a supply-aware opponent. Finite sources are scenario abstractions; capturing them grants no production.",
+        player: Some(FactionId::SideA),
+    },
+    ScenarioDefinition {
         scenario: Scenario::ItalyEncounter,
         aliases: &["italy-encounter"],
         name: "Northern Italy V2 - Objective encounter",

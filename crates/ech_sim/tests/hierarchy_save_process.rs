@@ -234,8 +234,14 @@ fn hierarchy_v3_rivers_corps_and_army_exit_load_in_fresh_processes() {
 }
 
 fn run_cases(cases: &[&str]) {
-    let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/river-crossing-v1/hierarchy-process")
+    let directory = std::env::var_os("ECH_TEST_ARTIFACT_DIRECTORY")
+        .map_or_else(
+            || {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../target/river-crossing-v1/hierarchy-process")
+            },
+            |root| PathBuf::from(root).join("river-crossing-v1/hierarchy-process"),
+        )
         .join(std::process::id().to_string());
     fs::create_dir_all(&directory).unwrap();
     for case in cases {

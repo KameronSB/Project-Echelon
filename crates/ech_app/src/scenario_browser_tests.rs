@@ -141,6 +141,7 @@ fn scenario_browser_group_visibility_and_start_admission_use_cached_metadata() {
     let shown = actions(&mut app);
     assert!(shown.contains(&Action::SelectScenario(Scenario::ItalyEncounter)));
     assert!(shown.contains(&Action::SelectScenario(Scenario::ItalyV3Playable)));
+    assert!(shown.contains(&Action::SelectScenario(Scenario::ItalyV3Logistics)));
     assert!(!shown.contains(&Action::Group(ScenarioGroup::DeveloperLegacy)));
     assert!(!shown.contains(&Action::Load));
     click(&mut app, Action::ToggleDeveloper);
@@ -176,6 +177,47 @@ fn scenario_browser_group_visibility_and_start_admission_use_cached_metadata() {
             .query::<&Text>()
             .iter(app.world())
             .any(|text| text.0.contains("candidate-rivers.json"))
+    );
+}
+
+#[test]
+#[ignore = "requires unchanged external Northern Italy V3 package"]
+fn logistics_encounter_catalogue_restart_is_exact_and_paused() {
+    let choice = Scenario::ItalyV3Logistics;
+    assert_eq!(choice.slug(), "italy-v3-logistics-v1");
+    assert!(scenario_from_slug("italy-v3-logistics").is_err());
+    let directory = asset_directory(choice).unwrap().unwrap();
+    let (simulation, imported) = load_scenario_from(choice, &directory).unwrap();
+    assert_eq!(simulation.player_faction(), Some(FactionId::SideA));
+    assert!(simulation.state().logistics_commander().is_some());
+    let initial = ech_sim::FrozenSimulation::capture(simulation.state())
+        .unwrap()
+        .canonical_bytes()
+        .unwrap();
+    let mut app = fixture(choice, simulation);
+    app.insert_resource(ImportedTerrain(imported));
+    for _ in 0..20 {
+        app.world_mut()
+            .resource_mut::<SimulationResource>()
+            .advance_one_tick();
+    }
+    click(&mut app, Action::RestartEncounter);
+    assert_eq!(
+        app.world().resource::<Session>().phase,
+        Phase::Loading(choice, 0)
+    );
+    let (restart, _) = load_scenario_from(choice, &directory).unwrap();
+    assert_eq!(
+        ech_sim::FrozenSimulation::capture(restart.state())
+            .unwrap()
+            .canonical_bytes()
+            .unwrap(),
+        initial
+    );
+    assert!(
+        app.world()
+            .resource::<crate::clock::ClockControl>()
+            .is_paused()
     );
 }
 

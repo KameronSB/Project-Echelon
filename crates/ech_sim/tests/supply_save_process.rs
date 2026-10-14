@@ -155,8 +155,14 @@ fn trace(state: &mut GameState) -> Vec<String> {
 
 #[test]
 fn supply_mid_isolation_exit_two_fresh_process_loads_continue_exactly() {
-    let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/basic-supply-v1/process")
+    let directory = std::env::var_os("ECH_TEST_ARTIFACT_DIRECTORY")
+        .map_or_else(
+            || {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../target/basic-supply-v1/process")
+            },
+            |root| PathBuf::from(root).join("basic-supply-v1/process"),
+        )
         .join(format!("isolation-{}", std::process::id()));
     fs::create_dir_all(&directory).unwrap();
     for (index, phase) in ["write", "read", "read"].into_iter().enumerate() {

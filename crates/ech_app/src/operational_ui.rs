@@ -1003,7 +1003,11 @@ fn build_formation_summary(
         attached_units: attached_ids.len(),
         detached_units: detached_ids.len(),
         operational_summary,
-        supply_summary: crate::supply::formation_text(simulation.state(), formation),
+        supply_summary: crate::supply::formation_text(
+            simulation.state(),
+            formation,
+            simulation.player_faction(),
+        ),
         idle_units,
         moving_units,
         blocked_units,
@@ -1333,7 +1337,13 @@ pub(crate) fn developer_inspector_text(
         return state.unit_duty(unit).map_or_else(
             || "Selected unit unavailable".into(),
             |duty| {
-                unit_inspector::section_text(state, unit, &duty, unit_inspector::Section::Details)
+                unit_inspector::section_text(
+                    state,
+                    unit,
+                    &duty,
+                    unit_inspector::Section::Details,
+                    None,
+                )
             },
         );
     }

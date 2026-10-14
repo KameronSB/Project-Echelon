@@ -20,8 +20,14 @@ fn assets() -> PathBuf {
 #[test]
 #[ignore = "requires unchanged external Northern Italy V3 assets; never falls back or regenerates"]
 fn v3_playable_disk_exit_relaunch_same_input_continuation() {
-    let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/v3-playable-integration-v1/process")
+    let directory = std::env::var_os("ECH_TEST_ARTIFACT_DIRECTORY")
+        .map_or_else(
+            || {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../target/v3-playable-integration-v1/process")
+            },
+            |root| PathBuf::from(root).join("v3-playable-integration-v1/process"),
+        )
         .join(std::process::id().to_string());
     fs::create_dir_all(&directory).unwrap();
     for case in [

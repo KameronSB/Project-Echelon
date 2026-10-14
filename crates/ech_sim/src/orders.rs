@@ -194,6 +194,13 @@ pub enum GameCommand {
         issuing_faction: FactionId,
         order_id: FrontLineOrderId,
     },
+    /// One ordinary movement leg whose host search stays within radius two of
+    /// the current position and settles at most nineteen nodes. Append-only
+    /// variant preserves every existing saved command discriminant.
+    ReplaceLocalMovementPlan {
+        unit_id: UnitId,
+        destination: MicroHexCoord,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]

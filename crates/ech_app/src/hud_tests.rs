@@ -177,6 +177,83 @@ fn fixture(width: f32, height: f32, scale: f32) -> World {
     world
 }
 
+#[test]
+fn hud_supply_toggle_is_explicit_read_only_and_disabled_in_old_scenarios() {
+    let mut world = fixture(1920., 1080., 1.);
+    world.init_resource::<crate::supply_view::SupplyView>();
+    action(&mut world, HudAction::Supply);
+    assert!(!world.resource::<crate::supply_view::SupplyView>().enabled);
+    let mut state = world.resource::<SimulationResource>().state().clone();
+    state
+        .enable_supply(ech_sim::northern_italy_supply_config())
+        .unwrap();
+    world.insert_resource(SimulationResource::for_player(
+        state,
+        ech_sim::FactionId::SideA,
+    ));
+    let before = world.resource::<SimulationResource>().state().clone();
+    let work = before.supply_work_diagnostics();
+    let selected = world.resource::<MapSelection>().units().clone();
+    action(&mut world, HudAction::Supply);
+    assert!(world.resource::<crate::supply_view::SupplyView>().enabled);
+    action(&mut world, HudAction::Supply);
+    assert!(!world.resource::<crate::supply_view::SupplyView>().enabled);
+    assert_eq!(world.resource::<SimulationResource>().state(), &before);
+    assert_eq!(
+        world
+            .resource::<SimulationResource>()
+            .state()
+            .supply_work_diagnostics(),
+        work
+    );
+    assert_eq!(world.resource::<MapSelection>().units(), &selected);
+    assert!(world.resource::<CommandQueue>().is_empty());
+}
+
+#[test]
+fn hud_supply_control_fits_existing_top_strip_and_keeps_scale() {
+    for (width, height) in [(1280., 720.), (1920., 1080.)] {
+        for scale in [1., 1.25, 1.5, 2.] {
+            let mut world = fixture(width, height, scale);
+            world.init_resource::<OperationalUiTheme>();
+            world.init_resource::<HudTextCache>();
+            world.init_resource::<HudWarnings>();
+            world.init_resource::<HudFeedbackCache>();
+            world.run_system_once(setup).unwrap();
+            refresh_layout(&mut world);
+            world.run_system_once(apply_layout).unwrap();
+            let strip = world.resource::<HudLayout>().rect(HudPanel::Strip).unwrap();
+            let mut rects = Vec::new();
+            for (_, node) in world.query::<(&TopControl, &Node)>().iter(&world) {
+                let (Val::Px(left), Val::Px(top), Val::Px(width), Val::Px(height)) =
+                    (node.left, node.top, node.width, node.height)
+                else {
+                    panic!("absolute strip geometry")
+                };
+                let rect =
+                    Rect::from_corners(Vec2::new(left, top), Vec2::new(left + width, top + height));
+                assert!(strip.contains(rect.min));
+                assert!(strip.contains(rect.max));
+                assert!(
+                    rects
+                        .iter()
+                        .all(|other: &Rect| rect.intersect(*other).is_empty())
+                );
+                rects.push(rect);
+            }
+            assert_eq!(rects.len(), 4);
+            update_text(&mut world);
+            assert!(
+                world
+                    .query_filtered::<&Text, With<SupplyButtonText>>()
+                    .iter(&world)
+                    .all(|text| text.as_str() == "Supply: n/a")
+            );
+            assert_eq!(world.resource::<UiScale>().0, scale);
+        }
+    }
+}
+
 fn action(world: &mut World, action: HudAction) {
     let entity = world.spawn((action, Interaction::Pressed)).id();
     handle_actions(world);

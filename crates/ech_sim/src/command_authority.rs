@@ -43,6 +43,7 @@ impl GameState {
             } => *issuing_faction == faction,
             IssueAdvanceTo { unit_id, .. }
             | ReplaceMovementPlan { unit_id, .. }
+            | ReplaceLocalMovementPlan { unit_id, .. }
             | AppendMovementWaypoint { unit_id, .. }
             | ClearMovementPlan { unit_id } => owns(*unit_id),
             IssueGroupAreaAdvance { unit_ids, .. } | IssueGroupAreaMove { unit_ids, .. } => {

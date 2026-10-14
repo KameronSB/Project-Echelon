@@ -84,8 +84,14 @@ fn v3_canonical_crossing_and_fresh_process_continuation() {
     });
     state.advance_ticks(5);
     assert_eq!(state.unit(UnitId::new(1)).unwrap().position(), a);
-    let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/river-crossing-v1/v3-process")
+    let directory = std::env::var_os("ECH_TEST_ARTIFACT_DIRECTORY")
+        .map_or_else(
+            || {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../target/river-crossing-v1/v3-process")
+            },
+            |root| PathBuf::from(root).join("river-crossing-v1/v3-process"),
+        )
         .join(std::process::id().to_string());
     std::fs::create_dir_all(&directory).unwrap();
     for phase in ["write", "read", "read"] {

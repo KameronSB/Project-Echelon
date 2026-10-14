@@ -549,6 +549,10 @@ impl Error for UnitPlacementError {}
 /// hostile-adjacency queries in `O(log n)` without scanning all units.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct GameState {
+    // Opt-in authority is carried in a separate envelope so legacy encodings
+    // retain their exact field layout.
+    #[serde(skip)]
+    pub(crate) logistics_commander: Option<crate::LogisticsCommanderState>,
     #[serde(skip)]
     pub(crate) supply: crate::SupplyState,
     frontline_objectives: crate::frontline_objective::FrontLineObjectives,
@@ -734,6 +738,7 @@ impl GameState {
     pub fn new_at_epoch(map: MicroHexMap, epoch: SimEpoch) -> Self {
         let control = crate::control::neutral_control(&map);
         Self {
+            logistics_commander: None,
             supply: Default::default(),
             frontline_objectives: Default::default(),
             encounter: None,
@@ -1112,6 +1117,7 @@ impl GameState {
             self.refresh_recovery_candidate(unit_id);
         }
         changed_units.extend(self.process_supply());
+        self.record_logistics_supply_completed_tick();
         changed_units.extend(self.process_organisation_recovery());
         relocation_changes.extend(self.refresh_formation_relocations());
         changed_units.extend(relocation_changes);
@@ -1974,6 +1980,22 @@ impl GameState {
                     *destination,
                     UnitEntryCause::OrdinaryMovement,
                     MovementPlanSource::Direct,
+                );
+                if matches!(result, CommandResult::MovementPlanReplaced { .. }) {
+                    self.note_manual_headquarters_destination(*unit_id, *destination);
+                }
+                result
+            }
+            GameCommand::ReplaceLocalMovementPlan {
+                unit_id,
+                destination,
+            } => {
+                let result = self.replace_movement_plan_with_domain(
+                    *unit_id,
+                    *destination,
+                    UnitEntryCause::OrdinaryMovement,
+                    MovementPlanSource::Direct,
+                    true,
                 );
                 if matches!(result, CommandResult::MovementPlanReplaced { .. }) {
                     self.note_manual_headquarters_destination(*unit_id, *destination);
@@ -6291,6 +6313,17 @@ impl GameState {
         entry_cause: UnitEntryCause,
         source: MovementPlanSource,
     ) -> CommandResult {
+        self.replace_movement_plan_with_domain(unit_id, destination, entry_cause, source, false)
+    }
+
+    fn replace_movement_plan_with_domain(
+        &mut self,
+        unit_id: UnitId,
+        destination: MicroHexCoord,
+        entry_cause: UnitEntryCause,
+        source: MovementPlanSource,
+        local: bool,
+    ) -> CommandResult {
         if let Some(combat_id) = self.engagement_for_unit(unit_id) {
             return CommandResult::UnitEngaged { unit_id, combat_id };
         }
@@ -6354,7 +6387,9 @@ impl GameState {
             }
         }
 
-        let plan = if is_headquarters {
+        let plan = if local {
+            crate::movement::plan_local_route_from(self, unit_id, origin, destination)
+        } else if is_headquarters {
             crate::movement::plan_friendly_route_from(
                 self,
                 unit_id,

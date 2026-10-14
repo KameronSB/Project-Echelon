@@ -17,6 +17,8 @@ pub const SAVE_FORMAT_VERSION: u32 = 1;
 pub const RIVER_SAVE_FORMAT_VERSION: u32 = 2;
 /// Supply-bound envelope. Supply-off saves retain their exact v1/v2 encoding.
 pub const SUPPLY_SAVE_FORMAT_VERSION: u32 = 3;
+/// Opt-in logistics commander envelope. Existing v1-v3 payloads are unchanged.
+pub const LOGISTICS_SAVE_FORMAT_VERSION: u32 = 4;
 const MAGIC: &[u8; 8] = b"ECHSAVE1";
 const HEADER_BYTES: usize = 8 + 4 + 8 + 32;
 
@@ -74,6 +76,8 @@ pub struct FrozenSimulation {
     river_binding: Option<RiverSaveBinding>,
     #[serde(skip)]
     supply_binding: Option<crate::SupplyState>,
+    #[serde(skip)]
+    logistics_binding: Option<crate::LogisticsCommanderState>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -88,7 +92,12 @@ impl FrozenSimulation {
         // Count the authority encoding without allocating a buffer before any
         // snapshot copy. A small reserved margin covers metadata/header/digests.
         if codec()
-            .serialized_size(&(state, state.oob().definition(), state.supply_state()))
+            .serialized_size(&(
+                state,
+                state.oob().definition(),
+                state.supply_state(),
+                &state.logistics_commander,
+            ))
             .map_err(codec_error)?
             > MAX_SAVE_BYTES.saturating_sub(2048) as u64
         {
@@ -106,6 +115,7 @@ impl FrozenSimulation {
                     rules,
                 }),
             supply_binding: state.supply_config().map(|_| state.supply_state().clone()),
+            logistics_binding: state.logistics_commander.clone(),
         })
     }
 
@@ -151,6 +161,32 @@ impl FrozenSimulation {
     /// immutable river environment. Restoring never consumes demand or delivers
     /// supply, and an old supply-off save cannot acquire stock on load.
     pub fn restore_with_supply_environment(
+        self,
+        map: MicroHexMap,
+        crossings: crate::RiverCrossings,
+        config: crate::SupplyConfig,
+    ) -> Result<GameState, SaveError> {
+        if self.logistics_binding.is_some() {
+            return Err(SaveError::LogisticsMismatch);
+        }
+        self.restore_supply_environment(map, crossings, config)
+    }
+
+    /// Requires the separately opted-in commander and the original supply/river
+    /// environment. Loading retains completed observations and decision timers.
+    pub fn restore_with_logistics_environment(
+        self,
+        map: MicroHexMap,
+        crossings: crate::RiverCrossings,
+        config: crate::SupplyConfig,
+    ) -> Result<GameState, SaveError> {
+        if self.logistics_binding.is_none() {
+            return Err(SaveError::LogisticsMismatch);
+        }
+        self.restore_supply_environment(map, crossings, config)
+    }
+
+    fn restore_supply_environment(
         mut self,
         map: MicroHexMap,
         crossings: crate::RiverCrossings,
@@ -187,6 +223,11 @@ impl FrozenSimulation {
                 .restore_supply(supply)
                 .map_err(SaveError::InvalidState)?;
         }
+        if let Some(logistics) = self.logistics_binding {
+            self.state
+                .restore_logistics_commander(logistics)
+                .map_err(SaveError::InvalidState)?;
+        }
         self.state.validate_persistence()?;
         Ok(self.state)
     }
@@ -194,6 +235,18 @@ impl FrozenSimulation {
     /// Validates map-independent bounds and structural relationships. Restore
     /// additionally validates immutable-map presence, occupancy and ownership.
     pub fn validate(&self) -> Result<(), SaveError> {
+        if let Some(logistics) = &self.logistics_binding {
+            if self.supply_binding.is_none() {
+                return Err(SaveError::LogisticsMismatch);
+            }
+            let encounter = self
+                .state
+                .playable_encounter()
+                .ok_or(SaveError::LogisticsMismatch)?;
+            logistics
+                .validate_saved(encounter, self.state.clock().elapsed())
+                .map_err(SaveError::InvalidState)?;
+        }
         if let Some(binding) = &self.river_binding {
             if !valid_digest(&binding.fingerprint) {
                 return Err(SaveError::RiverMismatch);
@@ -239,7 +292,11 @@ impl FrozenSimulation {
 
     /// Deterministic authority-only encoding suitable for continuation evidence.
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, SaveError> {
-        if let Some(supply) = &self.supply_binding {
+        if let Some(logistics) = &self.logistics_binding {
+            codec()
+                .serialize(&(self, &self.river_binding, &self.supply_binding, logistics))
+                .map_err(codec_error)
+        } else if let Some(supply) = &self.supply_binding {
             codec()
                 .serialize(&(self, &self.river_binding, supply))
                 .map_err(codec_error)
@@ -264,6 +321,7 @@ pub enum SaveError {
     MapMismatch,
     RiverMismatch,
     SupplyMismatch,
+    LogisticsMismatch,
     Codec(String),
     InvalidState(String),
 }
@@ -284,6 +342,9 @@ impl fmt::Display for SaveError {
             Self::SupplyMismatch => f.write_str(
                 "saved supply rules/sources do not match the selected scenario environment",
             ),
+            Self::LogisticsMismatch => {
+                f.write_str("saved logistics commander does not match the selected opt-in policy")
+            }
             Self::Codec(e) => write!(f, "save decoding/encoding failed: {e}"),
             Self::InvalidState(e) => write!(f, "invalid saved simulation: {e}"),
         }
@@ -301,7 +362,20 @@ pub fn encode_save(
     if metadata.map_fingerprint != snapshot.map_fingerprint {
         return Err(SaveError::MapMismatch);
     }
-    let (version, payload) = if let Some(supply) = &snapshot.supply_binding {
+    let (version, payload) = if let Some(logistics) = &snapshot.logistics_binding {
+        (
+            LOGISTICS_SAVE_FORMAT_VERSION,
+            codec()
+                .serialize(&(
+                    metadata,
+                    snapshot,
+                    &snapshot.river_binding,
+                    &snapshot.supply_binding,
+                    logistics,
+                ))
+                .map_err(codec_error)?,
+        )
+    } else if let Some(supply) = &snapshot.supply_binding {
         (
             SUPPLY_SAVE_FORMAT_VERSION,
             codec()
@@ -354,6 +428,7 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
         SAVE_FORMAT_VERSION,
         RIVER_SAVE_FORMAT_VERSION,
         SUPPLY_SAVE_FORMAT_VERSION,
+        LOGISTICS_SAVE_FORMAT_VERSION,
     ]
     .contains(&version)
     {
@@ -371,7 +446,22 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
     if blake3::hash(payload).as_bytes().as_slice() != &bytes[20..HEADER_BYTES] {
         return Err(SaveError::IntegrityMismatch);
     }
-    let (metadata, snapshot, canonical) = if version == SUPPLY_SAVE_FORMAT_VERSION {
+    let (metadata, snapshot, canonical) = if version == LOGISTICS_SAVE_FORMAT_VERSION {
+        let (metadata, mut snapshot, rivers, supply, logistics): (
+            SaveMetadata,
+            FrozenSimulation,
+            Option<RiverSaveBinding>,
+            Option<crate::SupplyState>,
+            crate::LogisticsCommanderState,
+        ) = codec().deserialize(payload).map_err(codec_error)?;
+        let canonical = codec()
+            .serialize(&(&metadata, &snapshot, &rivers, &supply, &logistics))
+            .map_err(codec_error)?;
+        snapshot.river_binding = rivers;
+        snapshot.supply_binding = supply;
+        snapshot.logistics_binding = Some(logistics);
+        (metadata, snapshot, canonical)
+    } else if version == SUPPLY_SAVE_FORMAT_VERSION {
         let (metadata, mut snapshot, rivers, supply): (
             SaveMetadata,
             FrozenSimulation,
@@ -655,6 +745,113 @@ mod supply_tests {
                     config,
                 )
                 .is_err()
+        );
+    }
+}
+
+#[cfg(test)]
+mod logistics_tests {
+    use super::*;
+    use ech_core::{Elevation, MicroHexTile, TerrainClass};
+
+    fn fixture() -> (GameState, crate::SupplyConfig) {
+        let mut map = MicroHexMap::new();
+        for coordinate in MicroHexCoord::new(0, 0).checked_within_radius(10).unwrap() {
+            map.insert(MicroHexTile::new(
+                coordinate,
+                TerrainClass::Plains,
+                Elevation::new(0),
+                true,
+            ))
+            .unwrap();
+        }
+        let mut state = crate::build_playable_encounter(map, crate::EncounterRules::default())
+            .unwrap()
+            .state;
+        let config = crate::SupplyConfig::v1(vec![crate::SupplySource {
+            id: crate::SupplySourceId::new(2),
+            faction: FactionId::SideB,
+            location: MicroHexCoord::new(5, -4),
+            output_per_cycle: 96,
+            range_cost: 40,
+        }]);
+        state.enable_supply(config.clone()).unwrap();
+        state.enable_logistics_commander().unwrap();
+        state.advance_ticks(9);
+        (state, config)
+    }
+
+    #[test]
+    fn logistics_envelope_rejects_unsupported_missing_and_forged_completed_authority() {
+        let (state, config) = fixture();
+        let original = FrozenSimulation::capture(&state).unwrap();
+        assert_eq!(
+            original
+                .clone()
+                .restore_with_supply_environment(
+                    state.map().clone(),
+                    crate::RiverCrossings::default(),
+                    config.clone()
+                )
+                .unwrap_err(),
+            SaveError::LogisticsMismatch
+        );
+        let mut invalid = original.clone();
+        invalid.logistics_binding.as_mut().unwrap().version = 99;
+        assert!(invalid.validate().is_err());
+        let mut invalid = original.clone();
+        invalid.supply_binding = None;
+        assert_eq!(
+            invalid.validate().unwrap_err(),
+            SaveError::LogisticsMismatch
+        );
+        let mut invalid = original.clone();
+        invalid
+            .logistics_binding
+            .as_mut()
+            .unwrap()
+            .observations
+            .values_mut()
+            .next()
+            .unwrap()
+            .last_refill += 1;
+        assert!(
+            invalid
+                .restore_with_logistics_environment(
+                    state.map().clone(),
+                    crate::RiverCrossings::default(),
+                    config.clone()
+                )
+                .is_err()
+        );
+        let mut legacy = original.clone();
+        legacy.logistics_binding = None;
+        assert_eq!(
+            legacy
+                .restore_with_logistics_environment(
+                    state.map().clone(),
+                    crate::RiverCrossings::default(),
+                    config.clone()
+                )
+                .unwrap_err(),
+            SaveError::LogisticsMismatch
+        );
+        let restored = original
+            .restore_with_logistics_environment(
+                state.map().clone(),
+                crate::RiverCrossings::default(),
+                config,
+            )
+            .unwrap();
+        assert_eq!(
+            FrozenSimulation::capture(&restored)
+                .unwrap()
+                .canonical_bytes()
+                .unwrap(),
+            FrozenSimulation::capture(&state)
+                .unwrap()
+                .canonical_bytes()
+                .unwrap()
         );
     }
 }

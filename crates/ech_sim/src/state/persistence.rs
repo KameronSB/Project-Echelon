@@ -98,10 +98,11 @@ mod tests {
         );
         let valid = encode_save(&metadata(&state), &snapshot).unwrap();
         let mut bytes = valid.clone();
-        bytes[8..12].copy_from_slice(&4_u32.to_le_bytes());
+        let unsupported = crate::LOGISTICS_SAVE_FORMAT_VERSION + 1;
+        bytes[8..12].copy_from_slice(&unsupported.to_le_bytes());
         assert!(matches!(
             decode_save(&bytes),
-            Err(SaveError::UnsupportedVersion(4))
+            Err(SaveError::UnsupportedVersion(version)) if version == unsupported
         ));
         let mut bytes = valid.clone();
         let last = bytes.len() - 1;
@@ -283,6 +284,10 @@ impl GameState {
     pub(crate) fn validate_persistence_bounds(&self) -> Result<(), SaveError> {
         self.validate_supply_snapshot(&self.supply)
             .map_err(invalid)?;
+        if let Some(logistics) = &self.logistics_commander {
+            self.validate_logistics_commander_snapshot(logistics)
+                .map_err(invalid)?;
+        }
         if self.oob.definition().formations.len() > MAX_RECORDS
             || self.oob.definition().operational_assignments.len() > MAX_RECORDS
             || self
@@ -1436,6 +1441,7 @@ impl GameState {
     }
     pub(crate) fn freeze_persistence_state(&self) -> Self {
         Self {
+            logistics_commander: None,
             frontline_objectives: self.frontline_objectives.clone(),
             encounter: self.encounter.clone(),
             relocations: self.relocations.clone(),

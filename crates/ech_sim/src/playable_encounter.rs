@@ -13,6 +13,9 @@ use crate::{
     Unit, UnitId, UnitRole, WorkMetric,
 };
 
+mod logistics_policy;
+pub use logistics_policy::*;
+
 /// Version-one commander policy. Execution/route budgets remain the existing
 /// destination engine's versioned policy; each command requests at most one route.
 pub struct CommanderRules;
@@ -427,6 +430,12 @@ impl GameState {
         for id in ids {
             if encounter.commander.participants.contains(&id) {
                 encounter.commander.orders.remove(&id);
+                if let Some(policy) = self.logistics_commander.as_mut()
+                    && let Some(unit) = policy.units.get_mut(&id)
+                {
+                    unit.resupply_target = None;
+                    unit.resupply_origin = None;
+                }
                 if !encounter.commander.released.contains(&id) {
                     encounter.commander.released.push(id);
                 }
@@ -502,15 +511,28 @@ impl GameState {
             self.encounter = Some(encounter);
             return Vec::new();
         }
+        let started = self
+            .logistics_commander
+            .as_ref()
+            .map(|_| std::time::Instant::now());
+        let nodes_before = self
+            .logistics_commander
+            .as_ref()
+            .map_or(0, |_| self.work_diagnostics().movement_nodes_visited);
+        let mut logistics = self.logistics_commander.take();
+        let supply_changed = logistics
+            .as_mut()
+            .is_some_and(|policy| self.refresh_logistics_modes(&mut encounter, policy, tick));
         let observation = self.observe_encounter(&encounter);
         let commander = &mut encounter.commander;
-        let changed = commander.last_observation.as_ref() != Some(&observation);
+        let changed = supply_changed || commander.last_observation.as_ref() != Some(&observation);
         if !changed
             && tick
                 < commander
                     .last_decision_tick
                     .saturating_add(CommanderRules::CADENCE)
         {
+            self.logistics_commander = logistics;
             self.encounter = Some(encounter);
             return Vec::new();
         }
@@ -528,6 +550,13 @@ impl GameState {
             )
         } else if observation.objective_controlled {
             (CommanderIntent::HoldObjective, CommanderReason::Captured)
+        } else if logistics.as_ref().is_some_and(|policy| {
+            !policy
+                .units
+                .values()
+                .any(|unit| unit.mode == LogisticsUnitMode::Ready)
+        }) {
+            (CommanderIntent::Wait, CommanderReason::RetryBackoff)
         } else if observation.known_defenders >= CommanderRules::STRONG_DEFENCE_BATTALIONS
             && observation.defence_power > observation.friendly_attack_power
         {
@@ -536,6 +565,36 @@ impl GameState {
             // distant reserves are not counted as immediate fighting power.
             commander.reconsider_at = tick.saturating_add(CommanderRules::REGROUP_TICKS);
             (CommanderIntent::Regroup, CommanderReason::DefenceTooStrong)
+        } else if logistics.as_ref().is_some_and(|policy| {
+            let effective =
+                self.effective_operational_manoeuvre_battalion_ids(encounter.opponent_formation);
+            commander.committed < 6
+                && observation.committed_ready_battalions * 2 < commander.committed
+                && commander
+                    .participants
+                    .iter()
+                    .skip(commander.committed)
+                    .filter(|id| {
+                        effective.contains(id)
+                            && policy.can_commit(**id)
+                            && self.unit(**id).is_some_and(commander_ready)
+                            && self.logistics_unit_available(
+                                encounter.rules.objective,
+                                commander,
+                                **id,
+                            )
+                    })
+                    .take(3)
+                    .count()
+                    == 3
+        }) {
+            // A recovered reserve wave uses the same bounded commitment/executor;
+            // routed or failed-contact participants are never silently reactivated.
+            commander.committed = 6;
+            (
+                CommanderIntent::CommitReserve,
+                CommanderReason::DefenceReinforced,
+            )
         } else if observation.committed_ready_battalions * 2 < commander.committed {
             commander.reconsider_at = tick.saturating_add(CommanderRules::REGROUP_TICKS);
             (
@@ -583,14 +642,17 @@ impl GameState {
             observation,
             commands: Vec::new(),
         };
+        if let Some(policy) = logistics.as_mut() {
+            self.manage_logistics_recovery(&mut encounter, &mut decision, policy);
+        }
         match intent {
             CommanderIntent::Advance
             | CommanderIntent::CommitReserve
             | CommanderIntent::AlternateApproach => {
-                self.advance_encounter_force(&mut encounter, &mut decision);
+                self.advance_encounter_force(&mut encounter, &mut decision, logistics.as_ref());
             }
             CommanderIntent::Regroup | CommanderIntent::HoldObjective => {
-                self.stop_encounter_commitment(&mut encounter, &mut decision);
+                self.stop_encounter_commitment(&mut encounter, &mut decision, logistics.as_ref());
             }
             CommanderIntent::Prepare | CommanderIntent::Wait => {}
         }
@@ -604,12 +666,26 @@ impl GameState {
             .filter_map(|feedback| match feedback.result {
                 Ok(
                     CommandResult::DestinationIntentSet { unit_id, .. }
-                    | CommandResult::MovementPlanCleared { unit_id, .. },
+                    | CommandResult::MovementPlanCleared { unit_id, .. }
+                    | CommandResult::MovementPlanReplaced { unit_id, .. },
                 ) => Some(unit_id),
                 _ => None,
             })
             .collect();
         encounter.commander.decisions.push(decision);
+        if let Some(policy) = logistics.as_mut() {
+            policy.finish_decision(
+                &encounter,
+                tick,
+                self.work_diagnostics()
+                    .movement_nodes_visited
+                    .saturating_sub(nodes_before),
+                started.map_or(0, |started| {
+                    started.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64
+                }),
+            );
+        }
+        self.logistics_commander = logistics;
         self.encounter = Some(encounter);
         changed
     }
@@ -618,6 +694,7 @@ impl GameState {
         &mut self,
         encounter: &mut EncounterState,
         decision: &mut CommanderDecision,
+        logistics: Option<&LogisticsCommanderState>,
     ) {
         let objective = encounter.rules.objective;
         // The same three local approach offsets are interpreted against the
@@ -630,13 +707,49 @@ impl GameState {
         let effective =
             self.effective_operational_manoeuvre_battalion_ids(encounter.opponent_formation);
         let commander = &mut encounter.commander;
-        for (index, id) in commander
+        // Reserve expansion remains the existing explicit commander decision;
+        // logistics ranks the authorised pool without consuming later reserves.
+        let mut candidates = commander
             .participants
-            .clone()
-            .into_iter()
+            .iter()
+            .copied()
             .take(commander.committed)
-            .enumerate()
-        {
+            .collect::<Vec<_>>();
+        if let Some(policy) = logistics {
+            candidates.retain(|id| {
+                effective.contains(id)
+                    && self.unit(*id).is_some_and(commander_ready)
+                    && policy.can_commit(*id)
+                    && self.logistics_unit_available(encounter.rules.objective, commander, *id)
+            });
+            candidates.sort_by_key(|id| {
+                (
+                    !commander
+                        .orders
+                        .get(id)
+                        .is_some_and(|order| self.encounter_owned_order_active(*id, order)),
+                    std::cmp::Reverse(policy.observations.get(id).map_or(0, |o| o.stock)),
+                    *id,
+                )
+            });
+        }
+        let commitment_slots = if logistics.is_some() {
+            commander.committed.saturating_sub(
+                commander
+                    .participants
+                    .iter()
+                    .take(commander.committed)
+                    .filter(|id| {
+                        effective.contains(id)
+                            && !commander.released.contains(id)
+                            && self.engagement_for_unit(**id).is_some()
+                    })
+                    .count(),
+            )
+        } else {
+            commander.committed
+        };
+        for (index, id) in candidates.into_iter().take(commitment_slots).enumerate() {
             if decision.commands.len() >= CommanderRules::MAX_COMMANDS {
                 break;
             }
@@ -666,8 +779,19 @@ impl GameState {
                 commander.released.push(id);
                 continue;
             }
+            // Stock ranking chooses new recipients, never their approach axis.
+            // Existing participants retain a stable lane when rationing changes.
+            let lane = if logistics.is_some() {
+                commander
+                    .participants
+                    .iter()
+                    .position(|candidate| *candidate == id)
+                    .unwrap_or(index)
+            } else {
+                index
+            };
             let Some(stage) = approaches
-                .get((index + commander.approach) % approaches.len())
+                .get((lane + commander.approach) % approaches.len())
                 .copied()
             else {
                 continue;
@@ -737,7 +861,11 @@ impl GameState {
         &mut self,
         encounter: &mut EncounterState,
         decision: &mut CommanderDecision,
+        logistics: Option<&LogisticsCommanderState>,
     ) {
+        let effective = logistics.map(|_| {
+            self.effective_operational_manoeuvre_battalion_ids(encounter.opponent_formation)
+        });
         let ids = encounter
             .commander
             .orders
@@ -753,14 +881,29 @@ impl GameState {
             if self.engagement_for_unit(id).is_some() {
                 continue;
             }
+            if logistics.is_some()
+                && (effective
+                    .as_ref()
+                    .is_none_or(|members| !members.contains(&id))
+                    || !self.logistics_unit_available(
+                        encounter.rules.objective,
+                        &encounter.commander,
+                        id,
+                    ))
+            {
+                continue;
+            }
+            if logistics.is_some_and(|policy| {
+                policy.units.get(&id).is_some_and(|unit| {
+                    unit.mode == LogisticsUnitMode::Recovering && unit.resupply_target.is_some()
+                })
+            }) {
+                continue;
+            }
             let Some(order) = encounter.commander.orders.get(&id) else {
                 continue;
             };
-            if !self.destination_intent(id).is_some_and(|intent| {
-                intent.issued_at() == order.issued_at
-                    && intent.ultimate_destination() == Some(order.target)
-                    && intent.status().is_active()
-            }) {
+            if !self.encounter_owned_order_active(id, order) {
                 continue;
             }
             let command = GameCommand::ClearMovementPlan { unit_id: id };

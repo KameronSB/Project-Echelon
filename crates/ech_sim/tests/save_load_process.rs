@@ -38,8 +38,11 @@ const CASES: &[&str] = &[
 ];
 
 fn scratch(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/save-load-v1/process")
+    std::env::var_os("ECH_TEST_ARTIFACT_DIRECTORY")
+        .map_or_else(
+            || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/save-load-v1/process"),
+            |root| PathBuf::from(root).join("save-load-v1/process"),
+        )
         .join(format!("{name}-{}", std::process::id()))
 }
 

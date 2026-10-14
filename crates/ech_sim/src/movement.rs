@@ -19,6 +19,10 @@ pub const DEFAULT_PLANNING_HORIZON: TravelTicks = TravelTicks::new(96);
 /// overlays, but it is not an order-issuance limit.
 pub const UNBOUNDED_ROUTE_HORIZON: TravelTicks = TravelTicks::new(u64::MAX);
 
+/// Fixed host bounds for an explicitly local ordinary movement command.
+pub(crate) const LOCAL_MOVEMENT_RADIUS: u32 = 2;
+pub(crate) const LOCAL_MOVEMENT_MAX_ROUTE_NODES: usize = 19;
+
 // Frontline deployment may detour around nearby temporary occupancy, but its
 // retry dependencies must stay local to the unit and candidate frontage. A
 // coordinate is inside the search region when routing through it adds at most
@@ -454,6 +458,60 @@ pub fn plan_route_from(
     destination: MicroHexCoord,
     horizon: TravelTicks,
 ) -> Result<RoutePlan, MovementQueryError> {
+    plan_route_from_with_options(
+        state,
+        unit_id,
+        start,
+        destination,
+        horizon,
+        RouteSearchOptions::default(),
+    )
+}
+
+/// Reuses ordinary movement arithmetic and the shared Dijkstra implementation,
+/// while admitting one friendly target inside the complete bounded local domain.
+pub(crate) fn plan_local_route_from(
+    state: &GameState,
+    unit_id: UnitId,
+    start: MicroHexCoord,
+    destination: MicroHexCoord,
+) -> Result<RoutePlan, MovementQueryError> {
+    let unit = movement_query_unit(state, unit_id)?;
+    let Some(local) = start.checked_within_radius(LOCAL_MOVEMENT_RADIUS) else {
+        return Ok(RoutePlan::Unreachable { destination });
+    };
+    let allowed = local.collect::<BTreeSet<_>>();
+    if !allowed.contains(&destination)
+        || state.control_at(destination) != Some(TerritorialControl::Controlled(unit.faction()))
+    {
+        return Ok(RoutePlan::Unreachable { destination });
+    }
+    let requested = BTreeSet::from([destination]);
+    plan_route_from_with_options(
+        state,
+        unit_id,
+        start,
+        destination,
+        UNBOUNDED_ROUTE_HORIZON,
+        RouteSearchOptions {
+            maximum_nodes: Some(LOCAL_MOVEMENT_MAX_ROUTE_NODES),
+            allowed_cells: Some(&allowed),
+            destinations: Some(&requested),
+            required_control: (unit.role() == crate::UnitRole::Headquarters)
+                .then_some(unit.faction()),
+            ..RouteSearchOptions::default()
+        },
+    )
+}
+
+fn plan_route_from_with_options(
+    state: &GameState,
+    unit_id: UnitId,
+    start: MicroHexCoord,
+    destination: MicroHexCoord,
+    horizon: TravelTicks,
+    options: RouteSearchOptions<'_>,
+) -> Result<RoutePlan, MovementQueryError> {
     let unit = movement_query_unit(state, unit_id)?;
     let Some(destination_tile) = state.map().get(destination) else {
         return Ok(RoutePlan::InvalidDestination {
@@ -476,7 +534,10 @@ pub fn plan_route_from(
         });
     }
 
-    let search = dijkstra_from(state, unit, start, horizon, None);
+    let search = dijkstra_from_until(state, unit, start, horizon, options);
+    if search.budget_exhausted {
+        return Ok(RoutePlan::Unreachable { destination });
+    }
     let Some(&total_duration) = search.arrivals.get(&destination) else {
         return Ok(RoutePlan::Unreachable { destination });
     };

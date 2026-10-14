@@ -254,6 +254,7 @@ enum HudAction {
     Restore,
     Developer(DeveloperTab),
     NextOffensiveDetail,
+    Supply,
 }
 #[derive(Component)]
 struct DeveloperDetailButton;
@@ -264,7 +265,10 @@ enum TopControl {
     View,
     Tint,
     Objectives,
+    Supply,
 }
+#[derive(Component)]
+struct SupplyButtonText;
 #[derive(Component)]
 struct ObjectiveButtonText;
 #[derive(Component)]
@@ -501,6 +505,31 @@ fn setup(
                 .with_child((
                     ObjectiveButtonText,
                     Text::new("Objectives / status"),
+                    TextFont {
+                        font_size: FontSize::Px(14.),
+                        ..default()
+                    },
+                    TextColor(theme.text),
+                ));
+            parent
+                .spawn((
+                    Button,
+                    TopControl::Supply,
+                    HudAction::Supply,
+                    crate::ui_theme::UiButtonEnabled(false),
+                    crate::ui_theme::UiPointerSurface,
+                    Node {
+                        position_type: PositionType::Absolute,
+                        height: px(28),
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::Center,
+                        ..default()
+                    },
+                    BackgroundColor(theme.button_normal),
+                ))
+                .with_child((
+                    SupplyButtonText,
+                    Text::new("Supply: off"),
                     TextFont {
                         font_size: FontSize::Px(14.),
                         ..default()
@@ -1014,19 +1043,22 @@ fn apply_layout(
             match role {
                 TopControl::View => (8., 68., 160.),
                 TopControl::Tint => (172., 68., 156.),
+                TopControl::Supply => (490., 36., 124.),
                 TopControl::Objectives => (332., 68., (width - 340.).max(120.)),
             }
         } else if width < 1240. {
             match role {
                 TopControl::View => (490., 4., 160.),
                 TopControl::Tint => (654., 4., 156.),
-                TopControl::Objectives => (490., 36., 320.),
+                TopControl::Objectives => (490., 36., 240.),
+                TopControl::Supply => (734., 36., 124.),
             }
         } else {
             match role {
                 TopControl::View => (490., 18., 180.),
                 TopControl::Tint => (674., 18., 160.),
-                TopControl::Objectives => (838., 18., 240.),
+                TopControl::Supply => (838., 18., 124.),
+                TopControl::Objectives => (966., 18., 240.),
             }
         };
         if (node.left, node.top, node.width) != (px(left), px(top), px(control_width)) {
@@ -1092,9 +1124,10 @@ pub(crate) fn handle_actions(world: &mut World) {
         && world
             .get_resource::<crate::ui_theme::UiInputCapture>()
             .is_none_or(|c| !c.keyboard_focused());
-    let (consume_escape, next_detail) = {
+    let (consume_escape, next_detail, toggle_supply) = {
         let mut hud = world.resource_mut::<HudLayout>();
         let mut next_detail = false;
+        let mut toggle_supply = false;
         if toggle_developer {
             if hud.draft {
                 hud.feedback =
@@ -1140,10 +1173,19 @@ pub(crate) fn handle_actions(world: &mut World) {
                 }
                 HudAction::Developer(tab) => hud.developer_tab = tab,
                 HudAction::NextOffensiveDetail => next_detail = true,
+                HudAction::Supply => toggle_supply = !toggle_supply,
             }
         }
-        (consume_escape, next_detail)
+        (consume_escape, next_detail, toggle_supply)
     };
+    if toggle_supply
+        && world
+            .get_resource::<crate::simulation::SimulationResource>()
+            .is_some_and(|simulation| simulation.state().supply_config().is_some())
+        && let Some(mut view) = world.get_resource_mut::<crate::supply_view::SupplyView>()
+    {
+        view.enabled = !view.enabled;
+    }
     if next_detail
         && let Some(mut tool) = world.get_resource_mut::<crate::offensive::OffensiveTool>()
         && tool.selected.is_some()
@@ -1188,6 +1230,35 @@ pub(crate) fn add_restore_button(world: &mut World, root: Entity, theme: &Operat
 }
 
 fn update_text(world: &mut World) {
+    let supply_available = world
+        .get_resource::<crate::simulation::SimulationResource>()
+        .is_some_and(|simulation| simulation.state().supply_config().is_some());
+    let supply_enabled = world
+        .get_resource::<crate::supply_view::SupplyView>()
+        .is_some_and(|view| view.enabled);
+    let supply_label = if !supply_available {
+        "Supply: n/a"
+    } else if supply_enabled {
+        "Supply: on"
+    } else {
+        "Supply: off"
+    };
+    for (control, mut enabled) in world
+        .query::<(&TopControl, &mut crate::ui_theme::UiButtonEnabled)>()
+        .iter_mut(world)
+    {
+        if matches!(control, TopControl::Supply) && enabled.0 != supply_available {
+            enabled.0 = supply_available;
+        }
+    }
+    for mut text in world
+        .query_filtered::<&mut Text, With<SupplyButtonText>>()
+        .iter_mut(world)
+    {
+        if text.0 != supply_label {
+            text.0 = supply_label.into();
+        }
+    }
     world.init_resource::<HudFeedbackCache>();
     let width = world
         .resource::<HudLayout>()

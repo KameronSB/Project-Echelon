@@ -46,6 +46,7 @@ mod session;
 mod simulation;
 mod supply;
 mod supply_probe;
+mod supply_view;
 mod terrain;
 mod timing_capture;
 mod toolbar;
@@ -78,6 +79,8 @@ fn main() {
         .add_plugins(hud_probe::HudProbePlugin)
         .add_plugins(river_probe::RiverProbePlugin)
         .add_plugins(supply_probe::SupplyProbePlugin)
+        .add_plugins(supply_view::SupplyViewPlugin)
+        .add_plugins(supply_view::SupplyViewProbePlugin)
         .add_plugins((
             simulation::SimulationPlugin,
             ui_theme::OperationalUiThemePlugin,

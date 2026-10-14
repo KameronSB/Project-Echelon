@@ -51,6 +51,8 @@ mod playable_encounter;
 pub use playable_encounter::*;
 mod v3_playable;
 pub use v3_playable::*;
+mod logistics_encounter;
+pub use logistics_encounter::*;
 mod orders;
 mod recovery;
 mod relocation;

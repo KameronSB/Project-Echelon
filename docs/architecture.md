@@ -1,5 +1,13 @@
 # Architecture
 
+[Supply-aware Opponent and Logistics Encounter v1](logistics-encounter-v1.md)
+adds opt-in commander selection over completed own supply observations. Its
+separate version-four save binding retains observations, hysteresis/cooldowns
+and local resupply intent alongside existing command leases; v1-v3 encodings
+remain unchanged. All execution uses shared faction-validated commands and the
+existing destination/movement/contact workers. The client-only Supply view
+projects cached known-source/access records without supplying command inputs.
+
 [Basic Supply and Isolation v1](basic-supply-v1.md) adds an opt-in V3 scenario
 policy in pure Rust. Stable physical UnitIds own integer stock; scenario sources
 share bounded friendly, uncontested weighted fields and finite per-cycle output.

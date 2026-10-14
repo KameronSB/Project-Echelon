@@ -154,6 +154,16 @@ pub fn build_v3_playable_encounter(
     imported: &ImportedMap,
     rules: EncounterRules,
 ) -> Result<V3PlayableEncounter, String> {
+    build_v3_playable_encounter_with_environment(imported, rules, None)
+}
+
+/// Install an explicitly new scenario environment before frontage/opening
+/// commands. The ordinary playable constructor retains its original path.
+pub(crate) fn build_v3_playable_encounter_with_environment(
+    imported: &ImportedMap,
+    rules: EncounterRules,
+    environment: Option<(crate::RiverCrossings, crate::SupplyConfig)>,
+) -> Result<V3PlayableEncounter, String> {
     let objective = v3_playable_objective(imported)?;
     if rules.objective != objective.target || rules.hold_ticks == 0 || rules.deadline_ticks == 0 {
         return Err(
@@ -238,6 +248,10 @@ pub fn build_v3_playable_encounter(
             operational_assignments: Vec::new(),
         })
         .map_err(|error| format!("Playable V3 hierarchy: {error}"))?;
+    if let Some((crossings, supply)) = environment {
+        state.set_river_crossings(crossings)?;
+        state.enable_supply(supply)?;
+    }
 
     // Admission proves actual HQ identity, friendly destinations, complete
     // cohort layout and friendly routes before installing any scenario source.

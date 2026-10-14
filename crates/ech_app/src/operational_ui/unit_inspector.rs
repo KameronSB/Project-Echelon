@@ -335,6 +335,7 @@ pub(super) fn section_text(
     unit: UnitId,
     duty: &ech_sim::UnitDuty,
     section: Section,
+    viewer: Option<ech_sim::FactionId>,
 ) -> String {
     let Some(record) = state.unit(unit) else {
         return "Selected unit unavailable".to_owned();
@@ -368,7 +369,7 @@ pub(super) fn section_text(
                 record.maximum_organisation().value(),
                 record.disposition()
             );
-            let supply = crate::supply::unit_text(state, unit);
+            let supply = crate::supply::unit_text(state, unit, viewer);
             if !supply.is_empty() {
                 text.push_str("\n\n");
                 text.push_str(&supply);
@@ -557,6 +558,7 @@ mod river_tests {
             id,
             &state.unit_duty(id).unwrap(),
             Section::Execution,
+            None,
         );
         assert!(text.contains("river 12"), "{text}");
         assert!(text.contains("proxy class 3"), "{text}");
@@ -767,7 +769,7 @@ pub(super) fn update(
             Content::Title => duty.as_ref().map_or_else(|| "UNIT INSPECTOR".to_owned(), |duty| format!("{} · {}", duty.role.label().to_uppercase(), duty.execution.label())),
             Content::Section(Section::Details) if duty.is_some() && !focus.ownership_details => continue,
             Content::Section(section) => selected.zip(duty.as_ref()).map_or_else(|| if restricted { "Unit details unavailable for the current viewing policy.".to_owned() } else { "Select a battalion or physical HQ.\nMap, stack and battle rows share selection.".to_owned() },
-                |(unit, duty)| section_text(simulation.state(), unit, duty, *section)),
+                |(unit, duty)| section_text(simulation.state(), unit, duty, *section, simulation.player_faction())),
             Content::Action(Action::BackLocal) => if overlaps.as_deref().is_some_and(|state| state.choices.len() > 1) { "Overlaps".to_owned() } else { "Local".to_owned() },
             Content::Action(Action::Details) => if hud.is_some() { "Developer".into() } else if focus.ownership_details { "Details −".to_owned() } else { "Details +".to_owned() },
             Content::Action(_) => continue,
@@ -1374,17 +1376,19 @@ mod tests {
         let work = state.work_diagnostics();
         for unit in state.units() {
             let duty = state.unit_duty(unit.id()).unwrap();
-            let task = section_text(state, unit.id(), &duty, Section::Task);
-            let execution = section_text(state, unit.id(), &duty, Section::Execution);
+            let task = section_text(state, unit.id(), &duty, Section::Task, None);
+            let execution = section_text(state, unit.id(), &duty, Section::Execution, None);
             assert!(task.contains(duty.role.label()));
             assert!(execution.contains(duty.execution.label()));
             if duty.destination.is_none() {
                 assert!(execution.contains("No destination assigned"));
             }
-            let identity = section_text(state, unit.id(), &duty, Section::Identity);
+            let identity = section_text(state, unit.id(), &duty, Section::Identity, None);
             assert!(identity.contains(unit.technical_label()));
             assert!(!identity.contains("Unit ID"));
-            assert!(section_text(state, unit.id(), &duty, Section::Details).contains("Unit ID"));
+            assert!(
+                section_text(state, unit.id(), &duty, Section::Details, None).contains("Unit ID")
+            );
         }
         assert_eq!(state, &before);
         assert_eq!(state.work_diagnostics(), work);

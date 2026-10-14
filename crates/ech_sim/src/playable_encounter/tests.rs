@@ -23,7 +23,7 @@ fn encounter_approach_configuration_preserves_original_exact_cells() {
     assert_eq!(encounter_approaches(MicroHexCoord::new(0, i32::MIN)), None);
 }
 
-fn fixture() -> GameState {
+pub(super) fn fixture() -> GameState {
     let mut map = MicroHexMap::new();
     for q in -9..=9 {
         for r in -9..=4 {

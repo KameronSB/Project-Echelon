@@ -1,11 +1,18 @@
 //! Contextual supply presentation. Read-only diagnostics never rebuild fields.
-use ech_sim::{FormationId, GameState, UnitId};
+use ech_sim::{FactionId, FormationId, GameState, UnitId};
 
 pub(crate) fn scenario_description() -> &'static str {
     "Supply and Isolation Sandbox v1. Finite faction sources are scenario abstractions, not historical infrastructure. Inspect physical units or formations for supply. No scenario victory objective."
 }
 
-pub(crate) fn unit_text(state: &GameState, unit: UnitId) -> String {
+pub(crate) fn unit_text(state: &GameState, unit: UnitId, viewer: Option<FactionId>) -> String {
+    if state.supply_config().is_some()
+        && state
+            .unit(unit)
+            .is_some_and(|unit| viewer.is_some_and(|viewer| viewer != unit.faction()))
+    {
+        return "Supply details unavailable for opposing units.".into();
+    }
     let Some(status) = state.unit_supply_status(unit) else {
         return String::new();
     };
@@ -62,7 +69,19 @@ pub(crate) fn unit_text(state: &GameState, unit: UnitId) -> String {
     )
 }
 
-pub(crate) fn formation_text(state: &GameState, formation: FormationId) -> String {
+pub(crate) fn formation_text(
+    state: &GameState,
+    formation: FormationId,
+    viewer: Option<FactionId>,
+) -> String {
+    if state.supply_config().is_some()
+        && state
+            .oob()
+            .formation(formation)
+            .is_some_and(|formation| viewer.is_some_and(|viewer| viewer != formation.faction()))
+    {
+        return "Supply details unavailable for opposing formations.".into();
+    }
     let Some(summary) = state.formation_supply_summary(formation) else {
         return String::new();
     };
@@ -83,8 +102,8 @@ mod tests {
     #[test]
     fn supply_inspector_is_absent_in_existing_scenarios() {
         let state = crate::simulation::SimulationResource::provisional();
-        assert!(unit_text(state.state(), UnitId::new(1010)).is_empty());
-        assert!(formation_text(state.state(), FormationId::new(112)).is_empty());
+        assert!(unit_text(state.state(), UnitId::new(1010), None).is_empty());
+        assert!(formation_text(state.state(), FormationId::new(112), None).is_empty());
     }
 
     #[test]
@@ -99,11 +118,11 @@ mod tests {
         simulation.advance_one_tick();
         let before = simulation.state().clone();
         let work = simulation.state().supply_work_diagnostics();
-        let text = unit_text(simulation.state(), UnitId::new(1010));
+        let text = unit_text(simulation.state(), UnitId::new(1010), None);
         assert!(text.contains("Supply stock 120/120"), "{text}");
         assert!(text.contains("scenario abstractions"), "{text}");
         assert!(text.contains("Demand 2 / 4 ticks"), "{text}");
-        let text = formation_text(simulation.state(), FormationId::new(112));
+        let text = formation_text(simulation.state(), FormationId::new(112), None);
         assert!(text.contains("demand weighted"), "{text}");
         assert!(
             text.contains("4 unique physical units; demand 7 / cycle"),
@@ -111,5 +130,29 @@ mod tests {
         );
         assert_eq!(simulation.state(), &before);
         assert_eq!(simulation.state().supply_work_diagnostics(), work);
+    }
+
+    #[test]
+    fn supply_inspector_filters_opposing_stock_sources_and_formation_refill() {
+        let mut state = crate::simulation::SimulationResource::provisional()
+            .state()
+            .clone();
+        state
+            .enable_supply(ech_sim::northern_italy_supply_config())
+            .unwrap();
+        let before = state.clone();
+        assert_eq!(
+            unit_text(&state, UnitId::new(2010), Some(FactionId::SideA)),
+            "Supply details unavailable for opposing units."
+        );
+        assert_eq!(
+            formation_text(&state, FormationId::new(212), Some(FactionId::SideA)),
+            "Supply details unavailable for opposing formations."
+        );
+        assert!(
+            unit_text(&state, UnitId::new(1010), Some(FactionId::SideA))
+                .contains("Last cycle: consumed 0, refill 0")
+        );
+        assert_eq!(state, before);
     }
 }

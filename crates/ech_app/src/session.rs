@@ -31,6 +31,7 @@ pub(crate) enum Scenario {
     ItalyV3Rivers,
     ItalyV3Supply,
     ItalyV3Playable,
+    ItalyV3Logistics,
     ItalyV3Defence(DefensiveEncounterCase),
 }
 impl Scenario {
@@ -45,6 +46,7 @@ impl Scenario {
             Self::ItalyV3Rivers => "italy-v3-rivers-v1",
             Self::ItalyV3Supply => "italy-v3-supply-v1",
             Self::ItalyV3Playable => ech_sim::V3_PLAYABLE_SCENARIO_ID,
+            Self::ItalyV3Logistics => ech_sim::V3_LOGISTICS_SCENARIO_ID,
             Self::ItalyV3Defence(DefensiveEncounterCase::Adequate) => "italy-v3-defence-adequate",
             Self::ItalyV3Defence(DefensiveEncounterCase::Reinforcement) => "italy-v3-defence-gap",
             Self::ItalyV3Defence(DefensiveEncounterCase::Overextended) => {
@@ -60,6 +62,7 @@ impl Scenario {
                 | Self::ItalyV3Rivers
                 | Self::ItalyV3Supply
                 | Self::ItalyV3Playable
+                | Self::ItalyV3Logistics
                 | Self::ItalyV3Defence(_)
         )
     }
@@ -69,6 +72,7 @@ impl Scenario {
             self,
             Self::ItalyEncounter
                 | Self::ItalyV3Playable
+                | Self::ItalyV3Logistics
                 | Self::ItalyObjectives
                 | Self::ItalyV3Defence(_)
                 | Self::ItalyV3Supply
@@ -76,7 +80,10 @@ impl Scenario {
     }
 
     fn is_playable_encounter(self) -> bool {
-        matches!(self, Self::ItalyEncounter | Self::ItalyV3Playable)
+        matches!(
+            self,
+            Self::ItalyEncounter | Self::ItalyV3Playable | Self::ItalyV3Logistics
+        )
     }
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -154,7 +161,10 @@ pub(crate) struct ImportedTerrain(pub(crate) Option<ImportedMap>);
 pub(crate) struct V3PlayablePresentation(pub(crate) Option<ech_sim::NamedObjectiveBinding>);
 
 fn cache_v3_playable_presentation(world: &mut World, choice: Scenario) {
-    let binding = if choice == Scenario::ItalyV3Playable {
+    let binding = if matches!(
+        choice,
+        Scenario::ItalyV3Playable | Scenario::ItalyV3Logistics
+    ) {
         world
             .resource::<ImportedTerrain>()
             .0
@@ -324,7 +334,7 @@ fn imported_choice(choice: Option<&str>) -> Option<Scenario> {
 pub(crate) fn scenario_from_slug(slug: &str) -> Result<Scenario, String> {
     if matches!(
         slug,
-        "italy-v3-playable" | "italy-v3-rivers" | "italy-v3-supply"
+        "italy-v3-playable" | "italy-v3-rivers" | "italy-v3-supply" | "italy-v3-logistics"
     ) {
         return Err(format!(
             "V3 saves require explicit scenario version: {slug}-v1"
@@ -389,7 +399,10 @@ pub(crate) fn load_saved_assets(
     {
         return Err("Saved scenario needs validated Northern Italy V3 assets with places".into());
     }
-    if choice == Scenario::ItalyV3Playable {
+    if matches!(
+        choice,
+        Scenario::ItalyV3Playable | Scenario::ItalyV3Logistics
+    ) {
         ech_sim::v3_playable_objective(&imported)?;
     }
     Ok((imported.map.clone(), Some(imported), directory))
@@ -681,6 +694,7 @@ fn load_scenario_from(
         | Scenario::ItalyV3Rivers
         | Scenario::ItalyV3Supply
         | Scenario::ItalyV3Playable
+        | Scenario::ItalyV3Logistics
         | Scenario::ItalyV3Defence(_) => {
             let data = ImportedMap::load(path)?;
             if choice == Scenario::ItalyCandidate
@@ -732,6 +746,9 @@ fn load_scenario_from(
                     SimulationResource::for_player(demo.state, ech_sim::FactionId::SideA);
                 simulation.objective_demo = Some(context);
                 simulation
+            } else if choice == Scenario::ItalyV3Logistics {
+                let encounter = ech_sim::build_v3_logistics_encounter(&data)?;
+                SimulationResource::for_player(encounter.state, ech_sim::FactionId::SideA)
             } else if choice == Scenario::ItalyV3Playable {
                 let rules = ech_sim::v3_playable_rules();
                 let encounter = ech_sim::build_v3_playable_encounter(&data, rules)?;
@@ -824,6 +841,7 @@ fn finish_load(
                     | Scenario::ItalyV3Rivers
                     | Scenario::ItalyV3Supply
                     | Scenario::ItalyV3Playable
+                    | Scenario::ItalyV3Logistics
                     | Scenario::ItalyV3Defence(_)
             ) {
                 let mut camera = world.resource_mut::<crate::camera::OperationalCameraSettings>();
@@ -1205,7 +1223,12 @@ fn rebuild_ui(world: &mut World) {
     if playing {
         if matches!(
             active,
-            Some(Scenario::ItalyEncounter | Scenario::ItalyV3Playable | Scenario::ItalyObjectives)
+            Some(
+                Scenario::ItalyEncounter
+                    | Scenario::ItalyV3Playable
+                    | Scenario::ItalyV3Logistics
+                    | Scenario::ItalyObjectives
+            )
         ) {
             node.left = px(400);
         } else {
@@ -1308,6 +1331,7 @@ fn rebuild_ui(world: &mut World) {
                                 Some(
                                     Scenario::ItalyEncounter
                                         | Scenario::ItalyV3Playable
+                                        | Scenario::ItalyV3Logistics
                                         | Scenario::ItalyObjectives
                                 )
                             )
@@ -1433,6 +1457,7 @@ fn rebuild_ui(world: &mut World) {
                         Some(
                             Scenario::ItalyEncounter
                                 | Scenario::ItalyV3Playable
+                                | Scenario::ItalyV3Logistics
                                 | Scenario::ItalyObjectives
                         )
                     ) {
@@ -1528,6 +1553,7 @@ fn rebuild_ui(world: &mut World) {
                                 Some(
                                     Scenario::ItalyEncounter
                                         | Scenario::ItalyV3Playable
+                                        | Scenario::ItalyV3Logistics
                                         | Scenario::ItalyObjectives
                                 )
                             )

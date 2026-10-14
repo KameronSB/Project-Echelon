@@ -156,6 +156,31 @@ pub(crate) fn probe_saved_notice(world: &World) -> bool {
     matches!(saves.dialog, Dialog::Notice) && saves.message.starts_with("Saved ")
 }
 
+pub(crate) fn probe_select_named_load(world: &mut World, name: &str) -> bool {
+    let index = world
+        .resource::<SaveLoad>()
+        .entries
+        .iter()
+        .position(|entry| entry.name == name && entry.error.is_none());
+    let Some(index) = index else {
+        return false;
+    };
+    probe_click(
+        world,
+        |action| matches!(action, Action::Select(candidate) if candidate == index),
+    );
+    true
+}
+
+pub(crate) fn probe_submit_load(world: &mut World) {
+    probe_click(world, |action| matches!(action, Action::Load));
+}
+
+pub(crate) fn probe_loaded_notice(world: &World) -> bool {
+    let saves = world.resource::<SaveLoad>();
+    matches!(saves.dialog, Dialog::Notice) && saves.message.starts_with("Loaded ")
+}
+
 pub(crate) fn probe_close_notice(world: &mut World) {
     assert!(matches!(
         world.resource::<SaveLoad>().dialog,
@@ -871,6 +896,32 @@ fn scenario_content_fingerprint(
     directory: Option<&std::path::Path>,
 ) -> Result<String, String> {
     let assets = save_files::content_fingerprint(directory)?;
+    if choice == Scenario::ItalyV3Logistics {
+        let mut hash = blake3::Hasher::new();
+        hash.update(b"ech-v3-logistics-encounter-v1\0");
+        hash.update(assets.as_bytes());
+        hash.update(ech_sim::V3_LOGISTICS_SCENARIO_ID.as_bytes());
+        hash.update(
+            ech_sim::v3_logistics_supply_config()
+                .fingerprint()
+                .as_bytes(),
+        );
+        hash.update(ech_sim::LogisticsCommanderRules::fingerprint().as_bytes());
+        let rules = ech_sim::v3_logistics_rules();
+        hash.update(&rules.hold_ticks.to_le_bytes());
+        hash.update(&rules.deadline_ticks.to_le_bytes());
+        hash.update(&rules.objective.q().to_le_bytes());
+        hash.update(&rules.objective.r().to_le_bytes());
+        let crossings = ech_sim::RiverCrossingRules::v1();
+        hash.update(&crossings.version.to_le_bytes());
+        for value in crossings.movement_extra_ticks {
+            hash.update(&value.to_le_bytes());
+        }
+        for value in crossings.attack_remaining_basis_points {
+            hash.update(&value.to_le_bytes());
+        }
+        return Ok(hash.finalize().to_hex().to_string());
+    }
     if matches!(choice, Scenario::ItalyV3Rivers | Scenario::ItalyV3Supply) {
         let rules = ech_sim::RiverCrossingRules::v1();
         let mut hash = blake3::Hasher::new();
@@ -934,7 +985,10 @@ fn load_candidate(path: &std::path::Path) -> Result<LoadedSession, String> {
     if scenario_content_fingerprint(choice, directory.as_deref())? != content_before {
         return Err("Content fingerprint mismatch; restore the exact saved scenario assets".into());
     }
-    let state = if matches!(choice, Scenario::ItalyV3Rivers | Scenario::ItalyV3Supply) {
+    let state = if matches!(
+        choice,
+        Scenario::ItalyV3Rivers | Scenario::ItalyV3Supply | Scenario::ItalyV3Logistics
+    ) {
         let imported = imported
             .as_ref()
             .ok_or("River crossing saves require their V3 imported map")?;
@@ -943,7 +997,13 @@ fn load_candidate(path: &std::path::Path) -> Result<LoadedSession, String> {
             &map,
             ech_sim::RiverCrossingRules::v1(),
         )?;
-        if choice == Scenario::ItalyV3Supply {
+        if choice == Scenario::ItalyV3Logistics {
+            snapshot.restore_with_logistics_environment(
+                map,
+                crossings,
+                ech_sim::v3_logistics_supply_config(),
+            )
+        } else if choice == Scenario::ItalyV3Supply {
             snapshot.restore_with_supply_environment(
                 map,
                 crossings,
@@ -959,6 +1019,23 @@ fn load_candidate(path: &std::path::Path) -> Result<LoadedSession, String> {
     validate_demo_context(&metadata, &state)?;
     if choice == Scenario::ItalyV3Playable {
         validate_v3_playable_context(&state, imported.as_ref())?;
+    }
+    if choice == Scenario::ItalyV3Logistics {
+        let imported = imported
+            .as_ref()
+            .ok_or("Logistics encounter requires its V3 package")?;
+        let objective = ech_sim::v3_playable_objective(imported)?;
+        let encounter = state
+            .playable_encounter()
+            .ok_or("Missing logistics encounter authority")?;
+        if encounter.rules != ech_sim::v3_logistics_rules()
+            || encounter.rules.objective != objective.target
+            || encounter.player_formation != ech_sim::V3_PLAYABLE_PLAYER
+            || encounter.opponent_formation != ech_sim::V3_PLAYABLE_OPPONENT
+            || state.logistics_commander().is_none()
+        {
+            return Err("Saved logistics encounter context does not match its scenario".into());
+        }
     }
     let tick = state.clock().elapsed().value();
     let mut simulation = match metadata.player_faction {
@@ -1392,6 +1469,17 @@ mod tests {
     use super::*;
     use crate::simulation::{CommandOutcome, CommandQueue};
 
+    fn test_artifact_directory(suffix: &str) -> PathBuf {
+        std::env::var_os("ECH_TEST_ARTIFACT_DIRECTORY").map_or_else(
+            || {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../target")
+                    .join(suffix)
+            },
+            |root| PathBuf::from(root).join(suffix),
+        )
+    }
+
     fn app() -> App {
         let mut app = App::new();
         app.init_resource::<SaveLoad>()
@@ -1462,8 +1550,7 @@ mod tests {
             player_faction: None,
             objective_demo: None,
         };
-        let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/basic-supply-v1/app-save-guard");
+        let directory = test_artifact_directory("basic-supply-v1/app-save-guard");
         std::fs::create_dir_all(&directory).unwrap();
         let path = directory.join(format!("supply-{}.echsave", std::process::id()));
         let snapshot = FrozenSimulation::capture(&state).unwrap();
@@ -1504,6 +1591,90 @@ mod tests {
         )
         .unwrap();
         assert!(load_candidate(&path).err().unwrap().contains("supply"));
+    }
+
+    #[test]
+    #[ignore = "requires unchanged external Northern Italy V3 package"]
+    fn logistics_encounter_save_load_binds_policy_and_preserves_completed_inputs() {
+        let choice = Scenario::ItalyV3Logistics;
+        let (map, imported, directory) = session::load_saved_assets(choice).unwrap();
+        let imported = imported.unwrap();
+        let mut state = ech_sim::build_v3_logistics_encounter(&imported)
+            .unwrap()
+            .state;
+        state.advance_ticks(40);
+        let metadata = SaveMetadata {
+            name: "Logistics adapter guard".into(),
+            scenario: choice.slug().into(),
+            map_fingerprint: ech_sim::map_fingerprint(&map),
+            content_fingerprint: scenario_content_fingerprint(choice, directory.as_deref())
+                .unwrap(),
+            player_faction: Some(ech_sim::FactionId::SideA),
+            objective_demo: None,
+        };
+        let directory = test_artifact_directory("logistics/app-save-guard");
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join(format!("guard-{}.echsave", std::process::id()));
+        let snapshot = FrozenSimulation::capture(&state).unwrap();
+        let bytes = ech_sim::encode_save(&metadata, &snapshot).unwrap();
+        assert_eq!(
+            &bytes[8..12],
+            &ech_sim::LOGISTICS_SAVE_FORMAT_VERSION.to_le_bytes()
+        );
+        std::fs::write(&path, bytes).unwrap();
+        let loaded = load_candidate(&path).unwrap();
+        assert_eq!(loaded.choice, choice);
+        assert_eq!(
+            FrozenSimulation::capture(loaded.simulation.state())
+                .unwrap()
+                .canonical_bytes()
+                .unwrap(),
+            snapshot.canonical_bytes().unwrap()
+        );
+        assert_eq!(
+            loaded.simulation.state().logistics_commander(),
+            state.logistics_commander()
+        );
+        let mut restored = loaded.simulation;
+        for _ in 0..80 {
+            state.advance_one_tick();
+            restored.advance_one_tick();
+            assert_eq!(
+                FrozenSimulation::capture(restored.state())
+                    .unwrap()
+                    .canonical_bytes()
+                    .unwrap(),
+                FrozenSimulation::capture(&state)
+                    .unwrap()
+                    .canonical_bytes()
+                    .unwrap()
+            );
+        }
+        let mut policy_off = ech_sim::build_v3_logistics_encounter(&imported)
+            .unwrap()
+            .state;
+        policy_off.disable_logistics_commander().unwrap();
+        std::fs::write(
+            &path,
+            ech_sim::encode_save(&metadata, &FrozenSimulation::capture(&policy_off).unwrap())
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(load_candidate(&path).err().unwrap().contains("logistics"));
+        let mut forged = metadata;
+        forged.scenario = Scenario::ItalyV3Supply.slug().into();
+        forged.player_faction = None;
+        forged.content_fingerprint = scenario_content_fingerprint(
+            Scenario::ItalyV3Supply,
+            Some(
+                &session::asset_directory(Scenario::ItalyV3Supply)
+                    .unwrap()
+                    .unwrap(),
+            ),
+        )
+        .unwrap();
+        std::fs::write(&path, ech_sim::encode_save(&forged, &snapshot).unwrap()).unwrap();
+        assert!(load_candidate(&path).is_err());
     }
 
     #[test]
@@ -1631,8 +1802,7 @@ mod tests {
             player_faction: None,
             objective_demo: None,
         };
-        let scratch = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/river-crossing-v1/save-continuation");
+        let scratch = test_artifact_directory("river-crossing-v1/save-continuation");
         std::fs::create_dir_all(&scratch).unwrap();
         let path = scratch.join("mid-crossing.echsave");
         let output = scratch.join("fresh-process.canonical");
@@ -1710,8 +1880,7 @@ mod tests {
             player_faction: Some(ech_sim::FactionId::SideA),
             objective_demo: None,
         };
-        let scratch = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/v3-playable-integration-v1/app-save-validation");
+        let scratch = test_artifact_directory("v3-playable-integration-v1/app-save-validation");
         std::fs::create_dir_all(&scratch).unwrap();
         let path = scratch.join("v3-identity.echsave");
         save_files::write_save(&path, &metadata, &expected, true).unwrap();
@@ -1761,8 +1930,7 @@ mod tests {
                 destination: coordinate,
                 append: false,
             });
-        let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/save-load-v1/app-boundary");
+        let directory = test_artifact_directory("save-load-v1/app-boundary");
         std::fs::create_dir_all(&directory).unwrap();
         let path = directory.join(format!("boundary-{}.echsave", std::process::id()));
         request_save(app.world_mut(), path.clone(), true);
@@ -1922,8 +2090,7 @@ mod tests {
             player_faction: Some(ech_sim::FactionId::SideA),
             objective_demo: None,
         };
-        let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/save-load-v1/app-validation");
+        let directory = test_artifact_directory("save-load-v1/app-validation");
         std::fs::create_dir_all(&directory).unwrap();
         let path = directory.join("wrong-actor.echsave");
         save_files::write_save(&path, &metadata, &snapshot, true).unwrap();
@@ -1963,8 +2130,7 @@ mod tests {
             objective_demo: Some(context),
         };
         let snapshot = FrozenSimulation::capture(&state).unwrap();
-        let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/save-load-v1/app-validation");
+        let directory = test_artifact_directory("save-load-v1/app-validation");
         std::fs::create_dir_all(&directory).unwrap();
         let path = directory.join("deleted-demo-source.echsave");
         save_files::write_save(&path, &metadata, &snapshot, true).unwrap();
@@ -2086,8 +2252,7 @@ mod tests {
                 }
             }
         }
-        let directory =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/save-load-v1");
+        let directory = test_artifact_directory("save-load-v1");
         std::fs::create_dir_all(&directory).unwrap();
         std::fs::write(directory.join("app-adapter-overhead.csv"), &csv).unwrap();
         eprintln!("{csv}");

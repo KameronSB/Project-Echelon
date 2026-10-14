@@ -11,6 +11,15 @@ These candidates are provisional and are not used in package names, stable APIs,
 
 ## Current status
 
+**Supply-aware Opponent and Logistics Encounter v1** adds one opt-in Playable V3
+encounter and a toggleable cached Supply view. Use the isolated
+[`tools/launch_logistics_encounter.ps1`](tools/launch_logistics_encounter.ps1)
+launch after building as described in the
+[player checks, policy/save contract and verification report](docs/logistics-encounter-v1.md).
+The commander consumes completed own stock/demand/refill observations through
+existing commands; sources remain abstractions and capture grants no production.
+Existing scenarios, supply rules and save identities retain their behavior.
+
 **River Crossing Mechanics v1** adds versioned shared-edge movement costs and
 per-attacker combat penalties in one labelled V3 sandbox. Launch with
 `cargo run -p ech_app -- --scenario=italy-v3-rivers`, or use **Main Menu ->
