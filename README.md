@@ -11,6 +11,13 @@ These candidates are provisional and are not used in package names, stable APIs,
 
 ## Current status
 
+The presentation layer targets **Bevy 0.20.0** with Rust **1.97.1 or newer**.
+The engine migration preserves the existing HUD and pure-Rust simulation.
+See the [migration and verification report](docs/bevy-0.20-migration.md) for
+isolated build/launch commands, parity evidence and remaining acceptance checks,
+and [UI readiness](docs/bevy-ui-readiness.md) for a separate screen-modernization
+proposal.
+
 **Supply-aware Opponent and Logistics Encounter v1** adds one opt-in Playable V3
 encounter and a toggleable cached Supply view. Use the isolated
 [`tools/launch_logistics_encounter.ps1`](tools/launch_logistics_encounter.ps1)
@@ -135,7 +142,7 @@ The repository currently contains:
 - Deterministic post-combat Organisation recovery over four-tick hourly pulses. Active stationary units recover 2 points, routed stationary units recover 4, hostile adjacency applies a 5000-basis-point modifier, and routed survivors reactivate at 25% of maximum Organisation. Moving, engaged, defeated, and zero-Organisation HQ profiles do not recover; Strength never recovers. Recovery-rule replacement validates the complete policy, distinguishes a change from a no-op or rejection, and rebuilds the indexed candidate set when accepted.
 - Authoritative per-coordinate Neutral/Controlled territorial state with stable iteration and focused revision. All runtime coordinate entry shares one cause-aware occupancy/contact/control boundary: organised combat Battalions claim neutral or hostile territory when legally entering through ordinary movement, group movement, or combat advance; HQs, frontline-deploying units, and retreating Routed units do not. Formation-owned frontlines retain validated authored reference sectors and derive deterministic effective boundary chains from exact integer corner topology. An authoritative last-valid projection seed lets the effective line follow coherent nearby advances and retreats by at most four microhexes per reprojection. Exact contact replacement preserves accumulated owned responsibility through splits, with symmetric local continuity across all source descendants. The existing authored endpoint and length limits remain on the legacy/cold projection path; they do not permanently clip proven continuation. Unchanged neighbouring contact is not acquired. Focused dependencies use both the migrated seed corridor and authored recovery region; a settled unresolved line can recover through a later safe authored projection without deleting or rewriting its order. Selected operationally capable Army, Corps, and Division commands can create a frontline or focus the one they already own; line length is independent of available unit count.
 - Every frontline maintains a versioned manoeuvre roster separate from capacity-safe target assignments. A non-Corps roster follows the owner's current effective operational-descendant combat Battalions; a Corps roster is filtered through that order's explicit stable-`FormationId` participant set. Create and explicit edit commands reconcile immediately when applied; control, OOB, readiness, combat, manual-order, participation, and occupancy invalidations reconcile at the next deterministic tick boundary. Existing valid targets and matching routes are retained, while coordinate-indexed capacity and no-route dependencies wake only affected orders. A Corps still authors one normal frontline order: its effective frontage is divided into derived contiguous participating-subordinate sectors by integer largest-remainder allocation weighted by each participant's effective manoeuvre-Battalion count. Optional scenario demonstration lines remain available to tests/tools but are disabled in normal startup so they cannot silently claim a formation or its battalions.
-- A Bevy 0.19 presentation prototype showing a radius-10 map of 331 raised flat-top hexes.
+- A Bevy 0.20 presentation prototype showing a radius-10 map of 331 raised flat-top hexes.
 - `ech_app` converts authoritative fixed-point elevations into Bevy world heights, then renders deterministic plains, hills, and mountains with shared materials, lighting, and an angled orthographic camera.
 - Operational-map camera controls for panning, zooming, rotating, immediately changing the viewing angle, dragging, and resetting the view, with bounded configuration and an effective camera floor at least 0.5 world units above the highest synthetic terrain.
 - Seventy-eight lightweight startup counters derived from authoritative units: sixty-eight infantry Battalions and ten physical HQs. Each side begins with three independent Divisions, one independent Brigade and one independent Regiment, each with its own HQ. There is no startup Force, Army or Corps grouping or HQ. Runtime Create Corps and Form Army allocate real stable HQ units and reconcile their counters after successful commands.
@@ -202,7 +209,7 @@ See [Architecture](docs/architecture.md) for the current technical boundaries an
 
 ## Running Project Echelon
 
-Install Rust 1.95 or newer with Cargo, then run commands from the repository root (the directory containing this README and the root `Cargo.toml`). Cargo uses the checked-in `Cargo.lock`; a first build may take several minutes while dependencies compile.
+Install Rust 1.97.1 or newer with Cargo, then run commands from the repository root (the directory containing this README and the root `Cargo.toml`). Cargo uses the checked-in `Cargo.lock`; a first build may take several minutes while dependencies compile.
 
 ### Windows MSVC debug-symbol limits
 
