@@ -1,4 +1,5 @@
 //! Client-local relocation draft. Only confirmed commands cross the simulation boundary.
+use crate::ui_button::{UiButton as Button, UiInteraction as Interaction};
 use bevy::{prelude::*, window::PrimaryWindow};
 use ech_core::MicroHexCoord;
 use ech_sim::{

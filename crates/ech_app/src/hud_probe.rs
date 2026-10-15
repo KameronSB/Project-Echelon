@@ -1,5 +1,6 @@
 //! Opt-in same-scene HUD renderer measurements. Framework-injected presentation
 //! changes establish rendered evidence, not manual OS input verification.
+use crate::ui_button::{UiButton as Button, UiInteraction as Interaction};
 use std::{fs, path::PathBuf, time::Instant};
 
 use crate::{session::SessionAppExt, simulation::SimulationResource};
@@ -133,23 +134,12 @@ fn rendered_geometry(world: &mut World, entity: Entity) -> bool {
     ) else {
         return false;
     };
-    if computed.size().min_element() <= 0.0 {
-        return false;
-    }
-    let half = computed.size() * 0.5;
-    let rect = Rect::from_corners(
-        transform.affine().transform_point2(-half),
-        transform.affine().transform_point2(half),
-    );
-    if rect.min.x < 0.0 || rect.min.y < 0.0 || rect.max.x > viewport.x || rect.max.y > viewport.y {
-        return false;
-    }
-    button.get::<bevy::ui::CalculatedClip>().is_none_or(|clip| {
-        rect.min.x >= clip.clip.min.x - 0.5
-            && rect.min.y >= clip.clip.min.y - 0.5
-            && rect.max.x <= clip.clip.max.x + 0.5
-            && rect.max.y <= clip.clip.max.y + 0.5
-    })
+    crate::ui_clipping::fully_visible(
+        computed,
+        transform,
+        button.get::<bevy::ui::CalculatedClip>(),
+        viewport,
+    )
 }
 
 fn begin(mut probe: ResMut<Probe>) {
@@ -423,21 +413,8 @@ fn panel_rects(world: &mut World) -> Vec<(String, Rect)> {
                 && computed.size().min_element() > 0.0
         })
         .filter_map(|(name, _, computed, transform, _, _, clip)| {
-            let half = computed.size() * 0.5;
-            let rect = Rect::from_corners(
-                transform.affine().transform_point2(-half) / scale,
-                transform.affine().transform_point2(half) / scale,
-            );
-            let rect = if let Some(clip) = clip {
-                let min = rect.min.max(clip.clip.min / scale);
-                let max = rect.max.min(clip.clip.max / scale);
-                if max.x <= min.x || max.y <= min.y {
-                    return None;
-                }
-                Rect::from_corners(min, max)
-            } else {
-                rect
-            };
+            let physical = crate::ui_clipping::visible_bounds(computed, transform, clip)?;
+            let rect = Rect::from_corners(physical.min / scale, physical.max / scale);
             Some((name.map_or("unnamed", Name::as_str).to_owned(), rect))
         })
         .collect()

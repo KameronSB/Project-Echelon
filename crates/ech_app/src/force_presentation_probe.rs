@@ -1,6 +1,7 @@
 //! Opt-in paused native renderer evidence for the three force representations.
 //! Inputs below are framework press/hold/release events through production
 //! dispatch. They do not establish manual desktop or OS pointer testing.
+use crate::ui_button::{UiButton as Button, UiInteraction as Interaction};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,

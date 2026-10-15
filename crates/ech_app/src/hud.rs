@@ -1,4 +1,5 @@
 //! Client-local HUD geometry and preferences. This module never submits game commands.
+use crate::ui_button::{UiButton as Button, UiInteraction as Interaction};
 use crate::{
     session::SessionAppExt,
     ui_theme::{OperationalUiTheme, UiScaleContext},

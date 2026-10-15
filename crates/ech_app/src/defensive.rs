@@ -1,6 +1,7 @@
 //! Mouse-driven inspection and authoring. All execution intent crosses GameCommand.
 use crate::generated_mesh::{GeneratedGeometry, ManagedMeshChange, ManagedMeshLayer, MeshData};
 use crate::session::SessionAppExt;
+use crate::ui_button::{UiButton as Button, UiInteraction as Interaction};
 use crate::{
     simulation::{CommandOutcome, CommandQueue, SimulationResource},
     toolbar::{ActiveMapTool, ToolbarContext, ToolbarState},

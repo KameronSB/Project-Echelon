@@ -50,6 +50,8 @@ mod supply_view;
 mod terrain;
 mod timing_capture;
 mod toolbar;
+mod ui_button;
+mod ui_clipping;
 mod ui_theme;
 mod units;
 
@@ -81,6 +83,7 @@ fn main() {
         .add_plugins(supply_probe::SupplyProbePlugin)
         .add_plugins(supply_view::SupplyViewPlugin)
         .add_plugins(supply_view::SupplyViewProbePlugin)
+        .add_plugins(ui_button::UiButtonAccessibilityPlugin)
         .add_plugins((
             simulation::SimulationPlugin,
             ui_theme::OperationalUiThemePlugin,

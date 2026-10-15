@@ -1,3 +1,4 @@
+use crate::ui_button::{UiButton as Button, UiInteraction as Interaction};
 use std::time::Duration;
 
 use bevy::{
@@ -498,7 +499,7 @@ pub(crate) fn ui_node_contains_point(
     clip: Option<&CalculatedClip>,
     point: Vec2,
 ) -> bool {
-    computed.contains_point(*transform, point) && clip.is_none_or(|clip| clip.clip.contains(point))
+    crate::ui_clipping::contains_point(computed, transform, clip, point)
 }
 
 fn ui_node_has_visible_area(
@@ -506,28 +507,7 @@ fn ui_node_has_visible_area(
     transform: &UiGlobalTransform,
     clip: Option<&CalculatedClip>,
 ) -> bool {
-    let half = computed.size() * 0.5;
-    if half.x <= 0.0 || half.y <= 0.0 {
-        return false;
-    }
-    let Some(clip) = clip else {
-        return true;
-    };
-    let corners = [
-        -half,
-        half,
-        Vec2::new(-half.x, half.y),
-        Vec2::new(half.x, -half.y),
-    ]
-    .map(|point| transform.affine().transform_point2(point));
-    let min = corners
-        .into_iter()
-        .fold(Vec2::splat(f32::INFINITY), Vec2::min);
-    let max = corners
-        .into_iter()
-        .fold(Vec2::splat(f32::NEG_INFINITY), Vec2::max);
-    let intersection = Rect::from_corners(min, max).intersect(clip.clip);
-    intersection.width() > 0.0 && intersection.height() > 0.0
+    crate::ui_clipping::visible_bounds(computed, transform, clip).is_some()
 }
 
 #[cfg(test)]

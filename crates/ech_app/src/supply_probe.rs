@@ -1,5 +1,6 @@
 //! Opt-in native supply evidence through production movement, clock and save controls.
 //! Framework events are not OS gestures. No positions, control or results are injected.
+use crate::ui_button::UiInteraction as Interaction;
 use std::{fs, path::PathBuf, time::Instant};
 
 use bevy::{

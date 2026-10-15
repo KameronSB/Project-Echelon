@@ -1,5 +1,6 @@
 //! Retained unit detail sections. All role and execution facts come from ech_sim.
 use super::*;
+use crate::ui_button::{UiButton as Button, UiInteraction as Interaction};
 use crate::{
     oob_panel::BrowserFont,
     toolbar::{ActiveMapTool, ToolbarContext, ToolbarState},

@@ -1,4 +1,5 @@
 //! Client-local point-objective authoring. Every mutation uses the faction command queue.
+use crate::ui_button::{UiButton as Button, UiInteraction as Interaction};
 use bevy::{ecs::system::SystemParam, prelude::*, window::PrimaryWindow};
 use ech_core::MicroHexCoord;
 use ech_sim::{

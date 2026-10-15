@@ -1,5 +1,6 @@
 //! Retained, client-local command browser. No input here queues game commands.
 use crate::session::SessionAppExt;
+use crate::ui_button::UiInteraction as Interaction;
 use crate::{
     operational_ui::{FormationSelection, InspectorFocus, InspectorState},
     selection::MapSelection,
