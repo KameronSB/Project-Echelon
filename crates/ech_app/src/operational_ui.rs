@@ -677,6 +677,7 @@ fn setup_operational_ui(
                 );
                 unit_inspector::spawn_controls(panel, &theme, browser_font.as_deref());
                 local_inspector::spawn_controls(panel, &theme, browser_font.as_deref());
+                crate::battle_groups::spawn_inspector_control(panel, &theme);
                 spawn_inspector_bar(
                     panel,
                     "Organisation",
@@ -1185,6 +1186,11 @@ fn update_inspector(
                         .formation(summary.formation)
                         .is_some_and(|record| simulation.can_command_faction(record.faction()));
                 let mut text = formation_summary_text(summary, private_details);
+                if private_details
+                    && let Some(group) = simulation.state().battle_group_for_host(summary.formation)
+                {
+                    text.push_str(&format!("\n[BG] {} | {} owned loans\nManage battle group below; orders use this host.", group.name, group.loans.len()));
+                }
                 if private_details {
                     let id = summary.formation;
                     if let Some(reserve) = reserve_inspector_text(
@@ -1769,6 +1775,9 @@ fn update_inspector_layout(
     let local_view = focus
         .as_deref()
         .is_some_and(|f| f.focus == InspectorFocus::Local);
+    let formation_view = focus
+        .as_deref()
+        .is_some_and(|f| f.focus == InspectorFocus::Formation);
     let ownership = focus
         .is_some_and(|f| f.ownership_details && f.focus == InspectorFocus::Formation)
         && toolbar.as_deref().is_none_or(|t| {
@@ -1810,7 +1819,15 @@ fn update_inspector_layout(
             (
                 10.0,
                 rect.width() - 20.0,
-                (body_height - if unit_view || local_view { 144.0 } else { 40.0 }).max(40.0),
+                (body_height
+                    - if unit_view || local_view {
+                        144.0
+                    } else if formation_view {
+                        70.0
+                    } else {
+                        40.0
+                    })
+                .max(40.0),
             )
         } else if unit_view || local_view {
             (10.0, INSPECTOR_WIDTH - 20.0, 216.0)

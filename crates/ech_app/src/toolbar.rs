@@ -278,6 +278,7 @@ pub(crate) enum ToolbarAction {
     SelectCommandedFormation,
     CreateCorps,
     FormArmy,
+    CreateBattleGroup,
     ToggleReserveFormation,
     CommitReserveFormation,
     FrontLine,
@@ -325,12 +326,13 @@ pub(crate) enum ToolbarAction {
     CloseCombat,
 }
 
-const ACTIONS: [ToolbarAction; 51] = [
+const ACTIONS: [ToolbarAction; 52] = [
     ToolbarAction::Move,
     ToolbarAction::Attack,
     ToolbarAction::Halt,
     ToolbarAction::SelectCombatUnits,
     ToolbarAction::SelectCommandedFormation,
+    ToolbarAction::CreateBattleGroup,
     ToolbarAction::CreateCorps,
     ToolbarAction::FormArmy,
     ToolbarAction::ToggleReserveFormation,
@@ -479,6 +481,7 @@ impl ToolbarAction {
             Self::SelectCommandedFormation => "Select formation",
             Self::CreateCorps => "Create Corps",
             Self::FormArmy => "Form Army",
+            Self::CreateBattleGroup => "Create battle group",
             Self::ToggleReserveFormation => "Designate / remove Operational Reserve",
             Self::CommitReserveFormation => "Commit reserve formation",
             Self::CautiousPosture => "Cautious",
@@ -629,6 +632,9 @@ impl ToolbarAction {
             Self::SelectCommandedFormation => "Open the formation commanded by this HQ unit.",
             Self::FormArmy => {
                 "Form an Army, preserve selected Corps and create missing Corps using combat power and locality. The resulting structure appears in the command tree."
+            }
+            Self::CreateBattleGroup => {
+                "Ctrl-select individual Battalions, choose an existing friendly host and preview temporary loans. The host keeps its HQ and existing command controls."
             }
             Self::ToggleReserveFormation => {
                 "Designate this capable formation as its parent command's coherent reserve, or remove its designation."
@@ -1135,6 +1141,18 @@ fn action_state(
     formations: &FormationSelection,
     front_line: &FrontLineToolState,
 ) -> (bool, bool, Option<String>) {
+    if action == ToolbarAction::CreateBattleGroup {
+        let available = context == ToolbarContext::UnitSelection
+            && crate::battle_groups::selection_unavailable(simulation, units).is_none();
+        return (available, available, None);
+    }
+    // Battalion selection has no physical HQ to promote. Its similarly sized
+    // group action occupies that slot and keeps the accepted toolbar bounds.
+    if action == ToolbarAction::SelectCommandedFormation
+        && crate::battle_groups::selection_unavailable(simulation, units).is_none()
+    {
+        return (false, false, None);
+    }
     let participation =
         selected_front_line_participation_command(simulation, units, formations, front_line);
     let visible = matches!(
@@ -1222,6 +1240,7 @@ fn action_state(
         ToolbarAction::SelectCommandedFormation => commanded_formation(simulation, units)
             .is_none()
             .then(|| "The selected unit does not command a formation.".to_owned()),
+        ToolbarAction::CreateBattleGroup => crate::battle_groups::selection_unavailable(simulation, units),
         ToolbarAction::FormArmy => crate::hierarchy_input::resolve(crate::hierarchy_input::HierarchyAction::FormArmy, simulation, units, formations).err(),
         ToolbarAction::ToggleReserveFormation | ToolbarAction::CommitReserveFormation => formations.selected().and_then(|id| simulation.state().oob().effective_parent(id, simulation.clock().elapsed())).is_none().then(|| "Select a subordinate command formation.".to_owned()),
         ToolbarAction::CreateCorps => crate::hierarchy_input::resolve(crate::hierarchy_input::HierarchyAction::CreateCorps, simulation, units, formations).err(),
@@ -1875,6 +1894,7 @@ fn handle_toolbar_buttons(
             formations.selected()
         );
         match action {
+            ToolbarAction::CreateBattleGroup => {} // The chooser consumes this explicit action.
             ToolbarAction::AddObjective => {
                 match crate::frontline_objective::player_source_for_context(
                     &simulation,

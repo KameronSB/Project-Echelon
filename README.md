@@ -11,6 +11,13 @@ These candidates are provisional and are not used in package names, stable APIs,
 
 ## Current status
 
+**Temporary Battle Groups and Attach/Detach v1** names an existing command host
+and borrows individual Battalions through the effective operational graph.
+Ctrl-select Battalions, preview the full host roster and required handoffs, then
+confirm. Manage loans in the host inspector and issue its existing operations.
+See the [isolated launch, five play checks and verification](docs/temporary-battle-groups-v1.md)
+for tick expiry, ownership-safe return and save compatibility.
+
 **Supply-aware Opponent and Logistics Encounter v1** adds one opt-in Playable V3
 encounter and a toggleable cached Supply view. Use the isolated
 [`tools/launch_logistics_encounter.ps1`](tools/launch_logistics_encounter.ps1)

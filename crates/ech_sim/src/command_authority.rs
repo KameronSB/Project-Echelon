@@ -33,6 +33,7 @@ impl GameState {
         use GameCommand::*;
         let owns = |id| self.unit(id).is_some_and(|unit| unit.faction() == faction);
         match command {
+            ApplyBattleGroup { preview, .. } => preview.request.issuing_faction == faction,
             SetFrontLineObjective { preview } => preview.request.issuing_faction == faction,
             ClearFrontLineObjective {
                 issuing_faction, ..

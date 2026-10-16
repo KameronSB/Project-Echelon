@@ -1,3 +1,4 @@
+mod battle_groups;
 mod battle_probe;
 mod camera;
 mod clock;
@@ -100,6 +101,7 @@ fn main() {
         ))
         .add_plugins(command_cards::CorpsCommandCardsPlugin)
         .add_plugins(relocation::RelocationPlugin)
+        .add_plugins(battle_groups::BattleGroupsPlugin)
         .add_plugins(counter_style::CounterStylePlugin)
         .add_plugins(counter_ui_probe::CounterUiProbePlugin)
         .add_plugins(macro_overview_ui::MacroOverviewUiPlugin)

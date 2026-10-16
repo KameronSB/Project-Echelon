@@ -1,4 +1,4 @@
-//! Version-one host simulation persistence. These records contain full authority,
+//! Versioned host simulation persistence. These records contain full authority,
 //! including both factions, and must never be used as fog-filtered client packets.
 use std::{error::Error, fmt};
 
@@ -19,6 +19,8 @@ pub const RIVER_SAVE_FORMAT_VERSION: u32 = 2;
 pub const SUPPLY_SAVE_FORMAT_VERSION: u32 = 3;
 /// Opt-in logistics commander envelope. Existing v1-v3 payloads are unchanged.
 pub const LOGISTICS_SAVE_FORMAT_VERSION: u32 = 4;
+/// Temporary battle-group authority. Pristine sessions retain their v1-v4 bytes.
+pub const BATTLE_GROUP_SAVE_FORMAT_VERSION: u32 = 5;
 const MAGIC: &[u8; 8] = b"ECHSAVE1";
 const HEADER_BYTES: usize = 8 + 4 + 8 + 32;
 
@@ -78,6 +80,8 @@ pub struct FrozenSimulation {
     supply_binding: Option<crate::SupplyState>,
     #[serde(skip)]
     logistics_binding: Option<crate::LogisticsCommanderState>,
+    #[serde(skip)]
+    battle_group_binding: Option<crate::BattleGroups>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -97,6 +101,7 @@ impl FrozenSimulation {
                 state.oob().definition(),
                 state.supply_state(),
                 &state.logistics_commander,
+                &state.battle_groups,
             ))
             .map_err(codec_error)?
             > MAX_SAVE_BYTES.saturating_sub(2048) as u64
@@ -116,6 +121,8 @@ impl FrozenSimulation {
                 }),
             supply_binding: state.supply_config().map(|_| state.supply_state().clone()),
             logistics_binding: state.logistics_commander.clone(),
+            battle_group_binding: (!state.battle_groups.is_pristine())
+                .then(|| state.battle_groups.clone()),
         })
     }
 
@@ -218,6 +225,10 @@ impl FrozenSimulation {
         }
         self.validate()?;
         self.state.restore_persistence_indexes(map, self.oob)?;
+        if let Some(mut groups) = self.battle_group_binding {
+            groups.rebuild_indexes();
+            self.state.battle_groups = groups;
+        }
         if let Some(supply) = self.supply_binding {
             self.state
                 .restore_supply(supply)
@@ -235,6 +246,16 @@ impl FrozenSimulation {
     /// Validates map-independent bounds and structural relationships. Restore
     /// additionally validates immutable-map presence, occupancy and ownership.
     pub fn validate(&self) -> Result<(), SaveError> {
+        if let Some(groups) = &self.battle_group_binding {
+            groups
+                .validate_bounds(self.state.clock().elapsed())
+                .map_err(SaveError::InvalidState)?;
+            if groups.is_pristine() {
+                return Err(SaveError::InvalidState(
+                    "pristine battle-group authority must use its legacy envelope".into(),
+                ));
+            }
+        }
         if let Some(logistics) = &self.logistics_binding {
             if self.supply_binding.is_none() {
                 return Err(SaveError::LogisticsMismatch);
@@ -292,7 +313,17 @@ impl FrozenSimulation {
 
     /// Deterministic authority-only encoding suitable for continuation evidence.
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, SaveError> {
-        if let Some(logistics) = &self.logistics_binding {
+        if let Some(groups) = &self.battle_group_binding {
+            codec()
+                .serialize(&(
+                    self,
+                    &self.river_binding,
+                    &self.supply_binding,
+                    &self.logistics_binding,
+                    groups,
+                ))
+                .map_err(codec_error)
+        } else if let Some(logistics) = &self.logistics_binding {
             codec()
                 .serialize(&(self, &self.river_binding, &self.supply_binding, logistics))
                 .map_err(codec_error)
@@ -362,7 +393,21 @@ pub fn encode_save(
     if metadata.map_fingerprint != snapshot.map_fingerprint {
         return Err(SaveError::MapMismatch);
     }
-    let (version, payload) = if let Some(logistics) = &snapshot.logistics_binding {
+    let (version, payload) = if let Some(groups) = &snapshot.battle_group_binding {
+        (
+            BATTLE_GROUP_SAVE_FORMAT_VERSION,
+            codec()
+                .serialize(&(
+                    metadata,
+                    snapshot,
+                    &snapshot.river_binding,
+                    &snapshot.supply_binding,
+                    &snapshot.logistics_binding,
+                    groups,
+                ))
+                .map_err(codec_error)?,
+        )
+    } else if let Some(logistics) = &snapshot.logistics_binding {
         (
             LOGISTICS_SAVE_FORMAT_VERSION,
             codec()
@@ -429,6 +474,7 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
         RIVER_SAVE_FORMAT_VERSION,
         SUPPLY_SAVE_FORMAT_VERSION,
         LOGISTICS_SAVE_FORMAT_VERSION,
+        BATTLE_GROUP_SAVE_FORMAT_VERSION,
     ]
     .contains(&version)
     {
@@ -446,7 +492,24 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
     if blake3::hash(payload).as_bytes().as_slice() != &bytes[20..HEADER_BYTES] {
         return Err(SaveError::IntegrityMismatch);
     }
-    let (metadata, snapshot, canonical) = if version == LOGISTICS_SAVE_FORMAT_VERSION {
+    let (metadata, snapshot, canonical) = if version == BATTLE_GROUP_SAVE_FORMAT_VERSION {
+        let (metadata, mut snapshot, rivers, supply, logistics, groups): (
+            SaveMetadata,
+            FrozenSimulation,
+            Option<RiverSaveBinding>,
+            Option<crate::SupplyState>,
+            Option<crate::LogisticsCommanderState>,
+            crate::BattleGroups,
+        ) = codec().deserialize(payload).map_err(codec_error)?;
+        let canonical = codec()
+            .serialize(&(&metadata, &snapshot, &rivers, &supply, &logistics, &groups))
+            .map_err(codec_error)?;
+        snapshot.river_binding = rivers;
+        snapshot.supply_binding = supply;
+        snapshot.logistics_binding = logistics;
+        snapshot.battle_group_binding = Some(groups);
+        (metadata, snapshot, canonical)
+    } else if version == LOGISTICS_SAVE_FORMAT_VERSION {
         let (metadata, mut snapshot, rivers, supply, logistics): (
             SaveMetadata,
             FrozenSimulation,
@@ -745,6 +808,179 @@ mod supply_tests {
                     config,
                 )
                 .is_err()
+        );
+    }
+}
+
+#[cfg(test)]
+mod battle_group_tests {
+    use super::*;
+    use crate::{
+        BattleGroupAction, BattleGroupCommandResult, BattleGroupId, BattleGroupRequest,
+        CommandResult, GameCommand, UnitId,
+    };
+
+    fn fixture() -> GameState {
+        let map = ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration())
+            .unwrap();
+        let mut state = crate::build_provisional_scenario(map).unwrap();
+        let preview = state
+            .preview_battle_group(&BattleGroupRequest {
+                issuing_faction: FactionId::SideA,
+                action: BattleGroupAction::Create {
+                    host: FormationId::new(112),
+                    name: "Persistent provenance".into(),
+                    loan_units: [1001, 1020].map(UnitId::new).to_vec(),
+                    duration_ticks: Some(16),
+                },
+            })
+            .unwrap();
+        let result = state
+            .apply_faction_command(
+                FactionId::SideA,
+                &GameCommand::ApplyBattleGroup {
+                    approved_handoffs: preview.required_handoffs.clone(),
+                    preview: Box::new(preview),
+                },
+            )
+            .unwrap();
+        assert!(matches!(
+            result,
+            CommandResult::BattleGroup(BattleGroupCommandResult::Created { .. })
+        ));
+        state
+    }
+
+    #[test]
+    fn battle_group_envelope_rejects_invalid_bounds_and_ownership_before_exposing_state() {
+        let state = fixture();
+        let original = FrozenSimulation::capture(&state).unwrap();
+        for corruption in 0..8 {
+            let mut invalid = original.clone();
+            let binding = invalid.battle_group_binding.as_mut().unwrap();
+            let group = binding.records.get_mut(&BattleGroupId::new(1)).unwrap();
+            match corruption {
+                0 => group.name = "\nforged".into(),
+                1 => group.id = BattleGroupId::new(2),
+                2 => group.loans.push(group.loans[0].clone()),
+                3 => group.created_at = SimTick::new(1),
+                4 => group.expires_at = Some(SimTick::ZERO),
+                5 => group.revision = 0,
+                6 => binding.next_id = Some(0),
+                7 => group.loans.swap(0, 1),
+                _ => unreachable!(),
+            }
+            assert!(
+                invalid.validate().is_err(),
+                "bounds corruption {corruption}"
+            );
+        }
+        for corruption in 0..6 {
+            let mut invalid = original.clone();
+            let group = invalid
+                .battle_group_binding
+                .as_mut()
+                .unwrap()
+                .records
+                .get_mut(&BattleGroupId::new(1))
+                .unwrap();
+            match corruption {
+                0 => group.loans[0].assignment_sequence += 1,
+                1 => group.loans[0].formation = FormationId::new(10002),
+                2 => group.faction = FactionId::SideB,
+                3 => group.expires_at = Some(SimTick::new(32)),
+                4 => group.host = FormationId::new(100),
+                5 => group.host = FormationId::new(999_999),
+                _ => unreachable!(),
+            }
+            assert!(
+                invalid.restore(state.map().clone()).is_err(),
+                "ownership corruption {corruption}"
+            );
+        }
+        let mut later = state;
+        later.advance_ticks(2);
+        let mut expired = FrozenSimulation::capture(&later).unwrap();
+        expired
+            .battle_group_binding
+            .as_mut()
+            .unwrap()
+            .records
+            .get_mut(&BattleGroupId::new(1))
+            .unwrap()
+            .expires_at = Some(SimTick::new(1));
+        assert!(
+            expired.validate().is_err(),
+            "a completed saved tick cannot retain an already-expired group"
+        );
+    }
+
+    #[test]
+    fn battle_group_empty_history_retains_ids_and_version_after_dissolve_and_reload() {
+        let mut state = fixture();
+        let preview = state
+            .preview_battle_group(&BattleGroupRequest {
+                issuing_faction: FactionId::SideA,
+                action: BattleGroupAction::Dissolve {
+                    group_id: BattleGroupId::new(1),
+                },
+            })
+            .unwrap();
+        let result = state
+            .apply_faction_command(
+                FactionId::SideA,
+                &GameCommand::ApplyBattleGroup {
+                    approved_handoffs: preview.required_handoffs.clone(),
+                    preview: Box::new(preview),
+                },
+            )
+            .unwrap();
+        assert!(matches!(
+            result,
+            CommandResult::BattleGroup(BattleGroupCommandResult::Dissolved { .. })
+        ));
+        let frozen = FrozenSimulation::capture(&state).unwrap();
+        let metadata = SaveMetadata {
+            name: "group history".into(),
+            scenario: "original".into(),
+            map_fingerprint: map_fingerprint(state.map()),
+            content_fingerprint: "b".repeat(64),
+            player_faction: Some(FactionId::SideA),
+            objective_demo: None,
+        };
+        let bytes = encode_save(&metadata, &frozen).unwrap();
+        assert_eq!(
+            &bytes[8..12],
+            &BATTLE_GROUP_SAVE_FORMAT_VERSION.to_le_bytes()
+        );
+        let (_, loaded) = decode_save(&bytes).unwrap();
+        let mut restored = loaded.restore(state.map().clone()).unwrap();
+        assert_eq!(restored.battle_groups.records.len(), 0);
+        assert_eq!(restored.battle_groups.next_id, Some(2));
+        let preview = restored
+            .preview_battle_group(&BattleGroupRequest {
+                issuing_faction: FactionId::SideA,
+                action: BattleGroupAction::Create {
+                    host: FormationId::new(112),
+                    name: "New group identity".into(),
+                    loan_units: vec![UnitId::new(1001)],
+                    duration_ticks: None,
+                },
+            })
+            .unwrap();
+        assert_eq!(
+            restored
+                .apply_faction_command(
+                    FactionId::SideA,
+                    &GameCommand::ApplyBattleGroup {
+                        approved_handoffs: preview.required_handoffs.clone(),
+                        preview: Box::new(preview)
+                    }
+                )
+                .unwrap(),
+            CommandResult::BattleGroup(BattleGroupCommandResult::Created {
+                group_id: BattleGroupId::new(2)
+            })
         );
     }
 }

@@ -449,7 +449,7 @@ impl GameState {
         RelocationCommandResult::Cancelled { plan_id: id }
     }
 
-    fn release_relocation_unit(
+    pub(super) fn release_relocation_unit(
         &mut self,
         unit: UnitId,
         reason: RelocationReleaseReason,

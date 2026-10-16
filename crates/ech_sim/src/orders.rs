@@ -201,6 +201,11 @@ pub enum GameCommand {
         unit_id: UnitId,
         destination: MicroHexCoord,
     },
+    /// Explicit roster transaction over existing operational assignments.
+    ApplyBattleGroup {
+        preview: Box<crate::BattleGroupPreview>,
+        approved_handoffs: Vec<crate::BattleGroupHandoff>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -334,6 +339,7 @@ pub enum CommandResult {
     UnitDefeated(UnitId),
     CorpsCreation(CorpsCreationResult),
     FrontLineOrder(FrontLineCommandResult),
+    BattleGroup(crate::BattleGroupCommandResult),
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]

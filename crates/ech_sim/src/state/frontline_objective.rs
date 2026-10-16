@@ -811,7 +811,11 @@ impl GameState {
         changed
     }
 
-    fn release_frontline_objective_participant(&mut self, source: FrontLineOrderId, unit: UnitId) {
+    pub(super) fn release_frontline_objective_participant(
+        &mut self,
+        source: FrontLineOrderId,
+        unit: UnitId,
+    ) {
         let Some(objective) = self.frontline_objectives.records.get(&source).cloned() else {
             return;
         };

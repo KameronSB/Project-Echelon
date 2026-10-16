@@ -2,7 +2,9 @@
 
 //! Authoritative runtime simulation state for Project Echelon.
 
+mod battle_groups;
 mod breakthrough;
+pub use battle_groups::*;
 mod clock;
 mod cohesion;
 pub use cohesion::{

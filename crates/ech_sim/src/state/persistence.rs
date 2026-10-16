@@ -63,6 +63,76 @@ mod tests {
     }
 
     #[test]
+    fn persistence_retains_pending_battle_group_host_and_member_loss_without_replaying_return() {
+        for lost in [1190, 1001].map(UnitId::new) {
+            let map =
+                ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration())
+                    .unwrap();
+            let mut uninterrupted = crate::build_provisional_scenario(map).unwrap();
+            let preview = uninterrupted
+                .preview_battle_group(&crate::BattleGroupRequest {
+                    issuing_faction: FactionId::SideA,
+                    action: crate::BattleGroupAction::Create {
+                        host: FormationId::new(112),
+                        name: "Pending loss continuation".into(),
+                        loan_units: [1001, 1020].map(UnitId::new).to_vec(),
+                        duration_ticks: Some(16),
+                    },
+                })
+                .unwrap();
+            assert!(matches!(
+                uninterrupted
+                    .apply_faction_command(
+                        FactionId::SideA,
+                        &GameCommand::ApplyBattleGroup {
+                            approved_handoffs: preview.required_handoffs.clone(),
+                            preview: Box::new(preview),
+                        }
+                    )
+                    .unwrap(),
+                CommandResult::BattleGroup(crate::BattleGroupCommandResult::Created { .. })
+            ));
+            uninterrupted.defeat_unit(lost);
+            assert!(
+                uninterrupted
+                    .battle_group(crate::BattleGroupId::new(1))
+                    .is_some()
+            );
+            let frozen = FrozenSimulation::capture(&uninterrupted).unwrap();
+            let before = frozen.canonical_bytes().unwrap();
+            let bytes = encode_save(&metadata(&uninterrupted), &frozen).unwrap();
+            let (_, loaded) = decode_save(&bytes).unwrap();
+            let mut restored = loaded.restore(uninterrupted.map.clone()).unwrap();
+            assert_eq!(
+                FrozenSimulation::capture(&restored)
+                    .unwrap()
+                    .canonical_bytes()
+                    .unwrap(),
+                before
+            );
+            for _ in 0..20 {
+                uninterrupted.advance_one_tick();
+                restored.advance_one_tick();
+                assert_eq!(
+                    FrozenSimulation::capture(&restored)
+                        .unwrap()
+                        .canonical_bytes()
+                        .unwrap(),
+                    FrozenSimulation::capture(&uninterrupted)
+                        .unwrap()
+                        .canonical_bytes()
+                        .unwrap()
+                );
+            }
+            assert!(
+                restored
+                    .battle_group(crate::BattleGroupId::new(1))
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
     fn persistence_rejects_route_cursor_identity_and_ownership_corruption() {
         let mut state = state();
         state.apply_command(&GameCommand::ReplaceMovementPlan {
@@ -98,7 +168,7 @@ mod tests {
         );
         let valid = encode_save(&metadata(&state), &snapshot).unwrap();
         let mut bytes = valid.clone();
-        let unsupported = crate::LOGISTICS_SAVE_FORMAT_VERSION + 1;
+        let unsupported = crate::BATTLE_GROUP_SAVE_FORMAT_VERSION + 1;
         bytes[8..12].copy_from_slice(&unsupported.to_le_bytes());
         assert!(matches!(
             decode_save(&bytes),
@@ -282,6 +352,9 @@ fn persistence_rejects_forged_graph_endpoints_factions_and_hq_work() {
 
 impl GameState {
     pub(crate) fn validate_persistence_bounds(&self) -> Result<(), SaveError> {
+        self.battle_groups
+            .validate_bounds(self.clock.elapsed())
+            .map_err(invalid)?;
         self.validate_supply_snapshot(&self.supply)
             .map_err(invalid)?;
         if let Some(logistics) = &self.logistics_commander {
@@ -471,6 +544,7 @@ impl GameState {
 
     pub(crate) fn validate_persistence(&self) -> Result<(), SaveError> {
         self.validate_persistence_bounds()?;
+        self.validate_battle_groups().map_err(invalid)?;
         if let Some(config) = self.supply_config() {
             config.validate_map(&self.map).map_err(invalid)?;
         }
@@ -1441,6 +1515,7 @@ impl GameState {
     }
     pub(crate) fn freeze_persistence_state(&self) -> Self {
         Self {
+            battle_groups: Default::default(),
             logistics_commander: None,
             frontline_objectives: self.frontline_objectives.clone(),
             encounter: self.encounter.clone(),

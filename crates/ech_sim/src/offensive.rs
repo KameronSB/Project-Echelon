@@ -769,6 +769,7 @@ impl GameState {
         }
         let source = plan.source;
         self.release_offensive_execution(id);
+        self.remove_offensive_timers(id);
         if self.offensive.by_source.get(&source) == Some(&id) {
             self.offensive.remove_source(source);
         } else {
@@ -777,6 +778,14 @@ impl GameState {
         }
         self.wake_defensive_source(source);
         OffensivePlanCommandResult::Deleted(id)
+    }
+
+    /// Deletion also retires future wakeups; other plans retain their timers.
+    pub(crate) fn remove_offensive_timers(&mut self, id: OffensivePlanId) {
+        self.command.offensive_due.retain(|_, plans| {
+            plans.remove(&id);
+            !plans.is_empty()
+        });
     }
 
     pub fn offensive_plan_status(&self, id: OffensivePlanId) -> Option<OffensivePlanStatus> {

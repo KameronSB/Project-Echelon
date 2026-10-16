@@ -1,5 +1,13 @@
 # Architecture
 
+[Temporary Battle Groups and Attach/Detach v1](temporary-battle-groups-v1.md)
+names existing physical command hosts and records individually owned Battalion
+loans in the same operational-assignment graph. Pure-Rust preview/commit admission,
+owned return and tick expiry share normal membership invalidation and operation
+ownership. The optional v5 save envelope retains loan identity and absolute timers;
+pristine v1-v4 encodings remain unchanged. The app adds transient authoring and
+existing-inspector management, without another executor or physical HQ.
+
 [Supply-aware Opponent and Logistics Encounter v1](logistics-encounter-v1.md)
 adds opt-in commander selection over completed own supply observations. Its
 separate version-four save binding retains observations, hysteresis/cooldowns
