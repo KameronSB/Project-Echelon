@@ -1,0 +1,785 @@
+use super::*;
+use crate::{
+    OfficerRank, PersonnelConfig, PersonnelCounts, PersonnelPools, SupplyOffReplacementPolicy,
+};
+use ech_core::{SyntheticMapConfig, generate_synthetic_map};
+
+fn fixture() -> GameState {
+    crate::build_personnel_command_demo(
+        generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap(),
+    )
+    .unwrap()
+}
+
+fn standard_fixture() -> GameState {
+    let mut state = crate::build_provisional_scenario(
+        generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap(),
+    )
+    .unwrap();
+    state
+        .enable_personnel(PersonnelConfig::v1(
+            [PersonnelPools::new(100, 10, 10, 10); 2],
+            SupplyOffReplacementPolicy::FriendlyTerritory,
+        ))
+        .unwrap();
+    state
+}
+
+#[test]
+fn named_officers_are_deterministic_counted_people_with_scenario_ages() {
+    let mut state = standard_fixture();
+    let before_personnel = state.personnel.clone();
+    let mut second = state.clone();
+    state.enable_named_commanders(910).unwrap();
+    second.enable_named_commanders(910).unwrap();
+    assert_eq!(state.command_personnel, second.command_personnel);
+    assert_eq!(state.personnel, before_personnel);
+    for officer in state.command_personnel_state().officers() {
+        assert!((29..=49).contains(&officer.age(state.clock().calendar())));
+        assert_eq!(
+            officer.portrait_asset(),
+            crate::OFFICER_PORTRAIT_PLACEHOLDER
+        );
+    }
+    let commander = state
+        .commander_for_formation(FormationId::new(10001))
+        .unwrap();
+    assert_eq!(commander.rank, OfficerRank::LieutenantColonel);
+    let old_age = commander.age(state.clock().calendar());
+    let mut future = *state.clock();
+    future.advance_by(365 * 24 * 4);
+    assert_eq!(commander.age(future.calendar()), old_age + 1);
+    assert_eq!(state.validate_named_commanders(), Ok(()));
+}
+
+#[test]
+fn logical_regiment_billets_share_real_container_without_phantom_people() {
+    let mut state = standard_fixture();
+    state.enable_named_commanders(1).unwrap();
+    let regiment = FormationId::new(111);
+    let container = state.formation_officer_container(regiment).unwrap();
+    assert!(state.oob.descendant_unit_ids(regiment).contains(&container));
+    assert_eq!(state.commanders_for_formation(regiment).len(), 2);
+    for (unit, names) in &state.command_personnel.indexes.by_container {
+        assert!(
+            names.len() <= state.unit_personnel_status(*unit).unwrap().actual.officers as usize
+        );
+        let slots = names
+            .iter()
+            .map(|id| state.command_personnel.records[id].personnel_slot)
+            .collect::<BTreeSet<_>>();
+        assert_eq!(slots.len(), names.len());
+    }
+    let roster_before = state.personnel.clone();
+    for _ in 0..10 {
+        let _ = state.commanders_for_formation(regiment);
+        let _ = state.independent_hq_alert(FactionId::SideA);
+    }
+    assert_eq!(state.personnel, roster_before);
+}
+
+#[test]
+fn deputy_succeeds_with_same_identity_and_rank_after_commander_casualty() {
+    let mut state = standard_fixture();
+    state.enable_named_commanders(2).unwrap();
+    let formation = FormationId::new(10001);
+    let commander = state.commander_for_formation(formation).unwrap().id;
+    let deputy = state
+        .commanders_for_formation(formation)
+        .iter()
+        .find(|officer| officer.billet == OfficerBillet::Deputy)
+        .unwrap()
+        .id;
+    let rank = state.command_personnel.records[&deputy].rank;
+    let mut actual = state
+        .unit_personnel_status(UnitId::new(1001))
+        .unwrap()
+        .actual;
+    actual.officers -= 1;
+    state
+        .set_initial_unit_personnel(UnitId::new(1001), actual)
+        .unwrap();
+    assert_eq!(
+        state.command_personnel.records[&commander].status,
+        OfficerStatus::Lost
+    );
+    assert_eq!(state.command_personnel.records[&commander].formation, None);
+    assert_eq!(state.commander_for_formation(formation).unwrap().id, deputy);
+    assert_eq!(state.commander_for_formation(formation).unwrap().rank, rank);
+    assert_eq!(state.validate_named_commanders(), Ok(()));
+    assert_eq!(state.validate_personnel(), Ok(()));
+}
+
+#[test]
+fn repeated_officer_losses_can_remove_every_named_occupant_and_leave_vacancies() {
+    let mut state = standard_fixture();
+    state.enable_named_commanders(3).unwrap();
+    let unit = UnitId::new(1001);
+    let initial_names = state.command_personnel.indexes.by_container[&unit].clone();
+    let reserve = state.personnel_pools(FactionId::SideA);
+    for remaining in (0..20).rev() {
+        let mut actual = state.unit_personnel_status(unit).unwrap().actual;
+        actual.officers = remaining;
+        state.set_initial_unit_personnel(unit, actual).unwrap();
+        assert_eq!(state.validate_named_commanders(), Ok(()));
+    }
+    assert!(
+        initial_names
+            .iter()
+            .all(|id| state.command_personnel.records[id].status == OfficerStatus::Lost)
+    );
+    assert!(
+        state
+            .commanders_for_formation(FormationId::new(10001))
+            .is_empty()
+    );
+    assert_eq!(state.personnel_pools(FactionId::SideA), reserve);
+    assert_eq!(
+        state.unit_personnel_status(unit).unwrap().losses.officers,
+        20
+    );
+}
+
+#[test]
+fn alert_scopes_real_unassigned_hqs_and_excludes_roots_and_kept_independents() {
+    let state = fixture();
+    assert_eq!(
+        state.independent_hq_alert(FactionId::SideA).ready,
+        vec![FormationId::new(140)]
+    );
+    assert_eq!(
+        state.independent_hq_alert(FactionId::SideB).ready,
+        vec![FormationId::new(240)]
+    );
+    for faction in [FactionId::SideA, FactionId::SideB] {
+        assert!(
+            state
+                .independent_hq_alert(faction)
+                .no_legal_parent
+                .is_empty()
+        );
+    }
+    assert!(state.formation_kept_independent(FormationId::new(112)));
+    assert!(
+        state
+            .eligible_command_parents(FactionId::SideA, FormationId::new(140))
+            .contains(&FormationId::new(102))
+    );
+    assert!(
+        state
+            .eligible_command_parents(FactionId::SideB, FormationId::new(140))
+            .is_empty()
+    );
+    let mut without_higher_parent = standard_fixture();
+    without_higher_parent.enable_named_commanders(4).unwrap();
+    assert!(
+        without_higher_parent
+            .independent_hq_alert(FactionId::SideA)
+            .no_legal_parent
+            .contains(&FormationId::new(140))
+    );
+}
+
+#[test]
+fn assignment_preserves_subtree_names_people_and_existing_manual_orders() {
+    let mut state = fixture();
+    let unit = UnitId::new(1041);
+    let origin = state.unit(unit).unwrap().position();
+    if let Some(destination) = origin
+        .checked_neighbours()
+        .unwrap()
+        .into_iter()
+        .find(|coordinate| {
+            state
+                .map()
+                .get(*coordinate)
+                .is_some_and(|tile| tile.is_traversable())
+                && state.occupants_at(*coordinate).is_empty()
+                && state.control_at(*coordinate)
+                    == Some(TerritorialControl::Controlled(FactionId::SideA))
+        })
+    {
+        state.apply_command(&GameCommand::ReplaceMovementPlan {
+            unit_id: unit,
+            destination,
+        });
+    }
+    let units = state.units.clone();
+    let personnel = state.personnel.clone();
+    let names = state.command_personnel.records.clone();
+    let orders = state.orders.clone();
+    let organic = state.oob.descendant_unit_ids(FormationId::new(140));
+    let result = state
+        .apply_faction_command(
+            FactionId::SideA,
+            &GameCommand::AssignFormation {
+                issuing_faction: FactionId::SideA,
+                formation: FormationId::new(140),
+                parent: FormationId::new(102),
+                expected_membership_revision: state.operational_membership_revision(),
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        result,
+        CommandResult::CommandAssignment(CommandAssignmentResult::Assigned {
+            formation: FormationId::new(140),
+            parent: FormationId::new(102)
+        })
+    );
+    assert_eq!(state.units, units);
+    assert_eq!(state.personnel, personnel);
+    assert_eq!(state.command_personnel.records, names);
+    assert_eq!(state.orders, orders);
+    assert_eq!(
+        state.oob.descendant_unit_ids(FormationId::new(140)),
+        organic
+    );
+    assert_eq!(
+        state
+            .oob
+            .formation(FormationId::new(140))
+            .unwrap()
+            .administrative_parent(),
+        None
+    );
+    assert!(
+        state
+            .independent_hq_alert(FactionId::SideA)
+            .ready
+            .is_empty()
+    );
+    assert_eq!(
+        state
+            .oob
+            .effective_parent(FormationId::new(140), state.clock.elapsed())
+            .unwrap()
+            .id(),
+        FormationId::new(102)
+    );
+}
+
+#[test]
+fn invalid_assignments_are_atomic_and_kept_independent_is_deliberate() {
+    let state = fixture();
+    for (child, parent, expected) in [
+        (140, 140, AssignmentRejection::SelfParent),
+        (140, 202, AssignmentRejection::WrongFaction),
+        (102, 110, AssignmentRejection::Cycle),
+        (140, 101, AssignmentRejection::InvalidEchelon),
+        (
+            140,
+            99999,
+            AssignmentRejection::UnknownFormation(FormationId::new(99999)),
+        ),
+    ] {
+        let mut attempted = state.clone();
+        let result = attempted.assign_personnel_command_formation(
+            FactionId::SideA,
+            FormationId::new(child),
+            FormationId::new(parent),
+            state.operational_membership_revision(),
+        );
+        assert_eq!(result, CommandAssignmentResult::Rejected(expected));
+        assert_eq!(attempted, state);
+    }
+    let mut attempted = state.clone();
+    assert_eq!(
+        attempted.assign_personnel_command_formation(
+            FactionId::SideA,
+            FormationId::new(140),
+            FormationId::new(102),
+            0
+        ),
+        CommandAssignmentResult::Rejected(AssignmentRejection::StaleMembership)
+    );
+    assert_eq!(attempted, state);
+    attempted.keep_personnel_command_independent(FactionId::SideA, FormationId::new(140), true);
+    assert!(
+        attempted
+            .independent_hq_alert(FactionId::SideA)
+            .ready
+            .is_empty()
+    );
+    attempted.keep_personnel_command_independent(FactionId::SideA, FormationId::new(140), false);
+    assert_eq!(
+        attempted.independent_hq_alert(FactionId::SideA).ready,
+        vec![FormationId::new(140)]
+    );
+}
+
+#[test]
+fn skipped_echelon_independent_regiment_assignment_is_legal_and_identity_stable() {
+    let mut state = fixture();
+    let before = state.command_personnel.records.clone();
+    let result = state.assign_personnel_command_formation(
+        FactionId::SideA,
+        FormationId::new(112),
+        FormationId::new(102),
+        state.operational_membership_revision(),
+    );
+    assert!(matches!(result, CommandAssignmentResult::Assigned { .. }));
+    assert_eq!(state.command_personnel.records, before);
+    assert!(!state.formation_kept_independent(FormationId::new(112)));
+    assert_eq!(
+        state.oob.descendant_unit_ids(FormationId::new(112)).len(),
+        3
+    );
+}
+
+#[test]
+fn destroyed_hq_has_no_active_commander_or_alert() {
+    let mut state = fixture();
+    state.defeat_unit(UnitId::new(1590));
+    assert!(
+        state
+            .commanders_for_formation(FormationId::new(140))
+            .is_empty()
+    );
+    assert!(
+        state
+            .independent_hq_alert(FactionId::SideA)
+            .ready
+            .is_empty()
+    );
+    assert_eq!(state.validate_named_commanders(), Ok(()));
+}
+
+#[test]
+fn restore_rebuilds_indexes_without_rerolling_and_rejects_duplicate_slots() {
+    let mut state = fixture();
+    let binding = state.command_personnel.clone();
+    let before = state.clone();
+    state.command_personnel = Default::default();
+    state.restore_named_commanders(binding.clone()).unwrap();
+    assert_eq!(state, before);
+    assert_eq!(
+        state.independent_hq_alert(FactionId::SideA),
+        before.independent_hq_alert(FactionId::SideA)
+    );
+    let mut invalid = binding;
+    let ids = state.command_personnel.indexes.by_container[&UnitId::new(1001)].clone();
+    let first_slot = invalid.records[&ids[0]].personnel_slot;
+    invalid.records.get_mut(&ids[1]).unwrap().personnel_slot = first_slot;
+    assert!(state.restore_named_commanders(invalid).is_err());
+    assert_eq!(state, before);
+    assert_eq!(state.validate_named_commanders(), Ok(()));
+}
+
+#[test]
+fn rank_overrides_apply_to_appointments_without_recomputing_on_casualties() {
+    let mut state = standard_fixture();
+    let mut policy = AppointmentRankPolicy::default();
+    policy.overrides.insert(
+        (
+            FactionId::SideA,
+            FormationKind::BattalionFormation,
+            OfficerBillet::Commander,
+        ),
+        OfficerRank::Major,
+    );
+    state
+        .enable_named_commanders_with_policy(5, policy)
+        .unwrap();
+    assert_eq!(
+        state
+            .commander_for_formation(FormationId::new(10001))
+            .unwrap()
+            .rank,
+        OfficerRank::Major
+    );
+    let current = state
+        .unit_personnel_status(UnitId::new(1001))
+        .unwrap()
+        .actual;
+    state
+        .set_initial_unit_personnel(
+            UnitId::new(1001),
+            PersonnelCounts::new(current.regular / 2, current.ncos, current.officers),
+        )
+        .unwrap();
+    assert_eq!(
+        state
+            .commander_for_formation(FormationId::new(10001))
+            .unwrap()
+            .rank,
+        OfficerRank::Major
+    );
+}
+
+#[test]
+fn assignment_boundary_expiry_and_dead_parent_refresh_cached_alerts() {
+    let mut state = fixture();
+    let mut definition = state.oob.definition().clone();
+    definition
+        .operational_assignments
+        .push(OperationalAssignment {
+            assignment_id: 999,
+            assignee: FormationId::new(140),
+            operational_parent: FormationId::new(102),
+            effective_tick: SimTick::ZERO,
+            expiry_tick: Some(SimTick::new(1)),
+            sequence: 999,
+        });
+    state.install_order_of_battle(definition).unwrap();
+    assert_eq!(state.independent_hq_counts(FactionId::SideA), (0, 0));
+    state.advance_one_tick();
+    assert_eq!(state.independent_hq_counts(FactionId::SideA), (0, 0));
+    state.advance_one_tick();
+    assert_eq!(state.independent_hq_counts(FactionId::SideA), (1, 0));
+    state.defeat_unit(UnitId::new(1091));
+    assert_eq!(state.independent_hq_counts(FactionId::SideA), (0, 1));
+    assert_eq!(
+        state.independent_hq_alert(FactionId::SideA).no_legal_parent,
+        vec![FormationId::new(140)]
+    );
+}
+
+#[test]
+fn existing_capacity_future_attachment_and_temporary_group_constraints_apply() {
+    let mut state = fixture();
+    let mut definition = state.oob.definition().clone();
+    definition.policy.division_max_manoeuvre_formations = 3;
+    state.install_order_of_battle(definition).unwrap();
+    assert_eq!(
+        state.assign_personnel_command_formation(
+            FactionId::SideA,
+            FormationId::new(112),
+            FormationId::new(110),
+            state.operational_membership_revision()
+        ),
+        CommandAssignmentResult::Rejected(AssignmentRejection::CapacityReached)
+    );
+    let mut definition = state.oob.definition().clone();
+    definition
+        .operational_assignments
+        .push(OperationalAssignment {
+            assignment_id: 998,
+            assignee: FormationId::new(140),
+            operational_parent: FormationId::new(102),
+            effective_tick: SimTick::new(10),
+            expiry_tick: None,
+            sequence: 998,
+        });
+    state.install_order_of_battle(definition).unwrap();
+    assert_eq!(
+        state.assign_personnel_command_formation(
+            FactionId::SideA,
+            FormationId::new(140),
+            FormationId::new(102),
+            state.operational_membership_revision()
+        ),
+        CommandAssignmentResult::Rejected(AssignmentRejection::FutureAssignment)
+    );
+    let request = crate::BattleGroupRequest {
+        issuing_faction: FactionId::SideA,
+        action: crate::BattleGroupAction::Create {
+            host: FormationId::new(112),
+            name: "Personnel identity group".into(),
+            loan_units: vec![UnitId::new(1001)],
+            duration_ticks: Some(8),
+        },
+    };
+    let preview = state.preview_battle_group(&request).unwrap();
+    let names = state.command_personnel.records.clone();
+    let personnel = state.personnel.clone();
+    let result = state
+        .apply_faction_command(
+            FactionId::SideA,
+            &GameCommand::ApplyBattleGroup {
+                approved_handoffs: preview.required_handoffs.clone(),
+                preview: Box::new(preview),
+            },
+        )
+        .unwrap();
+    assert!(matches!(
+        result,
+        CommandResult::BattleGroup(crate::BattleGroupCommandResult::Created { .. })
+    ));
+    assert_eq!(state.command_personnel.records, names);
+    assert_eq!(state.personnel, personnel);
+    let loans = state
+        .battle_group_for_host(FormationId::new(112))
+        .unwrap()
+        .loans
+        .clone();
+    let other_request = crate::BattleGroupRequest {
+        issuing_faction: FactionId::SideA,
+        action: crate::BattleGroupAction::Create {
+            host: FormationId::new(115),
+            name: "Other temporary host".into(),
+            loan_units: vec![],
+            duration_ticks: None,
+        },
+    };
+    let preview = state.preview_battle_group(&other_request).unwrap();
+    state
+        .apply_faction_command(
+            FactionId::SideA,
+            &GameCommand::ApplyBattleGroup {
+                approved_handoffs: preview.required_handoffs.clone(),
+                preview: Box::new(preview),
+            },
+        )
+        .unwrap();
+    let before_nested = state.clone();
+    assert_eq!(
+        state.assign_personnel_command_formation(
+            FactionId::SideA,
+            FormationId::new(112),
+            FormationId::new(115),
+            state.operational_membership_revision()
+        ),
+        CommandAssignmentResult::Rejected(AssignmentRejection::BattleGroupConflict)
+    );
+    assert_eq!(state, before_nested);
+    assert_eq!(
+        state.assign_personnel_command_formation(
+            FactionId::SideA,
+            FormationId::new(112),
+            FormationId::new(102),
+            state.operational_membership_revision()
+        ),
+        CommandAssignmentResult::Assigned {
+            formation: FormationId::new(112),
+            parent: FormationId::new(102)
+        }
+    );
+    assert_eq!(
+        state
+            .battle_group_for_host(FormationId::new(112))
+            .unwrap()
+            .loans,
+        loans
+    );
+    assert_eq!(state.command_personnel.records, names);
+    assert_eq!(state.personnel, personnel);
+    state.advance_ticks(8);
+    assert!(state.battle_group_for_host(FormationId::new(112)).is_none());
+    assert_eq!(
+        state
+            .oob
+            .effective_parent(FormationId::new(10001), state.clock.elapsed())
+            .unwrap()
+            .id(),
+        FormationId::new(111)
+    );
+    assert_eq!(
+        state
+            .oob
+            .effective_parent(FormationId::new(112), state.clock.elapsed())
+            .unwrap()
+            .id(),
+        FormationId::new(102)
+    );
+    assert_eq!(state.validate_named_commanders(), Ok(()));
+}
+
+#[test]
+fn runtime_corps_starts_with_no_free_staff_and_names_arrive_only_after_officers() {
+    let mut state = fixture();
+    let initial = state.personnel_state().ledger().initial;
+    let named_count = state.command_personnel.records.len();
+    let result = state
+        .apply_faction_command(
+            FactionId::SideA,
+            &GameCommand::CreateCorps {
+                issuing_faction: FactionId::SideA,
+                subordinate_formations: vec![FormationId::new(140), FormationId::new(115)],
+            },
+        )
+        .unwrap();
+    let CommandResult::CorpsCreation(CorpsCreationResult::Created {
+        corps_id,
+        headquarters_unit,
+        ..
+    }) = result
+    else {
+        panic!("unexpected Corps result {result:?}")
+    };
+    assert_eq!(
+        state
+            .unit_personnel_status(headquarters_unit)
+            .unwrap()
+            .actual
+            .total(),
+        0
+    );
+    assert!(state.commanders_for_formation(corps_id).is_empty());
+    assert_eq!(state.command_personnel.records.len(), named_count);
+    assert_eq!(state.personnel_state().ledger().initial, initial);
+    for _ in 0..120 {
+        state.advance_one_tick();
+        if state
+            .unit_personnel_status(headquarters_unit)
+            .unwrap()
+            .actual
+            .officers
+            > 0
+        {
+            break;
+        }
+    }
+    let staff = state
+        .unit_personnel_status(headquarters_unit)
+        .unwrap()
+        .actual
+        .officers;
+    assert!(
+        staff > 0,
+        "configured existing supply must deliver an officer to the new HQ"
+    );
+    assert_eq!(
+        state.commanders_for_formation(corps_id).len(),
+        staff.min(2) as usize
+    );
+    assert_eq!(state.validate_named_commanders(), Ok(()));
+    assert_eq!(state.validate_personnel(), Ok(()));
+}
+
+#[test]
+fn logical_regiment_refills_vacancies_from_next_live_container_after_destruction() {
+    let mut state = standard_fixture();
+    state.enable_named_commanders(481).unwrap();
+    let regiment = FormationId::new(111);
+    let original_names = state
+        .commanders_for_formation(regiment)
+        .iter()
+        .map(|officer| officer.id)
+        .collect::<Vec<_>>();
+    let surviving_battalion_names = state
+        .commanders_for_formation(FormationId::new(10002))
+        .into_iter()
+        .cloned()
+        .collect::<Vec<_>>();
+    let reserves = state.personnel.reserves;
+    assert_eq!(
+        state.formation_officer_container(regiment),
+        Some(UnitId::new(1001))
+    );
+    state.defeat_unit(UnitId::new(1001));
+    assert_eq!(
+        state.formation_officer_container(regiment),
+        Some(UnitId::new(1002))
+    );
+    assert_eq!(state.commanders_for_formation(regiment).len(), 2);
+    assert!(
+        original_names
+            .iter()
+            .all(|id| state.command_personnel.records[id].status == OfficerStatus::Lost)
+    );
+    assert!(
+        state
+            .commanders_for_formation(regiment)
+            .iter()
+            .all(|officer| officer.container == UnitId::new(1002))
+    );
+    assert_eq!(
+        state
+            .commanders_for_formation(FormationId::new(10002))
+            .into_iter()
+            .cloned()
+            .collect::<Vec<_>>(),
+        surviving_battalion_names
+    );
+    assert_eq!(state.personnel.reserves, reserves);
+    assert_eq!(state.validate_named_commanders(), Ok(()));
+    assert_eq!(state.validate_personnel(), Ok(()));
+    let snapshot = crate::FrozenSimulation::capture(&state).unwrap();
+    let restored = snapshot.restore(state.map().clone()).unwrap();
+    assert_eq!(restored.command_personnel, state.command_personnel);
+    assert_eq!(
+        restored.formation_officer_container(regiment),
+        Some(UnitId::new(1002))
+    );
+    state.defeat_unit(UnitId::new(1002));
+    assert_eq!(
+        state.formation_officer_container(regiment),
+        Some(UnitId::new(1003))
+    );
+    state.defeat_unit(UnitId::new(1003));
+    assert_eq!(state.formation_officer_container(regiment), None);
+    assert!(state.commanders_for_formation(regiment).is_empty());
+    assert_eq!(state.personnel.reserves, reserves);
+    assert_eq!(state.validate_named_commanders(), Ok(()));
+    assert_eq!(state.validate_personnel(), Ok(()));
+}
+
+#[test]
+fn destroying_already_officer_empty_logical_container_still_rebinds() {
+    let mut state = standard_fixture();
+    state.enable_named_commanders(482).unwrap();
+    let actual = state
+        .unit_personnel_status(UnitId::new(1001))
+        .unwrap()
+        .actual;
+    state
+        .set_initial_unit_personnel(
+            UnitId::new(1001),
+            PersonnelCounts::new(actual.regular, actual.ncos, 0),
+        )
+        .unwrap();
+    assert!(
+        state
+            .commanders_for_formation(FormationId::new(111))
+            .is_empty()
+    );
+    state.defeat_unit(UnitId::new(1001));
+    assert_eq!(
+        state.formation_officer_container(FormationId::new(111)),
+        Some(UnitId::new(1002))
+    );
+    assert_eq!(
+        state.commanders_for_formation(FormationId::new(111)).len(),
+        2
+    );
+    assert_eq!(state.validate_named_commanders(), Ok(()));
+    assert_eq!(state.validate_personnel(), Ok(()));
+}
+
+#[test]
+fn rebound_vacancies_use_same_physical_first_order_after_save_resume() {
+    let mut state = standard_fixture();
+    state.enable_named_commanders(483).unwrap();
+    for id in [1001, 1002] {
+        let unit = UnitId::new(id);
+        let actual = state.unit_personnel_status(unit).unwrap().actual;
+        state
+            .set_initial_unit_personnel(unit, PersonnelCounts::new(actual.regular, actual.ncos, 0))
+            .unwrap();
+    }
+    state.defeat_unit(UnitId::new(1001));
+    assert!(
+        state
+            .commanders_for_formation(FormationId::new(111))
+            .is_empty()
+    );
+    let mut restored = crate::FrozenSimulation::capture(&state)
+        .unwrap()
+        .restore(state.map().clone())
+        .unwrap();
+    assert_eq!(
+        state.advance_one_tick_detailed(),
+        restored.advance_one_tick_detailed()
+    );
+    assert_eq!(
+        crate::FrozenSimulation::capture(&state)
+            .unwrap()
+            .canonical_bytes()
+            .unwrap(),
+        crate::FrozenSimulation::capture(&restored)
+            .unwrap()
+            .canonical_bytes()
+            .unwrap()
+    );
+    assert_eq!(
+        state
+            .commanders_for_formation(FormationId::new(10002))
+            .len(),
+        2
+    );
+    assert_eq!(
+        state.commanders_for_formation(FormationId::new(111)).len(),
+        2
+    );
+}

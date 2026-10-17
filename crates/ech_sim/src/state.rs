@@ -17,6 +17,8 @@ mod offensive_reserves;
 mod offensive_safety;
 mod operational_diagnostics;
 mod persistence;
+mod personnel;
+mod personnel_command;
 mod physical_frontage;
 mod relocation;
 mod reserve_formations;
@@ -551,6 +553,10 @@ impl Error for UnitPlacementError {}
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct GameState {
     #[serde(skip)]
+    pub(crate) personnel: crate::PersonnelState,
+    #[serde(skip)]
+    pub(crate) command_personnel: crate::CommandPersonnelState,
+    #[serde(skip)]
     pub(crate) battle_groups: crate::BattleGroups,
     // Opt-in authority is carried in a separate envelope so legacy encodings
     // retain their exact field layout.
@@ -741,6 +747,8 @@ impl GameState {
     pub fn new_at_epoch(map: MicroHexMap, epoch: SimEpoch) -> Self {
         let control = crate::control::neutral_control(&map);
         Self {
+            command_personnel: Default::default(),
+            personnel: Default::default(),
             logistics_commander: None,
             battle_groups: crate::BattleGroups::default(),
             supply: Default::default(),
@@ -1052,6 +1060,7 @@ impl GameState {
                 self.refresh_operational_summaries();
             }
         }
+        self.refresh_personnel_command_indexes();
         Ok(())
     }
 
@@ -1132,6 +1141,7 @@ impl GameState {
             self.refresh_recovery_candidate(unit_id);
         }
         changed_units.extend(self.process_supply());
+        changed_units.extend(self.process_personnel_replacements());
         self.record_logistics_supply_completed_tick();
         changed_units.extend(self.process_organisation_recovery());
         relocation_changes.extend(self.refresh_formation_relocations());
@@ -1205,7 +1215,8 @@ impl GameState {
         Ok(())
     }
 
-    fn insert_validated_unit(&mut self, unit: Unit) {
+    fn insert_validated_unit(&mut self, mut unit: Unit) {
+        self.insert_personnel_container(&mut unit);
         self.supply.insert_unit(&unit, false);
         let id = unit.id();
         let coordinate = unit.position();
@@ -1216,6 +1227,7 @@ impl GameState {
         self.occupancy_revision = self.occupancy_revision.saturating_add(1);
         self.contact.add_influence(coordinate, unit.faction());
         self.units.insert(id, unit);
+        self.refresh_personnel_summary_cache(&[id]);
         if self.next_unit_id.is_some_and(|next| id >= next) {
             self.next_unit_id = id.value().checked_add(1).map(UnitId::new);
         }
@@ -1558,7 +1570,7 @@ impl GameState {
                 required: crate::Organisation::new(1),
             });
         }
-        if unit.strength().value() == 0 {
+        if unit.strength().value() == 0 || !unit.has_fighting_personnel() {
             return Err(AttackUnitFailureReason::Defeated);
         }
         if let Some(combat_id) = self.engagements.get(&unit_id).copied() {
@@ -1793,10 +1805,54 @@ impl GameState {
             ));
         }
         match command {
+            GameCommand::AssignFormation {
+                issuing_faction,
+                formation,
+                parent,
+                expected_membership_revision,
+            } => CommandResult::CommandAssignment(self.assign_personnel_command_formation(
+                *issuing_faction,
+                *formation,
+                *parent,
+                *expected_membership_revision,
+            )),
+            GameCommand::KeepFormationIndependent {
+                issuing_faction,
+                formation,
+                keep,
+            } => CommandResult::CommandAssignment(self.keep_personnel_command_independent(
+                *issuing_faction,
+                *formation,
+                *keep,
+            )),
             GameCommand::ApplyBattleGroup {
                 preview,
                 approved_handoffs,
             } => CommandResult::BattleGroup(self.admit_battle_group(preview, approved_handoffs)),
+            GameCommand::ConvertPersonnel {
+                issuing_faction,
+                category,
+                quantity,
+            } => CommandResult::Personnel(self.admit_personnel_conversion(
+                *issuing_faction,
+                *category,
+                *quantity,
+            )),
+            GameCommand::SetAutomaticPersonnelConversion {
+                issuing_faction,
+                enabled,
+            } => CommandResult::Personnel(
+                self.admit_automatic_personnel_conversion(*issuing_faction, *enabled),
+            ),
+            GameCommand::SetUnitReplacementsEnabled {
+                issuing_faction,
+                unit_id,
+                enabled,
+            } => CommandResult::Personnel(self.admit_unit_replacements(
+                *issuing_faction,
+                *unit_id,
+                *enabled,
+            )),
             GameCommand::SetFrontLineObjective { preview } => {
                 CommandResult::FrontLineObjective(self.admit_frontline_objective(preview))
             }
@@ -2423,6 +2479,7 @@ impl GameState {
             self.oob.operational_revision_at(current_tick);
         self.mark_all_front_lines_pending(FrontLineReconcileRequest::membership());
 
+        self.refresh_personnel_command_indexes();
         CorpsCreationResult::Created {
             corps_id,
             headquarters_unit,
@@ -4152,6 +4209,7 @@ impl GameState {
             self.operational_membership_revision =
                 self.operational_membership_revision.saturating_add(1);
             self.mark_all_front_lines_pending(FrontLineReconcileRequest::membership());
+            self.refresh_personnel_command_indexes();
         }
     }
 
@@ -7341,6 +7399,10 @@ impl GameState {
                             .then_some(unit.position()),
                     )
                 });
+            self.apply_personnel_combat_losses(
+                unit_id,
+                strength_loss.min(u32::from(u16::MAX)) as u16,
+            );
             if let Some(position) = readiness_position {
                 // A nearby unassigned attacker can stop providing cohesion at
                 // its origin while fighting a target outside the lane's shell.
@@ -7591,6 +7653,7 @@ impl GameState {
         if let Some(unit) = self.units.get_mut(&unit_id) {
             unit.mark_defeated();
         }
+        self.remove_defeated_personnel(unit_id);
         if let Some(order_id) = self.front_line_assignment_by_unit.get(&unit_id).copied() {
             self.remove_unit_from_front_line(order_id, unit_id);
         }
@@ -7602,6 +7665,7 @@ impl GameState {
             self.pending_headquarters_positioning.remove(&formation_id);
             self.headquarters_retry_regions.remove(&formation_id);
             self.headquarters_manual_preferences.remove(&formation_id);
+            self.refresh_personnel_command_indexes();
         }
         if represented_before {
             self.note_manoeuvre_roster_change(unit_id);
@@ -7787,6 +7851,11 @@ impl GameState {
             } else {
                 amount
             };
+            let amount = crate::supply::apply_supply_modifier(
+                u32::from(amount),
+                unit.staffing_recovery_basis_points(),
+            )
+            .min(u32::from(u16::MAX)) as u16;
             let threshold = crate::recovery::threshold(
                 unit.maximum_organisation().value(),
                 self.recovery_rules.reactivation_threshold,
@@ -8319,6 +8388,7 @@ fn unit_represents_manoeuvre_strength(unit: &Unit) -> bool {
         && unit.may_initiate_combat()
         && unit.disposition() != UnitDisposition::Defeated
         && unit.strength().value() > 0
+        && unit.has_fighting_personnel()
 }
 
 fn next_u32_after(values: impl IntoIterator<Item = u32>) -> Option<u32> {
@@ -8372,9 +8442,15 @@ fn aggregate_combat_value(
             } else {
                 profile.defence()
             };
-            u32::from(base)
-                .saturating_mul(u32::from(unit.strength().value()))
-                .div_ceil(u32::from(unit.maximum_strength().value()).max(1))
+            if let Some(factor) = unit.combat_staffing_basis_points() {
+                u32::from(base)
+                    .saturating_mul(u32::from(factor))
+                    .div_ceil(10_000)
+            } else {
+                u32::from(base)
+                    .saturating_mul(u32::from(unit.strength().value()))
+                    .div_ceil(u32::from(unit.maximum_strength().value()).max(1))
+            }
         })
         .sum()
 }

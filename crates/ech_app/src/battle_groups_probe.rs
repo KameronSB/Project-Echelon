@@ -1,6 +1,7 @@
 //! Opt-in rendered framework evidence. No OS input and no authoritative writes.
 use std::{fs, path::PathBuf, time::Instant};
 
+use crate::ui_button::UiInteraction as Interaction;
 use bevy::{
     ecs::system::RunSystemOnce,
     prelude::*,

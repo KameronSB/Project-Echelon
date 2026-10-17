@@ -21,6 +21,8 @@ pub const SUPPLY_SAVE_FORMAT_VERSION: u32 = 3;
 pub const LOGISTICS_SAVE_FORMAT_VERSION: u32 = 4;
 /// Temporary battle-group authority. Pristine sessions retain their v1-v4 bytes.
 pub const BATTLE_GROUP_SAVE_FORMAT_VERSION: u32 = 5;
+/// Opt-in typed staffing and named command authority; legacy payloads are unchanged.
+pub const PERSONNEL_SAVE_FORMAT_VERSION: u32 = 6;
 const MAGIC: &[u8; 8] = b"ECHSAVE1";
 const HEADER_BYTES: usize = 8 + 4 + 8 + 32;
 
@@ -82,7 +84,28 @@ pub struct FrozenSimulation {
     logistics_binding: Option<crate::LogisticsCommanderState>,
     #[serde(skip)]
     battle_group_binding: Option<crate::BattleGroups>,
+    #[serde(skip)]
+    personnel_binding: Option<PersonnelSaveBinding>,
 }
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+struct PersonnelSaveBinding {
+    personnel: crate::PersonnelState,
+    command: crate::CommandPersonnelState,
+}
+
+type PersonnelSavePayload = (
+    SaveMetadata,
+    FrozenSimulation,
+    Option<RiverSaveBinding>,
+    Option<crate::SupplyState>,
+    Option<crate::LogisticsCommanderState>,
+    Option<crate::BattleGroups>,
+    PersonnelSaveBinding,
+);
+
+#[cfg(test)]
+mod personnel_tests;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 struct RiverSaveBinding {
@@ -102,6 +125,8 @@ impl FrozenSimulation {
                 state.supply_state(),
                 &state.logistics_commander,
                 &state.battle_groups,
+                &state.personnel,
+                &state.command_personnel,
             ))
             .map_err(codec_error)?
             > MAX_SAVE_BYTES.saturating_sub(2048) as u64
@@ -123,6 +148,10 @@ impl FrozenSimulation {
             logistics_binding: state.logistics_commander.clone(),
             battle_group_binding: (!state.battle_groups.is_pristine())
                 .then(|| state.battle_groups.clone()),
+            personnel_binding: state.personnel.enabled().then(|| PersonnelSaveBinding {
+                personnel: state.personnel.clone(),
+                command: state.command_personnel.clone(),
+            }),
         })
     }
 
@@ -239,6 +268,14 @@ impl FrozenSimulation {
                 .restore_logistics_commander(logistics)
                 .map_err(SaveError::InvalidState)?;
         }
+        if let Some(binding) = self.personnel_binding {
+            self.state
+                .restore_personnel(binding.personnel)
+                .map_err(SaveError::InvalidState)?;
+            self.state
+                .restore_named_commanders(binding.command)
+                .map_err(SaveError::InvalidState)?;
+        }
         self.state.validate_persistence()?;
         Ok(self.state)
     }
@@ -246,6 +283,21 @@ impl FrozenSimulation {
     /// Validates map-independent bounds and structural relationships. Restore
     /// additionally validates immutable-map presence, occupancy and ownership.
     pub fn validate(&self) -> Result<(), SaveError> {
+        if let Some(binding) = &self.personnel_binding {
+            binding
+                .personnel
+                .validate_bounds()
+                .map_err(SaveError::InvalidState)?;
+            if !binding.personnel.enabled() {
+                return Err(SaveError::InvalidState(
+                    "disabled personnel must use the legacy save envelope".into(),
+                ));
+            }
+            binding
+                .command
+                .validate_bounds()
+                .map_err(SaveError::InvalidState)?;
+        }
         if let Some(groups) = &self.battle_group_binding {
             groups
                 .validate_bounds(self.state.clock().elapsed())
@@ -313,7 +365,18 @@ impl FrozenSimulation {
 
     /// Deterministic authority-only encoding suitable for continuation evidence.
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, SaveError> {
-        if let Some(groups) = &self.battle_group_binding {
+        if let Some(personnel) = &self.personnel_binding {
+            codec()
+                .serialize(&(
+                    self,
+                    &self.river_binding,
+                    &self.supply_binding,
+                    &self.logistics_binding,
+                    &self.battle_group_binding,
+                    personnel,
+                ))
+                .map_err(codec_error)
+        } else if let Some(groups) = &self.battle_group_binding {
             codec()
                 .serialize(&(
                     self,
@@ -393,7 +456,22 @@ pub fn encode_save(
     if metadata.map_fingerprint != snapshot.map_fingerprint {
         return Err(SaveError::MapMismatch);
     }
-    let (version, payload) = if let Some(groups) = &snapshot.battle_group_binding {
+    let (version, payload) = if let Some(personnel) = &snapshot.personnel_binding {
+        (
+            PERSONNEL_SAVE_FORMAT_VERSION,
+            codec()
+                .serialize(&(
+                    metadata,
+                    snapshot,
+                    &snapshot.river_binding,
+                    &snapshot.supply_binding,
+                    &snapshot.logistics_binding,
+                    &snapshot.battle_group_binding,
+                    personnel,
+                ))
+                .map_err(codec_error)?,
+        )
+    } else if let Some(groups) = &snapshot.battle_group_binding {
         (
             BATTLE_GROUP_SAVE_FORMAT_VERSION,
             codec()
@@ -475,6 +553,7 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
         SUPPLY_SAVE_FORMAT_VERSION,
         LOGISTICS_SAVE_FORMAT_VERSION,
         BATTLE_GROUP_SAVE_FORMAT_VERSION,
+        PERSONNEL_SAVE_FORMAT_VERSION,
     ]
     .contains(&version)
     {
@@ -492,7 +571,21 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
     if blake3::hash(payload).as_bytes().as_slice() != &bytes[20..HEADER_BYTES] {
         return Err(SaveError::IntegrityMismatch);
     }
-    let (metadata, snapshot, canonical) = if version == BATTLE_GROUP_SAVE_FORMAT_VERSION {
+    let (metadata, snapshot, canonical) = if version == PERSONNEL_SAVE_FORMAT_VERSION {
+        let (metadata, mut snapshot, rivers, supply, logistics, groups, personnel): PersonnelSavePayload =
+            codec().deserialize(payload).map_err(codec_error)?;
+        let canonical = codec()
+            .serialize(&(
+                &metadata, &snapshot, &rivers, &supply, &logistics, &groups, &personnel,
+            ))
+            .map_err(codec_error)?;
+        snapshot.river_binding = rivers;
+        snapshot.supply_binding = supply;
+        snapshot.logistics_binding = logistics;
+        snapshot.battle_group_binding = groups;
+        snapshot.personnel_binding = Some(personnel);
+        (metadata, snapshot, canonical)
+    } else if version == BATTLE_GROUP_SAVE_FORMAT_VERSION {
         let (metadata, mut snapshot, rivers, supply, logistics, groups): (
             SaveMetadata,
             FrozenSimulation,

@@ -16,6 +16,8 @@ pub use cohesion::{
     PhysicalFrontagePosition, PhysicalFrontageReason,
 };
 mod combat;
+mod commanders;
+pub use commanders::*;
 mod command_authority;
 pub use command_authority::*;
 mod contact;
@@ -51,6 +53,8 @@ mod operational_command;
 pub use operational_command::*;
 mod persistence;
 pub use persistence::*;
+mod personnel;
+pub use personnel::*;
 mod playable_encounter;
 pub use playable_encounter::*;
 mod v3_playable;
@@ -61,7 +65,9 @@ mod orders;
 mod recovery;
 mod relocation;
 pub use relocation::*;
+mod personnel_command_demo;
 mod scenario;
+pub use personnel_command_demo::*;
 mod state;
 mod supply;
 mod unit;

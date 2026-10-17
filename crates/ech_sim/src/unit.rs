@@ -156,6 +156,11 @@ pub struct Unit {
     organisation: Organisation,
     maximum_organisation: Organisation,
     disposition: UnitDisposition,
+    // Derived from the opt-in personnel binding; legacy Unit bytes stay exact.
+    #[serde(skip)]
+    staffing_combat_basis_points: Option<u16>,
+    #[serde(skip)]
+    staffing_recovery_basis_points: Option<u16>,
 }
 
 impl Unit {
@@ -206,6 +211,8 @@ impl Unit {
             organisation: profile.maximum_organisation(),
             maximum_organisation: profile.maximum_organisation(),
             disposition: UnitDisposition::Active,
+            staffing_combat_basis_points: None,
+            staffing_recovery_basis_points: None,
         }
     }
 
@@ -293,6 +300,7 @@ impl Unit {
             && self.combat_profile().may_initiate()
             && self.organisation.value() > 0
             && self.strength.value() > 0
+            && self.has_fighting_personnel()
     }
 
     /// Whether this unit has the provisional intrinsic capability to claim
@@ -320,6 +328,38 @@ impl Unit {
     /// must never directly mutate a unit coordinate.
     pub(crate) fn set_position(&mut self, position: MicroHexCoord) {
         self.position = position;
+    }
+
+    /// Staffing is the sole manpower power factor in personnel-enabled sessions.
+    /// Legacy sessions continue to scale the original Strength proxy.
+    #[must_use]
+    pub fn combat_staffing_basis_points(&self) -> Option<u16> {
+        self.staffing_combat_basis_points
+    }
+
+    #[must_use]
+    pub fn has_fighting_personnel(&self) -> bool {
+        self.staffing_combat_basis_points != Some(0)
+    }
+
+    pub(crate) fn staffing_recovery_basis_points(&self) -> u16 {
+        self.staffing_recovery_basis_points.unwrap_or(10_000)
+    }
+
+    pub(crate) fn set_personnel_derived_state(
+        &mut self,
+        actual_total: u64,
+        authorised_total: u64,
+        combat_basis_points: u16,
+        recovery_basis_points: u16,
+    ) {
+        self.strength = Strength::new(
+            (actual_total.saturating_mul(u64::from(self.maximum_strength.value()))
+                / authorised_total.max(1))
+            .min(u64::from(self.maximum_strength.value())) as u16,
+        );
+        self.staffing_combat_basis_points = Some(combat_basis_points);
+        self.staffing_recovery_basis_points = Some(recovery_basis_points);
     }
 
     pub(crate) fn apply_combat_losses(&mut self, organisation: u16, strength: u16) {

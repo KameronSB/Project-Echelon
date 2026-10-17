@@ -42,6 +42,7 @@ impl GameState {
             .summaries
             .retain(|id, _| self.oob.formation(*id).is_some());
         self.command.graph_revision = Some(self.operational_membership_revision);
+        self.refresh_personnel_summary_cache(&[]);
     }
 
     pub(super) fn note_command_unit_changes(&mut self, units: &[UnitId]) {

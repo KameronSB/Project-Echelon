@@ -206,6 +206,33 @@ pub enum GameCommand {
         preview: Box<crate::BattleGroupPreview>,
         approved_handoffs: Vec<crate::BattleGroupHandoff>,
     },
+    /// Lossless conversion into exactly one trained reserve category.
+    ConvertPersonnel {
+        issuing_faction: FactionId,
+        category: crate::PersonnelCategory,
+        quantity: u64,
+    },
+    SetAutomaticPersonnelConversion {
+        issuing_faction: FactionId,
+        enabled: bool,
+    },
+    SetUnitReplacementsEnabled {
+        issuing_faction: FactionId,
+        unit_id: UnitId,
+        enabled: bool,
+    },
+    /// Operational attachment preserves administrative ancestry and identities.
+    AssignFormation {
+        issuing_faction: FactionId,
+        formation: FormationId,
+        parent: FormationId,
+        expected_membership_revision: u64,
+    },
+    KeepFormationIndependent {
+        issuing_faction: FactionId,
+        formation: FormationId,
+        keep: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -340,6 +367,8 @@ pub enum CommandResult {
     CorpsCreation(CorpsCreationResult),
     FrontLineOrder(FrontLineCommandResult),
     BattleGroup(crate::BattleGroupCommandResult),
+    Personnel(crate::PersonnelCommandResult),
+    CommandAssignment(crate::CommandAssignmentResult),
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]

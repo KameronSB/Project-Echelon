@@ -168,7 +168,7 @@ mod tests {
         );
         let valid = encode_save(&metadata(&state), &snapshot).unwrap();
         let mut bytes = valid.clone();
-        let unsupported = crate::BATTLE_GROUP_SAVE_FORMAT_VERSION + 1;
+        let unsupported = crate::PERSONNEL_SAVE_FORMAT_VERSION + 1;
         bytes[8..12].copy_from_slice(&unsupported.to_le_bytes());
         assert!(matches!(
             decode_save(&bytes),
@@ -544,6 +544,8 @@ impl GameState {
 
     pub(crate) fn validate_persistence(&self) -> Result<(), SaveError> {
         self.validate_persistence_bounds()?;
+        self.validate_personnel().map_err(invalid)?;
+        self.validate_named_commanders().map_err(invalid)?;
         self.validate_battle_groups().map_err(invalid)?;
         if let Some(config) = self.supply_config() {
             config.validate_map(&self.map).map_err(invalid)?;
@@ -1515,6 +1517,8 @@ impl GameState {
     }
     pub(crate) fn freeze_persistence_state(&self) -> Self {
         Self {
+            personnel: Default::default(),
+            command_personnel: Default::default(),
             battle_groups: Default::default(),
             logistics_commander: None,
             frontline_objectives: self.frontline_objectives.clone(),

@@ -1,0 +1,1034 @@
+//! Named officer appointments and narrow physical-HQ command assignments.
+use super::*;
+use crate::{
+    AppointmentRankPolicy, CommandAssignmentRejection as AssignmentRejection,
+    CommandAssignmentResult, CommandPersonnelState, IndependentHqAlert, MAX_NAMED_OFFICER_RECORDS,
+    OfficerBillet, OfficerBirthDate, OfficerId, OfficerRecord, OfficerStatus, OobStructuralPolicy,
+};
+
+impl GameState {
+    /// Enables deterministic identities after finite personnel staffing exists.
+    /// Names occupy existing local officer slots; this never withdraws reserves.
+    pub fn enable_named_commanders(&mut self, seed: u64) -> Result<(), String> {
+        self.enable_named_commanders_with_policy(seed, AppointmentRankPolicy::default())
+    }
+
+    pub fn enable_named_commanders_with_policy(
+        &mut self,
+        seed: u64,
+        ranks: AppointmentRankPolicy,
+    ) -> Result<(), String> {
+        if self.command_personnel.enabled {
+            return Err("named commanders are already enabled".into());
+        }
+        if !self.personnel.enabled()
+            || self
+                .units
+                .keys()
+                .any(|id| self.unit_personnel_status(*id).is_none())
+        {
+            return Err("enable personnel staffing before named commanders".into());
+        }
+        if self.clock.elapsed() != SimTick::ZERO {
+            return Err("named commanders must be authored before the first scenario tick".into());
+        }
+        if ranks.overrides.len() > 128 {
+            return Err("too many named officer appointment rank overrides".into());
+        }
+        self.command_personnel = CommandPersonnelState {
+            enabled: true,
+            seed,
+            next_id: Some(1),
+            ranks,
+            revision: 1,
+            ..Default::default()
+        };
+        self.refresh_personnel_command_indexes();
+        let units = self.units.keys().copied().collect::<Vec<_>>();
+        self.reconcile_personnel_commanders(&units);
+        self.validate_named_commanders()
+    }
+
+    #[must_use]
+    pub fn named_commanders_enabled(&self) -> bool {
+        self.command_personnel.enabled
+    }
+
+    #[must_use]
+    pub fn command_personnel_state(&self) -> &CommandPersonnelState {
+        &self.command_personnel
+    }
+
+    #[must_use]
+    pub fn command_personnel_revision(&self) -> u64 {
+        self.command_personnel.revision
+    }
+
+    /// At most two active appointments for a displayed formation.
+    #[must_use]
+    pub fn commanders_for_formation(&self, formation: FormationId) -> Vec<&OfficerRecord> {
+        let mut officers = self
+            .command_personnel
+            .indexes
+            .by_formation
+            .get(&formation)
+            .into_iter()
+            .flatten()
+            .filter_map(|id| self.command_personnel.records.get(id))
+            .filter(|record| record.status == OfficerStatus::Active)
+            .collect::<Vec<_>>();
+        officers.sort_by_key(|record| (record.billet, record.id));
+        officers
+    }
+
+    #[must_use]
+    pub fn commander_for_formation(&self, formation: FormationId) -> Option<&OfficerRecord> {
+        self.command_personnel
+            .indexes
+            .by_formation
+            .get(&formation)
+            .into_iter()
+            .flatten()
+            .filter_map(|id| self.command_personnel.records.get(id))
+            .find(|record| {
+                record.status == OfficerStatus::Active && record.billet == OfficerBillet::Commander
+            })
+    }
+
+    /// Real accounting container used by logical-formation appointment rows.
+    #[must_use]
+    pub fn formation_officer_container(&self, formation: FormationId) -> Option<UnitId> {
+        self.command_personnel
+            .indexes
+            .containers
+            .get(&formation)
+            .copied()
+    }
+
+    /// Pure index rebuild: no new identity, appointment, casualty or solver work.
+    pub(crate) fn refresh_personnel_command_indexes(&mut self) {
+        if !self.command_personnel.enabled {
+            return;
+        }
+        self.command_personnel.indexes = Default::default();
+        let mut representatives = BTreeMap::<FormationId, UnitId>::new();
+        let mut stack = self
+            .oob
+            .roots()
+            .map(|record| (record.id(), false))
+            .collect::<Vec<_>>();
+        while let Some((id, visited)) = stack.pop() {
+            let Some(record) = self.oob.formation(id) else {
+                continue;
+            };
+            if !visited {
+                stack.push((id, true));
+                stack.extend(self.oob.children(id).map(|child| (child.id(), false)));
+                continue;
+            }
+            let container = record
+                .unit()
+                .or(record.hq_unit())
+                .or_else(|| {
+                    self.oob
+                        .command_node_formation(id)
+                        .and_then(FormationRecord::hq_unit)
+                })
+                .or_else(|| {
+                    self.oob
+                        .children(id)
+                        .filter_map(|child| representatives.get(&child.id()).copied())
+                        .filter(|unit| self.unit(*unit).is_some_and(Unit::is_on_map))
+                        .min()
+                });
+            if let Some(unit) = container {
+                representatives.insert(id, unit);
+                self.command_personnel.indexes.containers.insert(id, unit);
+                self.command_personnel
+                    .indexes
+                    .container_formations
+                    .entry(unit)
+                    .or_default()
+                    .push(id);
+            }
+        }
+        // Physical units get their own names before logical groups share their
+        // remaining anonymous slots. The bounded order is stable and persisted.
+        for formations in self
+            .command_personnel
+            .indexes
+            .container_formations
+            .values_mut()
+        {
+            formations.sort_by_key(|id| {
+                let physical = self
+                    .oob
+                    .formation(*id)
+                    .is_some_and(|f| f.unit().is_some() || f.hq_unit().is_some());
+                (!physical, *id)
+            });
+        }
+        for record in self.command_personnel.records.values() {
+            if record.status != OfficerStatus::Active {
+                continue;
+            }
+            if let Some(formation) = record.formation {
+                self.command_personnel
+                    .indexes
+                    .by_formation
+                    .entry(formation)
+                    .or_default()
+                    .push(record.id);
+                self.command_personnel
+                    .indexes
+                    .by_container
+                    .entry(record.container)
+                    .or_default()
+                    .push(record.id);
+            }
+        }
+        for record in self.oob.formations() {
+            if let Some(parent) = self.oob.effective_parent(record.id(), self.clock.elapsed()) {
+                self.command_personnel
+                    .indexes
+                    .parents
+                    .insert(record.id(), parent.id());
+                *self
+                    .command_personnel
+                    .indexes
+                    .child_counts
+                    .entry(parent.id())
+                    .or_default() += 1;
+            }
+            if record.kind() != FormationKind::BattalionFormation
+                && self.command_hq_live(record.id())
+            {
+                self.command_personnel
+                    .indexes
+                    .parent_candidates
+                    .entry((record.faction(), record.kind()))
+                    .or_default()
+                    .push(record.id());
+            }
+        }
+        self.command_personnel.indexes.future_assignments.extend(
+            self.oob
+                .definition()
+                .operational_assignments
+                .iter()
+                .filter(|assignment| assignment.effective_tick > self.clock.elapsed())
+                .map(|assignment| assignment.assignee),
+        );
+        let policy = self.oob.definition().policy;
+        let counts = &self.command_personnel.indexes.child_counts;
+        for ((_, kind), candidates) in &mut self.command_personnel.indexes.parent_candidates {
+            let max = command_attachment_capacity(*kind, policy);
+            candidates
+                .retain(|id| max.is_none_or(|limit| counts.get(id).copied().unwrap_or(0) < limit));
+        }
+        // Root Army/ArmyGroup/Force commands are intentional. Other physical HQ
+        // roots are candidates unless the player deliberately retains autonomy.
+        let candidates = self
+            .oob
+            .formations()
+            .filter(|record| {
+                record.capabilities().is_independently_commandable()
+                    && record.hq_unit().is_some()
+                    && !matches!(
+                        record.kind(),
+                        FormationKind::Force | FormationKind::ArmyGroup | FormationKind::Army
+                    )
+                    && !self
+                        .command_personnel
+                        .indexes
+                        .parents
+                        .contains_key(&record.id())
+                    && !self
+                        .command_personnel
+                        .retained_independent
+                        .contains(&record.id())
+                    && self.command_hq_live(record.id())
+            })
+            .map(|record| (record.faction(), record.id()))
+            .collect::<Vec<_>>();
+        for (faction, formation) in candidates {
+            let ready = self
+                .command_parent_candidates(faction, formation)
+                .any(|parent| {
+                    self.validate_command_assignment(faction, formation, parent, false)
+                        .is_ok()
+                });
+            let alert = self
+                .command_personnel
+                .indexes
+                .alerts
+                .entry(faction)
+                .or_default();
+            if ready {
+                alert.ready.push(formation);
+            } else {
+                alert.no_legal_parent.push(formation);
+            }
+        }
+    }
+
+    /// Rotating officer-slot losses include named and anonymous personnel equally.
+    /// A circular interval of exactly old-new slots is removed; surviving slot
+    /// numbers compact without changing identity. No per-person objects exist.
+    pub(crate) fn reconcile_officer_losses(&mut self, unit_id: UnitId, old: u32, new: u32) {
+        if !self.command_personnel.enabled {
+            return;
+        }
+        if old <= new {
+            // An already officer-empty container can still host logical billets.
+            if self.unit(unit_id).is_none_or(|unit| !unit.is_on_map()) {
+                self.reconcile_personnel_commanders(&[unit_id]);
+            }
+            return;
+        }
+        let lost = old - new;
+        let cursor = self
+            .command_personnel
+            .casualty_cursors
+            .get(&unit_id)
+            .copied()
+            .unwrap_or(0);
+        let start = (cursor % u64::from(old)) as u32;
+        let named = self
+            .command_personnel
+            .indexes
+            .by_container
+            .get(&unit_id)
+            .cloned()
+            .unwrap_or_default();
+        for id in named {
+            let Some(officer) = self.command_personnel.records.get(&id) else {
+                continue;
+            };
+            let slot = officer.personnel_slot;
+            let offset = (u64::from(slot) + u64::from(old) - u64::from(start)) % u64::from(old);
+            if slot >= old || offset < u64::from(lost) {
+                self.lose_named_officer(id);
+            } else {
+                let first_len = lost.min(old - start);
+                let wrapped_len = lost - first_len;
+                let removed_before =
+                    slot.min(wrapped_len) + slot.saturating_sub(start).min(first_len);
+                if let Some(officer) = self.command_personnel.records.get_mut(&id) {
+                    officer.personnel_slot = slot.saturating_sub(removed_before);
+                }
+            }
+        }
+        self.command_personnel
+            .casualty_cursors
+            .insert(unit_id, cursor.saturating_add(u64::from(lost)));
+        self.command_personnel.revision = self.command_personnel.revision.saturating_add(1);
+        self.reconcile_personnel_commanders(&[unit_id]);
+    }
+
+    fn lose_named_officer(&mut self, id: OfficerId) {
+        let Some(officer) = self.command_personnel.records.get_mut(&id) else {
+            return;
+        };
+        if officer.status != OfficerStatus::Active {
+            return;
+        }
+        officer.status = OfficerStatus::Lost;
+        if let Some(formation) = officer.formation.take()
+            && let Some(ids) = self
+                .command_personnel
+                .indexes
+                .by_formation
+                .get_mut(&formation)
+        {
+            ids.retain(|candidate| *candidate != id);
+        }
+        if let Some(ids) = self
+            .command_personnel
+            .indexes
+            .by_container
+            .get_mut(&officer.container)
+        {
+            ids.retain(|candidate| *candidate != id);
+        }
+        self.command_personnel.revision = self.command_personnel.revision.saturating_add(1);
+    }
+
+    /// Visits only changed real personnel containers and their bounded billets.
+    pub(crate) fn reconcile_personnel_commanders(&mut self, changed_units: &[UnitId]) {
+        if !self.command_personnel.enabled {
+            return;
+        }
+        let mut rebound_containers = BTreeSet::new();
+        for unit_id in changed_units.iter().copied().collect::<BTreeSet<_>>() {
+            let actual = self
+                .unit_personnel_status(unit_id)
+                .map_or(0, |s| s.actual.officers);
+            let live = self.unit(unit_id).is_some_and(Unit::is_on_map);
+            let named = self
+                .command_personnel
+                .indexes
+                .by_container
+                .get(&unit_id)
+                .cloned()
+                .unwrap_or_default();
+            for id in named {
+                let invalid = self
+                    .command_personnel
+                    .records
+                    .get(&id)
+                    .is_some_and(|officer| {
+                        !live
+                            || officer.personnel_slot >= actual
+                            || officer.formation.is_none_or(|formation| {
+                                self.oob.formation(formation).is_none_or(|f| !f.is_active())
+                            })
+                    });
+                if invalid {
+                    self.lose_named_officer(id);
+                }
+            }
+            if !live {
+                rebound_containers.extend(self.rebind_vacant_logical_commands(unit_id));
+                continue;
+            }
+            let formations = self
+                .command_personnel
+                .indexes
+                .container_formations
+                .get(&unit_id)
+                .cloned()
+                .unwrap_or_default();
+            for formation in formations {
+                let Some(record) = self.oob.formation(formation).filter(|r| r.is_active()) else {
+                    continue;
+                };
+                let faction = record.faction();
+                let kind = record.kind();
+                let current = self.commanders_for_formation(formation);
+                let has_commander = current.iter().any(|o| o.billet == OfficerBillet::Commander);
+                let acting = (!has_commander)
+                    .then(|| {
+                        current
+                            .iter()
+                            .find(|o| {
+                                matches!(
+                                    o.billet,
+                                    OfficerBillet::Deputy | OfficerBillet::ChiefOfStaff
+                                )
+                            })
+                            .map(|o| o.id)
+                    })
+                    .flatten();
+                if let Some(id) = acting
+                    && let Some(officer) = self.command_personnel.records.get_mut(&id)
+                {
+                    officer.billet = OfficerBillet::Commander;
+                    self.command_personnel.revision =
+                        self.command_personnel.revision.saturating_add(1);
+                }
+                for billet in AppointmentRankPolicy::billets(kind) {
+                    if self
+                        .commanders_for_formation(formation)
+                        .iter()
+                        .any(|o| o.billet == billet)
+                    {
+                        continue;
+                    }
+                    let used = self
+                        .command_personnel
+                        .indexes
+                        .by_container
+                        .get(&unit_id)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|id| self.command_personnel.records.get(id))
+                        .map(|o| o.personnel_slot)
+                        .collect::<BTreeSet<_>>();
+                    // Search at most the number of occupied named slots + one,
+                    // never iterate the whole anonymous officer establishment.
+                    let free =
+                        (0..=used.len() as u32).find(|slot| *slot < actual && !used.contains(slot));
+                    let Some(slot) = free else {
+                        continue;
+                    };
+                    self.appoint_named_officer(faction, formation, unit_id, kind, billet, slot);
+                }
+            }
+        }
+        if !rebound_containers.is_empty() {
+            self.reconcile_personnel_commanders(
+                &rebound_containers.into_iter().collect::<Vec<_>>(),
+            );
+        }
+    }
+
+    /// Rebind only logical commands hosted by the destroyed container. Physical
+    /// owners stay vacant; surviving named people keep their existing identity.
+    fn rebind_vacant_logical_commands(&mut self, lost_container: UnitId) -> BTreeSet<UnitId> {
+        let formations = self
+            .command_personnel
+            .indexes
+            .container_formations
+            .get(&lost_container)
+            .cloned()
+            .unwrap_or_default();
+        let mut changed = BTreeSet::new();
+        for formation in formations {
+            let Some(record) = self.oob.formation(formation) else {
+                continue;
+            };
+            if record.unit().is_some()
+                || record.hq_unit().is_some()
+                || record.command_host().is_some()
+                || self
+                    .commanders_for_formation(formation)
+                    .iter()
+                    .any(|officer| self.unit(officer.container).is_some_and(Unit::is_on_map))
+            {
+                continue;
+            }
+            // Walk only this organic subtree, stopping at real containers. This
+            // matches structural indexing without rebuilding the whole world.
+            let mut stack = vec![formation];
+            let mut replacement = None;
+            while let Some(id) = stack.pop() {
+                let Some(node) = self.oob.formation(id) else {
+                    continue;
+                };
+                let physical = node.unit().or(node.hq_unit()).or_else(|| {
+                    self.oob
+                        .command_node_formation(id)
+                        .and_then(FormationRecord::hq_unit)
+                });
+                if let Some(unit) = physical {
+                    if self.unit(unit).is_some_and(Unit::is_on_map) {
+                        replacement =
+                            Some(replacement.map_or(unit, |previous: UnitId| previous.min(unit)));
+                    }
+                } else {
+                    stack.extend(self.oob.children(id).map(FormationRecord::id));
+                }
+            }
+            if let Some(owners) = self
+                .command_personnel
+                .indexes
+                .container_formations
+                .get_mut(&lost_container)
+            {
+                owners.retain(|id| *id != formation);
+            }
+            if let Some(unit) = replacement {
+                self.command_personnel
+                    .indexes
+                    .containers
+                    .insert(formation, unit);
+                let owners = self
+                    .command_personnel
+                    .indexes
+                    .container_formations
+                    .entry(unit)
+                    .or_default();
+                owners.push(formation);
+                owners.sort_by_key(|id| {
+                    let physical = self.oob.formation(*id).is_some_and(|record| {
+                        record.unit().is_some() || record.hq_unit().is_some()
+                    });
+                    (!physical, *id)
+                });
+                owners.dedup();
+                changed.insert(unit);
+            } else {
+                self.command_personnel.indexes.containers.remove(&formation);
+            }
+        }
+        changed
+    }
+
+    fn appoint_named_officer(
+        &mut self,
+        faction: FactionId,
+        formation: FormationId,
+        container: UnitId,
+        kind: FormationKind,
+        billet: OfficerBillet,
+        slot: u32,
+    ) {
+        let Some(next_id) = self.command_personnel.next_id else {
+            return;
+        };
+        if self.command_personnel.records.len() >= MAX_NAMED_OFFICER_RECORDS {
+            return;
+        }
+        let id = OfficerId::new(next_id);
+        let mixed = mix_identity(self.command_personnel.seed ^ next_id ^ ((faction as u64) << 48));
+        let first = [
+            "Adrian", "Benedict", "Conrad", "Daniel", "Edmund", "Felix", "Gabriel", "Henry",
+            "Isaac", "Julian", "Leon", "Martin", "Nicolas", "Oscar", "Philip", "Victor",
+        ];
+        let last_a = [
+            "Arden", "Bennett", "Carter", "Dawson", "Ellis", "Fletcher", "Grant", "Hartley",
+            "Irving", "Keller", "Langley", "Mercer", "Norton", "Palmer", "Reed", "Ward",
+        ];
+        let last_b = [
+            "Alberti",
+            "Bellandi",
+            "Conti",
+            "Donati",
+            "Ferri",
+            "Galli",
+            "Leone",
+            "Marini",
+            "Neri",
+            "Orsini",
+            "Pellegrini",
+            "Ricci",
+            "Serra",
+            "Taddei",
+            "Valenti",
+            "Zanetti",
+        ];
+        let surnames = if faction == FactionId::SideA {
+            &last_a
+        } else {
+            &last_b
+        };
+        let rank = self.command_personnel.ranks.rank(faction, kind, billet);
+        let age = 30 + ((mixed >> 16) % 20) as i64;
+        let birth_date = OfficerBirthDate {
+            year: self.clock.calendar().year().saturating_sub(age),
+            month: 1 + ((mixed >> 24) % 12) as u8,
+            day: 1 + ((mixed >> 32) % 28) as u8,
+        };
+        self.command_personnel.records.insert(
+            id,
+            OfficerRecord {
+                id,
+                faction,
+                name: format!(
+                    "{} {}",
+                    first[(mixed & 15) as usize],
+                    surnames[((mixed >> 8) & 15) as usize]
+                ),
+                rank,
+                birth_date,
+                status: OfficerStatus::Active,
+                formation: Some(formation),
+                last_formation: formation,
+                container,
+                billet,
+                personnel_slot: slot,
+            },
+        );
+        self.command_personnel
+            .indexes
+            .by_formation
+            .entry(formation)
+            .or_default()
+            .push(id);
+        self.command_personnel
+            .indexes
+            .by_container
+            .entry(container)
+            .or_default()
+            .push(id);
+        self.command_personnel.next_id = next_id.checked_add(1);
+        self.command_personnel.revision = self.command_personnel.revision.saturating_add(1);
+    }
+
+    #[must_use]
+    pub fn independent_hq_alert(&self, faction: FactionId) -> IndependentHqAlert {
+        self.command_personnel
+            .indexes
+            .alerts
+            .get(&faction)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Constant-time top-bar counts; a closed panel need not copy its roster.
+    #[must_use]
+    pub fn independent_hq_counts(&self, faction: FactionId) -> (usize, usize) {
+        self.command_personnel
+            .indexes
+            .alerts
+            .get(&faction)
+            .map_or((0, 0), |alert| {
+                (alert.ready.len(), alert.no_legal_parent.len())
+            })
+    }
+
+    #[must_use]
+    pub fn formation_kept_independent(&self, formation: FormationId) -> bool {
+        self.command_personnel
+            .retained_independent
+            .contains(&formation)
+    }
+
+    fn command_hq_live(&self, formation: FormationId) -> bool {
+        self.oob.formation(formation).is_some_and(|record| {
+            record.is_active()
+                && record.capabilities().is_independently_commandable()
+                && self
+                    .oob
+                    .command_node_formation(formation)
+                    .and_then(FormationRecord::hq_unit)
+                    .and_then(|id| self.unit(id))
+                    .is_some_and(|unit| unit.role() == UnitRole::Headquarters && unit.is_on_map())
+        })
+    }
+
+    fn command_parent_candidates(
+        &self,
+        faction: FactionId,
+        child: FormationId,
+    ) -> impl Iterator<Item = FormationId> + '_ {
+        let child_kind = self.oob.formation(child).map(FormationRecord::kind);
+        self.command_personnel
+            .indexes
+            .parent_candidates
+            .iter()
+            .filter(move |((side, kind), _)| {
+                *side == faction
+                    && child_kind.is_some_and(|child| legal_command_attachment(*kind, child))
+            })
+            .flat_map(|(_, ids)| ids.iter().copied())
+    }
+
+    /// Uses faction/echelon indexes; detailed admission rechecks live state.
+    #[must_use]
+    pub fn eligible_command_parents(
+        &self,
+        faction: FactionId,
+        formation: FormationId,
+    ) -> Vec<FormationId> {
+        let mut parents = self
+            .command_parent_candidates(faction, formation)
+            .filter(|parent| {
+                self.validate_command_assignment(faction, formation, *parent, false)
+                    .is_ok()
+            })
+            .collect::<Vec<_>>();
+        parents.sort_unstable();
+        parents
+    }
+
+    fn validate_command_assignment(
+        &self,
+        faction: FactionId,
+        child: FormationId,
+        parent: FormationId,
+        allow_existing_parent: bool,
+    ) -> Result<(), AssignmentRejection> {
+        use AssignmentRejection as R;
+        if !self.command_personnel.enabled {
+            return Err(R::FeatureDisabled);
+        }
+        let child_record = self
+            .oob
+            .formation(child)
+            .ok_or(R::UnknownFormation(child))?;
+        let parent_record = self
+            .oob
+            .formation(parent)
+            .ok_or(R::UnknownFormation(parent))?;
+        if child_record.faction() != faction || parent_record.faction() != faction {
+            return Err(R::WrongFaction);
+        }
+        if child == parent {
+            return Err(R::SelfParent);
+        }
+        if !self.command_hq_live(child) || child_record.hq_unit().is_none() {
+            return Err(R::NotIndependentHeadquarters);
+        }
+        if !self.command_hq_live(parent) {
+            return Err(R::UnavailableHeadquarters(parent));
+        }
+        if self
+            .oob
+            .is_effective_ancestor_of(child, parent, self.clock.elapsed())
+        {
+            return Err(R::Cycle);
+        }
+        if !allow_existing_parent
+            && self
+                .oob
+                .effective_parent(child, self.clock.elapsed())
+                .is_some()
+        {
+            return Err(R::AlreadyAssigned);
+        }
+        if !legal_command_attachment(parent_record.kind(), child_record.kind()) {
+            return Err(R::InvalidEchelon);
+        }
+        let max = command_attachment_capacity(parent_record.kind(), self.oob.definition().policy);
+        if max.is_some_and(|limit| {
+            self.command_personnel
+                .indexes
+                .child_counts
+                .get(&parent)
+                .copied()
+                .unwrap_or(0)
+                >= limit
+        }) {
+            return Err(R::CapacityReached);
+        }
+        if self
+            .command_personnel
+            .indexes
+            .future_assignments
+            .contains(&child)
+        {
+            return Err(R::FutureAssignment);
+        }
+        if self.command_assignment_conflicts_with_battle_group(child, parent) {
+            return Err(R::BattleGroupConflict);
+        }
+        Ok(())
+    }
+
+    fn command_assignment_conflicts_with_battle_group(
+        &self,
+        child: FormationId,
+        parent: FormationId,
+    ) -> bool {
+        let tick = self.clock.elapsed();
+        let child_contains_group = self.battle_groups.records.values().any(|group| {
+            group.host == child || self.oob.is_effective_ancestor_of(child, group.host, tick)
+        });
+        for group in self.battle_groups.records.values().filter(|group| {
+            group.host == parent || self.oob.is_effective_ancestor_of(group.host, parent, tick)
+        }) {
+            if child_contains_group {
+                return true;
+            }
+            let current = self
+                .oob
+                .effective_descendant_unit_ids(group.host, tick)
+                .len();
+            let additional = self.oob.effective_descendant_unit_ids(child, tick).len();
+            if current.saturating_add(additional) > crate::MAX_BATTLE_GROUP_ROSTER {
+                return true;
+            }
+        }
+        false
+    }
+
+    pub(super) fn assign_personnel_command_formation(
+        &mut self,
+        faction: FactionId,
+        formation: FormationId,
+        parent: FormationId,
+        expected_membership_revision: u64,
+    ) -> CommandAssignmentResult {
+        let admission = if expected_membership_revision != self.operational_membership_revision {
+            Err(AssignmentRejection::StaleMembership)
+        } else {
+            self.validate_command_assignment(faction, formation, parent, false)
+        };
+        if let Err(reason) = admission {
+            return CommandAssignmentResult::Rejected(reason);
+        }
+        let (Some(assignment_id), Some(sequence)) = (
+            self.next_operational_assignment_id,
+            self.next_operational_assignment_sequence,
+        ) else {
+            return CommandAssignmentResult::Rejected(AssignmentRejection::IdentityExhausted);
+        };
+        let mut definition = self.oob.definition().clone();
+        definition
+            .operational_assignments
+            .push(OperationalAssignment {
+                assignment_id,
+                assignee: formation,
+                operational_parent: parent,
+                effective_tick: self.clock.elapsed(),
+                expiry_tick: None,
+                sequence,
+            });
+        // Installation validates the complete OOB before any mutation. Repeating
+        // its construction here cloned and revalidated the same authority.
+        if self.install_order_of_battle(definition).is_err() {
+            return CommandAssignmentResult::Rejected(AssignmentRejection::InvalidHierarchy);
+        }
+        self.command_personnel
+            .retained_independent
+            .remove(&formation);
+        self.command_personnel.revision = self.command_personnel.revision.saturating_add(1);
+        // Installation already rebuilt the indexes. An attached child remains
+        // excluded regardless of its former independence preference.
+        CommandAssignmentResult::Assigned { formation, parent }
+    }
+
+    pub(super) fn keep_personnel_command_independent(
+        &mut self,
+        faction: FactionId,
+        formation: FormationId,
+        keep: bool,
+    ) -> CommandAssignmentResult {
+        use AssignmentRejection as R;
+        let reason = if !self.command_personnel.enabled {
+            Some(R::FeatureDisabled)
+        } else if let Some(record) = self.oob.formation(formation) {
+            if record.faction() != faction {
+                Some(R::WrongFaction)
+            } else if !self.command_hq_live(formation) || record.hq_unit().is_none() {
+                Some(R::NotIndependentHeadquarters)
+            } else if self
+                .oob
+                .effective_parent(formation, self.clock.elapsed())
+                .is_some()
+            {
+                Some(R::AlreadyAssigned)
+            } else {
+                None
+            }
+        } else {
+            Some(R::UnknownFormation(formation))
+        };
+        if let Some(reason) = reason {
+            return CommandAssignmentResult::Rejected(reason);
+        }
+        let changed = if keep {
+            self.command_personnel
+                .retained_independent
+                .insert(formation)
+        } else {
+            self.command_personnel
+                .retained_independent
+                .remove(&formation)
+        };
+        if changed {
+            self.command_personnel.revision = self.command_personnel.revision.saturating_add(1);
+            self.refresh_personnel_command_indexes();
+        }
+        CommandAssignmentResult::IndependenceRetained { formation, keep }
+    }
+
+    /// Full reference validation after both personnel and OOB have been restored.
+    pub(crate) fn validate_named_commanders(&self) -> Result<(), String> {
+        self.command_personnel.validate_bounds()?;
+        if !self.command_personnel.enabled {
+            return Ok(());
+        }
+        let mut occupied = BTreeSet::new();
+        let mut billets = BTreeSet::new();
+        for officer in self.command_personnel.records.values() {
+            if officer.status != OfficerStatus::Active {
+                continue;
+            }
+            let formation = officer.formation.ok_or("active officer has no formation")?;
+            let record = self
+                .oob
+                .formation(formation)
+                .ok_or("active officer formation is missing")?;
+            let unit = self
+                .unit(officer.container)
+                .ok_or("named officer personnel container is missing")?;
+            let actual = self
+                .unit_personnel_status(officer.container)
+                .ok_or("named officer has no personnel accounting")?
+                .actual
+                .officers;
+            if !record.is_active()
+                || !unit.is_on_map()
+                || record.faction() != officer.faction
+                || unit.faction() != officer.faction
+                || !AppointmentRankPolicy::billets(record.kind()).contains(&officer.billet)
+                || officer.personnel_slot >= actual
+                || self.formation_officer_container(formation) != Some(officer.container)
+                || !occupied.insert((officer.container, officer.personnel_slot))
+                || !billets.insert((formation, officer.billet))
+            {
+                return Err("invalid or duplicate named officer staffing/billet".into());
+            }
+            if (
+                officer.birth_date.year,
+                officer.birth_date.month,
+                officer.birth_date.day,
+            ) > (
+                self.clock.calendar().year(),
+                self.clock.calendar().month(),
+                self.clock.calendar().day(),
+            ) {
+                return Err("named officer birth date follows scenario date".into());
+            }
+        }
+        if self
+            .command_personnel
+            .retained_independent
+            .iter()
+            .any(|id| self.oob.formation(*id).is_none())
+            || self
+                .command_personnel
+                .casualty_cursors
+                .keys()
+                .any(|id| self.unit(*id).is_none())
+        {
+            return Err("named officer command metadata references missing records".into());
+        }
+        Ok(())
+    }
+
+    /// Restoring never fills vacancies or generates replacement names.
+    pub(crate) fn restore_named_commanders(
+        &mut self,
+        binding: CommandPersonnelState,
+    ) -> Result<(), String> {
+        binding.validate_bounds()?;
+        let old = std::mem::replace(&mut self.command_personnel, binding);
+        self.refresh_personnel_command_indexes();
+        if let Err(error) = self.validate_named_commanders() {
+            self.command_personnel = old;
+            return Err(error);
+        }
+        Ok(())
+    }
+}
+
+/// Preserve Army delegation and the repository's existing skipped-echelon
+/// independent Corps attachments. No mandatory all-echelon chain is introduced.
+fn legal_command_attachment(parent: FormationKind, child: FormationKind) -> bool {
+    use FormationKind as F;
+    match parent {
+        F::Force => matches!(
+            child,
+            F::ArmyGroup
+                | F::Army
+                | F::ArmyCorps
+                | F::Division
+                | F::Brigade
+                | F::Regiment
+                | F::AdHocGroup
+        ),
+        F::ArmyGroup => child == F::Army,
+        F::Army => child == F::ArmyCorps,
+        F::ArmyCorps => matches!(
+            child,
+            F::Division | F::Brigade | F::Regiment | F::BattalionFormation | F::AdHocGroup
+        ),
+        F::Division => matches!(child, F::Brigade | F::Regiment),
+        F::Brigade => child == F::Regiment,
+        F::Regiment => child == F::BattalionFormation,
+        F::AdHocGroup => matches!(child, F::Regiment | F::BattalionFormation),
+        F::BattalionFormation => false,
+    }
+}
+
+fn command_attachment_capacity(kind: FormationKind, policy: OobStructuralPolicy) -> Option<usize> {
+    match kind {
+        FormationKind::Regiment => Some(usize::from(policy.regiment_max_battalions)),
+        FormationKind::Brigade => Some(usize::from(policy.brigade_max_regiments)),
+        FormationKind::Division => Some(usize::from(policy.division_max_manoeuvre_formations)),
+        _ => None,
+    }
+}
+
+fn mix_identity(mut value: u64) -> u64 {
+    value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    value ^ (value >> 31)
+}
+
+#[cfg(test)]
+mod tests;

@@ -33,6 +33,21 @@ impl GameState {
         use GameCommand::*;
         let owns = |id| self.unit(id).is_some_and(|unit| unit.faction() == faction);
         match command {
+            GameCommand::ConvertPersonnel {
+                issuing_faction, ..
+            }
+            | GameCommand::SetAutomaticPersonnelConversion {
+                issuing_faction, ..
+            }
+            | GameCommand::SetUnitReplacementsEnabled {
+                issuing_faction, ..
+            }
+            | GameCommand::AssignFormation {
+                issuing_faction, ..
+            }
+            | GameCommand::KeepFormationIndependent {
+                issuing_faction, ..
+            } => *issuing_faction == faction,
             ApplyBattleGroup { preview, .. } => preview.request.issuing_faction == faction,
             SetFrontLineObjective { preview } => preview.request.issuing_faction == faction,
             ClearFrontLineObjective {

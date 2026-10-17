@@ -637,6 +637,7 @@ impl GameState {
         self.battle_groups.rebuild_indexes();
         self.refresh_command_graph();
         self.refresh_operational_summaries();
+        self.refresh_personnel_command_indexes();
         self.battle_groups.diagnostics.preview_members += preview.roster.len() as u64;
         Ok(
             if matches!(preview.request.action, BattleGroupAction::Create { .. }) {
@@ -810,6 +811,7 @@ impl GameState {
         self.battle_groups.pending.remove(&id);
         self.battle_groups.revision = self.battle_groups.revision.saturating_add(1);
         self.battle_groups.rebuild_indexes();
+        self.refresh_personnel_command_indexes();
         Ok(())
     }
 

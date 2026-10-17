@@ -1,4 +1,5 @@
 //! Transient, explicit attachment authoring. The existing host remains the sole executor.
+use crate::ui_button::{UiButton as Button, UiInteraction as Interaction};
 use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::{
