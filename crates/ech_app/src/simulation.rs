@@ -209,6 +209,10 @@ pub(crate) struct CommandOutcome {
         Result<ech_sim::FrontLineObjectiveCommandResult, ech_sim::CommandAuthorityRejection>,
     >,
     pub(crate) objective_revision: u64,
+    /// Retain attachment admission feedback across unrelated command results.
+    pub(crate) battle_group_result:
+        Option<Result<ech_sim::BattleGroupCommandResult, ech_sim::CommandAuthorityRejection>>,
+    pub(crate) battle_group_revision: u64,
 }
 
 fn simulation_map_bounds(state: &GameState) -> Option<SimulationMapBounds> {

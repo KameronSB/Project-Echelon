@@ -665,6 +665,9 @@ impl GameState {
                     return Err(Rejection::WrongFaction);
                 }
                 self.command.armies.remove(&d.source);
+                // Child cleanup may queue its Army while this transaction is in progress.
+                // Deleted delegation has no remaining authoritative work to reconsider.
+                self.command.army_pending.remove(&d.source);
                 for child in d.children.values() {
                     self.command.army_by_child_source.remove(child);
                 }

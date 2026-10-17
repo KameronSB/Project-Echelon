@@ -554,6 +554,86 @@ mod tests {
     }
 
     #[test]
+    fn macro_battle_group_loans_reconcile_exact_physical_rosters_and_expiry() {
+        use ech_sim::{
+            BattleGroupAction, BattleGroupCommandResult, BattleGroupRequest, CommandResult,
+        };
+
+        let (mut state, imported) = fixture();
+        let host = FormationId::new(112);
+        let loans = [UnitId::new(1001), UnitId::new(1020)];
+        let original = state.effective_operational_manoeuvre_battalion_ids(host);
+        let physical = state.units().cloned().collect::<Vec<_>>();
+        let request = BattleGroupRequest {
+            issuing_faction: FactionId::SideA,
+            action: BattleGroupAction::Create {
+                host,
+                name: "Two-parent group".into(),
+                loan_units: loans.to_vec(),
+                duration_ticks: Some(2),
+            },
+        };
+        let preview = state.preview_battle_group(&request).unwrap();
+        let approved_handoffs = preview.required_handoffs.clone();
+        let result = state
+            .apply_faction_command(
+                FactionId::SideA,
+                &GameCommand::ApplyBattleGroup {
+                    preview: Box::new(preview),
+                    approved_handoffs,
+                },
+            )
+            .unwrap();
+        assert!(matches!(
+            result,
+            CommandResult::BattleGroup(BattleGroupCommandResult::Created { .. })
+        ));
+        assert_eq!(state.units().cloned().collect::<Vec<_>>(), physical);
+        let expected = original
+            .iter()
+            .chain(loans.iter())
+            .copied()
+            .collect::<BTreeSet<_>>();
+        let mut cache = MacroUnitCache::default();
+        let before_reads = state.clone();
+        assert!(cache.refresh(&state, Some(&imported), CombatVisibilityPolicy::default()));
+        let mut seen = BTreeSet::new();
+        let mut hosted = BTreeSet::new();
+        for summary in cache.summaries.values() {
+            for id in &summary.units {
+                assert!(seen.insert(*id), "physical UnitId counted twice");
+            }
+            assert_eq!(
+                summary.battalions + summary.headquarters,
+                summary.units.len()
+            );
+            for presence in &summary.formations {
+                if presence.formation == Some(host) {
+                    assert_eq!(presence.total_battalions, Some(expected.len()));
+                    assert_eq!(presence.local_battalions, presence.units.len());
+                    hosted.extend(presence.units.iter().copied());
+                }
+            }
+        }
+        assert_eq!(hosted, expected);
+        assert_eq!(seen.len(), physical.len());
+        for _ in 0..100 {
+            assert!(!cache.refresh(&state, Some(&imported), CombatVisibilityPolicy::default()));
+        }
+        assert_eq!(
+            state, before_reads,
+            "overview reads may not execute or debit supply"
+        );
+        state.advance_ticks(2);
+        assert!(cache.refresh(&state, Some(&imported), CombatVisibilityPolicy::default()));
+        assert_eq!(
+            state.effective_operational_manoeuvre_battalion_ids(host),
+            original
+        );
+        assert_eq!(state.battle_groups().count(), 0);
+    }
+
+    #[test]
     fn macro_force_totals_partition_every_physical_occupant_and_reconcile_with_formations() {
         let (state, imported) = fixture();
         let before = state.clone();

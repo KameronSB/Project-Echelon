@@ -753,6 +753,10 @@ pub(crate) fn apply_queued_commands(
         let result = match simulation.apply_player_command(&command) {
             Ok(result) => result,
             Err(rejection) => {
+                if matches!(command, ech_sim::GameCommand::ApplyBattleGroup { .. }) {
+                    outcome.battle_group_result = Some(Err(rejection));
+                    outcome.battle_group_revision = outcome.battle_group_revision.saturating_add(1);
+                }
                 if matches!(
                     command,
                     ech_sim::GameCommand::RepositionFormation { .. }
@@ -775,6 +779,16 @@ pub(crate) fn apply_queued_commands(
             }
         };
         outcome.authority_rejection = None;
+        if let ech_sim::CommandResult::BattleGroup(group) = &result {
+            outcome.battle_group_result = Some(Ok(group.clone()));
+            outcome.battle_group_revision = outcome.battle_group_revision.saturating_add(1);
+            if !matches!(group, ech_sim::BattleGroupCommandResult::Rejected(_))
+                && let ech_sim::GameCommand::ApplyBattleGroup { preview, .. } = &command
+                && let Some(invalidations) = invalidations.as_deref_mut()
+            {
+                invalidations.mark_units(&preview.affected_units);
+            }
+        }
         if let ech_sim::CommandResult::FrontLineObjective(objective) = &result {
             outcome.objective_result = Some(Ok(objective.clone()));
             outcome.objective_revision = outcome.objective_revision.saturating_add(1);
@@ -826,7 +840,15 @@ fn advance_simulation_clock(
     mut simulation: ResMut<SimulationResource>,
     mut invalidations: Option<ResMut<PresentationInvalidations>>,
     mut timing: Option<ResMut<crate::timing_capture::TimingCapture>>,
+    battle_group_ui: Option<Res<crate::battle_groups::BattleGroupUi>>,
 ) {
+    if battle_group_ui
+        .as_deref()
+        .is_some_and(crate::battle_groups::BattleGroupUi::blocks_simulation)
+    {
+        control.accumulator_ns = 0;
+        return;
+    }
     if simulation.encounter_finished() {
         control.paused = true;
         control.accumulator_ns = 0;

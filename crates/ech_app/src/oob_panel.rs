@@ -197,7 +197,7 @@ pub(crate) fn cursor_over_oob_panel(
 #[derive(Default, Resource)]
 struct BrowserCache {
     hidden_dirty: bool,
-    structure: Option<(u64, u64, crate::combat::CombatVisibilityPolicy)>,
+    structure: Option<(u64, u64, u64, crate::combat::CombatVisibilityPolicy)>,
     catalog: Catalog,
     summaries: BTreeMap<Key, Summary>,
     rows: Vec<VisibleRow>,
@@ -927,6 +927,7 @@ fn update_browser(
     let stamp = (
         sim.oob_version(),
         sim.state().operational_membership_revision(),
+        sim.state().battle_group_revision(),
         policy,
     );
     let structural = cache.structure != Some(stamp);

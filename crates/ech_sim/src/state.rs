@@ -1,4 +1,5 @@
 mod army_operations;
+mod battle_groups;
 mod cohesion;
 mod command_hierarchy;
 mod command_summaries;
@@ -549,6 +550,8 @@ impl Error for UnitPlacementError {}
 /// hostile-adjacency queries in `O(log n)` without scanning all units.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct GameState {
+    #[serde(skip)]
+    pub(crate) battle_groups: crate::BattleGroups,
     // Opt-in authority is carried in a separate envelope so legacy encodings
     // retain their exact field layout.
     #[serde(skip)]
@@ -739,6 +742,7 @@ impl GameState {
         let control = crate::control::neutral_control(&map);
         Self {
             logistics_commander: None,
+            battle_groups: crate::BattleGroups::default(),
             supply: Default::default(),
             frontline_objectives: Default::default(),
             encounter: None,
@@ -1031,6 +1035,9 @@ impl GameState {
             self.oob_structure_revision = self.oob_structure_revision.saturating_add(1);
         }
         if structure_changed || assignments_changed {
+            self.battle_groups
+                .pending
+                .extend(self.battle_groups.records.keys().copied());
             self.operational_membership_revision =
                 self.operational_membership_revision.saturating_add(1);
             for revision in self.front_line_projection_revisions.values_mut() {
@@ -1038,6 +1045,12 @@ impl GameState {
             }
             self.mark_all_front_lines_pending(FrontLineReconcileRequest::full());
             let _ = self.reconcile_pending_front_lines();
+            // A materialised runtime graph must reflect this structural transaction
+            // before a paused save can observe it. This runs no command planner.
+            if self.command.graph_revision.is_some() {
+                self.refresh_command_graph();
+                self.refresh_operational_summaries();
+            }
         }
         Ok(())
     }
@@ -1088,6 +1101,7 @@ impl GameState {
             };
         }
         self.clock.advance();
+        let battle_group_changes = self.process_battle_groups();
         let commander_changes = self.process_encounter_commander();
         self.refresh_front_line_operational_revision();
         self.refresh_command_graph();
@@ -1096,6 +1110,7 @@ impl GameState {
         self.process_reserve_formations();
         self.process_operational_reintegration();
         let mut changed_units = self.reconcile_pending_front_lines();
+        changed_units.extend(battle_group_changes);
         changed_units.extend(self.refresh_frontline_objective_lifecycle());
         changed_units.extend(commander_changes);
         changed_units.extend(self.process_fallback_plans());
@@ -1778,6 +1793,10 @@ impl GameState {
             ));
         }
         match command {
+            GameCommand::ApplyBattleGroup {
+                preview,
+                approved_handoffs,
+            } => CommandResult::BattleGroup(self.admit_battle_group(preview, approved_handoffs)),
             GameCommand::SetFrontLineObjective { preview } => {
                 CommandResult::FrontLineObjective(self.admit_frontline_objective(preview))
             }
@@ -2630,7 +2649,9 @@ impl GameState {
         self.front_line_contact_audits.remove(&id);
         self.front_line_sector_partition_cache.remove(&id);
         if let Some(plan) = self.offensive_plan_for_source(id) {
-            self.release_offensive_execution(plan.id);
+            let plan_id = plan.id;
+            self.release_offensive_execution(plan_id);
+            self.remove_offensive_timers(plan_id);
         }
         self.offensive.remove_source(id);
         self.front_line_orders.remove(&id);
@@ -7588,6 +7609,7 @@ impl GameState {
         self.recovery_candidates.remove(&unit_id);
         self.unit_state_revision = self.unit_state_revision.saturating_add(1);
         self.mark_assigned_front_line_pending(unit_id);
+        self.note_battle_group_unit_loss(unit_id);
     }
 
     fn finish_combat(&mut self, combat_id: CombatId, reason: CombatCompletionReason) {

@@ -391,6 +391,10 @@ impl GameState {
                 }
             }
             self.command.reserve_pending.remove(&formation);
+            self.command.reserve_due.retain(|_, formations| {
+                formations.remove(&formation);
+                !formations.is_empty()
+            });
             if let Some(reserve) = self.command.reserves.remove(&formation) {
                 for unit in reserve.participants {
                     self.command.reserve_by_unit.remove(&unit);

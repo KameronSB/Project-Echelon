@@ -58,7 +58,10 @@ impl Catalog {
                     key,
                     parent,
                     depth: 0,
-                    name: formation.technical_label().to_owned(),
+                    name: state.battle_group_for_host(formation.id()).map_or_else(
+                        || formation.technical_label().to_owned(),
+                        |group| format!("{} [BG: {}]", formation.technical_label(), group.name),
+                    ),
                     unit_name: formation
                         .unit()
                         .and_then(|id| state.unit(id))
