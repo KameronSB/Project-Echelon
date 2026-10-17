@@ -11,6 +11,15 @@ These candidates are provisional and are not used in package names, stable APIs,
 
 ## Current status
 
+**Personnel and Command Sandbox v1** adds finite typed reserves, conserved
+casualties and replacements, persistent named commanders and validated HQ
+assignment on unchanged Northern Italy V2 terrain. Start it with
+`.\tools\launch_personnel_command.ps1`; its build, saves and preferences are
+separate from ordinary play. Normal sessions control one explicit faction;
+labelled sandbox controls permit side switching. See the
+[personnel and command guide](docs/personnel-command-usability-v1.md) for rules,
+compatibility, the playtest route and verification status.
+
 To build and open the new **Battle Groups and Supply - Guided Sandbox**, run
 `.\tools\launch_battle_groups_supply.ps1`.
 The helper avoids the full project drive and also configures this checkout's

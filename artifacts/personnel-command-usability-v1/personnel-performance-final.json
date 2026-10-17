@@ -1,0 +1,956 @@
+{
+  "conditions": "Windows x64 / Rust 1.98.0 / MSVC / one headless worker; ordinary scheduler; user's original game remains running; no render timings inferred",
+  "memory": "authority_serialized_bytes is exact canonical snapshot size, not resident memory; use external process working-set sampler for resident observations",
+  "profile": "release",
+  "samples": [
+    {
+      "base_physical_units": 1000,
+      "case": "idle",
+      "physical_units": 1001,
+      "samples": [
+        {
+          "authority_digest": "659148a75ee02e268905f19a684d2ad63b38a56431e7b3c1c10f68d0c3e90ed4",
+          "authority_serialized_bytes": 662764,
+          "command_summary_children": 1200,
+          "command_summary_units": 900,
+          "hierarchy_mutation_ns": 2751800,
+          "hundred_panel_query_batches_ns": 75400,
+          "max_tick_ns": 762000,
+          "median_tick_ns": 300,
+          "named_officers": 2602,
+          "p95_tick_ns": 400,
+          "personnel_work": {
+            "allocation_nanoseconds": 0,
+            "commanders_nanoseconds": 0,
+            "deficit_visits": 0,
+            "delivered_units": 0,
+            "demand_nanoseconds": 0,
+            "notification_nanoseconds": 0,
+            "rollup_nanoseconds": 0
+          },
+          "remaining_deficits": 0,
+          "repeat": 0,
+          "total_tick_ns": 799400
+        },
+        {
+          "authority_digest": "659148a75ee02e268905f19a684d2ad63b38a56431e7b3c1c10f68d0c3e90ed4",
+          "authority_serialized_bytes": 662764,
+          "command_summary_children": 1200,
+          "command_summary_units": 900,
+          "hierarchy_mutation_ns": 2821500,
+          "hundred_panel_query_batches_ns": 56800,
+          "max_tick_ns": 548600,
+          "median_tick_ns": 300,
+          "named_officers": 2602,
+          "p95_tick_ns": 400,
+          "personnel_work": {
+            "allocation_nanoseconds": 0,
+            "commanders_nanoseconds": 0,
+            "deficit_visits": 0,
+            "delivered_units": 0,
+            "demand_nanoseconds": 0,
+            "notification_nanoseconds": 0,
+            "rollup_nanoseconds": 0
+          },
+          "remaining_deficits": 0,
+          "repeat": 1,
+          "total_tick_ns": 586300
+        },
+        {
+          "authority_digest": "659148a75ee02e268905f19a684d2ad63b38a56431e7b3c1c10f68d0c3e90ed4",
+          "authority_serialized_bytes": 662764,
+          "command_summary_children": 1200,
+          "command_summary_units": 900,
+          "hierarchy_mutation_ns": 2705800,
+          "hundred_panel_query_batches_ns": 55300,
+          "max_tick_ns": 559200,
+          "median_tick_ns": 300,
+          "named_officers": 2602,
+          "p95_tick_ns": 400,
+          "personnel_work": {
+            "allocation_nanoseconds": 0,
+            "commanders_nanoseconds": 0,
+            "deficit_visits": 0,
+            "delivered_units": 0,
+            "demand_nanoseconds": 0,
+            "notification_nanoseconds": 0,
+            "rollup_nanoseconds": 0
+          },
+          "remaining_deficits": 0,
+          "repeat": 2,
+          "total_tick_ns": 596300
+        }
+      ]
+    },
+    {
+      "base_physical_units": 1000,
+      "case": "normal",
+      "physical_units": 1001,
+      "samples": [
+        {
+          "authority_digest": "586557210a9eae135a93d5bea62be9e3d043e504aa5e93416a397ce585129b46",
+          "authority_serialized_bytes": 662764,
+          "command_summary_children": 3000,
+          "command_summary_units": 5850,
+          "hierarchy_mutation_ns": 2810900,
+          "hundred_panel_query_batches_ns": 54700,
+          "max_tick_ns": 723300,
+          "median_tick_ns": 56700,
+          "named_officers": 2602,
+          "p95_tick_ns": 135900,
+          "personnel_work": {
+            "allocation_nanoseconds": 418000,
+            "commanders_nanoseconds": 774600,
+            "deficit_visits": 5100,
+            "delivered_units": 5025,
+            "demand_nanoseconds": 693200,
+            "notification_nanoseconds": 4158700,
+            "rollup_nanoseconds": 3127400
+          },
+          "remaining_deficits": 0,
+          "repeat": 0,
+          "total_tick_ns": 7993800
+        },
+        {
+          "authority_digest": "586557210a9eae135a93d5bea62be9e3d043e504aa5e93416a397ce585129b46",
+          "authority_serialized_bytes": 662764,
+          "command_summary_children": 3000,
+          "command_summary_units": 5850,
+          "hierarchy_mutation_ns": 3028100,
+          "hundred_panel_query_batches_ns": 55200,
+          "max_tick_ns": 674100,
+          "median_tick_ns": 63000,
+          "named_officers": 2602,
+          "p95_tick_ns": 150700,
+          "personnel_work": {
+            "allocation_nanoseconds": 448300,
+            "commanders_nanoseconds": 868100,
+            "deficit_visits": 5100,
+            "delivered_units": 5025,
+            "demand_nanoseconds": 763100,
+            "notification_nanoseconds": 4748800,
+            "rollup_nanoseconds": 3581700
+          },
+          "remaining_deficits": 0,
+          "repeat": 1,
+          "total_tick_ns": 8996800
+        },
+        {
+          "authority_digest": "586557210a9eae135a93d5bea62be9e3d043e504aa5e93416a397ce585129b46",
+          "authority_serialized_bytes": 662764,
+          "command_summary_children": 3000,
+          "command_summary_units": 5850,
+          "hierarchy_mutation_ns": 2817600,
+          "hundred_panel_query_batches_ns": 56400,
+          "max_tick_ns": 805200,
+          "median_tick_ns": 60400,
+          "named_officers": 2602,
+          "p95_tick_ns": 147800,
+          "personnel_work": {
+            "allocation_nanoseconds": 427400,
+            "commanders_nanoseconds": 813800,
+            "deficit_visits": 5100,
+            "delivered_units": 5025,
+            "demand_nanoseconds": 727000,
+            "notification_nanoseconds": 4331800,
+            "rollup_nanoseconds": 3272500
+          },
+          "remaining_deficits": 0,
+          "repeat": 2,
+          "total_tick_ns": 8453600
+        }
+      ]
+    },
+    {
+      "base_physical_units": 1000,
+      "case": "all-deficit-scarcity",
+      "physical_units": 1001,
+      "samples": [
+        {
+          "authority_digest": "b2c91624d0d6c419e11b95817260eb5b5070a1486ad8981138930b8d559be51c",
+          "authority_serialized_bytes": 676683,
+          "command_summary_children": 1200,
+          "command_summary_units": 900,
+          "hierarchy_mutation_ns": 2936500,
+          "hundred_panel_query_batches_ns": 54000,
+          "max_tick_ns": 1680300,
+          "median_tick_ns": 138400,
+          "named_officers": 2501,
+          "p95_tick_ns": 163500,
+          "personnel_work": {
+            "allocation_nanoseconds": 703600,
+            "commanders_nanoseconds": 7300,
+            "deficit_visits": 120120,
+            "delivered_units": 900,
+            "demand_nanoseconds": 16336300,
+            "notification_nanoseconds": 687800,
+            "rollup_nanoseconds": 451800
+          },
+          "remaining_deficits": 1001,
+          "repeat": 0,
+          "total_tick_ns": 18454900
+        },
+        {
+          "authority_digest": "b2c91624d0d6c419e11b95817260eb5b5070a1486ad8981138930b8d559be51c",
+          "authority_serialized_bytes": 676683,
+          "command_summary_children": 1200,
+          "command_summary_units": 900,
+          "hierarchy_mutation_ns": 3107800,
+          "hundred_panel_query_batches_ns": 55600,
+          "max_tick_ns": 1577400,
+          "median_tick_ns": 138500,
+          "named_officers": 2501,
+          "p95_tick_ns": 175500,
+          "personnel_work": {
+            "allocation_nanoseconds": 700500,
+            "commanders_nanoseconds": 7500,
+            "deficit_visits": 120120,
+            "delivered_units": 900,
+            "demand_nanoseconds": 16235900,
+            "notification_nanoseconds": 679800,
+            "rollup_nanoseconds": 443200
+          },
+          "remaining_deficits": 1001,
+          "repeat": 1,
+          "total_tick_ns": 18311900
+        },
+        {
+          "authority_digest": "b2c91624d0d6c419e11b95817260eb5b5070a1486ad8981138930b8d559be51c",
+          "authority_serialized_bytes": 676683,
+          "command_summary_children": 1200,
+          "command_summary_units": 900,
+          "hierarchy_mutation_ns": 3216500,
+          "hundred_panel_query_batches_ns": 55800,
+          "max_tick_ns": 1649400,
+          "median_tick_ns": 139200,
+          "named_officers": 2501,
+          "p95_tick_ns": 188400,
+          "personnel_work": {
+            "allocation_nanoseconds": 701000,
+            "commanders_nanoseconds": 9000,
+            "deficit_visits": 120120,
+            "delivered_units": 900,
+            "demand_nanoseconds": 16612800,
+            "notification_nanoseconds": 732800,
+            "rollup_nanoseconds": 492400
+          },
+          "remaining_deficits": 1001,
+          "repeat": 2,
+          "total_tick_ns": 18772800
+        }
+      ]
+    },
+    {
+      "base_physical_units": 1000,
+      "case": "all-deficit-ample",
+      "physical_units": 1001,
+      "samples": [
+        {
+          "authority_digest": "7eca530cd683ec2052f746dc0db855f3445f6368ad65c5d9529e03d519170185",
+          "authority_serialized_bytes": 662718,
+          "command_summary_children": 8400,
+          "command_summary_units": 90000,
+          "hierarchy_mutation_ns": 2690400,
+          "hundred_panel_query_batches_ns": 56200,
+          "max_tick_ns": 2476100,
+          "median_tick_ns": 1162800,
+          "named_officers": 2602,
+          "p95_tick_ns": 2242600,
+          "personnel_work": {
+            "allocation_nanoseconds": 9179200,
+            "commanders_nanoseconds": 10532000,
+            "deficit_visits": 100100,
+            "delivered_units": 92525,
+            "demand_nanoseconds": 13547300,
+            "notification_nanoseconds": 70625200,
+            "rollup_nanoseconds": 45533900
+          },
+          "remaining_deficits": 0,
+          "repeat": 0,
+          "total_tick_ns": 129928500
+        },
+        {
+          "authority_digest": "7eca530cd683ec2052f746dc0db855f3445f6368ad65c5d9529e03d519170185",
+          "authority_serialized_bytes": 662718,
+          "command_summary_children": 8400,
+          "command_summary_units": 90000,
+          "hierarchy_mutation_ns": 2678000,
+          "hundred_panel_query_batches_ns": 55300,
+          "max_tick_ns": 2463500,
+          "median_tick_ns": 1161300,
+          "named_officers": 2602,
+          "p95_tick_ns": 2318100,
+          "personnel_work": {
+            "allocation_nanoseconds": 9400000,
+            "commanders_nanoseconds": 10848500,
+            "deficit_visits": 100100,
+            "delivered_units": 92525,
+            "demand_nanoseconds": 13805800,
+            "notification_nanoseconds": 70991700,
+            "rollup_nanoseconds": 45807500
+          },
+          "remaining_deficits": 0,
+          "repeat": 1,
+          "total_tick_ns": 131194300
+        },
+        {
+          "authority_digest": "7eca530cd683ec2052f746dc0db855f3445f6368ad65c5d9529e03d519170185",
+          "authority_serialized_bytes": 662718,
+          "command_summary_children": 8400,
+          "command_summary_units": 90000,
+          "hierarchy_mutation_ns": 3428500,
+          "hundred_panel_query_batches_ns": 56500,
+          "max_tick_ns": 2536200,
+          "median_tick_ns": 1147100,
+          "named_officers": 2602,
+          "p95_tick_ns": 2271600,
+          "personnel_work": {
+            "allocation_nanoseconds": 9355200,
+            "commanders_nanoseconds": 10666900,
+            "deficit_visits": 100100,
+            "delivered_units": 92525,
+            "demand_nanoseconds": 13453400,
+            "notification_nanoseconds": 70528500,
+            "rollup_nanoseconds": 45399100
+          },
+          "remaining_deficits": 0,
+          "repeat": 2,
+          "total_tick_ns": 129919600
+        }
+      ]
+    },
+    {
+      "base_physical_units": 10000,
+      "case": "idle",
+      "physical_units": 10001,
+      "samples": [
+        {
+          "authority_digest": "3ac4995f5304d2545a437f7d3d61ac577b0badb23b129c7419f91fd2f35512cc",
+          "authority_serialized_bytes": 6545317,
+          "command_summary_children": 12000,
+          "command_summary_units": 9000,
+          "hierarchy_mutation_ns": 35661200,
+          "hundred_panel_query_batches_ns": 83500,
+          "max_tick_ns": 7089700,
+          "median_tick_ns": 300,
+          "named_officers": 26002,
+          "p95_tick_ns": 400,
+          "personnel_work": {
+            "allocation_nanoseconds": 0,
+            "commanders_nanoseconds": 0,
+            "deficit_visits": 0,
+            "delivered_units": 0,
+            "demand_nanoseconds": 0,
+            "notification_nanoseconds": 0,
+            "rollup_nanoseconds": 0
+          },
+          "remaining_deficits": 0,
+          "repeat": 0,
+          "total_tick_ns": 7134300
+        },
+        {
+          "authority_digest": "3ac4995f5304d2545a437f7d3d61ac577b0badb23b129c7419f91fd2f35512cc",
+          "authority_serialized_bytes": 6545317,
+          "command_summary_children": 12000,
+          "command_summary_units": 9000,
+          "hierarchy_mutation_ns": 35146000,
+          "hundred_panel_query_batches_ns": 86900,
+          "max_tick_ns": 7304200,
+          "median_tick_ns": 300,
+          "named_officers": 26002,
+          "p95_tick_ns": 400,
+          "personnel_work": {
+            "allocation_nanoseconds": 0,
+            "commanders_nanoseconds": 0,
+            "deficit_visits": 0,
+            "delivered_units": 0,
+            "demand_nanoseconds": 0,
+            "notification_nanoseconds": 0,
+            "rollup_nanoseconds": 0
+          },
+          "remaining_deficits": 0,
+          "repeat": 1,
+          "total_tick_ns": 7348700
+        },
+        {
+          "authority_digest": "3ac4995f5304d2545a437f7d3d61ac577b0badb23b129c7419f91fd2f35512cc",
+          "authority_serialized_bytes": 6545317,
+          "command_summary_children": 12000,
+          "command_summary_units": 9000,
+          "hierarchy_mutation_ns": 34677500,
+          "hundred_panel_query_batches_ns": 82000,
+          "max_tick_ns": 6910300,
+          "median_tick_ns": 300,
+          "named_officers": 26002,
+          "p95_tick_ns": 400,
+          "personnel_work": {
+            "allocation_nanoseconds": 0,
+            "commanders_nanoseconds": 0,
+            "deficit_visits": 0,
+            "delivered_units": 0,
+            "demand_nanoseconds": 0,
+            "notification_nanoseconds": 0,
+            "rollup_nanoseconds": 0
+          },
+          "remaining_deficits": 0,
+          "repeat": 2,
+          "total_tick_ns": 6955100
+        }
+      ]
+    },
+    {
+      "base_physical_units": 10000,
+      "case": "normal",
+      "physical_units": 10001,
+      "samples": [
+        {
+          "authority_digest": "f10070c9a02a4fac0da679bcfbef3c11934f7f542a4dfd5d5718916931b7d530",
+          "authority_serialized_bytes": 6545317,
+          "command_summary_children": 30000,
+          "command_summary_units": 58500,
+          "hierarchy_mutation_ns": 36792700,
+          "hundred_panel_query_batches_ns": 86900,
+          "max_tick_ns": 9597400,
+          "median_tick_ns": 1396800,
+          "named_officers": 26002,
+          "p95_tick_ns": 3148100,
+          "personnel_work": {
+            "allocation_nanoseconds": 6551000,
+            "commanders_nanoseconds": 16572000,
+            "deficit_visits": 50100,
+            "delivered_units": 50025,
+            "demand_nanoseconds": 11835700,
+            "notification_nanoseconds": 102103400,
+            "rollup_nanoseconds": 79706700
+          },
+          "remaining_deficits": 0,
+          "repeat": 0,
+          "total_tick_ns": 172250900
+        },
+        {
+          "authority_digest": "f10070c9a02a4fac0da679bcfbef3c11934f7f542a4dfd5d5718916931b7d530",
+          "authority_serialized_bytes": 6545317,
+          "command_summary_children": 30000,
+          "command_summary_units": 58500,
+          "hierarchy_mutation_ns": 37326800,
+          "hundred_panel_query_batches_ns": 77100,
+          "max_tick_ns": 9247200,
+          "median_tick_ns": 1386300,
+          "named_officers": 26002,
+          "p95_tick_ns": 3263900,
+          "personnel_work": {
+            "allocation_nanoseconds": 6625200,
+            "commanders_nanoseconds": 16616900,
+            "deficit_visits": 50100,
+            "delivered_units": 50025,
+            "demand_nanoseconds": 12113100,
+            "notification_nanoseconds": 102949600,
+            "rollup_nanoseconds": 80624100
+          },
+          "remaining_deficits": 0,
+          "repeat": 1,
+          "total_tick_ns": 173053700
+        },
+        {
+          "authority_digest": "f10070c9a02a4fac0da679bcfbef3c11934f7f542a4dfd5d5718916931b7d530",
+          "authority_serialized_bytes": 6545317,
+          "command_summary_children": 30000,
+          "command_summary_units": 58500,
+          "hierarchy_mutation_ns": 34147200,
+          "hundred_panel_query_batches_ns": 85500,
+          "max_tick_ns": 9667700,
+          "median_tick_ns": 1369300,
+          "named_officers": 26002,
+          "p95_tick_ns": 3021900,
+          "personnel_work": {
+            "allocation_nanoseconds": 6326500,
+            "commanders_nanoseconds": 15705400,
+            "deficit_visits": 50100,
+            "delivered_units": 50025,
+            "demand_nanoseconds": 11738100,
+            "notification_nanoseconds": 101074100,
+            "rollup_nanoseconds": 78970500
+          },
+          "remaining_deficits": 0,
+          "repeat": 2,
+          "total_tick_ns": 169415600
+        }
+      ]
+    },
+    {
+      "base_physical_units": 10000,
+      "case": "all-deficit-scarcity",
+      "physical_units": 10001,
+      "samples": [
+        {
+          "authority_digest": "6ae58c5dc195679bccc637b3649b76cc2e1f3ef4fe93f7b3f5cb055a707af396",
+          "authority_serialized_bytes": 6685232,
+          "command_summary_children": 12000,
+          "command_summary_units": 9000,
+          "hierarchy_mutation_ns": 34788400,
+          "hundred_panel_query_batches_ns": 69300,
+          "max_tick_ns": 20780400,
+          "median_tick_ns": 1642100,
+          "named_officers": 25001,
+          "p95_tick_ns": 2050500,
+          "personnel_work": {
+            "allocation_nanoseconds": 5661600,
+            "commanders_nanoseconds": 20800,
+            "deficit_visits": 1200120,
+            "delivered_units": 9000,
+            "demand_nanoseconds": 196196100,
+            "notification_nanoseconds": 9695700,
+            "rollup_nanoseconds": 6744400
+          },
+          "remaining_deficits": 10001,
+          "repeat": 0,
+          "total_tick_ns": 218878300
+        },
+        {
+          "authority_digest": "6ae58c5dc195679bccc637b3649b76cc2e1f3ef4fe93f7b3f5cb055a707af396",
+          "authority_serialized_bytes": 6685232,
+          "command_summary_children": 12000,
+          "command_summary_units": 9000,
+          "hierarchy_mutation_ns": 34068800,
+          "hundred_panel_query_batches_ns": 69300,
+          "max_tick_ns": 22023600,
+          "median_tick_ns": 1654400,
+          "named_officers": 25001,
+          "p95_tick_ns": 2054200,
+          "personnel_work": {
+            "allocation_nanoseconds": 6271300,
+            "commanders_nanoseconds": 19400,
+            "deficit_visits": 1200120,
+            "delivered_units": 9000,
+            "demand_nanoseconds": 200394500,
+            "notification_nanoseconds": 10235400,
+            "rollup_nanoseconds": 6980900
+          },
+          "remaining_deficits": 10001,
+          "repeat": 1,
+          "total_tick_ns": 224583100
+        },
+        {
+          "authority_digest": "6ae58c5dc195679bccc637b3649b76cc2e1f3ef4fe93f7b3f5cb055a707af396",
+          "authority_serialized_bytes": 6685232,
+          "command_summary_children": 12000,
+          "command_summary_units": 9000,
+          "hierarchy_mutation_ns": 35436100,
+          "hundred_panel_query_batches_ns": 69000,
+          "max_tick_ns": 20903300,
+          "median_tick_ns": 1632500,
+          "named_officers": 25001,
+          "p95_tick_ns": 1815500,
+          "personnel_work": {
+            "allocation_nanoseconds": 5881400,
+            "commanders_nanoseconds": 19300,
+            "deficit_visits": 1200120,
+            "delivered_units": 9000,
+            "demand_nanoseconds": 193261000,
+            "notification_nanoseconds": 9759900,
+            "rollup_nanoseconds": 6554100
+          },
+          "remaining_deficits": 10001,
+          "repeat": 2,
+          "total_tick_ns": 216302000
+        }
+      ]
+    },
+    {
+      "base_physical_units": 10000,
+      "case": "all-deficit-ample",
+      "physical_units": 10001,
+      "samples": [
+        {
+          "authority_digest": "2a18e3edf23a76d868af42dfadfedf5a1a54602d399ccb37d0c3c0ec4234e4ec",
+          "authority_serialized_bytes": 6545217,
+          "command_summary_children": 84000,
+          "command_summary_units": 900000,
+          "hierarchy_mutation_ns": 36459800,
+          "hundred_panel_query_batches_ns": 71500,
+          "max_tick_ns": 33742400,
+          "median_tick_ns": 15700500,
+          "named_officers": 26002,
+          "p95_tick_ns": 29764700,
+          "personnel_work": {
+            "allocation_nanoseconds": 110123100,
+            "commanders_nanoseconds": 131857900,
+            "deficit_visits": 1000100,
+            "delivered_units": 925025,
+            "demand_nanoseconds": 199525200,
+            "notification_nanoseconds": 959952600,
+            "rollup_nanoseconds": 653164400
+          },
+          "remaining_deficits": 0,
+          "repeat": 0,
+          "total_tick_ns": 1747646500
+        },
+        {
+          "authority_digest": "2a18e3edf23a76d868af42dfadfedf5a1a54602d399ccb37d0c3c0ec4234e4ec",
+          "authority_serialized_bytes": 6545217,
+          "command_summary_children": 84000,
+          "command_summary_units": 900000,
+          "hierarchy_mutation_ns": 33616500,
+          "hundred_panel_query_batches_ns": 69500,
+          "max_tick_ns": 34146400,
+          "median_tick_ns": 15931000,
+          "named_officers": 26002,
+          "p95_tick_ns": 31051700,
+          "personnel_work": {
+            "allocation_nanoseconds": 112865400,
+            "commanders_nanoseconds": 132710200,
+            "deficit_visits": 1000100,
+            "delivered_units": 925025,
+            "demand_nanoseconds": 203936000,
+            "notification_nanoseconds": 982386000,
+            "rollup_nanoseconds": 671653500
+          },
+          "remaining_deficits": 0,
+          "repeat": 1,
+          "total_tick_ns": 1785098000
+        },
+        {
+          "authority_digest": "2a18e3edf23a76d868af42dfadfedf5a1a54602d399ccb37d0c3c0ec4234e4ec",
+          "authority_serialized_bytes": 6545217,
+          "command_summary_children": 84000,
+          "command_summary_units": 900000,
+          "hierarchy_mutation_ns": 34480300,
+          "hundred_panel_query_batches_ns": 70400,
+          "max_tick_ns": 33000300,
+          "median_tick_ns": 16012800,
+          "named_officers": 26002,
+          "p95_tick_ns": 29739300,
+          "personnel_work": {
+            "allocation_nanoseconds": 113666400,
+            "commanders_nanoseconds": 129944500,
+            "deficit_visits": 1000100,
+            "delivered_units": 925025,
+            "demand_nanoseconds": 203201300,
+            "notification_nanoseconds": 969730900,
+            "rollup_nanoseconds": 659141600
+          },
+          "remaining_deficits": 0,
+          "repeat": 2,
+          "total_tick_ns": 1764738500
+        }
+      ]
+    },
+    {
+      "base_physical_units": 20000,
+      "case": "idle",
+      "physical_units": 20001,
+      "samples": [
+        {
+          "authority_digest": "b95e2ee9d859b80943e8122b83e06d2300ba256d2f6cde695a14c025f07dc115",
+          "authority_serialized_bytes": 13104274,
+          "command_summary_children": 24000,
+          "command_summary_units": 18000,
+          "hierarchy_mutation_ns": 81438700,
+          "hundred_panel_query_batches_ns": 81400,
+          "max_tick_ns": 16312200,
+          "median_tick_ns": 300,
+          "named_officers": 52002,
+          "p95_tick_ns": 600,
+          "personnel_work": {
+            "allocation_nanoseconds": 0,
+            "commanders_nanoseconds": 0,
+            "deficit_visits": 0,
+            "delivered_units": 0,
+            "demand_nanoseconds": 0,
+            "notification_nanoseconds": 0,
+            "rollup_nanoseconds": 0
+          },
+          "remaining_deficits": 0,
+          "repeat": 0,
+          "total_tick_ns": 16369100
+        },
+        {
+          "authority_digest": "b95e2ee9d859b80943e8122b83e06d2300ba256d2f6cde695a14c025f07dc115",
+          "authority_serialized_bytes": 13104274,
+          "command_summary_children": 24000,
+          "command_summary_units": 18000,
+          "hierarchy_mutation_ns": 80858900,
+          "hundred_panel_query_batches_ns": 87500,
+          "max_tick_ns": 16045100,
+          "median_tick_ns": 300,
+          "named_officers": 52002,
+          "p95_tick_ns": 400,
+          "personnel_work": {
+            "allocation_nanoseconds": 0,
+            "commanders_nanoseconds": 0,
+            "deficit_visits": 0,
+            "delivered_units": 0,
+            "demand_nanoseconds": 0,
+            "notification_nanoseconds": 0,
+            "rollup_nanoseconds": 0
+          },
+          "remaining_deficits": 0,
+          "repeat": 1,
+          "total_tick_ns": 16092800
+        },
+        {
+          "authority_digest": "b95e2ee9d859b80943e8122b83e06d2300ba256d2f6cde695a14c025f07dc115",
+          "authority_serialized_bytes": 13104274,
+          "command_summary_children": 24000,
+          "command_summary_units": 18000,
+          "hierarchy_mutation_ns": 74431900,
+          "hundred_panel_query_batches_ns": 77800,
+          "max_tick_ns": 16701800,
+          "median_tick_ns": 300,
+          "named_officers": 52002,
+          "p95_tick_ns": 600,
+          "personnel_work": {
+            "allocation_nanoseconds": 0,
+            "commanders_nanoseconds": 0,
+            "deficit_visits": 0,
+            "delivered_units": 0,
+            "demand_nanoseconds": 0,
+            "notification_nanoseconds": 0,
+            "rollup_nanoseconds": 0
+          },
+          "remaining_deficits": 0,
+          "repeat": 2,
+          "total_tick_ns": 16756300
+        }
+      ]
+    },
+    {
+      "base_physical_units": 20000,
+      "case": "normal",
+      "physical_units": 20001,
+      "samples": [
+        {
+          "authority_digest": "3e69c869d89c54be5684699c4f6e56671012f1a1d0d1b0c79f1a76f036d8ec9b",
+          "authority_serialized_bytes": 13104274,
+          "command_summary_children": 60000,
+          "command_summary_units": 117000,
+          "hierarchy_mutation_ns": 76007700,
+          "hundred_panel_query_batches_ns": 82600,
+          "max_tick_ns": 20708000,
+          "median_tick_ns": 3157200,
+          "named_officers": 52002,
+          "p95_tick_ns": 6659800,
+          "personnel_work": {
+            "allocation_nanoseconds": 14140000,
+            "commanders_nanoseconds": 33398900,
+            "deficit_visits": 100100,
+            "delivered_units": 100025,
+            "demand_nanoseconds": 26307200,
+            "notification_nanoseconds": 237682700,
+            "rollup_nanoseconds": 190171900
+          },
+          "remaining_deficits": 0,
+          "repeat": 0,
+          "total_tick_ns": 392309200
+        },
+        {
+          "authority_digest": "3e69c869d89c54be5684699c4f6e56671012f1a1d0d1b0c79f1a76f036d8ec9b",
+          "authority_serialized_bytes": 13104274,
+          "command_summary_children": 60000,
+          "command_summary_units": 117000,
+          "hierarchy_mutation_ns": 76354300,
+          "hundred_panel_query_batches_ns": 76200,
+          "max_tick_ns": 20225800,
+          "median_tick_ns": 3218500,
+          "named_officers": 52002,
+          "p95_tick_ns": 6729000,
+          "personnel_work": {
+            "allocation_nanoseconds": 13833900,
+            "commanders_nanoseconds": 33930300,
+            "deficit_visits": 100100,
+            "delivered_units": 100025,
+            "demand_nanoseconds": 26172600,
+            "notification_nanoseconds": 238472500,
+            "rollup_nanoseconds": 191014100
+          },
+          "remaining_deficits": 0,
+          "repeat": 1,
+          "total_tick_ns": 394102400
+        },
+        {
+          "authority_digest": "3e69c869d89c54be5684699c4f6e56671012f1a1d0d1b0c79f1a76f036d8ec9b",
+          "authority_serialized_bytes": 13104274,
+          "command_summary_children": 60000,
+          "command_summary_units": 117000,
+          "hierarchy_mutation_ns": 75503100,
+          "hundred_panel_query_batches_ns": 77600,
+          "max_tick_ns": 24675400,
+          "median_tick_ns": 3140800,
+          "named_officers": 52002,
+          "p95_tick_ns": 6864800,
+          "personnel_work": {
+            "allocation_nanoseconds": 13645000,
+            "commanders_nanoseconds": 32922800,
+            "deficit_visits": 100100,
+            "delivered_units": 100025,
+            "demand_nanoseconds": 25682100,
+            "notification_nanoseconds": 233778200,
+            "rollup_nanoseconds": 186754400
+          },
+          "remaining_deficits": 0,
+          "repeat": 2,
+          "total_tick_ns": 389571600
+        }
+      ]
+    },
+    {
+      "base_physical_units": 20000,
+      "case": "all-deficit-scarcity",
+      "physical_units": 20001,
+      "samples": [
+        {
+          "authority_digest": "f9601e42d18ac5b2d0c80f93f3444dafe153f7018411c852e8cbb98a19189181",
+          "authority_serialized_bytes": 13384999,
+          "command_summary_children": 24000,
+          "command_summary_units": 18000,
+          "hierarchy_mutation_ns": 75882700,
+          "hundred_panel_query_batches_ns": 75000,
+          "max_tick_ns": 50986600,
+          "median_tick_ns": 3901800,
+          "named_officers": 50001,
+          "p95_tick_ns": 4707200,
+          "personnel_work": {
+            "allocation_nanoseconds": 12984600,
+            "commanders_nanoseconds": 42200,
+            "deficit_visits": 2400120,
+            "delivered_units": 18000,
+            "demand_nanoseconds": 467607100,
+            "notification_nanoseconds": 23956800,
+            "rollup_nanoseconds": 15971700
+          },
+          "remaining_deficits": 20001,
+          "repeat": 0,
+          "total_tick_ns": 523149800
+        },
+        {
+          "authority_digest": "f9601e42d18ac5b2d0c80f93f3444dafe153f7018411c852e8cbb98a19189181",
+          "authority_serialized_bytes": 13384999,
+          "command_summary_children": 24000,
+          "command_summary_units": 18000,
+          "hierarchy_mutation_ns": 74454800,
+          "hundred_panel_query_batches_ns": 76700,
+          "max_tick_ns": 49145600,
+          "median_tick_ns": 3849300,
+          "named_officers": 50001,
+          "p95_tick_ns": 4586800,
+          "personnel_work": {
+            "allocation_nanoseconds": 12646700,
+            "commanders_nanoseconds": 58800,
+            "deficit_visits": 2400120,
+            "delivered_units": 18000,
+            "demand_nanoseconds": 459104400,
+            "notification_nanoseconds": 23151900,
+            "rollup_nanoseconds": 16428700
+          },
+          "remaining_deficits": 20001,
+          "repeat": 1,
+          "total_tick_ns": 512517300
+        },
+        {
+          "authority_digest": "f9601e42d18ac5b2d0c80f93f3444dafe153f7018411c852e8cbb98a19189181",
+          "authority_serialized_bytes": 13384999,
+          "command_summary_children": 24000,
+          "command_summary_units": 18000,
+          "hierarchy_mutation_ns": 75739600,
+          "hundred_panel_query_batches_ns": 76400,
+          "max_tick_ns": 49372800,
+          "median_tick_ns": 3923700,
+          "named_officers": 50001,
+          "p95_tick_ns": 4647500,
+          "personnel_work": {
+            "allocation_nanoseconds": 12792800,
+            "commanders_nanoseconds": 43800,
+            "deficit_visits": 2400120,
+            "delivered_units": 18000,
+            "demand_nanoseconds": 466685700,
+            "notification_nanoseconds": 23161700,
+            "rollup_nanoseconds": 16046500
+          },
+          "remaining_deficits": 20001,
+          "repeat": 2,
+          "total_tick_ns": 520604500
+        }
+      ]
+    },
+    {
+      "base_physical_units": 20000,
+      "case": "all-deficit-ample",
+      "physical_units": 20001,
+      "samples": [
+        {
+          "authority_digest": "a037bb46bec6a30df28ca6692a603afbf0e401bd262186231aefd4a00223a2c6",
+          "authority_serialized_bytes": 13104815,
+          "command_summary_children": 168000,
+          "command_summary_units": 1800000,
+          "hierarchy_mutation_ns": 75799400,
+          "hundred_panel_query_batches_ns": 81100,
+          "max_tick_ns": 74479400,
+          "median_tick_ns": 36454600,
+          "named_officers": 52002,
+          "p95_tick_ns": 65367600,
+          "personnel_work": {
+            "allocation_nanoseconds": 274442300,
+            "commanders_nanoseconds": 269229400,
+            "deficit_visits": 2000100,
+            "delivered_units": 1850025,
+            "demand_nanoseconds": 448685900,
+            "notification_nanoseconds": 2281428700,
+            "rollup_nanoseconds": 1584189100
+          },
+          "remaining_deficits": 0,
+          "repeat": 0,
+          "total_tick_ns": 4035898600
+        },
+        {
+          "authority_digest": "a037bb46bec6a30df28ca6692a603afbf0e401bd262186231aefd4a00223a2c6",
+          "authority_serialized_bytes": 13104815,
+          "command_summary_children": 168000,
+          "command_summary_units": 1800000,
+          "hierarchy_mutation_ns": 74377700,
+          "hundred_panel_query_batches_ns": 77700,
+          "max_tick_ns": 76547000,
+          "median_tick_ns": 36796700,
+          "named_officers": 52002,
+          "p95_tick_ns": 66443800,
+          "personnel_work": {
+            "allocation_nanoseconds": 278030400,
+            "commanders_nanoseconds": 274805800,
+            "deficit_visits": 2000100,
+            "delivered_units": 1850025,
+            "demand_nanoseconds": 457812500,
+            "notification_nanoseconds": 2350376700,
+            "rollup_nanoseconds": 1637128000
+          },
+          "remaining_deficits": 0,
+          "repeat": 1,
+          "total_tick_ns": 4136699500
+        },
+        {
+          "authority_digest": "a037bb46bec6a30df28ca6692a603afbf0e401bd262186231aefd4a00223a2c6",
+          "authority_serialized_bytes": 13104815,
+          "command_summary_children": 168000,
+          "command_summary_units": 1800000,
+          "hierarchy_mutation_ns": 73991600,
+          "hundred_panel_query_batches_ns": 80000,
+          "max_tick_ns": 72547100,
+          "median_tick_ns": 36576100,
+          "named_officers": 52002,
+          "p95_tick_ns": 64573300,
+          "personnel_work": {
+            "allocation_nanoseconds": 274374000,
+            "commanders_nanoseconds": 270313500,
+            "deficit_visits": 2000100,
+            "delivered_units": 1850025,
+            "demand_nanoseconds": 448073000,
+            "notification_nanoseconds": 2297346400,
+            "rollup_nanoseconds": 1598184500
+          },
+          "remaining_deficits": 0,
+          "repeat": 2,
+          "total_tick_ns": 4050336000
+        }
+      ]
+    }
+  ],
+  "scope": "3 repeats x120 fixed ticks, one explicit hierarchy attachment, 100 cached inspector/alert query batches; setup, cloning, validation and digest excluded from timed ticks"
+}

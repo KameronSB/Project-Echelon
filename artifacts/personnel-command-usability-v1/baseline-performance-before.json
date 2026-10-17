@@ -1,0 +1,87 @@
+{
+  "profile": "release",
+  "samples": [
+    {
+      "authority_digest": "c2ccab21e5d3ca4725fecb85ea73f869830595b2f7632196f6d9ab357f846a14",
+      "max_tick_ns": 1227000,
+      "median_tick_ns": 300,
+      "p95_tick_ns": 400,
+      "repeat": 0,
+      "ticks": 120,
+      "units": 1000
+    },
+    {
+      "authority_digest": "c2ccab21e5d3ca4725fecb85ea73f869830595b2f7632196f6d9ab357f846a14",
+      "max_tick_ns": 947500,
+      "median_tick_ns": 300,
+      "p95_tick_ns": 400,
+      "repeat": 1,
+      "ticks": 120,
+      "units": 1000
+    },
+    {
+      "authority_digest": "c2ccab21e5d3ca4725fecb85ea73f869830595b2f7632196f6d9ab357f846a14",
+      "max_tick_ns": 1178900,
+      "median_tick_ns": 600,
+      "p95_tick_ns": 700,
+      "repeat": 2,
+      "ticks": 120,
+      "units": 1000
+    },
+    {
+      "authority_digest": "3ad71ae73b44b888d240b340df002157bff29100633855f46cfc0e8c2bdcce89",
+      "max_tick_ns": 11426100,
+      "median_tick_ns": 300,
+      "p95_tick_ns": 400,
+      "repeat": 0,
+      "ticks": 120,
+      "units": 10000
+    },
+    {
+      "authority_digest": "3ad71ae73b44b888d240b340df002157bff29100633855f46cfc0e8c2bdcce89",
+      "max_tick_ns": 10827000,
+      "median_tick_ns": 400,
+      "p95_tick_ns": 600,
+      "repeat": 1,
+      "ticks": 120,
+      "units": 10000
+    },
+    {
+      "authority_digest": "3ad71ae73b44b888d240b340df002157bff29100633855f46cfc0e8c2bdcce89",
+      "max_tick_ns": 10969800,
+      "median_tick_ns": 300,
+      "p95_tick_ns": 400,
+      "repeat": 2,
+      "ticks": 120,
+      "units": 10000
+    },
+    {
+      "authority_digest": "0759ae7b15664264ad0e28d2eabf860f8dc0cc8af74c65f7cd8ff5846f3c8379",
+      "max_tick_ns": 24370600,
+      "median_tick_ns": 300,
+      "p95_tick_ns": 400,
+      "repeat": 0,
+      "ticks": 120,
+      "units": 20000
+    },
+    {
+      "authority_digest": "0759ae7b15664264ad0e28d2eabf860f8dc0cc8af74c65f7cd8ff5846f3c8379",
+      "max_tick_ns": 25179200,
+      "median_tick_ns": 300,
+      "p95_tick_ns": 400,
+      "repeat": 1,
+      "ticks": 120,
+      "units": 20000
+    },
+    {
+      "authority_digest": "0759ae7b15664264ad0e28d2eabf860f8dc0cc8af74c65f7cd8ff5846f3c8379",
+      "max_tick_ns": 24463800,
+      "median_tick_ns": 300,
+      "p95_tick_ns": 400,
+      "repeat": 2,
+      "ticks": 120,
+      "units": 20000
+    }
+  ],
+  "scope": "headless fixed ticks; 3 repeats x120 ticks; legal 9-battalion divisions plus own HQ; no rendering"
+}

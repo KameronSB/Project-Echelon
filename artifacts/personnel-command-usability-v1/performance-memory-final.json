@@ -1,0 +1,1825 @@
+{
+    "processor":  "AMD Ryzen 9 5900X 12-Core Processor            ",
+    "logical_processors":  "24",
+    "conditions":  "Windows x64; Rust1.98.0 MSVC release; ordinary scheduler, original player game preserved; process memory includes setup/cloning/serialization, sampled at100ms; short transient peaks may be missed; Windows process peak working set retained",
+    "runs":  [
+                 {
+                     "name":  "personnel-performance-final",
+                     "executable":  "C:\\Users\\KAMERO~1\\AppData\\Local\\Temp\\ech-personnel-command-v1\\build\\release\\examples\\personnel_benchmark.exe",
+                     "sha256":  "9B0008B55C0ADE450238D619D63EC7E5C1375EE618AD6DAA2DBC486C257551FD",
+                     "elapsed_ms":  28611,
+                     "exit_code":  0,
+                     "sampling_ms":  100,
+                     "observed_max_working_set_bytes":  139579392,
+                     "os_peak_working_set_bytes":  145575936,
+                     "observed_max_private_bytes":  144945152,
+                     "samples":  [
+                                     {
+                                         "elapsed_ms":  57,
+                                         "working_set_bytes":  2588672,
+                                         "peak_working_set_bytes":  2592768,
+                                         "private_bytes":  417792,
+                                         "cpu_seconds":  0
+                                     },
+                                     {
+                                         "elapsed_ms":  204,
+                                         "working_set_bytes":  11227136,
+                                         "peak_working_set_bytes":  13320192,
+                                         "private_bytes":  6623232,
+                                         "cpu_seconds":  0.140625
+                                     },
+                                     {
+                                         "elapsed_ms":  328,
+                                         "working_set_bytes":  11022336,
+                                         "peak_working_set_bytes":  13533184,
+                                         "private_bytes":  6660096,
+                                         "cpu_seconds":  0.265625
+                                     },
+                                     {
+                                         "elapsed_ms":  452,
+                                         "working_set_bytes":  10973184,
+                                         "peak_working_set_bytes":  13533184,
+                                         "private_bytes":  6426624,
+                                         "cpu_seconds":  0.390625
+                                     },
+                                     {
+                                         "elapsed_ms":  577,
+                                         "working_set_bytes":  10981376,
+                                         "peak_working_set_bytes":  13533184,
+                                         "private_bytes":  6443008,
+                                         "cpu_seconds":  0.515625
+                                     },
+                                     {
+                                         "elapsed_ms":  702,
+                                         "working_set_bytes":  7471104,
+                                         "peak_working_set_bytes":  13533184,
+                                         "private_bytes":  3325952,
+                                         "cpu_seconds":  0.640625
+                                     },
+                                     {
+                                         "elapsed_ms":  826,
+                                         "working_set_bytes":  51118080,
+                                         "peak_working_set_bytes":  52920320,
+                                         "private_bytes":  48291840,
+                                         "cpu_seconds":  0.75
+                                     },
+                                     {
+                                         "elapsed_ms":  935,
+                                         "working_set_bytes":  39272448,
+                                         "peak_working_set_bytes":  75407360,
+                                         "private_bytes":  36388864,
+                                         "cpu_seconds":  0.84375
+                                     },
+                                     {
+                                         "elapsed_ms":  1045,
+                                         "working_set_bytes":  68964352,
+                                         "peak_working_set_bytes":  75513856,
+                                         "private_bytes":  66691072,
+                                         "cpu_seconds":  0.953125
+                                     },
+                                     {
+                                         "elapsed_ms":  1153,
+                                         "working_set_bytes":  54595584,
+                                         "peak_working_set_bytes":  75513856,
+                                         "private_bytes":  51707904,
+                                         "cpu_seconds":  1.0625
+                                     },
+                                     {
+                                         "elapsed_ms":  1262,
+                                         "working_set_bytes":  19902464,
+                                         "peak_working_set_bytes":  75534336,
+                                         "private_bytes":  16715776,
+                                         "cpu_seconds":  1.171875
+                                     },
+                                     {
+                                         "elapsed_ms":  1369,
+                                         "working_set_bytes":  50077696,
+                                         "peak_working_set_bytes":  75534336,
+                                         "private_bytes":  47255552,
+                                         "cpu_seconds":  1.28125
+                                     },
+                                     {
+                                         "elapsed_ms":  1476,
+                                         "working_set_bytes":  50081792,
+                                         "peak_working_set_bytes":  75534336,
+                                         "private_bytes":  47255552,
+                                         "cpu_seconds":  1.390625
+                                     },
+                                     {
+                                         "elapsed_ms":  1597,
+                                         "working_set_bytes":  72433664,
+                                         "peak_working_set_bytes":  75534336,
+                                         "private_bytes":  73273344,
+                                         "cpu_seconds":  1.515625
+                                     },
+                                     {
+                                         "elapsed_ms":  1719,
+                                         "working_set_bytes":  50135040,
+                                         "peak_working_set_bytes":  75534336,
+                                         "private_bytes":  47255552,
+                                         "cpu_seconds":  1.640625
+                                     },
+                                     {
+                                         "elapsed_ms":  1840,
+                                         "working_set_bytes":  51761152,
+                                         "peak_working_set_bytes":  75534336,
+                                         "private_bytes":  49311744,
+                                         "cpu_seconds":  1.75
+                                     },
+                                     {
+                                         "elapsed_ms":  1949,
+                                         "working_set_bytes":  39047168,
+                                         "peak_working_set_bytes":  75534336,
+                                         "private_bytes":  37543936,
+                                         "cpu_seconds":  1.875
+                                     },
+                                     {
+                                         "elapsed_ms":  2074,
+                                         "working_set_bytes":  50044928,
+                                         "peak_working_set_bytes":  75534336,
+                                         "private_bytes":  47972352,
+                                         "cpu_seconds":  1.984375
+                                     },
+                                     {
+                                         "elapsed_ms":  2183,
+                                         "working_set_bytes":  53501952,
+                                         "peak_working_set_bytes":  75534336,
+                                         "private_bytes":  51548160,
+                                         "cpu_seconds":  2.09375
+                                     },
+                                     {
+                                         "elapsed_ms":  2293,
+                                         "working_set_bytes":  19533824,
+                                         "peak_working_set_bytes":  75800576,
+                                         "private_bytes":  16494592,
+                                         "cpu_seconds":  2.203125
+                                     },
+                                     {
+                                         "elapsed_ms":  2402,
+                                         "working_set_bytes":  51187712,
+                                         "peak_working_set_bytes":  75800576,
+                                         "private_bytes":  48529408,
+                                         "cpu_seconds":  2.3125
+                                     },
+                                     {
+                                         "elapsed_ms":  2512,
+                                         "working_set_bytes":  51249152,
+                                         "peak_working_set_bytes":  75800576,
+                                         "private_bytes":  48529408,
+                                         "cpu_seconds":  2.421875
+                                     },
+                                     {
+                                         "elapsed_ms":  2621,
+                                         "working_set_bytes":  53346304,
+                                         "peak_working_set_bytes":  75800576,
+                                         "private_bytes":  50409472,
+                                         "cpu_seconds":  2.53125
+                                     },
+                                     {
+                                         "elapsed_ms":  2731,
+                                         "working_set_bytes":  49201152,
+                                         "peak_working_set_bytes":  75874304,
+                                         "private_bytes":  46743552,
+                                         "cpu_seconds":  2.640625
+                                     },
+                                     {
+                                         "elapsed_ms":  2840,
+                                         "working_set_bytes":  51748864,
+                                         "peak_working_set_bytes":  75874304,
+                                         "private_bytes":  49979392,
+                                         "cpu_seconds":  2.75
+                                     },
+                                     {
+                                         "elapsed_ms":  2947,
+                                         "working_set_bytes":  51748864,
+                                         "peak_working_set_bytes":  75874304,
+                                         "private_bytes":  49979392,
+                                         "cpu_seconds":  2.859375
+                                     },
+                                     {
+                                         "elapsed_ms":  3055,
+                                         "working_set_bytes":  69652480,
+                                         "peak_working_set_bytes":  76345344,
+                                         "private_bytes":  67624960,
+                                         "cpu_seconds":  2.96875
+                                     },
+                                     {
+                                         "elapsed_ms":  3164,
+                                         "working_set_bytes":  51879936,
+                                         "peak_working_set_bytes":  76345344,
+                                         "private_bytes":  50659328,
+                                         "cpu_seconds":  3.078125
+                                     },
+                                     {
+                                         "elapsed_ms":  3272,
+                                         "working_set_bytes":  51986432,
+                                         "peak_working_set_bytes":  76345344,
+                                         "private_bytes":  50741248,
+                                         "cpu_seconds":  3.1875
+                                     },
+                                     {
+                                         "elapsed_ms":  3382,
+                                         "working_set_bytes":  66928640,
+                                         "peak_working_set_bytes":  76345344,
+                                         "private_bytes":  64901120,
+                                         "cpu_seconds":  3.296875
+                                     },
+                                     {
+                                         "elapsed_ms":  3490,
+                                         "working_set_bytes":  23531520,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  20226048,
+                                         "cpu_seconds":  3.40625
+                                     },
+                                     {
+                                         "elapsed_ms":  3599,
+                                         "working_set_bytes":  51347456,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  48746496,
+                                         "cpu_seconds":  3.515625
+                                     },
+                                     {
+                                         "elapsed_ms":  3708,
+                                         "working_set_bytes":  51466240,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  48746496,
+                                         "cpu_seconds":  3.625
+                                     },
+                                     {
+                                         "elapsed_ms":  3817,
+                                         "working_set_bytes":  51470336,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  48746496,
+                                         "cpu_seconds":  3.734375
+                                     },
+                                     {
+                                         "elapsed_ms":  3927,
+                                         "working_set_bytes":  51470336,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  48746496,
+                                         "cpu_seconds":  3.84375
+                                     },
+                                     {
+                                         "elapsed_ms":  4037,
+                                         "working_set_bytes":  51474432,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  48746496,
+                                         "cpu_seconds":  3.953125
+                                     },
+                                     {
+                                         "elapsed_ms":  4159,
+                                         "working_set_bytes":  51683328,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  49049600,
+                                         "cpu_seconds":  4.078125
+                                     },
+                                     {
+                                         "elapsed_ms":  4282,
+                                         "working_set_bytes":  51843072,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  49123328,
+                                         "cpu_seconds":  4.203125
+                                     },
+                                     {
+                                         "elapsed_ms":  4405,
+                                         "working_set_bytes":  51843072,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  49123328,
+                                         "cpu_seconds":  4.328125
+                                     },
+                                     {
+                                         "elapsed_ms":  4528,
+                                         "working_set_bytes":  51843072,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  49123328,
+                                         "cpu_seconds":  4.4375
+                                     },
+                                     {
+                                         "elapsed_ms":  4637,
+                                         "working_set_bytes":  51843072,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  49123328,
+                                         "cpu_seconds":  4.546875
+                                     },
+                                     {
+                                         "elapsed_ms":  4745,
+                                         "working_set_bytes":  51843072,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  49123328,
+                                         "cpu_seconds":  4.65625
+                                     },
+                                     {
+                                         "elapsed_ms":  4855,
+                                         "working_set_bytes":  51843072,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  49123328,
+                                         "cpu_seconds":  4.765625
+                                     },
+                                     {
+                                         "elapsed_ms":  4964,
+                                         "working_set_bytes":  51843072,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  49123328,
+                                         "cpu_seconds":  4.875
+                                     },
+                                     {
+                                         "elapsed_ms":  5073,
+                                         "working_set_bytes":  51843072,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  49123328,
+                                         "cpu_seconds":  4.984375
+                                     },
+                                     {
+                                         "elapsed_ms":  5182,
+                                         "working_set_bytes":  51843072,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  49123328,
+                                         "cpu_seconds":  5.09375
+                                     },
+                                     {
+                                         "elapsed_ms":  5290,
+                                         "working_set_bytes":  53129216,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  50999296,
+                                         "cpu_seconds":  5.203125
+                                     },
+                                     {
+                                         "elapsed_ms":  5399,
+                                         "working_set_bytes":  65679360,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  63569920,
+                                         "cpu_seconds":  5.3125
+                                     },
+                                     {
+                                         "elapsed_ms":  5508,
+                                         "working_set_bytes":  51941376,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  49512448,
+                                         "cpu_seconds":  5.421875
+                                     },
+                                     {
+                                         "elapsed_ms":  5618,
+                                         "working_set_bytes":  51941376,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  49512448,
+                                         "cpu_seconds":  5.53125
+                                     },
+                                     {
+                                         "elapsed_ms":  5727,
+                                         "working_set_bytes":  52006912,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  49577984,
+                                         "cpu_seconds":  5.640625
+                                     },
+                                     {
+                                         "elapsed_ms":  5837,
+                                         "working_set_bytes":  52006912,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  49577984,
+                                         "cpu_seconds":  5.75
+                                     },
+                                     {
+                                         "elapsed_ms":  5945,
+                                         "working_set_bytes":  52006912,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  49577984,
+                                         "cpu_seconds":  5.859375
+                                     },
+                                     {
+                                         "elapsed_ms":  6056,
+                                         "working_set_bytes":  52273152,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  50364416,
+                                         "cpu_seconds":  5.96875
+                                     },
+                                     {
+                                         "elapsed_ms":  6165,
+                                         "working_set_bytes":  52346880,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  50429952,
+                                         "cpu_seconds":  6.078125
+                                     },
+                                     {
+                                         "elapsed_ms":  6273,
+                                         "working_set_bytes":  52346880,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  50429952,
+                                         "cpu_seconds":  6.1875
+                                     },
+                                     {
+                                         "elapsed_ms":  6383,
+                                         "working_set_bytes":  52346880,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  50429952,
+                                         "cpu_seconds":  6.296875
+                                     },
+                                     {
+                                         "elapsed_ms":  6491,
+                                         "working_set_bytes":  52346880,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  50429952,
+                                         "cpu_seconds":  6.40625
+                                     },
+                                     {
+                                         "elapsed_ms":  6599,
+                                         "working_set_bytes":  52346880,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  50429952,
+                                         "cpu_seconds":  6.515625
+                                     },
+                                     {
+                                         "elapsed_ms":  6708,
+                                         "working_set_bytes":  52346880,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  50429952,
+                                         "cpu_seconds":  6.625
+                                     },
+                                     {
+                                         "elapsed_ms":  6832,
+                                         "working_set_bytes":  52346880,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  50429952,
+                                         "cpu_seconds":  6.75
+                                     },
+                                     {
+                                         "elapsed_ms":  6942,
+                                         "working_set_bytes":  52346880,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  50429952,
+                                         "cpu_seconds":  6.859375
+                                     },
+                                     {
+                                         "elapsed_ms":  7054,
+                                         "working_set_bytes":  52346880,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  50429952,
+                                         "cpu_seconds":  6.96875
+                                     },
+                                     {
+                                         "elapsed_ms":  7163,
+                                         "working_set_bytes":  52346880,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  50429952,
+                                         "cpu_seconds":  7.078125
+                                     },
+                                     {
+                                         "elapsed_ms":  7274,
+                                         "working_set_bytes":  54849536,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  53166080,
+                                         "cpu_seconds":  7.1875
+                                     },
+                                     {
+                                         "elapsed_ms":  7383,
+                                         "working_set_bytes":  51478528,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  49954816,
+                                         "cpu_seconds":  7.296875
+                                     },
+                                     {
+                                         "elapsed_ms":  7492,
+                                         "working_set_bytes":  51609600,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  49954816,
+                                         "cpu_seconds":  7.40625
+                                     },
+                                     {
+                                         "elapsed_ms":  7601,
+                                         "working_set_bytes":  51609600,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  49954816,
+                                         "cpu_seconds":  7.515625
+                                     },
+                                     {
+                                         "elapsed_ms":  7710,
+                                         "working_set_bytes":  51609600,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  49954816,
+                                         "cpu_seconds":  7.625
+                                     },
+                                     {
+                                         "elapsed_ms":  7819,
+                                         "working_set_bytes":  51609600,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  49954816,
+                                         "cpu_seconds":  7.734375
+                                     },
+                                     {
+                                         "elapsed_ms":  7930,
+                                         "working_set_bytes":  51949568,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  49954816,
+                                         "cpu_seconds":  7.84375
+                                     },
+                                     {
+                                         "elapsed_ms":  8038,
+                                         "working_set_bytes":  51949568,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  49954816,
+                                         "cpu_seconds":  7.953125
+                                     },
+                                     {
+                                         "elapsed_ms":  8146,
+                                         "working_set_bytes":  51949568,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  49954816,
+                                         "cpu_seconds":  8.0625
+                                     },
+                                     {
+                                         "elapsed_ms":  8254,
+                                         "working_set_bytes":  51949568,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  49954816,
+                                         "cpu_seconds":  8.171875
+                                     },
+                                     {
+                                         "elapsed_ms":  8378,
+                                         "working_set_bytes":  51949568,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  49954816,
+                                         "cpu_seconds":  8.296875
+                                     },
+                                     {
+                                         "elapsed_ms":  8502,
+                                         "working_set_bytes":  51949568,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  49954816,
+                                         "cpu_seconds":  8.421875
+                                     },
+                                     {
+                                         "elapsed_ms":  8627,
+                                         "working_set_bytes":  51949568,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  49954816,
+                                         "cpu_seconds":  8.546875
+                                     },
+                                     {
+                                         "elapsed_ms":  8753,
+                                         "working_set_bytes":  51949568,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  49954816,
+                                         "cpu_seconds":  8.671875
+                                     },
+                                     {
+                                         "elapsed_ms":  8875,
+                                         "working_set_bytes":  51949568,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  49954816,
+                                         "cpu_seconds":  8.796875
+                                     },
+                                     {
+                                         "elapsed_ms":  9000,
+                                         "working_set_bytes":  51949568,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  49954816,
+                                         "cpu_seconds":  8.921875
+                                     },
+                                     {
+                                         "elapsed_ms":  9125,
+                                         "working_set_bytes":  53686272,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  52670464,
+                                         "cpu_seconds":  9.046875
+                                     },
+                                     {
+                                         "elapsed_ms":  9249,
+                                         "working_set_bytes":  13352960,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  9936896,
+                                         "cpu_seconds":  9.171875
+                                     },
+                                     {
+                                         "elapsed_ms":  9371,
+                                         "working_set_bytes":  45170688,
+                                         "peak_working_set_bytes":  76414976,
+                                         "private_bytes":  43851776,
+                                         "cpu_seconds":  9.28125
+                                     },
+                                     {
+                                         "elapsed_ms":  9481,
+                                         "working_set_bytes":  95948800,
+                                         "peak_working_set_bytes":  97828864,
+                                         "private_bytes":  95064064,
+                                         "cpu_seconds":  9.390625
+                                     },
+                                     {
+                                         "elapsed_ms":  9589,
+                                         "working_set_bytes":  98013184,
+                                         "peak_working_set_bytes":  99893248,
+                                         "private_bytes":  97157120,
+                                         "cpu_seconds":  9.5
+                                     },
+                                     {
+                                         "elapsed_ms":  9699,
+                                         "working_set_bytes":  129990656,
+                                         "peak_working_set_bytes":  143101952,
+                                         "private_bytes":  129916928,
+                                         "cpu_seconds":  9.609375
+                                     },
+                                     {
+                                         "elapsed_ms":  9807,
+                                         "working_set_bytes":  97148928,
+                                         "peak_working_set_bytes":  143101952,
+                                         "private_bytes":  96980992,
+                                         "cpu_seconds":  9.71875
+                                     },
+                                     {
+                                         "elapsed_ms":  9916,
+                                         "working_set_bytes":  98340864,
+                                         "peak_working_set_bytes":  143101952,
+                                         "private_bytes":  98394112,
+                                         "cpu_seconds":  9.828125
+                                     },
+                                     {
+                                         "elapsed_ms":  10025,
+                                         "working_set_bytes":  96432128,
+                                         "peak_working_set_bytes":  143126528,
+                                         "private_bytes":  96784384,
+                                         "cpu_seconds":  9.9375
+                                     },
+                                     {
+                                         "elapsed_ms":  10134,
+                                         "working_set_bytes":  97390592,
+                                         "peak_working_set_bytes":  143126528,
+                                         "private_bytes":  97513472,
+                                         "cpu_seconds":  10.046875
+                                     },
+                                     {
+                                         "elapsed_ms":  10244,
+                                         "working_set_bytes":  110915584,
+                                         "peak_working_set_bytes":  143126528,
+                                         "private_bytes":  111570944,
+                                         "cpu_seconds":  10.15625
+                                     },
+                                     {
+                                         "elapsed_ms":  10353,
+                                         "working_set_bytes":  11165696,
+                                         "peak_working_set_bytes":  143429632,
+                                         "private_bytes":  6631424,
+                                         "cpu_seconds":  10.265625
+                                     },
+                                     {
+                                         "elapsed_ms":  10462,
+                                         "working_set_bytes":  39686144,
+                                         "peak_working_set_bytes":  143429632,
+                                         "private_bytes":  37687296,
+                                         "cpu_seconds":  10.375
+                                     },
+                                     {
+                                         "elapsed_ms":  10569,
+                                         "working_set_bytes":  92323840,
+                                         "peak_working_set_bytes":  143429632,
+                                         "private_bytes":  91910144,
+                                         "cpu_seconds":  10.484375
+                                     },
+                                     {
+                                         "elapsed_ms":  10680,
+                                         "working_set_bytes":  93171712,
+                                         "peak_working_set_bytes":  143429632,
+                                         "private_bytes":  92733440,
+                                         "cpu_seconds":  10.59375
+                                     },
+                                     {
+                                         "elapsed_ms":  10790,
+                                         "working_set_bytes":  93171712,
+                                         "peak_working_set_bytes":  143429632,
+                                         "private_bytes":  92733440,
+                                         "cpu_seconds":  10.703125
+                                     },
+                                     {
+                                         "elapsed_ms":  10900,
+                                         "working_set_bytes":  93184000,
+                                         "peak_working_set_bytes":  143429632,
+                                         "private_bytes":  92733440,
+                                         "cpu_seconds":  10.8125
+                                     },
+                                     {
+                                         "elapsed_ms":  11009,
+                                         "working_set_bytes":  96583680,
+                                         "peak_working_set_bytes":  143429632,
+                                         "private_bytes":  96104448,
+                                         "cpu_seconds":  10.921875
+                                     },
+                                     {
+                                         "elapsed_ms":  11117,
+                                         "working_set_bytes":  115769344,
+                                         "peak_working_set_bytes":  143429632,
+                                         "private_bytes":  115957760,
+                                         "cpu_seconds":  11.03125
+                                     },
+                                     {
+                                         "elapsed_ms":  11227,
+                                         "working_set_bytes":  88657920,
+                                         "peak_working_set_bytes":  143929344,
+                                         "private_bytes":  88555520,
+                                         "cpu_seconds":  11.140625
+                                     },
+                                     {
+                                         "elapsed_ms":  11336,
+                                         "working_set_bytes":  93077504,
+                                         "peak_working_set_bytes":  143929344,
+                                         "private_bytes":  93687808,
+                                         "cpu_seconds":  11.25
+                                     },
+                                     {
+                                         "elapsed_ms":  11446,
+                                         "working_set_bytes":  93077504,
+                                         "peak_working_set_bytes":  143929344,
+                                         "private_bytes":  93687808,
+                                         "cpu_seconds":  11.359375
+                                     },
+                                     {
+                                         "elapsed_ms":  11553,
+                                         "working_set_bytes":  93077504,
+                                         "peak_working_set_bytes":  143929344,
+                                         "private_bytes":  93687808,
+                                         "cpu_seconds":  11.46875
+                                     },
+                                     {
+                                         "elapsed_ms":  11662,
+                                         "working_set_bytes":  97001472,
+                                         "peak_working_set_bytes":  143929344,
+                                         "private_bytes":  96808960,
+                                         "cpu_seconds":  11.578125
+                                     },
+                                     {
+                                         "elapsed_ms":  11784,
+                                         "working_set_bytes":  111161344,
+                                         "peak_working_set_bytes":  143929344,
+                                         "private_bytes":  111050752,
+                                         "cpu_seconds":  11.703125
+                                     },
+                                     {
+                                         "elapsed_ms":  11909,
+                                         "working_set_bytes":  90828800,
+                                         "peak_working_set_bytes":  143929344,
+                                         "private_bytes":  94208000,
+                                         "cpu_seconds":  11.828125
+                                     },
+                                     {
+                                         "elapsed_ms":  12034,
+                                         "working_set_bytes":  93184000,
+                                         "peak_working_set_bytes":  143929344,
+                                         "private_bytes":  96264192,
+                                         "cpu_seconds":  11.953125
+                                     },
+                                     {
+                                         "elapsed_ms":  12159,
+                                         "working_set_bytes":  93184000,
+                                         "peak_working_set_bytes":  143929344,
+                                         "private_bytes":  96264192,
+                                         "cpu_seconds":  12.078125
+                                     },
+                                     {
+                                         "elapsed_ms":  12284,
+                                         "working_set_bytes":  93184000,
+                                         "peak_working_set_bytes":  143929344,
+                                         "private_bytes":  96264192,
+                                         "cpu_seconds":  12.203125
+                                     },
+                                     {
+                                         "elapsed_ms":  12409,
+                                         "working_set_bytes":  99528704,
+                                         "peak_working_set_bytes":  143929344,
+                                         "private_bytes":  100978688,
+                                         "cpu_seconds":  12.328125
+                                     },
+                                     {
+                                         "elapsed_ms":  12532,
+                                         "working_set_bytes":  95895552,
+                                         "peak_working_set_bytes":  143929344,
+                                         "private_bytes":  96821248,
+                                         "cpu_seconds":  12.453125
+                                     },
+                                     {
+                                         "elapsed_ms":  12657,
+                                         "working_set_bytes":  36028416,
+                                         "peak_working_set_bytes":  143929344,
+                                         "private_bytes":  36126720,
+                                         "cpu_seconds":  12.578125
+                                     },
+                                     {
+                                         "elapsed_ms":  12782,
+                                         "working_set_bytes":  70799360,
+                                         "peak_working_set_bytes":  143929344,
+                                         "private_bytes":  70479872,
+                                         "cpu_seconds":  12.703125
+                                     },
+                                     {
+                                         "elapsed_ms":  12907,
+                                         "working_set_bytes":  95408128,
+                                         "peak_working_set_bytes":  143929344,
+                                         "private_bytes":  95285248,
+                                         "cpu_seconds":  12.828125
+                                     },
+                                     {
+                                         "elapsed_ms":  13031,
+                                         "working_set_bytes":  95420416,
+                                         "peak_working_set_bytes":  143929344,
+                                         "private_bytes":  95285248,
+                                         "cpu_seconds":  12.953125
+                                     },
+                                     {
+                                         "elapsed_ms":  13157,
+                                         "working_set_bytes":  95567872,
+                                         "peak_working_set_bytes":  143929344,
+                                         "private_bytes":  95285248,
+                                         "cpu_seconds":  13.078125
+                                     },
+                                     {
+                                         "elapsed_ms":  13284,
+                                         "working_set_bytes":  95567872,
+                                         "peak_working_set_bytes":  143929344,
+                                         "private_bytes":  95285248,
+                                         "cpu_seconds":  13.203125
+                                     },
+                                     {
+                                         "elapsed_ms":  13409,
+                                         "working_set_bytes":  97615872,
+                                         "peak_working_set_bytes":  143929344,
+                                         "private_bytes":  97189888,
+                                         "cpu_seconds":  13.328125
+                                     },
+                                     {
+                                         "elapsed_ms":  13533,
+                                         "working_set_bytes":  131551232,
+                                         "peak_working_set_bytes":  144941056,
+                                         "private_bytes":  132292608,
+                                         "cpu_seconds":  13.453125
+                                     },
+                                     {
+                                         "elapsed_ms":  13656,
+                                         "working_set_bytes":  91230208,
+                                         "peak_working_set_bytes":  144941056,
+                                         "private_bytes":  92954624,
+                                         "cpu_seconds":  13.578125
+                                     },
+                                     {
+                                         "elapsed_ms":  13782,
+                                         "working_set_bytes":  95174656,
+                                         "peak_working_set_bytes":  144941056,
+                                         "private_bytes":  97054720,
+                                         "cpu_seconds":  13.703125
+                                     },
+                                     {
+                                         "elapsed_ms":  13909,
+                                         "working_set_bytes":  95281152,
+                                         "peak_working_set_bytes":  144941056,
+                                         "private_bytes":  97103872,
+                                         "cpu_seconds":  13.828125
+                                     },
+                                     {
+                                         "elapsed_ms":  14031,
+                                         "working_set_bytes":  95281152,
+                                         "peak_working_set_bytes":  144941056,
+                                         "private_bytes":  97103872,
+                                         "cpu_seconds":  13.953125
+                                     },
+                                     {
+                                         "elapsed_ms":  14155,
+                                         "working_set_bytes":  97738752,
+                                         "peak_working_set_bytes":  144941056,
+                                         "private_bytes":  98435072,
+                                         "cpu_seconds":  14.078125
+                                     },
+                                     {
+                                         "elapsed_ms":  14279,
+                                         "working_set_bytes":  100761600,
+                                         "peak_working_set_bytes":  144941056,
+                                         "private_bytes":  101023744,
+                                         "cpu_seconds":  14.203125
+                                     },
+                                     {
+                                         "elapsed_ms":  14413,
+                                         "working_set_bytes":  73797632,
+                                         "peak_working_set_bytes":  145502208,
+                                         "private_bytes":  79462400,
+                                         "cpu_seconds":  14.328125
+                                     },
+                                     {
+                                         "elapsed_ms":  14531,
+                                         "working_set_bytes":  95952896,
+                                         "peak_working_set_bytes":  145502208,
+                                         "private_bytes":  98889728,
+                                         "cpu_seconds":  14.453125
+                                     },
+                                     {
+                                         "elapsed_ms":  14655,
+                                         "working_set_bytes":  95952896,
+                                         "peak_working_set_bytes":  145502208,
+                                         "private_bytes":  98889728,
+                                         "cpu_seconds":  14.578125
+                                     },
+                                     {
+                                         "elapsed_ms":  14780,
+                                         "working_set_bytes":  96022528,
+                                         "peak_working_set_bytes":  145502208,
+                                         "private_bytes":  98938880,
+                                         "cpu_seconds":  14.703125
+                                     },
+                                     {
+                                         "elapsed_ms":  14906,
+                                         "working_set_bytes":  96022528,
+                                         "peak_working_set_bytes":  145502208,
+                                         "private_bytes":  98938880,
+                                         "cpu_seconds":  14.828125
+                                     },
+                                     {
+                                         "elapsed_ms":  15029,
+                                         "working_set_bytes":  98185216,
+                                         "peak_working_set_bytes":  145502208,
+                                         "private_bytes":  99971072,
+                                         "cpu_seconds":  14.9375
+                                     },
+                                     {
+                                         "elapsed_ms":  15138,
+                                         "working_set_bytes":  132186112,
+                                         "peak_working_set_bytes":  145502208,
+                                         "private_bytes":  133787648,
+                                         "cpu_seconds":  15.046875
+                                     },
+                                     {
+                                         "elapsed_ms":  15248,
+                                         "working_set_bytes":  18857984,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  16429056,
+                                         "cpu_seconds":  15.15625
+                                     },
+                                     {
+                                         "elapsed_ms":  15356,
+                                         "working_set_bytes":  39112704,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  37429248,
+                                         "cpu_seconds":  15.265625
+                                     },
+                                     {
+                                         "elapsed_ms":  15464,
+                                         "working_set_bytes":  89657344,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  89395200,
+                                         "cpu_seconds":  15.375
+                                     },
+                                     {
+                                         "elapsed_ms":  15573,
+                                         "working_set_bytes":  94388224,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  94408704,
+                                         "cpu_seconds":  15.484375
+                                     },
+                                     {
+                                         "elapsed_ms":  15680,
+                                         "working_set_bytes":  95178752,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  95002624,
+                                         "cpu_seconds":  15.59375
+                                     },
+                                     {
+                                         "elapsed_ms":  15788,
+                                         "working_set_bytes":  95309824,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  95002624,
+                                         "cpu_seconds":  15.703125
+                                     },
+                                     {
+                                         "elapsed_ms":  15898,
+                                         "working_set_bytes":  95309824,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  95002624,
+                                         "cpu_seconds":  15.8125
+                                     },
+                                     {
+                                         "elapsed_ms":  16007,
+                                         "working_set_bytes":  95309824,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  95002624,
+                                         "cpu_seconds":  15.921875
+                                     },
+                                     {
+                                         "elapsed_ms":  16115,
+                                         "working_set_bytes":  95309824,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  95002624,
+                                         "cpu_seconds":  16.03125
+                                     },
+                                     {
+                                         "elapsed_ms":  16222,
+                                         "working_set_bytes":  95309824,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  95002624,
+                                         "cpu_seconds":  16.140625
+                                     },
+                                     {
+                                         "elapsed_ms":  16346,
+                                         "working_set_bytes":  95309824,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  95002624,
+                                         "cpu_seconds":  16.265625
+                                     },
+                                     {
+                                         "elapsed_ms":  16470,
+                                         "working_set_bytes":  95309824,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  95002624,
+                                         "cpu_seconds":  16.390625
+                                     },
+                                     {
+                                         "elapsed_ms":  16596,
+                                         "working_set_bytes":  95309824,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  95002624,
+                                         "cpu_seconds":  16.515625
+                                     },
+                                     {
+                                         "elapsed_ms":  16720,
+                                         "working_set_bytes":  95309824,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  95002624,
+                                         "cpu_seconds":  16.640625
+                                     },
+                                     {
+                                         "elapsed_ms":  16845,
+                                         "working_set_bytes":  95432704,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  95268864,
+                                         "cpu_seconds":  16.765625
+                                     },
+                                     {
+                                         "elapsed_ms":  16971,
+                                         "working_set_bytes":  95571968,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  95268864,
+                                         "cpu_seconds":  16.890625
+                                     },
+                                     {
+                                         "elapsed_ms":  17096,
+                                         "working_set_bytes":  95571968,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  95268864,
+                                         "cpu_seconds":  17.015625
+                                     },
+                                     {
+                                         "elapsed_ms":  17219,
+                                         "working_set_bytes":  95727616,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  95432704,
+                                         "cpu_seconds":  17.140625
+                                     },
+                                     {
+                                         "elapsed_ms":  17343,
+                                         "working_set_bytes":  95727616,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  95432704,
+                                         "cpu_seconds":  17.265625
+                                     },
+                                     {
+                                         "elapsed_ms":  17467,
+                                         "working_set_bytes":  95739904,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  95432704,
+                                         "cpu_seconds":  17.375
+                                     },
+                                     {
+                                         "elapsed_ms":  17576,
+                                         "working_set_bytes":  95739904,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  95432704,
+                                         "cpu_seconds":  17.5
+                                     },
+                                     {
+                                         "elapsed_ms":  17704,
+                                         "working_set_bytes":  95739904,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  95432704,
+                                         "cpu_seconds":  17.625
+                                     },
+                                     {
+                                         "elapsed_ms":  17827,
+                                         "working_set_bytes":  95739904,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  95432704,
+                                         "cpu_seconds":  17.75
+                                     },
+                                     {
+                                         "elapsed_ms":  17952,
+                                         "working_set_bytes":  95739904,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  95432704,
+                                         "cpu_seconds":  17.875
+                                     },
+                                     {
+                                         "elapsed_ms":  18076,
+                                         "working_set_bytes":  95739904,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  95432704,
+                                         "cpu_seconds":  17.984375
+                                     },
+                                     {
+                                         "elapsed_ms":  18185,
+                                         "working_set_bytes":  95739904,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  95432704,
+                                         "cpu_seconds":  18.09375
+                                     },
+                                     {
+                                         "elapsed_ms":  18293,
+                                         "working_set_bytes":  95739904,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  95432704,
+                                         "cpu_seconds":  18.203125
+                                     },
+                                     {
+                                         "elapsed_ms":  18404,
+                                         "working_set_bytes":  95739904,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  95432704,
+                                         "cpu_seconds":  18.3125
+                                     },
+                                     {
+                                         "elapsed_ms":  18511,
+                                         "working_set_bytes":  95739904,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  95432704,
+                                         "cpu_seconds":  18.421875
+                                     },
+                                     {
+                                         "elapsed_ms":  18620,
+                                         "working_set_bytes":  95739904,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  95432704,
+                                         "cpu_seconds":  18.53125
+                                     },
+                                     {
+                                         "elapsed_ms":  18729,
+                                         "working_set_bytes":  95739904,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  95432704,
+                                         "cpu_seconds":  18.640625
+                                     },
+                                     {
+                                         "elapsed_ms":  18838,
+                                         "working_set_bytes":  95739904,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  95432704,
+                                         "cpu_seconds":  18.75
+                                     },
+                                     {
+                                         "elapsed_ms":  18946,
+                                         "working_set_bytes":  95739904,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  95432704,
+                                         "cpu_seconds":  18.859375
+                                     },
+                                     {
+                                         "elapsed_ms":  19055,
+                                         "working_set_bytes":  95739904,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  95432704,
+                                         "cpu_seconds":  18.96875
+                                     },
+                                     {
+                                         "elapsed_ms":  19166,
+                                         "working_set_bytes":  95739904,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  95432704,
+                                         "cpu_seconds":  19.078125
+                                     },
+                                     {
+                                         "elapsed_ms":  19275,
+                                         "working_set_bytes":  95739904,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  95432704,
+                                         "cpu_seconds":  19.1875
+                                     },
+                                     {
+                                         "elapsed_ms":  19385,
+                                         "working_set_bytes":  95739904,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  95432704,
+                                         "cpu_seconds":  19.296875
+                                     },
+                                     {
+                                         "elapsed_ms":  19495,
+                                         "working_set_bytes":  97701888,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  97726464,
+                                         "cpu_seconds":  19.40625
+                                     },
+                                     {
+                                         "elapsed_ms":  19605,
+                                         "working_set_bytes":  99713024,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99815424,
+                                         "cpu_seconds":  19.515625
+                                     },
+                                     {
+                                         "elapsed_ms":  19714,
+                                         "working_set_bytes":  139579392,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  144744448,
+                                         "cpu_seconds":  19.625
+                                     },
+                                     {
+                                         "elapsed_ms":  19823,
+                                         "working_set_bytes":  92307456,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  93229056,
+                                         "cpu_seconds":  19.734375
+                                     },
+                                     {
+                                         "elapsed_ms":  19932,
+                                         "working_set_bytes":  95293440,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96899072,
+                                         "cpu_seconds":  19.84375
+                                     },
+                                     {
+                                         "elapsed_ms":  20041,
+                                         "working_set_bytes":  95301632,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96899072,
+                                         "cpu_seconds":  19.953125
+                                     },
+                                     {
+                                         "elapsed_ms":  20150,
+                                         "working_set_bytes":  95371264,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96899072,
+                                         "cpu_seconds":  20.0625
+                                     },
+                                     {
+                                         "elapsed_ms":  20260,
+                                         "working_set_bytes":  95371264,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96899072,
+                                         "cpu_seconds":  20.171875
+                                     },
+                                     {
+                                         "elapsed_ms":  20369,
+                                         "working_set_bytes":  95371264,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96899072,
+                                         "cpu_seconds":  20.28125
+                                     },
+                                     {
+                                         "elapsed_ms":  20480,
+                                         "working_set_bytes":  95371264,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96899072,
+                                         "cpu_seconds":  20.390625
+                                     },
+                                     {
+                                         "elapsed_ms":  20589,
+                                         "working_set_bytes":  95371264,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96899072,
+                                         "cpu_seconds":  20.5
+                                     },
+                                     {
+                                         "elapsed_ms":  20697,
+                                         "working_set_bytes":  95371264,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96899072,
+                                         "cpu_seconds":  20.609375
+                                     },
+                                     {
+                                         "elapsed_ms":  20806,
+                                         "working_set_bytes":  95371264,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96899072,
+                                         "cpu_seconds":  20.71875
+                                     },
+                                     {
+                                         "elapsed_ms":  20916,
+                                         "working_set_bytes":  95371264,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96899072,
+                                         "cpu_seconds":  20.828125
+                                     },
+                                     {
+                                         "elapsed_ms":  21024,
+                                         "working_set_bytes":  95371264,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96899072,
+                                         "cpu_seconds":  20.9375
+                                     },
+                                     {
+                                         "elapsed_ms":  21132,
+                                         "working_set_bytes":  95670272,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96915456,
+                                         "cpu_seconds":  21.046875
+                                     },
+                                     {
+                                         "elapsed_ms":  21239,
+                                         "working_set_bytes":  95797248,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96915456,
+                                         "cpu_seconds":  21.15625
+                                     },
+                                     {
+                                         "elapsed_ms":  21350,
+                                         "working_set_bytes":  95834112,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96915456,
+                                         "cpu_seconds":  21.265625
+                                     },
+                                     {
+                                         "elapsed_ms":  21459,
+                                         "working_set_bytes":  95834112,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96915456,
+                                         "cpu_seconds":  21.375
+                                     },
+                                     {
+                                         "elapsed_ms":  21570,
+                                         "working_set_bytes":  95834112,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96915456,
+                                         "cpu_seconds":  21.484375
+                                     },
+                                     {
+                                         "elapsed_ms":  21679,
+                                         "working_set_bytes":  95854592,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96915456,
+                                         "cpu_seconds":  21.59375
+                                     },
+                                     {
+                                         "elapsed_ms":  21790,
+                                         "working_set_bytes":  95870976,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96915456,
+                                         "cpu_seconds":  21.703125
+                                     },
+                                     {
+                                         "elapsed_ms":  21898,
+                                         "working_set_bytes":  95870976,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96915456,
+                                         "cpu_seconds":  21.8125
+                                     },
+                                     {
+                                         "elapsed_ms":  22005,
+                                         "working_set_bytes":  95870976,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96915456,
+                                         "cpu_seconds":  21.921875
+                                     },
+                                     {
+                                         "elapsed_ms":  22127,
+                                         "working_set_bytes":  95870976,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96915456,
+                                         "cpu_seconds":  22.046875
+                                     },
+                                     {
+                                         "elapsed_ms":  22250,
+                                         "working_set_bytes":  95870976,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96915456,
+                                         "cpu_seconds":  22.171875
+                                     },
+                                     {
+                                         "elapsed_ms":  22372,
+                                         "working_set_bytes":  95870976,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96915456,
+                                         "cpu_seconds":  22.296875
+                                     },
+                                     {
+                                         "elapsed_ms":  22496,
+                                         "working_set_bytes":  95870976,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96915456,
+                                         "cpu_seconds":  22.40625
+                                     },
+                                     {
+                                         "elapsed_ms":  22605,
+                                         "working_set_bytes":  95870976,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96915456,
+                                         "cpu_seconds":  22.515625
+                                     },
+                                     {
+                                         "elapsed_ms":  22715,
+                                         "working_set_bytes":  95870976,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96915456,
+                                         "cpu_seconds":  22.625
+                                     },
+                                     {
+                                         "elapsed_ms":  22824,
+                                         "working_set_bytes":  95870976,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96915456,
+                                         "cpu_seconds":  22.734375
+                                     },
+                                     {
+                                         "elapsed_ms":  22935,
+                                         "working_set_bytes":  95870976,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96915456,
+                                         "cpu_seconds":  22.84375
+                                     },
+                                     {
+                                         "elapsed_ms":  23045,
+                                         "working_set_bytes":  95870976,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96915456,
+                                         "cpu_seconds":  22.953125
+                                     },
+                                     {
+                                         "elapsed_ms":  23153,
+                                         "working_set_bytes":  95870976,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96915456,
+                                         "cpu_seconds":  23.0625
+                                     },
+                                     {
+                                         "elapsed_ms":  23261,
+                                         "working_set_bytes":  95870976,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96915456,
+                                         "cpu_seconds":  23.171875
+                                     },
+                                     {
+                                         "elapsed_ms":  23370,
+                                         "working_set_bytes":  95870976,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96915456,
+                                         "cpu_seconds":  23.28125
+                                     },
+                                     {
+                                         "elapsed_ms":  23480,
+                                         "working_set_bytes":  95870976,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96915456,
+                                         "cpu_seconds":  23.390625
+                                     },
+                                     {
+                                         "elapsed_ms":  23588,
+                                         "working_set_bytes":  95870976,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96915456,
+                                         "cpu_seconds":  23.5
+                                     },
+                                     {
+                                         "elapsed_ms":  23695,
+                                         "working_set_bytes":  95870976,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96915456,
+                                         "cpu_seconds":  23.609375
+                                     },
+                                     {
+                                         "elapsed_ms":  23804,
+                                         "working_set_bytes":  95870976,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96915456,
+                                         "cpu_seconds":  23.71875
+                                     },
+                                     {
+                                         "elapsed_ms":  23913,
+                                         "working_set_bytes":  95870976,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  96915456,
+                                         "cpu_seconds":  23.828125
+                                     },
+                                     {
+                                         "elapsed_ms":  24022,
+                                         "working_set_bytes":  97751040,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  97988608,
+                                         "cpu_seconds":  23.9375
+                                     },
+                                     {
+                                         "elapsed_ms":  24131,
+                                         "working_set_bytes":  139399168,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  144945152,
+                                         "cpu_seconds":  24.046875
+                                     },
+                                     {
+                                         "elapsed_ms":  24241,
+                                         "working_set_bytes":  93990912,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  97951744,
+                                         "cpu_seconds":  24.15625
+                                     },
+                                     {
+                                         "elapsed_ms":  24350,
+                                         "working_set_bytes":  95170560,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99119104,
+                                         "cpu_seconds":  24.265625
+                                     },
+                                     {
+                                         "elapsed_ms":  24459,
+                                         "working_set_bytes":  95170560,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99119104,
+                                         "cpu_seconds":  24.375
+                                     },
+                                     {
+                                         "elapsed_ms":  24569,
+                                         "working_set_bytes":  95330304,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99119104,
+                                         "cpu_seconds":  24.484375
+                                     },
+                                     {
+                                         "elapsed_ms":  24676,
+                                         "working_set_bytes":  95330304,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99119104,
+                                         "cpu_seconds":  24.59375
+                                     },
+                                     {
+                                         "elapsed_ms":  24800,
+                                         "working_set_bytes":  95330304,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99119104,
+                                         "cpu_seconds":  24.71875
+                                     },
+                                     {
+                                         "elapsed_ms":  24925,
+                                         "working_set_bytes":  95367168,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99119104,
+                                         "cpu_seconds":  24.84375
+                                     },
+                                     {
+                                         "elapsed_ms":  25048,
+                                         "working_set_bytes":  95420416,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99119104,
+                                         "cpu_seconds":  24.96875
+                                     },
+                                     {
+                                         "elapsed_ms":  25173,
+                                         "working_set_bytes":  95420416,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99119104,
+                                         "cpu_seconds":  25.09375
+                                     },
+                                     {
+                                         "elapsed_ms":  25297,
+                                         "working_set_bytes":  95424512,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99119104,
+                                         "cpu_seconds":  25.21875
+                                     },
+                                     {
+                                         "elapsed_ms":  25421,
+                                         "working_set_bytes":  95424512,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99119104,
+                                         "cpu_seconds":  25.34375
+                                     },
+                                     {
+                                         "elapsed_ms":  25546,
+                                         "working_set_bytes":  95510528,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99135488,
+                                         "cpu_seconds":  25.46875
+                                     },
+                                     {
+                                         "elapsed_ms":  25670,
+                                         "working_set_bytes":  95862784,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99135488,
+                                         "cpu_seconds":  25.59375
+                                     },
+                                     {
+                                         "elapsed_ms":  25795,
+                                         "working_set_bytes":  95862784,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99135488,
+                                         "cpu_seconds":  25.703125
+                                     },
+                                     {
+                                         "elapsed_ms":  25902,
+                                         "working_set_bytes":  95862784,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99135488,
+                                         "cpu_seconds":  25.8125
+                                     },
+                                     {
+                                         "elapsed_ms":  26011,
+                                         "working_set_bytes":  95862784,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99135488,
+                                         "cpu_seconds":  25.921875
+                                     },
+                                     {
+                                         "elapsed_ms":  26120,
+                                         "working_set_bytes":  95862784,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99135488,
+                                         "cpu_seconds":  26.03125
+                                     },
+                                     {
+                                         "elapsed_ms":  26229,
+                                         "working_set_bytes":  95862784,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99135488,
+                                         "cpu_seconds":  26.140625
+                                     },
+                                     {
+                                         "elapsed_ms":  26337,
+                                         "working_set_bytes":  95862784,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99135488,
+                                         "cpu_seconds":  26.25
+                                     },
+                                     {
+                                         "elapsed_ms":  26447,
+                                         "working_set_bytes":  95862784,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99135488,
+                                         "cpu_seconds":  26.359375
+                                     },
+                                     {
+                                         "elapsed_ms":  26557,
+                                         "working_set_bytes":  95862784,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99135488,
+                                         "cpu_seconds":  26.46875
+                                     },
+                                     {
+                                         "elapsed_ms":  26664,
+                                         "working_set_bytes":  95862784,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99135488,
+                                         "cpu_seconds":  26.578125
+                                     },
+                                     {
+                                         "elapsed_ms":  26774,
+                                         "working_set_bytes":  95862784,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99135488,
+                                         "cpu_seconds":  26.6875
+                                     },
+                                     {
+                                         "elapsed_ms":  26883,
+                                         "working_set_bytes":  95862784,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99135488,
+                                         "cpu_seconds":  26.796875
+                                     },
+                                     {
+                                         "elapsed_ms":  26993,
+                                         "working_set_bytes":  95862784,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99135488,
+                                         "cpu_seconds":  26.90625
+                                     },
+                                     {
+                                         "elapsed_ms":  27101,
+                                         "working_set_bytes":  95862784,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99135488,
+                                         "cpu_seconds":  27.015625
+                                     },
+                                     {
+                                         "elapsed_ms":  27210,
+                                         "working_set_bytes":  95862784,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99135488,
+                                         "cpu_seconds":  27.125
+                                     },
+                                     {
+                                         "elapsed_ms":  27320,
+                                         "working_set_bytes":  95862784,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99135488,
+                                         "cpu_seconds":  27.234375
+                                     },
+                                     {
+                                         "elapsed_ms":  27429,
+                                         "working_set_bytes":  95862784,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99135488,
+                                         "cpu_seconds":  27.34375
+                                     },
+                                     {
+                                         "elapsed_ms":  27537,
+                                         "working_set_bytes":  95862784,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99135488,
+                                         "cpu_seconds":  27.453125
+                                     },
+                                     {
+                                         "elapsed_ms":  27647,
+                                         "working_set_bytes":  95862784,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99135488,
+                                         "cpu_seconds":  27.5625
+                                     },
+                                     {
+                                         "elapsed_ms":  27755,
+                                         "working_set_bytes":  95862784,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99135488,
+                                         "cpu_seconds":  27.671875
+                                     },
+                                     {
+                                         "elapsed_ms":  27865,
+                                         "working_set_bytes":  95862784,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99135488,
+                                         "cpu_seconds":  27.78125
+                                     },
+                                     {
+                                         "elapsed_ms":  27988,
+                                         "working_set_bytes":  95862784,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99135488,
+                                         "cpu_seconds":  27.90625
+                                     },
+                                     {
+                                         "elapsed_ms":  28112,
+                                         "working_set_bytes":  95862784,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99135488,
+                                         "cpu_seconds":  28.03125
+                                     },
+                                     {
+                                         "elapsed_ms":  28237,
+                                         "working_set_bytes":  95862784,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  99135488,
+                                         "cpu_seconds":  28.15625
+                                     },
+                                     {
+                                         "elapsed_ms":  28362,
+                                         "working_set_bytes":  99180544,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  101408768,
+                                         "cpu_seconds":  28.28125
+                                     },
+                                     {
+                                         "elapsed_ms":  28485,
+                                         "working_set_bytes":  92880896,
+                                         "peak_working_set_bytes":  145575936,
+                                         "private_bytes":  94371840,
+                                         "cpu_seconds":  28.40625
+                                     }
+                                 ]
+                 },
+                 {
+                     "name":  "baseline-performance-after",
+                     "executable":  "C:\\Users\\KAMERO~1\\AppData\\Local\\Temp\\ech-personnel-command-v1\\build\\release\\examples\\personnel_baseline_benchmark.exe",
+                     "sha256":  "080810546665F056561AA3D496083823AFDAD1BFDFD36EFBACD71433F6B8826C",
+                     "elapsed_ms":  696,
+                     "exit_code":  0,
+                     "sampling_ms":  100,
+                     "observed_max_working_set_bytes":  44244992,
+                     "os_peak_working_set_bytes":  56897536,
+                     "observed_max_private_bytes":  41418752,
+                     "samples":  [
+                                     {
+                                         "elapsed_ms":  19,
+                                         "working_set_bytes":  2592768,
+                                         "peak_working_set_bytes":  2596864,
+                                         "private_bytes":  421888,
+                                         "cpu_seconds":  0
+                                     },
+                                     {
+                                         "elapsed_ms":  131,
+                                         "working_set_bytes":  19378176,
+                                         "peak_working_set_bytes":  31125504,
+                                         "private_bytes":  15220736,
+                                         "cpu_seconds":  0.09375
+                                     },
+                                     {
+                                         "elapsed_ms":  240,
+                                         "working_set_bytes":  8515584,
+                                         "peak_working_set_bytes":  31191040,
+                                         "private_bytes":  4403200,
+                                         "cpu_seconds":  0.203125
+                                     },
+                                     {
+                                         "elapsed_ms":  350,
+                                         "working_set_bytes":  42725376,
+                                         "peak_working_set_bytes":  43282432,
+                                         "private_bytes":  39567360,
+                                         "cpu_seconds":  0.3125
+                                     },
+                                     {
+                                         "elapsed_ms":  460,
+                                         "working_set_bytes":  44244992,
+                                         "peak_working_set_bytes":  56897536,
+                                         "private_bytes":  41418752,
+                                         "cpu_seconds":  0.421875
+                                     },
+                                     {
+                                         "elapsed_ms":  571,
+                                         "working_set_bytes":  38326272,
+                                         "peak_working_set_bytes":  56897536,
+                                         "private_bytes":  35012608,
+                                         "cpu_seconds":  0.546875
+                                     }
+                                 ]
+                 }
+             ]
+}

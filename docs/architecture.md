@@ -1,5 +1,14 @@
 # Architecture
 
+[Personnel, Commanders and Command-Assignment Usability v1](personnel-command-usability-v1.md)
+adds opt-in typed personnel and named-officer sidecars to pure-Rust simulation
+authority. Existing combat losses feed one conserved personnel transaction;
+fixed-tick replacements consume typed finite pools through current supply
+connection data. Cached summaries and stable officer/formation IDs feed the
+retained HUD. A v6 save binding retains staffing, fairness residuals, identities
+and intentional independence without changing v1-v5 layouts. Operational HQ
+assignment preserves administrative ancestry, physical units and manual orders.
+
 [Temporary Battle Groups and Attach/Detach v1](temporary-battle-groups-v1.md)
 names existing physical command hosts and records individually owned Battalion
 loans in the same operational-assignment graph. Pure-Rust preview/commit admission,

@@ -31,3 +31,14 @@
 !/artifacts/formation-relocation-v1/
 !/artifacts/playable-opponent-encounter-v1/
 !/artifacts/objective-frontline-orders-v1/
+!/artifacts/personnel-command-usability-v1/
+/artifacts/personnel-command-usability-v1/*
+!/artifacts/personnel-command-usability-v1/README.md
+!/artifacts/personnel-command-usability-v1/06-eligible-parents-1920.png
+!/artifacts/personnel-command-usability-v1/07-command-1280x720.png
+!/artifacts/personnel-command-usability-v1/09-personnel-controls-1280x720.png
+!/artifacts/personnel-command-usability-v1/personnel-performance-final.json
+!/artifacts/personnel-command-usability-v1/baseline-performance-after.json
+!/artifacts/personnel-command-usability-v1/baseline-performance-before.json
+!/artifacts/personnel-command-usability-v1/performance-memory-final.json
+!/artifacts/personnel-command-usability-v1/personnel-ui-scale-debug-final.json
