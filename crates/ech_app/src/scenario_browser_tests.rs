@@ -50,6 +50,89 @@ fn click(app: &mut App, action: Action) {
 }
 
 #[test]
+fn sandbox_control_switch_clears_local_intent_preserves_state_and_scopes_commands() {
+    let mut app = fixture(Scenario::Original, SimulationResource::provisional());
+    app.world_mut()
+        .resource_mut::<crate::selection::MapSelection>()
+        .select_unit(UnitId::new(1001), FactionId::SideA, false);
+    app.world_mut()
+        .resource_mut::<crate::operational_ui::FormationSelection>()
+        .select(FormationId::new(110));
+    app.world_mut()
+        .resource_mut::<crate::simulation::CommandQueue>()
+        .push(GameCommand::ClearMovementPlan {
+            unit_id: UnitId::new(1001),
+        });
+    let before = app.world().resource::<SimulationResource>().state().clone();
+    switch_controlled_faction(app.world_mut(), FactionId::SideB);
+    assert_eq!(
+        app.world().resource::<SimulationResource>().state(),
+        &before
+    );
+    assert_eq!(
+        app.world()
+            .resource::<SimulationResource>()
+            .player_faction(),
+        Some(FactionId::SideB)
+    );
+    assert!(
+        app.world()
+            .resource::<crate::simulation::CommandQueue>()
+            .is_empty()
+    );
+    assert!(
+        app.world()
+            .resource::<crate::selection::MapSelection>()
+            .units()
+            .is_empty()
+    );
+    assert!(
+        app.world()
+            .resource::<crate::operational_ui::FormationSelection>()
+            .is_empty()
+    );
+    assert!(
+        app.world_mut()
+            .resource_mut::<SimulationResource>()
+            .apply_player_command(&GameCommand::ClearMovementPlan {
+                unit_id: UnitId::new(1001)
+            })
+            .is_err()
+    );
+    assert_eq!(
+        app.world().resource::<SimulationResource>().state(),
+        &before
+    );
+}
+
+#[test]
+fn personnel_sandbox_is_a_new_checked_in_v2_catalogue_identity() {
+    assert_eq!(
+        crate::scenario_catalogue::from_alias("personnel-command"),
+        Some(Scenario::PersonnelCommand)
+    );
+    assert_eq!(
+        scenario_from_slug("italy-personnel-command-v1").unwrap(),
+        Scenario::PersonnelCommand
+    );
+    assert!(!Scenario::PersonnelCommand.is_v3());
+    let directory = asset_directory(Scenario::PersonnelCommand)
+        .unwrap()
+        .unwrap();
+    assert!(directory.ends_with("assets/scenarios/northern_italy"));
+    let (simulation, terrain) = load_scenario_from(Scenario::PersonnelCommand, &directory).unwrap();
+    assert!(terrain.is_some());
+    assert_eq!(simulation.player_faction(), Some(FactionId::SideA));
+    assert!(
+        simulation
+            .state()
+            .personnel_pools(FactionId::SideA)
+            .is_some()
+    );
+    assert!(simulation.state().supply_config().is_some());
+}
+
+#[test]
 fn scenario_browser_back_and_replacement_cancel_preserve_selection_progress_and_pause_policy() {
     for running in [false, true] {
         let mut app = fixture(Scenario::Original, SimulationResource::provisional());

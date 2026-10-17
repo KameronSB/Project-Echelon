@@ -33,6 +33,9 @@ pub(crate) enum HudPanel {
     OwnershipDiagnostics,
     Feedback,
     Encounter,
+    Personnel,
+    Assignment,
+    Command,
 }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum HudDetails {
@@ -44,6 +47,9 @@ pub(crate) enum HudDetails {
     Defensive,
     Terrain,
     Developer,
+    Personnel,
+    Assignment,
+    Command,
 }
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, SystemSet)]
 pub(crate) struct HudApplied;
@@ -267,6 +273,8 @@ enum TopControl {
     Tint,
     Objectives,
     Supply,
+    Personnel,
+    Assignment,
 }
 #[derive(Component)]
 struct SupplyButtonText;
@@ -450,6 +458,36 @@ fn setup(
         .with_children(|parent| {
             button(parent, "Command", HudAction::Dock, 8., 6., 82., &theme);
             button(parent, "Menu", HudAction::Menu, 8., 36., 82., &theme);
+            for (label, detail, marker) in [
+                ("Personnel", HudDetails::Personnel, TopControl::Personnel),
+                ("HQ 0", HudDetails::Assignment, TopControl::Assignment),
+            ] {
+                parent
+                    .spawn((
+                        Button,
+                        HudAction::Details(detail),
+                        marker,
+                        crate::ui_theme::UiButtonEnabled(true),
+                        crate::ui_theme::UiPointerSurface,
+                        Node {
+                            position_type: PositionType::Absolute,
+                            height: px(28.),
+                            align_items: AlignItems::Center,
+                            justify_content: JustifyContent::Center,
+                            ..default()
+                        },
+                        BackgroundColor(theme.button_normal),
+                    ))
+                    .with_child((
+                        crate::personnel_ui::TopLabel(detail),
+                        Text::new(label),
+                        TextFont {
+                            font_size: FontSize::Px(13.),
+                            ..default()
+                        },
+                        TextColor(theme.text),
+                    ));
+            }
             for (label, action, marker) in [
                 (
                     "View: Auto",
@@ -879,7 +917,13 @@ pub(crate) fn refresh_layout(world: &mut World) {
     if !playing {
         return;
     }
-    let strip_height = if size.x < 1240. { 96. } else { 68. };
+    let strip_height = if size.x < 900. {
+        128.
+    } else if size.x < 1240. {
+        96.
+    } else {
+        68.
+    };
     let width = hud.dock_width.min((size.x - 32.).max(280.));
     hud.narrow = size.y < 940. || size.x < 1240.;
     hud.rects.insert(
@@ -993,6 +1037,9 @@ pub(crate) fn refresh_layout(world: &mut World) {
             HudDetails::Defensive => HudPanel::Defensive,
             HudDetails::Terrain => HudPanel::Terrain,
             HudDetails::Developer => HudPanel::DeveloperHeader,
+            HudDetails::Personnel => HudPanel::Personnel,
+            HudDetails::Assignment => HudPanel::Assignment,
+            HudDetails::Command => HudPanel::Command,
         };
         if hud.details == HudDetails::Developer {
             let header_height =
@@ -1046,6 +1093,8 @@ fn apply_layout(
                 TopControl::Tint => (172., 68., 156.),
                 TopControl::Supply => (490., 36., 124.),
                 TopControl::Objectives => (332., 68., (width - 340.).max(120.)),
+                TopControl::Personnel => (8., 100., 138.),
+                TopControl::Assignment => (150., 100., 160.),
             }
         } else if width < 1240. {
             match role {
@@ -1053,13 +1102,17 @@ fn apply_layout(
                 TopControl::Tint => (654., 4., 156.),
                 TopControl::Objectives => (490., 36., 240.),
                 TopControl::Supply => (734., 36., 124.),
+                TopControl::Personnel => (490., 68., 138.),
+                TopControl::Assignment => (632., 68., 160.),
             }
         } else {
             match role {
-                TopControl::View => (490., 18., 180.),
-                TopControl::Tint => (674., 18., 160.),
-                TopControl::Supply => (838., 18., 124.),
-                TopControl::Objectives => (966., 18., 240.),
+                TopControl::View => (490., 4., 180.),
+                TopControl::Tint => (674., 4., 160.),
+                TopControl::Supply => (838., 4., 124.),
+                TopControl::Objectives => (966., 4., 240.),
+                TopControl::Personnel => (490., 36., 138.),
+                TopControl::Assignment => (632., 36., 160.),
             }
         };
         if (node.left, node.top, node.width) != (px(left), px(top), px(control_width)) {

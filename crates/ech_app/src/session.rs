@@ -32,6 +32,7 @@ pub(crate) enum Scenario {
     ItalyV3Rivers,
     ItalyV3Supply,
     BattleGroupSupply,
+    PersonnelCommand,
     ItalyV3Playable,
     ItalyV3Logistics,
     ItalyV3Defence(DefensiveEncounterCase),
@@ -48,6 +49,7 @@ impl Scenario {
             Self::ItalyV3Rivers => "italy-v3-rivers-v1",
             Self::ItalyV3Supply => "italy-v3-supply-v1",
             Self::BattleGroupSupply => ech_sim::BATTLE_GROUP_SUPPLY_DEMO_SCENARIO_ID,
+            Self::PersonnelCommand => "italy-personnel-command-v1",
             Self::ItalyV3Playable => ech_sim::V3_PLAYABLE_SCENARIO_ID,
             Self::ItalyV3Logistics => ech_sim::V3_LOGISTICS_SCENARIO_ID,
             Self::ItalyV3Defence(DefensiveEncounterCase::Adequate) => "italy-v3-defence-adequate",
@@ -81,6 +83,7 @@ impl Scenario {
                 | Self::ItalyV3Defence(_)
                 | Self::ItalyV3Supply
                 | Self::BattleGroupSupply
+                | Self::PersonnelCommand
         )
     }
 
@@ -137,6 +140,7 @@ pub(crate) fn hud_objective_status(world: &World) -> String {
         Some(choice @ Scenario::ItalyV3Defence(_)) => encounter_status(choice, false),
         Some(Scenario::ItalyV3Supply) => crate::supply::scenario_description().into(),
         Some(Scenario::BattleGroupSupply) => battle_group_supply_description().into(),
+        Some(Scenario::PersonnelCommand) => "PERSONNEL AND COMMAND SANDBOX v1\nUse Personnel for finite reserves and conversion, HQ for assignments, and Inspect for staffing and named command links. Replacements require a friendly connection and do not arrive during combat or routing. Explicit Sandbox controls permit A/B switching.".into(),
         _ => "No scenario objective. Select a friendly frontline, then use Objectives to author an operation.".into(),
     }
 }
@@ -157,6 +161,7 @@ pub(crate) enum Action {
     RestartEncounter,
     Save,
     Load,
+    ChooseFaction(ech_sim::FactionId),
 }
 #[derive(Resource, Default)]
 pub(crate) struct ImportedTerrain(pub(crate) Option<ImportedMap>);
@@ -196,6 +201,61 @@ pub(crate) fn playing(
 
 pub(crate) fn active_scenario(world: &World) -> Option<Scenario> {
     world.get_resource::<Session>().and_then(|s| s.active)
+}
+
+pub(crate) fn scenario_allows_sandbox_control(choice: Scenario) -> bool {
+    choice == Scenario::PersonnelCommand
+        || crate::scenario_catalogue::definition(choice)
+            .player
+            .is_none()
+}
+
+pub(crate) fn sandbox_control_allowed(world: &World) -> bool {
+    active_scenario(world).is_some_and(scenario_allows_sandbox_control)
+}
+
+#[cfg(test)]
+pub(crate) fn install_control_switch_test_session(world: &mut World) {
+    world.insert_resource(Session {
+        phase: Phase::Playing,
+        error: None,
+        dirty: false,
+        direct: false,
+        active: Some(Scenario::PersonnelCommand),
+    });
+    world.init_resource::<ScenarioBrowser>();
+}
+
+/// Explicit local sandbox control preserves the simulation and removes stale frontend intent.
+pub(crate) fn switch_controlled_faction(world: &mut World, faction: ech_sim::FactionId) {
+    if !sandbox_control_allowed(world) {
+        return;
+    }
+    world
+        .resource_mut::<SimulationResource>()
+        .set_player_faction(faction);
+    crate::personnel_ui::reset_controlled_faction(world);
+    if let Some(mut browser) = world.get_resource_mut::<ScenarioBrowser>() {
+        browser.controlled_faction = faction;
+    }
+    world.insert_resource(crate::selection::MapSelection::default());
+    world.insert_resource(crate::operational_ui::FormationSelection::default());
+    world.insert_resource(crate::operational_ui::InspectorState::default());
+    world.insert_resource(crate::simulation::CommandQueue::default());
+    world.insert_resource(crate::simulation::CommandOutcome::default());
+    world.insert_resource(crate::toolbar::ToolbarState::default());
+    world.insert_resource(crate::frontline::FrontLineToolState::default());
+    world.insert_resource(crate::offensive::OffensiveTool::default());
+    world.insert_resource(crate::defensive::DefensivePanel::default());
+    world.insert_resource(crate::relocation::RelocationUi::default());
+    world.insert_resource(crate::battle_groups::BattleGroupUi::default());
+    world.insert_resource(crate::frontline_objective::ObjectiveTool::default());
+    world.insert_resource(crate::combat::CombatPanelState::default());
+    world.insert_resource(crate::oob_panel::OobPanelState::default());
+    if let Some(mut input) = world.get_resource_mut::<crate::ui_theme::UiInputCapture>() {
+        input.reset_session();
+    }
+    world.resource_mut::<Session>().dirty = true;
 }
 
 pub(crate) fn menu_visible(world: &World) -> bool {
@@ -627,6 +687,19 @@ fn refresh_view_labels(
     }
 }
 fn start(world: &mut World) {
+    let normal_original = std::env::args().any(|arg| arg == "--scenario=original")
+        && !std::env::vars_os().any(|(key, _)| {
+            let key = key.to_string_lossy();
+            key.starts_with("ECH_")
+                && (key.ends_with("_PROBE")
+                    || key.ends_with("_CAPTURE")
+                    || key == "ECH_BATTLE_DEMO")
+        });
+    if normal_original {
+        world
+            .resource_mut::<SimulationResource>()
+            .set_player_faction(ech_sim::FactionId::SideA);
+    }
     eprintln!(
         "Project Echelon session startup: {:?}",
         world.resource::<Session>().phase
@@ -741,6 +814,7 @@ fn load_scenario_from(
         | Scenario::ItalyV3Rivers
         | Scenario::ItalyV3Supply
         | Scenario::BattleGroupSupply
+        | Scenario::PersonnelCommand
         | Scenario::ItalyV3Playable
         | Scenario::ItalyV3Logistics
         | Scenario::ItalyV3Defence(_) => {
@@ -781,7 +855,12 @@ fn load_scenario_from(
                     manifest["checksums_sha256"]["candidate-places.json"],
                 );
             }
-            let simulation = if choice == Scenario::ItalyObjectives {
+            let simulation = if choice == Scenario::PersonnelCommand {
+                SimulationResource::for_player(
+                    ech_sim::build_personnel_command_demo(data.map.clone())?,
+                    ech_sim::FactionId::SideA,
+                )
+            } else if choice == Scenario::ItalyObjectives {
                 let demo = ech_sim::build_objective_encounter(data.map.clone())?;
                 let context = crate::simulation::ObjectiveDemoContext {
                     player_formation: demo.player_formation,
@@ -883,7 +962,23 @@ fn finish_load(
     result: Result<(SimulationResource, Option<ImportedMap>), String>,
 ) {
     match result {
-        Ok((simulation, import)) => {
+        Ok((mut simulation, import)) => {
+            let selected_faction = world
+                .get_resource::<ScenarioBrowser>()
+                .map_or(ech_sim::FactionId::SideA, |browser| {
+                    browser.controlled_faction
+                });
+            if scenario_allows_sandbox_control(choice) {
+                let faction = std::env::args()
+                    .find_map(|arg| arg.strip_prefix("--faction=").map(str::to_owned))
+                    .and_then(|value| match value.to_ascii_lowercase().as_str() {
+                        "a" => Some(ech_sim::FactionId::SideA),
+                        "b" => Some(ech_sim::FactionId::SideB),
+                        _ => None,
+                    })
+                    .unwrap_or(selected_faction);
+                simulation.set_player_faction(faction);
+            }
             clear_battle(world);
             eprintln!("Project Echelon loaded scenario: {choice:?}");
             world.insert_resource(simulation);
@@ -900,6 +995,7 @@ fn finish_load(
                     | Scenario::ItalyV3Rivers
                     | Scenario::ItalyV3Supply
                     | Scenario::BattleGroupSupply
+                    | Scenario::PersonnelCommand
                     | Scenario::ItalyV3Playable
                     | Scenario::ItalyV3Logistics
                     | Scenario::ItalyV3Defence(_)
@@ -1151,6 +1247,10 @@ pub(crate) fn interact(world: &mut World) {
                 browser.selected = Some(choice);
                 world.resource_mut::<Session>().dirty = true;
             }
+            (Phase::Browsing, Action::ChooseFaction(faction)) => {
+                world.resource_mut::<ScenarioBrowser>().controlled_faction = faction;
+                world.resource_mut::<Session>().dirty = true;
+            }
             (Phase::Browsing, Action::Start(choice)) => {
                 let available =
                     world.resource::<ScenarioCatalogue>().0.iter().any(|entry| {
@@ -1376,6 +1476,11 @@ fn rebuild_ui(world: &mut World) {
     } else {
         None
     };
+    let fresh_faction = world
+        .get_resource::<ScenarioBrowser>()
+        .map_or(ech_sim::FactionId::SideA, |browser| {
+            browser.controlled_faction
+        });
     let mut add_text = |text: String, size: f32| {
         let e = world
             .spawn((
@@ -1440,6 +1545,23 @@ fn rebuild_ui(world: &mut World) {
                 }
                 buttons.push(("Playable".into(), Action::Group(ScenarioGroup::Playable)));
                 buttons.push(("Sandbox".into(), Action::Group(ScenarioGroup::Sandbox)));
+                if group == ScenarioGroup::Sandbox {
+                    add_text(
+                        format!(
+                            "Fresh session controlled faction: {} (scripted encounters retain their authored player)",
+                            fresh_faction
+                        ),
+                        14.0,
+                    );
+                    buttons.push((
+                        "Control Side A".into(),
+                        Action::ChooseFaction(ech_sim::FactionId::SideA),
+                    ));
+                    buttons.push((
+                        "Control Side B".into(),
+                        Action::ChooseFaction(ech_sim::FactionId::SideB),
+                    ));
+                }
                 buttons.push((
                     format!(
                         "Developer / Legacy: {}",

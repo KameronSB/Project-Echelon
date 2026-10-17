@@ -343,6 +343,7 @@ struct FormationSummaryCache {
     supply_revision: u64,
     summary: Option<FormationSummary>,
     rebuild_count: u64,
+    personnel_text: String,
 }
 
 #[derive(Default, Resource)]
@@ -501,6 +502,7 @@ impl Default for FormationSummaryCache {
             supply_revision: u64::MAX,
             summary: None,
             rebuild_count: 0,
+            personnel_text: String::new(),
         }
     }
 }
@@ -625,10 +627,12 @@ fn setup_operational_ui(
                             height: px(245.0),
                             max_height: px(245.0),
                             overflow: Overflow::scroll_y(),
+                            flex_direction: FlexDirection::Column,
                             ..default()
                         },
                     ))
                     .with_children(|viewport| {
+                        crate::personnel_ui::spawn_command_entry(viewport, &theme);
                         viewport.spawn((
                             InspectorText,
                             Text::new(
@@ -807,6 +811,7 @@ fn update_summary_cache(
     cache.summary = selection
         .selected()
         .and_then(|id| build_formation_summary(&simulation, id, tick));
+    cache.personnel_text = selection.selected().and_then(|id| simulation.state().formation_personnel_summary(id)).map_or_else(String::new, |personnel| format!("\n\nPERSONNEL · Actual / Authorised\nRegular {} / {}\nNCO {} / {}\nOfficer {} / {}\n{} unique personnel containers", personnel.actual.regular, personnel.authorised.regular, personnel.actual.ncos, personnel.authorised.ncos, personnel.actual.officers, personnel.authorised.officers, personnel.containers));
     cache.rebuild_count = cache.rebuild_count.saturating_add(1);
 }
 
@@ -1186,6 +1191,7 @@ fn update_inspector(
                         .formation(summary.formation)
                         .is_some_and(|record| simulation.can_command_faction(record.faction()));
                 let mut text = formation_summary_text(summary, private_details);
+                text.push_str(&cache.personnel_text);
                 if private_details
                     && let Some(group) = simulation.state().battle_group_for_host(summary.formation)
                 {

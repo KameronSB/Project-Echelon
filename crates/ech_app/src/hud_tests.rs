@@ -241,7 +241,7 @@ fn hud_supply_control_fits_existing_top_strip_and_keeps_scale() {
                 );
                 rects.push(rect);
             }
-            assert_eq!(rects.len(), 4);
+            assert_eq!(rects.len(), 6);
             update_text(&mut world);
             assert!(
                 world
@@ -297,6 +297,9 @@ fn hud_geometry_fits_supported_viewports_without_an_empty_inspector() {
                     HudDetails::Defensive,
                     HudDetails::Terrain,
                     HudDetails::Developer,
+                    HudDetails::Personnel,
+                    HudDetails::Assignment,
+                    HudDetails::Command,
                 ] {
                     world.resource_mut::<HudLayout>().open_details(details);
                     refresh_layout(&mut world);

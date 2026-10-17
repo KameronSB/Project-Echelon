@@ -40,6 +40,8 @@ impl FromWorld for BrowserFont {
 }
 
 pub(crate) struct OobPanelPlugin;
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, SystemSet)]
+pub(crate) struct OobBrowserInput;
 impl Plugin for OobPanelPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Assets<Font>>()
@@ -50,6 +52,7 @@ impl Plugin for OobPanelPlugin {
             .add_session_systems(
                 PreUpdate,
                 browser_input
+                    .in_set(OobBrowserInput)
                     .after(bevy::input::InputSystems)
                     .after(crate::hud::refresh_layout)
                     .before(crate::ui_theme::route_ui_input),

@@ -750,9 +750,21 @@ pub(crate) fn apply_queued_commands(
                 .map(ech_sim::Unit::id)
                 .collect::<std::collections::BTreeSet<_>>()
         });
+        let personnel_command = matches!(
+            command,
+            ech_sim::GameCommand::ConvertPersonnel { .. }
+                | ech_sim::GameCommand::SetAutomaticPersonnelConversion { .. }
+                | ech_sim::GameCommand::SetUnitReplacementsEnabled { .. }
+                | ech_sim::GameCommand::AssignFormation { .. }
+                | ech_sim::GameCommand::KeepFormationIndependent { .. }
+        );
         let result = match simulation.apply_player_command(&command) {
             Ok(result) => result,
             Err(rejection) => {
+                if personnel_command {
+                    outcome.personnel_result = Some(Err(rejection));
+                    outcome.personnel_revision = outcome.personnel_revision.saturating_add(1);
+                }
                 if matches!(command, ech_sim::GameCommand::ApplyBattleGroup { .. }) {
                     outcome.battle_group_result = Some(Err(rejection));
                     outcome.battle_group_revision = outcome.battle_group_revision.saturating_add(1);
@@ -779,6 +791,10 @@ pub(crate) fn apply_queued_commands(
             }
         };
         outcome.authority_rejection = None;
+        if personnel_command {
+            outcome.personnel_result = Some(Ok(result.clone()));
+            outcome.personnel_revision = outcome.personnel_revision.saturating_add(1);
+        }
         if let ech_sim::CommandResult::BattleGroup(group) = &result {
             outcome.battle_group_result = Some(Ok(group.clone()));
             outcome.battle_group_revision = outcome.battle_group_revision.saturating_add(1);

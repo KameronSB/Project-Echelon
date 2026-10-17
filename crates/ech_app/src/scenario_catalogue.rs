@@ -32,16 +32,28 @@ pub(crate) struct ScenarioDefinition {
 }
 impl ScenarioDefinition {
     pub(crate) fn player_label(&self) -> &'static str {
+        if self.scenario == Scenario::PersonnelCommand {
+            return "Side A or B (session selection)";
+        }
         match self.player {
             Some(FactionId::SideA) => "Side A",
             Some(FactionId::SideB) => "Side B",
-            None => "Both sides (sandbox)",
+            None => "Side A or B (explicit sandbox control)",
         }
     }
 }
 
 // These identities are shared by CLI admission, the browser, and save authority.
 pub(crate) const SCENARIOS: &[ScenarioDefinition] = &[
+    ScenarioDefinition {
+        scenario: Scenario::PersonnelCommand,
+        aliases: &["personnel-command", "italy-personnel-command-v1"],
+        name: "Personnel and Command Sandbox v1",
+        group: ScenarioGroup::Sandbox,
+        map_rules: "Map V2 · personnel v1 · finite reserves · supply connection required",
+        purpose: "Inspect staffing and named command links, convert finite manpower, observe bounded replacements and assign an independent HQ. Starts paused; choose A or B.",
+        player: Some(FactionId::SideA),
+    },
     ScenarioDefinition {
         scenario: Scenario::ItalyV3Logistics,
         aliases: &["italy-v3-logistics", "italy-v3-logistics-v1"],
@@ -253,11 +265,22 @@ fn inspect_package(directory: &Path, scenario: Scenario) -> Result<(), String> {
     Ok(())
 }
 
-#[derive(Resource, Default)]
+#[derive(Resource)]
 pub(crate) struct ScenarioBrowser {
     pub(crate) group: ScenarioGroup,
     pub(crate) selected: Option<Scenario>,
     pub(crate) show_developer: bool,
+    pub(crate) controlled_faction: FactionId,
+}
+impl Default for ScenarioBrowser {
+    fn default() -> Self {
+        Self {
+            group: ScenarioGroup::Playable,
+            selected: None,
+            show_developer: false,
+            controlled_faction: FactionId::SideA,
+        }
+    }
 }
 
 #[cfg(test)]

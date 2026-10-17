@@ -94,6 +94,11 @@ impl SimulationResource {
         self.player_faction
     }
 
+    /// Session-owned local actor; changing it never changes authoritative ownership.
+    pub(crate) fn set_player_faction(&mut self, faction: FactionId) {
+        self.player_faction = Some(faction);
+    }
+
     /// A completed encounter stays inspectable but cannot resume gameplay.
     pub(crate) fn encounter_finished(&self) -> bool {
         self.state
@@ -213,6 +218,8 @@ pub(crate) struct CommandOutcome {
     pub(crate) battle_group_result:
         Option<Result<ech_sim::BattleGroupCommandResult, ech_sim::CommandAuthorityRejection>>,
     pub(crate) battle_group_revision: u64,
+    pub(crate) personnel_result: Option<Result<CommandResult, ech_sim::CommandAuthorityRejection>>,
+    pub(crate) personnel_revision: u64,
 }
 
 fn simulation_map_bounds(state: &GameState) -> Option<SimulationMapBounds> {

@@ -11,14 +11,16 @@ use crate::{
 pub(super) enum Section {
     Identity,
     Condition,
+    Personnel,
     Task,
     Command,
     Execution,
     Details,
 }
-const SECTIONS: [(Section, &str); 6] = [
+const SECTIONS: [(Section, &str); 7] = [
     (Section::Identity, "IDENTITY"),
     (Section::Condition, "CONDITION"),
+    (Section::Personnel, "PERSONNEL"),
     (Section::Task, "ROLE / TASK"),
     (Section::Command, "COMMAND RELATIONSHIP"),
     (Section::Execution, "DESTINATION / EXECUTION"),
@@ -34,8 +36,9 @@ pub(super) enum Action {
     Orders,
     Details,
     BackLocal,
+    Command,
 }
-const ACTIONS: [(Action, &str, f32); 7] = [
+const ACTIONS: [(Action, &str, f32); 8] = [
     (Action::Centre, "Centre", 55.),
     (Action::Zoom, "Zoom micro", 85.),
     (Action::Reveal, "Reveal", 52.),
@@ -43,6 +46,7 @@ const ACTIONS: [(Action, &str, f32); 7] = [
     (Action::Orders, "Orders", 49.),
     (Action::Details, "Details +", 78.),
     (Action::BackLocal, "Local", 72.),
+    (Action::Command, "Command", 75.),
 ];
 
 #[derive(Component)]
@@ -75,7 +79,7 @@ pub(super) struct SelectionSummaryCache {
     text: String,
 }
 
-type UnitContentStamp = (Option<UnitId>, bool, bool, usize, [u64; 8]);
+type UnitContentStamp = (Option<UnitId>, bool, bool, usize, [u64; 10]);
 type MovementContentStamp = (
     u64,
     ech_sim::OrderStatus,
@@ -149,7 +153,7 @@ pub(super) fn spawn_sections(
                         font(browser_font, 11.),
                         TextColor(theme.accent),
                     ));
-                    row.spawn((
+                    let mut content = row.spawn((
                         Content::Section(section),
                         Text::new(""),
                         font(browser_font, 13.),
@@ -160,6 +164,9 @@ pub(super) fn spawn_sections(
                             ..default()
                         },
                     ));
+                    if section == Section::Personnel {
+                        content.insert((crate::personnel_ui::PersonnelTarget, Interaction::None));
+                    }
                 });
             }
         });
@@ -377,6 +384,7 @@ pub(super) fn section_text(
             }
             text
         }
+        Section::Personnel => crate::personnel_ui::personnel_text(state, unit),
         Section::Task => {
             let mut result = format!(
                 "{} · {}\nManual priority: {}",
@@ -666,6 +674,8 @@ pub(super) fn update(
             simulation.clock().elapsed().value(),
             simulation.state().combat_revision(),
             simulation.state().supply_revision(),
+            simulation.state().personnel_revision(),
+            simulation.state().command_personnel_revision(),
         ],
     );
     let order = selected.filter(|_| visible).and_then(|id| {
@@ -789,6 +799,7 @@ pub(super) fn update(
                     }
                     Action::Reveal | Action::Details => true,
                     Action::Formation => formation_target(simulation.state(), unit, duty).is_some(),
+                    Action::Command => represented_formation(simulation.state(), unit).is_some(),
                     Action::Orders => duty.source.is_some(),
                     Action::BackLocal => focus.local.is_some(),
                 });
@@ -858,6 +869,11 @@ pub(super) fn interact(
             continue;
         };
         match action {
+            Action::Command => {
+                if let Some(hud) = hud.as_deref_mut() {
+                    hud.open_details(crate::hud::HudDetails::Command);
+                }
+            }
             Action::BackLocal => {
                 inspector.back_to_local();
                 inspector.local_overlaps = context

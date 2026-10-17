@@ -30,6 +30,7 @@ mod offensive;
 mod oob_panel;
 mod operational_ui;
 mod overview;
+mod personnel_ui;
 mod picking;
 mod playable_encounter;
 mod playable_encounter_probe;
@@ -79,6 +80,7 @@ fn main() {
         .add_plugins(session::SessionPlugin)
         .add_plugins(save_load::SaveLoadPlugin)
         .add_plugins(hud::PlayerHudPlugin)
+        .add_plugins(personnel_ui::PersonnelCommandUiPlugin)
         .add_plugins(hud_probe::HudProbePlugin)
         .add_plugins(river_probe::RiverProbePlugin)
         .add_plugins(supply_probe::SupplyProbePlugin)

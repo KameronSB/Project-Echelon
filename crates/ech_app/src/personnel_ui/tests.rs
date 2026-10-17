@@ -1,0 +1,329 @@
+use super::*;
+use bevy::{ecs::system::RunSystemOnce, ui::UiScale, window::PrimaryWindow};
+
+fn fixture() -> World {
+    let imported = ech_core::imported_map::ImportedMap::load(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/scenarios/northern_italy"),
+    )
+    .unwrap();
+    let state = ech_sim::build_personnel_command_demo(imported.map).unwrap();
+    let mut world = World::new();
+    world.insert_resource(SimulationResource::for_player(state, FactionId::SideA));
+    world.init_resource::<HudLayout>();
+    world.init_resource::<OperationalUiTheme>();
+    world.init_resource::<PersonnelUi>();
+    world.init_resource::<MapSelection>();
+    world.init_resource::<FormationSelection>();
+    world.init_resource::<InspectorState>();
+    world.init_resource::<CommandQueue>();
+    world.init_resource::<CommandOutcome>();
+    world.init_resource::<crate::toolbar::ToolbarState>();
+    world.init_resource::<UiInputCapture>();
+    world.init_resource::<ButtonInput<KeyCode>>();
+    world.insert_resource(UiScale(1.));
+    let mut window = Window::default();
+    window.resolution.set(1280., 720.);
+    world.spawn((window, PrimaryWindow));
+    world.run_system_once(setup).unwrap();
+    crate::hud::refresh_layout(&mut world);
+    world
+}
+fn show(world: &mut World, details: HudDetails) {
+    world.resource_mut::<HudLayout>().open_details(details);
+    crate::hud::refresh_layout(world);
+    update(world);
+}
+fn click(world: &mut World, predicate: impl Fn(&Action) -> bool) {
+    let entity = world
+        .query::<(Entity, &Action, &UiButtonEnabled)>()
+        .iter(world)
+        .find_map(|(entity, action, enabled)| (enabled.0 && predicate(action)).then_some(entity))
+        .unwrap();
+    world.entity_mut(entity).insert(Interaction::Pressed);
+    interact(world);
+    world.entity_mut(entity).insert(Interaction::None);
+    world.clear_trackers();
+}
+
+#[test]
+fn personnel_ui_is_read_only_cached_and_has_finite_explicit_reserves() {
+    let mut world = fixture();
+    let before = world.resource::<SimulationResource>().state().clone();
+    show(&mut world, HudDetails::Personnel);
+    let builds = world.resource::<PersonnelUi>().render_builds;
+    for _ in 0..20 {
+        update(&mut world);
+    }
+    assert_eq!(world.resource::<PersonnelUi>().render_builds, builds);
+    assert_eq!(world.resource::<SimulationResource>().state(), &before);
+    let body = world
+        .query::<(&Label, &Text)>()
+        .iter(&world)
+        .find_map(|(label, text)| matches!(label.0, LabelKind::Summary).then_some(text.as_str()))
+        .unwrap();
+    for expected in [
+        "Raw manpower 600",
+        "Regular reserve 60",
+        "NCO reserve 6",
+        "Officer reserve 2",
+        "Deployed / Required",
+    ] {
+        assert!(body.contains(expected), "{body}");
+    }
+    assert!(world.resource::<CommandQueue>().is_empty());
+}
+
+#[test]
+fn personnel_conversion_and_enemy_replacement_controls_use_actor_checked_queue() {
+    let mut world = fixture();
+    show(&mut world, HudDetails::Personnel);
+    click(&mut world, |a| matches!(a, Action::Quantity(10)));
+    click(&mut world, |a| {
+        matches!(a, Action::Convert(PersonnelCategory::Officer))
+    });
+    let commands = world.resource_mut::<CommandQueue>().drain();
+    assert_eq!(
+        commands,
+        vec![GameCommand::ConvertPersonnel {
+            issuing_faction: FactionId::SideA,
+            category: PersonnelCategory::Officer,
+            quantity: 10
+        }]
+    );
+    let before = world
+        .resource::<SimulationResource>()
+        .state()
+        .personnel_pools(FactionId::SideA)
+        .unwrap();
+    assert!(
+        world
+            .resource_mut::<SimulationResource>()
+            .apply_player_command(&commands[0])
+            .is_ok()
+    );
+    let after = world
+        .resource::<SimulationResource>()
+        .state()
+        .personnel_pools(FactionId::SideA)
+        .unwrap();
+    assert_eq!(after.raw + 10, before.raw);
+    assert_eq!(after.officers, before.officers + 10);
+    world
+        .resource_mut::<MapSelection>()
+        .select_unit(UnitId::new(2001), FactionId::SideB, false);
+    show(&mut world, HudDetails::Personnel);
+    assert!(
+        world
+            .query::<(&Action, &UiButtonEnabled)>()
+            .iter(&world)
+            .filter(|(a, _)| matches!(a, Action::Replacements))
+            .all(|(_, enabled)| !enabled.0)
+    );
+}
+
+#[test]
+fn assignment_panel_is_bounded_searchable_and_does_not_reroll_commanders() {
+    let mut world = fixture();
+    let before = world.resource::<SimulationResource>().state().clone();
+    show(&mut world, HudDetails::Assignment);
+    assert_eq!(world.query::<&Row>().iter(&world).count(), PAGE_SIZE);
+    assert_eq!(world.query::<&ParentRow>().iter(&world).count(), PAGE_SIZE);
+    assert!(
+        world
+            .resource::<PersonnelUi>()
+            .candidates
+            .iter()
+            .any(|r| r.0 == FormationId::new(140))
+    );
+    world.resource_mut::<PersonnelUi>().search = "not an authored HQ".into();
+    world.resource_mut::<PersonnelUi>().displayed = None;
+    update(&mut world);
+    assert!(world.resource::<PersonnelUi>().candidates.is_empty());
+    assert_eq!(world.resource::<SimulationResource>().state(), &before);
+    assert!(world.resource::<CommandQueue>().is_empty());
+}
+
+#[test]
+fn personnel_escape_closes_inner_search_then_returns_to_organisation() {
+    let mut world = fixture();
+    show(&mut world, HudDetails::Assignment);
+    world.resource_mut::<PersonnelUi>().searching = true;
+    world
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::Escape);
+    escape_panel(&mut world);
+    assert!(!world.resource::<PersonnelUi>().searching);
+    assert_eq!(
+        world.resource::<HudLayout>().details(),
+        HudDetails::Assignment
+    );
+    world.resource_mut::<ButtonInput<KeyCode>>().reset_all();
+    world
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::Escape);
+    escape_panel(&mut world);
+    crate::hud::refresh_layout(&mut world);
+    assert!(world.resource::<HudLayout>().visible(HudPanel::Oob));
+    assert!(
+        !world
+            .resource::<ButtonInput<KeyCode>>()
+            .just_pressed(KeyCode::Escape)
+    );
+}
+
+#[test]
+fn command_detail_shows_counted_named_billets_and_real_hierarchy_links() {
+    let mut world = fixture();
+    world
+        .resource_mut::<MapSelection>()
+        .select_unit(UnitId::new(1001), FactionId::SideA, false);
+    crate::hud::refresh_layout(&mut world);
+    show(&mut world, HudDetails::Command);
+    let formation = selected_formation(&world).unwrap();
+    let expected = world
+        .resource::<SimulationResource>()
+        .state()
+        .commanders_for_formation(formation)
+        .iter()
+        .map(|officer| officer.name.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(expected.len(), 2);
+    let text = world
+        .query::<(&Label, &Text)>()
+        .iter(&world)
+        .find_map(|(label, text)| matches!(label.0, LabelKind::Command).then_some(text.0.clone()))
+        .unwrap();
+    for name in expected {
+        assert!(text.contains(&name), "{text}");
+    }
+    assert!(text.contains("age"));
+    assert!(text.contains("Personnel container"));
+    assert_eq!(
+        world
+            .query::<&Name>()
+            .iter(&world)
+            .filter(|name| name.as_str() == OFFICER_PORTRAIT_ASSET)
+            .count(),
+        1
+    );
+    let before = world.resource::<SimulationResource>().state().clone();
+    let superior = world.resource::<PersonnelUi>().superior.unwrap();
+    click(&mut world, |action| matches!(action, Action::Superior));
+    assert_eq!(
+        world.resource::<FormationSelection>().selected(),
+        Some(superior)
+    );
+    assert_eq!(
+        world.resource::<InspectorState>().focus(),
+        crate::operational_ui::InspectorFocus::Formation
+    );
+    assert_eq!(world.resource::<SimulationResource>().state(), &before);
+    assert!(world.resource::<CommandQueue>().is_empty());
+}
+
+#[test]
+fn sandbox_actor_switch_clears_previous_assignment_search_and_all_personnel_ui_state() {
+    let mut world = fixture();
+    crate::session::install_control_switch_test_session(&mut world);
+    world
+        .resource_mut::<MapSelection>()
+        .select_unit(UnitId::new(1001), FactionId::SideA, false);
+    world
+        .resource_mut::<FormationSelection>()
+        .select(FormationId::new(140));
+    crate::hud::refresh_layout(&mut world);
+    show(&mut world, HudDetails::Assignment);
+    {
+        let mut ui = world.resource_mut::<PersonnelUi>();
+        ui.quantity = 1000;
+        ui.search = "A 3rd Infantry".into();
+        ui.searching = true;
+        ui.chosen = Some(FormationId::new(140));
+        ui.parent_page = 3;
+        ui.page = 2;
+        ui.children_page = 1;
+        ui.feedback = "previous A request".into();
+        ui.parents.push(FormationId::new(102));
+        ui.children.push(FormationId::new(111));
+        ui.superior = Some(FormationId::new(102));
+        ui.inspected = Some(FormationId::new(140));
+    }
+    world
+        .resource_mut::<CommandQueue>()
+        .push(GameCommand::ConvertPersonnel {
+            issuing_faction: FactionId::SideA,
+            category: PersonnelCategory::Officer,
+            quantity: 10,
+        });
+    let before = world.resource::<SimulationResource>().state().clone();
+    crate::session::switch_controlled_faction(&mut world, FactionId::SideB);
+    assert_eq!(world.resource::<PersonnelUi>(), &PersonnelUi::default());
+    assert_eq!(
+        world
+            .resource::<crate::scenario_catalogue::ScenarioBrowser>()
+            .controlled_faction,
+        FactionId::SideB
+    );
+    assert_eq!(
+        world.resource::<SimulationResource>().player_faction(),
+        Some(FactionId::SideB)
+    );
+    assert_eq!(world.resource::<SimulationResource>().state(), &before);
+    assert!(world.resource::<MapSelection>().units().is_empty());
+    assert!(world.resource::<FormationSelection>().is_empty());
+    assert!(world.resource::<CommandQueue>().is_empty());
+    assert!(
+        world
+            .resource_mut::<SimulationResource>()
+            .apply_player_command(&GameCommand::ClearMovementPlan {
+                unit_id: UnitId::new(1001)
+            })
+            .is_err()
+    );
+    assert_eq!(world.resource::<SimulationResource>().state(), &before);
+}
+
+#[test]
+fn assignment_search_claims_keyboard_after_the_existing_oob_input_phase() {
+    let mut world = fixture();
+    show(&mut world, HudDetails::Assignment);
+    world.resource_mut::<PersonnelUi>().searching = true;
+    world
+        .resource_mut::<UiInputCapture>()
+        .set_browser_keyboard(false);
+    world.run_system_once(capture_search_keyboard).unwrap();
+    assert!(world.resource::<UiInputCapture>().keyboard_focused());
+    world.resource_mut::<PersonnelUi>().searching = false;
+    world
+        .resource_mut::<UiInputCapture>()
+        .set_browser_keyboard(false);
+    world.run_system_once(capture_search_keyboard).unwrap();
+    assert!(!world.resource::<UiInputCapture>().keyboard_focused());
+    assert!(world.resource::<CommandQueue>().is_empty());
+}
+
+#[test]
+fn command_portrait_uses_the_shared_replaceable_asset_handle() {
+    let mut world = World::new();
+    world.init_resource::<Assets<Image>>();
+    world.init_resource::<OfficerPortrait>();
+    world.init_resource::<OperationalUiTheme>();
+    world.run_system_once(setup).unwrap();
+    let handle = world
+        .resource::<OfficerPortrait>()
+        .0
+        .as_ref()
+        .unwrap()
+        .clone();
+    assert_eq!(world.resource::<Assets<Image>>().len(), 1);
+    let image = world.resource::<Assets<Image>>().get(&handle).unwrap();
+    assert_eq!(image.data.as_deref(), Some([0, 0, 0, 255].as_slice()));
+    let images = world
+        .query::<(&Name, &ImageNode)>()
+        .iter(&world)
+        .filter(|(name, _)| name.as_str() == ech_sim::OFFICER_PORTRAIT_PLACEHOLDER)
+        .map(|(_, image)| image.image.id())
+        .collect::<Vec<_>>();
+    assert_eq!(images, vec![handle.id()]);
+}

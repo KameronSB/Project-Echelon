@@ -897,6 +897,17 @@ fn scenario_content_fingerprint(
     directory: Option<&std::path::Path>,
 ) -> Result<String, String> {
     let assets = save_files::content_fingerprint(directory)?;
+    if choice == Scenario::PersonnelCommand {
+        let mut hash = blake3::Hasher::new();
+        hash.update(b"ech-personnel-command-sandbox-v1\0");
+        hash.update(assets.as_bytes());
+        hash.update(
+            ech_sim::personnel_command_supply_config()
+                .fingerprint()
+                .as_bytes(),
+        );
+        return Ok(hash.finalize().to_hex().to_string());
+    }
     if choice == Scenario::ItalyV3Logistics {
         let mut hash = blake3::Hasher::new();
         hash.update(b"ech-v3-logistics-encounter-v1\0");
@@ -978,7 +989,9 @@ fn load_candidate(path: &std::path::Path) -> Result<LoadedSession, String> {
     let (metadata, snapshot) = save_files::read_save(path)?;
     let choice = session::scenario_from_slug(&metadata.scenario)?;
     let expected_player = crate::scenario_catalogue::definition(choice).player;
-    if metadata.player_faction != expected_player {
+    if metadata.player_faction != expected_player
+        && !session::scenario_allows_sandbox_control(choice)
+    {
         return Err("Saved player authority does not match its scenario".into());
     }
     if metadata.objective_demo.is_some() != (choice == Scenario::ItalyObjectives) {
@@ -996,7 +1009,13 @@ fn load_candidate(path: &std::path::Path) -> Result<LoadedSession, String> {
     if scenario_content_fingerprint(choice, directory.as_deref())? != content_before {
         return Err("Content fingerprint mismatch; restore the exact saved scenario assets".into());
     }
-    let state = if matches!(
+    let state = if choice == Scenario::PersonnelCommand {
+        snapshot.restore_with_supply_environment(
+            map,
+            Default::default(),
+            ech_sim::personnel_command_supply_config(),
+        )
+    } else if matches!(
         choice,
         Scenario::ItalyV3Rivers
             | Scenario::ItalyV3Supply
@@ -1037,6 +1056,13 @@ fn load_candidate(path: &std::path::Path) -> Result<LoadedSession, String> {
     }
     .map_err(|error| error.to_string())?;
     validate_demo_context(&metadata, &state)?;
+    if choice == Scenario::PersonnelCommand
+        && (!state.named_commanders_enabled()
+            || state.personnel_pools(ech_sim::FactionId::SideA).is_none()
+            || state.personnel_pools(ech_sim::FactionId::SideB).is_none())
+    {
+        return Err("Saved Personnel and Command Sandbox requires its finite personnel and named commander authority".into());
+    }
     if choice == Scenario::ItalyV3Playable {
         validate_v3_playable_context(&state, imported.as_ref())?;
     }
@@ -1060,7 +1086,7 @@ fn load_candidate(path: &std::path::Path) -> Result<LoadedSession, String> {
     let tick = state.clock().elapsed().value();
     let mut simulation = match metadata.player_faction {
         Some(faction) => SimulationResource::for_player(state, faction),
-        None => SimulationResource::new(state),
+        None => SimulationResource::for_player(state, ech_sim::FactionId::SideA),
     };
     simulation.objective_demo = metadata.objective_demo.map(|context| ObjectiveDemoContext {
         player_formation: context.player_formation,
@@ -2213,22 +2239,43 @@ mod tests {
 
     #[test]
     fn actor_mismatch_rejects_even_integrity_valid_save_before_install() {
-        let app = app();
-        let state = app.world().resource::<SimulationResource>().state();
+        // Sandbox saves intentionally allow either explicit actor. The fixed
+        // encounter still binds its authored player to Side A.
+        let choice = Scenario::ItalyEncounter;
+        let assets = session::asset_directory(choice).unwrap().unwrap();
+        let imported = ech_core::imported_map::ImportedMap::load(&assets).unwrap();
+        let encounter =
+            ech_sim::build_playable_encounter(imported.map, ech_sim::EncounterRules::default())
+                .unwrap();
+        let state = &encounter.state;
         let snapshot = FrozenSimulation::capture(state).unwrap();
-        let metadata = SaveMetadata {
+        let mut metadata = SaveMetadata {
             name: "Wrong actor".into(),
-            scenario: "original".into(),
+            scenario: choice.slug().into(),
             map_fingerprint: ech_sim::map_fingerprint(state.map()),
-            content_fingerprint: save_files::content_fingerprint(None).unwrap(),
-            player_faction: Some(ech_sim::FactionId::SideA),
+            content_fingerprint: scenario_content_fingerprint(choice, Some(&assets)).unwrap(),
+            player_faction: Some(ech_sim::FactionId::SideB),
             objective_demo: None,
         };
         let directory = test_artifact_directory("save-load-v1/app-validation");
         std::fs::create_dir_all(&directory).unwrap();
         let path = directory.join("wrong-actor.echsave");
         save_files::write_save(&path, &metadata, &snapshot, true).unwrap();
-        assert!(load_candidate(&path).err().unwrap().contains("authority"));
+        assert!(
+            load_candidate(&path)
+                .err()
+                .expect("fixed-player encounter must reject the wrong actor")
+                .contains("authority")
+        );
+        metadata.player_faction = Some(ech_sim::FactionId::SideA);
+        save_files::write_save(&path, &metadata, &snapshot, true).unwrap();
+        let loaded = load_candidate(&path)
+            .expect("the same integrity-valid encounter accepts its authored actor");
+        assert_eq!(
+            loaded.simulation.player_faction(),
+            Some(ech_sim::FactionId::SideA)
+        );
+        assert_eq!(loaded.simulation.state(), state);
     }
 
     #[test]
