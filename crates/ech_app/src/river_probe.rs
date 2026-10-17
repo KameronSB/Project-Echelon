@@ -1,5 +1,6 @@
 //! Opt-in native evidence through production physical selection, map right-click,
 //! clock widgets and battle marker. Framework input, never OS gestures or state writes.
+use crate::ui_button::UiInteraction as Interaction;
 use std::{fs, path::PathBuf, time::Instant};
 
 use bevy::{

@@ -5,3 +5,12 @@
 Cargo.lock text eol=lf
 .gitignore text eol=lf
 .gitattributes text eol=lf
+
+# Save bindings fingerprint these immutable sidecars byte-for-byte. Preserve
+# their existing line endings in every checkout without changing the save schema.
+assets/scenarios/northern_italy/northern_italy_metadata.json text eol=lf
+assets/scenarios/northern_italy/northern_italy_macrohexes.geojson text eol=lf
+assets/scenarios/northern_italy/macro_membership.json text eol=lf
+assets/scenarios/northern_italy/terrain_catalogue.json text eol=lf
+assets/scenarios/northern_italy/terrain_rules_used.json text eol=lf
+assets/scenarios/northern_italy/rivers.json text eol=crlf

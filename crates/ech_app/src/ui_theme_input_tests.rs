@@ -297,9 +297,10 @@ fn clipped_surface_uses_only_the_drawn_area_for_pointer_capture() {
         InheritedVisibility::VISIBLE,
         Visibility::Visible,
         UiPointerSurface,
-        CalculatedClip {
-            clip: Rect::from_corners(Vec2::new(50., 50.), Vec2::new(350., 130.)),
-        },
+        CalculatedClip::default().with_rect(
+            Rect::from_corners(Vec2::new(50., 50.), Vec2::new(350., 130.)),
+            &UiGlobalTransform::default(),
+        ),
     ));
     cursor(&mut app, Vec2::new(200., 200.));
     app.update();
@@ -322,18 +323,24 @@ fn clipped_surface_uses_only_the_drawn_area_for_pointer_capture() {
 fn clipped_buttons_leave_keyboard_traversal_and_release_stale_focus() {
     let mut app = input_app();
     let clipped = button(&mut app, 20.);
-    app.world_mut().entity_mut(clipped).insert(CalculatedClip {
-        clip: Rect::from_corners(Vec2::new(0., 100.), Vec2::new(200., 200.)),
-    });
+    app.world_mut()
+        .entity_mut(clipped)
+        .insert(CalculatedClip::default().with_rect(
+            Rect::from_corners(Vec2::new(0., 100.), Vec2::new(200., 200.)),
+            &UiGlobalTransform::default(),
+        ));
     let shown = button(&mut app, 150.);
     keyboard_frame(&mut app, &[KeyCode::Tab]);
     assert_eq!(
         app.world().resource::<UiInputCapture>().focused,
         Some(shown)
     );
-    app.world_mut().entity_mut(shown).insert(CalculatedClip {
-        clip: Rect::from_corners(Vec2::new(0., 300.), Vec2::new(200., 400.)),
-    });
+    app.world_mut()
+        .entity_mut(shown)
+        .insert(CalculatedClip::default().with_rect(
+            Rect::from_corners(Vec2::new(0., 300.), Vec2::new(200., 400.)),
+            &UiGlobalTransform::default(),
+        ));
     keyboard_frame(&mut app, &[KeyCode::Space]);
     assert!(!app.world().resource::<UiInputCapture>().keyboard_focused());
     assert_eq!(
@@ -344,4 +351,411 @@ fn clipped_buttons_leave_keyboard_traversal_and_release_stale_focus() {
         app.world().get::<Interaction>(clipped),
         Some(&Interaction::None)
     );
+}
+
+#[test]
+fn compatibility_button_retains_native_focus_requirements_and_explicit_overrides() {
+    let mut app = App::new();
+    let native = app.world_mut().spawn(Button).id();
+    assert!(app.world().get::<Node>(native).is_some());
+    assert_eq!(
+        app.world().get::<bevy::ui::FocusPolicy>(native),
+        Some(&bevy::ui::FocusPolicy::Block)
+    );
+    assert_eq!(
+        app.world().get::<Interaction>(native),
+        Some(&Interaction::None)
+    );
+    assert!(
+        app.world()
+            .get::<bevy::ui::DeprecatedInteraction>(native)
+            .is_some(),
+        "the engine focus backend must see its original component identity"
+    );
+    assert_eq!(
+        app.world_mut()
+            .query_filtered::<Entity, With<Button>>()
+            .iter(app.world())
+            .count(),
+        1
+    );
+
+    let pass = app
+        .world_mut()
+        .spawn((Button, bevy::ui::FocusPolicy::Pass, Interaction::Hovered))
+        .id();
+    assert_eq!(
+        app.world().get::<bevy::ui::FocusPolicy>(pass),
+        Some(&bevy::ui::FocusPolicy::Pass)
+    );
+    assert_eq!(
+        app.world().get::<Interaction>(pass),
+        Some(&Interaction::Hovered)
+    );
+}
+
+#[derive(Default, Resource)]
+struct NativeButtonActivations(usize);
+
+fn count_native_button_activations(
+    interactions: Query<&Interaction, (With<Button>, Changed<Interaction>)>,
+    mut activations: ResMut<NativeButtonActivations>,
+) {
+    activations.0 += interactions
+        .iter()
+        .filter(|interaction| **interaction == Interaction::Pressed)
+        .count();
+}
+
+/// Exercise the released focus backend without a renderer. Camera association
+/// is derived by the real propagation systems; only layout bounds are supplied.
+fn native_focus_app() -> (App, Entity) {
+    use bevy::{
+        app::HierarchyPropagatePlugin,
+        camera::RenderTarget,
+        input::touch::Touches,
+        ui::{ComputedUiTargetCamera, UiStack, UiTargetCamera},
+        window::WindowRef,
+    };
+
+    let mut app = App::new();
+    app.init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<ButtonInput<MouseButton>>()
+        .init_resource::<Touches>()
+        .init_resource::<bevy::ui::UiScale>()
+        .init_resource::<UiStack>()
+        .init_resource::<UiInputCapture>()
+        .init_resource::<NativeButtonActivations>()
+        .add_plugins(HierarchyPropagatePlugin::<ComputedUiTargetCamera>::new(
+            PostUpdate,
+        ))
+        .add_systems(
+            PreUpdate,
+            (bevy::ui::ui_focus_system, route_ui_input).chain(),
+        )
+        .add_systems(Update, bevy::ui::update::propagate_ui_target_cameras)
+        .add_systems(Update, count_native_button_activations);
+    let mut window = Window::default();
+    window.resolution.set(1920.0, 1080.0);
+    window.set_physical_cursor_position(Some(bevy::math::DVec2::new(100.0, 40.0)));
+    let window_id = app.world_mut().spawn((window, PrimaryWindow)).id();
+    let camera = app
+        .world_mut()
+        .spawn((
+            Camera::default(),
+            RenderTarget::Window(WindowRef::Entity(window_id)),
+        ))
+        .id();
+    let target = button(&mut app, 40.0);
+    app.world_mut()
+        .entity_mut(target)
+        .insert((UiTargetCamera(camera), UiPointerSurface));
+    app.update();
+    assert_eq!(
+        app.world()
+            .get::<ComputedUiTargetCamera>(target)
+            .and_then(ComputedUiTargetCamera::get),
+        Some(camera)
+    );
+    app.insert_resource(UiStack {
+        partition: std::iter::once(0..1).collect(),
+        uinodes: vec![target],
+    });
+    app.update();
+    assert_eq!(
+        app.world().get::<Interaction>(target),
+        Some(&Interaction::Hovered)
+    );
+    (app, target)
+}
+
+fn native_focus_frame(
+    app: &mut App,
+    mouse_presses: &[MouseButton],
+    mouse_releases: &[MouseButton],
+    key_presses: &[KeyCode],
+    key_releases: &[KeyCode],
+) {
+    {
+        let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        mouse.clear();
+        for key in mouse_presses {
+            mouse.press(*key);
+        }
+        for key in mouse_releases {
+            mouse.release(*key);
+        }
+    }
+    {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.clear();
+        for key in key_presses {
+            keys.press(*key);
+        }
+        for key in key_releases {
+            keys.release(*key);
+        }
+    }
+    app.update();
+}
+
+#[test]
+fn native_focus_keeps_left_pointer_down_once_without_right_or_middle_activation() {
+    let (mut app, target) = native_focus_app();
+    for other in [MouseButton::Right, MouseButton::Middle] {
+        native_focus_frame(&mut app, &[other], &[], &[], &[]);
+        assert_eq!(
+            app.world().get::<Interaction>(target),
+            Some(&Interaction::Hovered)
+        );
+        assert_eq!(app.world().resource::<NativeButtonActivations>().0, 0);
+        native_focus_frame(&mut app, &[], &[other], &[], &[]);
+    }
+
+    native_focus_frame(&mut app, &[MouseButton::Left], &[], &[], &[]);
+    assert_eq!(
+        app.world().get::<Interaction>(target),
+        Some(&Interaction::Pressed)
+    );
+    assert_eq!(app.world().resource::<NativeButtonActivations>().0, 1);
+    for _ in 0..3 {
+        native_focus_frame(&mut app, &[], &[], &[], &[]);
+        assert_eq!(app.world().resource::<NativeButtonActivations>().0, 1);
+    }
+    native_focus_frame(&mut app, &[], &[MouseButton::Left], &[], &[]);
+    assert_eq!(
+        app.world().get::<Interaction>(target),
+        Some(&Interaction::Hovered)
+    );
+    assert_eq!(app.world().resource::<NativeButtonActivations>().0, 1);
+    assert!(
+        app.world()
+            .resource::<UiInputCapture>()
+            .blocks_map_pointer(),
+        "the release frame still belongs to the UI"
+    );
+}
+
+#[test]
+fn native_focus_dispatches_enter_and_space_once_and_consumes_escape() {
+    let (mut app, target) = native_focus_app();
+    native_focus_frame(&mut app, &[], &[], &[KeyCode::Tab], &[]);
+    assert_eq!(
+        app.world().resource::<UiInputCapture>().focused,
+        Some(target)
+    );
+    native_focus_frame(&mut app, &[], &[], &[], &[KeyCode::Tab]);
+
+    for (key, expected) in [(KeyCode::Enter, 1), (KeyCode::Space, 2)] {
+        native_focus_frame(&mut app, &[], &[], &[key], &[]);
+        assert_eq!(
+            app.world().get::<Interaction>(target),
+            Some(&Interaction::Pressed)
+        );
+        assert_eq!(
+            app.world().resource::<NativeButtonActivations>().0,
+            expected
+        );
+        assert!(app.world().resource::<UiInputCapture>().keyboard_focused());
+        // An OS repeat/held frame has no new ButtonInput press. The shared
+        // adapter restores the visual state without issuing another action.
+        native_focus_frame(&mut app, &[], &[], &[key], &[]);
+        assert_ne!(
+            app.world().get::<Interaction>(target),
+            Some(&Interaction::Pressed)
+        );
+        assert_eq!(
+            app.world().resource::<NativeButtonActivations>().0,
+            expected
+        );
+        native_focus_frame(&mut app, &[], &[], &[], &[key]);
+    }
+
+    native_focus_frame(&mut app, &[], &[], &[KeyCode::Escape], &[]);
+    let capture = app.world().resource::<UiInputCapture>();
+    assert_eq!(capture.focused, None);
+    assert!(
+        capture.keyboard_focused(),
+        "Escape consumes its release-focus frame"
+    );
+    assert_eq!(app.world().resource::<NativeButtonActivations>().0, 2);
+    native_focus_frame(&mut app, &[], &[], &[], &[KeyCode::Escape]);
+    assert!(!app.world().resource::<UiInputCapture>().keyboard_focused());
+    assert_eq!(app.world().resource::<NativeButtonActivations>().0, 2);
+}
+
+#[test]
+fn transformed_clip_input_stays_in_physical_pixels_with_display_scaling() {
+    let mut app = input_app();
+    app.insert_resource(UiScale(1.25));
+    let world = app.world_mut();
+    let mut windows = world.query::<&mut Window>();
+    windows
+        .single_mut(world)
+        .unwrap()
+        .resolution
+        .set_scale_factor_override(Some(2.0));
+    let transform = UiGlobalTransform::from(bevy::math::Affine2::from_scale_angle_translation(
+        Vec2::new(2.0, 3.0),
+        0.6,
+        Vec2::new(200.0, 150.0),
+    ));
+    app.world_mut().spawn((
+        Node::default(),
+        ComputedNode {
+            size: Vec2::splat(80.0),
+            ..default()
+        },
+        transform,
+        InheritedVisibility::VISIBLE,
+        Visibility::Visible,
+        UiPointerSurface,
+        CalculatedClip::default().with_rect(
+            Rect::from_center_size(Vec2::ZERO, Vec2::splat(20.0)),
+            &transform,
+        ),
+    ));
+    cursor(&mut app, transform.transform_point2(Vec2::splat(5.0)));
+    app.update();
+    assert!(
+        app.world()
+            .resource::<UiInputCapture>()
+            .blocks_map_pointer()
+    );
+    cursor(&mut app, transform.transform_point2(Vec2::new(20.0, 0.0)));
+    app.update();
+    assert!(
+        !app.world()
+            .resource::<UiInputCapture>()
+            .blocks_map_pointer()
+    );
+}
+
+#[test]
+fn keyboard_clipping_uses_joint_area_and_releases_fully_clipped_focus() {
+    let mut app = input_app();
+    let disjoint = button(&mut app, 20.0);
+    let identity = UiGlobalTransform::default();
+    app.world_mut().entity_mut(disjoint).insert(
+        CalculatedClip::default()
+            .with_rect(
+                Rect::from_corners(Vec2::ZERO, Vec2::new(80.0, 100.0)),
+                &identity,
+            )
+            .with_rect(
+                Rect::from_corners(Vec2::new(120.0, 0.0), Vec2::new(200.0, 100.0)),
+                &identity,
+            ),
+    );
+    let thin = button(&mut app, 50.0);
+    let parent = UiGlobalTransform::from(bevy::math::Affine2::from_scale_angle_translation(
+        Vec2::ONE,
+        0.4,
+        Vec2::new(100.0, 50.0),
+    ));
+    app.world_mut()
+        .entity_mut(thin)
+        .insert(CalculatedClip::default().with_rect(
+            Rect::from_center_size(Vec2::ZERO, Vec2::new(2.0, 200.0)),
+            &parent,
+        ));
+    keyboard_frame(&mut app, &[KeyCode::Tab]);
+    assert_eq!(app.world().resource::<UiInputCapture>().focused, Some(thin));
+    app.world_mut()
+        .entity_mut(thin)
+        .insert(CalculatedClip::FullyClipped);
+    keyboard_frame(&mut app, &[KeyCode::Space]);
+    assert_eq!(app.world().resource::<UiInputCapture>().focused, None);
+    assert_eq!(
+        app.world().get::<Interaction>(thin),
+        Some(&Interaction::None)
+    );
+    assert_eq!(
+        app.world().get::<Interaction>(disjoint),
+        Some(&Interaction::None)
+    );
+}
+
+#[test]
+fn fully_clipped_keyboard_surface_releases_shortcut_focus() {
+    let mut app = input_app();
+    let panel = app
+        .world_mut()
+        .spawn((
+            Node::default(),
+            ComputedNode {
+                size: Vec2::splat(100.0),
+                ..default()
+            },
+            UiGlobalTransform::from_xy(100.0, 100.0),
+            InheritedVisibility::VISIBLE,
+            Visibility::Visible,
+            UiPointerSurface,
+            UiKeyboardSurface,
+        ))
+        .id();
+    cursor(&mut app, Vec2::splat(100.0));
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+    app.update();
+    assert!(app.world().resource::<UiInputCapture>().keyboard_focused());
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .reset_all();
+    app.world_mut()
+        .entity_mut(panel)
+        .insert(CalculatedClip::FullyClipped);
+    app.update();
+    assert!(!app.world().resource::<UiInputCapture>().keyboard_focused());
+}
+
+#[test]
+fn capture_probe_requires_every_transformed_corner_with_physical_tolerance() {
+    let mut app = input_app();
+    app.insert_resource(UiScale(1.25));
+    let world = app.world_mut();
+    let mut windows = world.query::<&mut Window>();
+    windows
+        .single_mut(world)
+        .unwrap()
+        .resolution
+        .set_scale_factor_override(Some(2.0));
+    let target = button(&mut app, 100.0);
+    app.world_mut().entity_mut(target).insert((
+        ComputedNode {
+            size: Vec2::splat(20.0),
+            ..default()
+        },
+        UiGlobalTransform::from(bevy::math::Affine2::from_scale_angle_translation(
+            Vec2::ONE,
+            std::f32::consts::FRAC_PI_4,
+            Vec2::new(10.0, 100.0),
+        )),
+    ));
+    assert!(!crate::hud_probe::rendered_entity(app.world_mut(), target));
+    let transform = UiGlobalTransform::from(bevy::math::Affine2::from_scale_angle_translation(
+        Vec2::splat(2.0),
+        0.6,
+        Vec2::splat(100.0),
+    ));
+    app.world_mut().entity_mut(target).insert((
+        transform,
+        CalculatedClip::default().with_rect(
+            Rect::from_corners(Vec2::splat(-10.0), Vec2::new(9.76, 10.0)),
+            &transform,
+        ),
+    ));
+    assert!(crate::hud_probe::rendered_entity(app.world_mut(), target));
+    app.world_mut()
+        .entity_mut(target)
+        .insert(CalculatedClip::default().with_rect(
+            Rect::from_corners(Vec2::splat(-10.0), Vec2::new(9.7, 10.0)),
+            &transform,
+        ));
+    assert!(!crate::hud_probe::rendered_entity(app.world_mut(), target));
+    app.world_mut()
+        .entity_mut(target)
+        .insert(CalculatedClip::FullyClipped);
+    assert!(!crate::hud_probe::rendered_entity(app.world_mut(), target));
 }

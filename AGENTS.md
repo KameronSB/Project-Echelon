@@ -33,9 +33,15 @@ The game uses:
 - Synthetic radius-four macro hexes containing exactly 61 micro hexes. Northern Italy V2 instead uses its loaded radius-eight membership: 16 parents with 23..217 active children, including clipped macros. Never apply the synthetic partition or inherited V1 metadata to V2 terrain.
 - Battalion-level tactical simulation.
 - Division, corps, and army operational views.
-- Bevy 0.19 for presentation and rendering.
+- Bevy 0.20.0 for presentation and rendering (minimum Rust 1.97.1).
 
 The authoritative simulation must remain independent from Bevy.
+
+The first-slice scope below is historical. Preserve the already implemented
+save/load, V3 river, supply and logistics systems described in README.md and
+docs/architecture.md; their presence does not authorize further gameplay work.
+See [Bevy 0.20 migration](docs/bevy-0.20-migration.md) for engine compatibility,
+isolated verification and the retained UI input boundary.
 
 ## Current development objective
 

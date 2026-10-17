@@ -1,6 +1,7 @@
 //! Local counter membership inside the existing operational inspector.
 //! Browse filters are presentation identities, never implicit command rosters.
 use super::*;
+use crate::ui_button::{UiButton as Button, UiInteraction as Interaction};
 use crate::{
     combat::CombatVisibilityPolicy,
     macro_units::MacroUnitCache,

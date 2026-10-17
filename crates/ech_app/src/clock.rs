@@ -7,6 +7,7 @@
 //! accumulator) and presentation.
 
 use crate::session::SessionAppExt;
+use crate::ui_button::{UiButton as Button, UiInteraction as Interaction};
 use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::prelude::*;
@@ -994,6 +995,7 @@ fn update_clock_button_surfaces(
 
 #[cfg(test)]
 mod tests {
+    use crate::ui_button::{UiButton as Button, UiInteraction as Interaction};
     use std::time::Duration;
 
     use bevy::prelude::*;

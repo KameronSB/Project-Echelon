@@ -1,6 +1,7 @@
 //! Opt-in rendered logistics-menu and supply-view evidence through production handlers.
 //! Framework interactions establish no desktop/OS-input claim.
 use super::*;
+use crate::ui_button::UiInteraction as Interaction;
 use bevy::{
     app::AppExit,
     ecs::system::RunSystemOnce,

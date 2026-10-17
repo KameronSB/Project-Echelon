@@ -1,4 +1,5 @@
 //! Opt-in native V3 registration audit. It only changes client presentation.
+use crate::ui_button::UiInteraction as Interaction;
 use bevy::{
     app::AppExit,
     prelude::*,

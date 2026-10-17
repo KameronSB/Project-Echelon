@@ -1,4 +1,5 @@
 //! Small Menu -> Loading -> Playing lifecycle; session caches reset at one boundary.
+use crate::ui_button::{UiButton as Button, UiInteraction as Interaction};
 use crate::{
     scenario_catalogue::{ScenarioBrowser, ScenarioCatalogue, ScenarioGroup},
     simulation::SimulationResource,
