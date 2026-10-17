@@ -3,10 +3,10 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 
 use bevy::{
     camera::ScalingMode,
-    core_pipeline::tonemapping::Tonemapping,
     ecs::system::SystemParam,
     input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit},
     prelude::*,
+    render::view::Tonemapping,
     window::PrimaryWindow,
 };
 
@@ -300,7 +300,8 @@ fn spawn_operational_camera(mut commands: Commands, settings: Res<OperationalCam
         Name::new("Operational map camera"),
         Camera3d::default(),
         IsDefaultUiCamera,
-        Tonemapping::None,
+        // Bevy 0.20's Linear retains the previous None grading/dither/clamp path.
+        Tonemapping::Linear,
         Projection::from(OrthographicProjection {
             scaling_mode: ScalingMode::FixedVertical {
                 viewport_height: settings.viewport_height(),

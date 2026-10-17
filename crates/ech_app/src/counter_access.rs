@@ -1,6 +1,7 @@
 //! Anchored access to real shared hexes and separate screen-overlapping counters.
 //! Only published rectangles are queried during camera motion. Membership is
 //! read from the existing caches when opening or refreshing the bounded list.
+use crate::ui_button::{UiButton as Button, UiInteraction as Interaction};
 use bevy::{prelude::*, window::PrimaryWindow};
 use ech_sim::UnitId;
 

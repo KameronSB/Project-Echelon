@@ -1,4 +1,6 @@
 use crate::session::SessionAppExt;
+#[cfg(test)]
+use crate::ui_button::{UiButton as Button, UiInteraction as Interaction};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub(crate) mod army_sectors;

@@ -1361,8 +1361,8 @@ pub(crate) fn assert_selection_readout_fits(world: &mut World) {
         .query_filtered::<(&ComputedNode, &bevy::text::TextLayoutInfo), With<SelectionReadout>>();
     let (node, text) = query.single(world).expect("one selection readout");
     let padding = node.padding.min_inset + node.padding.max_inset;
-    // Bevy UI stores text.size in logical units after shaping, unlike ComputedNode.
-    let text_size = text.size * text.scale_factor;
+    // Bevy 0.20 reports shaped text.size in physical pixels, like ComputedNode.
+    let text_size = text.size;
     assert!(
         readout_content_fits(node.size(), text_size, padding),
         "selection readout overflow: panel {:?}, text {:?}, padding {:?}",
@@ -2567,6 +2567,28 @@ pub(crate) fn point_terrain_selection_test_at(world: &mut World, id: UnitId) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn v3_native_readout_fit_uses_physical_text_size_without_rescaling() {
+        let mut world = World::new();
+        let mut node = ComputedNode {
+            size: Vec2::new(568.0, 528.0),
+            ..default()
+        };
+        node.padding.min_inset = Vec2::splat(12.0);
+        node.padding.max_inset = Vec2::splat(12.0);
+        world.spawn((
+            SelectionReadout,
+            node,
+            bevy::text::TextLayoutInfo {
+                size: Vec2::new(511.0, 504.0),
+                scale_factor: 1.5,
+                ..default()
+            },
+        ));
+
+        assert_selection_readout_fits(&mut world);
+    }
 
     #[test]
     fn v3_readout_panel_bounds_include_padding_and_scaled_text() {

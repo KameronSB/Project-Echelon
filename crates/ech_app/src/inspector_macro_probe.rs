@@ -1,5 +1,6 @@
 //! Opt-in native evidence for inspector selection and geographical force totals.
 //! Pointer events are automated Bevy inputs, not a claim of manual OS testing.
+use crate::ui_button::{UiButton as Button, UiInteraction as Interaction};
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
 use bevy::{

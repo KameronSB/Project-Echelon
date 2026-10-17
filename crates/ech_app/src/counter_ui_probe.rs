@@ -1,5 +1,6 @@
 //! Opt-in production-renderer route for counter UI verification and comparison.
 //! This probe observes ordinary frames; its paused camera route never issues orders.
+use crate::ui_button::UiInteraction as Interaction;
 use std::{fs, path::PathBuf, time::Instant};
 
 use bevy::{

@@ -1,5 +1,6 @@
 //! Normal-player persistence controls. Workers own one frozen snapshot or one
 //! isolated candidate; neither can access the live Bevy world.
+use crate::ui_button::{UiButton as Button, UiInteraction as Interaction};
 use std::{
     path::PathBuf,
     sync::{

@@ -1,5 +1,6 @@
 //! Client-local, retained battle inspection. A CombatId is exactly one target
 //! engagement; no UI grouping, paging or selection participates in simulation.
+use crate::ui_button::{UiButton as Button, UiInteraction as Interaction};
 use bevy::{ecs::system::SystemParam, input::mouse::AccumulatedMouseScroll};
 
 use super::*;

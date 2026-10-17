@@ -1,4 +1,5 @@
 //! Opt-in native presentation verification; no scenario or map data is changed.
+use crate::ui_button::UiInteraction as Interaction;
 use bevy::{
     app::AppExit,
     prelude::*,
