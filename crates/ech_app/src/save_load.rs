@@ -2056,7 +2056,12 @@ mod tests {
         let mut wrong = metadata.clone();
         wrong.scenario = Scenario::ItalyV3.slug().into();
         save_files::write_save(&path, &wrong, &expected, true).unwrap();
-        assert!(load_candidate(&path).err().unwrap().contains("authority"));
+        // Sandbox Side A is valid, but relabelling must preserve the exact content binding.
+        let error = load_candidate(&path)
+            .err()
+            .expect("a playable save cannot be relabelled as a sandbox save");
+        eprintln!("V3 playable scenario relabel rejected: {error}");
+        assert!(error.contains("fingerprint"), "{error}");
         let mut wrong = metadata.clone();
         wrong.scenario = Scenario::ItalyEncounter.slug().into();
         save_files::write_save(&path, &wrong, &expected, true).unwrap();
