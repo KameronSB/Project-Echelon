@@ -9,15 +9,9 @@ only formation execution path.
 
 ## Isolated launch
 
-Build in a fresh PowerShell session from `E:\Project-Echelon`:
+From `E:\Project-Echelon`:
 
 ```powershell
-$taskBuild = Join-Path ([System.IO.Path]::GetTempPath()) 'Project-Echelon-temporary-battle-groups-v1'
-$env:CARGO_TARGET_DIR = Join-Path $taskBuild 'build-debug'
-$env:CARGO_PROFILE_DEV_DEBUG = '0'
-$env:CARGO_PROFILE_TEST_DEBUG = '0'
-$env:CARGO_INCREMENTAL = '0'
-cargo build --workspace --all-targets --locked
 .\tools\launch_temporary_battle_groups.ps1
 ```
 
@@ -25,9 +19,14 @@ Use **Main Menu -> Scenarios -> Sandbox -> Northern Italy V3 - Supply and
 Isolation Sandbox v1 -> Start selected scenario**. This reuses the existing
 sandbox and unchanged V3 package. No new scenario, map, terrain or rule tuning
 is introduced. The launcher sets only its child's saves/preferences to
-`$taskBuild/saves/play` and `$taskBuild/hud-prefs/play`. Existing executables,
+`%TEMP%/Project-Echelon-temporary-battle-groups-v1/saves/play` and its
+`hud-prefs/play`. Existing executables,
 games and normal player data remain separate. This build is on the temporary
-drive because the project drive had less than 0.5 GiB free at the audit.
+drive because the project drive had less than 0.5 GiB free at the audit. The
+launcher now builds current source automatically through `launch_echelon.ps1`.
+For the new smaller guided scenario, see
+[Battle Groups and Supply demo](battle-groups-supply-demo.md). The verification
+paths and measurements below describe the original v1 delivery.
 
 ## Command and ownership contract
 
@@ -138,7 +137,9 @@ counters, using Ctrl for the second selection; do not select their whole formati
 ## Verification and measurements
 
 Verification uses isolated Cargo outputs, test artifacts, saves and preferences.
-The task build root is the `$taskBuild` from the launch recipe. Evidence remains
+The original v1 verification used `$taskBuild` equal to
+`Join-Path ([System.IO.Path]::GetTempPath()) 'Project-Echelon-temporary-battle-groups-v1'`.
+Evidence remains
 local under that root and `target/temporary-battle-groups-v1/checks`; it is not
 committed. No normal executable or player data is overwritten.
 

@@ -97,6 +97,15 @@ pub(crate) const SCENARIOS: &[ScenarioDefinition] = &[
         player: None,
     },
     ScenarioDefinition {
+        scenario: Scenario::BattleGroupSupply,
+        aliases: &["battle-groups-supply", "italy-v3-battle-groups-supply-v1"],
+        name: "Battle Groups and Supply - Guided Sandbox",
+        group: ScenarioGroup::Sandbox,
+        map_rules: "Map V3 · rules v1 + crossing v1 + supply v1 · guided roster v1",
+        purpose: "Ctrl-select North donor 1020 (-8,-2) and South donor 1040 (-6,3), then create a group hosted by A Battle Group Host Regiment (112). Compare low-stock connected 1010 (-5,1) and isolated 1060 (-8,6). Starts paused; Objectives contains the guide.",
+        player: Some(FactionId::SideA),
+    },
+    ScenarioDefinition {
         scenario: Scenario::ItalyObjectives,
         aliases: &["italy-objectives"],
         name: "Northern Italy V2 - Frontline objective demo",
@@ -278,6 +287,18 @@ mod tests {
         assert!(session::scenario_from_slug("italy-v3-rivers").is_err());
         assert!(session::scenario_from_slug("italy-v3-supply").is_err());
         assert_eq!(from_alias("italy-v3-supply"), Some(Scenario::ItalyV3Supply));
+        assert_eq!(
+            from_alias("battle-groups-supply"),
+            Some(Scenario::BattleGroupSupply)
+        );
+        assert_eq!(
+            definition(Scenario::BattleGroupSupply).group,
+            ScenarioGroup::Sandbox
+        );
+        assert_eq!(
+            definition(Scenario::BattleGroupSupply).player,
+            Some(FactionId::SideA)
+        );
         assert_eq!(definition(Scenario::Italy).group, ScenarioGroup::Sandbox);
         assert!(!ScenarioBrowser::default().show_developer);
     }

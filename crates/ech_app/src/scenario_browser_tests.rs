@@ -154,6 +154,7 @@ fn scenario_browser_group_visibility_and_start_admission_use_cached_metadata() {
     );
     click(&mut app, Action::Group(ScenarioGroup::Sandbox));
     assert!(actions(&mut app).contains(&Action::SelectScenario(Scenario::ItalyV3Supply)));
+    assert!(actions(&mut app).contains(&Action::SelectScenario(Scenario::BattleGroupSupply)));
     click(&mut app, Action::SelectScenario(Scenario::ItalyV3Rivers));
     // Simulate a cached missing package; disabled Start and production admission
     // both fail without touching the currently installed scenario.
@@ -177,6 +178,69 @@ fn scenario_browser_group_visibility_and_start_admission_use_cached_metadata() {
             .query::<&Text>()
             .iter(app.world())
             .any(|text| text.0.contains("candidate-rivers.json"))
+    );
+}
+
+#[test]
+#[ignore = "requires unchanged external Northern Italy V3 package"]
+fn battle_group_supply_demo_browser_starts_and_restarts_fresh_paused() {
+    let choice = Scenario::BattleGroupSupply;
+    let mut app = fixture(Scenario::Original, SimulationResource::provisional());
+    click(&mut app, Action::Scenarios);
+    click(&mut app, Action::Group(ScenarioGroup::Sandbox));
+    click(&mut app, Action::SelectScenario(choice));
+    assert!(
+        app.world_mut()
+            .query::<&Text>()
+            .iter(app.world())
+            .any(|text| text.0.contains("Ctrl-select North donor 1020"))
+    );
+    click(&mut app, Action::Start(choice));
+    click(&mut app, Action::Discard);
+    for _ in 0..3 {
+        transition(app.world_mut());
+    }
+    assert_eq!(app.world().resource::<Session>().active, Some(choice));
+    assert_eq!(app.world().resource::<Session>().phase, Phase::Playing);
+    let simulation = app.world().resource::<SimulationResource>();
+    assert_eq!(simulation.player_faction(), Some(FactionId::SideA));
+    assert_eq!(simulation.clock().elapsed().value(), 0);
+    assert_eq!(simulation.state().units().count(), 18);
+    assert_eq!(
+        simulation.state().supply_config(),
+        Some(&ech_sim::battle_group_supply_demo_config())
+    );
+    assert!(simulation.state().river_crossings().enabled());
+    let initial = ech_sim::FrozenSimulation::capture(simulation.state())
+        .unwrap()
+        .canonical_bytes()
+        .unwrap();
+    assert!(hud_objective_status(app.world()).contains("12/120 stock"));
+    for _ in 0..20 {
+        app.world_mut()
+            .resource_mut::<SimulationResource>()
+            .advance_one_tick();
+    }
+    click(&mut app, Action::RestartEncounter);
+    for _ in 0..3 {
+        transition(app.world_mut());
+    }
+    assert_eq!(
+        ech_sim::FrozenSimulation::capture(app.world().resource::<SimulationResource>().state())
+            .unwrap()
+            .canonical_bytes()
+            .unwrap(),
+        initial
+    );
+    assert!(
+        app.world()
+            .resource::<crate::clock::ClockControl>()
+            .is_paused()
+    );
+    assert!(
+        app.world()
+            .resource::<crate::simulation::CommandQueue>()
+            .is_empty()
     );
 }
 

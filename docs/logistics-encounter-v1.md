@@ -14,14 +14,9 @@ No dependency or map asset changes are required.
 
 ## Isolated launch
 
-Build from `E:\Project-Echelon` in a fresh PowerShell process:
+From `E:\Project-Echelon`:
 
 ```powershell
-$env:CARGO_TARGET_DIR = 'E:/Project-Echelon/target/logistics-encounter-v1/build-debug'
-$env:CARGO_PROFILE_DEV_DEBUG = '0'
-$env:CARGO_PROFILE_TEST_DEBUG = '0'
-$env:CARGO_INCREMENTAL = '0'
-cargo build --workspace --all-targets --locked
 .\tools\launch_logistics_encounter.ps1
 ```
 
@@ -30,7 +25,9 @@ encounter v1 -> Start selected scenario**. The session starts paused. The launch
 script sets only the child game's save/preference environment to
 `target/logistics-encounter-v1/saves/play` and `hud-prefs/play`; it does not alter
 the caller's environment or another game process. `-Direct` selects the same
-encounter with CLI alias `--scenario=italy-v3-logistics`.
+encounter with CLI alias `--scenario=italy-v3-logistics`. The launcher now builds
+current source in the shared temporary C: cache, avoiding the full project drive.
+It preserves the existing logistics save/preference paths above.
 
 The unchanged V3 package at `map-generation/output/northern-italy-v3` is
 required. Missing/invalid content reports an error; there is no fallback or map

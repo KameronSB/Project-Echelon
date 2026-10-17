@@ -11,6 +11,11 @@ These candidates are provisional and are not used in package names, stable APIs,
 
 ## Current status
 
+To build and open the new **Battle Groups and Supply - Guided Sandbox**, run
+`.\tools\launch_battle_groups_supply.ps1`.
+The helper avoids the full project drive and also configures this checkout's
+plain Cargo output. See the [launch fix and five guided checks](docs/battle-groups-supply-demo.md).
+
 **Temporary Battle Groups and Attach/Detach v1** names an existing command host
 and borrows individual Battalions through the effective operational graph.
 Ctrl-select Battalions, preview the full host roster and required handoffs, then

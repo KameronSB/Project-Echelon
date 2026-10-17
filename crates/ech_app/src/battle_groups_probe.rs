@@ -688,6 +688,13 @@ fn save_route(world: &mut World) {
 }
 
 fn load_route(world: &mut World) {
+    if world.resource::<Probe>().stage >= 15
+        && crate::session::active_scenario(world)
+            == Some(crate::session::Scenario::BattleGroupSupply)
+    {
+        guided_readouts(world);
+        return;
+    }
     match world.resource::<Probe>().stage {
         0 => {
             assert!(crate::session::active_scenario(world).is_none());
@@ -856,4 +863,102 @@ fn load_route(world: &mut World) {
             world.write_message(bevy::app::AppExit::Success);
         }
     }
+}
+
+/// Extra presentation evidence belongs only to the focused guided sandbox.
+/// Every step is paused and uses selection/HUD controls; authority stays fixed.
+fn guided_readouts(world: &mut World) {
+    match world.resource::<Probe>().stage {
+        15 => {
+            click(world, Action::Close);
+            let checkpoint = world.resource::<SimulationResource>().state().clone();
+            world.resource_mut::<Probe>().checkpoint = Some(checkpoint);
+            advance(world);
+        }
+        16 => {
+            assert!(crate::hud_probe::click_hud_button(
+                world,
+                "Objectives / status"
+            ));
+            advance(world);
+        }
+        17 => {
+            assert!(world.query::<&Text>().iter(world).any(|text| {
+                text.0.contains("1. Ctrl-select donor Battalions:")
+                    && text.0.contains("North 1020 at (-8,-2)")
+                    && text.0.contains("12/120 stock")
+            }));
+            capture(world, "08-guided-objectives");
+            record(world, "PASS guided Objectives: rendered host/donor coordinates, existing group controls, supply examples and save/expiry instructions.".into());
+            select(world, &[ech_sim::BATTLE_GROUP_SUPPLY_DEMO_CONNECTED]);
+            assert!(crate::hud_probe::click_hud_button(world, "Inspect"));
+            if !world.resource::<crate::supply_view::SupplyView>().enabled {
+                assert!(crate::hud_probe::click_hud_button(world, "Supply: off"));
+            }
+            advance(world);
+        }
+        18 => {
+            capture_supply_readout(world, ech_sim::BATTLE_GROUP_SUPPLY_DEMO_CONNECTED, true);
+            capture(world, "09-connected-supply-inspector");
+            select(world, &[ech_sim::BATTLE_GROUP_SUPPLY_DEMO_ISOLATED]);
+            advance(world);
+        }
+        19 => {
+            capture_supply_readout(world, ech_sim::BATTLE_GROUP_SUPPLY_DEMO_ISOLATED, false);
+            capture(world, "10-isolated-supply-inspector");
+            advance(world);
+            world.resource_mut::<Probe>().wait = 60;
+        }
+        _ => {
+            let state = world.resource::<SimulationResource>().state();
+            let before = world.resource::<Probe>().checkpoint.as_ref().unwrap();
+            assert_eq!(
+                FrozenSimulation::capture(state)
+                    .unwrap()
+                    .canonical_digest()
+                    .unwrap(),
+                FrozenSimulation::capture(before)
+                    .unwrap()
+                    .canonical_digest()
+                    .unwrap()
+            );
+            assert!(world.resource::<crate::clock::ClockControl>().is_paused());
+            assert!(
+                world
+                    .resource::<crate::simulation::CommandQueue>()
+                    .is_empty()
+            );
+            record(world, "PASS guided inspection: Objectives, Supply view and two physical unit inspector selections leave authoritative state, tick and queued commands unchanged.".into());
+            world.write_message(bevy::app::AppExit::Success);
+        }
+    }
+}
+
+fn capture_supply_readout(world: &mut World, unit: UnitId, connected: bool) {
+    let state = world.resource::<SimulationResource>().state();
+    let status = state.unit_supply_status(unit).unwrap();
+    let expected = crate::supply::unit_text(state, unit, Some(FactionId::SideA));
+    assert_eq!(
+        status.reason,
+        if connected {
+            ech_sim::SupplyAccessReason::Connected
+        } else {
+            ech_sim::SupplyAccessReason::NoConnection
+        }
+    );
+    if !connected {
+        assert_eq!(status.last_refill, 0);
+        assert!(status.stock < 12);
+    }
+    let report = format!(
+        "PASS guided supply inspector unit{unit}: stock {}/{}, access {:?}, last consumed {}, last refill {}.",
+        status.stock, status.capacity, status.reason, status.last_consumed, status.last_refill
+    );
+    assert!(
+        world
+            .query::<&Text>()
+            .iter(world)
+            .any(|text| text.0.contains(&expected))
+    );
+    record(world, report);
 }

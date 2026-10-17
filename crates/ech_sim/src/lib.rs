@@ -2,6 +2,8 @@
 
 //! Authoritative runtime simulation state for Project Echelon.
 
+mod battle_group_supply_demo;
+pub use battle_group_supply_demo::*;
 mod battle_groups;
 mod breakthrough;
 pub use battle_groups::*;

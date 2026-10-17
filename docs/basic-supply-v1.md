@@ -9,21 +9,21 @@ preserved.
 
 ## Launch and five play checks
 
-From `E:\Project-Echelon`, launch the verified separate build:
+From `E:\Project-Echelon`, build and launch the supply sandbox:
 
 ```powershell
-$env:ECH_SAVE_DIRECTORY = 'E:/Project-Echelon/target/basic-supply-v1/saves/play'
-$env:ECH_HUD_PREFS_DIRECTORY = 'E:/Project-Echelon/target/basic-supply-v1/hud-prefs/play'
-.\target\basic-supply-v1\build-debug\debug\ech_app.exe
+.\tools\launch_echelon.ps1 -Scenario italy-v3-supply
 ```
 
 Choose **Main Menu -> Scenarios -> Sandbox -> Northern Italy V3 - Supply and
 Isolation Sandbox v1 -> Start selected scenario**. The checked-in V3 package is
 required; a missing package reports a reason and never substitutes V2. The new
 saved ID is `italy-v3-supply-v1`; the CLI alias is `italy-v3-supply`. All sessions
-start paused. Development builds, evidence, preferences and saves are isolated
-under `target/basic-supply-v1`. The player's existing `target/debug/ech_app.exe`
-and normal save directory are never overwritten.
+start paused. The helper builds current source in a temporary C: cache instead
+of the full project drive; the game uses its normal save/preferences location.
+The player's existing `target/debug/ech_app.exe` is preserved. For a smaller
+guided roster with separate demo saves, see the
+[Battle Groups and Supply demo](battle-groups-supply-demo.md).
 
 1. Set **Tactical**, select physical **A-I01 / UnitId 1010 at (-5,1)**, open
    **Inspect -> Condition**. Check stock **120/120**, demand **2 per 4 ticks** and

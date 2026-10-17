@@ -30,6 +30,7 @@ pub(crate) enum Scenario {
     ItalyV3,
     ItalyV3Rivers,
     ItalyV3Supply,
+    BattleGroupSupply,
     ItalyV3Playable,
     ItalyV3Logistics,
     ItalyV3Defence(DefensiveEncounterCase),
@@ -45,6 +46,7 @@ impl Scenario {
             Self::ItalyV3 => "italy-v3",
             Self::ItalyV3Rivers => "italy-v3-rivers-v1",
             Self::ItalyV3Supply => "italy-v3-supply-v1",
+            Self::BattleGroupSupply => ech_sim::BATTLE_GROUP_SUPPLY_DEMO_SCENARIO_ID,
             Self::ItalyV3Playable => ech_sim::V3_PLAYABLE_SCENARIO_ID,
             Self::ItalyV3Logistics => ech_sim::V3_LOGISTICS_SCENARIO_ID,
             Self::ItalyV3Defence(DefensiveEncounterCase::Adequate) => "italy-v3-defence-adequate",
@@ -61,6 +63,7 @@ impl Scenario {
             Self::ItalyV3
                 | Self::ItalyV3Rivers
                 | Self::ItalyV3Supply
+                | Self::BattleGroupSupply
                 | Self::ItalyV3Playable
                 | Self::ItalyV3Logistics
                 | Self::ItalyV3Defence(_)
@@ -76,6 +79,7 @@ impl Scenario {
                 | Self::ItalyObjectives
                 | Self::ItalyV3Defence(_)
                 | Self::ItalyV3Supply
+                | Self::BattleGroupSupply
         )
     }
 
@@ -131,6 +135,7 @@ pub(crate) fn hud_objective_status(world: &World) -> String {
         Some(Scenario::ItalyObjectives) => objective_demo_status(simulation),
         Some(choice @ Scenario::ItalyV3Defence(_)) => encounter_status(choice, false),
         Some(Scenario::ItalyV3Supply) => crate::supply::scenario_description().into(),
+        Some(Scenario::BattleGroupSupply) => battle_group_supply_description().into(),
         _ => "No scenario objective. Select a friendly frontline, then use Objectives to author an operation.".into(),
     }
 }
@@ -425,6 +430,9 @@ pub(crate) fn install_saved_session(
         camera.maximum_zoom_scale = 5.0;
         camera.minimum_camera_height = 4.4;
     }
+    if choice == Scenario::BattleGroupSupply {
+        configure_battle_group_supply_camera(world);
+    }
     world.run_schedule(SessionSetup);
     if let Some(mut clock) = world.get_resource_mut::<crate::clock::ClockControl>() {
         *clock = crate::clock::ClockControl::default();
@@ -465,6 +473,42 @@ fn encounter_status(choice: Scenario, rejected: bool) -> String {
     )
 }
 
+fn battle_group_supply_description() -> &'static str {
+    concat!(
+        "Battle Groups and Supply | Side A\n",
+        "Fresh paused sandbox. Side A only.\n",
+        "No opponent AI or victory timer.\n",
+        "1. Ctrl-select donor Battalions:\n",
+        "   North 1020 at (-8,-2),\n",
+        "   South 1040 at (-6,3).\n",
+        "2. Create battle group -> host:\n",
+        "   A Battle Group Host Regiment\n",
+        "   (112), HQ at (-4,0).\n",
+        "   Enter name and duration ticks;\n",
+        "   review Preview, then Confirm.\n",
+        "   Blank duration means no expiry.\n",
+        "3. Select host for Reposition or\n",
+        "   frontline Hold / Capture.\n",
+        "   Manage in its inspector removes\n",
+        "   loans or dissolves the group.\n",
+        "4. Inspect low-stock examples:\n",
+        "   Connected 1010 at (-5,1);\n",
+        "   Isolated 1060 at (-8,6).\n",
+        "   Both start at 12/120 stock.\n",
+        "   Supply cycles every 4 ticks.\n",
+        "5. Resume to advance, then pause.\n",
+        "   Save Game retains the group,\n",
+        "   stock and absolute expiry tick."
+    )
+}
+
+fn configure_battle_group_supply_camera(world: &mut World) {
+    let ground = crate::map_layout::micro_hex_center_xz(ech_core::MicroHexCoord::new(-6, 1));
+    let mut camera = world.resource_mut::<crate::camera::OperationalCameraSettings>();
+    camera.initial_target = Vec3::new(ground.x, 0.8, ground.y);
+    camera.default_zoom_scale = 1.0;
+}
+
 fn refresh_encounter_status(
     session: Res<Session>,
     simulation: Res<SimulationResource>,
@@ -486,6 +530,8 @@ fn refresh_encounter_status(
         named_playable_status(simulation.state(), named.as_deref(), rejected)
     } else if choice == Scenario::ItalyObjectives {
         objective_demo_status(&simulation)
+    } else if choice == Scenario::BattleGroupSupply {
+        battle_group_supply_description().into()
     } else {
         encounter_status(choice, rejected)
     };
@@ -693,6 +739,7 @@ fn load_scenario_from(
         | Scenario::ItalyV3
         | Scenario::ItalyV3Rivers
         | Scenario::ItalyV3Supply
+        | Scenario::BattleGroupSupply
         | Scenario::ItalyV3Playable
         | Scenario::ItalyV3Logistics
         | Scenario::ItalyV3Defence(_) => {
@@ -766,18 +813,29 @@ fn load_scenario_from(
             } else if let Scenario::ItalyV3Defence(case) = choice {
                 let encounter = ech_sim::build_defensive_encounter(data.map.clone(), case)?;
                 SimulationResource::for_player(encounter.state, ech_sim::FactionId::SideA)
-            } else if matches!(choice, Scenario::ItalyV3Rivers | Scenario::ItalyV3Supply) {
+            } else if matches!(
+                choice,
+                Scenario::ItalyV3Rivers | Scenario::ItalyV3Supply | Scenario::BattleGroupSupply
+            ) {
                 let crossings = ech_sim::RiverCrossings::from_imported(
                     &data.rivers,
                     &data.map,
                     ech_sim::RiverCrossingRules::v1(),
                 )?;
-                let state = if choice == Scenario::ItalyV3Supply {
+                let state = if choice == Scenario::BattleGroupSupply {
+                    let mut state = ech_sim::build_battle_group_supply_demo(data.map.clone())?;
+                    state.set_river_crossings(crossings)?;
+                    state
+                } else if choice == Scenario::ItalyV3Supply {
                     ech_sim::build_northern_italy_supply_scenario(data.map.clone(), crossings)?
                 } else {
                     ech_sim::build_northern_italy_river_scenario(data.map.clone(), crossings)?
                 };
-                SimulationResource::new(state)
+                if choice == Scenario::BattleGroupSupply {
+                    SimulationResource::for_player(state, ech_sim::FactionId::SideA)
+                } else {
+                    SimulationResource::new(state)
+                }
             } else {
                 SimulationResource::new(ech_sim::build_northern_italy_scenario(data.map.clone())?)
             };
@@ -840,6 +898,7 @@ fn finish_load(
                     | Scenario::ItalyV3
                     | Scenario::ItalyV3Rivers
                     | Scenario::ItalyV3Supply
+                    | Scenario::BattleGroupSupply
                     | Scenario::ItalyV3Playable
                     | Scenario::ItalyV3Logistics
                     | Scenario::ItalyV3Defence(_)
@@ -848,6 +907,9 @@ fn finish_load(
                 camera.initial_yaw = -std::f32::consts::FRAC_PI_2;
                 camera.maximum_zoom_scale = 5.0;
                 camera.minimum_camera_height = 4.4;
+            }
+            if choice == Scenario::BattleGroupSupply {
+                configure_battle_group_supply_camera(world);
             }
             world.run_schedule(SessionSetup);
             if matches!(choice, Scenario::ItalyV3Defence(_)) {
@@ -1443,6 +1505,10 @@ fn rebuild_ui(world: &mut World) {
                 .or_else(|| {
                     (active == Some(Scenario::ItalyV3Supply))
                         .then(|| crate::supply::scenario_description().into())
+                })
+                .or_else(|| {
+                    (active == Some(Scenario::BattleGroupSupply))
+                        .then(|| battle_group_supply_description().into())
                 });
             if let Some(status) = status {
                 if !hud_present {
@@ -1450,7 +1516,9 @@ fn rebuild_ui(world: &mut World) {
                     world.entity_mut(label).insert(EncounterStatus);
                 }
                 buttons.push((
-                    if active == Some(Scenario::ItalyV3Supply) {
+                    if active == Some(Scenario::BattleGroupSupply) {
+                        "Restart guided sandbox"
+                    } else if active == Some(Scenario::ItalyV3Supply) {
                         "Restart supply sandbox"
                     } else if matches!(
                         active,

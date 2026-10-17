@@ -922,13 +922,16 @@ fn scenario_content_fingerprint(
         }
         return Ok(hash.finalize().to_hex().to_string());
     }
-    if matches!(choice, Scenario::ItalyV3Rivers | Scenario::ItalyV3Supply) {
+    if matches!(
+        choice,
+        Scenario::ItalyV3Rivers | Scenario::ItalyV3Supply | Scenario::BattleGroupSupply
+    ) {
         let rules = ech_sim::RiverCrossingRules::v1();
         let mut hash = blake3::Hasher::new();
-        hash.update(if choice == Scenario::ItalyV3Supply {
-            b"ech-v3-basic-supply-integration-v1\0"
-        } else {
-            b"ech-v3-river-crossing-integration-v1\0"
+        hash.update(match choice {
+            Scenario::BattleGroupSupply => b"ech-v3-battle-groups-supply-integration-v1\0",
+            Scenario::ItalyV3Supply => b"ech-v3-basic-supply-integration-v1\0",
+            _ => b"ech-v3-river-crossing-integration-v1\0",
         });
         hash.update(assets.as_bytes());
         hash.update(choice.slug().as_bytes());
@@ -942,6 +945,13 @@ fn scenario_content_fingerprint(
         if choice == Scenario::ItalyV3Supply {
             hash.update(
                 ech_sim::northern_italy_supply_config()
+                    .fingerprint()
+                    .as_bytes(),
+            );
+        }
+        if choice == Scenario::BattleGroupSupply {
+            hash.update(
+                ech_sim::battle_group_supply_demo_config()
                     .fingerprint()
                     .as_bytes(),
             );
@@ -987,7 +997,10 @@ fn load_candidate(path: &std::path::Path) -> Result<LoadedSession, String> {
     }
     let state = if matches!(
         choice,
-        Scenario::ItalyV3Rivers | Scenario::ItalyV3Supply | Scenario::ItalyV3Logistics
+        Scenario::ItalyV3Rivers
+            | Scenario::ItalyV3Supply
+            | Scenario::ItalyV3Logistics
+            | Scenario::BattleGroupSupply
     ) {
         let imported = imported
             .as_ref()
@@ -1008,6 +1021,12 @@ fn load_candidate(path: &std::path::Path) -> Result<LoadedSession, String> {
                 map,
                 crossings,
                 ech_sim::northern_italy_supply_config(),
+            )
+        } else if choice == Scenario::BattleGroupSupply {
+            snapshot.restore_with_supply_environment(
+                map,
+                crossings,
+                ech_sim::battle_group_supply_demo_config(),
             )
         } else {
             snapshot.restore_with_rivers(map, crossings)
@@ -1521,7 +1540,121 @@ mod tests {
             scenario_content_fingerprint(Scenario::ItalyV3Supply, Some(&assets)).unwrap(),
             scenario_content_fingerprint(Scenario::ItalyV3Rivers, Some(&assets)).unwrap()
         );
+        assert_ne!(
+            scenario_content_fingerprint(Scenario::BattleGroupSupply, Some(&assets)).unwrap(),
+            scenario_content_fingerprint(Scenario::ItalyV3Supply, Some(&assets)).unwrap()
+        );
         assert_eq!(ech_sim::SAVE_FORMAT_VERSION, 1);
+    }
+
+    #[test]
+    #[ignore = "requires unchanged external Northern Italy V3 package"]
+    fn battle_group_supply_demo_save_load_preserves_loans_stock_and_tick_expiry() {
+        use ech_sim::{
+            BattleGroupAction, BattleGroupCommandResult, BattleGroupRequest, CommandResult,
+            FactionId, GameCommand, UnitId,
+        };
+        let choice = Scenario::BattleGroupSupply;
+        let (map, imported, directory) = session::load_saved_assets(choice).unwrap();
+        let imported = imported.unwrap();
+        let mut state = ech_sim::build_battle_group_supply_demo(map.clone()).unwrap();
+        state
+            .set_river_crossings(
+                ech_sim::RiverCrossings::from_imported(
+                    &imported.rivers,
+                    &map,
+                    ech_sim::RiverCrossingRules::v1(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let preview = state
+            .preview_battle_group(&BattleGroupRequest {
+                issuing_faction: FactionId::SideA,
+                action: BattleGroupAction::Create {
+                    host: ech_sim::BATTLE_GROUP_SUPPLY_DEMO_HOST,
+                    name: "Supply trial group".into(),
+                    loan_units: vec![UnitId::new(1020), UnitId::new(1040)],
+                    duration_ticks: Some(12),
+                },
+            })
+            .unwrap();
+        assert!(preview.required_handoffs.is_empty());
+        assert!(matches!(
+            state
+                .apply_faction_command(
+                    FactionId::SideA,
+                    &GameCommand::ApplyBattleGroup {
+                        preview: Box::new(preview),
+                        approved_handoffs: vec![],
+                    }
+                )
+                .unwrap(),
+            CommandResult::BattleGroup(BattleGroupCommandResult::Created { .. })
+        ));
+        state.advance_ticks(8);
+        let identity = SaveMetadata {
+            name: "Battle group supply adapter".into(),
+            scenario: choice.slug().into(),
+            map_fingerprint: ech_sim::map_fingerprint(&map),
+            content_fingerprint: scenario_content_fingerprint(choice, directory.as_deref())
+                .unwrap(),
+            player_faction: Some(FactionId::SideA),
+            objective_demo: None,
+        };
+        let directory = test_artifact_directory("battle-group-supply-demo/app-save");
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join(format!("demo-{}.echsave", std::process::id()));
+        let snapshot = FrozenSimulation::capture(&state).unwrap();
+        std::fs::write(&path, ech_sim::encode_save(&identity, &snapshot).unwrap()).unwrap();
+        let mut loaded = load_candidate(&path).unwrap();
+        assert_eq!(loaded.choice, choice);
+        assert_eq!(loaded.simulation.player_faction(), Some(FactionId::SideA));
+        assert_eq!(
+            FrozenSimulation::capture(loaded.simulation.state())
+                .unwrap()
+                .canonical_bytes()
+                .unwrap(),
+            snapshot.canonical_bytes().unwrap()
+        );
+        assert_eq!(
+            loaded
+                .simulation
+                .state()
+                .battle_groups()
+                .next()
+                .unwrap()
+                .expires_at,
+            Some(ech_sim::SimTick::new(12))
+        );
+        state.advance_ticks(8);
+        for _ in 0..8 {
+            loaded.simulation.advance_one_tick();
+        }
+        assert!(loaded.simulation.state().battle_groups().next().is_none());
+        assert_eq!(
+            FrozenSimulation::capture(loaded.simulation.state())
+                .unwrap()
+                .canonical_bytes()
+                .unwrap(),
+            FrozenSimulation::capture(&state)
+                .unwrap()
+                .canonical_bytes()
+                .unwrap()
+        );
+        let mut wrong_actor = identity;
+        wrong_actor.player_faction = None;
+        std::fs::write(
+            &path,
+            ech_sim::encode_save(&wrong_actor, &snapshot).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            load_candidate(&path)
+                .err()
+                .unwrap()
+                .contains("player authority")
+        );
     }
 
     #[test]
