@@ -1,5 +1,210 @@
 # Personnel, Commanders and Command-Assignment Usability v1
 
+## Mainline acceptance review — 7 November 2026
+
+The fresh audit started on clean `feat/personnel-command-usability-v1` at
+`cc15add`. A verified fetch found local and remote `main` at `a171b22`, five
+commits behind the feature. The completed implementation and acceptance fixes
+were fast-forwarded into `main` at `6a44b77`; no new feature branch, rebase,
+forced checkout or history rewrite was used. The detached historical baseline
+and the other registered worktree were left intact. Primary solo work now uses
+`main` by default, as recorded in the existing root `AGENTS.md`.
+
+The personnel, commander, v6 persistence and HQ-assignment systems already
+existed. The persistent **HQ ready | blocked** top-strip indicator also already
+existed. It reads cached, faction-specific authoritative eligibility; intentional
+roots, retained independents, logical-only nodes and unavailable HQs do not count
+as ready. Its list and command admission share the existing eligibility rules.
+No duplicate indicator or new personnel system was added.
+
+The bounded acceptance fixes are:
+
+- Clear previous-side personnel, commander and assignment text immediately on
+  command-context switching, including hidden retained panels, the unit
+  inspector and tooltips. Reopening the same cached unit repopulates its cleared
+  personnel section. The extended switch regression failed on the old code and
+  passes with this fix; selected IDs and pending commands still clear without
+  mutating simulation authority.
+- Show category shortages explicitly, explain that an exhausted reserve category
+  does not stop other categories, distinguish rate-limited waiting from an actual
+  delivery, and show the existing precise supply-connection reason when blocked.
+  Blocked HQ entries explain the requirements for a legal superior. These are
+  read-only presentation changes; delivery, balance and admission are unchanged.
+- Add real encoded-save continuation coverage for half-person HQ casualty
+  remainders, and fixed-tick full-versus-short-leadership Organisation recovery.
+  Existing tests retain conversion, category conservation, fractional delivery,
+  isolation, named-officer accounting, succession, legacy persistence, temporary
+  groups, hierarchy expiry and manual-order preservation coverage.
+- Correct the standard-startup architecture description and qualify the legacy
+  Strength-recovery statement. Standard startup remains 78 physical units; only
+  this personnel sandbox adds four Army/Corps HQs for 82.
+
+Fresh verification and native acceptance results are recorded below separately
+from the historical implementation evidence. Current raw evidence uses
+`%TEMP%/ech-personnel-close-v1/`; the build reuses the guarded
+`%TEMP%/ech-personnel-command-v1/build` directory. Test and native saves,
+preferences and test artifacts use fresh task-local directories. None of the
+historical native captures is treated as physical-input acceptance for this run.
+
+### Fresh checks and native acceptance
+
+All Cargo commands below ran in this checkout with the isolated target directory
+above, Rust/Cargo 1.98.0, the pinned lockfile and existing cached dependencies.
+The first baseline standard/ignored runs passed 1,582/43 tests. After the four
+new tests and extended context-switch test, integrated `main` passed 1,586
+standard tests and all 43 opt-in tests. The complete suite passed again on the
+probe-only follow-up `3f2bffb` before publication.
+
+| Executed command | Current result |
+| --- | --- |
+| `cargo fmt --all -- --check` | Passed |
+| `rustfmt --edition 2024 --check @includedTargets` | Passed, all 34 discovered literal include targets |
+| `cargo check --workspace --all-targets --locked --offline` | Passed |
+| `cargo clippy --workspace --all-targets --all-features --locked --offline -- -D warnings` | Passed |
+| `cargo test --workspace --all-targets --locked --offline` | 1,586 passed, zero failed, 43 ignored |
+| `cargo test --workspace --all-targets --locked --offline -- --ignored` | 43 passed, zero failed |
+| `cargo test -p ech_sim personnel --locked --offline` | 41 passed, including fractional casualty save/resume and recovery |
+| `cargo test -p ech_app personnel --locked --offline` | 12 passed, one opt-in measurement ignored |
+| `cargo test -p ech_sim --test personnel_command_demo --locked --offline` | Three passed on actual checked-in V2 terrain |
+| `cargo test -p ech_sim battle_group --locked --offline` | 27 passed, two opt-in entries ignored; those run in the complete ignored suite |
+| `cargo test -p ech_sim persistence --locked --offline` | 19 passed |
+| `cargo build -p ech_app --locked --offline` | Passed |
+| `cargo run -p ech_mapgen --locked --offline` | Passed; printed help, generated no maps |
+
+The extended side-switch test was also deliberately run before its fix and
+failed at the retained-label assertion. All subsequent runs pass. The current
+verification logs are `final-*.log`, with pre-integration focused logs alongside
+them. `final-included-files.txt` records the exact formatting targets.
+
+The final native command was:
+
+```powershell
+$env:ECH_PERSONNEL_CAPTURE = "$env:TEMP/ech-personnel-close-v1/native-probe-final"
+.\tools\launch_personnel_command.ps1 `
+  -SaveDirectory "$env:TEMP/ech-personnel-close-v1/probe-final-saves" `
+  -PreferenceDirectory "$env:TEMP/ech-personnel-close-v1/probe-final-prefs" -Wait
+```
+
+It built the final source and exited zero. Eleven fresh captures cover the
+actual 1920x1080 and 1280x720 renderer. Production framework handlers verified
+ten-officer conversion, A Division 140 assignment to Corps 102, A alert clearing,
+B alert scoping to Division 240, read-only authority equality, and actual
+background Save/Load with Side B retained. The original reload capture caught a
+transitional HUD; the corrected probe closes the notice, waits for normal
+updates, checks the populated B label/list, then captures. The
+[updated personnel panel](../artifacts/personnel-command-usability-v1/2026-11-07-personnel-controls.png)
+and [settled restored Side B list](../artifacts/personnel-command-usability-v1/2026-11-07-reloaded-side-b.png)
+were visually inspected. All details are reachable in the scrolling dock; the
+initial unit-inspector image alone does not show its below-fold personnel text.
+
+**Physical-input acceptance remains open.** The Windows computer-use tool found
+the isolated interactive game, but two capture attempts failed with
+`FrameArrived timed out: timed out waiting on channel` and
+`window capture timed out: timed out waiting on channel`. No mouse/keyboard
+gestures are claimed. The sandbox-only and interactive diagnostic instances were
+stopped by their recorded PIDs after verifying their executable paths; the final
+probe exited normally. No pre-existing game process was stopped. The old
+HQ1090 inspector-pointer fixture failure is still historical, not evidence of a
+new personnel regression or a passed physical-picking check.
+
+For a fresh player acceptance run, use a new PowerShell session (without probe
+environment variables):
+
+```powershell
+.\tools\launch_personnel_command.ps1 `
+  -SaveDirectory "$env:TEMP/ech-personnel-player-check/saves" `
+  -PreferenceDirectory "$env:TEMP/ech-personnel-player-check/preferences" -Wait
+```
+
+1. Open Personnel: distinguish raw, three reserves and deployed counts; convert
+   ten officers and confirm raw 600 -> 590, officers 2 -> 12. Inspect A-01's
+   current/authorised counts and shortages, then isolated Battalion 1040 after
+   tick four.
+2. Open HQ, search and clear the filter using the keyboard, inspect a commander,
+   follow superior/subordinate links, and assign Division 140 to Corps 102.
+   Confirm the ready count changes from one to zero.
+3. Switch sandbox control to B. Confirm selection/drafts clear and only B's
+   pools and Division 240 assignment list appear. Deliberate debug inspection of
+   the other side remains available; it does not grant command authority.
+4. Exercise Tab, Enter/Space, Escape, scrolling and release outside the panel;
+   verify these gestures do not issue map orders or accidentally unpause.
+5. Save a new game, return to Menu and load it. Confirm paused Side B, unchanged
+   counts/names and A's completed attachment. This physical route is the remaining
+   sign-off; the automated state and rendered-framework route already pass.
+
+### Retained UI comparison
+
+The same opt-in `personnel_retained_ui_scale_measurement` fixture ran in the
+pre-fix and current debug test executables, in before/after and reversed order.
+Each run uses three repeats at 1,001, 10,001 and 20,001 physical units, 20 changed
+updates and 500 unchanged updates per panel. No compiler or game process ran
+during these comparisons. A small screenshot-format conversion overlapped the
+first pair; the reversed pair did not overlap it. CPU frequency/scheduling were
+not pinned. The pre-fix executable was retained before production edits; its
+extra failing switch regression was filtered out of the measurement.
+
+At 20,001 physical units, ranges of the two runs' median update times (ms):
+
+| Panel | Before changed / unchanged | After changed / unchanged |
+| --- | --- | --- |
+| Personnel | 0.1114–0.1120 / 0.0182–0.0183 | 0.1114–0.1133 / 0.0183–0.0187 |
+| Command | 0.1180–0.1198 / 0.0185–0.0187 | 0.1191–0.1411 / 0.0191–0.0193 |
+| Assignment | 0.2051–0.2102 / 0.0186–0.0188 | 0.2079–0.2088 / 0.0188 |
+
+Command's first changed-update increase did not repeat in the reversed pair.
+Observed tails remain noisy; the largest current changed-update p95 at this
+scale was 0.5202 ms. Every measured case retained exactly 256 entities and four
+candidate/parent/child slots, with exact authority equality. These measurements
+exclude layout, shaping, rendering, input latency and the explicit faction-reset
+transaction. They establish neither complete-game performance nor large-world
+graphical responsiveness. No simulation hot path changed, so no new headless
+simulation speedup is claimed. The probe-only follow-up does not alter these
+measured functions.
+
+Raw paired data are `ui-scale-{before,after,after-repeat,before-repeat}.json` and
+corresponding logs in the current task directory. Each was generated by running
+the retained test executable with:
+
+```text
+personnel_ui::scale_measurements::personnel_retained_ui_scale_measurement --exact --ignored --nocapture
+```
+
+`ECH_PERSONNEL_UI_SCALE_OUTPUT` selected each fresh JSON path. The ordinary Cargo
+reproduction is the opt-in command in the historical measurements below.
+
+### Delivery files and protected data
+
+The closure changes these files beyond the supplied `cc15add` snapshot:
+
+```text
+.gitignore
+AGENTS.md
+README.md
+artifacts/personnel-command-usability-v1/README.md
+artifacts/personnel-command-usability-v1/2026-11-07-personnel-controls.png
+artifacts/personnel-command-usability-v1/2026-11-07-reloaded-side-b.png
+crates/ech_app/src/operational_ui/unit_inspector.rs
+crates/ech_app/src/personnel_ui.rs
+crates/ech_app/src/personnel_ui/probe.rs
+crates/ech_app/src/personnel_ui/tests.rs
+crates/ech_app/src/personnel_ui/tooltips.rs
+crates/ech_sim/src/state/personnel/tests.rs
+docs/architecture.md
+docs/personnel-command-usability-v1.md
+```
+
+All 69 current inventoried protected assets, executable, saves and preferences
+retain their initial SHA256 values. No map regeneration, dependency upgrade,
+balance change or further gameplay feature is included. Original feature
+commits and branches are retained. Publication is a normal push of `main` to
+the configured `origin`; the delivery response records its final commit and
+verified local/remote relationship.
+
+## Historical implementation record
+
+The following audit, measurements and original delivery statements describe the
+earlier feature-branch work. The mainline review above supersedes its Git status.
+
 ## Audit and safeguards
 
 Implementation branch: `feat/personnel-command-usability-v1`, based on clean
@@ -384,9 +589,10 @@ regions. The curated JSON and native captures are retained in
 - The final review checkpoint retains benchmark sources, curated evidence and
   this report; its head hash is given in the completion response.
 
-The feature stays on `feat/personnel-command-usability-v1`. Nothing is pushed,
-merged into `main` or rebased. All 69 inventoried protected files retain their
-SHA256 values, and the original game remains running. No engine/dependency,
+At the original review checkpoint the feature stayed on
+`feat/personnel-command-usability-v1`; that report did not include a mainline
+merge or publication. All 69 inventoried protected files retained their
+SHA256 values, and the original game remained running. No engine/dependency,
 map classification, GIS asset, existing save or ordinary HUD-preference change
 is included.
 
