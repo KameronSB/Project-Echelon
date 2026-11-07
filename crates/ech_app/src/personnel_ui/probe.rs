@@ -300,11 +300,35 @@ fn route(world: &mut World) {
                 world.resource::<SimulationResource>().player_faction(),
                 Some(FactionId::SideB)
             );
-            capture(world, "11-reloaded-side-b");
             crate::save_load::probe_close_notice(world);
             Some(6)
         }
         6 if age >= 20 => {
+            // Load notices suspend ordinary session updates. Wait for the
+            // restored HUD, then exercise its current-side assignment view.
+            world
+                .resource_mut::<HudLayout>()
+                .open_details(HudDetails::Assignment);
+            Some(7)
+        }
+        7 if age >= 20 => {
+            unchanged(world);
+            assert_eq!(world.resource::<PersonnelUi>().ready, 1);
+            assert_eq!(
+                world.resource::<PersonnelUi>().candidates,
+                vec![(FormationId::new(240), true)]
+            );
+            assert!(
+                world
+                    .query::<(&TopLabel, &Text)>()
+                    .iter(world)
+                    .any(|(label, text)| label.0 == HudDetails::Personnel
+                        && text.0 == "B: Personnel")
+            );
+            capture(world, "11-reloaded-side-b");
+            Some(8)
+        }
+        8 if age >= 20 => {
             finish(world);
             None
         }
