@@ -75,6 +75,27 @@ fn personnel_ui_is_read_only_cached_and_has_finite_explicit_reserves() {
 }
 
 #[test]
+fn personnel_inspection_explains_shortages_and_actual_connection_block() {
+    let world = fixture();
+    let mut state = world.resource::<SimulationResource>().state().clone();
+    state.advance_ticks(4);
+    let isolated = UnitId::new(1040);
+    let before = state.clone();
+    let text = personnel_text(&state, isolated);
+    assert!(text.contains("Regular 400/800"), "{text}");
+    assert!(
+        text.contains("Shortages: regular 400 | NCO 40 | officer 10"),
+        "{text}"
+    );
+    assert!(text.contains("Isolated:"), "{text}");
+    assert!(
+        text.contains(state.unit_supply_status(isolated).unwrap().reason.label()),
+        "{text}"
+    );
+    assert_eq!(state, before);
+}
+
+#[test]
 fn personnel_conversion_and_enemy_replacement_controls_use_actor_checked_queue() {
     let mut world = fixture();
     show(&mut world, HudDetails::Personnel);
@@ -233,7 +254,27 @@ fn sandbox_actor_switch_clears_previous_assignment_search_and_all_personnel_ui_s
         .resource_mut::<FormationSelection>()
         .select(FormationId::new(140));
     crate::hud::refresh_layout(&mut world);
+    show(&mut world, HudDetails::Personnel);
+    show(&mut world, HudDetails::Command);
     show(&mut world, HudDetails::Assignment);
+    assert!(
+        world
+            .query::<(&Label, &Text)>()
+            .iter(&world)
+            .any(|(label, text)| matches!(label.0, LabelKind::Command) && !text.0.is_empty())
+    );
+    world.spawn((
+        TopLabel(HudDetails::Assignment),
+        Text::new("HQ 1 | blocked 0"),
+    ));
+    world.spawn((PersonnelTarget, Text::new("Previous Side A unit staffing")));
+    let tooltip = world
+        .spawn((
+            tooltips::Tooltip,
+            Text::new("Previous Side A personnel tooltip"),
+            Visibility::Visible,
+        ))
+        .id();
     {
         let mut ui = world.resource_mut::<PersonnelUi>();
         ui.quantity = 1000;
@@ -259,6 +300,15 @@ fn sandbox_actor_switch_clears_previous_assignment_search_and_all_personnel_ui_s
     let before = world.resource::<SimulationResource>().state().clone();
     crate::session::switch_controlled_faction(&mut world, FactionId::SideB);
     assert_eq!(world.resource::<PersonnelUi>(), &PersonnelUi::default());
+    assert!(
+        world
+            .query_filtered::<&Text, Or<(With<Label>, With<TopLabel>, With<PersonnelTarget>)>>()
+            .iter(&world)
+            .all(|text| text.0.is_empty()),
+        "Hidden retained panels must discard the previous side's details immediately"
+    );
+    assert!(world.get::<Text>(tooltip).unwrap().0.is_empty());
+    assert_eq!(world.get::<Visibility>(tooltip), Some(&Visibility::Hidden));
     assert_eq!(
         world
             .resource::<crate::scenario_catalogue::ScenarioBrowser>()
@@ -281,6 +331,22 @@ fn sandbox_actor_switch_clears_previous_assignment_search_and_all_personnel_ui_s
             })
             .is_err()
     );
+    assert_eq!(world.resource::<SimulationResource>().state(), &before);
+    show(&mut world, HudDetails::Assignment);
+    assert_eq!(
+        world.resource::<PersonnelUi>().candidates,
+        vec![(FormationId::new(240), true)]
+    );
+    show(&mut world, HudDetails::Personnel);
+    assert!(
+        world
+            .query::<(&Label, &Text)>()
+            .iter(&world)
+            .any(|(label, text)| matches!(label.0, LabelKind::Actor)
+                && text.0 == "Controlled faction: B")
+    );
+    show(&mut world, HudDetails::Command);
+    assert!(world.resource::<PersonnelUi>().inspected.is_none());
     assert_eq!(world.resource::<SimulationResource>().state(), &before);
 }
 

@@ -188,6 +188,21 @@ pub(crate) fn reset_controlled_faction(world: &mut World) {
     if let Some(mut ui) = world.get_resource_mut::<PersonnelUi>() {
         *ui = PersonnelUi::default();
     }
+    // Hidden retained panels must not keep the previous command side's details.
+    // The ordinary revision-driven update fills the current side's visible text.
+    for mut text in world
+        .query_filtered::<&mut Text, Or<(With<Label>, With<TopLabel>, With<PersonnelTarget>)>>()
+        .iter_mut(world)
+    {
+        text.0.clear();
+    }
+    for (mut text, mut visibility) in world
+        .query_filtered::<(&mut Text, &mut Visibility), With<tooltips::Tooltip>>()
+        .iter_mut(world)
+    {
+        text.0.clear();
+        *visibility = Visibility::Hidden;
+    }
 }
 
 fn text(parent: &mut ChildSpawnerCommands, label: &str, theme: &OperationalUiTheme) {
@@ -788,16 +803,65 @@ fn type_input(
 }
 
 pub(crate) fn personnel_text(state: &ech_sim::GameState, id: UnitId) -> String {
-    let mut text=state.unit_personnel_status(id).map_or_else(||"Personnel accounting unavailable for this legacy session.".into(),|s|format!(
-        "Actual / Authorised\nRegular {}/{}\nNCO {}/{}\nOfficer {}/{}\nLosses: regular {} | NCO {} | officer {}\nReplacements: {} | {}\nDelivery cap {:.2}% of establishment / game hour\nFighting personnel {:.0}% | leadership {:.0}%\nAttack / defence staffing factor {:.0}%\nPersonnel delivery does not restore equipment, supply or organisation.",
-        s.actual.regular,s.authorised.regular,s.actual.ncos,s.authorised.ncos,s.actual.officers,s.authorised.officers,
-        s.losses.regular,s.losses.ncos,s.losses.officers,if s.replacements_enabled {"enabled"} else {"disabled"},s.reason.label(),
-        f64::from(s.hourly_rate_basis_points)/100.,f64::from(s.regular_factor_basis_points)/100.,f64::from(s.leadership_factor_basis_points)/100.,f64::from(s.combat_factor_basis_points)/100.));
-    if state.unit_personnel_status(id).is_some() {
-        text.push('\n');
-        text.push_str(&staffing_explanation(state));
-    }
+    let Some(s) = state.unit_personnel_status(id) else {
+        return "Personnel accounting unavailable for this legacy session.".into();
+    };
+    let shortage = s.actual.deficit(s.authorised);
+    let mut text = format!(
+        "Actual / Authorised\nRegular {}/{}\nNCO {}/{}\nOfficer {}/{}\nShortages: regular {} | NCO {} | officer {}\nLosses: regular {} | NCO {} | officer {}\nReplacements: {} | {}\nDelivery cap {:.2}% of establishment / game hour\nFighting personnel {:.0}% | leadership {:.0}%\nAttack / defence staffing factor {:.0}%\nPersonnel delivery does not restore equipment, supply or organisation.",
+        s.actual.regular,
+        s.authorised.regular,
+        s.actual.ncos,
+        s.authorised.ncos,
+        s.actual.officers,
+        s.authorised.officers,
+        shortage.regular,
+        shortage.ncos,
+        shortage.officers,
+        s.losses.regular,
+        s.losses.ncos,
+        s.losses.officers,
+        if s.replacements_enabled {
+            "enabled"
+        } else {
+            "disabled"
+        },
+        replacement_status_text(state, id, s.reason),
+        f64::from(s.hourly_rate_basis_points) / 100.,
+        f64::from(s.regular_factor_basis_points) / 100.,
+        f64::from(s.leadership_factor_basis_points) / 100.,
+        f64::from(s.combat_factor_basis_points) / 100.
+    );
+    text.push('\n');
+    text.push_str(&staffing_explanation(state));
     text
+}
+
+fn replacement_status_text(
+    state: &ech_sim::GameState,
+    id: UnitId,
+    reason: ech_sim::ReplacementReason,
+) -> String {
+    use ech_sim::ReplacementReason;
+    match reason {
+        ReplacementReason::IntervalPending => {
+            "Eligible; awaiting the next rate-limited delivery interval".into()
+        }
+        ReplacementReason::RegularReserveExhausted
+        | ReplacementReason::NcoReserveExhausted
+        | ReplacementReason::OfficerReserveExhausted => {
+            format!("{}; other categories may still arrive", reason.label())
+        }
+        ReplacementReason::Isolated | ReplacementReason::ConnectionPending => {
+            let connection = state
+                .unit_supply_status(id)
+                .map_or("requires friendly controlled territory", |status| {
+                    status.reason.label()
+                });
+            format!("{}: {connection}", reason.label())
+        }
+        _ => reason.label().into(),
+    }
 }
 fn staffing_explanation(state: &ech_sim::GameState) -> String {
     let floor = state
@@ -1081,7 +1145,7 @@ fn update(world: &mut World) {
             LabelKind::Replacement=>unit.map_or_else(||"Select a visible unit to inspect replacement status.".into(),|id|personnel_text(state,id)),
             LabelKind::Search=>format!("Search: {}{}",ui.search,if ui.searching{" | typing; Enter/Esc finishes"}else{""}),
             LabelKind::Page=>format!("{} ready | {} no legal parent | {} matching | page {}/{}",ui.ready,ui.blocked,ui.candidates.len(),ui.page+1,ui.candidates.len().div_ceil(PAGE_SIZE).max(1)),
-            LabelKind::Row(slot)=>candidate(ui,*slot).map_or_else(String::new,|id|{let f=state.oob().formation(id);let staffing=state.formation_personnel_summary(id).map_or_else(||"staffing unavailable".into(),|s|format!("R {} / {} | N {} / {} | O {} / {}",s.actual.regular,s.authorised.regular,s.actual.ncos,s.authorised.ncos,s.actual.officers,s.authorised.officers));format!("{}\n{} | {}\n{}\n{}",formation_name(id),f.map_or("Unavailable",|f|f.kind().technical_label()),state.commander_for_formation(id).map_or("Vacant commander",|o|o.name.as_str()),staffing,if ui.candidates.get(ui.page*PAGE_SIZE+slot).is_some_and(|row|row.1) {"Ready to assign"}else{"No currently legal parent"})}),
+            LabelKind::Row(slot)=>candidate(ui,*slot).map_or_else(String::new,|id|{let f=state.oob().formation(id);let staffing=state.formation_personnel_summary(id).map_or_else(||"staffing unavailable".into(),|s|format!("R {} / {} | N {} / {} | O {} / {}",s.actual.regular,s.authorised.regular,s.actual.ncos,s.authorised.ncos,s.actual.officers,s.authorised.officers));format!("{}\n{} | {}\n{}\n{}",formation_name(id),f.map_or("Unavailable",|f|f.kind().technical_label()),state.commander_for_formation(id).map_or("Vacant commander",|o|o.name.as_str()),staffing,if ui.candidates.get(ui.page*PAGE_SIZE+slot).is_some_and(|row|row.1) {"Ready to assign"}else{"No currently legal parent. Requires a live compatible same-side HQ with capacity; pending assignments and battle groups can block attachment."})}),
             LabelKind::ParentPage=>ui.chosen.map_or_else(||"Choose Assign on a formation to list legal parents.".into(),|id|format!("Assign {}\n{} legal parents | page {} / {}",formation_name(id),ui.parents.len(),ui.parent_page+1,ui.parents.len().div_ceil(PAGE_SIZE).max(1))),
             LabelKind::Parent(slot)=>ui.parents.get(ui.parent_page*PAGE_SIZE+slot).map_or_else(String::new,|id|format!("Assign to {}",formation_name(*id))),
             LabelKind::Command=>command.clone(),LabelKind::Link=>selected.map_or_else(String::new,|id|{let organic=state.oob().administrative_parent(id).map(ech_sim::FormationRecord::id);format!("Reports to (operational): {}\nOrganic parent: {}\nCommands {} direct formations",ui.superior.map_or_else(||"Independent / top-level".into(),formation_name),organic.map_or_else(||"None".into(),formation_name),ui.children.len())}),

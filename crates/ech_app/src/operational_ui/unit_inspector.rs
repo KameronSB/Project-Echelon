@@ -767,6 +767,9 @@ pub(super) fn update(
             continue;
         }
         if !content_changed
+            // A command-side switch clears personnel even while this pane is
+            // hidden. Reopening the same unit must repopulate that cleared text.
+            && !(matches!(text_kind, Content::Section(Section::Personnel)) && text.0.is_empty())
             && !matches!(
                 text_kind,
                 Content::SelectionSummary | Content::Action(Action::BackLocal)
@@ -1005,6 +1008,27 @@ mod tests {
             };
         }
         app.update();
+    }
+
+    #[test]
+    fn cleared_personnel_text_repopulates_for_the_same_cached_unit() {
+        let mut app = inspector_app();
+        let before = app.world().resource::<SimulationResource>().state().clone();
+        let (entity, expected) = app
+            .world_mut()
+            .query_filtered::<(Entity, &Text), With<crate::personnel_ui::PersonnelTarget>>()
+            .single(app.world())
+            .map(|(entity, text)| (entity, text.0.clone()))
+            .unwrap();
+        assert!(!expected.is_empty());
+        crate::personnel_ui::reset_controlled_faction(app.world_mut());
+        assert!(app.world().get::<Text>(entity).unwrap().0.is_empty());
+        app.update();
+        assert_eq!(app.world().get::<Text>(entity).unwrap().0, expected);
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
     }
 
     #[test]

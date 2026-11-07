@@ -227,6 +227,7 @@ After implementation:
 
 ## Git discipline
 
+- Primary solo development uses main by default. Do not create a feature branch merely to start a goal. Parallel subagents that modify files must use isolated worktrees/branches or another explicitly safe isolation arrangement; the primary agent integrates their reviewed work into main. Preserve user changes, use small coherent commits, validate before publication, and never rewrite published history without explicit authorisation.
 - Complete one milestone at a time.
 - Keep commits small and focused.
 - Do not combine unrelated milestones.

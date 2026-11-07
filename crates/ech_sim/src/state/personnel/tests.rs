@@ -472,3 +472,115 @@ fn exhausted_personnel_revision_saturates_without_affecting_transactions() {
     );
     assert_eq!(state.validate_personnel(), Ok(()));
 }
+
+#[test]
+fn fractional_headquarters_casualties_survive_save_resume() {
+    let map = fixture(0, PersonnelPools::default()).map().clone();
+    let mut uninterrupted = GameState::new(map);
+    let headquarters = UnitId::new(7);
+    uninterrupted
+        .insert_unit(Unit::new_with_role(
+            headquarters,
+            FactionId::SideA,
+            "Fractional casualty HQ",
+            MicroHexCoord::new(0, 0),
+            MovementProfile::ProvisionalGround,
+            UnitRole::Headquarters,
+        ))
+        .unwrap();
+    uninterrupted
+        .enable_personnel(PersonnelConfig::v1(
+            [PersonnelPools::default(); 2],
+            SupplyOffReplacementPolicy::Blocked,
+        ))
+        .unwrap();
+    // Exercise the production personnel-loss transaction independently of HQ
+    // routing: one Strength point is half a person at this establishment.
+    uninterrupted.apply_personnel_combat_losses(headquarters, 1);
+    let first = uninterrupted.unit_personnel_status(headquarters).unwrap();
+    assert_eq!(first.actual.total(), 50);
+    assert_eq!(first.losses.total(), 0);
+    assert_eq!(
+        uninterrupted.personnel.records[&headquarters].casualty_strength_remainder,
+        50
+    );
+    let metadata = crate::SaveMetadata {
+        name: "Fractional HQ casualties".into(),
+        scenario: "personnel-fractional-casualty-test-v1".into(),
+        map_fingerprint: crate::map_fingerprint(uninterrupted.map()),
+        content_fingerprint: "c".repeat(64),
+        player_faction: Some(FactionId::SideA),
+        objective_demo: None,
+    };
+    let frozen = crate::FrozenSimulation::capture(&uninterrupted).unwrap();
+    let bytes = crate::encode_save(&metadata, &frozen).unwrap();
+    let (_, decoded) = crate::decode_save(&bytes).unwrap();
+    let mut resumed = decoded.restore(uninterrupted.map().clone()).unwrap();
+    assert_eq!(resumed.personnel, uninterrupted.personnel);
+    for strength_points in 2..=10u64 {
+        uninterrupted.apply_personnel_combat_losses(headquarters, 1);
+        resumed.apply_personnel_combat_losses(headquarters, 1);
+        let status = resumed.unit_personnel_status(headquarters).unwrap();
+        assert_eq!(status.losses.total(), strength_points / 2);
+        assert_eq!(status.actual.total(), 50 - strength_points / 2);
+        assert_eq!(
+            resumed.personnel.records[&headquarters].casualty_strength_remainder,
+            (strength_points % 2) * 50
+        );
+        assert_eq!(resumed.personnel, uninterrupted.personnel);
+        assert_eq!(resumed.validate_personnel(), Ok(()));
+        assert_eq!(
+            crate::FrozenSimulation::capture(&resumed)
+                .unwrap()
+                .canonical_bytes()
+                .unwrap(),
+            crate::FrozenSimulation::capture(&uninterrupted)
+                .unwrap()
+                .canonical_bytes()
+                .unwrap()
+        );
+    }
+}
+
+#[test]
+fn leadership_shortage_scales_fixed_tick_organisation_recovery() {
+    let mut state = fixture(2, PersonnelPools::default());
+    let full = UnitId::new(1);
+    let short = UnitId::new(2);
+    state
+        .set_initial_unit_personnel(short, PersonnelCounts::new(800, 0, 0))
+        .unwrap();
+    for unit in [full, short] {
+        state.admit_unit_replacements(FactionId::SideA, unit, false);
+        state.apply_loss_budget(&[unit], 60, 0);
+    }
+    let personnel_before =
+        [full, short].map(|unit| state.unit_personnel_status(unit).unwrap().actual);
+    assert_eq!(
+        state
+            .unit_personnel_status(full)
+            .unwrap()
+            .leadership_factor_basis_points,
+        10_000
+    );
+    assert_eq!(
+        state
+            .unit_personnel_status(short)
+            .unwrap()
+            .leadership_factor_basis_points,
+        5_000
+    );
+    // Both are stationary, friendly, unengaged and supply-off. Only leadership
+    // differs; replacements cannot change it during the recovery pulse.
+    state.advance_ticks(3);
+    assert_eq!(state.unit(full).unwrap().organisation().value(), 40);
+    assert_eq!(state.unit(short).unwrap().organisation().value(), 40);
+    state.advance_one_tick();
+    assert_eq!(state.unit(full).unwrap().organisation().value(), 42);
+    assert_eq!(state.unit(short).unwrap().organisation().value(), 41);
+    assert_eq!(
+        [full, short].map(|unit| state.unit_personnel_status(unit).unwrap().actual),
+        personnel_before
+    );
+    assert_eq!(state.validate_personnel(), Ok(()));
+}
