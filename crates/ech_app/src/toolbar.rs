@@ -140,6 +140,10 @@ pub(crate) struct ToolbarPointerCapture {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ToolbarUiStamp {
     context: ToolbarContext,
+    map_tool: ActiveMapTool,
+    attack_target: Option<ech_core::MicroHexCoord>,
+    effective_battalions: Option<usize>,
+    player: Option<ech_sim::FactionId>,
     units: Vec<ech_sim::UnitId>,
     unit_commands: Vec<UnitCommandUiState>,
     formation: Option<ech_sim::FormationId>,
@@ -610,6 +614,10 @@ impl ToolbarAction {
         if let Some(reason) = &state.disabled_reason {
             text.push_str(&format!("\n{reason}"));
         }
+        if let Some(subject) = &state.subject {
+            text.push('\n');
+            text.push_str(subject);
+        }
         if state.selected {
             text.push_str("\nSelected / current state.");
         }
@@ -748,6 +756,7 @@ struct ToolbarButtonState {
     enabled: bool,
     selected: bool,
     disabled_reason: Option<String>,
+    subject: Option<String>,
 }
 
 #[derive(Component)]
@@ -850,6 +859,7 @@ fn setup_toolbar(
                     enabled: true,
                     selected: false,
                     disabled_reason: None,
+                    subject: None,
                 },
                 Node {
                     position_type: if !compact
@@ -1134,6 +1144,7 @@ fn offensive_action_state(
     )
 }
 
+#[cfg(test)]
 fn action_state(
     action: ToolbarAction,
     context: ToolbarContext,
@@ -1141,6 +1152,20 @@ fn action_state(
     units: &MapSelection,
     formations: &FormationSelection,
     front_line: &FrontLineToolState,
+) -> (bool, bool, Option<String>) {
+    action_state_for_button(
+        action, context, simulation, units, formations, front_line, &mut None,
+    )
+}
+
+fn action_state_for_button(
+    action: ToolbarAction,
+    context: ToolbarContext,
+    simulation: &SimulationResource,
+    units: &MapSelection,
+    formations: &FormationSelection,
+    front_line: &FrontLineToolState,
+    subject: &mut Option<String>,
 ) -> (bool, bool, Option<String>) {
     if action == ToolbarAction::CreateBattleGroup {
         let available = context == ToolbarContext::UnitSelection
@@ -1242,9 +1267,14 @@ fn action_state(
             .is_none()
             .then(|| "The selected unit does not command a formation.".to_owned()),
         ToolbarAction::CreateBattleGroup => crate::battle_groups::selection_unavailable(simulation, units),
-        ToolbarAction::FormArmy => crate::hierarchy_input::resolve(crate::hierarchy_input::HierarchyAction::FormArmy, simulation, units, formations).err(),
+        ToolbarAction::CreateCorps | ToolbarAction::FormArmy => {
+            let intent = if action == ToolbarAction::CreateCorps { crate::hierarchy_input::HierarchyAction::CreateCorps } else { crate::hierarchy_input::HierarchyAction::FormArmy };
+            match crate::hierarchy_input::preview_sources(intent, simulation, &crate::hierarchy_input::HierarchySources::capture(units, formations)) {
+                Ok((_, count)) => { *subject = Some(format!("Command sources: {count} distinct formations.")); None }
+                Err(reason) => Some(reason),
+            }
+        }
         ToolbarAction::ToggleReserveFormation | ToolbarAction::CommitReserveFormation => formations.selected().and_then(|id| simulation.state().oob().effective_parent(id, simulation.clock().elapsed())).is_none().then(|| "Select a subordinate command formation.".to_owned()),
-        ToolbarAction::CreateCorps => crate::hierarchy_input::resolve(crate::hierarchy_input::HierarchyAction::CreateCorps, simulation, units, formations).err(),
         ToolbarAction::OffensiveLine => offensive_source(simulation.state(), formations, front_line)
             .and_then(|id| simulation.state().front_line_order(id))
             .map_or_else(|| Some("Create or select a source frontline first.".to_owned()), |line| {
@@ -1369,6 +1399,80 @@ fn unit_command_ui_states(
         .collect()
 }
 
+/// Direct map commands are addressed to stable selected unit IDs. Target
+/// eligibility is separate from the number submitted for admission.
+fn direct_order_subject(
+    simulation: &SimulationResource,
+    units: &MapSelection,
+    tool: ActiveMapTool,
+) -> String {
+    let selected = units.units();
+    if selected
+        .faction()
+        .is_some_and(|faction| !simulation.can_command_faction(faction))
+    {
+        return "Observed units · outside your command".into();
+    }
+    let hqs = selected
+        .iter()
+        .filter(|id| {
+            simulation
+                .unit(*id)
+                .is_some_and(|u| u.role() == UnitRole::Headquarters)
+        })
+        .count();
+    let subject = match selected.single().and_then(|id| simulation.unit(id)) {
+        Some(unit) if unit.role() == UnitRole::Headquarters => {
+            format!("Physical HQ only · {}", unit.technical_label())
+        }
+        Some(unit) => format!("Selected Battalion · {}", unit.technical_label()),
+        None => format!(
+            "Selected units only · {} units including {hqs} HQ",
+            selected.len()
+        ),
+    };
+    let action = match tool {
+        ActiveMapTool::Attack => match units.hovered() {
+            Some(target) => {
+                let ids = selected.iter().collect::<Vec<_>>();
+                let eligible = simulation
+                    .state()
+                    .attack_eligibilities(&ids, target)
+                    .iter()
+                    .filter(|(_, result)| result.is_ok())
+                    .count();
+                format!(
+                    "Attack ({}, {}) · {eligible}/{} eligible",
+                    target.q(),
+                    target.r(),
+                    ids.len()
+                )
+            }
+            None => format!(
+                "Attack · hover a target for eligibility ({} selected)",
+                selected.len()
+            ),
+        },
+        ActiveMapTool::Move => format!("Right-click to move · {} addressed", selected.len()),
+        _ if hqs == selected.len() => {
+            format!("Right-click to move · {} HQ addressed", selected.len())
+        }
+        _ => format!("Right-click to advance · {} addressed", selected.len()),
+    };
+    let halting = selected
+        .iter()
+        .filter(|&id| has_active_movement_or_destination_intent(simulation, id))
+        .count();
+    format!("{subject}\n{action} · Halt: {halting} active")
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+struct ToolbarView<'w> {
+    hud: Option<Res<'w, crate::hud::HudLayout>>,
+    map_tool: Option<Res<'w, ActiveMapTool>>,
+    formation_summary: Option<Res<'w, crate::operational_ui::FormationSummaryCache>>,
+}
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn update_toolbar_nodes(
     toolbar: Res<ToolbarState>,
@@ -1395,8 +1499,15 @@ fn update_toolbar_nodes(
     mut instructions: Query<&mut Text, With<ToolbarInstruction>>,
     offensive: Option<Res<crate::offensive::OffensiveTool>>,
     theme: Res<crate::ui_theme::OperationalUiTheme>,
-    hud: Option<Res<crate::hud::HudLayout>>,
+    view: ToolbarView,
 ) {
+    let hud = view.hud;
+    let map_tool = view.map_tool.as_deref().copied().unwrap_or_default();
+    let effective_battalions = formations.selected().and_then(|id| {
+        view.formation_summary
+            .as_deref()?
+            .battalions(&simulation, id)
+    });
     let selected_front_line_order = front_line
         .selected_order()
         .and_then(|order_id| simulation.state().front_line_order(order_id));
@@ -1425,6 +1536,12 @@ fn update_toolbar_nodes(
     }
     let stamp = ToolbarUiStamp {
         context: toolbar.context,
+        map_tool,
+        attack_target: (map_tool == ActiveMapTool::Attack)
+            .then(|| units.hovered())
+            .flatten(),
+        effective_battalions,
+        player: simulation.player_faction(),
         units: units.units().iter().collect(),
         unit_commands: if toolbar.context == ToolbarContext::UnitSelection {
             unit_command_ui_states(&simulation, &units)
@@ -1515,13 +1632,15 @@ fn update_toolbar_nodes(
         };
     }
     for (action, mut state, ui_enabled, mut visibility, mut colour, mut node) in &mut buttons {
-        let (mut shown, mut enabled, mut reason) = action_state(
+        let mut subject = None;
+        let (mut shown, mut enabled, mut reason) = action_state_for_button(
             *action,
             toolbar.context,
             &simulation,
             &units,
             &formations,
             &front_line,
+            &mut subject,
         );
         if toolbar.context == ToolbarContext::OffensivePlan {
             let drawing = offensive.as_deref().is_some_and(|tool| tool.drawing);
@@ -1591,6 +1710,25 @@ fn update_toolbar_nodes(
                 _ => false,
             };
         state.disabled_reason = reason;
+        state.subject = if enabled && shown {
+            match action {
+                ToolbarAction::SelectCombatUnits => effective_battalions.map(|count| {
+                    format!("Selects {count} effective Battalions; physical HQs excluded.")
+                }),
+                ToolbarAction::Halt => Some(format!(
+                    "Button: {} active recipients. H addresses all {} selected units.",
+                    units
+                        .units()
+                        .iter()
+                        .filter(|&id| has_active_movement_or_destination_intent(&simulation, id))
+                        .count(),
+                    units.units().len()
+                )),
+                _ => subject,
+            }
+        } else {
+            None
+        };
         colour.0 = if enabled {
             theme.button_normal
         } else {
@@ -1601,23 +1739,40 @@ fn update_toolbar_nodes(
         if hud.is_some() {
             text.0 = match toolbar.context {
                 ToolbarContext::FrontLineDrawing | ToolbarContext::FrontLineEditing => {
-                    "Frontline draft | Enter confirms\nEscape cancels; scroll for more actions"
-                        .into()
+                    let owner = front_line.draft_owner().and_then(|id| simulation.state().oob().formation(id))
+                        .map_or("Formation", |record| record.technical_label());
+                    format!("Frontline draft · {owner}\nEnter confirms · Escape cancels")
                 }
-                ToolbarContext::FrontLineSelection => {
-                    "Frontline orders | details above\nScroll for more actions".into()
-                }
+                ToolbarContext::FrontLineSelection => selected_front_line_order.map_or_else(String::new, |order| {
+                    let owner = simulation.state().oob().formation(order.commanding_formation()).map_or("Formation", |owner| owner.technical_label());
+                    if !simulation.can_command_faction(order.owning_faction()) { return "Observed frontline · outside your command".into(); }
+                    if let Some(delegation) = simulation.state().army_delegation(order.id()) {
+                        format!("Army frontline · {owner}\nOrders delegated to {} Corps", delegation.children.len())
+                    } else {
+                        format!("Frontline · {owner}\n{} Battalions in the current deployment roster", order.deployment().unit_ids().len())
+                    }
+                }),
                 ToolbarContext::OffensivePlan => {
-                    "Offensive orders | details above\nScroll for policies and participant roles"
-                        .into()
+                    offensive.as_deref().and_then(|tool| tool.selected).and_then(|id| simulation.state().offensive_plan(id))
+                        .map_or_else(|| "Offensive draft · draw an objective for the selected frontline".into(), |plan| {
+                            if !simulation.can_command_faction(plan.faction) { return "Observed plan · outside your command".into(); }
+                            let owner = simulation.state().oob().formation(plan.owner).map_or("Formation", |f| f.technical_label());
+                            if plan.execution.phase == ech_sim::OffensiveExecutionPhase::Planned {
+                                format!("Offensive plan · {owner}\nExecute snapshots the source frontline's participants")
+                            } else {
+                                format!("Offensive orders · {owner}\n{} Battalions in the execution snapshot", plan.execution.participants.len())
+                            }
+                        })
                 }
                 ToolbarContext::CombatSelection => "Battle presentation controls".into(),
                 ToolbarContext::Hidden | ToolbarContext::FrontLineObjective => String::new(),
-                _ => format!(
-                    "Sources: {} units | {} formations\nCtrl: multi-select | Shift: add to queue",
-                    units.units().iter().len(),
-                    formations.iter().len()
-                ),
+                ToolbarContext::UnitSelection => direct_order_subject(&simulation, &units, map_tool),
+                ToolbarContext::FormationSelection => formations.selected().and_then(|id| simulation.state().oob().formation(id)).map_or_else(String::new, |record| {
+                    if !simulation.can_command_faction(record.faction()) { return "Observed formation · outside your command".into(); }
+                    let roster = effective_battalions.map_or_else(|| "current effective roster".into(), |count| format!("{count} Battalions in effective command"));
+                    format!("Formation orders · {}\n{roster} · select combat units for direct orders", record.technical_label())
+                }),
+                ToolbarContext::GroupingSelection => format!("Hierarchy sources · {} selected units / {} formations\nLocal occupants are inspection only.", units.units().len(), formations.iter().len()),
             };
             return;
         }
@@ -2028,6 +2183,7 @@ fn handle_toolbar_buttons(
             ToolbarAction::SelectCombatUnits => {
                 if let Some(formation) = formations.selected() {
                     select_descendant_units(formation, false, &simulation, &mut units);
+                    inspector.focus_unit();
                     toolbar.activate(ToolbarContext::UnitSelection);
                     *input_mode = ActiveMapTool::None;
                 }
@@ -2035,6 +2191,8 @@ fn handle_toolbar_buttons(
             ToolbarAction::SelectCommandedFormation => {
                 if let Some(formation) = commanded_formation(&simulation, &units) {
                     formations.select(formation);
+                    units.clear_units();
+                    units.set_selected(None);
                     inspector.focus_formation();
                     toolbar.activate(ToolbarContext::FormationSelection);
                     *input_mode = ActiveMapTool::None;
@@ -2686,6 +2844,7 @@ mod tests {
                         enabled: true,
                         selected: false,
                         disabled_reason: None,
+                        subject: None,
                     },
                 ))
                 .id();
@@ -2711,6 +2870,7 @@ mod tests {
                     enabled: true,
                     selected: false,
                     disabled_reason: None,
+                    subject: None,
                 },
             ))
             .id();
@@ -3250,6 +3410,77 @@ mod tests {
                 &tool,
             )
             .0
+        );
+    }
+
+    #[test]
+    fn encounter_ux_order_subject_tracks_physical_hq_selected_subset_and_target_eligibility() {
+        let mut simulation = simulation();
+        let before = simulation.state().clone();
+        let mut units = MapSelection::default();
+        let hq = UnitId::new(1090);
+        units.select_unit(hq, FactionId::SideA, false);
+        let physical = direct_order_subject(&simulation, &units, ActiveMapTool::None);
+        assert!(physical.contains("Physical HQ only") && physical.contains("1 HQ addressed"));
+        let formation = commanded_formation(&simulation, &units).unwrap();
+        select_descendant_units(formation, false, &simulation, &mut units);
+        assert!(!units.units().contains(hq));
+        assert!(
+            direct_order_subject(&simulation, &units, ActiveMapTool::Move).contains("9 addressed")
+        );
+        units.select_unit(UnitId::new(1001), FactionId::SideA, false);
+        units.select_unit(hq, FactionId::SideA, true);
+        let target = ech_core::MicroHexCoord::new(4, 2);
+        units.set_hovered(Some(target));
+        let ids = units.units().iter().collect::<Vec<_>>();
+        let eligible = simulation
+            .state()
+            .attack_eligibilities(&ids, target)
+            .into_iter()
+            .filter(|(_, r)| r.is_ok())
+            .count();
+        let attack = direct_order_subject(&simulation, &units, ActiveMapTool::Attack);
+        assert!(attack.contains("2 units including 1 HQ"));
+        assert!(attack.contains(&format!("{eligible}/2 eligible")));
+        simulation.set_player_faction(FactionId::SideB);
+        assert_eq!(
+            direct_order_subject(&simulation, &units, ActiveMapTool::Attack),
+            "Observed units · outside your command"
+        );
+        assert_eq!(simulation.state(), &before);
+    }
+
+    #[test]
+    fn encounter_ux_toolbar_promotion_clears_hq_orders_and_member_selection_opens_the_unit_inspector()
+     {
+        let mut app = hierarchy_toolbar_app(simulation());
+        select_hierarchy_hqs(&mut app, &[1090]);
+        let before = app.world().resource::<SimulationResource>().state().clone();
+        interact_icon(
+            &mut app,
+            ToolbarAction::SelectCommandedFormation,
+            Interaction::Pressed,
+        );
+        assert!(app.world().resource::<MapSelection>().units().is_empty());
+        assert_eq!(
+            app.world().resource::<FormationSelection>().selected(),
+            Some(FormationId::new(110))
+        );
+        app.update();
+        interact_icon(
+            &mut app,
+            ToolbarAction::SelectCombatUnits,
+            Interaction::Pressed,
+        );
+        assert_eq!(app.world().resource::<MapSelection>().units().len(), 9);
+        assert_eq!(
+            app.world().resource::<InspectorState>().focus(),
+            InspectorFocus::Unit
+        );
+        assert!(app.world().resource::<CommandQueue>().is_empty());
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
         );
     }
 

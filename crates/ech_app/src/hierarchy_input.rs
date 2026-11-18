@@ -48,6 +48,15 @@ pub(crate) fn resolve_sources(
     simulation: &SimulationResource,
     sources: &HierarchySources,
 ) -> Result<GameCommand, String> {
+    preview_sources(action, simulation, sources).map(|(command, _)| command)
+}
+
+/// Returns the same validated intent and distinct source count used for admission.
+pub(crate) fn preview_sources(
+    action: HierarchyAction,
+    simulation: &SimulationResource,
+    sources: &HierarchySources,
+) -> Result<(GameCommand, usize), String> {
     let state = simulation.state();
     let oob = state.oob();
     let tick = state.clock().elapsed();
@@ -185,7 +194,7 @@ pub(crate) fn resolve_sources(
     if !simulation.permits_command(&command) {
         return Err("You cannot issue hierarchy commands for the selected faction. Select your own formations.".into());
     }
-    Ok(command)
+    Ok((command, subordinate_formations.len()))
 }
 
 /// Explanatory reads only: admission is decided by the shared authoritative

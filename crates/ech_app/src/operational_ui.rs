@@ -336,7 +336,7 @@ struct FormationSummary {
 }
 
 #[derive(Resource)]
-struct FormationSummaryCache {
+pub(crate) struct FormationSummaryCache {
     selection_revision: u64,
     oob_version: u64,
     operational_revision: u64,
@@ -344,6 +344,25 @@ struct FormationSummaryCache {
     summary: Option<FormationSummary>,
     rebuild_count: u64,
     personnel_text: String,
+}
+
+impl FormationSummaryCache {
+    /// Only reuse the roster for the same selected formation and membership generation.
+    pub(crate) fn battalions(
+        &self,
+        simulation: &SimulationResource,
+        id: FormationId,
+    ) -> Option<usize> {
+        self.summary
+            .as_ref()
+            .filter(|summary| {
+                summary.formation == id
+                    && self.oob_version == simulation.oob_version()
+                    && self.operational_revision
+                        == simulation.state().operational_membership_revision()
+            })
+            .map(|summary| summary.effective_battalions)
+    }
 }
 
 #[derive(Default, Resource)]
@@ -1184,20 +1203,29 @@ fn update_inspector(
         cache.summary.as_ref().map_or_else(
             || "FORMATION INSPECTOR\n\nSelect a formation".to_owned(),
             |summary| {
-                let private_details = hud.is_none()
-                    || simulation
+                let private_details = simulation
                         .state()
                         .oob()
                         .formation(summary.formation)
                         .is_some_and(|record| simulation.can_command_faction(record.faction()));
-                let mut text = formation_summary_text(summary, private_details);
-                text.push_str(&cache.personnel_text);
+                let state = simulation.state();
+                let line = state.front_line_order_for_formation(summary.formation);
+                let task = private_details.then(|| line.and_then(|line| state.objective_for_source(line.id()))).flatten()
+                    .map(|objective| format!("Formation task · {} at ({}, {})\n{}\nOpen Front Line for task orders.",
+                        match objective.objective.mode {
+                            ech_sim::FrontLineObjectiveMode::Hold => "Hold",
+                            ech_sim::FrontLineObjectiveMode::CaptureAndHold => "Capture and hold",
+                        },
+                        objective.objective.target.q(), objective.objective.target.r(),
+                        crate::frontline_objective::objective_status(state, objective)));
+                let mut text = formation_summary_text(summary, private_details, task.as_deref(), line.is_some());
                 if private_details
                     && let Some(group) = simulation.state().battle_group_for_host(summary.formation)
                 {
                     text.push_str(&format!("\n[BG] {} | {} owned loans\nManage battle group below; orders use this host.", group.name, group.loans.len()));
                 }
                 if private_details {
+                    text.push_str(&cache.personnel_text);
                     let id = summary.formation;
                     if let Some(reserve) = reserve_inspector_text(
                         simulation.state(),
@@ -2385,7 +2413,12 @@ pub(crate) fn attack_rejection_text(reason: AttackUnitFailureReason) -> String {
     }
 }
 
-fn formation_summary_text(summary: &FormationSummary, private_details: bool) -> String {
+fn formation_summary_text(
+    summary: &FormationSummary,
+    private_details: bool,
+    task: Option<&str>,
+    owns_line: bool,
+) -> String {
     let admin = summary
         .administrative_parent
         .as_deref()
@@ -2417,30 +2450,37 @@ fn formation_summary_text(summary: &FormationSummary, private_details: bool) -> 
             summary.readiness.organisation_bps / 100
         )
     };
-    let condition = if summary.supply_summary.is_empty() {
-        condition
+    let action = if !private_details {
+        "Observed formation · outside your command"
+    } else if let Some(task) = task {
+        task
+    } else if owns_line {
+        "Owns a frontline · open Front Line to inspect its orders."
+    } else if summary.blocked_units > 0 {
+        "Inspect a blocked Battalion for its recorded delay."
     } else {
-        format!("{condition}\n\n{}", summary.supply_summary)
+        "Select combat units for direct map orders."
     };
     format!(
-        "FORMATION\n{} {}\n{}\n{} unique battalions in effective command\n\nCommand chain: {}\nAdministrative parent: {admin}\nOperational attachment: {attachment}\nHQ host: {host}\n{hq}\n\nOrganic {} | attached {} | detached {}\nPhysically idle {} | moving {}\nEngaged {} | blocked {}\nRouted {routed} | defeated {defeated}\n{}\n\nCondition scope: surviving combat battalions in the full effective roster; physical HQs excluded.\nSTR = total current / maximum personnel.\nORG = individual ratios weighted by maximum personnel, not child averages.\n\nOrganic: {}\nAttached: {}\nDetached: {}\nDiagnostic formation ID: {}",
+        "FORMATION\n{} {}\n{action}\n{} unique battalions in effective command\nEngaged {} | moving {} | blocked {}\n{}\n\nCommand chain: {}\nAdministrative parent: {admin}\nOperational attachment: {attachment}\nHQ host: {host}\n{hq}\n\nOrganic {} | attached {} | detached {}\nPhysically idle {}\nRouted {routed} | defeated {defeated}\n{}\n{}\n\nCondition scope: surviving combat battalions in the full effective roster; physical HQs excluded.\nSTR = total current / maximum personnel.\nORG = individual ratios weighted by maximum personnel, not child averages.\n\nOrganic: {}\nAttached: {}\nDetached: {}\nDiagnostic formation ID: {}",
         crate::units::formation_echelon_marker(summary.kind).unwrap_or(""),
         summary.label,
-        condition,
         summary.effective_battalions,
+        summary.engaged_units,
+        summary.moving_units,
+        summary.blocked_units,
+        condition,
         summary.command_chain,
         summary.organic_units,
         summary.attached_units,
         summary.detached_units,
         summary.idle_units,
-        summary.moving_units,
-        summary.engaged_units,
-        summary.blocked_units,
         if private_details {
             summary.operational_summary.as_str()
         } else {
             ""
         },
+        summary.supply_summary,
         composition_label(&summary.organic),
         composition_label(&summary.attached),
         composition_label(&summary.detached),

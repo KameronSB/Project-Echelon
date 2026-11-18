@@ -107,16 +107,26 @@ impl RelocationUi {
                         "Rejected: this formation is outside your command authority.".into();
                     return;
                 }
-                self.feedback = format!(
-                    "Preview: {} participants, {} formation areas. Dashed outlines are proposed destinations. Confirm revalidates; preview moves no units.",
-                    preview.participants.len(),
-                    preview.areas.len()
-                );
+                self.feedback = relocation_subject(&preview);
                 self.preview = Some(preview);
             }
             Err(reason) => self.feedback = format!("Cannot preview: {reason}"),
         }
     }
+}
+
+fn relocation_subject(preview: &RelocationPreview) -> String {
+    let headquarters = preview
+        .participants
+        .iter()
+        .filter(|assignment| assignment.role == ech_sim::UnitRole::Headquarters)
+        .count();
+    let battalions = preview.participants.len() - headquarters;
+    format!(
+        "Formation relocation · {battalions} Battalions + {headquarters} physical HQ\n{} recipients across {} formation areas. Confirm to submit this preview.",
+        preview.participants.len(),
+        preview.areas.len()
+    )
 }
 
 /// Cheap source checks mirror relocation's structural admission requirements.
@@ -917,6 +927,21 @@ mod tests {
             .resource_mut::<crate::operational_ui::InspectorState>()
             .focus_formation();
         app
+    }
+
+    #[test]
+    fn encounter_ux_relocation_subject_uses_preview_participants_with_hqs_separate() {
+        let (_, preview) = fixture();
+        let battalions = preview
+            .participants
+            .iter()
+            .filter(|p| p.role == ech_sim::UnitRole::Battalion)
+            .count();
+        let hqs = preview.participants.len() - battalions;
+        assert!(hqs > 0 && battalions > 0);
+        let subject = relocation_subject(&preview);
+        assert!(subject.contains(&format!("{battalions} Battalions + {hqs} physical HQ")));
+        assert!(subject.contains(&format!("{} recipients", preview.participants.len())));
     }
 
     #[test]

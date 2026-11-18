@@ -220,6 +220,10 @@ impl FrontLineToolState {
         self.proposal_ready
     }
 
+    pub(crate) const fn draft_owner(&self) -> Option<FormationId> {
+        self.commanding_formation
+    }
+
     pub(crate) const fn revision(&self) -> u64 {
         self.revision
     }

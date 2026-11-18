@@ -134,6 +134,14 @@ fn personnel_conversion_and_enemy_replacement_controls_use_actor_checked_queue()
         .resource_mut::<MapSelection>()
         .select_unit(UnitId::new(2001), FactionId::SideB, false);
     show(&mut world, HudDetails::Personnel);
+    let replacement = world
+        .query::<(&Label, &Text)>()
+        .iter(&world)
+        .find_map(|(label, text)| {
+            matches!(label.0, LabelKind::Replacement).then_some(text.as_str())
+        })
+        .unwrap();
+    assert!(!replacement.contains("Actual / Authorised"));
     assert!(
         world
             .query::<(&Action, &UiButtonEnabled)>()

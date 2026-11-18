@@ -9,6 +9,7 @@ use crate::{
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Section {
+    Current,
     Identity,
     Condition,
     Personnel,
@@ -17,13 +18,14 @@ pub(super) enum Section {
     Execution,
     Details,
 }
-const SECTIONS: [(Section, &str); 7] = [
+const SECTIONS: [(Section, &str); 8] = [
+    (Section::Current, "CURRENT TASK"),
     (Section::Identity, "IDENTITY"),
+    (Section::Execution, "DESTINATION / EXECUTION"),
     (Section::Condition, "CONDITION"),
-    (Section::Personnel, "PERSONNEL"),
     (Section::Task, "ROLE / TASK"),
     (Section::Command, "COMMAND RELATIONSHIP"),
-    (Section::Execution, "DESTINATION / EXECUTION"),
+    (Section::Personnel, "PERSONNEL"),
     (Section::Details, "DIAGNOSTIC DETAILS"),
 ];
 
@@ -79,7 +81,14 @@ pub(super) struct SelectionSummaryCache {
     text: String,
 }
 
-type UnitContentStamp = (Option<UnitId>, bool, bool, usize, [u64; 10]);
+type UnitContentStamp = (
+    Option<UnitId>,
+    Option<ech_sim::FactionId>,
+    bool,
+    bool,
+    usize,
+    [u64; 10],
+);
 type MovementContentStamp = (
     u64,
     ech_sim::OrderStatus,
@@ -348,7 +357,35 @@ pub(super) fn section_text(
     let Some(record) = state.unit(unit) else {
         return "Selected unit unavailable".to_owned();
     };
+    let friendly = viewer.is_none_or(|faction| faction == record.faction());
+    if !friendly && !matches!(section, Section::Identity | Section::Condition) {
+        return "Outside your command. Operational details unavailable.".into();
+    }
     match section {
+        Section::Current => {
+            let action = if record.role() == ech_sim::UnitRole::Headquarters
+                && state.oob().hq_formation_for_unit(unit).is_some()
+            {
+                "Select Formation to command its members."
+            } else if duty.source.is_some() {
+                "Open Orders to inspect the assigned operation."
+            } else if record.is_on_map()
+                && duty.execution == ech_sim::UnitDutyExecution::AwaitingOrders
+            {
+                "Choose Move to preview a destination."
+            } else if record.is_on_map() {
+                "Use Centre to find this unit."
+            } else {
+                "Use Reveal to inspect its command entry."
+            };
+            format!(
+                "{} · {}\n{}\n{}",
+                record.technical_label(),
+                duty.execution.label(),
+                duty.reason,
+                action
+            )
+        }
         Section::Identity => format!(
             "{}\nSide {} · {} · {}",
             record.technical_label(),
@@ -384,6 +421,7 @@ pub(super) fn section_text(
             }
             text
         }
+        Section::Personnel if !state.personnel_state().enabled() => String::new(),
         Section::Personnel => crate::personnel_ui::personnel_text(state, unit),
         Section::Task => {
             let mut result = format!(
@@ -632,7 +670,11 @@ pub(super) fn update(
         } else {
             0
         };
-        summary.text = if visible {
+        summary.text = if visible && key.0.len() == 1 && hqs == 1 && count == 0 {
+            "Physical HQ only · 1 selected unit".into()
+        } else if visible && key.0.is_empty() && count == 1 {
+            "Whole formation · effective command membership".into()
+        } else if visible {
             format!(
                 "Selected: {} units ({} HQ) | {} formations",
                 key.0.len(),
@@ -657,11 +699,15 @@ pub(super) fn update(
         })
     });
     let restricted = selection.selected_unit().is_some() && selected.is_none();
+    let friendly = selected
+        .and_then(|id| simulation.unit(id))
+        .is_some_and(|unit| simulation.can_command_faction(unit.faction()));
     let duty = selected
         .filter(|_| visible)
         .and_then(|unit| simulation.state().unit_duty(unit));
     let stamp = (
         selected,
+        simulation.player_faction(),
         visible,
         focus.ownership_details,
         selection.units().len(),
@@ -732,8 +778,16 @@ pub(super) fn update(
                         if duty.is_none() {
                             *section == Section::Identity
                         } else {
-                            *section != Section::Details
-                                || (focus.ownership_details && hud.is_none())
+                            match section {
+                                Section::Current | Section::Identity | Section::Condition => true,
+                                Section::Personnel => {
+                                    friendly && simulation.state().personnel_state().enabled()
+                                }
+                                Section::Details => {
+                                    friendly && focus.ownership_details && hud.is_none()
+                                }
+                                _ => friendly,
+                            }
                         }
                     }
                     Widget::Controls | Widget::ScrollHint => duty.is_some(),
@@ -769,7 +823,8 @@ pub(super) fn update(
         if !content_changed
             // A command-side switch clears personnel even while this pane is
             // hidden. Reopening the same unit must repopulate that cleared text.
-            && !(matches!(text_kind, Content::Section(Section::Personnel)) && text.0.is_empty())
+            && !(matches!(text_kind, Content::Section(Section::Personnel))
+                && simulation.state().personnel_state().enabled() && text.0.is_empty())
             && !matches!(
                 text_kind,
                 Content::SelectionSummary | Content::Action(Action::BackLocal)
@@ -780,6 +835,7 @@ pub(super) fn update(
         let output = match text_kind {
             Content::SelectionSummary => summary.text.clone(),
             Content::Title if selection.units().len() > 1 => format!("{} UNITS SELECTED", selection.units().len()),
+            Content::Title if selected.is_some() && !friendly => "OBSERVED UNIT".into(),
             Content::Title => duty.as_ref().map_or_else(|| "UNIT INSPECTOR".to_owned(), |duty| format!("{} · {}", duty.role.label().to_uppercase(), duty.execution.label())),
             Content::Section(Section::Details) if duty.is_some() && !focus.ownership_details => continue,
             Content::Section(section) => selected.zip(duty.as_ref()).map_or_else(|| if restricted { "Unit details unavailable for the current viewing policy.".to_owned() } else { "Select a battalion or physical HQ.\nMap, stack and battle rows share selection.".to_owned() },
@@ -802,8 +858,10 @@ pub(super) fn update(
                     }
                     Action::Reveal | Action::Details => true,
                     Action::Formation => formation_target(simulation.state(), unit, duty).is_some(),
-                    Action::Command => represented_formation(simulation.state(), unit).is_some(),
-                    Action::Orders => duty.source.is_some(),
+                    Action::Command => {
+                        friendly && represented_formation(simulation.state(), unit).is_some()
+                    }
+                    Action::Orders => friendly && duty.source.is_some(),
                     Action::BackLocal => focus.local.is_some(),
                 });
     }
@@ -865,6 +923,8 @@ pub(super) fn interact(
             policy
                 .as_deref()
                 .is_some_and(|policy| !policy.permits(unit.faction()))
+                || (matches!(action, Action::Command | Action::Orders)
+                    && !simulation.can_command_faction(unit.faction()))
         }) {
             continue;
         }
@@ -1433,6 +1493,49 @@ mod tests {
         }
         assert_eq!(state, &before);
         assert_eq!(state.work_diagnostics(), work);
+    }
+
+    #[test]
+    fn encounter_ux_unit_first_section_reports_recorded_duty_and_hides_inactive_or_opposing_systems()
+     {
+        let simulation = SimulationResource::provisional();
+        let state = simulation.state();
+        let hq = UnitId::new(1090);
+        let duty = state.unit_duty(hq).unwrap();
+        assert_eq!(SECTIONS[0].0, Section::Current);
+        let current = section_text(
+            state,
+            hq,
+            &duty,
+            Section::Current,
+            Some(ech_sim::FactionId::SideA),
+        );
+        assert!(current.contains(&duty.reason));
+        assert!(current.contains("Select Formation"));
+        assert!(section_text(state, hq, &duty, Section::Personnel, None).is_empty());
+        let imported = ech_core::imported_map::ImportedMap::load(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../assets/scenarios/northern_italy"),
+        )
+        .unwrap();
+        let mut opt_in = ech_sim::build_personnel_command_demo(imported.map).unwrap();
+        opt_in.advance_ticks(4);
+        let unit = UnitId::new(1040);
+        let duty = opt_in.unit_duty(unit).unwrap();
+        let work = opt_in.work_diagnostics();
+        let friendly = Some(ech_sim::FactionId::SideA);
+        let own = section_text(&opt_in, unit, &duty, Section::Personnel, friendly);
+        assert!(own.contains("Regular 400/800") && own.contains("Isolated:"));
+        let supply = section_text(&opt_in, unit, &duty, Section::Condition, friendly);
+        assert!(supply.contains("Supply stock") && supply.contains("Access:"));
+        let other = Some(ech_sim::FactionId::SideB);
+        assert!(
+            !section_text(&opt_in, unit, &duty, Section::Personnel, other).contains("Shortages")
+        );
+        assert!(
+            !section_text(&opt_in, unit, &duty, Section::Condition, other).contains("Supply stock")
+        );
+        assert_eq!(work, opt_in.work_diagnostics());
     }
 
     #[test]

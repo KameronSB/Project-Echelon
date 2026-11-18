@@ -1142,7 +1142,10 @@ fn update(world: &mut World) {
         match kind {
             LabelKind::Actor=>format!("Controlled faction: {actor}"),LabelKind::Summary=>summary.clone(),LabelKind::Feedback=>ui.feedback.clone(),
             LabelKind::Quantity=>format!("Conversion quantity: {}",ui.quantity.max(1)),LabelKind::Auto=>format!("Automatic conversion: {}",if state.personnel_auto_conversion(actor).unwrap_or(false){"ON - eligible delivery demand only"}else{"OFF"}),
-            LabelKind::Replacement=>unit.map_or_else(||"Select a visible unit to inspect replacement status.".into(),|id|personnel_text(state,id)),
+            LabelKind::Replacement=>unit.map_or_else(||"Select a visible unit to inspect replacement status.".into(),|id| {
+                if state.unit(id).is_some_and(|unit| unit.faction() == actor) { personnel_text(state,id) }
+                else { "Replacement details unavailable for opposing units.".into() }
+            }),
             LabelKind::Search=>format!("Search: {}{}",ui.search,if ui.searching{" | typing; Enter/Esc finishes"}else{""}),
             LabelKind::Page=>format!("{} ready | {} no legal parent | {} matching | page {}/{}",ui.ready,ui.blocked,ui.candidates.len(),ui.page+1,ui.candidates.len().div_ceil(PAGE_SIZE).max(1)),
             LabelKind::Row(slot)=>candidate(ui,*slot).map_or_else(String::new,|id|{let f=state.oob().formation(id);let staffing=state.formation_personnel_summary(id).map_or_else(||"staffing unavailable".into(),|s|format!("R {} / {} | N {} / {} | O {} / {}",s.actual.regular,s.authorised.regular,s.actual.ncos,s.authorised.ncos,s.actual.officers,s.authorised.officers));format!("{}\n{} | {}\n{}\n{}",formation_name(id),f.map_or("Unavailable",|f|f.kind().technical_label()),state.commander_for_formation(id).map_or("Vacant commander",|o|o.name.as_str()),staffing,if ui.candidates.get(ui.page*PAGE_SIZE+slot).is_some_and(|row|row.1) {"Ready to assign"}else{"No currently legal parent. Requires a live compatible same-side HQ with capacity; pending assignments and battle groups can block attachment."})}),
