@@ -237,6 +237,30 @@ fn project_objective_label(
     }
 }
 
+/// Rendered evidence uses the published terrain anchor and panel rectangles,
+/// after the ordinary camera controller has consumed the Locate request.
+pub(crate) fn assert_located_for_probe(world: &mut World) {
+    let (&ObjectiveLabel(anchor), visibility) = world
+        .query::<(&ObjectiveLabel, &Visibility)>()
+        .single(world)
+        .expect("one objective label");
+    assert_eq!(*visibility, Visibility::Visible);
+    let (camera, transform) = world
+        .query_filtered::<(&Camera, &GlobalTransform), With<Camera3d>>()
+        .single(world)
+        .expect("map camera");
+    let (ui, view) = viewport_ui(camera, world.resource::<UiScale>().0).expect("settled viewport");
+    let hud = world.resource::<HudLayout>();
+    let area = usable_map(view, |role| hud.rect(role)).expect("visible map");
+    let point = ui
+        .screen_to_ui(camera.world_to_viewport(transform, anchor).unwrap())
+        .unwrap();
+    assert!(
+        point.distance(area.center()) < 2.,
+        "objective {point:?}, map {area:?}"
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

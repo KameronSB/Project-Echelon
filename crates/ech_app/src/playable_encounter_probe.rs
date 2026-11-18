@@ -18,6 +18,7 @@ use crate::{
 #[derive(Resource)]
 struct Probe {
     directory: PathBuf,
+    ux_viewport: Option<UVec2>,
     reinforce: bool,
     fortify: bool,
     stage: u8,
@@ -34,8 +35,15 @@ struct Probe {
 }
 
 pub(crate) fn install(app: &mut App, directory: PathBuf) {
+    let ux_viewport = std::env::var("ECH_ENCOUNTER_UX_VIEWPORT")
+        .ok()
+        .map(|value| match value.as_str() {
+            "1280x720" => UVec2::new(1280, 720),
+            "1920x1080" => UVec2::new(1920, 1080),
+            _ => panic!("encounter UX evidence requires 1280x720 or 1920x1080"),
+        });
     app.insert_resource(Probe {
-        directory,
+        directory, ux_viewport,
         reinforce: std::env::var_os("ECH_ENCOUNTER_REINFORCE").is_some(),
         fortify: std::env::var_os("ECH_ENCOUNTER_FORTIFY").is_some(),
         stage: 0, frame: 0, stage_frame: 0, pointer: None,
@@ -194,9 +202,44 @@ fn route(world: &mut World) {
             let directory = world.resource::<Probe>().directory.clone();
             fs::create_dir_all(directory).expect("native evidence directory");
             world.resource_mut::<Probe>().baseline = Some(baseline);
+            if let Some(viewport) = world.resource::<Probe>().ux_viewport {
+                assert_eq!(
+                    crate::session::active_scenario(world),
+                    Some(crate::session::Scenario::ItalyEncounter)
+                );
+                world
+                    .query::<&mut Window>()
+                    .single_mut(world)
+                    .expect("primary window")
+                    .resolution
+                    .set_physical_resolution(viewport.x, viewport.y);
+            }
             stage(world, 1);
         }
+        1 if elapsed == 20 && probe.ux_viewport.is_some() => {
+            assert!(
+                crate::hud_probe::click_hud_button(world, "Locate objective"),
+                "fresh V2 mission briefing must expose the complete Locate control"
+            );
+        }
         1 if elapsed >= 40 => {
+            if let Some(viewport) = probe.ux_viewport {
+                let window = world.query::<&Window>().single(world).unwrap();
+                assert_eq!(
+                    UVec2::new(window.physical_width(), window.physical_height()),
+                    viewport
+                );
+                crate::playable_encounter::assert_located_for_probe(world);
+                let state = world.resource::<SimulationResource>().state();
+                assert_eq!(Some(state), world.resource::<Probe>().baseline.as_ref());
+                assert!(world.resource::<CommandQueue>().is_empty());
+                assert_eq!(
+                    world
+                        .resource::<crate::operational_ui::FormationSelection>()
+                        .selected(),
+                    Some(state.playable_encounter().unwrap().player_formation)
+                );
+            }
             capture(world, "01-paused");
             if world.resource::<Probe>().fortify {
                 assert_eq!(tick, 0);

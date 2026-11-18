@@ -275,9 +275,12 @@ fn native_probe(world: &mut World) {
                     >= 50
             } =>
             {
-                if session::active_scenario(world) == Some(Scenario::ItalyV3Playable) {
-                    // Actual contact, not a guessed timestamp. Normal Pause keeps
-                    // the complete combat boundary stable while the dialog lays out.
+                if matches!(
+                    session::active_scenario(world),
+                    Some(Scenario::ItalyV3Playable | Scenario::ItalyEncounter)
+                ) {
+                    // Keep the reference encounters running at a reproducible,
+                    // nonterminal point while the Save dialog lays out.
                     probe_clock(world, crate::clock::ClockButtonAction::PauseToggle);
                 }
                 assert!(
@@ -435,6 +438,42 @@ fn native_probe(world: &mut World) {
             4 if frame == 20 => probe_capture(world, "05-restored-paused"),
             4 if frame >= 90 => {
                 probe_click(world, |action| matches!(action, Action::Close));
+                if session::active_scenario(world) == Some(Scenario::ItalyEncounter) {
+                    let mut probe = world.resource_mut::<NativeProbe>();
+                    probe.phase = 9;
+                    probe.frame = 0;
+                } else {
+                    probe_clock(world, crate::clock::ClockButtonAction::PauseToggle);
+                    world.resource_mut::<NativeProbe>().phase = 5;
+                }
+            }
+            9 if frame == 20 => {
+                let label = world
+                    .query::<&Text>()
+                    .iter(world)
+                    .find(|text| text.starts_with("Mission · "))
+                    .expect("restored mission status")
+                    .0
+                    .clone();
+                assert!(crate::hud_probe::click_hud_button(world, &label));
+            }
+            9 if frame >= 40 => {
+                let text = session::hud_objective_status(world);
+                assert!(text.contains("MISSION · PAUSED"));
+                assert!(
+                    world
+                        .query::<(&Text, &InheritedVisibility)>()
+                        .iter(world)
+                        .any(|(shown, visibility)| visibility.get() && shown.0 == text)
+                );
+                assert!(
+                    world
+                        .resource::<crate::selection::ContextualOrderFeedback>()
+                        .message()
+                        .is_empty()
+                );
+                assert!(crate::hud_probe::rendered_button(world, "Locate objective").is_some());
+                probe_capture(world, "05b-restored-mission");
                 probe_clock(world, crate::clock::ClockButtonAction::PauseToggle);
                 world.resource_mut::<NativeProbe>().phase = 5;
             }
