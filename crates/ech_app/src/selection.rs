@@ -4285,6 +4285,107 @@ mod tests {
     }
 
     #[test]
+    fn encounter_receipt_keyboard_halt_accepts_an_idle_objective_holder() {
+        use ech_sim::{
+            CommandResult, FrontLineCommandResult, FrontLineEdge, FrontLineObjectiveRequest,
+            FrontLineObjectiveSpec, HexDirection,
+        };
+        let map = ech_core::imported_map::ImportedMap::load(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../assets/scenarios/northern_italy"),
+        )
+        .unwrap();
+        let mut demo = ech_sim::build_playable_encounter(map.map, Default::default()).unwrap();
+        let holder = UnitId::new(1001);
+        let position = demo.state.unit(holder).unwrap().position();
+        let source = match demo
+            .state
+            .apply_command(&GameCommand::CreateDefensiveFrontLineOrder {
+                issuing_faction: FactionId::SideA,
+                commanding_formation: demo.player_formation,
+                edges: vec![FrontLineEdge::new(
+                    position,
+                    MicroHexCoord::new(1, -3),
+                    HexDirection::East,
+                )],
+            }) {
+            CommandResult::FrontLineOrder(FrontLineCommandResult::Created { order_id, .. }) => {
+                order_id
+            }
+            other => panic!("expected the encounter defender's frontline, got {other:?}"),
+        };
+        let preview = demo
+            .state
+            .preview_frontline_objective(FrontLineObjectiveRequest {
+                issuing_faction: FactionId::SideA,
+                source,
+                execution_source: None,
+                objective: FrontLineObjectiveSpec {
+                    target: position,
+                    ..Default::default()
+                },
+                relocation_handoffs: Vec::new(),
+                offensive_handoff: None,
+            })
+            .unwrap();
+        demo.state
+            .apply_command(&GameCommand::SetFrontLineObjective {
+                preview: Box::new(preview),
+            });
+        assert!(
+            demo.state
+                .objective_for_source(source)
+                .unwrap()
+                .holders
+                .contains(&holder)
+        );
+        assert!(
+            demo.state.order(holder).is_none(),
+            "the incumbent never needed to travel"
+        );
+        let mut selection = MapSelection::default();
+        selection.select_unit(holder, FactionId::SideA, false);
+        let mut app = App::new();
+        app.insert_resource(SimulationResource::for_player(demo.state, FactionId::SideA))
+            .insert_resource(selection)
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<crate::oob_panel::OobPanelState>()
+            .init_resource::<CommandQueue>()
+            .init_resource::<crate::simulation::CommandOutcome>()
+            .init_resource::<ContextualOrderFeedback>()
+            .add_systems(PreUpdate, crate::clock::apply_queued_commands)
+            .add_systems(Update, queue_movement_commands);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyH);
+        app.update();
+        assert!(!app.world().resource::<CommandQueue>().is_empty());
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear();
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<crate::simulation::CommandOutcome>()
+                .result,
+            Some(CommandResult::NoMovementPlan(holder))
+        );
+        let feedback = app.world().resource::<ContextualOrderFeedback>();
+        assert!(
+            feedback.message().starts_with("Accepted")
+                && feedback.message().contains("no movement plan")
+        );
+        let objective = app
+            .world()
+            .resource::<SimulationResource>()
+            .state()
+            .objective_for_source(source)
+            .unwrap();
+        assert!(objective.released.contains(&holder) && !objective.holders.contains(&holder));
+    }
+
+    #[test]
     fn battle_keyboard_focus_prevents_halt_orders_and_preserves_selection() {
         let simulation = simulation();
         let before = simulation.state().clone();

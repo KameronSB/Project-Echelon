@@ -10,6 +10,7 @@ pub(super) struct Receipt {
     progress: &'static str,
     batch: bool,
     halt: bool,
+    idle_halts: usize,
 }
 
 impl Receipt {
@@ -32,14 +33,16 @@ impl Receipt {
         } else {
             String::new()
         };
-        let mut summary = format!("{verdict}{count} · {}", self.subject);
+        let mut summary = format!("{verdict}{count}");
         if let Some(reason) = self.first_reason {
-            summary.push_str(if self.rejected > 1 {
-                " · first refusal: "
-            } else {
-                " · "
-            });
+            // Put the actual refusal before the subject on narrow screens.
+            summary.push_str(" | ");
             summary.push_str(&reason);
+        }
+        summary.push_str(" | ");
+        summary.push_str(&self.subject);
+        if self.idle_halts != 0 {
+            summary.push_str(&format!(" | {} with no movement plan", self.idle_halts));
         }
         let clock_state = clock.map_or("", |c| {
             if c.is_paused() {
@@ -73,11 +76,12 @@ pub(super) fn record(
         progress: "",
         batch: false,
         halt,
+        idle_halts: 0,
     };
     match admission {
         Err(rejection) => {
             receipt.first_reason = Some(format!(
-                "outside {} command authority",
+                "{} lacks command authority",
                 rejection.issuing_faction
             ));
         }
@@ -85,9 +89,13 @@ pub(super) fn record(
             receipt.batch = true;
             receipt.accepted = group.assigned.len();
             receipt.rejected = group.unassigned.len();
-            receipt.progress = "Assigned orders advance on simulation ticks.";
+            receipt.progress = "Travel uses simulation ticks.";
             receipt.first_reason = group.unassigned.first().map(|failure| {
-                format!("unit {}: {}", failure.unit_id, group_reason(failure.reason))
+                format!(
+                    "{} (unit {})",
+                    group_reason(failure.reason),
+                    failure.unit_id
+                )
             });
             if group.assigned.is_empty() && group.unassigned.is_empty() {
                 receipt.first_reason = Some("no recipients".into());
@@ -100,9 +108,10 @@ pub(super) fn record(
             receipt.progress = "Combat resolves on simulation ticks.";
             receipt.first_reason = attack.rejected_attackers.first().map(|failure| {
                 format!(
-                    "unit {}: {}",
-                    failure.unit_id,
+                    "{} (unit {})",
                     crate::operational_ui::attack_rejection_text(failure.reason)
+                        .trim_start_matches("Cannot attack: "),
+                    failure.unit_id
                 )
             });
             if attack.status == ech_sim::AttackOrderStatus::Rejected
@@ -141,6 +150,30 @@ pub(super) fn record(
                 receipt.accepted = 1;
                 receipt.rejected = 0;
                 receipt.progress = progress(result, command);
+                receipt.idle_halts = usize::from(matches!(result, R::NoMovementPlan(_)));
+                if let R::DestinationIntentSet {
+                    immediate_contact: Some(contact),
+                    ..
+                }
+                | R::DestinationIntentAppended {
+                    immediate_contact: Some(contact),
+                    ..
+                } = result
+                    && contact.status == ech_sim::AttackOrderStatus::Rejected
+                {
+                    receipt.first_reason = Some(contact.rejected_attackers.first().map_or_else(
+                        || "contact rejected".into(),
+                        |failure| {
+                            format!(
+                                "contact rejected: {}",
+                                crate::operational_ui::attack_rejection_text(failure.reason)
+                                    .trim_start_matches("Cannot attack: ")
+                            )
+                        },
+                    ));
+                    receipt.progress =
+                        "The geographic order was admitted. The contact attack did not start.";
+                }
             }
         }
     }
@@ -148,6 +181,7 @@ pub(super) fn record(
         previous.subject = "Halt orders".into();
         previous.accepted += receipt.accepted;
         previous.rejected += receipt.rejected;
+        previous.idle_halts += receipt.idle_halts;
         if previous.first_reason.is_none() {
             previous.first_reason = receipt.first_reason;
         }
@@ -248,7 +282,6 @@ fn rejection_reason(result: &R) -> Option<String> {
     use ech_sim::*;
     Some(match result {
         R::EncounterFinished => "mission has ended".into(),
-        R::NoMovementPlan(unit) => format!("unit {unit} has no movement order to clear"),
         R::UnknownUnit(_) => "unknown unit".into(),
         R::UnknownCombat(_) => "unknown combat".into(),
         R::UnitEngaged { combat_id, .. } => format!("engaged in combat {combat_id}"),
@@ -294,7 +327,8 @@ fn rejection_reason(result: &R) -> Option<String> {
         R::BattleGroup(BattleGroupCommandResult::Rejected(reason)) => reason.to_string(),
         R::Personnel(PersonnelCommandResult::Rejected(reason)) => reason.to_string(),
         R::CommandAssignment(CommandAssignmentResult::Rejected(reason)) => reason.to_string(),
-        R::ArmyResponsibility { .. }
+        R::NoMovementPlan(_)
+        | R::ArmyResponsibility { .. }
         | R::CombatCancelled { .. }
         | R::DestinationIntentSet { .. }
         | R::DestinationIntentAppended { .. }
@@ -360,5 +394,86 @@ fn progress(result: &R, command: &C) -> &'static str {
             "Command formed. Select its card to command."
         }
         _ => "",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ech_core::MicroHexCoord;
+    use ech_sim::{
+        AttackOrderResult, AttackOrderStatus, AttackUnitFailure, AttackUnitFailureReason, UnitId,
+    };
+
+    #[test]
+    fn encounter_receipt_separates_geographic_admission_from_rejected_immediate_contact() {
+        let id = UnitId::new(1001);
+        let target = MicroHexCoord::new(1, -3);
+        let admission = R::DestinationIntentSet {
+            unit_id: id,
+            destination: target,
+            issued_at: SimTick::ZERO,
+            revision: 1,
+            immediate_contact: Some(AttackOrderResult {
+                combat_id: None,
+                accepted_active: Vec::new(),
+                accepted_reserve: Vec::new(),
+                rejected_attackers: vec![AttackUnitFailure {
+                    unit_id: id,
+                    reason: AttackUnitFailureReason::ParticipationCapacityUnavailable,
+                }],
+                defenders: Vec::new(),
+                status: AttackOrderStatus::Rejected,
+            }),
+        };
+        let mut receipt = None;
+        record(
+            &mut receipt,
+            &C::IssueAdvanceTo {
+                unit_id: id,
+                destination: target,
+                append: false,
+            },
+            Ok(&admission),
+        );
+        let mut feedback = ContextualOrderFeedback::default();
+        receipt.unwrap().publish(&mut feedback, SimTick::ZERO, None);
+        assert!(
+            feedback
+                .message()
+                .starts_with("Accepted | contact rejected: Participation capacity unavailable")
+        );
+        assert!(
+            feedback
+                .receipt_detail()
+                .contains("contact attack did not start")
+        );
+    }
+
+    #[test]
+    fn encounter_receipt_counts_idle_and_moving_halts_in_the_same_batch() {
+        let idle = UnitId::new(1001);
+        let moving = UnitId::new(1002);
+        let mut receipt = None;
+        record(
+            &mut receipt,
+            &C::ClearMovementPlan { unit_id: idle },
+            Ok(&R::NoMovementPlan(idle)),
+        );
+        record(
+            &mut receipt,
+            &C::ClearMovementPlan { unit_id: moving },
+            Ok(&R::MovementPlanCleared {
+                unit_id: moving,
+                coordinate: MicroHexCoord::new(0, -3),
+                revision: 1,
+            }),
+        );
+        let mut feedback = ContextualOrderFeedback::default();
+        receipt.unwrap().publish(&mut feedback, SimTick::ZERO, None);
+        assert_eq!(
+            feedback.message(),
+            "Accepted 2/2 | Halt orders | 1 with no movement plan"
+        );
     }
 }

@@ -72,6 +72,24 @@ fn encounter_receipt_displays_actual_partial_rejected_and_accepted_admission() {
     assert!(partial.contains("Partially accepted 1/2"), "{partial}");
     assert!(partial.contains("already engaged"), "{partial}");
     assert!(timing.contains("(paused)") && timing.contains("simulation ticks"));
+    // The large-font narrow HUD must retain the actual refusal even when a warning owns row two.
+    world.insert_resource(UiScale(2.));
+    refresh_layout(&mut world);
+    world.resource_mut::<HudWarnings>().message = "Frontline warning".into();
+    update_text(&mut world);
+    let narrow_rows = world
+        .query::<(&FeedbackRow, &Text)>()
+        .iter(&world)
+        .map(|(row, label)| (row.0, label.0.clone()))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    assert!(
+        narrow_rows[&0].contains("Partially accepted 1/2")
+            && narrow_rows[&0].contains("already engaged"),
+        "{narrow_rows:?}"
+    );
+    assert_eq!(narrow_rows[&1], "Frontline warning");
+    world.insert_resource(UiScale(1.));
+    world.resource_mut::<HudWarnings>().message.clear();
     assert_eq!(
         world
             .resource::<SimulationResource>()
