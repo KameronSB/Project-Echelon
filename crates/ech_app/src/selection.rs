@@ -959,26 +959,6 @@ impl SelectionContext<'_> {
         inspector: &mut crate::operational_ui::InspectorState,
         toggle: bool,
     ) -> bool {
-        if !self.select_formation(id, simulation, policy, inspector, toggle) {
-            return false;
-        }
-        if !toggle {
-            selection.clear_units();
-            selection.set_selected(None);
-        }
-        true
-    }
-
-    /// Canonical explicit formation selection; map gestures share OOB identity
-    /// and capability rules without manufacturing a local command roster.
-    pub(crate) fn select_formation(
-        &mut self,
-        id: ech_sim::FormationId,
-        simulation: &SimulationResource,
-        policy: CombatVisibilityPolicy,
-        inspector: &mut crate::operational_ui::InspectorState,
-        toggle: bool,
-    ) -> bool {
         let Some(record) = simulation.state().oob().formation(id) else {
             return false;
         };
@@ -998,6 +978,8 @@ impl SelectionContext<'_> {
             }
         } else {
             formations.select(id);
+            selection.clear_units();
+            selection.set_selected(None);
         }
         let preserve = self.front_line.as_deref().is_some_and(|front| {
             crate::frontline::selected_front_line_accepts_formation(front, simulation.state(), id)
@@ -2088,7 +2070,14 @@ fn resolve_pointer_selection(
             if gesture == Some(CounterClick::Double)
                 && let Some(formation) = formation
                 && let Some(inspector) = inspector.as_deref_mut()
-                && context.select_formation(formation, &simulation, policy, inspector, false)
+                && context.select_explicit_formation(
+                    formation,
+                    &simulation,
+                    policy,
+                    &mut selection,
+                    inspector,
+                    false,
+                )
             {
                 return;
             }
@@ -3171,23 +3160,26 @@ mod tests {
     }
 
     #[test]
-    fn canonical_hq_formation_selection_retains_physical_ids_and_authority() {
+    fn ctrl_formation_selection_preserves_physical_hierarchy_sources_and_authority() {
         fn select(
             simulation: Res<SimulationResource>,
+            mut selection: ResMut<MapSelection>,
             mut inspector: ResMut<crate::operational_ui::InspectorState>,
             mut context: SelectionContext,
         ) {
-            assert!(context.select_formation(
+            assert!(context.select_explicit_formation(
                 formation_for_hq(&simulation, UnitId::new(1090)).unwrap(),
                 &simulation,
                 CombatVisibilityPolicy::default(),
+                &mut selection,
                 &mut inspector,
-                false,
+                true,
             ));
-            assert!(!context.select_formation(
+            assert!(!context.select_explicit_formation(
                 ech_sim::FormationId::new(u32::MAX),
                 &simulation,
                 CombatVisibilityPolicy::default(),
+                &mut selection,
                 &mut inspector,
                 false,
             ));
@@ -3244,6 +3236,78 @@ mod tests {
         assert_eq!(selected.primary(), Some(UnitId::new(1)));
         selected.remove(UnitId::new(1));
         assert_eq!(selected.primary(), Some(UnitId::new(3)));
+    }
+
+    #[test]
+    fn encounter_ux_hq_double_click_replaces_physical_recipient_before_right_click() {
+        let map = ech_core::imported_map::ImportedMap::load(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../assets/scenarios/northern_italy"),
+        )
+        .unwrap();
+        let encounter =
+            ech_sim::build_playable_encounter(map.map, ech_sim::EncounterRules::default()).unwrap();
+        let hq = encounter
+            .state
+            .oob()
+            .formation(encounter.player_formation)
+            .unwrap()
+            .hq_unit()
+            .unwrap();
+        let mut app = App::new();
+        app.insert_resource(SimulationResource::for_player(
+            encounter.state.clone(),
+            FactionId::SideA,
+        ))
+        .init_resource::<MapSelection>()
+        .init_resource::<crate::operational_ui::FormationSelection>()
+        .init_resource::<crate::operational_ui::InspectorState>()
+        .init_resource::<crate::toolbar::ToolbarState>()
+        .init_resource::<crate::oob_panel::OobPanelState>()
+        .init_resource::<CommandQueue>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<ButtonInput<MouseButton>>();
+        install_terrain_selection_test_input(&mut app);
+        app.add_systems(Update, queue_movement_commands);
+        let mut window = Window::default();
+        window.resolution.set(1280., 720.);
+        window.set_cursor_position(Some(Vec2::new(1040., 404.)));
+        app.world_mut().spawn((window, PrimaryWindow));
+        point_terrain_selection_test_at(app.world_mut(), hq);
+        for click in 0..2 {
+            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            mouse.clear();
+            mouse.press(MouseButton::Left);
+            app.update();
+            release_pointer(&mut app);
+            if click == 0 {
+                assert_eq!(
+                    app.world()
+                        .resource::<MapSelection>()
+                        .single_selected_unit(),
+                    Some(hq)
+                );
+            }
+        }
+        assert_eq!(
+            app.world()
+                .resource::<crate::operational_ui::FormationSelection>()
+                .selected(),
+            Some(encounter.player_formation)
+        );
+        assert!(app.world().resource::<MapSelection>().units().is_empty());
+        app.world_mut()
+            .resource_mut::<MapSelection>()
+            .set_hovered(Some(encounter.focus));
+        let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        mouse.clear();
+        mouse.press(MouseButton::Right);
+        app.update();
+        assert!(app.world().resource::<CommandQueue>().is_empty());
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &encounter.state
+        );
     }
 
     #[test]

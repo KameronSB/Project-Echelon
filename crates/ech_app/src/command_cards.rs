@@ -370,6 +370,7 @@ pub(crate) fn cursor_over_command_cards(
 
 fn handle_command_card_clicks(
     interactions: Query<(&Interaction, &CorpsCommandCard), Changed<Interaction>>,
+    mut selection: ResMut<crate::selection::MapSelection>,
     mut formations: ResMut<FormationSelection>,
     mut inspector: ResMut<InspectorState>,
     mut front_line: ResMut<crate::frontline::FrontLineToolState>,
@@ -382,6 +383,8 @@ fn handle_command_card_clicks(
             continue;
         }
         formations.select(card.0);
+        selection.clear_units();
+        selection.set_selected(None);
         inspector.focus_formation();
         front_line.cancel();
         front_line.select_order(None);
@@ -567,6 +570,7 @@ mod tests {
         let (_, corps_id) = simulation_with_created_corps();
         let mut app = App::new();
         app.init_resource::<FormationSelection>()
+            .init_resource::<crate::selection::MapSelection>()
             .init_resource::<InspectorState>()
             .init_resource::<crate::frontline::FrontLineToolState>()
             .init_resource::<crate::combat::CombatPanelState>()
@@ -574,10 +578,19 @@ mod tests {
             .insert_resource(crate::toolbar::ActiveMapTool::Attack)
             .add_systems(Update, handle_command_card_clicks);
         app.world_mut()
+            .resource_mut::<crate::selection::MapSelection>()
+            .select_unit(ech_sim::UnitId::new(1090), ech_sim::FactionId::SideA, false);
+        app.world_mut()
             .spawn((Interaction::Pressed, CorpsCommandCard(corps_id)));
 
         app.update();
 
+        assert!(
+            app.world()
+                .resource::<crate::selection::MapSelection>()
+                .units()
+                .is_empty()
+        );
         assert_eq!(
             app.world().resource::<FormationSelection>().selected(),
             Some(corps_id)

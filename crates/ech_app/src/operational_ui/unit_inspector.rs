@@ -379,7 +379,7 @@ pub(super) fn section_text(
                 "Use Reveal to inspect its command entry."
             };
             format!(
-                "{} · {}\n{}\n{}",
+                "{} | {}\n{}\n{}",
                 record.technical_label(),
                 duty.execution.label(),
                 duty.reason,
@@ -387,7 +387,7 @@ pub(super) fn section_text(
             )
         }
         Section::Identity => format!(
-            "{}\nSide {} · {} · {}",
+            "{}\nSide {} | {} | {}",
             record.technical_label(),
             record.faction(),
             if record.role() == ech_sim::UnitRole::Headquarters {
@@ -407,7 +407,7 @@ pub(super) fn section_text(
         ),
         Section::Condition => {
             let mut text = format!(
-                "Strength {}/{} · Org {}/{}\nDisposition: {:?}",
+                "Strength {}/{} | Org {}/{}\nDisposition: {:?}",
                 record.strength().value(),
                 record.maximum_strength().value(),
                 record.organisation().value(),
@@ -425,7 +425,7 @@ pub(super) fn section_text(
         Section::Personnel => crate::personnel_ui::personnel_text(state, unit),
         Section::Task => {
             let mut result = format!(
-                "{} · {}\nManual priority: {}",
+                "{} | {}\nManual priority: {}",
                 duty.role.label(),
                 if duty.committed {
                     "Committed to current task"
@@ -671,9 +671,9 @@ pub(super) fn update(
             0
         };
         summary.text = if visible && key.0.len() == 1 && hqs == 1 && count == 0 {
-            "Physical HQ only · 1 selected unit".into()
+            "Physical HQ only | 1 selected unit".into()
         } else if visible && key.0.is_empty() && count == 1 {
-            "Whole formation · effective command membership".into()
+            "Whole formation | effective command membership".into()
         } else if visible {
             format!(
                 "Selected: {} units ({} HQ) | {} formations",
@@ -836,7 +836,7 @@ pub(super) fn update(
             Content::SelectionSummary => summary.text.clone(),
             Content::Title if selection.units().len() > 1 => format!("{} UNITS SELECTED", selection.units().len()),
             Content::Title if selected.is_some() && !friendly => "OBSERVED UNIT".into(),
-            Content::Title => duty.as_ref().map_or_else(|| "UNIT INSPECTOR".to_owned(), |duty| format!("{} · {}", duty.role.label().to_uppercase(), duty.execution.label())),
+            Content::Title => duty.as_ref().map_or_else(|| "UNIT INSPECTOR".to_owned(), |duty| format!("{} | {}", duty.role.label().to_uppercase(), duty.execution.label())),
             Content::Section(Section::Details) if duty.is_some() && !focus.ownership_details => continue,
             Content::Section(section) => selected.zip(duty.as_ref()).map_or_else(|| if restricted { "Unit details unavailable for the current viewing policy.".to_owned() } else { "Select a battalion or physical HQ.\nMap, stack and battle rows share selection.".to_owned() },
                 |(unit, duty)| section_text(simulation.state(), unit, duty, *section, simulation.player_faction())),
@@ -1073,6 +1073,17 @@ mod tests {
     #[test]
     fn cleared_personnel_text_repopulates_for_the_same_cached_unit() {
         let mut app = inspector_app();
+        let imported = ech_core::imported_map::ImportedMap::load(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../assets/scenarios/northern_italy"),
+        )
+        .unwrap();
+        let state = ech_sim::build_personnel_command_demo(imported.map).unwrap();
+        app.insert_resource(SimulationResource::for_player(
+            state,
+            ech_sim::FactionId::SideA,
+        ));
+        app.update();
         let before = app.world().resource::<SimulationResource>().state().clone();
         let (entity, expected) = app
             .world_mut()
@@ -1080,7 +1091,7 @@ mod tests {
             .single(app.world())
             .map(|(entity, text)| (entity, text.0.clone()))
             .unwrap();
-        assert!(!expected.is_empty());
+        assert!(expected.contains("Actual / Authorised"));
         crate::personnel_ui::reset_controlled_faction(app.world_mut());
         assert!(app.world().get::<Text>(entity).unwrap().0.is_empty());
         app.update();

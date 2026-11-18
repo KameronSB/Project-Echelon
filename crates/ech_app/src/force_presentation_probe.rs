@@ -38,7 +38,6 @@ struct Probe {
     baseline: Option<ech_sim::GameState>,
     expected: BTreeSet<UnitId>,
     hq: Option<UnitId>,
-    physical_selection: Option<UnitId>,
     battalion: Option<UnitId>,
     formation: Option<FormationId>,
     summary: Option<crate::macro_units::LocalFormationKey>,
@@ -89,7 +88,6 @@ pub(super) fn install(app: &mut App, directory: PathBuf) {
         baseline: None,
         expected: default(),
         hq: None,
-        physical_selection: None,
         battalion: None,
         formation: None,
         summary: None,
@@ -943,7 +941,6 @@ fn initialize(world: &mut World) {
         .collect();
     let mut probe = world.resource_mut::<Probe>();
     probe.hq = Some(id);
-    probe.physical_selection = Some(id);
     probe.formation = Some(formation);
     probe.expected = expected;
     probe.expected_highlights = expected_highlights;
@@ -1018,10 +1015,7 @@ fn assert_formation(world: &mut World) {
         world.resource::<FormationSelection>().selected(),
         world.resource::<Probe>().formation
     );
-    assert_eq!(
-        world.resource::<MapSelection>().single_selected_unit(),
-        world.resource::<Probe>().physical_selection
-    );
+    assert!(world.resource::<MapSelection>().units().is_empty());
     assert_eq!(
         world.resource::<InspectorState>().focus(),
         InspectorFocus::Formation
@@ -1043,7 +1037,6 @@ fn assert_summary_selection(world: &mut World) {
         InspectorFocus::Formation
     );
     assert!(world.resource::<MapSelection>().units().is_empty());
-    world.resource_mut::<Probe>().physical_selection = None;
     let state = world.resource::<SimulationResource>().state();
     let formation = key.formation.expect("explicit formation summary");
     let hq = state
@@ -1589,10 +1582,7 @@ fn route(world: &mut World) {
                     world.resource::<FormationSelection>().selected(),
                     world.resource::<Probe>().formation
                 );
-                assert_eq!(
-                    world.resource::<MapSelection>().single_selected_unit(),
-                    world.resource::<Probe>().physical_selection
-                );
+                assert!(world.resource::<MapSelection>().units().is_empty());
                 authoritative_equality(world);
                 world.resource_mut::<Probe>().assertions += 1;
                 screenshot(world, "07c-overlap-neighbour-inspector");

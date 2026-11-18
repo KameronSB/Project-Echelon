@@ -379,10 +379,11 @@ fn input(
             if completed.click == CounterClick::Double
                 && let Some(formation) = simulation.state().oob().hq_formation_for_unit(id)
             {
-                context.select_formation(
+                context.select_explicit_formation(
                     formation.id(),
                     &simulation,
                     *policy,
+                    &mut selection,
                     &mut inspector,
                     false,
                 );

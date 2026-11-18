@@ -493,6 +493,9 @@ fn selected_formation(world: &World) -> Option<FormationId> {
 }
 fn inspect(world: &mut World, id: FormationId) {
     world.resource_mut::<FormationSelection>().select(id);
+    let mut selection = world.resource_mut::<MapSelection>();
+    selection.clear_units();
+    selection.set_selected(None);
     world.resource_mut::<InspectorState>().focus_formation();
     if let Some(mut toolbar) = world.get_resource_mut::<crate::toolbar::ToolbarState>() {
         toolbar.activate(crate::toolbar::ToolbarContext::FormationSelection);

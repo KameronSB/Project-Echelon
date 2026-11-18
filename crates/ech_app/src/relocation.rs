@@ -123,7 +123,7 @@ fn relocation_subject(preview: &RelocationPreview) -> String {
         .count();
     let battalions = preview.participants.len() - headquarters;
     format!(
-        "Formation relocation · {battalions} Battalions + {headquarters} physical HQ\n{} recipients across {} formation areas. Confirm to submit this preview.",
+        "Formation relocation | {battalions} Battalions + {headquarters} physical HQ\n{} recipients across {} formation areas. Confirm to submit this preview.",
         preview.participants.len(),
         preview.areas.len()
     )

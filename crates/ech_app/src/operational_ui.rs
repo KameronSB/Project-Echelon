@@ -830,7 +830,7 @@ fn update_summary_cache(
     cache.summary = selection
         .selected()
         .and_then(|id| build_formation_summary(&simulation, id, tick));
-    cache.personnel_text = selection.selected().and_then(|id| simulation.state().formation_personnel_summary(id)).map_or_else(String::new, |personnel| format!("\n\nPERSONNEL · Actual / Authorised\nRegular {} / {}\nNCO {} / {}\nOfficer {} / {}\n{} unique personnel containers", personnel.actual.regular, personnel.authorised.regular, personnel.actual.ncos, personnel.authorised.ncos, personnel.actual.officers, personnel.authorised.officers, personnel.containers));
+    cache.personnel_text = selection.selected().and_then(|id| simulation.state().formation_personnel_summary(id)).map_or_else(String::new, |personnel| format!("\n\nPERSONNEL | Actual / Authorised\nRegular {} / {}\nNCO {} / {}\nOfficer {} / {}\n{} unique personnel containers", personnel.actual.regular, personnel.authorised.regular, personnel.actual.ncos, personnel.authorised.ncos, personnel.actual.officers, personnel.authorised.officers, personnel.containers));
     cache.rebuild_count = cache.rebuild_count.saturating_add(1);
 }
 
@@ -1211,7 +1211,7 @@ fn update_inspector(
                 let state = simulation.state();
                 let line = state.front_line_order_for_formation(summary.formation);
                 let task = private_details.then(|| line.and_then(|line| state.objective_for_source(line.id()))).flatten()
-                    .map(|objective| format!("Formation task · {} at ({}, {})\n{}\nOpen Front Line for task orders.",
+                    .map(|objective| format!("Formation task | {} at ({}, {})\n{}\nOpen Front Line for task orders.",
                         match objective.objective.mode {
                             ech_sim::FrontLineObjectiveMode::Hold => "Hold",
                             ech_sim::FrontLineObjectiveMode::CaptureAndHold => "Capture and hold",
@@ -2451,11 +2451,11 @@ fn formation_summary_text(
         )
     };
     let action = if !private_details {
-        "Observed formation · outside your command"
+        "Observed formation | outside your command"
     } else if let Some(task) = task {
         task
     } else if owns_line {
-        "Owns a frontline · open Front Line to inspect its orders."
+        "Owns a frontline | open Front Line to inspect its orders."
     } else if summary.blocked_units > 0 {
         "Inspect a blocked Battalion for its recorded delay."
     } else {

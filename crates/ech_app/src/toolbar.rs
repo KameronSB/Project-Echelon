@@ -1411,7 +1411,7 @@ fn direct_order_subject(
         .faction()
         .is_some_and(|faction| !simulation.can_command_faction(faction))
     {
-        return "Observed units · outside your command".into();
+        return "Observed units | outside your command".into();
     }
     let hqs = selected
         .iter()
@@ -1423,11 +1423,11 @@ fn direct_order_subject(
         .count();
     let subject = match selected.single().and_then(|id| simulation.unit(id)) {
         Some(unit) if unit.role() == UnitRole::Headquarters => {
-            format!("Physical HQ only · {}", unit.technical_label())
+            format!("Physical HQ only | {}", unit.technical_label())
         }
-        Some(unit) => format!("Selected Battalion · {}", unit.technical_label()),
+        Some(unit) => format!("Selected Battalion | {}", unit.technical_label()),
         None => format!(
-            "Selected units only · {} units including {hqs} HQ",
+            "Selected units only | {} units including {hqs} HQ",
             selected.len()
         ),
     };
@@ -1442,28 +1442,28 @@ fn direct_order_subject(
                     .filter(|(_, result)| result.is_ok())
                     .count();
                 format!(
-                    "Attack ({}, {}) · {eligible}/{} eligible",
+                    "Attack ({}, {}) | {eligible}/{} eligible",
                     target.q(),
                     target.r(),
                     ids.len()
                 )
             }
             None => format!(
-                "Attack · hover a target for eligibility ({} selected)",
+                "Attack | hover a target for eligibility ({} selected)",
                 selected.len()
             ),
         },
-        ActiveMapTool::Move => format!("Right-click to move · {} addressed", selected.len()),
+        ActiveMapTool::Move => format!("Right-click to move | {} addressed", selected.len()),
         _ if hqs == selected.len() => {
-            format!("Right-click to move · {} HQ addressed", selected.len())
+            format!("Right-click to move | {} HQ addressed", selected.len())
         }
-        _ => format!("Right-click to advance · {} addressed", selected.len()),
+        _ => format!("Right-click to advance | {} addressed", selected.len()),
     };
     let halting = selected
         .iter()
         .filter(|&id| has_active_movement_or_destination_intent(simulation, id))
         .count();
-    format!("{subject}\n{action} · Halt: {halting} active")
+    format!("{subject}\n{action} | Halt: {halting} active")
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
@@ -1484,7 +1484,10 @@ fn update_toolbar_nodes(
     mut front_line_projections: ResMut<crate::frontline::EffectiveFrontLineCache>,
     invalidations: Option<Res<PresentationInvalidations>>,
     mut cache: ResMut<ToolbarUiCache>,
-    mut roots: Query<(&mut Visibility, &mut Node), (With<ToolbarRoot>, Without<ToolbarAction>)>,
+    mut roots: Query<
+        (&mut Visibility, &mut Node, Option<&mut ScrollPosition>),
+        (With<ToolbarRoot>, Without<ToolbarAction>),
+    >,
     mut buttons: Query<
         (
             &ToolbarAction,
@@ -1614,12 +1617,25 @@ fn update_toolbar_nodes(
     {
         return;
     }
+    // The first row explains the new command subject. Keep manual wheel
+    // scrolling intact during hover changes and ordinary simulation updates.
+    let subject_changed = cache.stamp.as_ref().is_none_or(|previous| {
+        previous.context != stamp.context
+            || previous.map_tool != stamp.map_tool
+            || previous.units != stamp.units
+            || previous.formation != stamp.formation
+            || previous.formation_group != stamp.formation_group
+            || previous.player != stamp.player
+    });
     cache.stamp = Some(stamp);
     #[cfg(test)]
     {
         cache.rebuild_count = cache.rebuild_count.saturating_add(1);
     }
-    if let Ok((mut visibility, mut node)) = roots.single_mut() {
+    if let Ok((mut visibility, mut node, scroll)) = roots.single_mut() {
+        if subject_changed && let Some(mut scroll) = scroll {
+            scroll.0.y = 0.;
+        }
         node.width = px(toolbar_width(toolbar.context));
         node.height = px(toolbar_height(toolbar.context));
         *visibility = if matches!(
@@ -1741,26 +1757,26 @@ fn update_toolbar_nodes(
                 ToolbarContext::FrontLineDrawing | ToolbarContext::FrontLineEditing => {
                     let owner = front_line.draft_owner().and_then(|id| simulation.state().oob().formation(id))
                         .map_or("Formation", |record| record.technical_label());
-                    format!("Frontline draft · {owner}\nEnter confirms · Escape cancels")
+                    format!("Frontline draft | {owner}\nEnter confirms | Escape cancels")
                 }
                 ToolbarContext::FrontLineSelection => selected_front_line_order.map_or_else(String::new, |order| {
                     let owner = simulation.state().oob().formation(order.commanding_formation()).map_or("Formation", |owner| owner.technical_label());
-                    if !simulation.can_command_faction(order.owning_faction()) { return "Observed frontline · outside your command".into(); }
+                    if !simulation.can_command_faction(order.owning_faction()) { return "Observed frontline | outside your command".into(); }
                     if let Some(delegation) = simulation.state().army_delegation(order.id()) {
-                        format!("Army frontline · {owner}\nOrders delegated to {} Corps", delegation.children.len())
+                        format!("Army frontline | {owner}\nOrders delegated to {} Corps", delegation.children.len())
                     } else {
-                        format!("Frontline · {owner}\n{} Battalions in the current deployment roster", order.deployment().unit_ids().len())
+                        format!("Frontline | {owner}\n{} Battalions in the current deployment roster", order.deployment().unit_ids().len())
                     }
                 }),
                 ToolbarContext::OffensivePlan => {
                     offensive.as_deref().and_then(|tool| tool.selected).and_then(|id| simulation.state().offensive_plan(id))
-                        .map_or_else(|| "Offensive draft · draw an objective for the selected frontline".into(), |plan| {
-                            if !simulation.can_command_faction(plan.faction) { return "Observed plan · outside your command".into(); }
+                        .map_or_else(|| "Offensive draft | draw an objective for the selected frontline".into(), |plan| {
+                            if !simulation.can_command_faction(plan.faction) { return "Observed plan | outside your command".into(); }
                             let owner = simulation.state().oob().formation(plan.owner).map_or("Formation", |f| f.technical_label());
                             if plan.execution.phase == ech_sim::OffensiveExecutionPhase::Planned {
-                                format!("Offensive plan · {owner}\nExecute snapshots the source frontline's participants")
+                                format!("Offensive plan | {owner}\nExecute snapshots the source frontline's participants")
                             } else {
-                                format!("Offensive orders · {owner}\n{} Battalions in the execution snapshot", plan.execution.participants.len())
+                                format!("Offensive orders | {owner}\n{} Battalions in the execution snapshot", plan.execution.participants.len())
                             }
                         })
                 }
@@ -1768,11 +1784,17 @@ fn update_toolbar_nodes(
                 ToolbarContext::Hidden | ToolbarContext::FrontLineObjective => String::new(),
                 ToolbarContext::UnitSelection => direct_order_subject(&simulation, &units, map_tool),
                 ToolbarContext::FormationSelection => formations.selected().and_then(|id| simulation.state().oob().formation(id)).map_or_else(String::new, |record| {
-                    if !simulation.can_command_faction(record.faction()) { return "Observed formation · outside your command".into(); }
+                    if !simulation.can_command_faction(record.faction()) { return "Observed formation | outside your command".into(); }
                     let roster = effective_battalions.map_or_else(|| "current effective roster".into(), |count| format!("{count} Battalions in effective command"));
-                    format!("Formation orders · {}\n{roster} · select combat units for direct orders", record.technical_label())
+                    let mut text = format!("Formation orders | {}\n{roster} (HQs excluded)", record.technical_label());
+                    if !units.units().is_empty() {
+                        // Mixed hierarchy sources and battle-member selection are
+                        // explicit exceptions. Map commands address those IDs.
+                        text.push_str(&format!("\nDirect map orders: {} selected physical units", units.units().len()));
+                    }
+                    text
                 }),
-                ToolbarContext::GroupingSelection => format!("Hierarchy sources · {} selected units / {} formations\nLocal occupants are inspection only.", units.units().len(), formations.iter().len()),
+                ToolbarContext::GroupingSelection => format!("Hierarchy sources | {} selected units / {} formations\nLocal occupants are inspection only.", units.units().len(), formations.iter().len()),
             };
             return;
         }
@@ -1963,6 +1985,8 @@ fn handle_toolbar_buttons(
         })) = outcome.result.as_ref()
     {
         formations.select(*corps_id);
+        units.clear_units();
+        units.set_selected(None);
         inspector.focus_formation();
         front_line.cancel();
         front_line.select_order(None);
@@ -1977,6 +2001,8 @@ fn handle_toolbar_buttons(
         })) = outcome.result.as_ref()
     {
         formations.select(*army);
+        units.clear_units();
+        units.set_selected(None);
         inspector.focus_formation();
         front_line.cancel();
         front_line.select_order(None);
@@ -3445,7 +3471,7 @@ mod tests {
         simulation.set_player_faction(FactionId::SideB);
         assert_eq!(
             direct_order_subject(&simulation, &units, ActiveMapTool::Attack),
-            "Observed units · outside your command"
+            "Observed units | outside your command"
         );
         assert_eq!(simulation.state(), &before);
     }
@@ -3482,6 +3508,49 @@ mod tests {
             app.world().resource::<SimulationResource>().state(),
             &before
         );
+    }
+
+    #[test]
+    fn encounter_ux_new_subject_reveals_compact_scope_without_interrupting_manual_scroll() {
+        let mut app = front_line_toolbar_test_app(
+            simulation().state().clone(),
+            ech_sim::FrontLineOrderId::new(0),
+        );
+        app.init_resource::<crate::hud::HudLayout>();
+        app.world_mut()
+            .resource_mut::<ToolbarState>()
+            .activate(ToolbarContext::UnitSelection);
+        app.world_mut().resource_mut::<MapSelection>().select_unit(
+            UnitId::new(1090),
+            FactionId::SideA,
+            false,
+        );
+        app.update();
+        let toolbar = app
+            .world_mut()
+            .query_filtered::<Entity, With<ToolbarRoot>>()
+            .single(app.world())
+            .unwrap();
+        app.world_mut()
+            .get_mut::<ScrollPosition>(toolbar)
+            .unwrap()
+            .0
+            .y = 90.;
+        app.update();
+        assert_eq!(app.world().get::<ScrollPosition>(toolbar).unwrap().0.y, 90.);
+        app.world_mut().resource_mut::<MapSelection>().select_unit(
+            UnitId::new(1001),
+            FactionId::SideA,
+            false,
+        );
+        app.update();
+        assert_eq!(app.world().get::<ScrollPosition>(toolbar).unwrap().0.y, 0.);
+        let instruction = app
+            .world_mut()
+            .query_filtered::<&Text, With<ToolbarInstruction>>()
+            .single(app.world())
+            .unwrap();
+        assert!(instruction.starts_with("Selected Battalion |"));
     }
 
     #[test]
