@@ -1,7 +1,14 @@
 //! Encounter-only objective presentation; all decisions and timers live in ech_sim.
 use bevy::prelude::*;
 
-use crate::{session::SessionAppExt, simulation::SimulationResource};
+use crate::{
+    camera::CameraFocusRequest,
+    hud::{HudLayout, HudPanel},
+    selection::CounterOverlapState,
+    session::SessionAppExt,
+    simulation::SimulationResource,
+    ui_theme::UiScaleContext,
+};
 
 pub(crate) struct PlayableEncounterPlugin;
 
@@ -15,6 +22,7 @@ impl Plugin for PlayableEncounterPlugin {
             PostUpdate,
             project_objective_label
                 .after(bevy::camera::CameraUpdateSystems)
+                .after(crate::selection::PointerUiGeometryResolved)
                 .before(bevy::ui::UiSystems::Layout),
         );
         if let Some(directory) = std::env::var_os("ECH_PLAYABLE_ENCOUNTER_CAPTURE") {
@@ -64,13 +72,15 @@ fn setup_objective_marker(
             ..default()
         },
         TextColor(Color::srgb(1.0, 0.85, 0.1)),
+        TextLayout::no_wrap(),
         BackgroundColor(Color::srgba(0.035, 0.045, 0.055, 0.9)),
         Node {
             position_type: PositionType::Absolute,
             padding: UiRect::axes(px(5), px(2)),
             ..default()
         },
-        GlobalZIndex(7),
+        // Prefer a clear position; keep the mission readable above counters in a dense stack.
+        GlobalZIndex(16),
         bevy::ui::FocusPolicy::Pass,
     ));
     for side in 0..6 {
@@ -86,22 +96,231 @@ fn setup_objective_marker(
     }
 }
 
+/// The dock and strip span fixed edges. A mission peek or menu can also occupy
+/// the right side. Choose the largest remaining rectangle around those panels.
+fn usable_map(view: Rect, panel: impl Fn(HudPanel) -> Option<Rect>) -> Option<Rect> {
+    let mut area = view;
+    if let Some(strip) = panel(HudPanel::Strip) {
+        area.min.y = area.min.y.max(strip.max.y);
+    }
+    if let Some(dock) = panel(HudPanel::DockHeader) {
+        area.min.x = area.min.x.max(dock.max.x);
+    }
+    if let Some(feedback) = panel(HudPanel::Feedback) {
+        area.max.y = area.max.y.min(feedback.min.y);
+    }
+    for cover in [HudPanel::Encounter, HudPanel::Menu]
+        .into_iter()
+        .filter_map(panel)
+    {
+        let cut = area.intersect(cover);
+        if !cut.is_empty() {
+            let [x, y] = area.min.to_array();
+            let [r, b] = area.max.to_array();
+            area = [
+                Rect::new(x, y, cut.min.x, b),
+                Rect::new(cut.max.x, y, r, b),
+                Rect::new(x, y, r, cut.min.y),
+                Rect::new(x, cut.max.y, r, b),
+            ]
+            .into_iter()
+            .max_by(|a, b| {
+                a.size()
+                    .element_product()
+                    .total_cmp(&b.size().element_product())
+            })?;
+        }
+    }
+    (!area.is_empty()).then_some(area)
+}
+
+fn viewport_ui(camera: &Camera, scale: f32) -> Option<(UiScaleContext, Rect)> {
+    let screen = camera.logical_viewport_rect()?;
+    let ui = UiScaleContext::new(screen.size(), scale);
+    Some((
+        ui,
+        Rect::from_corners(ui.screen_to_ui(screen.min)?, ui.screen_to_ui(screen.max)?),
+    ))
+}
+
+/// Only the explicitly pressed Locate action writes this one-shot request.
+pub(crate) fn locate_objective(world: &mut World) {
+    let Ok(label) = world.query::<&ObjectiveLabel>().single(world) else {
+        return;
+    };
+    let anchor = label.0;
+    let Ok((camera, transform)) = world
+        .query_filtered::<(&Camera, &GlobalTransform), With<Camera3d>>()
+        .single(world)
+    else {
+        return;
+    };
+    let Some((ui, view)) = viewport_ui(camera, world.resource::<UiScale>().0) else {
+        return;
+    };
+    let hud = world.resource::<HudLayout>();
+    let Some(area) = usable_map(view, |role| hud.rect(role)) else {
+        return;
+    };
+    let ray_at = |point| {
+        camera
+            .viewport_to_world(transform, ui.ui_to_screen(point)?)
+            .ok()
+    };
+    let Some((centre, desired)) = ray_at(view.center()).zip(ray_at(area.center())) else {
+        return;
+    };
+    if let Some(target) = focus_target(anchor, centre, desired) {
+        world.resource_mut::<CameraFocusRequest>().0 = Some(target);
+    }
+}
+
+fn focus_target(anchor: Vec3, centre: Ray3d, desired: Ray3d) -> Option<Vec3> {
+    let hit = |ray: Ray3d| ray.plane_intersection_point(anchor, InfinitePlane3d::new(Dir3::Y));
+    Some(anchor + (hit(centre)? - hit(desired)?))
+}
+
+fn objective_label_rect(
+    point: Vec2,
+    size: Vec2,
+    area: Rect,
+    overlaps_counter: impl Fn(Rect) -> bool,
+) -> Option<Rect> {
+    if !area.contains(point) {
+        return None;
+    }
+    let candidates = [
+        Vec2::new(-size.x / 2., -32. - size.y),
+        Vec2::new(-size.x / 2., 32.),
+        Vec2::new(24., -size.y / 2.),
+        Vec2::new(-24. - size.x, -size.y / 2.),
+    ]
+    .map(|offset| Rect::from_corners(point + offset, point + offset + size));
+    let mut visible = candidates
+        .into_iter()
+        .filter(|r| area.contains(r.min) && area.contains(r.max));
+    let fallback = visible.clone().next();
+    visible.find(|r| !overlaps_counter(*r)).or(fallback)
+}
+
 fn project_objective_label(
     cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     scale: Res<UiScale>,
-    mut labels: Query<(&ObjectiveLabel, &mut Node, &mut Visibility)>,
+    hud: Res<HudLayout>,
+    counters: Res<CounterOverlapState>,
+    mut labels: Query<(&ObjectiveLabel, &ComputedNode, &mut Node, &mut Visibility)>,
 ) {
     let Ok((camera, transform)) = cameras.single() else {
         return;
     };
-    for (label, mut node, mut visibility) in &mut labels {
-        if let Ok(point) = camera.world_to_viewport(transform, label.0) {
-            let point = point / scale.0;
-            node.left = px(point.x - 50.0);
-            node.top = px(point.y - 52.0);
-            *visibility = Visibility::Visible;
+    let viewport = viewport_ui(camera, scale.0)
+        .and_then(|(ui, view)| Some((ui, usable_map(view, |role| hud.rect(role))?)));
+    for (label, layout, mut node, mut visibility) in &mut labels {
+        let rect = viewport.and_then(|(ui, area)| {
+            let point = ui.screen_to_ui(camera.world_to_viewport(transform, label.0).ok()?)?;
+            let size = layout.size() * layout.inverse_scale_factor();
+            objective_label_rect(point, size, area, |r| {
+                counters
+                    .published()
+                    .any(|(_, c)| !r.intersect(c).is_empty())
+            })
+        });
+        if let Some(rect) = rect {
+            if (node.left, node.top) != (px(rect.min.x), px(rect.min.y)) {
+                node.left = px(rect.min.x);
+                node.top = px(rect.min.y);
+            }
+            visibility.set_if_neq(Visibility::Visible);
         } else {
-            *visibility = Visibility::Hidden;
+            visibility.set_if_neq(Visibility::Hidden);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::camera::{CameraProjection, ComputedCameraValues, RenderTargetInfo, ScalingMode};
+
+    #[test]
+    fn locate_objective_projects_into_free_map_at_two_sizes_with_open_or_closed_dock() {
+        let anchor = Vec3::new(4., 2.4, -7.);
+        let eye = Vec3::new(32., 45., -17.);
+        let pose = |target: Vec3| {
+            GlobalTransform::from(
+                Transform::from_translation(target + eye).looking_at(target, Vec3::Y),
+            )
+        };
+        for (physical, dpi, scale) in [
+            (UVec2::new(1280, 720), 1., 1.),
+            (UVec2::new(1920, 1080), 1.5, 1.25),
+        ] {
+            let mut projection = OrthographicProjection {
+                scaling_mode: ScalingMode::FixedVertical {
+                    viewport_height: 44.,
+                },
+                ..OrthographicProjection::default_3d()
+            };
+            projection.update(physical.x as f32, physical.y as f32);
+            let camera = Camera {
+                computed: ComputedCameraValues {
+                    clip_from_view: projection.get_clip_from_view(),
+                    target_info: Some(RenderTargetInfo {
+                        physical_size: physical,
+                        scale_factor: dpi,
+                    }),
+                    ..default()
+                },
+                ..default()
+            };
+            let (ui, view) = viewport_ui(&camera, scale).unwrap();
+            for dock in [true, false] {
+                let area = usable_map(view, |role| match role {
+                    HudPanel::Strip => Some(Rect::new(0., 0., view.max.x, 68.)),
+                    HudPanel::DockHeader if dock => Some(Rect::new(8., 74., 388., 142.)),
+                    HudPanel::Feedback => {
+                        Some(Rect::new(8., view.max.y - 36., view.max.x - 8., view.max.y))
+                    }
+                    _ => None,
+                })
+                .unwrap();
+                let desired = Vec2::new(
+                    (view.max.x + if dock { 388. } else { 0. }) / 2.,
+                    (view.max.y - 36. + 68.) / 2.,
+                );
+                assert_eq!(area.center(), desired);
+                let ray = |p| {
+                    camera
+                        .viewport_to_world(&pose(Vec3::ZERO), ui.ui_to_screen(p).unwrap())
+                        .unwrap()
+                };
+                let focus = focus_target(anchor, ray(view.center()), ray(desired)).unwrap();
+                let actual = ui
+                    .screen_to_ui(camera.world_to_viewport(&pose(focus), anchor).unwrap())
+                    .unwrap();
+                assert!(actual.distance(desired) < 0.05, "{actual:?} vs {desired:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn mission_peek_and_counter_do_not_cover_located_objective() {
+        let view = Rect::new(0., 0., 1280., 720.);
+        let cover = Rect::new(800., 70., 1280., 640.);
+        let area = usable_map(view, |role| match role {
+            HudPanel::DockHeader => Some(Rect::new(8., 74., 388., 142.)),
+            HudPanel::Encounter => Some(cover),
+            _ => None,
+        })
+        .unwrap();
+        assert!(area.intersect(cover).is_empty());
+        let point = area.center();
+        let size = Vec2::new(92., 22.);
+        let nominal = objective_label_rect(point, size, area, |_| false).unwrap();
+        let clear =
+            objective_label_rect(point, size, area, |r| !r.intersect(nominal).is_empty()).unwrap();
+        assert!(clear.intersect(nominal).is_empty());
+        assert!(objective_label_rect(cover.center(), size, area, |_| false).is_none());
+        assert!(usable_map(view, |role| (role == HudPanel::Encounter).then_some(view)).is_none());
     }
 }
