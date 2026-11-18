@@ -783,6 +783,7 @@ fn resolve_counter_overlaps(
 #[derive(Clone, Debug, Default, Resource)]
 pub(crate) struct ContextualOrderFeedback {
     message: String,
+    receipt_detail: String,
     front_line: bool,
     revision: u64,
 }
@@ -792,23 +793,36 @@ impl ContextualOrderFeedback {
         &self.message
     }
 
+    pub(crate) fn receipt_detail(&self) -> &str {
+        &self.receipt_detail
+    }
+
     pub(crate) const fn revision(&self) -> u64 {
         self.revision
     }
 
     pub(crate) fn set(&mut self, message: impl Into<String>) {
         let message = message.into();
-        if self.message != message || self.front_line {
+        if self.message != message || self.front_line || !self.receipt_detail.is_empty() {
             self.message = message;
+            self.receipt_detail.clear();
             self.front_line = false;
             self.revision = self.revision.saturating_add(1);
         }
     }
 
+    pub(crate) fn set_receipt(&mut self, summary: String, detail: String) {
+        self.message = summary;
+        self.receipt_detail = detail;
+        self.front_line = false;
+        self.revision = self.revision.saturating_add(1);
+    }
+
     pub(crate) fn set_front_line(&mut self, message: impl Into<String>) {
         let message = message.into();
-        if self.message != message || !self.front_line {
+        if self.message != message || !self.front_line || !self.receipt_detail.is_empty() {
             self.message = message;
+            self.receipt_detail.clear();
             self.front_line = true;
             self.revision = self.revision.saturating_add(1);
         }
@@ -821,6 +835,7 @@ impl ContextualOrderFeedback {
     fn clear(&mut self) {
         if !self.message.is_empty() {
             self.message.clear();
+            self.receipt_detail.clear();
             self.front_line = false;
             self.revision = self.revision.saturating_add(1);
         }
@@ -2230,12 +2245,8 @@ fn attack_order_resolution(
     label: &str,
 ) -> ContextualOrderResolution {
     let ids = selection.units.iter().collect::<Vec<_>>();
-    if simulation
-        .state()
-        .attack_eligibilities(&ids, target)
-        .iter()
-        .any(|(_, result)| result.is_ok())
-    {
+    let eligibility = simulation.state().attack_eligibilities(&ids, target);
+    if eligibility.iter().any(|(_, result)| result.is_ok()) {
         return ContextualOrderResolution {
             command: Some(GameCommand::IssueAttackOrder {
                 attacker_ids: ids,
@@ -2257,8 +2268,13 @@ fn attack_order_resolution(
         command: None,
         feedback: if headquarters_only {
             "Headquarters may move, but cannot initiate combat against a hostile stack.".to_owned()
+        } else if let Some((id, Err(reason))) = eligibility.first() {
+            format!(
+                "Attack unavailable for unit {id}. {}",
+                crate::operational_ui::attack_rejection_text(*reason)
+            )
         } else {
-            "No selected combat unit is eligible to attack that target.".to_owned()
+            "Select a combat unit to attack.".to_owned()
         },
     }
 }

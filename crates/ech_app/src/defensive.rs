@@ -174,7 +174,7 @@ fn counter_label(reason: ech_sim::DefensiveCounterattackReason) -> &'static str 
         R::Issued => "Scoped counterattack committed",
     }
 }
-fn fallback_reason_label(reason: ech_sim::FallbackReason) -> &'static str {
+pub(crate) fn fallback_reason_label(reason: ech_sim::FallbackReason) -> &'static str {
     use ech_sim::FallbackReason as R;
     match reason {
         R::UnknownPlan => "Fallback plan no longer exists",

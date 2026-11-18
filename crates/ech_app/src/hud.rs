@@ -308,6 +308,24 @@ const FEEDBACK_LINE_CHARS: usize = 220;
 struct HudFeedbackCache {
     sources: [String; 5],
     latest: Option<usize>,
+    receipt_revision: Option<u64>,
+}
+
+pub(crate) fn clear_controlled_faction_feedback(world: &mut World) {
+    world.insert_resource(crate::selection::ContextualOrderFeedback::default());
+    world.insert_resource(HudFeedbackCache::default());
+    if let Some(mut hud) = world.get_resource_mut::<HudLayout>() {
+        hud.feedback.clear();
+    }
+    if let Some(mut warnings) = world.get_resource_mut::<HudWarnings>() {
+        warnings.message.clear();
+    }
+    for mut text in world
+        .query_filtered::<&mut Text, With<FeedbackText>>()
+        .iter_mut(world)
+    {
+        text.0.clear();
+    }
 }
 impl HudFeedbackCache {
     fn lines(&mut self, sources: [&str; 5], warning: &str, width: f32) -> [String; 2] {
@@ -334,7 +352,11 @@ impl HudFeedbackCache {
                 .iter()
                 .enumerate()
                 .rev()
-                .find(|(index, source)| Some(*index) != self.latest && !source.is_empty())
+                .find(|(index, source)| {
+                    Some(*index) != self.latest
+                        && !source.is_empty()
+                        && (*index != 4 || self.receipt_revision.is_none())
+                })
                 .map_or("", |(_, source)| source.as_str())
         };
         // One em per character is conservative for these English player messages.
@@ -1449,6 +1471,14 @@ fn update_text(world: &mut World) {
         .rect(HudPanel::Feedback)
         .map_or(0., |rect| rect.width());
     let feedback = world.resource_scope(|world, mut cache: Mut<HudFeedbackCache>| {
+        let context = world.get_resource::<crate::selection::ContextualOrderFeedback>();
+        let receipt = context.filter(|f| !f.receipt_detail().is_empty());
+        let revision = receipt.map(|f| f.revision());
+        if cache.receipt_revision != revision && receipt.is_some() {
+            // A fresh admission can have the same text as an earlier one while paused.
+            cache.sources[4].clear();
+        }
+        cache.receipt_revision = revision;
         let sources = [
             world.resource::<HudLayout>().feedback.as_str(),
             world
@@ -1462,14 +1492,20 @@ fn update_text(world: &mut World) {
             world
                 .get_resource::<crate::relocation::RelocationUi>()
                 .map_or("", |f| f.feedback.as_str()),
-            world
-                .get_resource::<crate::selection::ContextualOrderFeedback>()
-                .map_or("", |f| f.message()),
+            context.map_or("", |f| f.message()),
         ];
         let warning = world
             .get_resource::<HudWarnings>()
             .map_or("", |w| w.message.as_str());
-        cache.lines(sources, warning, width)
+        let mut lines = cache.lines(sources, warning, width);
+        if cache.latest == Some(4) && warning.is_empty() {
+            let budget = ((width - 16.).max(0.) / FEEDBACK_FONT_SIZE).floor() as usize;
+            lines[1] = feedback_line(
+                receipt.map_or("", |f| f.receipt_detail()),
+                budget.min(FEEDBACK_LINE_CHARS),
+            );
+        }
+        lines
     });
     let encounter = world.resource::<HudLayout>().visible(HudPanel::Encounter);
     let ownership = world

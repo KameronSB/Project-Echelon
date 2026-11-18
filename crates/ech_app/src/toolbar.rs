@@ -1804,14 +1804,9 @@ fn handle_toolbar_buttons(
     if outcome.is_changed()
         && let Some(CommandResult::CorpsCreation(ech_sim::CorpsCreationResult::Created {
             corps_id,
-            direct_subordinates,
             ..
         })) = outcome.result.as_ref()
     {
-        feedback.set(format!(
-            "Corps created: {} command sources. Select its card to command.",
-            direct_subordinates.len()
-        ));
         formations.select(*corps_id);
         inspector.focus_formation();
         front_line.cancel();
@@ -1823,15 +1818,9 @@ fn handle_toolbar_buttons(
     if outcome.is_changed()
         && let Some(CommandResult::ArmyFormation(ech_sim::ArmyFormationResult::Created {
             army,
-            corps,
-            created_corps,
+            ..
         })) = outcome.result.as_ref()
     {
-        feedback.set(format!(
-            "Army formed: {} Corps ({} new). Select its card to command.",
-            corps.len(),
-            created_corps.len()
-        ));
         formations.select(*army);
         inspector.focus_formation();
         front_line.cancel();
@@ -1839,35 +1828,6 @@ fn handle_toolbar_buttons(
         combat.close();
         toolbar.activate(ToolbarContext::FormationSelection);
         *input_mode = ActiveMapTool::None;
-    }
-    if outcome.is_changed() {
-        if outcome.authority_rejection.is_some() {
-            feedback.set("Command rejected: you cannot issue orders for that faction. Select your own formations.");
-        }
-        match outcome.result.as_ref() {
-            Some(CommandResult::CorpsCreation(ech_sim::CorpsCreationResult::Rejected(reason))) => {
-                feedback.set(crate::hierarchy_input::corps_rejection(reason))
-            }
-            Some(CommandResult::ArmyFormation(ech_sim::ArmyFormationResult::Rejected(reason))) => {
-                feedback.set(crate::hierarchy_input::army_rejection(reason))
-            }
-            Some(CommandResult::HierarchyRejected(reason)) => {
-                feedback.set(format!("Command rejected: {reason:?}"))
-            }
-            Some(CommandResult::ReserveFormation(result)) => feedback.set(match result {
-                ech_sim::ReserveFormationResult::Updated(_) => {
-                    "Operational reserve updated. See formation inspector.".to_owned()
-                }
-                ech_sim::ReserveFormationResult::Removed(_) => {
-                    "Operational reserve designation removed.".to_owned()
-                }
-                ech_sim::ReserveFormationResult::Rejected(_) => {
-                    "Reserve command rejected: check command ownership and active operations."
-                        .to_owned()
-                }
-            }),
-            _ => {}
-        }
     }
     for (interaction, action, state) in &interactions {
         if *interaction != Interaction::Pressed {

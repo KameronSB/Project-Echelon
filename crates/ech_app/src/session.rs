@@ -243,6 +243,7 @@ pub(crate) fn switch_controlled_faction(world: &mut World, faction: ech_sim::Fac
     world.insert_resource(crate::operational_ui::InspectorState::default());
     world.insert_resource(crate::simulation::CommandQueue::default());
     world.insert_resource(crate::simulation::CommandOutcome::default());
+    crate::hud::clear_controlled_faction_feedback(world);
     world.insert_resource(crate::toolbar::ToolbarState::default());
     world.insert_resource(crate::frontline::FrontLineToolState::default());
     world.insert_resource(crate::offensive::OffensiveTool::default());
@@ -2510,6 +2511,7 @@ mod tests {
             .init_session_resource::<crate::operational_ui::FormationSelection>()
             .init_session_resource::<crate::relocation::RelocationUi>()
             .init_session_resource::<crate::frontline_objective::ObjectiveTool>()
+            .init_session_resource::<crate::selection::ContextualOrderFeedback>()
             .init_session_resource::<crate::simulation::CommandQueue>();
         for _ in 0..11 {
             app.world_mut()
@@ -2520,6 +2522,9 @@ mod tests {
         let snapshot = ech_sim::FrozenSimulation::capture(&expected).unwrap();
         let state = snapshot.restore(expected.map().clone()).unwrap();
         app.world_mut().resource_mut::<Sentinel>().0 = 99;
+        app.world_mut()
+            .resource_mut::<crate::selection::ContextualOrderFeedback>()
+            .set_receipt("Previous command".into(), "Previous admission".into());
         app.world_mut()
             .resource_mut::<crate::relocation::RelocationUi>()
             .drafting = true;
@@ -2566,6 +2571,10 @@ mod tests {
                 .unwrap()
         );
         assert_eq!(app.world().resource::<Sentinel>().0, 0);
+        let receipt = app
+            .world()
+            .resource::<crate::selection::ContextualOrderFeedback>();
+        assert!(receipt.message().is_empty() && receipt.receipt_detail().is_empty());
         assert!(
             !app.world()
                 .resource::<crate::relocation::RelocationUi>()

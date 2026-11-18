@@ -1456,7 +1456,13 @@ fn update_order_presentation(
         presentation.engagement.is_some(),
         presentation.remaining,
         paused,
-        outcome.result.as_ref(),
+        outcome.result.as_ref().filter(|result| match result {
+            CommandResult::EnemyOccupiedDestination { unit_id, .. }
+            | CommandResult::BlockedDestination { unit_id, .. }
+            | CommandResult::UnreachableDestination { unit_id, .. }
+            | CommandResult::InvalidWaypoint { unit_id, .. } => selected == Some(*unit_id),
+            _ => false,
+        }),
     );
 
     if let Ok(mut readout) = readouts.single_mut()

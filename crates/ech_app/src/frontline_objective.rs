@@ -1422,16 +1422,37 @@ mod tests {
         let before = demo.state.clone();
         let mut queue = CommandQueue::default();
         tool.confirm(&mut queue, 0);
-        let command = queue.drain().pop().unwrap();
+        let mut app = App::new();
+        app.insert_resource(SimulationResource::for_player(
+            demo.state,
+            ech_sim::FactionId::SideA,
+        ))
+        .insert_resource(queue)
+        .init_resource::<CommandOutcome>()
+        .init_resource::<crate::selection::ContextualOrderFeedback>()
+        .add_systems(Update, crate::clock::apply_queued_commands);
+        app.update();
         assert!(matches!(
-            demo.state
-                .apply_faction_command(ech_sim::FactionId::SideA, &command)
-                .unwrap(),
-            ech_sim::CommandResult::FrontLineObjective(FrontLineObjectiveCommandResult::Rejected(
-                FrontLineObjectiveRejection::StalePreview
+            app.world().resource::<CommandOutcome>().result,
+            Some(ech_sim::CommandResult::FrontLineObjective(
+                FrontLineObjectiveCommandResult::Rejected(
+                    FrontLineObjectiveRejection::StalePreview
+                )
             ))
         ));
-        assert_eq!(demo.state, before);
+        let receipt = app
+            .world()
+            .resource::<crate::selection::ContextualOrderFeedback>();
+        assert!(receipt.message().starts_with("Rejected"));
+        assert!(
+            receipt
+                .message()
+                .contains("Review a fresh objective proposal")
+        );
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
     }
 
     #[test]

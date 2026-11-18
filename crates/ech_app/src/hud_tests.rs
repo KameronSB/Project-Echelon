@@ -9,6 +9,122 @@ use crate::{
 use bevy::ecs::system::RunSystemOnce;
 
 #[test]
+fn encounter_receipt_displays_actual_partial_rejected_and_accepted_admission() {
+    use ech_core::{MicroHexCoord, imported_map::ImportedMap};
+    use ech_sim::{FactionId, GameCommand, UnitId};
+    let map = ImportedMap::load(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/scenarios/northern_italy"),
+    )
+    .unwrap();
+    let mut encounter = ech_sim::build_playable_encounter(map.map, Default::default()).unwrap();
+    // The natural first combat engages the defending Battalion at the objective.
+    while encounter
+        .state
+        .engagement_for_unit(UnitId::new(1001))
+        .is_none()
+    {
+        assert!(encounter.state.clock().elapsed().value() < 90);
+        encounter.state.advance_one_tick();
+    }
+    let mut world = fixture(1280., 720., 1.);
+    world.insert_resource(SimulationResource::for_player(
+        encounter.state,
+        FactionId::SideA,
+    ));
+    world.init_resource::<crate::clock::ClockControl>();
+    world.init_resource::<crate::simulation::CommandOutcome>();
+    world.init_resource::<crate::selection::ContextualOrderFeedback>();
+    world.init_resource::<OperationalUiTheme>();
+    world.init_resource::<HudTextCache>();
+    world.init_resource::<HudWarnings>();
+    world.init_resource::<HudFeedbackCache>();
+    world.run_system_once(setup).unwrap();
+    let issue = |world: &mut World, command| {
+        world.resource_mut::<CommandQueue>().push(command);
+        world
+            .run_system_once(crate::clock::apply_queued_commands)
+            .unwrap();
+        refresh_layout(world);
+        update_text(world);
+        let mut rows = [String::new(), String::new()];
+        for (row, text) in world.query::<(&FeedbackRow, &Text)>().iter(world) {
+            rows[row.0].clone_from(&text.0);
+        }
+        rows
+    };
+    let unit = UnitId::new(1002);
+    let defender = UnitId::new(1001);
+    let target = MicroHexCoord::new(-2, -3);
+    let tick = world.resource::<SimulationResource>().clock().elapsed();
+    let battle = world
+        .resource::<SimulationResource>()
+        .state()
+        .engagement_for_unit(defender);
+    let [partial, timing] = issue(
+        &mut world,
+        GameCommand::IssueGroupAreaMove {
+            unit_ids: vec![unit, defender],
+            target,
+            append: false,
+        },
+    );
+    assert!(partial.contains("Partially accepted 1/2"), "{partial}");
+    assert!(partial.contains("already engaged"), "{partial}");
+    assert!(timing.contains("(paused)") && timing.contains("simulation ticks"));
+    assert_eq!(
+        world
+            .resource::<SimulationResource>()
+            .state()
+            .engagement_for_unit(defender),
+        battle
+    );
+
+    let [accepted, timing] = issue(&mut world, GameCommand::ClearMovementPlan { unit_id: unit });
+    assert!(accepted.starts_with("Accepted") && accepted.contains("Halt"));
+    assert!(timing.contains("(paused)") && !timing.contains("advance"));
+    let before = world.resource::<SimulationResource>().state().clone();
+    let [rejected, _] = issue(
+        &mut world,
+        GameCommand::ReplaceMovementPlan {
+            unit_id: unit,
+            destination: MicroHexCoord::new(10_000, 0),
+        },
+    );
+    assert!(
+        rejected.starts_with("Rejected") && rejected.contains("outside the map"),
+        "{rejected}"
+    );
+    assert_eq!(world.resource::<SimulationResource>().state(), &before);
+    let [actor, _] = issue(
+        &mut world,
+        GameCommand::ClearMovementPlan {
+            unit_id: UnitId::new(2001),
+        },
+    );
+    assert!(
+        actor.starts_with("Rejected") && actor.contains("command authority"),
+        "{actor}"
+    );
+    assert_eq!(
+        world.resource::<SimulationResource>().clock().elapsed(),
+        tick
+    );
+    assert_eq!(world.resource::<SimulationResource>().state(), &before);
+
+    crate::session::install_control_switch_test_session(&mut world);
+    crate::session::switch_controlled_faction(&mut world, FactionId::SideB);
+    let cleared = world.resource::<crate::selection::ContextualOrderFeedback>();
+    assert!(cleared.message().is_empty() && cleared.receipt_detail().is_empty());
+    assert!(
+        world
+            .query_filtered::<&Text, With<FeedbackText>>()
+            .iter(&world)
+            .all(|label| label.0.is_empty())
+    );
+}
+
+#[test]
 fn hud_feedback_keeps_new_commands_ahead_of_long_retained_status_and_warning() {
     const WARNING: &str = "UNRESOLVED frontline: no current boundary lies near the start anchor. Open Inspect or Orders.";
     const RELOCATION: &str = "Accepted. Ordinary travel begins when the clock runs. Destinations remain protected until cancelled or superseded by a later manual order.";

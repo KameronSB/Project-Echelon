@@ -7,6 +7,7 @@
 //! accumulator) and presentation.
 
 use crate::session::SessionAppExt;
+mod receipts;
 use crate::ui_button::{UiButton as Button, UiInteraction as Interaction};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -682,10 +683,13 @@ pub(crate) fn apply_queued_commands(
     mut simulation: ResMut<SimulationResource>,
     mut outcome: ResMut<CommandOutcome>,
     mut invalidations: Option<ResMut<PresentationInvalidations>>,
+    mut feedback: Option<ResMut<crate::selection::ContextualOrderFeedback>>,
+    clock: Option<Res<ClockControl>>,
 ) {
     if queue.is_empty() {
         return;
     }
+    let mut receipt = None;
     for command in queue.drain() {
         let offensive_id = match &command {
             ech_sim::GameCommand::SetDefensiveIntent { source, .. } => simulation
@@ -758,7 +762,11 @@ pub(crate) fn apply_queued_commands(
                 | ech_sim::GameCommand::AssignFormation { .. }
                 | ech_sim::GameCommand::KeepFormationIndependent { .. }
         );
-        let result = match simulation.apply_player_command(&command) {
+        let admission = simulation.apply_player_command(&command);
+        if feedback.is_some() {
+            receipts::record(&mut receipt, &command, admission.as_ref());
+        }
+        let result = match admission {
             Ok(result) => result,
             Err(rejection) => {
                 if personnel_command {
@@ -847,6 +855,9 @@ pub(crate) fn apply_queued_commands(
         }
         // Keep the latest result for the readout.
         outcome.result = Some(result);
+    }
+    if let (Some(feedback), Some(receipt)) = (feedback.as_deref_mut(), receipt) {
+        receipt.publish(feedback, simulation.clock().elapsed(), clock.as_deref());
     }
 }
 
