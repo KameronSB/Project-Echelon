@@ -63,7 +63,11 @@ impl Plugin for HudProbePlugin {
 /// Evidence routes press only a fully rendered control. The normal HUD handler
 /// interprets the action; this helper never manufactures a game command.
 pub(crate) fn click_hud_button(world: &mut World, label: &str) -> bool {
-    let Some(entity) = rendered_button(world, label) else {
+    // A selected unit's inspector has its own "Command" button. Match the
+    // component owned by the handler this evidence route actually calls.
+    let Some(entity) = button_entities(world, label).into_iter().find(|entity| {
+        world.get::<crate::hud::HudAction>(*entity).is_some() && rendered_entity(world, *entity)
+    }) else {
         return false;
     };
     world.entity_mut(entity).insert(Interaction::Pressed);

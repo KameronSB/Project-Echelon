@@ -1,14 +1,18 @@
-//! Opt-in renderer evidence. Clock/restart input uses framework pointer events;
-//! the optional reinforcement enters the ordinary player command queue. No OS
-//! gestures, state writes, tick injection, or scripted capture are performed.
+//! Opt-in native evidence via rendered controls, physical selection adapters and
+//! framework mouse input. Simulation time and outcomes come from normal play.
 use std::{fs, path::PathBuf, time::Instant};
 
 use bevy::{
     app::AppExit,
+    ecs::system::RunSystemOnce,
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
 };
 use ech_sim::{FactionId, GameCommand, GameState, UnitId};
+
+// A clear staging hex west of the mission. The occupied objective is often
+// covered by an interactive counter in the opening macro view.
+const STAGING_HEX: ech_core::MicroHexCoord = ech_core::MicroHexCoord::new(-4, -1);
 
 use crate::{
     clock::{ClockButtonAction, ClockControl, SpeedLevel},
@@ -49,7 +53,7 @@ pub(crate) fn install(app: &mut App, directory: PathBuf) {
         stage: 0, frame: 0, stage_frame: 0, pointer: None,
         baseline: None, terminal: None, last_tick: u64::MAX,
         battle_captured: false, hold_captured: false,
-        trace: "Project Echelon playable encounter native evidence\nInput: framework pointer events for clock/restart; optional ordinary CommandQueue reinforcement. No manual OS gestures.\n".into(),
+        trace: "Project Echelon playable encounter native evidence\nFramework controls and map input; optional player-queue reinforcements. No manual OS gestures.\n".into(),
         started: Instant::now(),
     })
     .insert_resource(bevy::winit::WinitSettings::continuous())
@@ -76,6 +80,22 @@ fn input(world: &mut World) {
     let probe = world.resource::<Probe>();
     let stage = probe.stage;
     let offset = probe.frame.saturating_sub(probe.stage_frame);
+    if stage == 9 && (38..=43).contains(&offset) {
+        // Let normal hover settle before pressing Right over the staging hex.
+        let point = probe.pointer.expect("projected staging hex");
+        world
+            .query::<&mut Window>()
+            .single_mut(world)
+            .unwrap()
+            .bypass_change_detection()
+            .set_cursor_position(Some(point));
+        if offset == 41 {
+            world
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .press(MouseButton::Right);
+        }
+        return;
+    }
     // The accepted HUD puts restart in Menu. Wait for its ordinary layout.
     let offset = if stage == 6 {
         offset.saturating_sub(20)
@@ -160,12 +180,63 @@ fn verify_reinforcement(world: &mut World) {
     world.resource_mut::<Probe>().trace.push_str(&message);
 }
 
+fn select_physical(world: &mut World, id: UnitId) {
+    world
+        .run_system_once(
+            move |mut context: crate::selection::SelectionContext,
+                  simulation: Res<SimulationResource>,
+                  policy: Res<crate::combat::CombatVisibilityPolicy>,
+                  mut selection: ResMut<crate::selection::MapSelection>,
+                  mut inspector: ResMut<crate::operational_ui::InspectorState>| {
+                assert!(context.select_physical_unit(
+                    id,
+                    &simulation,
+                    *policy,
+                    &mut selection,
+                    &mut inspector,
+                    crate::selection::UnitSelectionAction::Replace
+                ));
+            },
+        )
+        .expect("normal physical selection adapter");
+}
+
 fn route(world: &mut World) {
     world.resource_mut::<Probe>().frame += 1;
     assert!(
         world.resource::<Probe>().started.elapsed().as_secs() < 240,
         "playable encounter probe timed out"
     );
+    if world.resource::<Probe>().ux_viewport.is_some()
+        && crate::session::menu_visible(world)
+        && world.resource::<Probe>().stage == 0
+    {
+        use crate::session::{Action, Scenario};
+        let action = match world.resource::<Probe>().frame {
+            20 => Action::Scenarios,
+            40 => Action::SelectScenario(Scenario::ItalyEncounter),
+            60 => Action::Start(Scenario::ItalyEncounter),
+            _ => return,
+        };
+        let button = world
+            .query::<(Entity, &Action)>()
+            .iter(world)
+            .find_map(|(entity, actual)| (*actual == action).then_some(entity))
+            .expect("recommended encounter route exists in the scenario browser");
+        assert!(
+            crate::hud_probe::rendered_entity(world, button),
+            "recommended browser control visible and enabled at frame {}",
+            world.resource::<Probe>().frame
+        );
+        world
+            .entity_mut(button)
+            .insert(crate::ui_button::UiInteraction::Pressed);
+        crate::session::interact(world);
+        if let Ok(mut retained) = world.get_entity_mut(button) {
+            retained.insert(crate::ui_button::UiInteraction::None);
+        }
+        return;
+    }
     let Some(encounter) = world
         .resource::<SimulationResource>()
         .state()
@@ -241,8 +312,71 @@ fn route(world: &mut World) {
                 );
             }
             capture(world, "01-paused");
+            if world.resource::<Probe>().ux_viewport.is_some() {
+                assert!(crate::hud_probe::click_hud_button(world, "Inspect"));
+                stage(world, 9);
+                return;
+            }
             if world.resource::<Probe>().fortify {
                 assert_eq!(tick, 0);
+                queue_reinforcement(world, 1002..=1009);
+            }
+            stage(world, 2);
+        }
+        9 if elapsed == 12 => {
+            capture(world, "01b-formation");
+            select_physical(world, UnitId::new(1090));
+        }
+        9 if elapsed == 24 => {
+            assert_eq!(
+                world
+                    .resource::<crate::selection::MapSelection>()
+                    .units()
+                    .single(),
+                Some(UnitId::new(1090))
+            );
+            capture(world, "01c-physical-hq");
+            select_physical(world, UnitId::new(1002));
+        }
+        9 if elapsed == 36 => {
+            let pos = crate::offensive::world_cell(
+                world.resource::<SimulationResource>().state(),
+                STAGING_HEX,
+            )
+            .expect("objective terrain");
+            let (camera, transform) = world
+                .query_filtered::<(&Camera, &GlobalTransform), With<Camera3d>>()
+                .single(world)
+                .unwrap();
+            let point = camera
+                .world_to_viewport(transform, pos)
+                .expect("staging hex visible beside the located mission");
+            world.resource_mut::<Probe>().pointer = Some(point);
+        }
+        9 if elapsed == 41 => {
+            assert_eq!(
+                world.resource::<crate::selection::MapSelection>().hovered(),
+                Some(STAGING_HEX),
+                "the normal terrain picker must see the staging hex before the press"
+            );
+        }
+        9 if elapsed == 50 => {
+            let id = UnitId::new(1002);
+            assert!(
+                matches!(world.resource::<CommandOutcome>().result.as_ref(), Some(ech_sim::CommandResult::DestinationIntentSet {unit_id, destination, ..}) if *unit_id == id && *destination == STAGING_HEX),
+                "framework right-click must admit the selected Battalion's actual geographic order: {:?}",
+                world.resource::<CommandOutcome>().result
+            );
+            let receipt = world.resource::<crate::selection::ContextualOrderFeedback>();
+            assert!(
+                receipt.message().starts_with("Accepted") && receipt.message().contains("1002")
+            );
+            assert!(receipt.receipt_detail().contains("paused"));
+            assert_eq!(tick, 0);
+            capture(world, "01d-admitted-order");
+        }
+        9 if elapsed >= 60 => {
+            if world.resource::<Probe>().fortify {
                 queue_reinforcement(world, 1002..=1009);
             }
             stage(world, 2);

@@ -368,6 +368,10 @@ pub(crate) fn cursor_over_command_cards(
     })
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Bevy injects each selection resource"
+)]
 fn handle_command_card_clicks(
     interactions: Query<(&Interaction, &CorpsCommandCard), Changed<Interaction>>,
     mut selection: ResMut<crate::selection::MapSelection>,

@@ -451,7 +451,7 @@ fn native_probe(world: &mut World) {
                 let label = world
                     .query::<&Text>()
                     .iter(world)
-                    .find(|text| text.starts_with("Mission · "))
+                    .find(|text| text.starts_with("Mission | "))
                     .expect("restored mission status")
                     .0
                     .clone();
@@ -459,7 +459,7 @@ fn native_probe(world: &mut World) {
             }
             9 if frame >= 40 => {
                 let text = session::hud_objective_status(world);
-                assert!(text.contains("MISSION · PAUSED"));
+                assert!(text.contains("MISSION | PAUSED"));
                 assert!(
                     world
                         .query::<(&Text, &InheritedVisibility)>()

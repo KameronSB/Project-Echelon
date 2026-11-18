@@ -651,25 +651,25 @@ fn playable_encounter_status(
         .deadline_ticks
         .saturating_sub(state.clock().elapsed().value());
     let clock = state.clock();
-    let goal = place_name.unwrap_or("the gold-ring objective");
+    let goal = place_name.unwrap_or("the gold-ring hex");
     let required_hold = simulation_duration(rules.hold_ticks);
     let deadline = clock
         .calendar_at(ech_sim::SimTick::new(rules.deadline_ticks))
         .date_time_string();
     let heading = match encounter.outcome {
         Some(ech_sim::EncounterOutcome::AttackerVictory { tick }) => format!(
-            "MISSION DEFEAT · {}\nSide B completed the required {required_hold} uninterrupted hold.",
+            "MISSION DEFEAT | {}\nSide B completed the required {required_hold} uninterrupted hold.",
             clock.calendar_at(tick).date_time_string()
         ),
         Some(ech_sim::EncounterOutcome::DefenderVictory { tick }) => format!(
-            "MISSION VICTORY · {}\nThe deadline passed without Side B completing its {required_hold} hold.",
+            "MISSION VICTORY | {}\nThe deadline passed without Side B completing its {required_hold} hold.",
             clock.calendar_at(tick).date_time_string()
         ),
         None if paused && clock.elapsed() == ech_sim::SimTick::ZERO => {
-            "MISSION BRIEFING · PAUSED".into()
+            "MISSION BRIEFING | PAUSED".into()
         }
-        None if paused => "MISSION · PAUSED".into(),
-        None => "MISSION · RUNNING".into(),
+        None if paused => "MISSION | PAUSED".into(),
+        None => "MISSION | RUNNING".into(),
     };
     let current = if state.active_combat_at(rules.objective).is_some() {
         "Combat at the objective"
@@ -688,18 +688,29 @@ fn playable_encounter_status(
         }
     };
     let mut text = format!(
-        "{heading}\nDefend {goal} ({}, {}) as Side A.\n\n{current}\nEnemy hold  {} / {required_hold}\nTime remaining  {}\nDeadline  {deadline}",
+        "{heading}\nDefend {goal} ({}, {}) as Side A.",
         rules.objective.q(),
         rules.objective.r(),
-        simulation_duration(encounter.hold_progress),
-        simulation_duration(remaining),
     );
-    if encounter.terminal() {
-        text.push_str("\n\nMenu → Restart encounter to play again.");
-    } else {
-        text.push_str(&format!("\n\nWin by reaching the deadline without a completed enemy hold. Lose if Side B controls the hex with an organised combat battalion, no opposing units or active battle, for {required_hold} continuously."));
+    if !encounter.terminal() {
+        text.push_str(&format!("\nLose if Side B holds for {required_hold} continuously. Otherwise win at the deadline."));
         if paused {
-            text.push_str("\n\nSelect a friendly battalion and right-click a destination to order it. Press Resume or Space to advance time.");
+            text.push_str("\nPress Resume or Space to advance time.");
+        }
+    }
+    text.push_str(&format!(
+        "\n\n{current}\nEnemy hold  {} / {required_hold}\nTime remaining  {}\nDeadline  {deadline}",
+        simulation_duration(encounter.hold_progress),
+        simulation_duration(remaining)
+    ));
+    if encounter.terminal() {
+        text.push_str("\n\nUse Restart encounter in Menu to play again.");
+    } else {
+        text.push_str("\n\nThe hold requires enemy control and an organised enemy battalion on the hex. An opposing unit or an active battle interrupts it.");
+        if paused {
+            text.push_str(
+                "\n\nSelect a friendly battalion and right-click its destination to give an order.",
+            );
         }
     }
     text

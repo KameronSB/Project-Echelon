@@ -55,7 +55,7 @@ pub(crate) enum HudDetails {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, SystemSet)]
 pub(crate) struct HudApplied;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum DeveloperTab {
+pub(crate) enum DeveloperTab {
     Work,
     Terrain,
     Ownership,
@@ -258,7 +258,7 @@ impl Plugin for PlayerHudPlugin {
     }
 }
 #[derive(Component, Clone, Copy)]
-enum HudAction {
+pub(crate) enum HudAction {
     Dock,
     Browser,
     Details(HudDetails),
@@ -1547,15 +1547,15 @@ fn update_text(world: &mut World) {
     let status_label = playable.map_or_else(
         || "Objectives / status".to_owned(),
         |(s, e)| match e.outcome {
-            Some(ech_sim::EncounterOutcome::AttackerVictory { .. }) => "Mission · DEFEAT".into(),
-            Some(ech_sim::EncounterOutcome::DefenderVictory { .. }) => "Mission · VICTORY".into(),
+            Some(ech_sim::EncounterOutcome::AttackerVictory { .. }) => "Mission | DEFEAT".into(),
+            Some(ech_sim::EncounterOutcome::DefenderVictory { .. }) => "Mission | VICTORY".into(),
             None => {
                 let name = world
                     .get_resource::<crate::session::V3PlayablePresentation>()
                     .and_then(|cache| cache.0.as_ref())
                     .map_or("Mission", |binding| binding.name.as_str());
                 format!(
-                    "{} · {} left",
+                    "{} | {} left",
                     name,
                     crate::session::simulation_duration(
                         e.rules

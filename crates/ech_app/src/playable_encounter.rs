@@ -13,7 +13,12 @@ use crate::{
 pub(crate) struct PlayableEncounterPlugin;
 
 #[derive(Component)]
-struct ObjectiveLabel(Vec3);
+struct ObjectiveAnchor(Vec3);
+
+#[derive(Component)]
+struct ObjectivePin;
+
+const PIN_RADIUS: f32 = 5.;
 
 impl Plugin for PlayableEncounterPlugin {
     fn build(&self, app: &mut App) {
@@ -55,8 +60,27 @@ fn setup_objective_marker(
         unlit: true,
         ..default()
     });
+    let anchor = Vec3::new(center.x, height, center.y);
+    // Counter artwork can cover the terrain ring. A small, pointer-transparent
+    // bullseye retains the exact target while its text moves clear of the counter.
     commands.spawn((
-        ObjectiveLabel(Vec3::new(center.x, height, center.y)),
+        ObjectiveAnchor(anchor),
+        ObjectivePin,
+        Node {
+            position_type: PositionType::Absolute,
+            width: px(2. * PIN_RADIUS),
+            height: px(2. * PIN_RADIUS),
+            border: UiRect::all(px(2.)),
+            border_radius: BorderRadius::MAX,
+            ..default()
+        },
+        BorderColor::all(Color::srgb(1., 0.8, 0.05)),
+        BackgroundColor(Color::srgb(0.09, 0.10, 0.11)),
+        GlobalZIndex(16),
+        bevy::ui::FocusPolicy::Pass,
+    ));
+    commands.spawn((
+        ObjectiveAnchor(anchor),
         Text::new(
             named
                 .as_deref()
@@ -145,7 +169,10 @@ fn viewport_ui(camera: &Camera, scale: f32) -> Option<(UiScaleContext, Rect)> {
 
 /// Only the explicitly pressed Locate action writes this one-shot request.
 pub(crate) fn locate_objective(world: &mut World) {
-    let Ok(label) = world.query::<&ObjectiveLabel>().single(world) else {
+    let Ok(label) = world
+        .query_filtered::<&ObjectiveAnchor, With<ObjectivePin>>()
+        .single(world)
+    else {
         return;
     };
     let anchor = label.0;
@@ -208,16 +235,26 @@ fn project_objective_label(
     scale: Res<UiScale>,
     hud: Res<HudLayout>,
     counters: Res<CounterOverlapState>,
-    mut labels: Query<(&ObjectiveLabel, &ComputedNode, &mut Node, &mut Visibility)>,
+    mut overlays: Query<(
+        &ObjectiveAnchor,
+        Has<ObjectivePin>,
+        &ComputedNode,
+        &mut Node,
+        &mut Visibility,
+    )>,
 ) {
     let Ok((camera, transform)) = cameras.single() else {
         return;
     };
     let viewport = viewport_ui(camera, scale.0)
         .and_then(|(ui, view)| Some((ui, usable_map(view, |role| hud.rect(role))?)));
-    for (label, layout, mut node, mut visibility) in &mut labels {
+    for (anchor, pin, layout, mut node, mut visibility) in &mut overlays {
         let rect = viewport.and_then(|(ui, area)| {
-            let point = ui.screen_to_ui(camera.world_to_viewport(transform, label.0).ok()?)?;
+            let point = ui.screen_to_ui(camera.world_to_viewport(transform, anchor.0).ok()?)?;
+            if pin {
+                let bounds = Rect::from_center_half_size(point, Vec2::splat(PIN_RADIUS));
+                return (area.contains(bounds.min) && area.contains(bounds.max)).then_some(bounds);
+            }
             let size = layout.size() * layout.inverse_scale_factor();
             objective_label_rect(point, size, area, |r| {
                 counters
@@ -240,8 +277,8 @@ fn project_objective_label(
 /// Rendered evidence uses the published terrain anchor and panel rectangles,
 /// after the ordinary camera controller has consumed the Locate request.
 pub(crate) fn assert_located_for_probe(world: &mut World) {
-    let (&ObjectiveLabel(anchor), visibility) = world
-        .query::<(&ObjectiveLabel, &Visibility)>()
+    let (&ObjectiveAnchor(anchor), visibility) = world
+        .query_filtered::<(&ObjectiveAnchor, &Visibility), Without<ObjectivePin>>()
         .single(world)
         .expect("one objective label");
     assert_eq!(*visibility, Visibility::Visible);
@@ -258,6 +295,15 @@ pub(crate) fn assert_located_for_probe(world: &mut World) {
     assert!(
         point.distance(area.center()) < 2.,
         "objective {point:?}, map {area:?}"
+    );
+    let (pin, visibility) = world
+        .query_filtered::<(&Node, &Visibility), With<ObjectivePin>>()
+        .single(world)
+        .expect("one objective pin");
+    assert_eq!(*visibility, Visibility::Visible);
+    assert_eq!(
+        (pin.left, pin.top),
+        (px(point.x - PIN_RADIUS), px(point.y - PIN_RADIUS))
     );
 }
 

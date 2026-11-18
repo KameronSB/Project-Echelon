@@ -954,7 +954,7 @@ fn update_clock_ui(
     }
 
     let status_text = if simulation.encounter_finished() {
-        "Encounter ended - restart to play again".to_owned()
+        "Encounter ended".to_owned()
     } else {
         clock_status_text(&control)
     };

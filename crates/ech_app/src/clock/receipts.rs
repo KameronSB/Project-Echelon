@@ -51,7 +51,7 @@ impl Receipt {
                 " (running)"
             }
         });
-        let mut detail = format!("Issued at tick {}{clock_state}.", tick.value());
+        let mut detail = format!("Tick {}{clock_state}.", tick.value());
         if self.accepted != 0 && !self.progress.is_empty() {
             detail.push(' ');
             detail.push_str(self.progress);
@@ -366,7 +366,7 @@ fn progress(result: &R, command: &C) -> &'static str {
         R::DestinationIntentSet { .. }
         | R::DestinationIntentAppended { .. }
         | R::MovementPlanReplaced { .. }
-        | R::MovementWaypointAppended { .. } => "Travel advances on simulation ticks.",
+        | R::MovementWaypointAppended { .. } => "Travel uses simulation ticks.",
         R::FormationRelocation(ech_sim::RelocationCommandResult::Accepted { .. }) => {
             "Deployment travel advances on simulation ticks."
         }

@@ -71,7 +71,7 @@ fn recommended_encounter_shows_briefing_and_observes_only_authoritative_time() {
             .visible(crate::hud::HudPanel::Encounter)
     );
     let briefing = hud_objective_status(app.world());
-    assert!(briefing.starts_with("MISSION BRIEFING · PAUSED"));
+    assert!(briefing.starts_with("MISSION BRIEFING | PAUSED"));
     assert!(briefing.contains("Enemy hold  0h 00m / 4h 00m"));
     assert!(briefing.contains("Time remaining  96h 00m"));
     assert!(briefing.contains("Deadline  5 January 1935 - 00:00"));
@@ -81,7 +81,7 @@ fn recommended_encounter_shows_briefing_and_observes_only_authoritative_time() {
         crate::clock::ClockButtonAction::PauseToggle,
     );
     let running = hud_objective_status(app.world());
-    assert!(running.starts_with("MISSION · RUNNING"));
+    assert!(running.starts_with("MISSION | RUNNING"));
     assert!(running.contains("Time remaining  96h 00m"));
     app.world_mut()
         .resource_mut::<SimulationResource>()
@@ -91,7 +91,7 @@ fn recommended_encounter_shows_briefing_and_observes_only_authoritative_time() {
         crate::clock::ClockButtonAction::PauseToggle,
     );
     let paused = hud_objective_status(app.world());
-    assert!(paused.starts_with("MISSION · PAUSED"));
+    assert!(paused.starts_with("MISSION | PAUSED"));
     assert!(paused.contains("Time remaining  95h 45m"));
     assert_eq!(hud_objective_status(app.world()), paused);
     let sim = app.world().resource::<SimulationResource>().state();
