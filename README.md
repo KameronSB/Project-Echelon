@@ -11,6 +11,13 @@ These candidates are provisional and are not used in package names, stable APIs,
 
 ## Current status
 
+**Start with the Northern Italy V2 Objective encounter.** Run
+`cargo run -p ech_app --locked -- --scenario=italy-encounter` or choose the
+recommended encounter in **Scenarios → Playable**. You command Side A. Defend
+the gold-ring hex until the deadline and use **Locate objective** in the mission
+briefing to find it. The [playable encounter UX guide](docs/playable-encounter-ux-v1.md)
+covers the first order, formation tasks, mission outcome and save/load.
+
 **Personnel and Command Sandbox v1** adds finite typed reserves, conserved
 casualties and replacements, persistent named commanders and validated HQ
 assignment on unchanged Northern Italy V2 terrain. Start it with
@@ -514,7 +521,7 @@ This stages four existing attackers and two defenders using ordinary movement an
 
 ## Deliberately not implemented
 
-The current slice implements transactional runtime Corps and Army creation, mandatory Army-to-Corps delegation, and stable-`FormationId` participation toggles for a Corps's own frontline. It does not include a general OOB editor, runtime Army Group creation, arbitrary ad hoc battlegroups, general operational reassignment tools, Corps deletion/management, assignment of unrelated/non-direct formations to a line, command bonuses, independent player support-attack orders, joint authorship of one frontline order, offensive/battle-plan automation beyond local coordination, formation operational reserves, shallow secured-breach exploitation and bounded defensive responses, detailed frontage combat effects, artillery, armour modelling, entrenchment, leaders, fog of war, smooth interpolation, general AI, alternating turns, zones of control, roads, railways, weather, objectives, victory, supply, economics, technology, diplomacy, equipment inventories, naval or air systems, general GIS ingestion or additional imported terrain beyond the checked-in Northern Italy V2 scenario, save files, physics, network transport, final artwork, or final public branding. Move-to-contact is a per-unit/group-area execution primitive toward explicit geographic destinations, used by deterministic local formation coordination; deep exploitation, broad encirclement/penetration-neck planning and strategic planning remain deferred. Frontline deployment remains deterministic defensive positioning through existing legal movement; a Corps line uses explicit participants and derived subordinate sectors rather than independent authored child orders.
+The prototype supports named saves, encounter victory and defeat, and temporary battle groups. The scenario catalogue identifies which games enable river crossings, supply or personnel. General strategic AI, a linked campaign, economics, diplomacy, air and naval systems, multiplayer, and world-map ingestion remain outside the current slice. For formation and command limits, see the [prototype scope](docs/prototype-scope.md) and individual system guides above.
 
 The standard starting OOB has five independent roots per side: three Infantry Divisions, one Brigade and one Regiment. Players create all higher-command groupings through Create Corps or Form Army; there is no Force formation or Force HQ at startup. Army still requires Corps. See [independent startup correction](docs/independent-startup.md).
 
