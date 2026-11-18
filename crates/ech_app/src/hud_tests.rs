@@ -294,6 +294,7 @@ fn hud_geometry_fits_supported_viewports_without_an_empty_inspector() {
                     HudDetails::Battle,
                     HudDetails::Relocation,
                     HudDetails::Objective,
+                    HudDetails::Mission,
                     HudDetails::Defensive,
                     HudDetails::Terrain,
                     HudDetails::Developer,
@@ -470,6 +471,60 @@ fn objective_inspection_is_passive_but_a_draft_requires_canonical_cancel() {
     );
     assert!(world.resource::<HudLayout>().visible(HudPanel::Objective));
     assert!(world.resource::<CommandQueue>().is_empty());
+}
+
+#[test]
+fn mission_remains_accessible_alongside_an_unchanged_formation_task_draft() {
+    let mut world = fixture(1280., 720., 1.);
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/scenarios/northern_italy");
+    let imported = ech_core::imported_map::ImportedMap::load(&directory).unwrap();
+    let encounter =
+        ech_sim::build_playable_encounter(imported.map, ech_sim::EncounterRules::default())
+            .unwrap();
+    world.insert_resource(SimulationResource::for_player(
+        encounter.state,
+        ech_sim::FactionId::SideA,
+    ));
+    world.init_resource::<crate::frontline_objective::ObjectiveTool>();
+    world
+        .resource_mut::<ToolbarState>()
+        .activate(ToolbarContext::FrontLineObjective);
+    refresh_layout(&mut world);
+    action(&mut world, HudAction::Details(HudDetails::Objective));
+    assert!(world.resource::<HudLayout>().visible(HudPanel::Objective));
+    action(&mut world, HudAction::Mission);
+    assert!(world.resource::<HudLayout>().visible(HudPanel::Encounter));
+    assert!(!world.resource::<HudLayout>().visible(HudPanel::Objective));
+    let original = world.resource::<SimulationResource>().state().clone();
+    world
+        .resource_mut::<crate::frontline_objective::ObjectiveTool>()
+        .drawing = true;
+    refresh_layout(&mut world);
+    action(&mut world, HudAction::Mission);
+    let layout = world.resource::<HudLayout>();
+    let draft = layout.rect(HudPanel::Objective).unwrap();
+    let briefing = layout.rect(HudPanel::Encounter).unwrap();
+    assert!(draft.intersect(briefing).is_empty());
+    world
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::Escape);
+    handle_actions(&mut world);
+    refresh_layout(&mut world);
+    assert!(
+        !world
+            .resource::<ButtonInput<KeyCode>>()
+            .just_pressed(KeyCode::Escape)
+    );
+    assert!(!world.resource::<HudLayout>().visible(HudPanel::Encounter));
+    assert!(world.resource::<HudLayout>().visible(HudPanel::Objective));
+    assert!(
+        world
+            .resource::<crate::frontline_objective::ObjectiveTool>()
+            .drawing
+    );
+    assert!(world.resource::<CommandQueue>().is_empty());
+    assert_eq!(world.resource::<SimulationResource>().state(), &original);
 }
 
 #[test]

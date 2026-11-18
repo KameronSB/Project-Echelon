@@ -371,7 +371,7 @@ fn setup(mut commands: Commands, theme: Res<crate::ui_theme::OperationalUiTheme>
         ))
         .with_children(|root| {
             root.spawn((
-                Text::new("FRONTLINE OBJECTIVE"),
+                Text::new("FORMATION TASK"),
                 TextFont {
                     font_size: FontSize::Px(16.),
                     ..default()
@@ -752,7 +752,22 @@ fn maintain(
             || "Source unavailable".to_owned(),
             |record| format!("{} [{}]", record.technical_label(), record.id()),
         );
-    let mut text = format!("FRONTLINE OBJECTIVE\n{owner}\nSource {source}\n\n");
+    let objective = state.objective_for_source(source);
+    let mut text = format!("FORMATION TASK\n{owner}\n");
+    if tool.drawing {
+        text.push_str("Draft · confirm to submit this formation's order.\n");
+    } else if let Some(order) = objective {
+        text.push_str(&format!(
+            "{}\nHolders {}/{} | progress {} min\n",
+            objective_status(state, order),
+            order.holders.len(),
+            order.objective.minimum_holders,
+            order
+                .secure_progress
+                .saturating_mul(ech_sim::MINUTES_PER_SIMULATION_TICK)
+        ));
+    }
+    text.push_str(&format!("Source {source}\n\n"));
     if let Some(target) = tool.target {
         if tool
             .target_metadata
@@ -787,7 +802,6 @@ fn maintain(
             .saturating_mul(ech_sim::MINUTES_PER_SIMULATION_TICK)
     ));
     if tool.drawing {
-        text.push_str("\nDRAFT - no orders until Confirm objective.\n");
         if let Some(preview) = &tool.preview {
             text.push_str(&format!(
                 "Execution source {}\n{} available snapshot Battalions\n",
@@ -804,7 +818,7 @@ fn maintain(
         if tool.allow_handoff {
             text.push_str("Handoff consent applies only to this proposal.\n");
         }
-    } else if let Some(objective) = state.objective_for_source(source) {
+    } else if let Some(objective) = objective {
         let available = objective
             .participants
             .iter()
@@ -815,10 +829,14 @@ fn maintain(
                         .is_some_and(ech_sim::Unit::is_organised_combat_unit)
             })
             .count();
-        text.push_str(&format!("\n{}\nHolders {}/{} | progress {} min\nAvailable {} | unavailable {}\nAssigned {} | released {}\nRevision {}\n", objective_status(state, objective),
-            objective.holders.len(), objective.objective.minimum_holders, objective.secure_progress.saturating_mul(ech_sim::MINUTES_PER_SIMULATION_TICK),
-            available, objective.participants.len().saturating_sub(available),
-            objective.assigned_holders.len(), objective.released.len(), objective.revision));
+        text.push_str(&format!(
+            "\nAvailable {} | unavailable {}\nAssigned {} | released {}\nRevision {}\n",
+            available,
+            objective.participants.len().saturating_sub(available),
+            objective.assigned_holders.len(),
+            objective.released.len(),
+            objective.revision
+        ));
         if objective.execution_source != objective.source {
             let executor = state.oob().formation(objective.execution_owner).map_or(
                 "Unavailable execution owner",
@@ -842,7 +860,10 @@ fn maintain(
     tool.inspector = text;
 }
 
-fn objective_status(state: &GameState, objective: &ech_sim::FrontLineObjective) -> &'static str {
+pub(crate) fn objective_status(
+    state: &GameState,
+    objective: &ech_sim::FrontLineObjective,
+) -> &'static str {
     use ech_sim::{FrontLineObjectiveStatus as Status, FrontLineObjectiveWaitReason as Reason};
     if objective.status == Status::Waiting(Reason::Contested) {
         return "Contested - continuous securing progress resets";

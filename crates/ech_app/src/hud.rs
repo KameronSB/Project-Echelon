@@ -44,6 +44,7 @@ pub(crate) enum HudDetails {
     Battle,
     Relocation,
     Objective,
+    Mission,
     Defensive,
     Terrain,
     Developer,
@@ -81,6 +82,8 @@ pub(crate) struct HudLayout {
     developer_tab: DeveloperTab,
     developer_return: Option<(HudDetails, bool, bool)>,
     draft: bool,
+    mission_peek: bool,
+    mission_ended: bool,
     preference_revision: u64,
     selection_stamp: Option<SelectionStamp>,
     battle_stamp: Option<ech_sim::CombatId>,
@@ -100,6 +103,8 @@ impl Default for HudLayout {
             developer_tab: DeveloperTab::Work,
             developer_return: None,
             draft: false,
+            mission_peek: false,
+            mission_ended: false,
             preference_revision: 0,
             selection_stamp: None,
             battle_stamp: None,
@@ -262,11 +267,15 @@ enum HudAction {
     Developer(DeveloperTab),
     NextOffensiveDetail,
     Supply,
+    Mission,
+    LocateObjective,
 }
 #[derive(Component)]
 struct DeveloperDetailButton;
 #[derive(Component)]
 struct ObjectiveStatus;
+#[derive(Component)]
+struct LocateMissionObjective;
 #[derive(Component, Clone, Copy)]
 enum TopControl {
     View,
@@ -373,6 +382,19 @@ fn feedback_line(message: &str, budget: usize) -> String {
 #[derive(Resource, Default)]
 struct HudTextCache {
     ownership: Option<OwnershipStamp>,
+    mission: Option<MissionStamp>,
+}
+/// Per-session key for the visible mission text. The immutable map, named target
+/// and rules are bound when the session installs and reset together in setup.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct MissionStamp {
+    tick: ech_sim::SimTick,
+    paused: bool,
+    holding: bool,
+    progress: u64,
+    outcome: Option<ech_sim::EncounterOutcome>,
+    control: Option<ech_sim::TerritorialControl>,
+    combat: Option<ech_sim::CombatId>,
 }
 struct OwnershipStamp {
     unit: Option<ech_sim::UnitId>,
@@ -439,11 +461,13 @@ fn setup(
     hud.browser_open = true;
     hud.menu_open = false;
     hud.draft = false;
+    hud.mission_peek = false;
+    hud.mission_ended = false;
     hud.selection_stamp = None;
     hud.battle_stamp = None;
     hud.developer_return = None;
     hud.feedback.clear();
-    text_cache.ownership = None;
+    *text_cache = HudTextCache::default();
     *warnings = HudWarnings::default();
     *feedback = HudFeedbackCache::default();
     commands
@@ -529,7 +553,7 @@ fn setup(
                 .spawn((
                     Button,
                     TopControl::Objectives,
-                    HudAction::Details(HudDetails::Objective),
+                    HudAction::Mission,
                     crate::ui_theme::UiButtonEnabled(true),
                     crate::ui_theme::UiPointerSurface,
                     Node {
@@ -652,8 +676,63 @@ fn setup(
             );
         });
 
-    commands.spawn((Name::new("Encounter objectives"), HudPanel::Encounter, Node { overflow: Overflow::scroll_y(), ..root_node() }, ScrollPosition::default(), BackgroundColor(theme.panel_background), GlobalZIndex(30), crate::ui_theme::UiPointerSurface))
-        .with_child((ObjectiveStatus, Text::new("No scenario objective. Select a friendly frontline, then Objectives to author an operation."), TextFont { font_size: FontSize::Px(15.), ..default() }, TextColor(theme.text), Node { padding: UiRect::all(px(10)), flex_shrink: 0., ..default() }));
+    commands
+        .spawn((
+            Name::new("Encounter objectives"),
+            HudPanel::Encounter,
+            Node {
+                flex_direction: FlexDirection::Column,
+                padding: UiRect::all(px(10)),
+                row_gap: px(8),
+                overflow: Overflow::scroll_y(),
+                ..root_node()
+            },
+            ScrollPosition::default(),
+            BackgroundColor(theme.panel_background),
+            GlobalZIndex(30),
+            crate::ui_theme::UiPointerSurface,
+        ))
+        .with_children(|parent| {
+            parent
+                .spawn((
+                    LocateMissionObjective,
+                    Button,
+                    HudAction::LocateObjective,
+                    crate::ui_theme::UiButtonEnabled(false),
+                    crate::ui_theme::UiPointerSurface,
+                    Node {
+                        display: Display::None,
+                        width: px(158.),
+                        height: px(30.),
+                        flex_shrink: 0.,
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                    BackgroundColor(theme.button_normal),
+                ))
+                .with_child((
+                    Text::new("Locate objective"),
+                    TextFont {
+                        font_size: FontSize::Px(14.),
+                        ..default()
+                    },
+                    TextColor(theme.text),
+                ));
+            parent.spawn((
+                ObjectiveStatus,
+                Text::default(),
+                TextFont {
+                    font_size: FontSize::Px(15.),
+                    ..default()
+                },
+                TextColor(theme.text),
+                Node {
+                    flex_shrink: 0.,
+                    ..default()
+                },
+            ));
+        });
     commands
         .spawn((
             Name::new("Terrain details"),
@@ -889,9 +968,17 @@ pub(crate) fn refresh_layout(world: &mut World) {
     let offensive_selected = world
         .get_resource::<crate::offensive::OffensiveTool>()
         .is_some_and(|t| t.selected.is_some());
+    let reference_encounter =
+        crate::session::active_scenario(world) == Some(crate::session::Scenario::ItalyEncounter);
+    let terminal = world
+        .get_resource::<crate::simulation::SimulationResource>()
+        .and_then(|s| s.state().playable_encounter())
+        .is_some_and(|encounter| encounter.terminal());
     let mut hud = world.resource_mut::<HudLayout>();
+    let opening = hud.selection_stamp.is_none() && reference_encounter;
     if hud.draft && draft_details.is_none() {
         hud.feedback.clear();
+        hud.mission_peek = false;
     }
     hud.draft = draft_details.is_some();
     if let Some(details) = draft_details {
@@ -913,6 +1000,14 @@ pub(crate) fn refresh_layout(world: &mut World) {
             hud.open_details(HudDetails::Battle);
         }
     }
+    if (opening || terminal && !hud.mission_ended) && playing {
+        if hud.draft {
+            hud.mission_peek = true;
+        } else {
+            hud.open_details(HudDetails::Mission);
+        }
+    }
+    hud.mission_ended = terminal;
     hud.rects.clear();
     if !playing {
         return;
@@ -959,6 +1054,22 @@ pub(crate) fn refresh_layout(world: &mut World) {
                 Vec2::new(size.x - 8., (strip_height + 480.).min(size.y - 8.)),
             ),
         );
+    }
+    if hud.draft && hud.mission_peek {
+        let left = (8. + width + 8.).max(size.x - 360.);
+        let right = size.x - 8.;
+        if right > left {
+            hud.rects.insert(
+                HudPanel::Encounter,
+                Rect::from_corners(
+                    Vec2::new(left, strip_height + 6.),
+                    Vec2::new(
+                        right,
+                        (strip_height + 416.).min(size.y - feedback_height - 8.),
+                    ),
+                ),
+            );
+        }
     }
     if !hud.dock_open {
         return;
@@ -1027,6 +1138,7 @@ pub(crate) fn refresh_layout(world: &mut World) {
             HudDetails::Selection => HudPanel::Inspector,
             HudDetails::Battle => HudPanel::Battle,
             HudDetails::Relocation => HudPanel::Relocation,
+            HudDetails::Mission => HudPanel::Encounter,
             HudDetails::Objective => {
                 if context == crate::toolbar::ToolbarContext::FrontLineObjective {
                     HudPanel::Objective
@@ -1178,10 +1290,14 @@ pub(crate) fn handle_actions(world: &mut World) {
         && world
             .get_resource::<crate::ui_theme::UiInputCapture>()
             .is_none_or(|c| !c.keyboard_focused());
-    let (consume_escape, next_detail, toggle_supply) = {
+    let playable = world
+        .get_resource::<crate::simulation::SimulationResource>()
+        .is_some_and(|s| s.state().playable_encounter().is_some());
+    let (consume_escape, next_detail, toggle_supply, locate) = {
         let mut hud = world.resource_mut::<HudLayout>();
         let mut next_detail = false;
         let mut toggle_supply = false;
+        let mut locate = false;
         if toggle_developer {
             if hud.draft {
                 hud.feedback =
@@ -1192,12 +1308,19 @@ pub(crate) fn handle_actions(world: &mut World) {
                 hud.open_developer();
             }
         }
-        let consume_escape = escape && hud.menu_open && !hud.draft;
-        if consume_escape {
+        let consume_escape = escape && (hud.mission_peek || hud.menu_open && !hud.draft);
+        if consume_escape && hud.mission_peek {
+            hud.mission_peek = false;
+        } else if consume_escape {
             hud.menu_open = false;
         }
         for action in actions {
-            if hud.draft && !matches!(action, HudAction::Details(d) if d == hud.details) {
+            let mission_action =
+                playable && matches!(action, HudAction::Mission | HudAction::LocateObjective);
+            if hud.draft
+                && !mission_action
+                && !matches!(action, HudAction::Details(d) if d == hud.details)
+            {
                 hud.feedback =
                     "Confirm or cancel the current draft before changing the layout.".into();
                 continue;
@@ -1214,6 +1337,10 @@ pub(crate) fn handle_actions(world: &mut World) {
                     hud.dock_open = true;
                 }
                 HudAction::Details(d) => hud.open_details(d),
+                HudAction::Mission if playable && hud.draft => hud.mission_peek = !hud.mission_peek,
+                HudAction::Mission if playable => hud.open_details(HudDetails::Mission),
+                HudAction::Mission => hud.open_details(HudDetails::Objective),
+                HudAction::LocateObjective => locate = playable && hud.visible(HudPanel::Encounter),
                 HudAction::Menu => hud.menu_open = !hud.menu_open,
                 HudAction::Restore => {
                     hud.dock_width = 380.;
@@ -1230,8 +1357,11 @@ pub(crate) fn handle_actions(world: &mut World) {
                 HudAction::Supply => toggle_supply = !toggle_supply,
             }
         }
-        (consume_escape, next_detail, toggle_supply)
+        (consume_escape, next_detail, toggle_supply, locate)
     };
+    if locate {
+        crate::playable_encounter::locate_objective(world);
+    }
     if toggle_supply
         && world
             .get_resource::<crate::simulation::SimulationResource>()
@@ -1363,33 +1493,48 @@ fn update_text(world: &mut World) {
             text.0.clone_from(&feedback[row.0]);
         }
     }
-    let status_label = world
+    let playable = world
         .get_resource::<crate::simulation::SimulationResource>()
-        .and_then(|s| s.state().playable_encounter().map(|e| (s, e)))
-        .map_or_else(
-            || "Objectives / status".to_owned(),
-            |(s, e)| match e.outcome {
-                Some(ech_sim::EncounterOutcome::AttackerVictory { .. }) => {
-                    "Objectives: DEFEAT".into()
-                }
-                Some(ech_sim::EncounterOutcome::DefenderVictory { .. }) => {
-                    "Objectives: VICTORY".into()
-                }
-                None => {
-                    let name = world
-                        .get_resource::<crate::session::V3PlayablePresentation>()
-                        .and_then(|cache| cache.0.as_ref())
-                        .map_or("defend", |binding| binding.name.as_str());
-                    format!(
-                        "Objective: {} | {} ticks left",
-                        name,
+        .and_then(|s| s.state().playable_encounter().map(|e| (s, e)));
+    let locate_available = encounter && playable.is_some();
+    let mission_stamp = playable.filter(|_| encounter).map(|(sim, e)| MissionStamp {
+        tick: sim.clock().elapsed(),
+        paused: world
+            .get_resource::<crate::clock::ClockControl>()
+            .is_none_or(|c| c.is_paused()),
+        holding: e.hold_started_at.is_some(),
+        progress: e.hold_progress,
+        outcome: e.outcome,
+        control: sim.state().control_at(e.rules.objective),
+        combat: sim.state().active_combat_at(e.rules.objective),
+    });
+    let status_label = playable.map_or_else(
+        || "Objectives / status".to_owned(),
+        |(s, e)| match e.outcome {
+            Some(ech_sim::EncounterOutcome::AttackerVictory { .. }) => "Mission · DEFEAT".into(),
+            Some(ech_sim::EncounterOutcome::DefenderVictory { .. }) => "Mission · VICTORY".into(),
+            None => {
+                let name = world
+                    .get_resource::<crate::session::V3PlayablePresentation>()
+                    .and_then(|cache| cache.0.as_ref())
+                    .map_or("Mission", |binding| binding.name.as_str());
+                format!(
+                    "{} · {} left",
+                    name,
+                    crate::session::simulation_duration(
                         e.rules
                             .deadline_ticks
                             .saturating_sub(s.clock().elapsed().value())
                     )
-                }
-            },
-        );
+                )
+            }
+        },
+    );
+    for (mut node, mut enabled) in world.query_filtered::<(&mut Node, &mut crate::ui_theme::UiButtonEnabled), With<LocateMissionObjective>>().iter_mut(world) {
+        let display = if locate_available { Display::Flex } else { Display::None };
+        if node.display != display { node.display = display; }
+        if enabled.0 != locate_available { enabled.0 = locate_available; }
+    }
     for mut text in world
         .query_filtered::<&mut Text, With<ObjectiveButtonText>>()
         .iter_mut(world)
@@ -1398,7 +1543,9 @@ fn update_text(world: &mut World) {
             text.0.clone_from(&status_label);
         }
     }
-    if encounter {
+    if encounter
+        && (mission_stamp.is_none() || world.resource::<HudTextCache>().mission != mission_stamp)
+    {
         let label = crate::session::hud_objective_status(world);
         for mut text in world
             .query_filtered::<&mut Text, With<ObjectiveStatus>>()
@@ -1408,6 +1555,7 @@ fn update_text(world: &mut World) {
                 text.0.clone_from(&label);
             }
         }
+        world.resource_mut::<HudTextCache>().mission = mission_stamp;
     }
     if terrain {
         let coordinate = world

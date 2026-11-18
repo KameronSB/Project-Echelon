@@ -50,6 +50,59 @@ fn click(app: &mut App, action: Action) {
 }
 
 #[test]
+fn recommended_encounter_shows_briefing_and_observes_only_authoritative_time() {
+    let first = crate::scenario_catalogue::SCENARIOS
+        .iter()
+        .find(|item| item.group == ScenarioGroup::Playable)
+        .unwrap();
+    assert_eq!(first.scenario, Scenario::ItalyEncounter);
+    assert!(first.purpose.contains("Recommended first encounter"));
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/scenarios/northern_italy");
+    let (sim, _) = load_scenario_from(Scenario::ItalyEncounter, &directory).unwrap();
+    let mut app = fixture(Scenario::ItalyEncounter, sim);
+    app.init_resource::<crate::hud::HudLayout>();
+    app.world_mut()
+        .spawn((Window::default(), bevy::window::PrimaryWindow));
+    crate::hud::refresh_layout(app.world_mut());
+    assert!(
+        app.world()
+            .resource::<crate::hud::HudLayout>()
+            .visible(crate::hud::HudPanel::Encounter)
+    );
+    let briefing = hud_objective_status(app.world());
+    assert!(briefing.starts_with("MISSION BRIEFING · PAUSED"));
+    assert!(briefing.contains("Enemy hold  0h 00m / 4h 00m"));
+    assert!(briefing.contains("Time remaining  96h 00m"));
+    assert!(briefing.contains("Deadline  5 January 1935 - 00:00"));
+
+    crate::clock::apply_clock_button(
+        &mut app.world_mut().resource_mut::<crate::clock::ClockControl>(),
+        crate::clock::ClockButtonAction::PauseToggle,
+    );
+    let running = hud_objective_status(app.world());
+    assert!(running.starts_with("MISSION · RUNNING"));
+    assert!(running.contains("Time remaining  96h 00m"));
+    app.world_mut()
+        .resource_mut::<SimulationResource>()
+        .advance_one_tick();
+    crate::clock::apply_clock_button(
+        &mut app.world_mut().resource_mut::<crate::clock::ClockControl>(),
+        crate::clock::ClockButtonAction::PauseToggle,
+    );
+    let paused = hud_objective_status(app.world());
+    assert!(paused.starts_with("MISSION · PAUSED"));
+    assert!(paused.contains("Time remaining  95h 45m"));
+    assert_eq!(hud_objective_status(app.world()), paused);
+    let sim = app.world().resource::<SimulationResource>().state();
+    let restored = ech_sim::FrozenSimulation::capture(sim)
+        .unwrap()
+        .restore(sim.map().clone())
+        .unwrap();
+    assert_eq!(named_playable_status(&restored, None, true), paused);
+}
+
+#[test]
 fn sandbox_control_switch_clears_local_intent_preserves_state_and_scopes_commands() {
     let mut app = fixture(Scenario::Original, SimulationResource::provisional());
     app.world_mut()

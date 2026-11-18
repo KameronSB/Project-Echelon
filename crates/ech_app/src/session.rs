@@ -134,7 +134,7 @@ pub(crate) fn hud_objective_status(world: &World) -> String {
         Some(choice) if choice.is_playable_encounter() => named_playable_status(
             simulation.state(),
             world.get_resource::<V3PlayablePresentation>(),
-            false,
+            world.get_resource::<crate::clock::ClockControl>().is_none_or(|clock| clock.is_paused()),
         ),
         Some(Scenario::ItalyObjectives) => objective_demo_status(simulation),
         Some(choice @ Scenario::ItalyV3Defence(_)) => encounter_status(choice, false),
@@ -573,14 +573,19 @@ fn configure_battle_group_supply_camera(world: &mut World) {
 fn refresh_encounter_status(
     session: Res<Session>,
     simulation: Res<SimulationResource>,
+    clock: Option<Res<crate::clock::ClockControl>>,
     outcome: Option<Res<crate::simulation::CommandOutcome>>,
     named: Option<Res<V3PlayablePresentation>>,
     mut labels: Query<&mut Text, With<EncounterStatus>>,
 ) {
     let Some(choice) = session.active else { return };
+    if labels.is_empty() {
+        return;
+    }
     if !session.is_changed()
         && (!choice.is_playable_encounter() || !simulation.is_changed())
         && outcome.as_ref().is_none_or(|o| !o.is_changed())
+        && clock.as_ref().is_none_or(|c| !c.is_changed())
     {
         return;
     }
@@ -588,7 +593,11 @@ fn refresh_encounter_status(
         .as_ref()
         .is_some_and(|o| o.authority_rejection.is_some());
     let label = if choice.is_playable_encounter() {
-        named_playable_status(simulation.state(), named.as_deref(), rejected)
+        named_playable_status(
+            simulation.state(),
+            named.as_deref(),
+            clock.is_none_or(|c| c.is_paused()),
+        )
     } else if choice == Scenario::ItalyObjectives {
         objective_demo_status(&simulation)
     } else if choice == Scenario::BattleGroupSupply {
@@ -601,7 +610,7 @@ fn refresh_encounter_status(
     }
 }
 
-fn simulation_duration(ticks: u64) -> String {
+pub(crate) fn simulation_duration(ticks: u64) -> String {
     let minutes = ticks.saturating_mul(ech_sim::MINUTES_PER_SIMULATION_TICK);
     format!("{}h {:02}m", minutes / 60, minutes % 60)
 }
@@ -609,27 +618,30 @@ fn simulation_duration(ticks: u64) -> String {
 fn named_playable_status(
     state: &ech_sim::GameState,
     presentation: Option<&V3PlayablePresentation>,
-    rejected: bool,
+    paused: bool,
 ) -> String {
-    let mut text = playable_encounter_status(state, rejected);
-    if let Some(binding) = presentation.and_then(|cache| cache.0.as_ref()) {
-        text = format!(
-            "Northern Italy V{} | playable scenario v{}\nDefend {} [{}]\nExact target: global {} · ({}, {})\nScope: this one loaded cell.\n{}",
+    let binding = presentation.and_then(|cache| cache.0.as_ref());
+    let mut text =
+        playable_encounter_status(state, binding.map(|place| place.name.as_str()), paused);
+    if let Some(binding) = binding {
+        text.push_str(&format!(
+            "\n\nNorthern Italy V{} | playable scenario v{}\n{} [{}] · global {}\nScope: this one loaded cell.",
             binding.map_version,
             binding.scenario_version,
             binding.name,
             binding.place_id,
             binding.target_global_id,
-            binding.target.q(),
-            binding.target.r(),
-            text,
-        );
+        ));
     }
     text
 }
 
 /// Normal-play information: objective facts only, never the commander's private reasoning.
-fn playable_encounter_status(state: &ech_sim::GameState, rejected: bool) -> String {
+fn playable_encounter_status(
+    state: &ech_sim::GameState,
+    place_name: Option<&str>,
+    paused: bool,
+) -> String {
     let Some(encounter) = state.playable_encounter() else {
         return String::new();
     };
@@ -637,27 +649,57 @@ fn playable_encounter_status(state: &ech_sim::GameState, rejected: bool) -> Stri
     let remaining = rules
         .deadline_ticks
         .saturating_sub(state.clock().elapsed().value());
+    let clock = state.clock();
+    let goal = place_name.unwrap_or("the gold-ring objective");
+    let required_hold = simulation_duration(rules.hold_ticks);
+    let deadline = clock
+        .calendar_at(ech_sim::SimTick::new(rules.deadline_ticks))
+        .date_time_string();
+    let heading = match encounter.outcome {
+        Some(ech_sim::EncounterOutcome::AttackerVictory { tick }) => format!(
+            "MISSION DEFEAT · {}\nSide B completed the required {required_hold} uninterrupted hold.",
+            clock.calendar_at(tick).date_time_string()
+        ),
+        Some(ech_sim::EncounterOutcome::DefenderVictory { tick }) => format!(
+            "MISSION VICTORY · {}\nThe deadline passed without Side B completing its {required_hold} hold.",
+            clock.calendar_at(tick).date_time_string()
+        ),
+        None if paused && clock.elapsed() == ech_sim::SimTick::ZERO => {
+            "MISSION BRIEFING · PAUSED".into()
+        }
+        None if paused => "MISSION · PAUSED".into(),
+        None => "MISSION · RUNNING".into(),
+    };
+    let current = if state.active_combat_at(rules.objective).is_some() {
+        "Combat at the objective"
+    } else if encounter.hold_started_at.is_some() {
+        "Side B is holding"
+    } else {
+        match state.control_at(rules.objective) {
+            Some(ech_sim::TerritorialControl::Controlled(ech_sim::FactionId::SideA)) => {
+                "Controlled by Side A"
+            }
+            Some(ech_sim::TerritorialControl::Controlled(ech_sim::FactionId::SideB)) => {
+                "Controlled by Side B"
+            }
+            Some(ech_sim::TerritorialControl::Neutral) => "Neutral control",
+            None => "Control unavailable",
+        }
+    };
     let mut text = format!(
-        "Objective encounter | Side A\nDefend the gold-ring objective ({}, {})\nPrevent a continuous Side B hold of {}.\nTime remaining: {}\nEnemy hold: {} / {}",
+        "{heading}\nDefend {goal} ({}, {}) as Side A.\n\n{current}\nEnemy hold  {} / {required_hold}\nTime remaining  {}\nDeadline  {deadline}",
         rules.objective.q(),
         rules.objective.r(),
-        simulation_duration(rules.hold_ticks),
-        simulation_duration(remaining),
         simulation_duration(encounter.hold_progress),
-        simulation_duration(rules.hold_ticks),
+        simulation_duration(remaining),
     );
-    match encounter.outcome {
-        Some(ech_sim::EncounterOutcome::AttackerVictory { .. }) => text.push_str(
-            "\nDEFEAT: Side B held the objective continuously.\nEncounter ended. Restart to play again.",
-        ),
-        Some(ech_sim::EncounterOutcome::DefenderVictory { .. }) => text.push_str(
-            "\nVICTORY: the deadline passed without the required enemy hold.\nEncounter ended. Restart to play again.",
-        ),
-        None if state.clock().elapsed() == ech_sim::SimTick::ZERO => text.push_str("\nPress Resume to begin. Use existing formation and unit orders."),
-        None => text.push_str("\nDefend using existing formation and unit orders."),
-    }
-    if rejected && !encounter.terminal() {
-        text.push_str("\nOrder rejected: Side A command authority only.");
+    if encounter.terminal() {
+        text.push_str("\n\nMenu → Restart encounter to play again.");
+    } else {
+        text.push_str(&format!("\n\nWin by reaching the deadline without a completed enemy hold. Lose if Side B controls the hex with an organised combat battalion, no opposing units or active battle, for {required_hold} continuously."));
+        if paused {
+            text.push_str("\n\nSelect a friendly battalion and right-click a destination to order it. Press Resume or Space to advance time.");
+        }
     }
     text
 }
@@ -1362,7 +1404,9 @@ fn rebuild_ui(world: &mut World) {
                 named_playable_status(
                     world.resource::<SimulationResource>().state(),
                     world.get_resource::<V3PlayablePresentation>(),
-                    false,
+                    world
+                        .get_resource::<crate::clock::ClockControl>()
+                        .is_none_or(|c| c.is_paused()),
                 )
             })
     };
@@ -2071,7 +2115,7 @@ mod tests {
         assert_eq!(map.unwrap().metadata["format"], "ECHMAP02");
         assert_eq!(original_map.unwrap().metadata["format"], "ECHMAP02");
         assert!(sandbox.state().playable_encounter().is_none());
-        let text = playable_encounter_status(encounter.state(), false);
+        let text = playable_encounter_status(encounter.state(), None, true);
         assert!(text.contains("4h 00m"));
         assert!(text.contains("96h 00m"));
         assert!(!text.contains("Prepare"));
@@ -2591,6 +2635,9 @@ mod tests {
             simulation.advance_one_tick();
         }
         assert!(simulation.encounter_finished());
+        assert!(
+            playable_encounter_status(simulation.state(), None, true).starts_with("MISSION DEFEAT")
+        );
         let expected = simulation.state().clone();
         let state = ech_sim::FrozenSimulation::capture(&expected)
             .unwrap()
@@ -2658,6 +2705,19 @@ mod tests {
             app.world().resource::<SimulationResource>().clock(),
             expected.clock()
         );
+        let debrief = hud_objective_status(app.world());
+        assert!(debrief.starts_with("MISSION DEFEAT"));
+        assert!(debrief.contains("Side B completed the required 4h 00m uninterrupted hold."));
+        assert!(!debrief.contains("Press Resume"));
+        let rules = ech_sim::EncounterRules {
+            deadline_ticks: 1,
+            ..default()
+        };
+        let mut short = ech_sim::build_playable_encounter(expected.map().clone(), rules).unwrap();
+        short.state.advance_one_tick();
+        let victory = playable_encounter_status(&short.state, None, true);
+        assert!(victory.starts_with("MISSION VICTORY"));
+        assert!(victory.contains("deadline passed without Side B completing its 4h 00m hold."));
     }
     #[test]
     fn missing_and_corrupt_assets_recover_to_menu_then_original() {
