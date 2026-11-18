@@ -2384,6 +2384,10 @@ fn queue_movement_commands(
             .as_deref()
             .is_some_and(|tool| tool.blocks_map_orders())
     {
+        if selection.units.is_empty() {
+            feedback.set("Select a unit to halt.");
+            return;
+        }
         for unit_id in selection.units.iter() {
             queue.push(GameCommand::ClearMovementPlan { unit_id });
         }
@@ -4447,6 +4451,32 @@ mod tests {
             .objective_for_source(source)
             .unwrap();
         assert!(objective.released.contains(&holder) && !objective.holders.contains(&holder));
+    }
+
+    #[test]
+    fn encounter_receipt_keyboard_halt_without_units_replaces_stale_feedback() {
+        let mut app = App::new();
+        app.init_resource::<MapSelection>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<crate::oob_panel::OobPanelState>()
+            .init_resource::<CommandQueue>()
+            .init_resource::<ContextualOrderFeedback>()
+            .add_systems(Update, queue_movement_commands);
+        app.world_mut()
+            .resource_mut::<ContextualOrderFeedback>()
+            .set_receipt(
+                "Accepted | Halt unit 1001".into(),
+                "Issued at tick 0.".into(),
+            );
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyH);
+        app.update();
+        let feedback = app.world().resource::<ContextualOrderFeedback>();
+        assert_eq!(feedback.message(), "Select a unit to halt.");
+        assert!(feedback.receipt_detail().is_empty());
+        assert!(app.world().resource::<CommandQueue>().is_empty());
     }
 
     #[test]
