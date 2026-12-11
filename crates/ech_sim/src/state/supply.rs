@@ -59,7 +59,7 @@ impl GameState {
     }
     pub(crate) fn validate_supply_snapshot(&self, supply: &SupplyState) -> Result<(), String> {
         supply.validate_saved(&self.units, self.clock.elapsed())?;
-        if self.countries.national_supply
+        if self.countries.explicit
             && supply.rationing_remainders.keys().any(|&(source, unit)| {
                 self.source_country(source)
                     .is_none_or(|owner| self.unit_country(unit) != Some(owner))
@@ -283,12 +283,12 @@ impl GameState {
         let mut any_limited = false;
         let owner = self
             .countries
-            .national_supply
+            .explicit
             .then(|| self.unit_country(unit.id()))
             .flatten();
         for source in config.sources.iter().filter(|source| {
             source.faction == unit.faction()
-                && (!self.countries.national_supply
+                && (!self.countries.explicit
                     || owner.is_some_and(|id| self.source_country(source.id) == Some(id)))
         }) {
             let Some(field) = self.supply.cache.fields.get(&source.id) else {
@@ -658,6 +658,9 @@ fn ration_weighted<Pool: Copy + Ord, Recipient: Copy + Ord, Weight: Into<u64> + 
     mut claims: Vec<(Recipient, u32, Weight)>,
     remainders: &mut BTreeMap<(Pool, Recipient), i64>,
 ) -> Vec<(Recipient, u32)> {
+    // Validated inputs bound the largest budget × weight product by
+    // (8 sources × 1M throughput) × (65,536 units × 1M demand), below 2^60.
+    // The fractional numerator uses the smaller 1M quantisation scale.
     claims.sort_by(|a, b| {
         (u64::from(a.1) * b.2.into())
             .cmp(&(u64::from(b.1) * a.2.into()))

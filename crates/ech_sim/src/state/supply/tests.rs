@@ -69,7 +69,7 @@ fn enable_line(state: &mut GameState, output: u32) {
         .unwrap();
 }
 
-fn national_supply_line(reserve: u64) -> GameState {
+fn country_supply_line(reserve: u64, backed: bool) -> GameState {
     use crate::{CountrySetup, CountryTemplate, PersonnelPools, ScenarioCountry};
     let mut state = friendly_line();
     let side = FactionId::SideA;
@@ -111,7 +111,7 @@ fn national_supply_line(reserve: u64) -> GameState {
     let setup = CountrySetup {
         version: 1,
         personnel: false,
-        national_supply: true,
+        national_supply: backed,
         countries,
         side_defaults: vec![(side, a), (FactionId::SideB, b)],
         unit_owners: vec![(UnitId::new(4), c), (UnitId::new(5), c)],
@@ -127,7 +127,7 @@ fn national_supply_line(reserve: u64) -> GameState {
 
 #[test]
 fn national_supply_allocates_one_opening_balance_across_sources_and_blocks_allied_refill() {
-    let mut state = national_supply_line(2);
+    let mut state = country_supply_line(2, true);
     state.advance_ticks(3);
     let a = CountryId::legacy(FactionId::SideA);
     let c = CountryId::new(3);
@@ -172,7 +172,7 @@ fn national_supply_allocates_one_opening_balance_across_sources_and_blocks_allie
 
 #[test]
 fn national_supply_leaves_unused_output_unspent_and_capture_preserves_owner_and_capacities() {
-    let mut state = national_supply_line(100);
+    let mut state = country_supply_line(100, true);
     let a = CountryId::legacy(FactionId::SideA);
     let b = CountryId::legacy(FactionId::SideB);
     let before_b = state.country(b).unwrap().clone();
@@ -195,6 +195,28 @@ fn national_supply_leaves_unused_output_unspent_and_capture_preserves_owner_and_
     let suppressed = state.unit_supply_status(UnitId::new(1)).unwrap();
     assert_eq!(suppressed.reason, SupplyAccessReason::SourceDisabled);
     assert_eq!(suppressed.last_refill, 0);
+}
+
+#[test]
+fn national_supply_ownership_also_scopes_connections_under_unbacked_throughput() {
+    let mut state = country_supply_line(0, false);
+    state.advance_ticks(12);
+    let status = |id| state.unit_supply_status(UnitId::new(id)).unwrap();
+    assert_eq!(status(1).last_refill, 2);
+    assert!(!status(1).national_reserve_exhausted);
+    assert_eq!(
+        state
+            .country(CountryId::legacy(FactionId::SideA))
+            .unwrap()
+            .delivered_supply,
+        0
+    );
+    assert_eq!(status(5).reason, SupplyAccessReason::NoConnection);
+    assert_eq!(status(5).last_refill, 0);
+    assert_eq!(
+        state.country(CountryId::new(3)).unwrap().national_supply,
+        100
+    );
 }
 
 #[test]
