@@ -375,7 +375,7 @@ fn hud_supply_control_fits_existing_top_strip_and_keeps_scale() {
                 );
                 rects.push(rect);
             }
-            assert_eq!(rects.len(), 6);
+            assert_eq!(rects.len(), 11);
             update_text(&mut world);
             assert!(
                 world

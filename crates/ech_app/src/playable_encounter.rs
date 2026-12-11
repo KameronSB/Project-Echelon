@@ -176,6 +176,11 @@ pub(crate) fn locate_objective(world: &mut World) {
         return;
     };
     let anchor = label.0;
+    locate_on_map(world, anchor);
+}
+
+/// Frame a single explicit location in the map area left clear by the HUD.
+pub(crate) fn locate_on_map(world: &mut World, anchor: Vec3) {
     let Ok((camera, transform)) = world
         .query_filtered::<(&Camera, &GlobalTransform), With<Camera3d>>()
         .single(world)

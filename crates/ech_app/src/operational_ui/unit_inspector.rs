@@ -84,6 +84,7 @@ pub(super) struct SelectionSummaryCache {
 type UnitContentStamp = (
     Option<UnitId>,
     Option<ech_sim::FactionId>,
+    Option<ech_sim::CountryId>,
     bool,
     bool,
     usize,
@@ -712,6 +713,7 @@ pub(super) fn update(
     let stamp = (
         selected,
         simulation.player_faction(),
+        simulation.strategic_country(),
         visible,
         focus.ownership_details,
         selection.units().len(),
@@ -842,6 +844,7 @@ pub(super) fn update(
             Content::Title if selected.is_some() && !friendly => "OBSERVED UNIT".into(),
             Content::Title => duty.as_ref().map_or_else(|| "UNIT INSPECTOR".to_owned(), |duty| format!("{} | {}", duty.role.label().to_uppercase(), duty.execution.label())),
             Content::Section(Section::Details) if duty.is_some() && !focus.ownership_details => continue,
+            Content::Section(Section::Personnel) if selected.is_some_and(|unit| !simulation.can_inspect_unit_personnel(unit)) => "Staffing details belong to the unit’s country.".into(),
             Content::Section(section) => selected.zip(duty.as_ref()).map_or_else(|| if restricted { "Unit details unavailable for the current viewing policy.".to_owned() } else { "Select a battalion or physical HQ.\nMap, stack and battle rows share selection.".to_owned() },
                 |(unit, duty)| section_text(simulation.state(), unit, duty, *section, simulation.player_faction())),
             Content::Action(Action::BackLocal) => if overlaps.as_deref().is_some_and(|state| state.choices.len() > 1) { "Overlaps".to_owned() } else { "Local".to_owned() },

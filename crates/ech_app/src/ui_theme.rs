@@ -262,6 +262,9 @@ impl UiInputCapture {
     pub(crate) const fn blocks_map_pointer(&self) -> bool {
         self.blocked
     }
+    pub(crate) const fn focused_button(&self) -> Option<Entity> {
+        self.focused
+    }
     pub(crate) const fn keyboard_focused(&self) -> bool {
         self.focused.is_some()
             || self.surface_focus.is_some()

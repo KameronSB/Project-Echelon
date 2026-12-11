@@ -1,0 +1,149 @@
+use super::*;
+use bevy::ecs::system::RunSystemOnce;
+
+#[test]
+fn strip_and_tooltips_stay_inside_the_view_at_supported_scales() {
+    for (w, h) in [(1920., 1080.), (1280., 720.), (1024., 720.), (800., 600.)] {
+        for scale in [1., 1.5, 2.] {
+            let size = Vec2::new(w, h) / scale;
+            let mut strip = StripGeometry::default();
+            strip.resize(size.x);
+            let screen = Rect::from_corners(Vec2::ZERO, size);
+            for (index, (_, rect)) in strip.slots.iter().enumerate() {
+                assert!(screen.contains(rect.min) && screen.contains(rect.max));
+                assert!(
+                    strip.slots[..index]
+                        .iter()
+                        .all(|(_, other)| rect.intersect(*other).is_empty())
+                );
+                let tip = tooltip::bounds(*rect, size);
+                assert!(screen.contains(tip.min) && screen.contains(tip.max));
+                assert!(tip.height() > 0. && tip.width() > 0.);
+            }
+        }
+    }
+}
+
+#[test]
+fn outside_press_closes_command_management_and_owns_map_gesture() {
+    let mut w = World::new();
+    let mut hud = HudLayout::default();
+    hud.open_details(HudDetails::Assignment);
+    hud.rects.insert(
+        HudPanel::Assignment,
+        Rect::from_corners(Vec2::new(8., 140.), Vec2::new(388., 700.)),
+    );
+    w.insert_resource(hud);
+    w.init_resource::<tooltip::TooltipState>();
+    w.init_resource::<UiInputCapture>();
+    w.init_resource::<ButtonInput<KeyCode>>();
+    let mut mouse = ButtonInput::default();
+    mouse.press(MouseButton::Right);
+    w.insert_resource(mouse);
+    w.insert_resource(UiScale(1.));
+    let mut window = Window::default();
+    window.resolution.set(1280., 720.);
+    window.set_cursor_position(Some(Vec2::new(800., 360.)));
+    w.spawn((window, PrimaryWindow));
+    w.run_system_once(tooltip::dismiss).unwrap();
+    assert!(w.resource::<HudLayout>().browser_pane);
+    assert!(w.resource::<UiInputCapture>().blocks_map_pointer());
+}
+
+#[test]
+fn inspecting_a_notification_keeps_its_condition_and_country_context() {
+    use ech_sim::FactionId;
+    let (mut sim, _) =
+        crate::session::load_scenario(crate::session::Scenario::PersonnelCommand).unwrap();
+    let before = sim.state().clone();
+    let mut notifications = Notifications::default();
+    assert!(notifications.refresh(&sim));
+    let a = sim.strategic_country().unwrap();
+    assert_eq!(notifications.stamp.unwrap().0, a);
+    let n = notifications
+        .get(NotificationKind::IndependentCommands)
+        .unwrap();
+    assert_eq!(n.count, sim.state().independent_commands(a).len());
+    let mut hud = HudLayout::default();
+    hud.open_details(INDEPENDENT.destination);
+    hud.open_browser();
+    assert!(!notifications.refresh(&sim));
+    assert!(
+        notifications
+            .get(NotificationKind::IndependentCommands)
+            .is_some()
+    );
+    sim.set_player_faction(FactionId::SideB);
+    assert!(notifications.refresh(&sim));
+    assert_ne!(notifications.stamp.unwrap().0, a);
+    assert_eq!(&before, sim.state());
+}
+
+#[test]
+fn resource_keyboard_focus_shows_exact_value_and_activates_the_country_dock() {
+    let (sim, _) =
+        crate::session::load_scenario(crate::session::Scenario::NationalResources).unwrap();
+    let original = sim.state().clone();
+    let mut w = World::new();
+    w.insert_resource(sim);
+    w.init_resource::<HudLayout>();
+    w.init_resource::<OperationalUiTheme>();
+    w.init_resource::<Notifications>();
+    w.init_resource::<NationalToolbar>();
+    w.init_resource::<tooltip::TooltipState>();
+    w.init_resource::<UiInputCapture>();
+    w.init_resource::<ButtonInput<MouseButton>>();
+    w.init_resource::<ButtonInput<KeyCode>>();
+    w.init_resource::<Time>();
+    w.init_resource::<AccumulatedMouseScroll>();
+    w.insert_resource(UiScale(1.));
+    w.spawn((Window::default(), PrimaryWindow));
+    super::super::refresh_layout(&mut w);
+    w.run_system_once(tooltip::setup).unwrap();
+    w.run_system_once(refresh).unwrap();
+    let id = w
+        .spawn((
+            Button,
+            StrategicControl::Resource(ResourceKind::Manpower),
+            HudAction::Details(HudDetails::Personnel),
+            ComputedNode {
+                size: Vec2::new(108., 28.),
+                ..default()
+            },
+            UiGlobalTransform::from_xy(600., 15.),
+            InheritedVisibility::VISIBLE,
+            UiButtonEnabled(true),
+        ))
+        .id();
+    w.resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Tab);
+    w.run_system_once(crate::ui_theme::route_ui_input).unwrap();
+    w.run_system_once(tooltip::update).unwrap();
+    assert_eq!(w.resource::<UiInputCapture>().focused_button(), Some(id));
+    assert_eq!(
+        *w.query_filtered::<&Visibility, With<tooltip::Tooltip>>()
+            .single(&w)
+            .unwrap(),
+        Visibility::Visible
+    );
+    assert!(
+        w.query_filtered::<&Text, With<tooltip::TooltipText>>()
+            .single(&w)
+            .unwrap()
+            .contains("Raw manpower  40")
+    );
+    w.resource_mut::<ButtonInput<KeyCode>>().reset_all();
+    w.resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::Enter);
+    w.run_system_once(crate::ui_theme::route_ui_input).unwrap();
+    w.run_system_once(tooltip::dismiss).unwrap();
+    super::super::handle_actions(&mut w);
+    assert_eq!(w.resource::<HudLayout>().details(), HudDetails::Personnel);
+    w.run_system_once(tooltip::update).unwrap();
+    assert_eq!(
+        *w.query_filtered::<&Visibility, With<tooltip::Tooltip>>()
+            .single(&w)
+            .unwrap(),
+        Visibility::Hidden
+    );
+    assert_eq!(w.resource::<SimulationResource>().state(), &original);
+}

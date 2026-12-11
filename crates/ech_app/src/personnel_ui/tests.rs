@@ -320,10 +320,6 @@ fn sandbox_actor_switch_clears_previous_assignment_search_and_all_personnel_ui_s
             .iter(&world)
             .any(|(label, text)| matches!(label.0, LabelKind::Command) && !text.0.is_empty())
     );
-    world.spawn((
-        TopLabel(HudDetails::Assignment),
-        Text::new("HQ 1 | blocked 0"),
-    ));
     world.spawn((PersonnelTarget, Text::new("Previous Side A unit staffing")));
     let tooltip = world
         .spawn((
@@ -359,7 +355,7 @@ fn sandbox_actor_switch_clears_previous_assignment_search_and_all_personnel_ui_s
     assert_eq!(world.resource::<PersonnelUi>(), &PersonnelUi::default());
     assert!(
         world
-            .query_filtered::<&Text, Or<(With<Label>, With<TopLabel>, With<PersonnelTarget>)>>()
+            .query_filtered::<&Text, Or<(With<Label>, With<PersonnelTarget>)>>()
             .iter(&world)
             .all(|text| text.0.is_empty()),
         "Hidden retained panels must discard the previous side's details immediately"
@@ -449,4 +445,188 @@ fn command_portrait_uses_the_shared_replaceable_asset_handle() {
         .map(|(_, image)| image.image.id())
         .collect::<Vec<_>>();
     assert_eq!(images, vec![handle.id()]);
+}
+
+#[test]
+fn independent_commands_filters_marks_and_selects_a_whole_formation_without_orders() {
+    let mut world = fixture();
+    let before = world.resource::<SimulationResource>().state().clone();
+    show(&mut world, HudDetails::Assignment);
+    click(&mut world, |action| *action == Action::Echelon);
+    click(&mut world, |action| *action == Action::Status);
+    update(&mut world);
+    let id = FormationId::new(140);
+    let ui = world.resource::<PersonnelUi>();
+    assert_eq!(ui.filter.echelon, Some(FormationKind::Division));
+    assert_eq!(assignment::candidate(ui, 0), Some(id));
+    let row = world
+        .query::<(&Label, &Text)>()
+        .iter(&world)
+        .find_map(|(label, text)| matches!(label.0, LabelKind::Row(0)).then_some(text.as_str()))
+        .unwrap();
+    assert!(
+        row.contains("XX")
+            && row.contains("9 Battalions")
+            && row.contains("Available for assignment"),
+        "{row}"
+    );
+    click(&mut world, |action| *action == Action::Mark(0));
+    update(&mut world);
+    click(&mut world, |action| *action == Action::UseMarked);
+    assert_eq!(world.resource::<FormationSelection>().selected(), Some(id));
+    assert!(world.resource::<MapSelection>().units().is_empty());
+    assert_eq!(
+        world.resource::<HudLayout>().details(),
+        HudDetails::Selection
+    );
+    crate::hud::refresh_layout(&mut world);
+    show(&mut world, HudDetails::Assignment);
+    assert!(world.resource::<HudLayout>().visible(HudPanel::Assignment));
+    click(&mut world, |action| *action == Action::Status);
+    update(&mut world);
+    assert!(world.resource::<PersonnelUi>().candidates.is_empty());
+    click(&mut world, |action| *action == Action::Status);
+    update(&mut world);
+    world
+        .resource_mut::<MapSelection>()
+        .select_unit(UnitId::new(1001), FactionId::SideA, false);
+    click(&mut world, |action| *action == Action::Inspect(0));
+    assert_eq!(world.resource::<FormationSelection>().selected(), Some(id));
+    assert!(world.resource::<MapSelection>().units().is_empty());
+    assert_eq!(
+        world.resource::<InspectorState>().focus(),
+        crate::operational_ui::InspectorFocus::Formation
+    );
+    assert_eq!(world.resource::<SimulationResource>().state(), &before);
+    assert!(world.resource::<CommandQueue>().is_empty());
+}
+
+#[test]
+fn independent_command_assignment_updates_count_and_displays_stale_admission_reason() {
+    let mut world = fixture();
+    show(&mut world, HudDetails::Assignment);
+    let before = world.resource::<PersonnelUi>().ready + world.resource::<PersonnelUi>().blocked;
+    click(&mut world, |action| *action == Action::Choose(0));
+    update(&mut world);
+    let stale = {
+        let ui = world.resource::<PersonnelUi>();
+        GameCommand::AssignFormation {
+            issuing_faction: FactionId::SideA,
+            formation: ui.chosen.unwrap(),
+            parent: ui.parents[0],
+            expected_membership_revision: ui.stamp.as_ref().unwrap().membership_revision,
+        }
+    };
+    click(&mut world, |action| *action == Action::Parent(0));
+    world
+        .run_system_once(crate::clock::apply_queued_commands)
+        .unwrap();
+    update(&mut world);
+    let ui = world.resource::<PersonnelUi>();
+    assert_eq!(ui.ready + ui.blocked + 1, before);
+    assert!(ui.chosen.is_none() && ui.parents.is_empty());
+    assert!(ui.feedback.contains("now reports"));
+    let accepted = world.resource::<SimulationResource>().state().clone();
+    world.resource_mut::<CommandQueue>().push(stale);
+    world
+        .run_system_once(crate::clock::apply_queued_commands)
+        .unwrap();
+    update(&mut world);
+    assert!(
+        world
+            .resource::<PersonnelUi>()
+            .feedback
+            .contains(&ech_sim::CommandAssignmentRejection::StaleMembership.to_string())
+    );
+    assert_eq!(world.resource::<SimulationResource>().state(), &accepted);
+}
+
+#[test]
+fn explicit_scenario_without_an_actor_clears_private_accounts_and_rejects_stale_controls() {
+    let mut world = fixture_with(ech_sim::build_national_resources_demo);
+    show(&mut world, HudDetails::Personnel);
+    let authority = world.resource::<SimulationResource>().state().clone();
+    world.insert_resource(SimulationResource::new(authority.clone()));
+    update(&mut world);
+    for (label, text) in world.query::<(&Label, &Text)>().iter(&world) {
+        match label.0 {
+            LabelKind::Actor => assert_eq!(text.as_str(), "No controlled country"),
+            LabelKind::Summary | LabelKind::Replacement | LabelKind::Auto => {
+                assert!(text.0.is_empty())
+            }
+            _ => (),
+        }
+    }
+    let convert = world
+        .query::<(Entity, &Action, &UiButtonEnabled)>()
+        .iter(&world)
+        .find_map(|(e, a, enabled)| {
+            matches!(a, Action::Convert(PersonnelCategory::Regular)).then_some((e, enabled.0))
+        })
+        .unwrap();
+    assert!(!convert.1);
+    world
+        .entity_mut(convert.0)
+        .insert((Interaction::Pressed, UiButtonEnabled(true)));
+    interact(&mut world);
+    assert!(world.resource::<CommandQueue>().is_empty());
+    assert_eq!(world.resource::<SimulationResource>().state(), &authority);
+    world
+        .resource_mut::<SimulationResource>()
+        .set_player_faction(FactionId::SideB);
+    update(&mut world);
+    assert!(
+        world
+            .query::<(&Label, &Text)>()
+            .iter(&world)
+            .any(|(label, text)| matches!(label.0, LabelKind::Summary)
+                && text.contains("Raw manpower 75"))
+    );
+}
+
+#[test]
+fn staffing_tooltip_clears_immediately_on_selecting_a_foreign_unit_or_losing_authority() {
+    let mut world = fixture_with(ech_sim::build_national_resources_demo);
+    world.init_resource::<Time>();
+    world.resource_mut::<OperationalUiTheme>().tooltip_delay = std::time::Duration::ZERO;
+    world
+        .query::<&mut Window>()
+        .single_mut(&mut world)
+        .unwrap()
+        .set_cursor_position(Some(Vec2::new(100., 100.)));
+    world.run_system_once(tooltips::setup).unwrap();
+    world.spawn((
+        PersonnelTarget,
+        Interaction::Hovered,
+        InheritedVisibility::VISIBLE,
+    ));
+    let tooltip = world
+        .query_filtered::<Entity, With<tooltips::Tooltip>>()
+        .single(&world)
+        .unwrap();
+    for (id, faction, visible) in [
+        (1001, FactionId::SideA, true),
+        (2001, FactionId::SideB, false),
+        (1001, FactionId::SideA, true),
+    ] {
+        world
+            .resource_mut::<MapSelection>()
+            .select_unit(UnitId::new(id), faction, false);
+        show(&mut world, HudDetails::Selection);
+        assert!(world.resource::<HudLayout>().visible(HudPanel::Inspector));
+        world.run_system_once(tooltips::update).unwrap();
+        let text = &world.get::<Text>(tooltip).unwrap().0;
+        if visible {
+            assert!(text.contains("Regular 480/800"), "{text}");
+            assert_eq!(world.get::<Visibility>(tooltip), Some(&Visibility::Visible));
+        } else {
+            assert!(text.is_empty(), "{text}");
+            assert_eq!(world.get::<Visibility>(tooltip), Some(&Visibility::Hidden));
+        }
+    }
+    let authority = world.resource::<SimulationResource>().state().clone();
+    world.insert_resource(SimulationResource::new(authority));
+    world.run_system_once(tooltips::update).unwrap();
+    assert!(world.get::<Text>(tooltip).unwrap().0.is_empty());
+    assert_eq!(world.get::<Visibility>(tooltip), Some(&Visibility::Hidden));
 }

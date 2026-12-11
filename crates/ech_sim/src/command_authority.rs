@@ -22,7 +22,13 @@ impl GameCommand {
     /// for a physical HQ's staffing or supply. Explicit country sessions bind a host actor.
     pub fn requires_country_authority(&self) -> bool {
         self.personnel_side().is_some()
-            || matches!(self, Self::CreateCorps { .. } | Self::FormArmy { .. })
+            || matches!(
+                self,
+                Self::CreateCorps { .. }
+                    | Self::FormArmy { .. }
+                    | Self::AssignFormation { .. }
+                    | Self::KeepFormationIndependent { .. }
+            )
     }
 
     /// Tactical side asserted by a resource command, for routing and validation.
@@ -70,6 +76,27 @@ impl GameState {
                     }
                     _ => true,
                 };
+        }
+        match command {
+            GameCommand::AssignFormation {
+                issuing_faction,
+                formation,
+                parent,
+                ..
+            } => {
+                return country.faction == *issuing_faction
+                    && self.command_formation_country(*formation) == Some(actor)
+                    && self.command_formation_country(*parent) == Some(actor);
+            }
+            GameCommand::KeepFormationIndependent {
+                issuing_faction,
+                formation,
+                ..
+            } => {
+                return country.faction == *issuing_faction
+                    && self.command_formation_country(*formation) == Some(actor);
+            }
+            _ => {}
         }
         if let GameCommand::CreateCorps {
             issuing_faction,

@@ -126,7 +126,7 @@ fn route(world: &mut World) {
             world
                 .resource_mut::<HudLayout>()
                 .open_details(HudDetails::Selection);
-            locate(world, FormationId::new(110));
+            assignment::locate(world, FormationId::new(110));
             baseline(world);
         }
         60 => {
@@ -237,16 +237,6 @@ fn route(world: &mut World) {
             capture(world, "06-eligible-parents-1920");
             press(world, |a| matches!(a, Action::Parent(0)));
         }
-        300 => {
-            for (panel, mut scroll) in world
-                .query::<(&HudPanel, &mut ScrollPosition)>()
-                .iter_mut(world)
-            {
-                if *panel == HudPanel::Assignment {
-                    scroll.y = 10_000.;
-                }
-            }
-        }
         340 => {
             assert!(
                 !world
@@ -338,16 +328,13 @@ fn route(world: &mut World) {
                 world.resource::<PersonnelUi>().candidates,
                 vec![(FormationId::new(240), true)]
             );
-            let b_label = if scenario == Some(Scenario::NationalResources) {
-                "B: Country"
-            } else {
-                "B: Personnel"
-            };
-            assert!(
+            assert_eq!(
+                world.resource::<SimulationResource>().controlled_country(),
                 world
-                    .query::<(&TopLabel, &Text)>()
-                    .iter(world)
-                    .any(|(label, text)| label.0 == HudDetails::Personnel && text.0 == b_label)
+                    .resource::<SimulationResource>()
+                    .state()
+                    .unique_country_for_faction(FactionId::SideB)
+                    .unwrap()
             );
             capture(world, "11-reloaded-side-b");
             Some(8)

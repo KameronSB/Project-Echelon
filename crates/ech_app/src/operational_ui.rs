@@ -178,7 +178,7 @@ impl FormationSelection {
     }
 }
 
-fn formation_is_command_candidate(record: &ech_sim::FormationRecord) -> bool {
+pub(crate) fn formation_is_command_candidate(record: &ech_sim::FormationRecord) -> bool {
     formation_is_corps_subordinate_candidate(record)
         || (record.kind() == FormationKind::ArmyCorps
             && record.is_active()

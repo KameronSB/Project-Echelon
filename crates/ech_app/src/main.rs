@@ -46,6 +46,7 @@ mod scenario_catalogue;
 mod selection;
 mod session;
 mod simulation;
+mod strategic_resources;
 mod supply;
 mod supply_probe;
 mod supply_view;

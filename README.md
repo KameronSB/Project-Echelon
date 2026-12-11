@@ -49,9 +49,12 @@ labelled sandbox controls permit side switching. See the
 [personnel and command guide](docs/personnel-command-usability-v1.md) for rules,
 compatibility, the playtest route and verification status.
 
-The persistent **HQ** control shows ready and blocked independent headquarters
-for the controlled faction and opens their assignment list. This sandbox has
-82 physical units; the standard starting roster remains 78.
+The strategic strip shows the controlled country, available manpower, deployed
+personnel, national supply and factory capacity. Hover a counter or focus it
+with Tab for exact figures. Click it or press Enter to open the country panel.
+**Independent Commands** opens a searchable list of operational roots with
+their actual battalion counts, legal superiors and reasons for blocked
+assignments. The personnel sandbox has 82 physical units and Free Play has 78.
 
 To build and open the new **Battle Groups and Supply - Guided Sandbox**, run
 `.\tools\launch_battle_groups_supply.ps1`.

@@ -1951,6 +1951,21 @@ fn update_toolbar_nodes(
     }
 }
 
+/// Run the ordinary toolbar handler for an opt-in rendered acceptance probe.
+pub(crate) fn press_rendered_hierarchy_button(world: &mut World, entity: Entity) {
+    use bevy::ecs::system::RunSystemOnce;
+    assert!(crate::hud_probe::rendered_entity(world, entity));
+    assert_eq!(
+        world.get::<ToolbarAction>(entity),
+        Some(&ToolbarAction::CreateCorps)
+    );
+    world.entity_mut(entity).insert(Interaction::Pressed);
+    world
+        .run_system_once(handle_toolbar_buttons)
+        .expect("toolbar admission");
+    world.entity_mut(entity).insert(Interaction::None);
+}
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn handle_toolbar_buttons(
     interactions: Query<(&Interaction, &ToolbarAction, &ToolbarButtonState), Changed<Interaction>>,

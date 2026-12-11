@@ -206,10 +206,13 @@ fn build_staffed_sandbox(
         (FactionId::SideA, [112, 115]),
         (FactionId::SideB, [212, 215]),
     ] {
+        let country = state
+            .unique_country_for_faction(faction)
+            .ok_or_else(|| format!("personnel sandbox has no unique country for side {faction}"))?;
         for id in formations {
             let result = state
-                .apply_faction_command(
-                    faction,
+                .apply_country_command(
+                    country,
                     &GameCommand::KeepFormationIndependent {
                         issuing_faction: faction,
                         formation: FormationId::new(id),
@@ -217,7 +220,12 @@ fn build_staffed_sandbox(
                     },
                 )
                 .map_err(|error| format!("personnel sandbox independence authority: {error:?}"))?;
-            if !matches!(result, CommandResult::CommandAssignment(_)) {
+            if !matches!(
+                result,
+                CommandResult::CommandAssignment(
+                    crate::CommandAssignmentResult::IndependenceRetained { keep: true, .. }
+                )
+            ) {
                 return Err(format!("personnel sandbox independence: {result:?}"));
             }
         }

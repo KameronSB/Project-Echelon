@@ -122,6 +122,20 @@ impl SimulationResource {
             .unwrap_or(CountryId::legacy(FactionId::SideA))
     }
 
+    /// Explicit national accounts require the session's trusted player country.
+    /// Older open sandboxes have one default account per tactical side.
+    pub(crate) fn strategic_country(&self) -> Option<CountryId> {
+        let country = self.player_country.or_else(|| {
+            (!self.state.uses_explicit_countries()).then_some(CountryId::legacy(FactionId::SideA))
+        })?;
+        self.state.country(country).map(|_| country)
+    }
+
+    pub(crate) fn can_inspect_unit_personnel(&self, unit: UnitId) -> bool {
+        self.strategic_country()
+            .is_some_and(|owner| self.state.unit_country(unit) == Some(owner))
+    }
+
     fn routes_to_country(&self, command: &GameCommand) -> bool {
         self.state.uses_explicit_countries() && command.requires_country_authority()
     }

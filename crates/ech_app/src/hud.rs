@@ -10,6 +10,8 @@ use std::{
     path::PathBuf,
     sync::{Mutex, mpsc},
 };
+mod strategic;
+use strategic::{StrategicControl, StripGeometry};
 
 #[derive(Component, Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) enum HudPanel {
@@ -72,6 +74,7 @@ type SelectionStamp = (
 #[derive(Resource)]
 pub(crate) struct HudLayout {
     rects: BTreeMap<HudPanel, Rect>,
+    strip: StripGeometry,
     details: HudDetails,
     dock_open: bool,
     dock_width: f32,
@@ -93,6 +96,7 @@ impl Default for HudLayout {
     fn default() -> Self {
         let mut result = Self {
             rects: BTreeMap::new(),
+            strip: StripGeometry::default(),
             details: HudDetails::Selection,
             dock_open: true,
             dock_width: 380.,
@@ -219,6 +223,7 @@ mod tests;
 pub(crate) struct PlayerHudPlugin;
 impl Plugin for PlayerHudPlugin {
     fn build(&self, app: &mut App) {
+        strategic::install(app);
         app.init_resource::<HudLayout>()
             .init_resource::<PreferenceWriter>()
             .init_resource::<HudTextCache>()
@@ -242,7 +247,7 @@ impl Plugin for PlayerHudPlugin {
                 (
                     refresh_layout,
                     update_text,
-                    scroll_panels,
+                    scroll_panels.run_if(strategic::scroll_outside_tooltip),
                     write_preferences,
                 )
                     .chain()
@@ -276,14 +281,13 @@ struct DeveloperDetailButton;
 struct ObjectiveStatus;
 #[derive(Component)]
 struct LocateMissionObjective;
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 enum TopControl {
     View,
     Tint,
     Objectives,
     Supply,
-    Personnel,
-    Assignment,
+    Strategic(StrategicControl),
 }
 #[derive(Component)]
 struct SupplyButtonText;
@@ -473,6 +477,7 @@ fn root_node() -> Node {
 fn setup(
     mut commands: Commands,
     theme: Res<OperationalUiTheme>,
+    browser_font: Option<Res<crate::oob_panel::BrowserFont>>,
     mut hud: ResMut<HudLayout>,
     mut text_cache: ResMut<HudTextCache>,
     mut warnings: ResMut<HudWarnings>,
@@ -504,36 +509,7 @@ fn setup(
         .with_children(|parent| {
             button(parent, "Command", HudAction::Dock, 8., 6., 82., &theme);
             button(parent, "Menu", HudAction::Menu, 8., 36., 82., &theme);
-            for (label, detail, marker) in [
-                ("Personnel", HudDetails::Personnel, TopControl::Personnel),
-                ("HQ 0", HudDetails::Assignment, TopControl::Assignment),
-            ] {
-                parent
-                    .spawn((
-                        Button,
-                        HudAction::Details(detail),
-                        marker,
-                        crate::ui_theme::UiButtonEnabled(true),
-                        crate::ui_theme::UiPointerSurface,
-                        Node {
-                            position_type: PositionType::Absolute,
-                            height: px(28.),
-                            align_items: AlignItems::Center,
-                            justify_content: JustifyContent::Center,
-                            ..default()
-                        },
-                        BackgroundColor(theme.button_normal),
-                    ))
-                    .with_child((
-                        crate::personnel_ui::TopLabel(detail),
-                        Text::new(label),
-                        TextFont {
-                            font_size: FontSize::Px(13.),
-                            ..default()
-                        },
-                        TextColor(theme.text),
-                    ));
-            }
+            strategic::spawn_controls(parent, &theme, browser_font.as_deref());
             for (label, action, marker) in [
                 (
                     "View: Auto",
@@ -1034,13 +1010,8 @@ pub(crate) fn refresh_layout(world: &mut World) {
     if !playing {
         return;
     }
-    let strip_height = if size.x < 900. {
-        128.
-    } else if size.x < 1240. {
-        96.
-    } else {
-        68.
-    };
+    hud.strip.resize(size.x);
+    let strip_height = hud.strip.height();
     let width = hud.dock_width.min((size.x - 32.).max(280.));
     hud.narrow = size.y < 940. || size.x < 1240.;
     hud.rects.insert(
@@ -1109,8 +1080,8 @@ pub(crate) fn refresh_layout(world: &mut World) {
     {
         0.
     } else {
-        // Keep the first command row inside the scrolling root's border clip.
-        112.
+        // Both faces scroll. Reserve a visible inspector row on short, scaled windows.
+        (bottom - body_top - 40.).clamp(28., 112.)
     };
     let content_bottom = bottom - toolbar_height;
     if toolbar_height > 0. {
@@ -1219,36 +1190,11 @@ fn apply_layout(
     mut roots: Query<(&HudPanel, &mut Node, &mut Visibility), Without<TopControl>>,
     mut controls: Query<(&TopControl, &mut Node), Without<HudPanel>>,
 ) {
-    let width = hud.rect(HudPanel::Strip).map_or(1920., |r| r.width());
     for (role, mut node) in &mut controls {
-        let (left, top, control_width) = if width < 900. {
-            match role {
-                TopControl::View => (8., 68., 160.),
-                TopControl::Tint => (172., 68., 156.),
-                TopControl::Supply => (490., 36., 124.),
-                TopControl::Objectives => (332., 68., (width - 340.).max(120.)),
-                TopControl::Personnel => (8., 100., 138.),
-                TopControl::Assignment => (150., 100., 160.),
-            }
-        } else if width < 1240. {
-            match role {
-                TopControl::View => (490., 4., 160.),
-                TopControl::Tint => (654., 4., 156.),
-                TopControl::Objectives => (490., 36., 240.),
-                TopControl::Supply => (734., 36., 124.),
-                TopControl::Personnel => (490., 68., 138.),
-                TopControl::Assignment => (632., 68., 160.),
-            }
-        } else {
-            match role {
-                TopControl::View => (490., 4., 180.),
-                TopControl::Tint => (674., 4., 160.),
-                TopControl::Supply => (838., 4., 124.),
-                TopControl::Objectives => (966., 4., 240.),
-                TopControl::Personnel => (490., 36., 138.),
-                TopControl::Assignment => (632., 36., 160.),
-            }
+        let Some(rect) = hud.strip.rect(*role) else {
+            continue;
         };
+        let (left, top, control_width) = (rect.min.x, rect.min.y, rect.width());
         if (node.left, node.top, node.width) != (px(left), px(top), px(control_width)) {
             node.left = px(left);
             node.top = px(top);
@@ -1299,9 +1245,15 @@ pub(crate) fn handle_actions(world: &mut World) {
         return;
     }
     let actions = world
-        .query_filtered::<(&Interaction, &HudAction), Changed<Interaction>>()
+        .query_filtered::<(
+            &Interaction,
+            &HudAction,
+            Option<&crate::ui_theme::UiButtonEnabled>,
+        ), Changed<Interaction>>()
         .iter(world)
-        .filter_map(|(i, a)| (*i == Interaction::Pressed).then_some(*a))
+        .filter_map(|(i, a, enabled)| {
+            (*i == Interaction::Pressed && enabled.is_none_or(|enabled| enabled.0)).then_some(*a)
+        })
         .collect::<Vec<_>>();
     let keyboard = world.resource::<ButtonInput<KeyCode>>();
     let toggle_developer = keyboard.just_pressed(KeyCode::F3)
@@ -1358,7 +1310,10 @@ pub(crate) fn handle_actions(world: &mut World) {
                     hud.browser_pane = true;
                     hud.dock_open = true;
                 }
-                HudAction::Details(d) => hud.open_details(d),
+                HudAction::Details(d) => {
+                    hud.open_details(d);
+                    hud.menu_open = false;
+                }
                 HudAction::Mission if playable && hud.draft => hud.mission_peek = !hud.mission_peek,
                 HudAction::Mission if playable => hud.open_details(HudDetails::Mission),
                 HudAction::Mission => hud.open_details(HudDetails::Objective),

@@ -1,0 +1,305 @@
+//! Client-local counter models for the national accounts of the controlled country.
+use crate::{hud::HudDetails, simulation::SimulationResource};
+use bevy::prelude::Resource;
+use ech_sim::{CountryId, FactionId, PersonnelPools, PersonnelSummary};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub(crate) enum ResourceKind {
+    Country,
+    Manpower,
+    Deployed,
+    Supply,
+    Civilian,
+    Military,
+}
+
+impl ResourceKind {
+    pub(crate) const ALL: [Self; 6] = [
+        Self::Country,
+        Self::Manpower,
+        Self::Deployed,
+        Self::Supply,
+        Self::Civilian,
+        Self::Military,
+    ];
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Country => "Country",
+            Self::Manpower => "Manpower",
+            Self::Deployed => "Deployed",
+            Self::Supply => "Supply",
+            Self::Civilian => "Civilian",
+            Self::Military => "Military",
+        }
+    }
+
+    pub(crate) const fn destination(self) -> HudDetails {
+        // The country and conversion dock also owns the stockpile and factory readouts.
+        HudDetails::Personnel
+    }
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) struct ResourceCounter {
+    pub(crate) value: String,
+    pub(crate) tooltip: String,
+    pub(crate) status: Option<&'static str>,
+}
+
+impl ResourceCounter {
+    fn quantity(number: u64, tooltip: String) -> Self {
+        Self {
+            value: compact(number),
+            tooltip,
+            status: None,
+        }
+    }
+
+    fn inactive(reason: &str) -> Self {
+        Self {
+            value: "—".into(),
+            tooltip: reason.into(),
+            status: Some("Inactive"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct PersonnelAccount {
+    pools: PersonnelPools,
+    staffing: PersonnelSummary,
+    losses: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Distribution {
+    cycle: u64,
+    delivered: u64,
+}
+
+impl Distribution {
+    fn since(self, previous: Self) -> Option<(u64, u64)> {
+        let cycles = self.cycle.checked_sub(previous.cycle)?;
+        (cycles > 0).then_some((cycles, self.delivered.checked_sub(previous.delivered)?))
+    }
+}
+
+/// A bounded, disposable cache. All personnel reads use the simulation's indexed rollups.
+/// Switching countries or restoring a session starts a fresh delivery observation.
+#[derive(Default, Resource)]
+pub(crate) struct NationalToolbar {
+    owner: Option<CountryId>,
+    faction: Option<FactionId>,
+    personnel_revision: Option<u64>,
+    personnel: Option<PersonnelAccount>,
+    distribution: Option<Distribution>,
+    factories: Option<(u32, u32)>,
+    counters: BTreeMap<ResourceKind, ResourceCounter>,
+}
+
+impl NationalToolbar {
+    pub(crate) fn counter(&self, kind: ResourceKind) -> Option<&ResourceCounter> {
+        self.counters.get(&kind)
+    }
+
+    pub(crate) fn faction(&self) -> Option<FactionId> {
+        self.faction
+    }
+
+    /// Returns whether a counter changed. No UI entity or string is created for an unchanged account.
+    pub(crate) fn refresh(&mut self, simulation: &SimulationResource) -> bool {
+        let state = simulation.state();
+        let Some((owner, country)) = simulation
+            .strategic_country()
+            .and_then(|id| Some((id, state.country(id)?)))
+        else {
+            let changed = self.owner.is_some();
+            if changed {
+                *self = Self::default();
+            }
+            return changed;
+        };
+
+        let switched = self.owner != Some(owner);
+        if switched {
+            *self = Self {
+                owner: Some(owner),
+                faction: Some(country.faction),
+                ..Self::default()
+            };
+            self.counters.insert(ResourceKind::Country, ResourceCounter {
+                value: country.name.clone(),
+                tooltip: format!("{}\nControlled country · {}\nOpen national accounts and personnel conversion.", country.name, country.short_label),
+                status: None,
+            });
+        }
+        let mut changed = switched;
+        if self.personnel_revision != Some(state.personnel_revision()) {
+            self.personnel_revision = Some(state.personnel_revision());
+            let account = state
+                .country_personnel_pools(owner)
+                .map(|pools| PersonnelAccount {
+                    pools,
+                    staffing: state.country_personnel_summary(owner),
+                    losses: state.country_personnel_losses(owner),
+                });
+            if switched || account != self.personnel {
+                let (manpower, deployed) = personnel_counters(account);
+                self.counters.insert(ResourceKind::Manpower, manpower);
+                self.counters.insert(ResourceKind::Deployed, deployed);
+                self.personnel = account;
+                changed = true;
+            }
+        }
+
+        if state.national_supply_enabled() {
+            let current = Distribution {
+                cycle: state.supply_state().completed_cycles(),
+                delivered: country.delivered_supply(),
+            };
+            if self.distribution != Some(current) {
+                let recent = self
+                    .distribution
+                    .and_then(|previous| current.since(previous));
+                self.counters.insert(
+                    ResourceKind::Supply,
+                    supply_counter(country.national_supply, current, recent),
+                );
+                self.distribution = Some(current);
+                changed = true;
+            }
+        } else if switched {
+            self.counters.insert(ResourceKind::Supply, ResourceCounter::inactive(
+                "National supply backing is disabled in this scenario. Unit-held supply is accounted for locally."
+            ));
+        }
+
+        let capacities = (country.civilian_factories, country.military_factories);
+        if self.factories != Some(capacities) {
+            let tooltip = format!(
+                "Factory capacity\nCivilian factories  {}\nMilitary factories  {}\n\nCapacity is inactive. Production and factory assignment are unavailable.",
+                exact(u64::from(capacities.0)),
+                exact(u64::from(capacities.1))
+            );
+            self.counters.insert(
+                ResourceKind::Civilian,
+                ResourceCounter::quantity(u64::from(capacities.0), tooltip.clone()),
+            );
+            self.counters.insert(
+                ResourceKind::Military,
+                ResourceCounter::quantity(u64::from(capacities.1), tooltip),
+            );
+            self.factories = Some(capacities);
+            changed = true;
+        }
+        changed
+    }
+}
+
+fn personnel_counters(account: Option<PersonnelAccount>) -> (ResourceCounter, ResourceCounter) {
+    let Some(account) = account else {
+        let reason = "Personnel accounting is disabled in this scenario.";
+        return (
+            ResourceCounter::inactive(reason),
+            ResourceCounter::inactive(reason),
+        );
+    };
+    let pools = account.pools;
+    let actual = account.staffing.actual;
+    let authorised = account.staffing.authorised;
+    let shortages = actual.deficit(authorised);
+    let losses = exact(account.losses);
+    let staffed = format!(
+        "Deployed personnel  {}\nRegulars  {}\nNCOs  {}\nOfficers  {}",
+        exact(actual.total()),
+        exact(u64::from(actual.regular)),
+        exact(u64::from(actual.ncos)),
+        exact(u64::from(actual.officers))
+    );
+    let staffing = format!(
+        "{staffed}\nIncludes physical HQ staff and named officers.\n\nAuthorised establishment  {}\nVacancies  {} regulars · {} NCOs · {} officers\n\nRecorded personnel losses  {losses}",
+        exact(authorised.total()),
+        exact(u64::from(shortages.regular)),
+        exact(u64::from(shortages.ncos)),
+        exact(u64::from(shortages.officers))
+    );
+    let deployed = ResourceCounter::quantity(actual.total(), staffing);
+    let manpower = if let Some(available) = pools.checked_total() {
+        let breakdown = format!(
+            "Unassigned manpower  {}\nRaw manpower  {}\nRegular reserve  {}\nNCO reserve  {}\nOfficer reserve  {}\n\n{staffed}\nRecorded personnel losses  {losses}\n\nOpen personnel conversion.",
+            exact(available),
+            exact(pools.raw),
+            exact(pools.regular),
+            exact(pools.ncos),
+            exact(pools.officers)
+        );
+        ResourceCounter::quantity(available, breakdown)
+    } else {
+        ResourceCounter::inactive("The national manpower total exceeds the accounting limit.")
+    };
+    (manpower, deployed)
+}
+
+fn supply_counter(
+    stockpile: u64,
+    current: Distribution,
+    recent: Option<(u64, u64)>,
+) -> ResourceCounter {
+    let interval = match recent {
+        Some((1, delivered)) => format!("Distributed last supply cycle  {}", exact(delivered)),
+        Some((cycles, delivered)) => format!(
+            "Distributed over the last {} supply cycles  {}",
+            exact(cycles),
+            exact(delivered)
+        ),
+        None => "Recent distribution will appear after the next supply cycle.".into(),
+    };
+    let tooltip = format!(
+        "National stockpile  {} supply points\n{interval}\nDistributed since scenario start  {}\n\nDeliveries transfer points into unit-held stocks. Units consume their own stocks.",
+        exact(stockpile),
+        exact(current.delivered)
+    );
+    let mut counter = ResourceCounter::quantity(stockpile, tooltip);
+    counter.status = (stockpile == 0).then_some("Exhausted");
+    counter
+}
+
+fn exact(value: u64) -> String {
+    let digits = value.to_string();
+    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.bytes().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(char::from(digit));
+    }
+    grouped
+}
+
+/// Round to one decimal in integer arithmetic, carrying 999.95K into 1M.
+fn compact(value: u64) -> String {
+    if value < 1_000 {
+        return value.to_string();
+    }
+    let number = u128::from(value);
+    let mut divisor = 1_000;
+    for suffix in ["K", "M", "B", "T", "Qa", "Qi"] {
+        let tenths = (number * 10 + divisor / 2) / divisor;
+        if tenths < 10_000 {
+            let whole = tenths / 10;
+            let decimal = tenths % 10;
+            return if decimal == 0 {
+                format!("{whole}{suffix}")
+            } else {
+                format!("{whole}.{decimal}{suffix}")
+            };
+        }
+        divisor *= 1_000;
+    }
+    value.to_string()
+}
+
+#[cfg(test)]
+mod tests;

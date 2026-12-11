@@ -26,6 +26,217 @@ fn standard_fixture() -> GameState {
 }
 
 #[test]
+fn independent_commands_count_effective_roots_across_assignment_loss_and_restore() {
+    let mut game = standard_fixture();
+    game.enable_named_commanders(1).unwrap();
+    let side = FactionId::SideA;
+    let country = CountryId::legacy(side);
+    let division = FormationId::new(110);
+    let regiment = FormationId::new(112);
+    let summary = |state: &GameState, formation| {
+        state
+            .independent_commands(country)
+            .iter()
+            .find(|row| row.formation == formation)
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(game.independent_commands(country).len(), 5);
+    assert_eq!(summary(&game, division).battalions, 9);
+    assert!(game.can_keep_independent(country, division));
+    assert_eq!(
+        summary(&game, division).blocked,
+        Some(AssignmentRejection::NoLegalSuperior)
+    );
+    assert_eq!(summary(&game, regiment).battalions, 3);
+    assert_eq!(summary(&game, regiment).blocked, None);
+    let revision = game.independent_commands_revision();
+    let result = game
+        .apply_country_command(
+            country,
+            &GameCommand::AssignFormation {
+                issuing_faction: side,
+                formation: regiment,
+                parent: division,
+                expected_membership_revision: game.operational_membership_revision(),
+            },
+        )
+        .unwrap();
+    assert!(matches!(
+        result,
+        CommandResult::CommandAssignment(CommandAssignmentResult::Assigned { .. })
+    ));
+    assert!(game.independent_commands_revision() > revision);
+    assert_eq!(game.independent_commands(country).len(), 4);
+    assert_eq!(summary(&game, division).battalions, 12);
+    assert!(game.oob.administrative_parent(regiment).is_none());
+    game.defeat_unit(UnitId::new(1001));
+    assert_eq!(summary(&game, division).battalions, 11);
+    assert_eq!(
+        game.independent_commands(CountryId::legacy(FactionId::SideB))
+            .len(),
+        5
+    );
+    let restored = crate::FrozenSimulation::capture(&game)
+        .unwrap()
+        .restore(game.map().clone())
+        .unwrap();
+    assert_eq!(
+        restored.independent_commands(country),
+        game.independent_commands(country)
+    );
+    assert_eq!(restored, game);
+}
+
+#[test]
+fn independent_commands_future_cycle_blocks_the_preview_and_submission() {
+    let mut game = fixture();
+    let side = FactionId::SideA;
+    let owner = CountryId::legacy(side);
+    let child = FormationId::new(140);
+    let parent = FormationId::new(102);
+    let mut oob = game.oob.definition().clone();
+    oob.operational_assignments.push(OperationalAssignment {
+        assignment_id: 998,
+        assignee: parent,
+        operational_parent: child,
+        effective_tick: SimTick::new(10),
+        expiry_tick: Some(SimTick::new(12)),
+        sequence: 998,
+    });
+    game.install_order_of_battle(oob).unwrap();
+    assert!(!game.country_command_parents(owner, child).contains(&parent));
+    let row = game
+        .independent_commands(owner)
+        .iter()
+        .find(|row| row.formation == child)
+        .unwrap();
+    assert_eq!(row.blocked, Some(AssignmentRejection::Cycle));
+    let before = game.clone();
+    assert_eq!(
+        game.apply_country_command(
+            owner,
+            &GameCommand::AssignFormation {
+                issuing_faction: side,
+                formation: child,
+                parent,
+                expected_membership_revision: game.operational_membership_revision(),
+            }
+        ),
+        Ok(CommandResult::CommandAssignment(
+            CommandAssignmentResult::Rejected(AssignmentRejection::Cycle)
+        ))
+    );
+    assert_eq!(game, before);
+    game.advance_ticks(13);
+    assert!(game.country_command_parents(owner, child).contains(&parent));
+}
+
+#[test]
+fn independent_battalion_visibility_and_assignment_follow_its_existing_hq_requirement() {
+    let mut game = standard_fixture();
+    let side = FactionId::SideA;
+    let country = CountryId::legacy(side);
+    let unit = UnitId::new(1001);
+    let leaf = game.oob.battalion_formation_for_unit(unit).unwrap().id();
+    let mut oob = game.oob.definition().clone();
+    let index = oob
+        .formations
+        .iter()
+        .position(|node| node.id() == leaf)
+        .unwrap();
+    oob.formations[index] = FormationRecord::new(
+        leaf,
+        FormationKind::BattalionFormation,
+        side,
+        "Independent Battalion",
+        None,
+        999,
+        Some(unit),
+        None,
+        true,
+    )
+    .with_capabilities(FormationCapabilities::INDEPENDENTLY_COMMANDABLE);
+    game.install_order_of_battle(oob.clone()).unwrap();
+    game.enable_named_commanders(1).unwrap();
+    let row = game
+        .independent_commands(country)
+        .iter()
+        .find(|row| row.formation == leaf)
+        .unwrap();
+    assert_eq!(row.battalions, 1);
+    assert!(!game.can_keep_independent(country, leaf));
+    assert_eq!(
+        row.blocked,
+        Some(AssignmentRejection::NotIndependentHeadquarters)
+    );
+    assert!(game.country_command_parents(country, leaf).is_empty());
+    let mut lost = game.clone();
+    lost.defeat_unit(unit);
+    assert!(
+        !lost
+            .independent_commands(country)
+            .iter()
+            .any(|row| row.formation == leaf)
+    );
+    // An authored own HQ enables only the existing legal echelons.
+    let hq = UnitId::new(50000);
+    let coord = game
+        .map()
+        .iter()
+        .map(|cell| cell.coordinate())
+        .find(|coord| {
+            game.occupants_at(*coord).is_empty() && game.map().get(*coord).unwrap().is_traversable()
+        })
+        .unwrap();
+    game.insert_unit(Unit::new_with_role(
+        hq,
+        side,
+        "Battalion HQ",
+        coord,
+        MovementProfile::ProvisionalGround,
+        UnitRole::Headquarters,
+    ))
+    .unwrap();
+    oob.formations[index] = FormationRecord::new(
+        leaf,
+        FormationKind::BattalionFormation,
+        side,
+        "Independent Battalion",
+        None,
+        999,
+        Some(unit),
+        Some(hq),
+        true,
+    )
+    .with_capabilities(FormationCapabilities::INDEPENDENTLY_COMMANDABLE);
+    game.install_order_of_battle(oob).unwrap();
+    let parents = game.country_command_parents(country, leaf);
+    assert!(parents.contains(&FormationId::new(112)));
+    assert!(!parents.contains(&FormationId::new(110)));
+    assert!(matches!(
+        game.apply_country_command(
+            country,
+            &GameCommand::AssignFormation {
+                issuing_faction: side,
+                formation: leaf,
+                parent: FormationId::new(112),
+                expected_membership_revision: game.operational_membership_revision(),
+            }
+        ),
+        Ok(CommandResult::CommandAssignment(
+            CommandAssignmentResult::Assigned { .. }
+        ))
+    ));
+    assert!(
+        !game
+            .independent_commands(country)
+            .iter()
+            .any(|row| row.formation == leaf)
+    );
+}
+
+#[test]
 fn named_officers_are_deterministic_counted_people_with_scenario_ages() {
     let mut state = standard_fixture();
     let before_personnel = state.personnel.clone();

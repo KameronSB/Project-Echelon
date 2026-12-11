@@ -372,6 +372,10 @@ fn screenshot(world: &mut World, label: &str) {
         .resource::<Probe>()
         .directory
         .join(format!("{label}.ppm"));
+    save_screenshot(world, path);
+}
+
+pub(crate) fn save_screenshot(world: &mut World, path: std::path::PathBuf) {
     world
         .spawn(Screenshot::primary_window())
         .observe(move |event: On<ScreenshotCaptured>| {

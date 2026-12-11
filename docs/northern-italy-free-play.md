@@ -10,6 +10,20 @@ details** control shows the map, rules and saved scenario ID.
 
 ## Starting forces
 
+The upper-right counters follow the country selected in the Country panel.
+Hover or keyboard-focus Manpower to see raw manpower and each trained reserve.
+Deployed shows actual staffing, establishment and vacancies. The Supply counter
+shows national points distributed between observed supply cycles. Both factory
+counters open the country panel, where production capacity is listed as inactive.
+
+Open **Independent Commands** to filter by echelon or assignment status, or
+search by name. Select opens the inspector and Locate frames the command on the
+map. Manage lists its eligible superiors. Mark several commands and use the
+marked selection to reach the ordinary Create Corps or Form Army controls.
+Closing the panel keeps unresolved commands on the strip. An explicit Keep
+independent decision records intentional autonomy. Use Tab and Shift+Tab to move
+between visible buttons, Enter or Space to activate, and Escape to leave a panel.
+
 Each country fields three independent Infantry Divisions of nine battalions, one independent four-battalion Brigade and one independent three-battalion Regiment. Each of these five formations has one physical HQ. The 34 battalions and five HQs per side use the existing Northern Italy deployment, territorial split and administrative roster. Both sides start fully staffed. Named officers occupy existing officer slots.
 
 Select independently commandable formations to create a Corps or an Army. Operational assignments and temporary battle groups draw on the same physical units. A newly created physical HQ draws staffing from its country's reserves through the ordinary replacement system.

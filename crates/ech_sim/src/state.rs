@@ -1823,6 +1823,14 @@ impl GameState {
         }
         if actor.is_none() && self.countries.explicit {
             match command {
+                GameCommand::AssignFormation { .. }
+                | GameCommand::KeepFormationIndependent { .. } => {
+                    return CommandResult::CommandAssignment(
+                        crate::CommandAssignmentResult::Rejected(
+                            crate::CommandAssignmentRejection::CountryAuthorityRequired,
+                        ),
+                    );
+                }
                 GameCommand::CreateCorps { .. } => {
                     return CommandResult::CorpsCreation(CorpsCreationResult::Rejected(
                         CorpsCreationRejection::CountryAuthorityRequired,
@@ -7736,6 +7744,8 @@ impl GameState {
             self.headquarters_retry_regions.remove(&formation_id);
             self.headquarters_manual_preferences.remove(&formation_id);
             self.refresh_personnel_command_indexes();
+        } else {
+            self.note_independent_battalion_loss(unit_id);
         }
         if represented_before {
             self.note_manoeuvre_roster_change(unit_id);

@@ -80,6 +80,13 @@ pub struct CountryState {
     pub(crate) delivered_supply: u64,
 }
 
+impl CountryState {
+    /// National stock actually credited to units since the scenario began.
+    pub const fn delivered_supply(&self) -> u64 {
+        self.delivered_supply
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub(crate) struct CountryRegistry {
     pub(crate) explicit: bool,

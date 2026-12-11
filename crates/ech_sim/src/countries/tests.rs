@@ -209,6 +209,63 @@ fn third_country_restores_its_own_staffing_and_continues_on_a_shared_side() {
 }
 
 #[test]
+fn independent_commands_use_the_owning_country_even_for_allies_on_one_side() {
+    let mut game = state();
+    let (mut templates, mut setup) = inputs();
+    setup.national_supply = false;
+    setup.source_owners.clear();
+    let a = CountryId::new(1);
+    let allied = CountryId::new(71);
+    let side = FactionId::SideA;
+    let regiment = crate::FormationId::new(112);
+    let division = crate::FormationId::new(110);
+    let hq = game.oob().formation(regiment).unwrap().hq_unit().unwrap();
+    setup.unit_owners.push((hq, allied));
+    let mut third = setup.countries[0].clone();
+    third.id = allied;
+    setup.countries.push(third);
+    templates.push(CountryTemplate {
+        id: allied,
+        name: "Third country".into(),
+        short_label: "C".into(),
+    });
+    game.install_countries(&templates, &setup).unwrap();
+    game.enable_named_commanders(1).unwrap();
+    assert_eq!(game.independent_commands(a).len(), 4);
+    assert_eq!(game.independent_commands(allied).len(), 1);
+    assert_eq!(game.independent_commands(allied)[0].formation, regiment);
+    assert!(game.independent_commands(allied)[0].blocked.is_some());
+    assert!(game.country_command_parents(a, regiment).is_empty());
+    assert!(game.country_command_parents(allied, regiment).is_empty());
+    let assign = GameCommand::AssignFormation {
+        issuing_faction: side,
+        formation: regiment,
+        parent: division,
+        expected_membership_revision: game.operational_membership_revision(),
+    };
+    let prior = game.clone();
+    assert!(game.apply_country_command(a, &assign).is_err());
+    assert!(game.apply_country_command(allied, &assign).is_err());
+    assert!(game.apply_faction_command(side, &assign).is_err());
+    assert_eq!(
+        game.apply_command(&assign),
+        CommandResult::CommandAssignment(crate::CommandAssignmentResult::Rejected(
+            crate::CommandAssignmentRejection::CountryAuthorityRequired
+        ))
+    );
+    assert_eq!(game, prior);
+    let keep = GameCommand::KeepFormationIndependent {
+        issuing_faction: side,
+        formation: regiment,
+        keep: true,
+    };
+    assert!(game.apply_country_command(a, &keep).is_err());
+    game.apply_country_command(allied, &keep).unwrap();
+    assert!(game.independent_commands(allied).is_empty());
+    assert_eq!(game.independent_commands(a).len(), 4);
+}
+
+#[test]
 fn demo_resources_follow_units_through_assignment_exhaustion_and_encoded_resume() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../assets/scenarios/northern_italy");

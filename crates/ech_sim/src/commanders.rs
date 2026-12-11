@@ -6,7 +6,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{CalendarMoment, FactionId, FormationId, FormationKind, SimEpoch, UnitId};
+use crate::{CalendarMoment, CountryId, FactionId, FormationId, FormationKind, SimEpoch, UnitId};
 
 pub const OFFICER_PORTRAIT_PLACEHOLDER: &str = "portraits/officer-placeholder.png";
 pub const MAX_NAMED_OFFICER_RECORDS: usize = 524_288;
@@ -199,6 +199,21 @@ pub struct IndependentHqAlert {
     pub no_legal_parent: Vec<FormationId>,
 }
 
+/// One effective command root requiring the country's attention. Physical
+/// Battalions count once under their current commander, including a root leaf.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct IndependentCommandRow {
+    pub formation: FormationId,
+    pub battalions: usize,
+    pub blocked: Option<CommandAssignmentRejection>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct IndependentCommandRoster {
+    pub rows: Vec<IndependentCommandRow>,
+    pub ready: usize,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum CommandAssignmentRejection {
     FeatureDisabled,
@@ -216,6 +231,8 @@ pub enum CommandAssignmentRejection {
     BattleGroupConflict,
     InvalidHierarchy,
     IdentityExhausted,
+    NoLegalSuperior,
+    CountryAuthorityRequired,
 }
 impl fmt::Display for CommandAssignmentRejection {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -231,7 +248,7 @@ impl fmt::Display for CommandAssignmentRejection {
                 f.write_str("Command membership changed; refresh the assignment list")
             }
             Self::NotIndependentHeadquarters => {
-                f.write_str("Select a live independently commandable physical HQ")
+                f.write_str("Assignment requires an independently commandable formation with its own live HQ")
             }
             Self::UnavailableHeadquarters(id) => {
                 write!(f, "Formation {id} has no live physical HQ")
@@ -255,6 +272,8 @@ impl fmt::Display for CommandAssignmentRejection {
             Self::IdentityExhausted => {
                 f.write_str("No further stable assignment identities are available")
             }
+            Self::NoLegalSuperior => f.write_str("No live national HQ can command this echelon"),
+            Self::CountryAuthorityRequired => f.write_str("The owning country must issue this command"),
         }
     }
 }
@@ -364,9 +383,11 @@ pub(crate) struct CommandPersonnelIndexes {
     pub by_container: BTreeMap<UnitId, Vec<OfficerId>>,
     pub containers: BTreeMap<FormationId, UnitId>,
     pub container_formations: BTreeMap<UnitId, Vec<FormationId>>,
-    pub parent_candidates: BTreeMap<(FactionId, FormationKind), Vec<FormationId>>,
+    pub parent_candidates: BTreeMap<CountryId, BTreeMap<FormationKind, Vec<FormationId>>>,
+    pub full_parent_kinds: BTreeSet<(CountryId, FormationKind)>,
     pub parents: BTreeMap<FormationId, FormationId>,
     pub child_counts: BTreeMap<FormationId, usize>,
     pub future_assignments: BTreeSet<FormationId>,
-    pub alerts: BTreeMap<FactionId, IndependentHqAlert>,
+    pub independent: BTreeMap<CountryId, IndependentCommandRoster>,
+    pub independent_revision: u64,
 }

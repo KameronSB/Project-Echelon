@@ -2,8 +2,9 @@
 use super::*;
 use crate::{
     AppointmentRankPolicy, CommandAssignmentRejection as AssignmentRejection,
-    CommandAssignmentResult, CommandPersonnelState, IndependentHqAlert, MAX_NAMED_OFFICER_RECORDS,
-    OfficerBillet, OfficerBirthDate, OfficerId, OfficerRecord, OfficerStatus, OobStructuralPolicy,
+    CommandAssignmentResult, CommandPersonnelState, CountryId, IndependentCommandRow,
+    IndependentHqAlert, MAX_NAMED_OFFICER_RECORDS, OfficerBillet, OfficerBirthDate, OfficerId,
+    OfficerRecord, OfficerStatus, OobStructuralPolicy,
 };
 
 impl GameState {
@@ -110,7 +111,9 @@ impl GameState {
         if !self.command_personnel.enabled {
             return;
         }
+        let revision = self.independent_commands_revision().saturating_add(1);
         self.command_personnel.indexes = Default::default();
+        self.command_personnel.indexes.independent_revision = revision;
         let mut representatives = BTreeMap::<FormationId, UnitId>::new();
         let mut stack = self
             .oob
@@ -187,6 +190,11 @@ impl GameState {
                     .push(record.id);
             }
         }
+        self.refresh_independent_commands();
+    }
+
+    fn refresh_independent_commands(&mut self) {
+        let mut root_counts = BTreeMap::<FormationId, usize>::new();
         for record in self.oob.formations() {
             if let Some(parent) = self.oob.effective_parent(record.id(), self.clock.elapsed()) {
                 self.command_personnel
@@ -202,13 +210,24 @@ impl GameState {
             }
             if record.kind() != FormationKind::BattalionFormation
                 && self.command_hq_live(record.id())
+                && let Some(owner) = self.command_formation_country(record.id())
             {
                 self.command_personnel
                     .indexes
                     .parent_candidates
-                    .entry((record.faction(), record.kind()))
+                    .entry(owner)
+                    .or_default()
+                    .entry(record.kind())
                     .or_default()
                     .push(record.id());
+            }
+            if record
+                .unit()
+                .and_then(|id| self.unit(id))
+                .is_some_and(|unit| unit.role() == UnitRole::Battalion && unit.is_on_map())
+                && let Some(root) = self.active_command_root(record.id())
+            {
+                *root_counts.entry(root).or_default() += 1;
             }
         }
         self.command_personnel.indexes.future_assignments.extend(
@@ -221,19 +240,28 @@ impl GameState {
         );
         let policy = self.oob.definition().policy;
         let counts = &self.command_personnel.indexes.child_counts;
-        for ((_, kind), candidates) in &mut self.command_personnel.indexes.parent_candidates {
-            let max = command_attachment_capacity(*kind, policy);
-            candidates
-                .retain(|id| max.is_none_or(|limit| counts.get(id).copied().unwrap_or(0) < limit));
+        for (owner, kinds) in &mut self.command_personnel.indexes.parent_candidates {
+            for (kind, candidates) in kinds {
+                let Some(limit) = command_attachment_capacity(*kind, policy) else {
+                    continue;
+                };
+                let prior = candidates.len();
+                candidates.retain(|id| counts.get(id).copied().unwrap_or(0) < limit);
+                if candidates.len() < prior {
+                    self.command_personnel
+                        .indexes
+                        .full_parent_kinds
+                        .insert((*owner, *kind));
+                }
+            }
         }
-        // Root Army/ArmyGroup/Force commands are intentional. Other physical HQ
-        // roots are candidates unless the player deliberately retains autonomy.
+        // Intentional high command and explicitly retained autonomy need no action.
         let candidates = self
             .oob
             .formations()
             .filter(|record| {
                 record.capabilities().is_independently_commandable()
-                    && record.hq_unit().is_some()
+                    && record.is_active()
                     && !matches!(
                         record.kind(),
                         FormationKind::Force | FormationKind::ArmyGroup | FormationKind::Army
@@ -247,29 +275,82 @@ impl GameState {
                         .command_personnel
                         .retained_independent
                         .contains(&record.id())
-                    && self.command_hq_live(record.id())
+                    && if record.kind() == FormationKind::BattalionFormation {
+                        root_counts.contains_key(&record.id())
+                    } else if record.hq_unit().is_some() {
+                        self.command_hq_live(record.id())
+                    } else {
+                        root_counts.contains_key(&record.id()) || self.command_hq_live(record.id())
+                    }
             })
-            .map(|record| (record.faction(), record.id()))
+            .filter_map(|record| Some((self.command_formation_country(record.id())?, record.id())))
             .collect::<Vec<_>>();
-        for (faction, formation) in candidates {
-            let ready = self
-                .command_parent_candidates(faction, formation)
-                .any(|parent| {
-                    self.validate_command_assignment(faction, formation, parent, false)
-                        .is_ok()
-                });
-            let alert = self
+        for (country, formation) in candidates {
+            let blocked = self.independent_assignment_block(country, formation);
+            let roster = self
                 .command_personnel
                 .indexes
-                .alerts
-                .entry(faction)
+                .independent
+                .entry(country)
                 .or_default();
-            if ready {
-                alert.ready.push(formation);
-            } else {
-                alert.no_legal_parent.push(formation);
-            }
+            roster.ready += usize::from(blocked.is_none());
+            roster.rows.push(IndependentCommandRow {
+                formation,
+                battalions: root_counts.get(&formation).copied().unwrap_or(0),
+                blocked,
+            });
         }
+        for roster in self.command_personnel.indexes.independent.values_mut() {
+            roster.rows.sort_unstable_by_key(|row| row.formation);
+        }
+    }
+
+    fn active_command_root(&self, id: FormationId) -> Option<FormationId> {
+        let mut node = self.oob.formation(id)?;
+        while node.is_active() {
+            let Some(parent) = self.oob.effective_parent(node.id(), self.clock.elapsed()) else {
+                return Some(node.id());
+            };
+            node = parent;
+        }
+        None
+    }
+
+    /// Ordinary battalion loss only changes its root's row. Losing an HQ
+    /// can change the legal superior set and uses the structural rebuild.
+    pub(super) fn note_independent_battalion_loss(&mut self, unit: UnitId) {
+        if !self.command_personnel.enabled {
+            return;
+        }
+        let Some(root) = self
+            .oob
+            .battalion_formation_for_unit(unit)
+            .and_then(|leaf| self.active_command_root(leaf.id()))
+        else {
+            return;
+        };
+        let Some(owner) = self.command_formation_country(root) else {
+            return;
+        };
+        let only_battalions = !self.command_hq_live(root)
+            || self
+                .oob
+                .formation(root)
+                .is_some_and(|node| node.kind() == FormationKind::BattalionFormation);
+        let indexes = &mut self.command_personnel.indexes;
+        let Some(roster) = indexes.independent.get_mut(&owner) else {
+            return;
+        };
+        let Ok(index) = roster.rows.binary_search_by_key(&root, |row| row.formation) else {
+            return;
+        };
+        let row = &mut roster.rows[index];
+        row.battalions = row.battalions.saturating_sub(1);
+        if row.battalions == 0 && only_battalions {
+            roster.ready -= usize::from(row.blocked.is_none());
+            roster.rows.remove(index);
+        }
+        indexes.independent_revision = indexes.independent_revision.saturating_add(1);
     }
 
     /// Rotating officer-slot losses include named and anonymous personnel equally.
@@ -638,24 +719,60 @@ impl GameState {
 
     #[must_use]
     pub fn independent_hq_alert(&self, faction: FactionId) -> IndependentHqAlert {
-        self.command_personnel
-            .indexes
-            .alerts
-            .get(&faction)
-            .cloned()
-            .unwrap_or_default()
+        let Some(owner) = self.unique_country_for_faction(faction) else {
+            return IndependentHqAlert::default();
+        };
+        let mut alert = IndependentHqAlert::default();
+        for row in self.independent_commands(owner) {
+            if row.blocked.is_some() {
+                alert.no_legal_parent.push(row.formation);
+            } else {
+                alert.ready.push(row.formation);
+            }
+        }
+        alert
     }
 
     /// Constant-time top-bar counts; a closed panel need not copy its roster.
     #[must_use]
     pub fn independent_hq_counts(&self, faction: FactionId) -> (usize, usize) {
+        self.unique_country_for_faction(faction)
+            .and_then(|owner| self.command_personnel.indexes.independent.get(&owner))
+            .map_or((0, 0), |roster| {
+                (roster.ready, roster.rows.len() - roster.ready)
+            })
+    }
+
+    /// Stable, borrowed national roster. This read never traverses the OOB.
+    pub fn independent_commands(&self, country: CountryId) -> &[IndependentCommandRow] {
         self.command_personnel
             .indexes
-            .alerts
-            .get(&faction)
-            .map_or((0, 0), |alert| {
-                (alert.ready.len(), alert.no_legal_parent.len())
-            })
+            .independent
+            .get(&country)
+            .map_or(&[], |roster| roster.rows.as_slice())
+    }
+
+    /// Change token for disposable country rosters and legal superior previews.
+    pub fn independent_commands_revision(&self) -> u64 {
+        self.command_personnel.indexes.independent_revision
+    }
+
+    /// Physical command ownership stays with the country which owns the HQ
+    /// or Battalion. A shared host never transfers an allied unit's authority.
+    pub(crate) fn command_formation_country(&self, formation: FormationId) -> Option<CountryId> {
+        let record = self.oob.formation(formation)?;
+        let hq_owner = self
+            .oob
+            .command_node_formation(formation)
+            .and_then(FormationRecord::hq_unit)
+            .and_then(|unit| self.unit_country(unit));
+        let unit_owner = record.unit().and_then(|unit| self.unit_country(unit));
+        match (unit_owner, hq_owner) {
+            (Some(unit), Some(hq)) if unit != hq => None,
+            (Some(unit), _) => Some(unit),
+            (_, Some(hq)) => Some(hq),
+            _ => self.unique_country_for_faction(record.faction()),
+        }
     }
 
     #[must_use]
@@ -669,6 +786,10 @@ impl GameState {
         self.oob.formation(formation).is_some_and(|record| {
             record.is_active()
                 && record.capabilities().is_independently_commandable()
+                && record.unit().is_none_or(|id| {
+                    self.unit(id)
+                        .is_some_and(|unit| unit.role() == UnitRole::Battalion && unit.is_on_map())
+                })
                 && self
                     .oob
                     .command_node_formation(formation)
@@ -680,19 +801,61 @@ impl GameState {
 
     fn command_parent_candidates(
         &self,
-        faction: FactionId,
-        child: FormationId,
+        country: CountryId,
+        child_kind: FormationKind,
     ) -> impl Iterator<Item = FormationId> + '_ {
-        let child_kind = self.oob.formation(child).map(FormationRecord::kind);
         self.command_personnel
             .indexes
             .parent_candidates
-            .iter()
-            .filter(move |((side, kind), _)| {
-                *side == faction
-                    && child_kind.is_some_and(|child| legal_command_attachment(*kind, child))
-            })
+            .get(&country)
+            .into_iter()
+            .flatten()
+            .filter(move |(kind, _)| legal_command_attachment(**kind, child_kind))
             .flat_map(|(_, ids)| ids.iter().copied())
+    }
+
+    fn independent_assignment_block(
+        &self,
+        country: CountryId,
+        child: FormationId,
+    ) -> Option<AssignmentRejection> {
+        let record = self.oob.formation(child)?;
+        if record.hq_unit().is_none() || !self.command_hq_live(child) {
+            return Some(AssignmentRejection::NotIndependentHeadquarters);
+        }
+        if self
+            .command_personnel
+            .indexes
+            .future_assignments
+            .contains(&child)
+        {
+            return Some(AssignmentRejection::FutureAssignment);
+        }
+        if self.next_operational_assignment_id.is_none()
+            || self.next_operational_assignment_sequence.is_none()
+        {
+            return Some(AssignmentRejection::IdentityExhausted);
+        }
+        let mut blocked = AssignmentRejection::NoLegalSuperior;
+        for parent in self.command_parent_candidates(country, record.kind()) {
+            match self.validate_command_assignment(record.faction(), child, parent, false) {
+                Ok(()) => return None,
+                Err(reason) => blocked = reason,
+            }
+        }
+        if blocked == AssignmentRejection::NoLegalSuperior
+            && self
+                .command_personnel
+                .indexes
+                .full_parent_kinds
+                .iter()
+                .any(|(owner, kind)| {
+                    *owner == country && legal_command_attachment(*kind, record.kind())
+                })
+        {
+            return Some(AssignmentRejection::CapacityReached);
+        }
+        Some(blocked)
     }
 
     /// Uses faction/echelon indexes; detailed admission rechecks live state.
@@ -702,10 +865,31 @@ impl GameState {
         faction: FactionId,
         formation: FormationId,
     ) -> Vec<FormationId> {
+        self.unique_country_for_faction(faction)
+            .map_or_else(Vec::new, |owner| {
+                self.country_command_parents(owner, formation)
+            })
+    }
+
+    /// Detailed choices are evaluated for the selected national root only.
+    pub fn country_command_parents(
+        &self,
+        country: CountryId,
+        formation: FormationId,
+    ) -> Vec<FormationId> {
+        let Some(record) = self.oob.formation(formation) else {
+            return Vec::new();
+        };
+        if self.command_formation_country(formation) != Some(country)
+            || self.next_operational_assignment_id.is_none()
+            || self.next_operational_assignment_sequence.is_none()
+        {
+            return Vec::new();
+        }
         let mut parents = self
-            .command_parent_candidates(faction, formation)
+            .command_parent_candidates(country, record.kind())
             .filter(|parent| {
-                self.validate_command_assignment(faction, formation, *parent, false)
+                self.validate_command_assignment(record.faction(), formation, *parent, false)
                     .is_ok()
             })
             .collect::<Vec<_>>();
@@ -746,7 +930,7 @@ impl GameState {
         }
         if self
             .oob
-            .is_effective_ancestor_of(child, parent, self.clock.elapsed())
+            .permanent_attachment_creates_cycle(child, parent, self.clock.elapsed())
         {
             return Err(R::Cycle);
         }
@@ -860,33 +1044,51 @@ impl GameState {
         CommandAssignmentResult::Assigned { formation, parent }
     }
 
+    /// Country-scoped preview of the explicit decision to retain this command's independence.
+    pub fn can_keep_independent(&self, country: CountryId, formation: FormationId) -> bool {
+        self.command_formation_country(formation) == Some(country)
+            && self.country(country).is_some_and(|owner| {
+                self.validate_keep_independent(owner.faction, formation)
+                    .is_ok()
+            })
+    }
+
+    fn validate_keep_independent(
+        &self,
+        faction: FactionId,
+        formation: FormationId,
+    ) -> Result<(), AssignmentRejection> {
+        use AssignmentRejection as R;
+        if !self.command_personnel.enabled {
+            return Err(R::FeatureDisabled);
+        }
+        let record = self
+            .oob
+            .formation(formation)
+            .ok_or(R::UnknownFormation(formation))?;
+        if record.faction() != faction {
+            return Err(R::WrongFaction);
+        }
+        if !self.command_hq_live(formation) || record.hq_unit().is_none() {
+            return Err(R::NotIndependentHeadquarters);
+        }
+        if self
+            .oob
+            .effective_parent(formation, self.clock.elapsed())
+            .is_some()
+        {
+            return Err(R::AlreadyAssigned);
+        }
+        Ok(())
+    }
+
     pub(super) fn keep_personnel_command_independent(
         &mut self,
         faction: FactionId,
         formation: FormationId,
         keep: bool,
     ) -> CommandAssignmentResult {
-        use AssignmentRejection as R;
-        let reason = if !self.command_personnel.enabled {
-            Some(R::FeatureDisabled)
-        } else if let Some(record) = self.oob.formation(formation) {
-            if record.faction() != faction {
-                Some(R::WrongFaction)
-            } else if !self.command_hq_live(formation) || record.hq_unit().is_none() {
-                Some(R::NotIndependentHeadquarters)
-            } else if self
-                .oob
-                .effective_parent(formation, self.clock.elapsed())
-                .is_some()
-            {
-                Some(R::AlreadyAssigned)
-            } else {
-                None
-            }
-        } else {
-            Some(R::UnknownFormation(formation))
-        };
-        if let Some(reason) = reason {
+        if let Err(reason) = self.validate_keep_independent(faction, formation) {
             return CommandAssignmentResult::Rejected(reason);
         }
         let changed = if keep {

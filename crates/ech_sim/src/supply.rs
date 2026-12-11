@@ -300,6 +300,11 @@ pub struct SupplyState {
     pub(crate) cache: SupplyCache,
 }
 impl SupplyState {
+    /// Number of completed distribution cycles, retained across save and load.
+    pub const fn completed_cycles(&self) -> u64 {
+        self.cycle
+    }
+
     #[must_use]
     pub fn config(&self) -> Option<&SupplyConfig> {
         self.config.as_ref()

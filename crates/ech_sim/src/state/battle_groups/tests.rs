@@ -132,6 +132,38 @@ fn create(state: &mut GameState, duration: Option<u64>) -> BattleGroupId {
 }
 
 #[test]
+fn independent_commands_refresh_effective_battalion_counts_on_group_loan_and_dissolution() {
+    let mut state = fixture();
+    state
+        .enable_personnel(crate::PersonnelConfig::v1(
+            [crate::PersonnelPools::new(10, 10, 10, 10); 2],
+            crate::SupplyOffReplacementPolicy::FriendlyTerritory,
+        ))
+        .unwrap();
+    state.enable_named_commanders(1).unwrap();
+    let owner = crate::CountryId::legacy(FactionId::SideA);
+    let counts = |state: &GameState| {
+        state
+            .independent_commands(owner)
+            .iter()
+            .map(|row| (row.formation.value(), row.battalions))
+            .collect::<Vec<_>>()
+    };
+    let initial = counts(&state);
+    assert_eq!(initial, vec![(1, 3), (2, 3), (3, 3), (4, 3)]);
+    let group_id = create(&mut state, None);
+    assert_eq!(counts(&state), vec![(1, 5), (2, 2), (3, 2), (4, 3)]);
+    submit(
+        &mut state,
+        BattleGroupRequest {
+            issuing_faction: FactionId::SideA,
+            action: BattleGroupAction::Dissolve { group_id },
+        },
+    );
+    assert_eq!(counts(&state), initial);
+}
+
+#[test]
 fn battle_group_two_donors_preserves_physical_units_supply_and_administration() {
     let mut state = fixture();
     let physical = state.units.clone();

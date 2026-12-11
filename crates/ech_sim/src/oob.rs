@@ -974,6 +974,64 @@ impl OrderOfBattle {
         false
     }
 
+    /// Tests a permanent attachment against the same current and scheduled
+    /// ancestry as OOB installation. Only changes on the proposed parent's
+    /// chain can alter the answer, so unrelated assignment dates are skipped.
+    pub(crate) fn permanent_attachment_creates_cycle(
+        &self,
+        child: FormationId,
+        parent: FormationId,
+        mut tick: SimTick,
+    ) -> bool {
+        if self
+            .operational_boundary_ticks
+            .last()
+            .is_none_or(|last| *last <= tick)
+        {
+            return self.is_effective_ancestor_of(child, parent, tick);
+        }
+        loop {
+            let mut next_change = None;
+            let mut cursor = self.formation(parent);
+            while let Some(record) = cursor {
+                if record.id == child {
+                    return true;
+                }
+                next_change = next_change
+                    .into_iter()
+                    .chain(self.next_parent_change(record.id, tick))
+                    .min();
+                cursor = self.effective_parent(record.id, tick);
+            }
+            let Some(change) = next_change else {
+                return false;
+            };
+            tick = change;
+        }
+    }
+
+    fn next_parent_change(&self, id: FormationId, tick: SimTick) -> Option<SimTick> {
+        let index = *self.id_to_index.get(&id)?;
+        let range = self.assignment_offsets[index]..self.assignment_offsets[index + 1];
+        let intervals = &self.assignment_indices[range];
+        // Intervals for one assignee are ordered and never overlap.
+        let expired = intervals.partition_point(|i| {
+            self.definition.operational_assignments[*i]
+                .expiry_tick
+                .is_some_and(|end| end < tick)
+        });
+        let current_or_next = &self.definition.operational_assignments[*intervals.get(expired)?];
+        if current_or_next.effective_tick > tick {
+            Some(current_or_next.effective_tick)
+        } else {
+            current_or_next
+                .expiry_tick?
+                .value()
+                .checked_add(1)
+                .map(SimTick::new)
+        }
+    }
+
     /// Canonicalises a formation selection in stable ID order.
     ///
     /// Duplicate IDs are removed. When a selected formation is an
