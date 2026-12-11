@@ -15,6 +15,9 @@ impl GameState {
     /// Existing physical units receive the authored initial stock endowment.
     /// Subsequently created physical HQs start empty and consume only themselves.
     pub fn enable_supply(&mut self, config: SupplyConfig) -> Result<(), String> {
+        if self.countries.explicit {
+            return Err("install supply sources before binding scenario country ownership".into());
+        }
         if self.clock.elapsed() != SimTick::ZERO
             || self.supply.config.is_some()
             || !self.orders.is_empty()

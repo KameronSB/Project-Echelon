@@ -198,6 +198,51 @@ fn national_supply_leaves_unused_output_unspent_and_capture_preserves_owner_and_
 }
 
 #[test]
+fn sealed_country_setup_rejects_new_unowned_supply_sources() {
+    let mut state = friendly_line();
+    let a = CountryId::legacy(FactionId::SideA);
+    state
+        .install_countries(
+            &[crate::CountryTemplate {
+                id: a,
+                name: "A".into(),
+                short_label: "A".into(),
+            }],
+            &crate::CountrySetup {
+                version: 1,
+                personnel: false,
+                national_supply: false,
+                countries: vec![crate::ScenarioCountry {
+                    id: a,
+                    faction: FactionId::SideA,
+                    personnel: crate::PersonnelPools::default(),
+                    automatic_conversion: false,
+                    national_supply: 0,
+                    civilian_factories: 0,
+                    military_factories: 0,
+                }],
+                side_defaults: vec![],
+                unit_owners: vec![],
+                source_owners: vec![],
+            },
+        )
+        .unwrap();
+    let original = state.clone();
+    assert!(
+        state
+            .enable_supply(SupplyConfig::v1(vec![source(
+                1,
+                FactionId::SideA,
+                coordinate(0, 0),
+                10,
+                1
+            )]))
+            .is_err()
+    );
+    assert_eq!(state, original);
+}
+
+#[test]
 fn supply_refill_is_capacity_and_per_cycle_rate_capped_without_load_or_read_credit() {
     let mut state = friendly_line();
     unit(
