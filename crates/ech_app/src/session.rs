@@ -33,6 +33,7 @@ pub(crate) enum Scenario {
     ItalyV3Supply,
     BattleGroupSupply,
     PersonnelCommand,
+    NationalResources,
     ItalyV3Playable,
     ItalyV3Logistics,
     ItalyV3Defence(DefensiveEncounterCase),
@@ -50,6 +51,7 @@ impl Scenario {
             Self::ItalyV3Supply => "italy-v3-supply-v1",
             Self::BattleGroupSupply => ech_sim::BATTLE_GROUP_SUPPLY_DEMO_SCENARIO_ID,
             Self::PersonnelCommand => "italy-personnel-command-v1",
+            Self::NationalResources => ech_sim::NATIONAL_RESOURCES_SCENARIO_ID,
             Self::ItalyV3Playable => ech_sim::V3_PLAYABLE_SCENARIO_ID,
             Self::ItalyV3Logistics => ech_sim::V3_LOGISTICS_SCENARIO_ID,
             Self::ItalyV3Defence(DefensiveEncounterCase::Adequate) => "italy-v3-defence-adequate",
@@ -84,6 +86,7 @@ impl Scenario {
                 | Self::ItalyV3Supply
                 | Self::BattleGroupSupply
                 | Self::PersonnelCommand
+                | Self::NationalResources
         )
     }
 
@@ -141,6 +144,7 @@ pub(crate) fn hud_objective_status(world: &World) -> String {
         Some(Scenario::ItalyV3Supply) => crate::supply::scenario_description().into(),
         Some(Scenario::BattleGroupSupply) => battle_group_supply_description().into(),
         Some(Scenario::PersonnelCommand) => "PERSONNEL AND COMMAND SANDBOX v1\nUse Personnel for finite reserves and conversion, HQ for assignments, and Inspect for staffing and named command links. Replacements require a friendly connection and do not arrive during combat or routing. Explicit Sandbox controls permit A/B switching.".into(),
+        Some(Scenario::NationalResources) => "COUNTRIES AND NATIONAL RESOURCES\nOpen Country to inspect the controlled country's reserves and convert raw manpower. Advance four ticks for the first supply cycle. Inspect unit 1001 at (-1,0) for connected replacements and unit 1040 at (-8,6) for isolation. Use the sandbox control in Country to inspect B.".into(),
         _ => "No scenario objective. Select a friendly frontline, then use Objectives to author an operation.".into(),
     }
 }
@@ -204,10 +208,12 @@ pub(crate) fn active_scenario(world: &World) -> Option<Scenario> {
 }
 
 pub(crate) fn scenario_allows_sandbox_control(choice: Scenario) -> bool {
-    choice == Scenario::PersonnelCommand
-        || crate::scenario_catalogue::definition(choice)
-            .player
-            .is_none()
+    matches!(
+        choice,
+        Scenario::PersonnelCommand | Scenario::NationalResources
+    ) || crate::scenario_catalogue::definition(choice)
+        .player
+        .is_none()
 }
 
 pub(crate) fn sandbox_control_allowed(world: &World) -> bool {
@@ -399,6 +405,12 @@ fn imported_choice(choice: Option<&str>) -> Option<Scenario> {
 }
 
 pub(crate) fn scenario_from_slug(slug: &str) -> Result<Scenario, String> {
+    if slug == "countries" {
+        return Err(format!(
+            "Country saves require the versioned scenario ID {}",
+            ech_sim::NATIONAL_RESOURCES_SCENARIO_ID
+        ));
+    }
     if matches!(
         slug,
         "italy-v3-playable" | "italy-v3-rivers" | "italy-v3-supply" | "italy-v3-logistics"
@@ -869,6 +881,7 @@ fn load_scenario_from(
         | Scenario::ItalyV3Supply
         | Scenario::BattleGroupSupply
         | Scenario::PersonnelCommand
+        | Scenario::NationalResources
         | Scenario::ItalyV3Playable
         | Scenario::ItalyV3Logistics
         | Scenario::ItalyV3Defence(_) => {
@@ -909,7 +922,12 @@ fn load_scenario_from(
                     manifest["checksums_sha256"]["candidate-places.json"],
                 );
             }
-            let simulation = if choice == Scenario::PersonnelCommand {
+            let simulation = if choice == Scenario::NationalResources {
+                SimulationResource::for_player(
+                    ech_sim::build_national_resources_demo(data.map.clone())?,
+                    ech_sim::FactionId::SideA,
+                )
+            } else if choice == Scenario::PersonnelCommand {
                 SimulationResource::for_player(
                     ech_sim::build_personnel_command_demo(data.map.clone())?,
                     ech_sim::FactionId::SideA,
@@ -1050,6 +1068,7 @@ fn finish_load(
                     | Scenario::ItalyV3Supply
                     | Scenario::BattleGroupSupply
                     | Scenario::PersonnelCommand
+                    | Scenario::NationalResources
                     | Scenario::ItalyV3Playable
                     | Scenario::ItalyV3Logistics
                     | Scenario::ItalyV3Defence(_)

@@ -84,7 +84,12 @@ fn press(world: &mut World, predicate: impl Fn(&Action) -> bool) {
     world.entity_mut(entity).insert(Interaction::None);
 }
 fn route(world: &mut World) {
-    if crate::session::active_scenario(world) != Some(crate::session::Scenario::PersonnelCommand) {
+    use crate::session::Scenario;
+    let scenario = crate::session::active_scenario(world);
+    if !matches!(
+        scenario,
+        Some(Scenario::PersonnelCommand | Scenario::NationalResources)
+    ) {
         return;
     }
     world.resource_mut::<Probe>().frame += 1;
@@ -188,9 +193,24 @@ fn route(world: &mut World) {
                 .state()
                 .personnel_pools(FactionId::SideA)
                 .expect("finite A pools");
+            let before = world
+                .resource::<Probe>()
+                .baseline
+                .as_ref()
+                .expect("opening authority");
+            let a = before
+                .personnel_pools(FactionId::SideA)
+                .expect("opening A pools");
             assert_eq!(
-                (pools.raw, pools.regular, pools.ncos, pools.officers),
-                (590, 60, 6, 12)
+                pools,
+                ech_sim::PersonnelPools::new(a.raw - 10, a.regular, a.ncos, a.officers + 10)
+            );
+            assert_eq!(
+                world
+                    .resource::<SimulationResource>()
+                    .state()
+                    .personnel_pools(FactionId::SideB),
+                before.personnel_pools(FactionId::SideB)
             );
             baseline(world);
             world
@@ -318,12 +338,16 @@ fn route(world: &mut World) {
                 world.resource::<PersonnelUi>().candidates,
                 vec![(FormationId::new(240), true)]
             );
+            let b_label = if scenario == Some(Scenario::NationalResources) {
+                "B: Country"
+            } else {
+                "B: Personnel"
+            };
             assert!(
                 world
                     .query::<(&TopLabel, &Text)>()
                     .iter(world)
-                    .any(|(label, text)| label.0 == HudDetails::Personnel
-                        && text.0 == "B: Personnel")
+                    .any(|(label, text)| label.0 == HudDetails::Personnel && text.0 == b_label)
             );
             capture(world, "11-reloaded-side-b");
             Some(8)

@@ -235,6 +235,8 @@ pub(crate) fn army_rejection(reason: &ech_sim::CommandHierarchyRejection) -> Str
         R::EmptySelection => "Form Army rejected: select eligible formations or physical HQs first.".into(),
         R::IneligibleFormation(id) => format!("Form Army rejected: formation {id} is not an active independent command with manoeuvre Battalions. Review all selected sources."),
         R::WrongFaction => "Form Army rejected: select formations from your own faction.".into(),
+        R::AmbiguousCountryOwner => "Select formations belonging to one country to fund the new Army headquarters.".into(),
+        R::CountryAuthorityRequired => "Use the owning country's controls to form this Army.".into(),
         R::OperationalConflict(id) => format!("Form Army rejected: formation {id} has an active operation or reserve responsibility. Resolve that responsibility first."),
         R::InvalidHierarchy => "Form Army rejected: selected formations cannot share this command hierarchy. Check their administrative command roots and existing attachments.".into(),
         R::NoHeadquartersPlacement => "Form Army rejected: no friendly traversable cell has room for the required physical HQs.".into(),
@@ -247,6 +249,8 @@ pub(crate) fn corps_rejection(reason: &ech_sim::CorpsCreationRejection) -> Strin
     match reason {
         R::TooFewFormations {..} => "Create Corps rejected: select at least two eligible independent formations after ancestor normalization.".into(),
         R::WrongFaction {..} => "Create Corps rejected: select formations from your own faction.".into(),
+        R::AmbiguousCountryOwner => "Select formations belonging to one country to fund the new Corps headquarters.".into(),
+        R::CountryAuthorityRequired => "Use the owning country's controls to create this Corps.".into(),
         R::NoHeadquartersPlacement => "Create Corps rejected: no friendly traversable cell has room for its physical HQ.".into(),
         R::OperationalConflict(id) => format!("Create Corps rejected: formation {id} has an active operation or reserve responsibility. Resolve that responsibility first."),
         R::AlreadyDirectlyCommandedByRuntimeCorps {formation,corps} => format!("Create Corps rejected: {formation} already reports to Corps {corps}. Use Form Army with that Corps."),

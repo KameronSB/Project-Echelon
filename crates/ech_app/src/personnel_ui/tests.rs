@@ -2,12 +2,16 @@ use super::*;
 use bevy::{ecs::system::RunSystemOnce, ui::UiScale, window::PrimaryWindow};
 
 fn fixture() -> World {
+    fixture_with(ech_sim::build_personnel_command_demo)
+}
+
+fn fixture_with(build: fn(ech_core::MicroHexMap) -> Result<ech_sim::GameState, String>) -> World {
     let imported = ech_core::imported_map::ImportedMap::load(
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../assets/scenarios/northern_italy"),
     )
     .unwrap();
-    let state = ech_sim::build_personnel_command_demo(imported.map).unwrap();
+    let state = build(imported.map).unwrap();
     let mut world = World::new();
     world.insert_resource(SimulationResource::for_player(state, FactionId::SideA));
     world.init_resource::<HudLayout>();
@@ -28,6 +32,51 @@ fn fixture() -> World {
     world.run_system_once(setup).unwrap();
     crate::hud::refresh_layout(&mut world);
     world
+}
+
+#[test]
+fn country_panel_tracks_its_controlled_country_across_conversion_selection_and_reopening() {
+    let mut world = fixture_with(ech_sim::build_national_resources_demo);
+    crate::session::install_control_switch_test_session(&mut world);
+    show(&mut world, HudDetails::Personnel);
+    let summary = |world: &mut World| {
+        world
+            .query::<(&Label, &Text)>()
+            .iter(world)
+            .find_map(|(label, text)| matches!(label.0, LabelKind::Summary).then(|| text.0.clone()))
+            .unwrap()
+    };
+    let initial = summary(&mut world);
+    assert!(initial.contains("Raw manpower 40"));
+    assert!(initial.contains("National supply reserve 24"));
+    assert!(initial.contains("Factory capacity — production not implemented."));
+    assert!(initial.contains("Civilian 3 · Military 2"));
+    click(&mut world, |a| {
+        matches!(a, Action::Convert(PersonnelCategory::Officer))
+    });
+    let command = world.resource_mut::<CommandQueue>().drain().pop().unwrap();
+    world
+        .resource_mut::<SimulationResource>()
+        .apply_player_command(&command)
+        .unwrap();
+    world
+        .resource_mut::<MapSelection>()
+        .select_unit(UnitId::new(2001), FactionId::SideB, false);
+    let after = world.resource::<SimulationResource>().state().clone();
+    for _ in 0..3 {
+        show(&mut world, HudDetails::Assignment);
+        show(&mut world, HudDetails::Personnel);
+        let readout = summary(&mut world);
+        assert!(readout.contains("Raw manpower 39"));
+        assert!(readout.contains("Officer reserve 1"));
+    }
+    crate::session::switch_controlled_faction(&mut world, FactionId::SideB);
+    show(&mut world, HudDetails::Personnel);
+    let second = summary(&mut world);
+    assert!(second.contains("Raw manpower 75"));
+    assert!(second.contains("National supply reserve 60"));
+    assert!(second.contains("Civilian 5 · Military 1"));
+    assert_eq!(world.resource::<SimulationResource>().state(), &after);
 }
 fn show(world: &mut World, details: HudDetails) {
     world.resource_mut::<HudLayout>().open_details(details);
@@ -351,7 +400,7 @@ fn sandbox_actor_switch_clears_previous_assignment_search_and_all_personnel_ui_s
             .query::<(&Label, &Text)>()
             .iter(&world)
             .any(|(label, text)| matches!(label.0, LabelKind::Actor)
-                && text.0 == "Controlled faction: B")
+                && text.0.ends_with(" · Side B"))
     );
     show(&mut world, HudDetails::Command);
     assert!(world.resource::<PersonnelUi>().inspected.is_none());

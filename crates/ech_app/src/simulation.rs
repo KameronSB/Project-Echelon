@@ -6,8 +6,8 @@ use ech_core::{
     Elevation, MicroHexCoord, MicroHexTile, SyntheticMapConfig, generate_synthetic_map,
 };
 use ech_sim::{
-    CommandResult, ContactFrictionRule, FactionId, GameCommand, GameState, MovementOrder, SimClock,
-    TickOutcome, Unit, UnitId, build_provisional_scenario,
+    CommandResult, ContactFrictionRule, CountryId, FactionId, GameCommand, GameState,
+    MovementOrder, SimClock, TickOutcome, Unit, UnitId, build_provisional_scenario,
 };
 
 /// Cached presentation bounds derived from the authoritative map.
@@ -35,7 +35,7 @@ pub(crate) struct ObjectiveDemoContext {
 pub(crate) struct SimulationResource {
     state: GameState,
     map_bounds: Option<SimulationMapBounds>,
-    player_faction: Option<FactionId>,
+    player_country: Option<CountryId>,
     pub(crate) objective_demo: Option<ObjectiveDemoContext>,
 }
 
@@ -53,7 +53,7 @@ impl SimulationResource {
         Self {
             state,
             map_bounds,
-            player_faction: None,
+            player_country: None,
             objective_demo: None,
         }
     }
@@ -61,28 +61,48 @@ impl SimulationResource {
     /// Opt-in encounters have a player actor; the ordinary sandbox stays open.
     pub(crate) fn for_player(state: GameState, faction: FactionId) -> Self {
         Self {
-            player_faction: Some(faction),
+            player_country: Some(CountryId::legacy(faction)),
             ..Self::new(state)
         }
     }
 
     pub(crate) fn can_command_faction(&self, faction: FactionId) -> bool {
-        self.player_faction.is_none_or(|player| player == faction)
+        self.player_country.is_none() || self.player_faction() == Some(faction)
     }
 
     /// Read-only actor boundary for client command adapters; admission still runs in ech_sim.
     pub(crate) fn permits_command(&self, command: &GameCommand) -> bool {
-        self.player_faction
-            .is_none_or(|faction| self.state.command_belongs_to_faction(faction, command))
+        if self.routes_to_country(command) {
+            return self
+                .player_country
+                .is_some_and(|country| self.state.command_belongs_to_country(country, command));
+        }
+        self.player_country.is_none()
+            || self
+                .player_faction()
+                .is_some_and(|faction| self.state.command_belongs_to_faction(faction, command))
     }
 
     pub(crate) fn apply_player_command(
         &mut self,
         command: &GameCommand,
     ) -> Result<CommandResult, ech_sim::CommandAuthorityRejection> {
-        match self.player_faction {
+        if self.routes_to_country(command) {
+            let rejection = ech_sim::CommandAuthorityRejection {
+                issuing_faction: self.player_faction().unwrap_or(FactionId::SideA),
+            };
+            let country = self.player_country.ok_or(rejection)?;
+            return self
+                .state
+                .apply_country_command(country, command)
+                .map_err(|_| rejection);
+        }
+        match self.player_faction() {
             Some(faction) => self.state.apply_faction_command(faction, command),
-            None => Ok(self.state.apply_command(command)),
+            None if self.player_country.is_none() => Ok(self.state.apply_command(command)),
+            None => Err(ech_sim::CommandAuthorityRejection {
+                issuing_faction: FactionId::SideA,
+            }),
         }
     }
 
@@ -90,13 +110,25 @@ impl SimulationResource {
         &self.state
     }
 
-    pub(crate) const fn player_faction(&self) -> Option<FactionId> {
-        self.player_faction
+    pub(crate) fn player_faction(&self) -> Option<FactionId> {
+        self.player_country
+            .and_then(|id| self.state.country(id))
+            .map(|country| country.faction)
+    }
+
+    /// Sessions select their trusted country independently of map selection and orders.
+    pub(crate) fn controlled_country(&self) -> CountryId {
+        self.player_country
+            .unwrap_or(CountryId::legacy(FactionId::SideA))
+    }
+
+    fn routes_to_country(&self, command: &GameCommand) -> bool {
+        self.state.uses_explicit_countries() && command.requires_country_authority()
     }
 
     /// Session-owned local actor; changing it never changes authoritative ownership.
     pub(crate) fn set_player_faction(&mut self, faction: FactionId) {
-        self.player_faction = Some(faction);
+        self.player_country = Some(CountryId::legacy(faction));
     }
 
     /// A completed encounter stays inspectable but cannot resume gameplay.

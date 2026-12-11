@@ -387,8 +387,12 @@ pub(super) fn section_text(
             )
         }
         Section::Identity => format!(
-            "{}\nSide {} | {} | {}",
+            "{}\n{} | Side {} | {} | {}",
             record.technical_label(),
+            state
+                .unit_country(unit)
+                .and_then(|owner| state.country(owner))
+                .map_or("Country unavailable", |country| country.name.as_str()),
             record.faction(),
             if record.role() == ech_sim::UnitRole::Headquarters {
                 "Physical headquarters"

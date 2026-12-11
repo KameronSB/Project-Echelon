@@ -936,6 +936,18 @@ fn scenario_content_fingerprint(
     directory: Option<&std::path::Path>,
 ) -> Result<String, String> {
     let assets = save_files::content_fingerprint(directory)?;
+    if choice == Scenario::NationalResources {
+        let mut hash = blake3::Hasher::new();
+        hash.update(b"ech-countries-national-resources-v1\0");
+        hash.update(assets.as_bytes());
+        hash.update(ech_sim::national_resources_content_fingerprint().as_bytes());
+        hash.update(
+            ech_sim::national_resources_supply_config()
+                .fingerprint()
+                .as_bytes(),
+        );
+        return Ok(hash.finalize().to_hex().to_string());
+    }
     if choice == Scenario::PersonnelCommand {
         let mut hash = blake3::Hasher::new();
         hash.update(b"ech-personnel-command-sandbox-v1\0");
@@ -1048,7 +1060,13 @@ fn load_candidate(path: &std::path::Path) -> Result<LoadedSession, String> {
     if scenario_content_fingerprint(choice, directory.as_deref())? != content_before {
         return Err("Content fingerprint mismatch; restore the exact saved scenario assets".into());
     }
-    let state = if choice == Scenario::PersonnelCommand {
+    let state = if choice == Scenario::NationalResources {
+        snapshot.restore_with_supply_environment(
+            map,
+            Default::default(),
+            ech_sim::national_resources_supply_config(),
+        )
+    } else if choice == Scenario::PersonnelCommand {
         snapshot.restore_with_supply_environment(
             map,
             Default::default(),
@@ -1095,6 +1113,24 @@ fn load_candidate(path: &std::path::Path) -> Result<LoadedSession, String> {
     }
     .map_err(|error| error.to_string())?;
     validate_demo_context(&metadata, &state)?;
+    if state.uses_explicit_countries() != (choice == Scenario::NationalResources) {
+        return Err("Saved national ownership does not match the scenario".into());
+    }
+    if choice == Scenario::NationalResources
+        && (!state.national_supply_enabled()
+            || !state.personnel_state().enabled()
+            || !state.named_commanders_enabled()
+            || metadata.player_faction.is_none()
+            || [ech_sim::FactionId::SideA, ech_sim::FactionId::SideB]
+                .into_iter()
+                .any(|side| {
+                    state
+                        .country(ech_sim::CountryId::legacy(side))
+                        .is_none_or(|country| country.faction != side)
+                }))
+    {
+        return Err("Saved Countries and National Resources sandbox requires its country, supply and personnel setup".into());
+    }
     if choice == Scenario::PersonnelCommand
         && (!state.named_commanders_enabled()
             || state.personnel_pools(ech_sim::FactionId::SideA).is_none()
@@ -2279,6 +2315,65 @@ mod tests {
                 .resource::<crate::clock::ClockControl>()
                 .is_paused()
         );
+    }
+
+    #[test]
+    fn country_sandbox_loads_spent_reserves_and_continues_its_partial_cycle() {
+        use ech_sim::{CountryId, FactionId, GameCommand, PersonnelCategory, UnitId};
+        let choice = crate::scenario_catalogue::from_alias("countries").unwrap();
+        assert_eq!(session::scenario_from_slug(choice.slug()).unwrap(), choice);
+        let assets = session::asset_directory(choice).unwrap().unwrap();
+        assert!(assets.ends_with("assets/scenarios/northern_italy"));
+        let imported = ech_core::imported_map::ImportedMap::load(&assets).unwrap();
+        let mut state = ech_sim::build_national_resources_demo(imported.map).unwrap();
+        let a = CountryId::legacy(FactionId::SideA);
+        state
+            .apply_country_command(
+                a,
+                &GameCommand::ConvertPersonnel {
+                    issuing_faction: FactionId::SideA,
+                    category: PersonnelCategory::Nco,
+                    quantity: 1,
+                },
+            )
+            .unwrap();
+        let opening = state
+            .unit_personnel_status(UnitId::new(1001))
+            .unwrap()
+            .actual;
+        state.advance_ticks(5);
+        let depleted = state.unit_personnel_status(UnitId::new(1001)).unwrap();
+        assert!(depleted.actual.total() > opening.total());
+        assert_eq!(state.country_personnel_pools(a).unwrap().raw, 39);
+        assert_eq!(state.country(a).unwrap().national_supply, 0);
+        assert!(state.unit_supply_status(UnitId::new(1001)).unwrap().stock > 0);
+        assert_eq!(
+            state.unit_supply_status(UnitId::new(1040)).unwrap().reason,
+            ech_sim::SupplyAccessReason::NoConnection
+        );
+        let metadata = SaveMetadata {
+            name: "Country B after supply cycle".into(),
+            scenario: choice.slug().into(),
+            map_fingerprint: ech_sim::map_fingerprint(state.map()),
+            content_fingerprint: scenario_content_fingerprint(choice, Some(&assets)).unwrap(),
+            player_faction: Some(FactionId::SideB),
+            objective_demo: None,
+        };
+        let directory = test_artifact_directory("national-resources-v1/app-save");
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("partial-cycle.echsave");
+        let snapshot = FrozenSimulation::capture(&state).unwrap();
+        save_files::write_save(&path, &metadata, &snapshot, true).unwrap();
+        let mut loaded = load_candidate(&path).unwrap().simulation;
+        assert_eq!(
+            loaded.controlled_country(),
+            CountryId::legacy(FactionId::SideB)
+        );
+        for _ in 0..12 {
+            assert_eq!(loaded.state(), &state);
+            assert_eq!(state.advance_one_tick_detailed(), loaded.advance_one_tick());
+        }
+        assert_eq!(loaded.state(), &state);
     }
 
     #[test]

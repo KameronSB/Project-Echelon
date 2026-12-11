@@ -14,7 +14,7 @@ use bevy::{
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
-use ech_sim::{FactionId, FormationId, GameCommand, PersonnelCategory, UnitId};
+use ech_sim::{CountryId, FactionId, FormationId, GameCommand, PersonnelCategory, UnitId};
 
 const PAGE_SIZE: usize = 4;
 mod probe;
@@ -221,13 +221,26 @@ fn text(parent: &mut ChildSpawnerCommands, label: &str, theme: &OperationalUiThe
     ));
 }
 fn label(parent: &mut ChildSpawnerCommands, kind: LabelKind, theme: &OperationalUiTheme) {
-    parent.spawn((
-        Label(kind),
-        Text::default(),
+    label_with_font(
+        parent,
+        kind,
+        theme,
         TextFont {
             font_size: FontSize::Px(13.),
             ..default()
         },
+    );
+}
+fn label_with_font(
+    parent: &mut ChildSpawnerCommands,
+    kind: LabelKind,
+    theme: &OperationalUiTheme,
+    font: TextFont,
+) {
+    parent.spawn((
+        Label(kind),
+        Text::default(),
+        font,
         TextColor(theme.text),
         Node {
             width: percent(100.),
@@ -288,7 +301,13 @@ fn setup(
     mut commands: Commands,
     theme: Res<OperationalUiTheme>,
     portrait: Option<Res<OfficerPortrait>>,
+    browser_font: Option<Res<crate::oob_panel::BrowserFont>>,
 ) {
+    let country_font = TextFont {
+        font: browser_font.map_or_else(default, |font| font.0.clone().into()),
+        font_size: FontSize::Px(14.),
+        ..default()
+    };
     commands
         .spawn((
             Name::new("Personnel command details"),
@@ -312,14 +331,13 @@ fn setup(
                 portrait.as_deref().and_then(|portrait| portrait.0.as_ref()),
             )
         });
-    commands.spawn((Name::new("Faction personnel"), HudPanel::Personnel, UiPointerSurface,
+    commands.spawn((Name::new("Country resources"), HudPanel::Personnel, UiPointerSurface,
         Node { display: Display::None, flex_direction: FlexDirection::Column, padding: UiRect::all(px(10.)),
             row_gap: px(7.), overflow: Overflow::scroll_y(), ..default() }, ScrollPosition::default(),
         Visibility::Hidden, BackgroundColor(theme.panel_background), GlobalZIndex(30)))
         .with_children(|body| {
-            text(body,"FACTION PERSONNEL",&theme);
-            label(body,LabelKind::Actor,&theme);
-            label(body,LabelKind::Summary,&theme);
+            label_with_font(body,LabelKind::Actor,&theme,country_font.clone());
+            label_with_font(body,LabelKind::Summary,&theme,country_font);
             text(body,"Convert raw manpower 1:1 into one chosen reserve. No reverse conversion.",&theme);
             label(body,LabelKind::Quantity,&theme);
             controls(body,&theme,&[(Action::Quantity(1),"1"),(Action::Quantity(10),"10"),(Action::Quantity(100),"100"),(Action::Quantity(1000),"1,000")]);
@@ -612,11 +630,10 @@ pub(crate) fn interact(world: &mut World) {
             }
             Action::Quantity(quantity) => world.resource_mut::<PersonnelUi>().quantity = quantity,
             Action::Auto => {
-                let enabled = !world
-                    .resource::<SimulationResource>()
+                let simulation = world.resource::<SimulationResource>();
+                let enabled = !simulation
                     .state()
-                    .personnel_auto_conversion(actor)
-                    .unwrap_or(false);
+                    .country_automatic_conversion(simulation.controlled_country());
                 queued(
                     world,
                     GameCommand::SetAutomaticPersonnelConversion {
@@ -934,6 +951,41 @@ fn commander_text(state: &ech_sim::GameState, id: FormationId) -> String {
         .join("\n\n")
 }
 
+fn country_summary(state: &ech_sim::GameState, owner: CountryId) -> String {
+    let Some(country) = state.country(owner) else {
+        return "Country data unavailable.".into();
+    };
+    let mut sections = Vec::new();
+    if let Some(pools) = state.country_personnel_pools(owner) {
+        let deployed = state.country_personnel_summary(owner);
+        sections.push(format!(
+            "Raw manpower {}\nRegular reserve {}\nNCO reserve {}\nOfficer reserve {}\n\nDeployed / Required\nRegular {} / {}\nNCO {} / {}\nOfficer {} / {}\nRecorded personnel losses {}",
+            pools.raw, pools.regular, pools.ncos, pools.officers,
+            deployed.actual.regular, deployed.authorised.regular,
+            deployed.actual.ncos, deployed.authorised.ncos,
+            deployed.actual.officers, deployed.authorised.officers,
+            state.country_personnel_losses(owner),
+        ));
+    } else {
+        sections.push("Personnel accounting is disabled in this scenario.".into());
+    }
+    if state.national_supply_enabled() {
+        let reserve = country.national_supply;
+        let status = if reserve == 0 { " (exhausted)" } else { "" };
+        sections.push(format!("National supply reserve {reserve}{status}"));
+    } else {
+        sections.push(format!(
+            "National supply reserve {} · national backing disabled",
+            country.national_supply
+        ));
+    }
+    sections.push(format!(
+        "Factory capacity — production not implemented.\nCivilian {} · Military {}",
+        country.civilian_factories, country.military_factories
+    ));
+    sections.join("\n\n")
+}
+
 fn update(world: &mut World) {
     let label_entities = world
         .query::<(Entity, &Label)>()
@@ -944,6 +996,7 @@ fn update(world: &mut World) {
         return;
     };
     let actor = simulation.player_faction().unwrap_or(FactionId::SideA);
+    let owner = simulation.controlled_country();
     let state = simulation.state();
     let revisions = (
         state.personnel_revision(),
@@ -1050,7 +1103,7 @@ fn update(world: &mut World) {
                 )) => format!("Assignment rejected: {reason}"),
                 Ok(result) => command_feedback(result),
                 Err(_) => {
-                    "Command rejected: the controlled faction does not own this target.".into()
+                    "Command rejected: the controlled actor cannot issue this command.".into()
                 }
             });
         let mut ui = world.resource_mut::<PersonnelUi>();
@@ -1124,9 +1177,13 @@ fn update(world: &mut World) {
     let state = world.resource::<SimulationResource>().state();
     let ui = world.resource::<PersonnelUi>();
     let top_hq = format!("HQ {} | blocked {}", ui.ready, ui.blocked);
-    let personnel_label = format!("{actor}: Personnel");
+    let personnel_label = if state.national_supply_enabled() {
+        format!("{actor}: Country")
+    } else {
+        format!("{actor}: Personnel")
+    };
     let summary = if personnel_visible {
-        state.personnel_pools(actor).zip(state.faction_personnel_summary(actor)).map_or_else(||"Personnel accounting unavailable. Start Personnel and Command Sandbox v1.".into(),|(p,s)|format!("Side {actor} reserves\nRaw manpower {}\nRegular reserve {}\nNCO reserve {}\nOfficer reserve {}\n\nDeployed / Required\nRegular {} / {}\nNCO {} / {}\nOfficer {} / {}\n{} unique personnel containers",p.raw,p.regular,p.ncos,p.officers,s.actual.regular,s.authorised.regular,s.actual.ncos,s.authorised.ncos,s.actual.officers,s.authorised.officers,s.containers))
+        country_summary(state, owner)
     } else {
         String::new()
     };
@@ -1143,11 +1200,11 @@ fn update(world: &mut World) {
             )
         };
         match kind {
-            LabelKind::Actor=>format!("Controlled faction: {actor}"),LabelKind::Summary=>summary.clone(),LabelKind::Feedback=>ui.feedback.clone(),
-            LabelKind::Quantity=>format!("Conversion quantity: {}",ui.quantity.max(1)),LabelKind::Auto=>format!("Automatic conversion: {}",if state.personnel_auto_conversion(actor).unwrap_or(false){"ON - eligible delivery demand only"}else{"OFF"}),
+            LabelKind::Actor=>state.country(owner).map_or_else(||format!("Side {actor}"), |country| format!("{} · Side {actor}", country.name)),LabelKind::Summary=>summary.clone(),LabelKind::Feedback=>ui.feedback.clone(),
+            LabelKind::Quantity=>format!("Conversion quantity: {}",ui.quantity.max(1)),LabelKind::Auto=>format!("Automatic conversion: {}",if state.country_automatic_conversion(owner){"ON - eligible delivery demand only"}else{"OFF"}),
             LabelKind::Replacement=>unit.map_or_else(||"Select a visible unit to inspect replacement status.".into(),|id| {
-                if state.unit(id).is_some_and(|unit| unit.faction() == actor) { personnel_text(state,id) }
-                else { "Replacement details unavailable for opposing units.".into() }
+                if state.unit_country(id) == Some(owner) { personnel_text(state,id) }
+                else { "Replacement details belong to another country.".into() }
             }),
             LabelKind::Search=>format!("Search: {}{}",ui.search,if ui.searching{" | typing; Enter/Esc finishes"}else{""}),
             LabelKind::Page=>format!("{} ready | {} no legal parent | {} matching | page {}/{}",ui.ready,ui.blocked,ui.candidates.len(),ui.page+1,ui.candidates.len().div_ceil(PAGE_SIZE).max(1)),
@@ -1162,10 +1219,9 @@ fn update(world: &mut World) {
         .resource::<MapSelection>()
         .selected_unit()
         .is_some_and(|id| {
-            state.unit(id).is_some_and(|u| u.faction() == actor)
-                && state.unit_personnel_status(id).is_some()
+            state.unit_country(id) == Some(owner) && state.unit_personnel_status(id).is_some()
         });
-    let personnel_available = state.personnel_pools(actor).is_some();
+    let personnel_available = state.country_personnel_pools(owner).is_some();
     let sandbox = crate::session::sandbox_control_allowed(world);
     let mut labels = Vec::new();
     for (entity, kind) in label_entities {

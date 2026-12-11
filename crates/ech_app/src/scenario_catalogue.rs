@@ -32,7 +32,10 @@ pub(crate) struct ScenarioDefinition {
 }
 impl ScenarioDefinition {
     pub(crate) fn player_label(&self) -> &'static str {
-        if self.scenario == Scenario::PersonnelCommand {
+        if matches!(
+            self.scenario,
+            Scenario::PersonnelCommand | Scenario::NationalResources
+        ) {
             return "Side A or B (session selection)";
         }
         match self.player {
@@ -45,6 +48,15 @@ impl ScenarioDefinition {
 
 // These identities are shared by CLI admission, the browser, and save authority.
 pub(crate) const SCENARIOS: &[ScenarioDefinition] = &[
+    ScenarioDefinition {
+        scenario: Scenario::NationalResources,
+        aliases: &["countries", ech_sim::NATIONAL_RESOURCES_SCENARIO_ID],
+        name: "Countries and National Resources",
+        group: ScenarioGroup::Sandbox,
+        map_rules: "Map V2 · personnel v1 · country-funded supply",
+        purpose: "Compare Country A and B, convert finite manpower, and watch two local sources draw from Country A’s shared stockpile. Starts paused.",
+        player: Some(FactionId::SideA),
+    },
     ScenarioDefinition {
         scenario: Scenario::PersonnelCommand,
         aliases: &["personnel-command", "italy-personnel-command-v1"],
