@@ -190,6 +190,28 @@ impl GameState {
         Ok((army, corps, created))
     }
 
+    /// Command hierarchy changes cannot choose a funder from allied countries
+    /// sharing a tactical side. A new HQ follows the common member HQ owner.
+    pub(crate) fn command_headquarters_owner(
+        &self,
+        faction: FactionId,
+        members: &[FormationId],
+    ) -> Option<crate::CountryId> {
+        if let Some(country) = self.unique_country_for_faction(faction) {
+            return Some(country);
+        }
+        let mut owners = members.iter().map(|id| {
+            self.oob
+                .command_node_formation(*id)?
+                .hq_unit()
+                .and_then(|unit| self.unit_country(unit))
+        });
+        let first = owners.next()??;
+        owners
+            .all(|candidate| candidate == Some(first))
+            .then_some(first)
+    }
+
     fn create_command_node(
         &mut self,
         faction: FactionId,
@@ -247,7 +269,10 @@ impl GameState {
             MovementProfile::ProvisionalGround,
             UnitRole::Headquarters,
         );
-        self.insert_unit(headquarters)
+        let owner = self
+            .command_headquarters_owner(faction, members)
+            .ok_or(Rejection::AmbiguousCountryOwner)?;
+        self.insert_unit_for_country(owner, headquarters)
             .map_err(|_| Rejection::NoHeadquartersPlacement)?;
         let mut definition = self.oob.definition().clone();
         definition.formations.push(

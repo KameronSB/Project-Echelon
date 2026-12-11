@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{FactionId, FormationId, UnitId, UnitRole};
+use crate::{CountryId, FactionId, FormationId, UnitId, UnitRole};
 
 /// Regular personnel excludes NCOs and officers.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -305,17 +305,26 @@ pub struct PersonnelLedger {
     pub losses: [u64; 2],
 }
 
-/// Retained personnel authority; all allocation residuals survive saves.
+/// One country's conserved national reserves and allocation continuation.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub(crate) struct CountryPersonnel {
+    pub(crate) reserves: PersonnelPools,
+    pub(crate) automatic_conversion: bool,
+    pub(crate) initial: u64,
+    pub(crate) losses: u64,
+    pub(crate) raw_debts: [i64; 3],
+}
+
+/// Retained personnel authority. A unit's owning country determines which
+/// national balance funds it, independent of its operational assignment.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PersonnelState {
     pub(crate) config: Option<PersonnelConfig>,
-    pub(crate) reserves: [PersonnelPools; 2],
-    pub(crate) automatic_conversion: [bool; 2],
+    pub(crate) countries: BTreeMap<CountryId, CountryPersonnel>,
     pub(crate) records: BTreeMap<UnitId, UnitPersonnel>,
     pub(crate) deficits: BTreeSet<UnitId>,
+    // Unit IDs are globally unique. The side key is retained for v6 continuity.
     pub(crate) allocation_debts: BTreeMap<(FactionId, PersonnelCategory, UnitId), i64>,
-    pub(crate) raw_debts: [[i64; 3]; 2],
-    pub(crate) ledger: PersonnelLedger,
     pub(crate) revision: u64,
     #[serde(skip)]
     pub(crate) summaries: PersonnelSummaryCache,
@@ -327,8 +336,19 @@ impl PersonnelState {
     pub fn config(&self) -> Option<&PersonnelConfig> {
         self.config.as_ref()
     }
-    pub const fn ledger(&self) -> PersonnelLedger {
-        self.ledger
+    /// Compatibility view of the original two prototype countries.
+    pub fn ledger(&self) -> PersonnelLedger {
+        let accounts = [FactionId::SideA, FactionId::SideB].map(|side| {
+            self.countries
+                .get(&CountryId::legacy(side))
+                .copied()
+                .unwrap_or_default()
+        });
+        PersonnelLedger {
+            initial: accounts.map(|a| a.initial),
+            declared_sources: [0; 2],
+            losses: accounts.map(|a| a.losses),
+        }
     }
     pub fn record_count(&self) -> usize {
         self.records.len()
@@ -342,8 +362,8 @@ impl PersonnelState {
         let Some(config) = &self.config else {
             return if self.records.is_empty()
                 && self.deficits.is_empty()
-                && self.reserves == [PersonnelPools::default(); 2]
-                && self.ledger == PersonnelLedger::default()
+                && self.countries.is_empty()
+                && self.allocation_debts.is_empty()
             {
                 Ok(())
             } else {
@@ -354,9 +374,12 @@ impl PersonnelState {
         if self.records.len() > 65_536
             || self.allocation_debts.len() > 65_536 * 3
             || self.deficits.len() > self.records.len()
-            || self.reserves.iter().any(|p| p.checked_total().is_none())
-            || self.ledger.initial.iter().any(|n| *n > u64::from(u32::MAX))
-            || self.ledger.declared_sources != [0; 2]
+            || self.countries.values().any(|a| {
+                a.initial > u64::from(u32::MAX)
+                    || a.reserves.checked_total().is_none_or(|r| r > a.initial)
+                    || a.losses > a.initial
+                    || a.raw_debts.iter().any(|d| d.unsigned_abs() > 1_000_000_000)
+            })
             || self.records.values().any(|r| {
                 !r.actual.within(r.authorised)
                     || r.authorised.total() == 0
@@ -372,7 +395,6 @@ impl PersonnelState {
             || self
                 .allocation_debts
                 .values()
-                .chain(self.raw_debts.iter().flatten())
                 .any(|d| d.unsigned_abs() > 1_000_000_000)
         {
             return Err("personnel saved bounds exceeded".into());
@@ -381,11 +403,15 @@ impl PersonnelState {
     }
 }
 
+mod legacy;
+pub(crate) use legacy::LegacyPersonnelState;
+
 /// Disposable incremental presentation rollups; never command inputs.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PersonnelSummaryCache {
     pub(crate) membership: Option<u64>,
     pub(crate) factions: [PersonnelSummary; 2],
+    pub(crate) countries: BTreeMap<CountryId, PersonnelSummary>,
     pub(crate) formations: BTreeMap<FormationId, PersonnelSummary>,
     pub(crate) units: BTreeMap<UnitId, PersonnelSummary>,
     pub(crate) work: PersonnelWorkDiagnostics,
@@ -417,6 +443,7 @@ pub enum PersonnelCommandFailure {
     Overflow,
     UnknownUnit,
     WrongFaction,
+    CountryAuthorityRequired,
 }
 impl std::fmt::Display for PersonnelCommandFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -428,6 +455,9 @@ impl std::fmt::Display for PersonnelCommandFailure {
             }
             Self::Overflow => f.write_str("Personnel amount exceeds safe integer bounds"),
             Self::UnknownUnit => f.write_str("Personnel container no longer exists"),
+            Self::CountryAuthorityRequired => {
+                f.write_str("A matching national command authority is required")
+            }
             Self::WrongFaction => f.write_str("Cannot change enemy personnel"),
         }
     }

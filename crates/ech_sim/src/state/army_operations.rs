@@ -599,7 +599,7 @@ impl GameState {
                 for plan in d.child_objectives.values() {
                     self.set_offensive_posture(*issuing_faction, *plan, *posture);
                 }
-                Ok(self.apply_local_command(command))
+                Ok(self.apply_local_command(None, command))
             }
             GameCommand::SetOffensiveReservePolicy {
                 issuing_faction,
@@ -609,7 +609,7 @@ impl GameState {
                 for plan in d.child_objectives.values() {
                     self.set_offensive_reserve_policy(*issuing_faction, *plan, *policy);
                 }
-                Ok(self.apply_local_command(command))
+                Ok(self.apply_local_command(None, command))
             }
             GameCommand::SetOffensiveExploitationPolicy {
                 issuing_faction,
@@ -619,7 +619,7 @@ impl GameState {
                 for plan in d.child_objectives.values() {
                     self.set_offensive_exploitation_policy(*issuing_faction, *plan, *policy);
                 }
-                Ok(self.apply_local_command(command))
+                Ok(self.apply_local_command(None, command))
             }
             GameCommand::SetOffensiveEnemyHandling {
                 issuing_faction,
@@ -629,7 +629,7 @@ impl GameState {
                 for plan in d.child_objectives.values() {
                     self.set_offensive_enemy_handling(*issuing_faction, *plan, *policy);
                 }
-                Ok(self.apply_local_command(command))
+                Ok(self.apply_local_command(None, command))
             }
             GameCommand::DeleteOffensivePlan {
                 issuing_faction, ..
@@ -637,7 +637,7 @@ impl GameState {
                 for plan in d.child_objectives.values().chain(d.overrides.values()) {
                     self.delete_offensive_plan(*issuing_faction, *plan);
                 }
-                let result = self.apply_local_command(command);
+                let result = self.apply_local_command(None, command);
                 if matches!(
                     result,
                     CommandResult::OffensivePlan(OffensiveResult::Rejected(_))
@@ -657,7 +657,7 @@ impl GameState {
                 for child in d.children.values() {
                     self.delete_front_line_order(*issuing_faction, *child);
                 }
-                let result = self.apply_local_command(command);
+                let result = self.apply_local_command(None, command);
                 if matches!(
                     result,
                     CommandResult::FrontLineOrder(FrontLineCommandResult::Rejected(_))

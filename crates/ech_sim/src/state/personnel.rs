@@ -1,8 +1,10 @@
 //! Transactions and indexed, quarter-hourly personnel delivery.
 use super::*;
-use crate::personnel::{UnitPersonnel, apportion, apportion_categories, faction_index};
+use crate::personnel::{
+    CountryPersonnel, UnitPersonnel, apportion, apportion_categories, faction_index,
+};
 use crate::{
-    PersonnelCategory, PersonnelCommandFailure, PersonnelCommandResult, PersonnelConfig,
+    CountryId, PersonnelCategory, PersonnelCommandFailure, PersonnelCommandResult, PersonnelConfig,
     PersonnelCounts, PersonnelPools, PersonnelState, PersonnelSummary, ReplacementReason,
     SupplyAccessReason, SupplyOffReplacementPolicy, UnitPersonnelStatus,
 };
@@ -13,20 +15,49 @@ impl GameState {
     /// Explicit scenario opt-in. Legacy Strength is mapped downward without
     /// refilling damaged units; reserves are finite authored endowments.
     pub fn enable_personnel(&mut self, config: PersonnelConfig) -> Result<(), String> {
+        if self.countries.explicit {
+            return Err("explicit country setup owns the starting personnel balances".into());
+        }
+        let balances = [FactionId::SideA, FactionId::SideB]
+            .map(|side| {
+                let i = faction_index(side);
+                (
+                    CountryId::legacy(side),
+                    (config.initial_reserves[i], config.automatic_conversion[i]),
+                )
+            })
+            .into_iter()
+            .collect();
+        self.enable_country_personnel(config, balances)
+    }
+
+    pub(crate) fn enable_country_personnel(
+        &mut self,
+        config: PersonnelConfig,
+        balances: BTreeMap<CountryId, (PersonnelPools, bool)>,
+    ) -> Result<(), String> {
         config.validate()?;
         if self.personnel.enabled() || self.clock.elapsed() != SimTick::ZERO {
             return Err("personnel must be enabled exactly once at scenario tick zero".into());
         }
-        let mut personnel = PersonnelState {
-            reserves: config.initial_reserves,
-            automatic_conversion: config.automatic_conversion,
-            ..Default::default()
-        };
-        for faction in [FactionId::SideA, FactionId::SideB] {
-            personnel.ledger.initial[faction_index(faction)] = personnel.reserves
-                [faction_index(faction)]
-            .checked_total()
-            .ok_or("personnel reserve overflow")?;
+        let mut personnel = PersonnelState::default();
+        for (id, (reserves, automatic_conversion)) in balances {
+            let initial = reserves
+                .checked_total()
+                .filter(|&v| v <= u64::from(u32::MAX))
+                .ok_or("country personnel reserve exceeds accounting bound")?;
+            if self.country(id).is_none() {
+                return Err("personnel endowment references an absent country".into());
+            }
+            personnel.countries.insert(
+                id,
+                CountryPersonnel {
+                    reserves,
+                    initial,
+                    automatic_conversion,
+                    ..Default::default()
+                },
+            );
         }
         for unit in self.units.values() {
             let authorised = config.establishment(unit.role());
@@ -38,11 +69,18 @@ impl GameState {
             } else {
                 PersonnelCounts::default()
             };
-            let index = faction_index(unit.faction());
-            personnel.ledger.initial[index] = personnel.ledger.initial[index]
+            let country = self
+                .unit_country(unit.id())
+                .ok_or("unit without a national owner")?;
+            let account = personnel
+                .countries
+                .get_mut(&country)
+                .ok_or("missing personnel endowment")?;
+            account.initial = account
+                .initial
                 .checked_add(actual.total())
                 .filter(|n| *n <= u64::from(u32::MAX))
-                .ok_or("initial personnel exceeds the v1 faction accounting bound")?;
+                .ok_or("initial personnel exceeds the v1 country accounting bound")?;
             let record = UnitPersonnel::new(unit.faction(), authorised, actual);
             if actual != authorised && unit.is_on_map() {
                 personnel.deficits.insert(unit.id());
@@ -74,14 +112,33 @@ impl GameState {
         self.personnel.summaries.work = Default::default();
     }
     pub fn personnel_pools(&self, faction: FactionId) -> Option<PersonnelPools> {
-        self.personnel
-            .enabled()
-            .then_some(self.personnel.reserves[faction_index(faction)])
+        self.country_personnel_pools(self.unique_country_for_faction(faction)?)
     }
     pub fn personnel_auto_conversion(&self, faction: FactionId) -> Option<bool> {
         self.personnel
-            .enabled()
-            .then_some(self.personnel.automatic_conversion[faction_index(faction)])
+            .countries
+            .get(&self.unique_country_for_faction(faction)?)
+            .map(|a| a.automatic_conversion)
+    }
+    pub fn country_personnel_pools(&self, id: CountryId) -> Option<PersonnelPools> {
+        self.personnel.countries.get(&id).map(|a| a.reserves)
+    }
+    pub fn country_automatic_conversion(&self, id: CountryId) -> bool {
+        self.personnel
+            .countries
+            .get(&id)
+            .is_some_and(|a| a.automatic_conversion)
+    }
+    pub fn country_personnel_losses(&self, id: CountryId) -> u64 {
+        self.personnel.countries.get(&id).map_or(0, |a| a.losses)
+    }
+    pub fn country_personnel_summary(&self, id: CountryId) -> PersonnelSummary {
+        self.personnel
+            .summaries
+            .countries
+            .get(&id)
+            .copied()
+            .unwrap_or_default()
     }
     pub fn faction_personnel_summary(&self, faction: FactionId) -> Option<PersonnelSummary> {
         if !self.personnel.enabled() {
@@ -123,6 +180,14 @@ impl GameState {
         if self.clock.elapsed() != SimTick::ZERO {
             return Err("initial personnel changes require tick zero".into());
         }
+        let country = self
+            .unit_country(id)
+            .ok_or("unit without a national owner")?;
+        let account = self
+            .personnel
+            .countries
+            .get_mut(&country)
+            .ok_or("unknown personnel account")?;
         let record = self
             .personnel
             .records
@@ -135,7 +200,7 @@ impl GameState {
         let lost = actual.deficit(record.actual);
         record.actual = actual;
         record.losses.add(lost);
-        self.personnel.ledger.losses[faction_index(record.faction)] += lost.total();
+        account.losses += lost.total();
         if record.actual != record.authorised {
             self.personnel.deficits.insert(id);
         } else {
@@ -148,62 +213,72 @@ impl GameState {
         Ok(())
     }
 
+    pub(super) fn resolve_personnel_actor(
+        &self,
+        actor: Option<CountryId>,
+        side: FactionId,
+    ) -> Result<CountryId, PersonnelCommandFailure> {
+        actor
+            .or_else(|| (!self.countries.explicit).then(|| CountryId::legacy(side)))
+            .filter(|id| {
+                self.country(*id)
+                    .is_some_and(|country| country.faction == side)
+            })
+            .ok_or(PersonnelCommandFailure::CountryAuthorityRequired)
+    }
+
     pub(crate) fn admit_personnel_conversion(
         &mut self,
-        faction: FactionId,
+        country: CountryId,
         category: PersonnelCategory,
         quantity: u64,
     ) -> PersonnelCommandResult {
-        let failure = if !self.personnel.enabled() {
-            Some(PersonnelCommandFailure::Disabled)
-        } else if quantity == 0 {
-            Some(PersonnelCommandFailure::ZeroQuantity)
-        } else {
-            let pools = self.personnel.reserves[faction_index(faction)];
-            if pools.raw < quantity {
-                Some(PersonnelCommandFailure::InsufficientRaw {
-                    available: pools.raw,
-                })
-            } else if pools.get(category).checked_add(quantity).is_none() {
-                Some(PersonnelCommandFailure::Overflow)
-            } else {
-                None
-            }
+        let Some(account) = self.personnel.countries.get_mut(&country) else {
+            return PersonnelCommandResult::Rejected(PersonnelCommandFailure::Disabled);
         };
-        if let Some(reason) = failure {
-            return PersonnelCommandResult::Rejected(reason);
+        let pools = &mut account.reserves;
+        if quantity == 0 {
+            return PersonnelCommandResult::Rejected(PersonnelCommandFailure::ZeroQuantity);
         }
-        let pools = &mut self.personnel.reserves[faction_index(faction)];
+        if pools.raw < quantity {
+            return PersonnelCommandResult::Rejected(PersonnelCommandFailure::InsufficientRaw {
+                available: pools.raw,
+            });
+        }
+        let Some(next) = pools.get(category).checked_add(quantity) else {
+            return PersonnelCommandResult::Rejected(PersonnelCommandFailure::Overflow);
+        };
         pools.raw -= quantity;
-        pools.set(category, pools.get(category) + quantity);
+        pools.set(category, next);
         self.personnel.revision = self.personnel.revision.saturating_add(1);
         PersonnelCommandResult::Converted { category, quantity }
     }
     pub(crate) fn admit_automatic_personnel_conversion(
         &mut self,
-        faction: FactionId,
+        country: CountryId,
         enabled: bool,
     ) -> PersonnelCommandResult {
-        if !self.personnel.enabled() {
+        let Some(account) = self.personnel.countries.get_mut(&country) else {
             return PersonnelCommandResult::Rejected(PersonnelCommandFailure::Disabled);
-        }
-        self.personnel.automatic_conversion[faction_index(faction)] = enabled;
+        };
+        account.automatic_conversion = enabled;
         self.personnel.revision = self.personnel.revision.saturating_add(1);
         PersonnelCommandResult::AutomaticConversionSet { enabled }
     }
     pub(crate) fn admit_unit_replacements(
         &mut self,
-        faction: FactionId,
+        country: CountryId,
         id: UnitId,
         enabled: bool,
     ) -> PersonnelCommandResult {
         if !self.personnel.enabled() {
             return PersonnelCommandResult::Rejected(PersonnelCommandFailure::Disabled);
         }
+        let owner = self.unit_country(id);
         let Some(record) = self.personnel.records.get_mut(&id) else {
             return PersonnelCommandResult::Rejected(PersonnelCommandFailure::UnknownUnit);
         };
-        if record.faction != faction {
+        if owner != Some(country) {
             return PersonnelCommandResult::Rejected(PersonnelCommandFailure::WrongFaction);
         }
         record.replacements_enabled = enabled;
@@ -262,8 +337,14 @@ impl GameState {
         if record.actual == record.authorised {
             return ReplacementReason::FullyStaffed;
         }
-        let pools = self.personnel.reserves[faction_index(record.faction)];
-        if !(self.personnel.automatic_conversion[faction_index(record.faction)] && pools.raw > 0) {
+        let Some(account) = self
+            .unit_country(id)
+            .and_then(|c| self.personnel.countries.get(&c))
+        else {
+            return ReplacementReason::Disabled;
+        };
+        let pools = account.reserves;
+        if !(account.automatic_conversion && pools.raw > 0) {
             for category in PersonnelCategory::ALL {
                 if record.actual.get(category) < record.authorised.get(category)
                     && pools.get(category) == 0
@@ -343,6 +424,12 @@ impl GameState {
         }
     }
     pub(super) fn apply_personnel_combat_losses(&mut self, id: UnitId, strength_loss: u16) {
+        let Some(country) = self.unit_country(id) else {
+            return;
+        };
+        let Some(account) = self.personnel.countries.get_mut(&country) else {
+            return;
+        };
         let Some(record) = self.personnel.records.get_mut(&id) else {
             return;
         };
@@ -363,7 +450,7 @@ impl GameState {
         }
         record.losses.add(loss);
         let new_officers = record.actual.officers;
-        self.personnel.ledger.losses[faction_index(record.faction)] += total;
+        account.losses += total;
         if total > 0 {
             self.personnel.deficits.insert(id);
             self.personnel.revision = self.personnel.revision.saturating_add(1);
@@ -373,6 +460,12 @@ impl GameState {
         self.refresh_personnel_summary_cache(&[id]);
     }
     pub(super) fn remove_defeated_personnel(&mut self, id: UnitId) {
+        let Some(country) = self.unit_country(id) else {
+            return;
+        };
+        let Some(account) = self.personnel.countries.get_mut(&country) else {
+            return;
+        };
         let Some(record) = self.personnel.records.get_mut(&id) else {
             return;
         };
@@ -380,7 +473,7 @@ impl GameState {
         let lost = record.actual;
         record.losses.add(lost);
         record.actual = PersonnelCounts::default();
-        self.personnel.ledger.losses[faction_index(record.faction)] += lost.total();
+        account.losses += lost.total();
         self.personnel.deficits.remove(&id);
         self.personnel.revision = self.personnel.revision.saturating_add(1);
         self.sync_personnel_unit(id);
@@ -399,9 +492,13 @@ impl GameState {
         let phase = std::time::Instant::now();
         let ids: Vec<_> = self.personnel.deficits.iter().copied().collect();
         self.personnel.summaries.work.deficit_visits += ids.len() as u64;
-        let mut claims = BTreeMap::<(FactionId, PersonnelCategory), Vec<(UnitId, u64)>>::new();
+        let mut claims =
+            BTreeMap::<CountryId, BTreeMap<PersonnelCategory, Vec<(UnitId, u64)>>>::new();
         for id in ids {
             let blocked = self.personnel_delivery_block(id).is_some();
+            let Some(country) = self.unit_country(id) else {
+                continue;
+            };
             let Some(record) = self.personnel.records.get_mut(&id) else {
                 continue;
             };
@@ -421,7 +518,9 @@ impl GameState {
                 let request = u64::from(requests.get(c));
                 if request > 0 {
                     claims
-                        .entry((record.faction, c))
+                        .entry(country)
+                        .or_default()
+                        .entry(c)
                         .or_default()
                         .push((id, request));
                 }
@@ -431,30 +530,28 @@ impl GameState {
         let phase = std::time::Instant::now();
         let mut changed = BTreeSet::new();
         let mut officer_recipients = BTreeSet::new();
-        for faction in [FactionId::SideA, FactionId::SideB] {
-            let index = faction_index(faction);
-            if self.personnel.automatic_conversion[index] {
+        for (country, claims) in claims {
+            let Some(faction) = self.country(country).map(|entry| entry.faction) else {
+                continue;
+            };
+            let Some(account) = self.personnel.countries.get_mut(&country) else {
+                continue;
+            };
+            if account.automatic_conversion {
                 let mut shortages = Vec::new();
                 for c in PersonnelCategory::ALL {
-                    let demand: u64 = claims
-                        .get(&(faction, c))
-                        .into_iter()
-                        .flatten()
-                        .map(|(_, n)| *n)
-                        .sum();
-                    let shortfall = demand.saturating_sub(self.personnel.reserves[index].get(c));
+                    let demand: u64 = claims.get(&c).into_iter().flatten().map(|(_, n)| *n).sum();
+                    let shortfall = demand.saturating_sub(account.reserves.get(c));
                     if shortfall > 0 {
                         shortages.push((c, shortfall));
                     }
                 }
                 let mut debts = PersonnelCategory::ALL
                     .into_iter()
-                    .map(|c| (c, self.personnel.raw_debts[index][c.index()]))
+                    .map(|c| (c, account.raw_debts[c.index()]))
                     .collect();
-                for (c, amount) in
-                    apportion(&shortages, self.personnel.reserves[index].raw, &mut debts)
-                {
-                    let pools = &mut self.personnel.reserves[index];
+                for (c, amount) in apportion(&shortages, account.reserves.raw, &mut debts) {
+                    let pools = &mut account.reserves;
                     pools.raw -= amount;
                     pools.set(c, pools.get(c) + amount);
                     if amount > 0 {
@@ -462,12 +559,11 @@ impl GameState {
                     }
                 }
                 for c in PersonnelCategory::ALL {
-                    self.personnel.raw_debts[index][c.index()] =
-                        debts.get(&c).copied().unwrap_or(0);
+                    account.raw_debts[c.index()] = debts.get(&c).copied().unwrap_or(0);
                 }
             }
             for c in PersonnelCategory::ALL {
-                let Some(requests) = claims.get(&(faction, c)) else {
+                let Some(requests) = claims.get(&c) else {
                     continue;
                 };
                 let keyed: Vec<_> = requests
@@ -476,7 +572,7 @@ impl GameState {
                     .collect();
                 for ((_, _, id), amount) in apportion(
                     &keyed,
-                    self.personnel.reserves[index].get(c),
+                    account.reserves.get(c),
                     &mut self.personnel.allocation_debts,
                 ) {
                     if amount == 0 {
@@ -485,7 +581,7 @@ impl GameState {
                     if let Some(record) = self.personnel.records.get_mut(&id) {
                         record.actual.set(c, record.actual.get(c) + amount as u32);
                         record.replacement_credit -= amount * CREDIT_DENOMINATOR;
-                        let pools = &mut self.personnel.reserves[index];
+                        let pools = &mut account.reserves;
                         pools.set(c, pools.get(c) - amount);
                         changed.insert(id);
                         if c == PersonnelCategory::Officer {
@@ -557,8 +653,16 @@ impl GameState {
         {
             return Err("personnel container count mismatch".into());
         }
-        let mut surviving = [0u64; 2];
-        let mut losses = [0u64; 2];
+        if self.personnel.countries.len() != self.countries.entries.len()
+            || self
+                .personnel
+                .countries
+                .keys()
+                .any(|id| self.country(*id).is_none())
+        {
+            return Err("country registry and personnel accounts differ".into());
+        }
+        let mut totals = BTreeMap::<CountryId, (u64, u64)>::new();
         for (&id, record) in &self.personnel.records {
             let unit = self
                 .units
@@ -595,29 +699,31 @@ impl GameState {
             if u64::from(unit.strength().value()) != expected {
                 return Err("personnel and legacy Strength disagree".into());
             }
-            let index = faction_index(record.faction);
-            surviving[index] = surviving[index]
+            let country = self
+                .unit_country(id)
+                .ok_or("personnel container without an owner")?;
+            let (surviving, losses) = totals.entry(country).or_default();
+            *surviving = surviving
                 .checked_add(record.actual.total())
                 .ok_or("surviving total overflow")?;
-            losses[index] = losses[index]
+            *losses = losses
                 .checked_add(record.losses.total())
                 .ok_or("loss total overflow")?;
         }
-        for index in 0..2 {
-            let initial = self.personnel.ledger.initial[index]
-                .checked_add(self.personnel.ledger.declared_sources[index])
-                .ok_or("ledger source overflow")?;
-            let accounted = surviving[index]
-                .checked_add(
-                    self.personnel.reserves[index]
-                        .checked_total()
-                        .ok_or("reserve overflow")?,
-                )
-                .and_then(|n| n.checked_add(self.personnel.ledger.losses[index]))
+        for (country, account) in &self.personnel.countries {
+            let (surviving, losses) = totals.remove(country).unwrap_or_default();
+            let accounted = account
+                .reserves
+                .checked_total()
+                .and_then(|v| v.checked_add(surviving))
+                .and_then(|v| v.checked_add(losses))
                 .ok_or("accounted personnel overflow")?;
-            if initial != accounted || losses[index] != self.personnel.ledger.losses[index] {
-                return Err("personnel conservation ledger differs".into());
+            if account.initial != accounted || losses != account.losses {
+                return Err("country personnel conservation ledger differs".into());
             }
+        }
+        if !totals.is_empty() {
+            return Err("personnel container references absent country account".into());
         }
         let expected_deficits: BTreeSet<_> = self
             .personnel
@@ -646,12 +752,6 @@ impl GameState {
                         .is_none_or(|r| r.faction != *f)
                         || debt.unsigned_abs() > 1_000_000_000
                 })
-            || self
-                .personnel
-                .raw_debts
-                .iter()
-                .flatten()
-                .any(|d| d.unsigned_abs() > 1_000_000_000)
         {
             return Err("invalid personnel deficit or fairness index".into());
         }
@@ -687,6 +787,9 @@ impl GameState {
         }
         let mut pending = BTreeSet::new();
         for id in ids {
+            let Some(country) = self.unit_country(id) else {
+                continue;
+            };
             let Some(record) = self.personnel.records.get(&id) else {
                 continue;
             };
@@ -703,6 +806,14 @@ impl GameState {
                 .units
                 .insert(id, next)
                 .unwrap_or_default();
+            let national = self
+                .personnel
+                .summaries
+                .countries
+                .entry(country)
+                .or_default();
+            subtract_summary(national, previous);
+            add_summary(national, next);
             let total = &mut self.personnel.summaries.factions[faction_index(record.faction)];
             subtract_summary(total, previous);
             add_summary(total, next);

@@ -44,14 +44,22 @@ fn conversion_is_atomic_typed_and_conserved() {
     let mut state = fixture(1, PersonnelPools::new(10, 0, 0, 0));
     let before = state.clone();
     assert_eq!(
-        state.admit_personnel_conversion(FactionId::SideA, PersonnelCategory::Officer, 11),
+        state.admit_personnel_conversion(
+            CountryId::legacy(FactionId::SideA),
+            PersonnelCategory::Officer,
+            11
+        ),
         PersonnelCommandResult::Rejected(PersonnelCommandFailure::InsufficientRaw {
             available: 10
         })
     );
     assert_eq!(state, before);
     assert_eq!(
-        state.admit_personnel_conversion(FactionId::SideA, PersonnelCategory::Officer, 10),
+        state.admit_personnel_conversion(
+            CountryId::legacy(FactionId::SideA),
+            PersonnelCategory::Officer,
+            10
+        ),
         PersonnelCommandResult::Converted {
             category: PersonnelCategory::Officer,
             quantity: 10
@@ -89,7 +97,7 @@ fn typed_scarce_replacements_are_fair_bounded_and_preserve_organisation() {
             .set_initial_unit_personnel(UnitId::new(id), PersonnelCounts::new(700, 80, 20))
             .unwrap();
     }
-    state.admit_automatic_personnel_conversion(FactionId::SideA, false);
+    state.admit_automatic_personnel_conversion(CountryId::legacy(FactionId::SideA), false);
     state.advance_ticks(4);
     let counts: Vec<_> = (1..=3)
         .map(|id| {
@@ -167,7 +175,7 @@ fn isolation_and_disabled_delivery_do_not_bank_a_refill() {
             .total()
             <= 455
     );
-    state.admit_unit_replacements(FactionId::SideA, UnitId::new(1), false);
+    state.admit_unit_replacements(CountryId::legacy(FactionId::SideA), UnitId::new(1), false);
     let actual = state.unit_personnel_status(UnitId::new(1)).unwrap().actual;
     state.advance_ticks(100);
     assert_eq!(
@@ -392,10 +400,22 @@ fn recurring_single_raw_person_is_fair_to_units_and_categories() {
             .unwrap();
     }
     // One shared raw person per pulse, introduced from the finite initial pool.
-    state.personnel.reserves[0].raw = 1;
+    state
+        .personnel
+        .countries
+        .get_mut(&CountryId::legacy(FactionId::SideA))
+        .unwrap()
+        .reserves
+        .raw = 1;
     for tick in 0..36 {
         if tick > 0 {
-            state.personnel.reserves[0].raw += 1;
+            state
+                .personnel
+                .countries
+                .get_mut(&CountryId::legacy(FactionId::SideA))
+                .unwrap()
+                .reserves
+                .raw += 1;
         }
         state.advance_one_tick();
     }
@@ -462,7 +482,11 @@ fn exhausted_personnel_revision_saturates_without_affecting_transactions() {
     let mut state = fixture(1, PersonnelPools::new(10, 0, 0, 0));
     state.personnel.revision = u64::MAX;
     assert!(matches!(
-        state.admit_personnel_conversion(FactionId::SideA, PersonnelCategory::Officer, 1),
+        state.admit_personnel_conversion(
+            CountryId::legacy(FactionId::SideA),
+            PersonnelCategory::Officer,
+            1
+        ),
         PersonnelCommandResult::Converted { quantity: 1, .. }
     ));
     assert_eq!(state.personnel_revision(), u64::MAX);
@@ -551,7 +575,7 @@ fn leadership_shortage_scales_fixed_tick_organisation_recovery() {
         .set_initial_unit_personnel(short, PersonnelCounts::new(800, 0, 0))
         .unwrap();
     for unit in [full, short] {
-        state.admit_unit_replacements(FactionId::SideA, unit, false);
+        state.admit_unit_replacements(CountryId::legacy(FactionId::SideA), unit, false);
         state.apply_loss_budget(&[unit], 60, 0);
     }
     let personnel_before =
@@ -583,4 +607,228 @@ fn leadership_shortage_scales_fixed_tick_organisation_recovery() {
         personnel_before
     );
     assert_eq!(state.validate_personnel(), Ok(()));
+}
+
+/// Three national owners, including two partners on the same tactical side.
+fn shared_side_country_fixture() -> GameState {
+    use crate::{CountrySetup, CountryTemplate, ScenarioCountry};
+    let map =
+        ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration()).unwrap();
+    let mut state = crate::build_provisional_scenario(map).unwrap();
+    let a = FactionId::SideA;
+    let b = FactionId::SideB;
+    let countries =
+        [(1, a, 0), (2, b, 30), (3, a, 4)].map(|(id, faction, regular)| ScenarioCountry {
+            id: CountryId::new(id),
+            faction,
+            personnel: PersonnelPools::new(3, regular, 0, 0),
+            automatic_conversion: false,
+            national_supply: 0,
+            civilian_factories: 0,
+            military_factories: 0,
+        });
+    let templates: Vec<_> = countries
+        .iter()
+        .map(|c| CountryTemplate {
+            id: c.id,
+            name: format!("Country {}", c.id.value()),
+            short_label: format!("C{}", c.id.value()),
+        })
+        .collect();
+    let allies = [110, 130].map(|id| {
+        state
+            .oob()
+            .formation(FormationId::new(id))
+            .unwrap()
+            .hq_unit()
+            .unwrap()
+    });
+    let mut unit_owners = vec![(UnitId::new(1002), CountryId::new(3))];
+    unit_owners.extend(allies.map(|hq| (hq, CountryId::new(3))));
+    state
+        .install_countries(
+            &templates,
+            &CountrySetup {
+                version: 1,
+                personnel: true,
+                national_supply: false,
+                countries: countries.to_vec(),
+                side_defaults: vec![(a, CountryId::new(1)), (b, CountryId::new(2))],
+                unit_owners,
+                source_owners: vec![],
+            },
+        )
+        .unwrap();
+    state
+}
+
+#[test]
+fn shared_side_resource_commands_require_a_national_actor_and_debit_only_its_ledger() {
+    let mut state = shared_side_country_fixture();
+    let a = CountryId::new(1);
+    let b = CountryId::new(2);
+    let ally = CountryId::new(3);
+    let side = FactionId::SideA;
+    let cmd = GameCommand::ConvertPersonnel {
+        issuing_faction: side,
+        category: PersonnelCategory::Officer,
+        quantity: 2,
+    };
+    let before = state.clone();
+    assert!(state.apply_faction_command(side, &cmd).is_err());
+    assert_eq!(
+        state.apply_command(&cmd),
+        CommandResult::Personnel(PersonnelCommandResult::Rejected(
+            PersonnelCommandFailure::CountryAuthorityRequired
+        ))
+    );
+    assert!(state.apply_country_command(b, &cmd).is_err());
+    assert!(
+        state
+            .apply_country_command(CountryId::new(999), &cmd)
+            .is_err()
+    );
+    assert!(
+        state
+            .apply_country_command(
+                a,
+                &GameCommand::SetUnitReplacementsEnabled {
+                    issuing_faction: side,
+                    unit_id: UnitId::new(1002),
+                    enabled: false
+                }
+            )
+            .is_err()
+    );
+    assert_eq!(state, before);
+    assert_eq!(
+        state.apply_country_command(ally, &cmd),
+        Ok(CommandResult::Personnel(
+            PersonnelCommandResult::Converted {
+                category: PersonnelCategory::Officer,
+                quantity: 2
+            }
+        ))
+    );
+    assert_eq!(
+        state.country_personnel_pools(ally),
+        Some(PersonnelPools::new(1, 4, 0, 2))
+    );
+    assert_eq!(
+        state.country_personnel_pools(a),
+        before.country_personnel_pools(a)
+    );
+    assert_eq!(
+        state.country_personnel_pools(b),
+        before.country_personnel_pools(b)
+    );
+    let after = state.clone();
+    assert!(matches!(
+        state.apply_country_command(ally, &cmd),
+        Ok(CommandResult::Personnel(PersonnelCommandResult::Rejected(
+            PersonnelCommandFailure::InsufficientRaw { available: 1 }
+        )))
+    ));
+    assert_eq!(state, after);
+    state.validate_personnel().unwrap();
+}
+
+#[test]
+fn shared_side_replacements_casualties_and_summaries_follow_physical_owner() {
+    let mut state = shared_side_country_fixture();
+    let first = UnitId::new(1001);
+    let second = UnitId::new(1002);
+    let a = CountryId::new(1);
+    let ally = CountryId::new(3);
+    for id in [first, second] {
+        state
+            .set_initial_unit_personnel(id, PersonnelCounts::new(700, 80, 20))
+            .unwrap();
+        let pos = state.unit(id).unwrap().position();
+        state
+            .set_control(pos, TerritorialControl::Controlled(FactionId::SideA))
+            .unwrap();
+    }
+    let first_summary = state.country_personnel_summary(a);
+    let second_summary = state.country_personnel_summary(ally);
+    state.advance_ticks(4);
+    assert_eq!(
+        state.unit_personnel_status(first).unwrap().actual.regular,
+        700
+    );
+    assert_eq!(
+        state.unit_personnel_status(second).unwrap().actual.regular,
+        704
+    );
+    assert_eq!(
+        state.unit_personnel_status(second).unwrap().reason,
+        ReplacementReason::RegularReserveExhausted
+    );
+    assert_eq!(state.country_personnel_pools(ally).unwrap().regular, 0);
+    assert_eq!(state.country_personnel_summary(a), first_summary);
+    assert_eq!(
+        state.country_personnel_summary(ally).actual.regular,
+        second_summary.actual.regular + 4
+    );
+    state.apply_loss_budget(&[second], 0, 1);
+    assert_eq!(state.country_personnel_losses(a), 100);
+    assert_eq!(state.country_personnel_losses(ally), 109);
+    assert_eq!(state.country_personnel_losses(CountryId::new(2)), 0);
+    state.validate_personnel().unwrap();
+}
+
+#[test]
+fn allied_runtime_corps_hq_keeps_its_owner_and_draws_only_its_replacements() {
+    let mut state = shared_side_country_fixture();
+    let ally = CountryId::new(3);
+    let a = CountryId::new(1);
+    let cmd = GameCommand::CreateCorps {
+        issuing_faction: FactionId::SideA,
+        subordinate_formations: [110, 130].map(FormationId::new).to_vec(),
+    };
+    assert!(state.apply_country_command(a, &cmd).is_err());
+    let mixed = GameCommand::CreateCorps {
+        issuing_faction: FactionId::SideA,
+        subordinate_formations: [110, 140].map(FormationId::new).to_vec(),
+    };
+    assert_eq!(
+        state.apply_command(&mixed),
+        CommandResult::CorpsCreation(CorpsCreationResult::Rejected(
+            CorpsCreationRejection::AmbiguousCountryOwner
+        ))
+    );
+    let before = state.personnel.countries.clone();
+    let result = state.apply_country_command(ally, &cmd).unwrap();
+    let CommandResult::CorpsCreation(CorpsCreationResult::Created {
+        headquarters_unit, ..
+    }) = result
+    else {
+        panic!("expected a Corps: {result:?}")
+    };
+    assert_eq!(state.unit_country(headquarters_unit), Some(ally));
+    assert_eq!(state.unit_country(UnitId::new(1001)), Some(a));
+    assert_eq!(
+        state
+            .unit_personnel_status(headquarters_unit)
+            .unwrap()
+            .actual
+            .total(),
+        0
+    );
+    assert_eq!(state.personnel.countries, before);
+    state.advance_ticks(4);
+    assert_eq!(
+        state
+            .unit_personnel_status(headquarters_unit)
+            .unwrap()
+            .actual
+            .total(),
+        1
+    );
+    assert_eq!(state.country_personnel_pools(ally).unwrap().regular, 3);
+    assert_eq!(
+        state.country_personnel_pools(a).unwrap(),
+        before[&a].reserves
+    );
+    state.validate_personnel().unwrap();
 }

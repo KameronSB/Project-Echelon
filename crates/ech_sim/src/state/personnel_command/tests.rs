@@ -652,7 +652,7 @@ fn logical_regiment_refills_vacancies_from_next_live_container_after_destruction
         .into_iter()
         .cloned()
         .collect::<Vec<_>>();
-    let reserves = state.personnel.reserves;
+    let reserves = [FactionId::SideA, FactionId::SideB].map(|side| state.personnel_pools(side));
     assert_eq!(
         state.formation_officer_container(regiment),
         Some(UnitId::new(1001))
@@ -682,7 +682,10 @@ fn logical_regiment_refills_vacancies_from_next_live_container_after_destruction
             .collect::<Vec<_>>(),
         surviving_battalion_names
     );
-    assert_eq!(state.personnel.reserves, reserves);
+    assert_eq!(
+        [FactionId::SideA, FactionId::SideB].map(|side| state.personnel_pools(side)),
+        reserves
+    );
     assert_eq!(state.validate_named_commanders(), Ok(()));
     assert_eq!(state.validate_personnel(), Ok(()));
     let snapshot = crate::FrozenSimulation::capture(&state).unwrap();
@@ -700,7 +703,10 @@ fn logical_regiment_refills_vacancies_from_next_live_container_after_destruction
     state.defeat_unit(UnitId::new(1003));
     assert_eq!(state.formation_officer_container(regiment), None);
     assert!(state.commanders_for_formation(regiment).is_empty());
-    assert_eq!(state.personnel.reserves, reserves);
+    assert_eq!(
+        [FactionId::SideA, FactionId::SideB].map(|side| state.personnel_pools(side)),
+        reserves
+    );
     assert_eq!(state.validate_named_commanders(), Ok(()));
     assert_eq!(state.validate_personnel(), Ok(()));
 }

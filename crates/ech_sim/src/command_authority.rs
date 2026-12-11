@@ -2,7 +2,7 @@
 //!
 //! This checks the caller before ordinary command admission. It does not grant
 //! movement, combat, formation, or operational authority on its own.
-use crate::{CommandResult, FactionId, GameCommand, GameState};
+use crate::{CommandResult, CountryId, FactionId, GameCommand, GameState};
 use serde::{Deserialize, Serialize};
 
 /// The caller cannot act for the faction or units named by this command.
@@ -11,7 +11,75 @@ pub struct CommandAuthorityRejection {
     pub issuing_faction: FactionId,
 }
 
+/// A host-bound country actor does not own the named resource or side.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CountryCommandRejection {
+    pub issuing_country: CountryId,
+}
+
+impl GameCommand {
+    /// Tactical side asserted by a resource command, for routing and validation.
+    pub fn personnel_side(&self) -> Option<FactionId> {
+        match self {
+            Self::ConvertPersonnel {
+                issuing_faction, ..
+            }
+            | Self::SetAutomaticPersonnelConversion {
+                issuing_faction, ..
+            }
+            | Self::SetUnitReplacementsEnabled {
+                issuing_faction, ..
+            } => Some(*issuing_faction),
+            _ => None,
+        }
+    }
+}
+
 impl GameState {
+    /// The host supplies the authenticated national actor separately from the command.
+    pub fn apply_country_command(
+        &mut self,
+        actor: CountryId,
+        command: &GameCommand,
+    ) -> Result<CommandResult, CountryCommandRejection> {
+        if !self.command_belongs_to_country(actor, command) {
+            return Err(CountryCommandRejection {
+                issuing_country: actor,
+            });
+        }
+        Ok(self.apply_command_for_actor(Some(actor), command))
+    }
+
+    #[must_use]
+    pub fn command_belongs_to_country(&self, actor: CountryId, command: &GameCommand) -> bool {
+        let Some(country) = self.country(actor) else {
+            return false;
+        };
+        if let Some(side) = command.personnel_side() {
+            return side == country.faction
+                && match command {
+                    GameCommand::SetUnitReplacementsEnabled { unit_id, .. } => {
+                        self.unit_country(*unit_id) == Some(actor)
+                    }
+                    _ => true,
+                };
+        }
+        if let GameCommand::CreateCorps {
+            issuing_faction,
+            subordinate_formations,
+        }
+        | GameCommand::FormArmy {
+            issuing_faction,
+            subordinate_formations,
+        } = command
+        {
+            return country.faction == *issuing_faction
+                && self.command_headquarters_owner(*issuing_faction, subordinate_formations)
+                    == Some(actor);
+        }
+        self.command_belongs_to_faction(country.faction, command)
+    }
+
     /// Applies a command from a known faction, then uses the normal admission
     /// path. Unowned or mixed-faction batches fail without replacing any orders.
     pub fn apply_faction_command(
@@ -41,8 +109,8 @@ impl GameState {
             }
             | GameCommand::SetUnitReplacementsEnabled {
                 issuing_faction, ..
-            }
-            | GameCommand::AssignFormation {
+            } => !self.countries.explicit && *issuing_faction == faction,
+            GameCommand::AssignFormation {
                 issuing_faction, ..
             }
             | GameCommand::KeepFormationIndependent {

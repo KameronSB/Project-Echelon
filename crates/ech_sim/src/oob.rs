@@ -350,6 +350,7 @@ pub enum CorpsCreationRejection {
         parent: Option<FormationId>,
     },
     InvalidResultingOrderOfBattle,
+    AmbiguousCountryOwner,
 }
 
 /// Result of one authoritative Corps-creation command.

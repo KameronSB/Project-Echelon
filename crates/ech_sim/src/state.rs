@@ -486,6 +486,7 @@ impl TickOutcome {
 /// Authoritative unit-placement failure.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UnitPlacementError {
+    InvalidCountryOwner,
     SupplyUnitBudgetExceeded,
     DuplicateUnitId(UnitId),
     AbsentCoordinate(MicroHexCoord),
@@ -503,6 +504,9 @@ pub enum UnitPlacementError {
 impl fmt::Display for UnitPlacementError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::InvalidCountryOwner => {
+                formatter.write_str("unit requires an unambiguous country on its tactical side")
+            }
             Self::SupplyUnitBudgetExceeded => formatter.write_str("supply unit budget exceeded"),
             Self::DuplicateUnitId(id) => write!(formatter, "unit ID {id} already exists"),
             Self::AbsentCoordinate(coordinate) => write!(
@@ -1171,8 +1175,27 @@ impl GameState {
 
     /// Inserts a unit after validating ID and coordinate uniqueness and terrain.
     pub fn insert_unit(&mut self, unit: Unit) -> Result<(), UnitPlacementError> {
+        let country = self
+            .unique_country_for_faction(unit.faction())
+            .ok_or(UnitPlacementError::InvalidCountryOwner)?;
+        self.insert_unit_for_country(country, unit)
+    }
+
+    /// Inserts a physical unit with a stable national owner. Runtime staffing
+    /// starts empty and follows the existing replacement rules.
+    pub fn insert_unit_for_country(
+        &mut self,
+        country: crate::CountryId,
+        unit: Unit,
+    ) -> Result<(), UnitPlacementError> {
+        if self
+            .country(country)
+            .is_none_or(|entry| entry.faction != unit.faction())
+        {
+            return Err(UnitPlacementError::InvalidCountryOwner);
+        }
         self.validate_unit_placement(&unit)?;
-        self.insert_validated_unit(unit);
+        self.insert_validated_unit(country, unit);
         Ok(())
     }
 
@@ -1218,7 +1241,10 @@ impl GameState {
         Ok(())
     }
 
-    fn insert_validated_unit(&mut self, mut unit: Unit) {
+    fn insert_validated_unit(&mut self, owner: crate::CountryId, mut unit: Unit) {
+        if self.countries.explicit {
+            self.countries.unit_owners.insert(unit.id(), owner);
+        }
         self.insert_personnel_container(&mut unit);
         self.supply.insert_unit(&unit, false);
         let id = unit.id();
@@ -1774,6 +1800,14 @@ impl GameState {
     /// mutate presentation state. Issuing a movement order does not move the
     /// unit immediately; movement executes through [`Self::advance_one_tick`].
     pub fn apply_command(&mut self, command: &GameCommand) -> CommandResult {
+        self.apply_command_for_actor(None, command)
+    }
+
+    pub(crate) fn apply_command_for_actor(
+        &mut self,
+        actor: Option<crate::CountryId>,
+        command: &GameCommand,
+    ) -> CommandResult {
         if self
             .playable_encounter()
             .is_some_and(crate::EncounterState::terminal)
@@ -1788,7 +1822,7 @@ impl GameState {
         if let Some(result) = self.army_command(command) {
             return result;
         }
-        let result = self.apply_local_command(command);
+        let result = self.apply_local_command(actor, command);
         self.relocation_manual_result(command, &result);
         self.encounter_manual_result(&result);
         self.frontline_objective_manual_result(&result);
@@ -1796,7 +1830,11 @@ impl GameState {
         result
     }
 
-    fn apply_local_command(&mut self, command: &GameCommand) -> CommandResult {
+    fn apply_local_command(
+        &mut self,
+        actor: Option<crate::CountryId>,
+        command: &GameCommand,
+    ) -> CommandResult {
         if let GameCommand::EditOffensivePlan { plan_id, .. } = command
             && self.frontline_objectives.records.values().any(|objective| {
                 objective.phase != crate::FrontLineObjectivePhase::Cleared
@@ -1836,26 +1874,28 @@ impl GameState {
                 issuing_faction,
                 category,
                 quantity,
-            } => CommandResult::Personnel(self.admit_personnel_conversion(
-                *issuing_faction,
-                *category,
-                *quantity,
-            )),
+            } => CommandResult::Personnel(
+                self.resolve_personnel_actor(actor, *issuing_faction)
+                    .map(|country| self.admit_personnel_conversion(country, *category, *quantity))
+                    .unwrap_or_else(crate::PersonnelCommandResult::Rejected),
+            ),
             GameCommand::SetAutomaticPersonnelConversion {
                 issuing_faction,
                 enabled,
             } => CommandResult::Personnel(
-                self.admit_automatic_personnel_conversion(*issuing_faction, *enabled),
+                self.resolve_personnel_actor(actor, *issuing_faction)
+                    .map(|country| self.admit_automatic_personnel_conversion(country, *enabled))
+                    .unwrap_or_else(crate::PersonnelCommandResult::Rejected),
             ),
             GameCommand::SetUnitReplacementsEnabled {
                 issuing_faction,
                 unit_id,
                 enabled,
-            } => CommandResult::Personnel(self.admit_unit_replacements(
-                *issuing_faction,
-                *unit_id,
-                *enabled,
-            )),
+            } => CommandResult::Personnel(
+                self.resolve_personnel_actor(actor, *issuing_faction)
+                    .map(|country| self.admit_unit_replacements(country, *unit_id, *enabled))
+                    .unwrap_or_else(crate::PersonnelCommandResult::Rejected),
+            ),
             GameCommand::SetFrontLineObjective { preview } => {
                 CommandResult::FrontLineObjective(self.admit_frontline_objective(preview))
             }
@@ -2266,6 +2306,11 @@ impl GameState {
             return CorpsCreationResult::Rejected(CorpsCreationRejection::MissingCommandHost);
         }
 
+        let Some(owner) = self.command_headquarters_owner(issuing_faction, &direct_subordinates)
+        else {
+            return CorpsCreationResult::Rejected(CorpsCreationRejection::AmbiguousCountryOwner);
+        };
+
         let Some(headquarters_unit) = self.next_unit_id else {
             return CorpsCreationResult::Rejected(CorpsCreationRejection::UnitIdExhausted);
         };
@@ -2470,7 +2515,7 @@ impl GameState {
             );
         };
 
-        self.insert_validated_unit(headquarters);
+        self.insert_validated_unit(owner, headquarters);
         self.oob = oob;
         self.next_formation_id = corps_id.value().checked_add(1).map(FormationId::new);
         self.next_operational_assignment_id = next_assignment_id;
