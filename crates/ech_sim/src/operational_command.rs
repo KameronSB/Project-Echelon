@@ -30,6 +30,7 @@ pub enum CommandHierarchyRejection {
     ChildOperationRejected,
     FallbackRejected(crate::FallbackReason),
     AmbiguousCountryOwner,
+    CountryAuthorityRequired,
 }
 
 /// Combat values are derived from the combat engine, with thresholded readiness.

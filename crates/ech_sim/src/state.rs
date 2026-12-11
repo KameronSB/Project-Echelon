@@ -487,6 +487,7 @@ impl TickOutcome {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UnitPlacementError {
     InvalidCountryOwner,
+    PersonnelUnitBudgetExceeded,
     SupplyUnitBudgetExceeded,
     DuplicateUnitId(UnitId),
     AbsentCoordinate(MicroHexCoord),
@@ -504,6 +505,9 @@ pub enum UnitPlacementError {
 impl fmt::Display for UnitPlacementError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::PersonnelUnitBudgetExceeded => {
+                formatter.write_str("personnel container budget exceeded")
+            }
             Self::InvalidCountryOwner => {
                 formatter.write_str("unit requires an unambiguous country on its tactical side")
             }
@@ -1200,6 +1204,9 @@ impl GameState {
     }
 
     fn validate_unit_placement(&self, unit: &Unit) -> Result<(), UnitPlacementError> {
+        if self.personnel.enabled() && self.units.len() >= crate::personnel::MAX_PERSONNEL_UNITS {
+            return Err(UnitPlacementError::PersonnelUnitBudgetExceeded);
+        }
         if self.supply.config.is_some() && self.units.len() >= crate::supply::MAX_SUPPLY_UNITS {
             return Err(UnitPlacementError::SupplyUnitBudgetExceeded);
         }
@@ -1813,6 +1820,21 @@ impl GameState {
             .is_some_and(crate::EncounterState::terminal)
         {
             return CommandResult::EncounterFinished;
+        }
+        if actor.is_none() && self.countries.explicit && self.personnel.enabled() {
+            match command {
+                GameCommand::CreateCorps { .. } => {
+                    return CommandResult::CorpsCreation(CorpsCreationResult::Rejected(
+                        CorpsCreationRejection::CountryAuthorityRequired,
+                    ));
+                }
+                GameCommand::FormArmy { .. } => {
+                    return CommandResult::ArmyFormation(crate::ArmyFormationResult::Rejected(
+                        crate::CommandHierarchyRejection::CountryAuthorityRequired,
+                    ));
+                }
+                _ => {}
+            }
         }
         if self.frontline_objective_blocks_offensive_command(command) {
             return CommandResult::OffensivePlan(crate::OffensivePlanCommandResult::Rejected(

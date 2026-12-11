@@ -792,11 +792,13 @@ fn allied_runtime_corps_hq_keeps_its_owner_and_draws_only_its_replacements() {
         subordinate_formations: [110, 140].map(FormationId::new).to_vec(),
     };
     assert_eq!(
-        state.apply_command(&mixed),
+        state.apply_command(&cmd),
         CommandResult::CorpsCreation(CorpsCreationResult::Rejected(
-            CorpsCreationRejection::AmbiguousCountryOwner
+            CorpsCreationRejection::CountryAuthorityRequired
         ))
     );
+    assert!(state.apply_faction_command(FactionId::SideA, &cmd).is_err());
+    assert!(state.apply_country_command(ally, &mixed).is_err());
     let before = state.personnel.countries.clone();
     let result = state.apply_country_command(ally, &cmd).unwrap();
     let CommandResult::CorpsCreation(CorpsCreationResult::Created {

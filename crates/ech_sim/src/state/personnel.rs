@@ -40,6 +40,9 @@ impl GameState {
         if self.personnel.enabled() || self.clock.elapsed() != SimTick::ZERO {
             return Err("personnel must be enabled exactly once at scenario tick zero".into());
         }
+        if self.units.len() > crate::personnel::MAX_PERSONNEL_UNITS {
+            return Err("initial roster exceeds the personnel container budget".into());
+        }
         let mut personnel = PersonnelState::default();
         for (id, (reserves, automatic_conversion)) in balances {
             let initial = reserves
@@ -649,7 +652,8 @@ impl GameState {
             .as_ref()
             .ok_or("missing personnel configuration")?
             .validate()?;
-        if self.personnel.records.len() != self.units.len() || self.personnel.records.len() > 65_536
+        if self.personnel.records.len() != self.units.len()
+            || self.personnel.records.len() > crate::personnel::MAX_PERSONNEL_UNITS
         {
             return Err("personnel container count mismatch".into());
         }

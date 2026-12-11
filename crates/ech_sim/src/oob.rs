@@ -351,6 +351,7 @@ pub enum CorpsCreationRejection {
     },
     InvalidResultingOrderOfBattle,
     AmbiguousCountryOwner,
+    CountryAuthorityRequired,
 }
 
 /// Result of one authoritative Corps-creation command.

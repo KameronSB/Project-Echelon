@@ -18,8 +18,15 @@ pub struct CountryCommandRejection {
 }
 
 impl GameCommand {
+    /// These commands can spend national reserves or create a future claim
+    /// for staffing a physical HQ. Explicit country sessions bind a host actor.
+    pub fn requires_country_authority(&self) -> bool {
+        self.personnel_side().is_some()
+            || matches!(self, Self::CreateCorps { .. } | Self::FormArmy { .. })
+    }
+
     /// Tactical side asserted by a resource command, for routing and validation.
-    pub fn personnel_side(&self) -> Option<FactionId> {
+    fn personnel_side(&self) -> Option<FactionId> {
         match self {
             Self::ConvertPersonnel {
                 issuing_faction, ..
@@ -98,6 +105,12 @@ impl GameState {
     /// Read-only actor check. Detailed target validation remains in admission.
     #[must_use]
     pub fn command_belongs_to_faction(&self, faction: FactionId, command: &GameCommand) -> bool {
+        if self.countries.explicit
+            && self.personnel.enabled()
+            && command.requires_country_authority()
+        {
+            return false;
+        }
         use GameCommand::*;
         let owns = |id| self.unit(id).is_some_and(|unit| unit.faction() == faction);
         match command {

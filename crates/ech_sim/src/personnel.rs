@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{CountryId, FactionId, FormationId, UnitId, UnitRole};
 
+pub(crate) const MAX_PERSONNEL_UNITS: usize = 65_536;
+
 /// Regular personnel excludes NCOs and officers.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub enum PersonnelCategory {
@@ -371,8 +373,8 @@ impl PersonnelState {
             };
         };
         config.validate()?;
-        if self.records.len() > 65_536
-            || self.allocation_debts.len() > 65_536 * 3
+        if self.records.len() > MAX_PERSONNEL_UNITS
+            || self.allocation_debts.len() > MAX_PERSONNEL_UNITS * 3
             || self.deficits.len() > self.records.len()
             || self.countries.values().any(|a| {
                 a.initial > u64::from(u32::MAX)
