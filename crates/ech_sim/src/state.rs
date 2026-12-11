@@ -1821,7 +1821,7 @@ impl GameState {
         {
             return CommandResult::EncounterFinished;
         }
-        if actor.is_none() && self.countries.explicit && self.personnel.enabled() {
+        if actor.is_none() && self.countries.explicit {
             match command {
                 GameCommand::CreateCorps { .. } => {
                     return CommandResult::CorpsCreation(CorpsCreationResult::Rejected(

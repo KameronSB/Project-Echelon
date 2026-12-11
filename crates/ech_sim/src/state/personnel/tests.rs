@@ -610,11 +610,11 @@ fn leadership_shortage_scales_fixed_tick_organisation_recovery() {
 }
 
 /// Three national owners, including two partners on the same tactical side.
-fn shared_side_country_fixture() -> GameState {
+fn shared_side_country_setup() -> (GameState, Vec<crate::CountryTemplate>, crate::CountrySetup) {
     use crate::{CountrySetup, CountryTemplate, ScenarioCountry};
     let map =
         ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration()).unwrap();
-    let mut state = crate::build_provisional_scenario(map).unwrap();
+    let state = crate::build_provisional_scenario(map).unwrap();
     let a = FactionId::SideA;
     let b = FactionId::SideB;
     let countries =
@@ -645,20 +645,21 @@ fn shared_side_country_fixture() -> GameState {
     });
     let mut unit_owners = vec![(UnitId::new(1002), CountryId::new(3))];
     unit_owners.extend(allies.map(|hq| (hq, CountryId::new(3))));
-    state
-        .install_countries(
-            &templates,
-            &CountrySetup {
-                version: 1,
-                personnel: true,
-                national_supply: false,
-                countries: countries.to_vec(),
-                side_defaults: vec![(a, CountryId::new(1)), (b, CountryId::new(2))],
-                unit_owners,
-                source_owners: vec![],
-            },
-        )
-        .unwrap();
+    let setup = CountrySetup {
+        version: 1,
+        personnel: true,
+        national_supply: false,
+        countries: countries.to_vec(),
+        side_defaults: vec![(a, CountryId::new(1)), (b, CountryId::new(2))],
+        unit_owners,
+        source_owners: vec![],
+    };
+    (state, templates, setup)
+}
+
+fn shared_side_country_fixture() -> GameState {
+    let (mut state, templates, setup) = shared_side_country_setup();
+    state.install_countries(&templates, &setup).unwrap();
     state
 }
 
@@ -881,4 +882,82 @@ fn shared_side_and_formation_casualty_rollups_can_exceed_one_country_bound() {
         1u64 << 32
     );
     state.validate_personnel().unwrap();
+}
+
+#[test]
+fn national_supply_without_personnel_still_requires_the_hq_owner_for_corps_and_army() {
+    let (mut state, templates, mut setup) = shared_side_country_setup();
+    let owner = CountryId::new(3);
+    let side = FactionId::SideA;
+    let source = crate::SupplySourceId::new(1);
+    let location = state.unit(UnitId::new(1002)).unwrap().position();
+    state
+        .enable_supply(crate::SupplyConfig::v1(vec![crate::SupplySource {
+            id: source,
+            faction: side,
+            location,
+            output_per_cycle: 10,
+            range_cost: 32,
+        }]))
+        .unwrap();
+    setup.personnel = false;
+    setup.national_supply = true;
+    setup.source_owners = vec![(source, owner)];
+    for country in &mut setup.countries {
+        country.personnel = PersonnelPools::default();
+        country.national_supply = 100;
+    }
+    state.install_countries(&templates, &setup).unwrap();
+    assert!(!state.personnel_state().enabled());
+    let formations = [110, 130].map(FormationId::new).to_vec();
+    for (cmd, rejection) in [
+        (
+            GameCommand::CreateCorps {
+                issuing_faction: side,
+                subordinate_formations: formations.clone(),
+            },
+            CommandResult::CorpsCreation(CorpsCreationResult::Rejected(
+                CorpsCreationRejection::CountryAuthorityRequired,
+            )),
+        ),
+        (
+            GameCommand::FormArmy {
+                issuing_faction: side,
+                subordinate_formations: formations,
+            },
+            CommandResult::ArmyFormation(crate::ArmyFormationResult::Rejected(
+                crate::CommandHierarchyRejection::CountryAuthorityRequired,
+            )),
+        ),
+    ] {
+        let mut candidate = state.clone();
+        assert_eq!(candidate.apply_command(&cmd), rejection);
+        assert!(candidate.apply_faction_command(side, &cmd).is_err());
+        assert!(
+            candidate
+                .apply_country_command(CountryId::new(1), &cmd)
+                .is_err()
+        );
+        assert_eq!(candidate, state);
+        let result = candidate.apply_country_command(owner, &cmd).unwrap();
+        assert!(
+            matches!(
+                result,
+                CommandResult::CorpsCreation(CorpsCreationResult::Created { .. })
+                    | CommandResult::ArmyFormation(crate::ArmyFormationResult::Created { .. })
+            ),
+            "{result:?}"
+        );
+        let created: Vec<_> = candidate
+            .units()
+            .filter(|unit| state.unit(unit.id()).is_none())
+            .collect();
+        assert!(!created.is_empty());
+        assert!(
+            created
+                .iter()
+                .all(|unit| unit.role() == UnitRole::Headquarters
+                    && candidate.unit_country(unit.id()) == Some(owner))
+        );
+    }
 }
