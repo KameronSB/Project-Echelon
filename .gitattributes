@@ -14,3 +14,5 @@ assets/scenarios/northern_italy/macro_membership.json text eol=lf
 assets/scenarios/northern_italy/terrain_catalogue.json text eol=lf
 assets/scenarios/northern_italy/terrain_rules_used.json text eol=lf
 assets/scenarios/northern_italy/rivers.json text eol=crlf
+assets/countries/templates.json text eol=lf
+assets/scenarios/national-resources-v1.json text eol=lf

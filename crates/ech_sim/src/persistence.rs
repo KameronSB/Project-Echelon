@@ -23,6 +23,8 @@ pub const LOGISTICS_SAVE_FORMAT_VERSION: u32 = 4;
 pub const BATTLE_GROUP_SAVE_FORMAT_VERSION: u32 = 5;
 /// Opt-in typed staffing and named command authority; legacy payloads are unchanged.
 pub const PERSONNEL_SAVE_FORMAT_VERSION: u32 = 6;
+/// Explicit national ownership and resources. Earlier envelopes retain their wire layouts.
+pub const COUNTRY_SAVE_FORMAT_VERSION: u32 = 7;
 const MAGIC: &[u8; 8] = b"ECHSAVE1";
 const HEADER_BYTES: usize = 8 + 4 + 8 + 32;
 
@@ -86,13 +88,31 @@ pub struct FrozenSimulation {
     battle_group_binding: Option<crate::BattleGroups>,
     #[serde(skip)]
     personnel_binding: Option<PersonnelSaveBinding>,
+    #[serde(skip)]
+    country_binding: Option<CountrySaveBinding>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-struct PersonnelSaveBinding {
-    personnel: crate::PersonnelState,
+struct PersonnelSaveBinding<T = crate::personnel::LegacyPersonnelState> {
+    personnel: T,
     command: crate::CommandPersonnelState,
 }
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+struct CountrySaveBinding {
+    registry: crate::countries::CountryRegistry,
+    personnel: Option<PersonnelSaveBinding<crate::PersonnelState>>,
+}
+
+type CountrySavePayload = (
+    SaveMetadata,
+    FrozenSimulation,
+    Option<RiverSaveBinding>,
+    Option<crate::SupplyState>,
+    Option<crate::LogisticsCommanderState>,
+    Option<crate::BattleGroups>,
+    CountrySaveBinding,
+);
 
 type PersonnelSavePayload = (
     SaveMetadata,
@@ -127,6 +147,7 @@ impl FrozenSimulation {
                 &state.battle_groups,
                 &state.personnel,
                 &state.command_personnel,
+                &state.countries,
             ))
             .map_err(codec_error)?
             > MAX_SAVE_BYTES.saturating_sub(2048) as u64
@@ -148,10 +169,24 @@ impl FrozenSimulation {
             logistics_binding: state.logistics_commander.clone(),
             battle_group_binding: (!state.battle_groups.is_pristine())
                 .then(|| state.battle_groups.clone()),
-            personnel_binding: state.personnel.enabled().then(|| PersonnelSaveBinding {
-                personnel: state.personnel.clone(),
-                command: state.command_personnel.clone(),
+            country_binding: state.countries.explicit.then(|| CountrySaveBinding {
+                registry: state.countries.clone(),
+                personnel: state.personnel.enabled().then(|| PersonnelSaveBinding {
+                    personnel: state.personnel.clone(),
+                    command: state.command_personnel.clone(),
+                }),
             }),
+            personnel_binding: if state.personnel.enabled() && !state.countries.explicit {
+                Some(PersonnelSaveBinding {
+                    personnel: crate::personnel::LegacyPersonnelState::from_current(
+                        &state.personnel,
+                    )
+                    .map_err(SaveError::InvalidState)?,
+                    command: state.command_personnel.clone(),
+                })
+            } else {
+                None
+            },
         })
     }
 
@@ -253,6 +288,10 @@ impl FrozenSimulation {
             return Err(SaveError::MapMismatch);
         }
         self.validate()?;
+        let national_personnel = self.country_binding.take().and_then(|binding| {
+            self.state.countries = binding.registry;
+            binding.personnel
+        });
         self.state.restore_persistence_indexes(map, self.oob)?;
         if let Some(mut groups) = self.battle_group_binding {
             groups.rebuild_indexes();
@@ -268,7 +307,18 @@ impl FrozenSimulation {
                 .restore_logistics_commander(logistics)
                 .map_err(SaveError::InvalidState)?;
         }
-        if let Some(binding) = self.personnel_binding {
+        let personnel = if let Some(legacy) = self.personnel_binding {
+            Some(PersonnelSaveBinding {
+                personnel: legacy
+                    .personnel
+                    .into_current()
+                    .map_err(SaveError::InvalidState)?,
+                command: legacy.command,
+            })
+        } else {
+            national_personnel
+        };
+        if let Some(binding) = personnel {
             self.state
                 .restore_personnel(binding.personnel)
                 .map_err(SaveError::InvalidState)?;
@@ -283,6 +333,31 @@ impl FrozenSimulation {
     /// Validates map-independent bounds and structural relationships. Restore
     /// additionally validates immutable-map presence, occupancy and ownership.
     pub fn validate(&self) -> Result<(), SaveError> {
+        if let Some(binding) = &self.country_binding {
+            binding
+                .registry
+                .validate(
+                    &self.state,
+                    self.supply_binding.as_ref().and_then(|s| s.config()),
+                    binding.personnel.is_some(),
+                )
+                .map_err(SaveError::InvalidState)?;
+            if let Some(personnel) = &binding.personnel {
+                if !personnel.personnel.enabled() {
+                    return Err(SaveError::InvalidState(
+                        "empty national personnel binding".into(),
+                    ));
+                }
+                personnel
+                    .personnel
+                    .validate_bounds()
+                    .map_err(SaveError::InvalidState)?;
+                personnel
+                    .command
+                    .validate_bounds()
+                    .map_err(SaveError::InvalidState)?;
+            }
+        }
         if let Some(binding) = &self.personnel_binding {
             binding
                 .personnel
@@ -365,7 +440,18 @@ impl FrozenSimulation {
 
     /// Deterministic authority-only encoding suitable for continuation evidence.
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, SaveError> {
-        if let Some(personnel) = &self.personnel_binding {
+        if let Some(countries) = &self.country_binding {
+            codec()
+                .serialize(&(
+                    self,
+                    &self.river_binding,
+                    &self.supply_binding,
+                    &self.logistics_binding,
+                    &self.battle_group_binding,
+                    countries,
+                ))
+                .map_err(codec_error)
+        } else if let Some(personnel) = &self.personnel_binding {
             codec()
                 .serialize(&(
                     self,
@@ -456,7 +542,22 @@ pub fn encode_save(
     if metadata.map_fingerprint != snapshot.map_fingerprint {
         return Err(SaveError::MapMismatch);
     }
-    let (version, payload) = if let Some(personnel) = &snapshot.personnel_binding {
+    let (version, payload) = if let Some(countries) = &snapshot.country_binding {
+        (
+            COUNTRY_SAVE_FORMAT_VERSION,
+            codec()
+                .serialize(&(
+                    metadata,
+                    snapshot,
+                    &snapshot.river_binding,
+                    &snapshot.supply_binding,
+                    &snapshot.logistics_binding,
+                    &snapshot.battle_group_binding,
+                    countries,
+                ))
+                .map_err(codec_error)?,
+        )
+    } else if let Some(personnel) = &snapshot.personnel_binding {
         (
             PERSONNEL_SAVE_FORMAT_VERSION,
             codec()
@@ -554,6 +655,7 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
         LOGISTICS_SAVE_FORMAT_VERSION,
         BATTLE_GROUP_SAVE_FORMAT_VERSION,
         PERSONNEL_SAVE_FORMAT_VERSION,
+        COUNTRY_SAVE_FORMAT_VERSION,
     ]
     .contains(&version)
     {
@@ -571,7 +673,21 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
     if blake3::hash(payload).as_bytes().as_slice() != &bytes[20..HEADER_BYTES] {
         return Err(SaveError::IntegrityMismatch);
     }
-    let (metadata, snapshot, canonical) = if version == PERSONNEL_SAVE_FORMAT_VERSION {
+    let (metadata, snapshot, canonical) = if version == COUNTRY_SAVE_FORMAT_VERSION {
+        let (metadata, mut snapshot, rivers, supply, logistics, groups, countries): CountrySavePayload =
+            codec().deserialize(payload).map_err(codec_error)?;
+        let canonical = codec()
+            .serialize(&(
+                &metadata, &snapshot, &rivers, &supply, &logistics, &groups, &countries,
+            ))
+            .map_err(codec_error)?;
+        snapshot.river_binding = rivers;
+        snapshot.supply_binding = supply;
+        snapshot.logistics_binding = logistics;
+        snapshot.battle_group_binding = groups;
+        snapshot.country_binding = Some(countries);
+        (metadata, snapshot, canonical)
+    } else if version == PERSONNEL_SAVE_FORMAT_VERSION {
         let (metadata, mut snapshot, rivers, supply, logistics, groups, personnel): PersonnelSavePayload =
             codec().deserialize(payload).map_err(codec_error)?;
         let canonical = codec()
