@@ -26,6 +26,12 @@ the gold-ring hex until the deadline and use **Locate objective** in the mission
 briefing to find it. The [playable encounter UX guide](docs/playable-encounter-ux-v1.md)
 covers the first order, formation tasks, mission outcome and save/load.
 
+**Countries and National Resources V1** adds country-owned manpower, finite national
+supply and saved civilian and military factory counts. Open **Countries and National
+Resources** in the scenario browser or use the `countries` CLI alias. The two
+prototype countries share the existing Northern Italy V2 map. See the
+[sandbox walkthrough and country schema](docs/countries-national-resources-v1.md).
+
 **Personnel and Command Sandbox v1** adds finite typed reserves, conserved
 casualties and replacements, persistent named commanders and validated HQ
 assignment on unchanged Northern Italy V2 terrain. Start it with

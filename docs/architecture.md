@@ -1,5 +1,12 @@
 # Architecture
 
+Country ownership uses stable `CountryId` values in `ech_sim`. A session resolves
+physical unit and source ownership when it installs a validated scenario. Typed
+personnel accounts, supply balances and aggregate factory counts share this key.
+Tactical control remains side-based and operational assignments retain their
+existing formation IDs. A version-seven save binds explicit national authority
+and allocation continuation. See [Countries and National Resources V1](countries-national-resources-v1.md).
+
 [Personnel, Commanders and Command-Assignment Usability v1](personnel-command-usability-v1.md)
 adds opt-in typed personnel and named-officer sidecars to pure-Rust simulation
 authority. Existing combat losses feed one conserved personnel transaction;
