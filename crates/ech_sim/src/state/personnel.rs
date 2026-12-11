@@ -904,10 +904,8 @@ fn subtract_summary(total: &mut PersonnelSummary, value: PersonnelSummary) {
                 .get(c)
                 .saturating_sub(value.authorised.get(c)),
         );
-        total
-            .losses
-            .set(c, total.losses.get(c).saturating_sub(value.losses.get(c)));
     }
+    total.losses.subtract(value.losses);
     total.containers = total.containers.saturating_sub(value.containers);
 }
 

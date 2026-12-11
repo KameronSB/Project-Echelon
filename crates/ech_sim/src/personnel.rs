@@ -233,18 +233,63 @@ pub struct UnitPersonnelStatus {
     pub combat_factor_basis_points: u16,
 }
 
+/// Cumulative losses across physical containers. An operational formation or
+/// tactical side can contain several countries, each with a full u32 ledger.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct PersonnelLossTotals {
+    pub regular: u64,
+    pub ncos: u64,
+    pub officers: u64,
+}
+
+impl PersonnelLossTotals {
+    pub const fn total(self) -> u64 {
+        self.regular + self.ncos + self.officers
+    }
+
+    pub const fn get(self, category: PersonnelCategory) -> u64 {
+        match category {
+            PersonnelCategory::Regular => self.regular,
+            PersonnelCategory::Nco => self.ncos,
+            PersonnelCategory::Officer => self.officers,
+        }
+    }
+
+    pub(crate) fn add(&mut self, other: Self) {
+        self.regular += other.regular;
+        self.ncos += other.ncos;
+        self.officers += other.officers;
+    }
+
+    pub(crate) fn subtract(&mut self, previous: Self) {
+        self.regular -= previous.regular;
+        self.ncos -= previous.ncos;
+        self.officers -= previous.officers;
+    }
+}
+
+impl From<PersonnelCounts> for PersonnelLossTotals {
+    fn from(value: PersonnelCounts) -> Self {
+        Self {
+            regular: u64::from(value.regular),
+            ncos: u64::from(value.ncos),
+            officers: u64::from(value.officers),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct PersonnelSummary {
     pub actual: PersonnelCounts,
     pub authorised: PersonnelCounts,
-    pub losses: PersonnelCounts,
+    pub losses: PersonnelLossTotals,
     pub containers: usize,
 }
 impl PersonnelSummary {
     pub(crate) fn include(&mut self, record: &UnitPersonnel) {
         self.actual.add(record.actual);
         self.authorised.add(record.authorised);
-        self.losses.add(record.losses);
+        self.losses.add(record.losses.into());
         self.containers += 1;
     }
 }

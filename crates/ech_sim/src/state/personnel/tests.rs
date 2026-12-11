@@ -834,3 +834,51 @@ fn allied_runtime_corps_hq_keeps_its_owner_and_draws_only_its_replacements() {
     );
     state.validate_personnel().unwrap();
 }
+
+#[test]
+fn shared_side_and_formation_casualty_rollups_can_exceed_one_country_bound() {
+    let mut state = shared_side_country_fixture();
+    let first = UnitId::new(1001);
+    let second = UnitId::new(1002);
+    // Long prior losses in two physically distinct national contingents, both
+    // attached to the same Division, with valid per-country conservation.
+    let loss = u32::MAX / 2 + 1;
+    for id in [first, second] {
+        let country = state.unit_country(id).unwrap();
+        state.personnel.records.get_mut(&id).unwrap().losses.regular = loss;
+        let account = state.personnel.countries.get_mut(&country).unwrap();
+        account.initial += u64::from(loss);
+        account.losses += u64::from(loss);
+    }
+    state.refresh_personnel_summary_cache(&[first, second]);
+    assert_eq!(
+        state
+            .country_personnel_summary(CountryId::new(1))
+            .losses
+            .regular,
+        u64::from(loss)
+    );
+    assert_eq!(
+        state
+            .country_personnel_summary(CountryId::new(3))
+            .losses
+            .regular,
+        u64::from(loss)
+    );
+    for summary in [
+        state.faction_personnel_summary(FactionId::SideA),
+        state.formation_personnel_summary(FormationId::new(110)),
+    ] {
+        assert_eq!(summary.unwrap().losses.regular, 1u64 << 32);
+    }
+    state.refresh_personnel_summary_cache(&[second]);
+    assert_eq!(
+        state
+            .faction_personnel_summary(FactionId::SideA)
+            .unwrap()
+            .losses
+            .regular,
+        1u64 << 32
+    );
+    state.validate_personnel().unwrap();
+}
