@@ -16,15 +16,15 @@ From the repository root:
 cargo run -p ech_app
 ```
 
-Choose **Main Menu -> Scenarios -> Sandbox -> Northern Italy V3 - River Crossing
-Sandbox v1 -> Start selected scenario**. The existing V3 package must be at
+Choose **Main Menu -> Scenarios -> Developer / Legacy -> Northern Italy V3 - River Crossing
+Sandbox v1 -> Start Game**. The existing V3 package must be at
 `map-generation/output/northern-italy-v3`; missing assets show a reason, never a
 V2 fallback. All sessions start paused. **Load Game** stays separate on the main
 menu and in the in-game Menu.
 
 The browser groups Playable, Sandbox and hidden-by-default Developer / Legacy.
 Every existing CLI alias and save identity remains available. The existing
-multi-formation V2 command sandbox is exposed in Sandbox; balanced encounters
+multi-formation V2 command sandbox is available in Developer / Legacy; balanced encounters
 retain their original rosters. During play, **Menu -> Scenarios -> Back to current
 session** retains progress, selection, drafts, camera and pause/speed policy.
 Starting another session requires **Replace session and Start**. Failed

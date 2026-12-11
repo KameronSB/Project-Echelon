@@ -20,8 +20,7 @@ From `E:\Project-Echelon`:
 .\tools\launch_logistics_encounter.ps1
 ```
 
-Choose **Main Menu -> Scenarios -> Playable -> Northern Italy V3 - Logistics
-encounter v1 -> Start selected scenario**. The session starts paused. The launch
+Choose **Main Menu -> Scenarios -> Defence of Piacenza -> Start Game**. The session starts paused. The launch
 script sets only the child game's save/preference environment to
 `target/logistics-encounter-v1/saves/play` and `hud-prefs/play`; it does not alter
 the caller's environment or another game process. `-Direct` selects the same

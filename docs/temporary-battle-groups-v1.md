@@ -15,8 +15,8 @@ From `E:\Project-Echelon`:
 .\tools\launch_temporary_battle_groups.ps1
 ```
 
-Use **Main Menu -> Scenarios -> Sandbox -> Northern Italy V3 - Supply and
-Isolation Sandbox v1 -> Start selected scenario**. This reuses the existing
+Use **Main Menu -> Scenarios -> Developer / Legacy -> Northern Italy V3 - Supply and
+Isolation Sandbox v1 -> Start Game**. This reuses the existing
 sandbox and unchanged V3 package. No new scenario, map, terrain or rule tuning
 is introduced. The launcher sets only its child's saves/preferences to
 `%TEMP%/Project-Echelon-temporary-battle-groups-v1/saves/play` and its

@@ -1,7 +1,10 @@
 # Northern Italy V3: urban policy and named places
 
-V3 is a separate modern-data preview. Run native Windows Cargo from the repository
-root and choose **Northern Italy V3**:
+Free Play and Defence of Piacenza use this map. For the frozen package and its
+source credits, see the [V3 installation guide](northern-italy-v3-package.md).
+
+To inspect the original V3 terrain sandbox, open **Developer / Legacy** in the
+scenario browser or use its direct launch alias from the repository root.
 
 ```powershell
 cargo run -p ech_app

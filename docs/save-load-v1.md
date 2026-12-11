@@ -15,7 +15,7 @@ requires its matching immutable environment.
 
 From `E:\Project-Echelon`, run `cargo run -p ech_app`. The tested map is the
 checked-in Northern Italy V2, selected through **Main Menu → Scenarios →
-Playable → Northern Italy V2 - Objective encounter → Start selected scenario**.
+Developer / Legacy → Northern Italy V2 - Objective encounter → Start Game**.
 The [Scenario Browser v1](scenario-browser-v1.md) keeps Load separate and
 preserves existing save identities.
 

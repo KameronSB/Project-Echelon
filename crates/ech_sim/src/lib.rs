@@ -30,6 +30,8 @@ pub use defensive_encounter::{
     DefensiveEncounter, DefensiveEncounterCase, DefensiveEncounterObservation,
     EncounterUnitObservation, build_defensive_encounter, observe_defensive_encounter,
 };
+mod free_play;
+pub use free_play::*;
 mod fallback;
 pub use fallback::*;
 mod diagnostics;
@@ -173,20 +175,24 @@ pub use unit::{FactionId, StackCapacity, StackCost, StackLoad, Unit, UnitId, Uni
 /// Provisional symmetrical supply abstractions for the separate V3 supply sandbox.
 #[must_use]
 pub fn northern_italy_supply_config() -> SupplyConfig {
+    northern_italy_depots(96, 16)
+}
+
+fn northern_italy_depots(output_per_cycle: u32, range_cost: u32) -> SupplyConfig {
     SupplyConfig::v1(vec![
         SupplySource {
             id: SupplySourceId::new(1),
             faction: FactionId::SideA,
             location: ech_core::MicroHexCoord::new(-5, 1),
-            output_per_cycle: 96,
-            range_cost: 16,
+            output_per_cycle,
+            range_cost,
         },
         SupplySource {
             id: SupplySourceId::new(2),
             faction: FactionId::SideB,
             location: ech_core::MicroHexCoord::new(5, -1),
-            output_per_cycle: 96,
-            range_cost: 16,
+            output_per_cycle,
+            range_cost,
         },
     ])
 }

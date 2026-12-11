@@ -702,6 +702,13 @@ fn indent(entry: &Entry) -> f32 {
     entry.depth.min(6) as f32 * 12.0
 }
 impl OobPanelState {
+    pub(crate) fn for_player(faction: FactionId) -> Self {
+        Self {
+            scope: Some(faction),
+            ..Self::default()
+        }
+    }
+
     /// Native evidence changes only browser filters to expose one real row.
     /// The actual pointer gesture still goes through ordinary OOB selection.
     pub(crate) fn configure_hierarchy_probe_view(&mut self, name: &str) {

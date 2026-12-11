@@ -352,9 +352,13 @@ impl GameState {
 
 /// Installs the A/B sandbox configuration after its physical roster and sources.
 pub fn install_national_resources_demo(state: &mut GameState) -> Result<(), String> {
+    install_sandbox_countries(state, DEMO_SETUP)
+}
+
+pub(crate) fn install_sandbox_countries(state: &mut GameState, setup: &str) -> Result<(), String> {
     let templates: Vec<CountryTemplate> =
         serde_json::from_str(TEMPLATES).map_err(|e| e.to_string())?;
-    let setup: CountrySetup = serde_json::from_str(DEMO_SETUP).map_err(|e| e.to_string())?;
+    let setup: CountrySetup = serde_json::from_str(setup).map_err(|e| e.to_string())?;
     for side in [FactionId::SideA, FactionId::SideB] {
         if !setup
             .countries
@@ -374,11 +378,15 @@ pub fn install_national_resources_demo(state: &mut GameState) -> Result<(), Stri
 
 /// Immutable authoring content bound by the demonstration's save identity.
 pub fn national_resources_content_fingerprint() -> String {
+    sandbox_country_fingerprint(b"ech-national-resources-v1\0", DEMO_SETUP)
+}
+
+pub(crate) fn sandbox_country_fingerprint(domain: &[u8], setup: &str) -> String {
     let mut hasher = blake3::Hasher::new();
-    hasher.update(b"ech-national-resources-v1\0");
+    hasher.update(domain);
     hasher.update(TEMPLATES.as_bytes());
     hasher.update(b"\0");
-    hasher.update(DEMO_SETUP.as_bytes());
+    hasher.update(setup.as_bytes());
     hasher.finalize().to_hex().to_string()
 }
 

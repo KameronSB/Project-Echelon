@@ -50,13 +50,7 @@ fn click(app: &mut App, action: Action) {
 }
 
 #[test]
-fn recommended_encounter_shows_briefing_and_observes_only_authoritative_time() {
-    let first = crate::scenario_catalogue::SCENARIOS
-        .iter()
-        .find(|item| item.group == ScenarioGroup::Playable)
-        .unwrap();
-    assert_eq!(first.scenario, Scenario::ItalyEncounter);
-    assert!(first.purpose.contains("Recommended first encounter"));
+fn legacy_objective_encounter_shows_briefing_and_observes_only_authoritative_time() {
     let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../assets/scenarios/northern_italy");
     let (sim, _) = load_scenario_from(Scenario::ItalyEncounter, &directory).unwrap();
@@ -219,7 +213,7 @@ fn scenario_browser_back_and_replacement_cancel_preserve_selection_progress_and_
         let route_work = state.work_diagnostics();
         click(&mut app, Action::Scenarios);
         assert_eq!(app.world().resource::<Session>().phase, Phase::Browsing);
-        click(&mut app, Action::Group(ScenarioGroup::Sandbox));
+        click(&mut app, Action::Group(ScenarioGroup::DeveloperLegacy));
         click(&mut app, Action::SelectScenario(Scenario::Original));
         click(&mut app, Action::Start(Scenario::Original));
         assert_eq!(
@@ -275,35 +269,58 @@ fn scenario_browser_group_visibility_and_start_admission_use_cached_metadata() {
             .collect::<Vec<_>>()
     };
     let shown = actions(&mut app);
-    assert!(shown.contains(&Action::SelectScenario(Scenario::ItalyEncounter)));
-    assert!(shown.contains(&Action::SelectScenario(Scenario::ItalyV3Playable)));
-    assert!(shown.contains(&Action::SelectScenario(Scenario::ItalyV3Logistics)));
-    assert!(!shown.contains(&Action::Group(ScenarioGroup::DeveloperLegacy)));
+    let primary: Vec<_> = shown
+        .iter()
+        .filter_map(|action| match action {
+            Action::SelectScenario(choice) => Some(*choice),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(primary.len(), 2);
+    assert!(primary.contains(&Scenario::ItalyFreePlay));
+    assert!(primary.contains(&Scenario::ItalyV3Logistics));
+    assert!(shown.contains(&Action::Start(Scenario::ItalyFreePlay)));
+    assert!(shown.contains(&Action::ChooseFaction(FactionId::SideB)));
     assert!(!shown.contains(&Action::Load));
-    click(&mut app, Action::ToggleDeveloper);
+    let has_text = |app: &mut App, needle: &str| {
+        app.world_mut()
+            .query::<&Text>()
+            .iter(app.world())
+            .any(|text| text.0.contains(needle))
+    };
+    assert!(has_text(&mut app, "Recommended"));
+    assert!(!has_text(&mut app, Scenario::ItalyFreePlay.slug()));
+    click(&mut app, Action::ToggleDetails);
+    assert!(has_text(&mut app, Scenario::ItalyFreePlay.slug()));
+    click(&mut app, Action::ChooseFaction(FactionId::SideB));
+    assert!(has_text(&mut app, "Play as Country B  ·  Selected"));
+    click(&mut app, Action::SelectScenario(Scenario::ItalyV3Logistics));
+    assert!(!actions(&mut app).contains(&Action::ChooseFaction(FactionId::SideB)));
     click(&mut app, Action::Group(ScenarioGroup::DeveloperLegacy));
-    assert!(actions(&mut app).contains(&Action::SelectScenario(Scenario::ItalyCandidate)));
-    click(&mut app, Action::ToggleDeveloper);
-    assert_eq!(
-        app.world().resource::<ScenarioBrowser>().group,
-        ScenarioGroup::Playable
-    );
-    click(&mut app, Action::Group(ScenarioGroup::Sandbox));
-    assert!(actions(&mut app).contains(&Action::SelectScenario(Scenario::ItalyV3Supply)));
-    assert!(actions(&mut app).contains(&Action::SelectScenario(Scenario::BattleGroupSupply)));
-    click(&mut app, Action::SelectScenario(Scenario::ItalyV3Rivers));
+    let legacy = actions(&mut app);
+    for entry in crate::scenario_catalogue::SCENARIOS {
+        assert_eq!(
+            legacy.contains(&Action::SelectScenario(entry.scenario)),
+            entry.group == ScenarioGroup::DeveloperLegacy
+        );
+    }
+    click(&mut app, Action::Group(ScenarioGroup::NorthernItaly));
+    let browser = app.world().resource::<ScenarioBrowser>();
+    assert_eq!(browser.selected, Some(Scenario::ItalyFreePlay));
+    assert_eq!(browser.controlled_faction, FactionId::SideB);
+    assert!(!browser.show_details);
     // Simulate a cached missing package; disabled Start and production admission
     // both fail without touching the currently installed scenario.
     app.world_mut()
         .resource_mut::<ScenarioCatalogue>()
         .0
         .iter_mut()
-        .find(|entry| entry.definition.scenario == Scenario::ItalyV3Rivers)
+        .find(|entry| entry.definition.scenario == Scenario::ItalyFreePlay)
         .unwrap()
         .availability = Err("Required asset is missing: candidate-rivers.json".into());
     rebuild_ui(app.world_mut());
     let before = app.world().resource::<SimulationResource>().state().clone();
-    click(&mut app, Action::Start(Scenario::ItalyV3Rivers));
+    click(&mut app, Action::Start(Scenario::ItalyFreePlay));
     assert_eq!(app.world().resource::<Session>().phase, Phase::Browsing);
     assert_eq!(
         app.world().resource::<SimulationResource>().state(),
@@ -323,7 +340,7 @@ fn battle_group_supply_demo_browser_starts_and_restarts_fresh_paused() {
     let choice = Scenario::BattleGroupSupply;
     let mut app = fixture(Scenario::Original, SimulationResource::provisional());
     click(&mut app, Action::Scenarios);
-    click(&mut app, Action::Group(ScenarioGroup::Sandbox));
+    click(&mut app, Action::Group(ScenarioGroup::DeveloperLegacy));
     click(&mut app, Action::SelectScenario(choice));
     assert!(
         app.world_mut()
@@ -424,8 +441,7 @@ fn logistics_encounter_catalogue_restart_is_exact_and_paused() {
 #[test]
 #[ignore = "requires unchanged external Northern Italy V3 package"]
 fn supply_sandbox_reuses_roster_rivers_and_restarts_fresh_paused() {
-    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../map-generation/output/northern-italy-v3");
+    let directory = asset_directory(Scenario::ItalyV3Supply).unwrap().unwrap();
     let (legacy, _) = load_scenario_from(Scenario::ItalyV3Rivers, &directory).unwrap();
     let (supply, _) = load_scenario_from(Scenario::ItalyV3Supply, &directory).unwrap();
     assert_eq!(supply.state().map(), legacy.state().map());
@@ -514,7 +530,7 @@ fn scenario_browser_confirmed_switch_clears_runtime_hierarchy_and_starts_fresh_p
     );
     let old = app.world().resource::<SimulationResource>().state().clone();
     click(&mut app, Action::Scenarios);
-    click(&mut app, Action::Group(ScenarioGroup::Sandbox));
+    click(&mut app, Action::Group(ScenarioGroup::DeveloperLegacy));
     click(&mut app, Action::SelectScenario(Scenario::Original));
     click(&mut app, Action::Start(Scenario::Original));
     assert_eq!(app.world().resource::<SimulationResource>().state(), &old);
@@ -623,7 +639,7 @@ fn scenario_browser_failed_replacement_and_restart_preserve_cached_save_identity
             active
         } else {
             click(&mut app, Action::Scenarios);
-            click(&mut app, Action::Group(ScenarioGroup::Sandbox));
+            click(&mut app, Action::Group(ScenarioGroup::DeveloperLegacy));
             click(&mut app, Action::SelectScenario(Scenario::Original));
             click(&mut app, Action::Start(Scenario::Original));
             click(&mut app, Action::Discard);

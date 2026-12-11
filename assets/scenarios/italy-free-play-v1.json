@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "personnel": true,
+  "national_supply": true,
+  "countries": [
+    {
+      "id": 1, "faction": "SideA",
+      "personnel": {"raw": 4000, "regular": 2400, "ncos": 240, "officers": 60},
+      "automatic_conversion": false, "national_supply": 32000,
+      "civilian_factories": 6, "military_factories": 4
+    },
+    {
+      "id": 2, "faction": "SideB",
+      "personnel": {"raw": 4000, "regular": 2400, "ncos": 240, "officers": 60},
+      "automatic_conversion": false, "national_supply": 32000,
+      "civilian_factories": 6, "military_factories": 4
+    }
+  ],
+  "side_defaults": [["SideA", 1], ["SideB", 2]],
+  "unit_owners": [],
+  "source_owners": [[1, 1], [2, 2]]
+}

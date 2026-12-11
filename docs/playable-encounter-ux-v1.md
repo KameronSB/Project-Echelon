@@ -1,6 +1,6 @@
 # Playable Encounter UX V1
 
-Choose **Scenarios → Playable → Northern Italy V2 - Objective encounter → Start selected scenario**. The recommended first encounter uses the tracked V2 terrain. To open it directly from the repository root, run:
+Choose **Scenarios → Developer / Legacy → Northern Italy V2 - Objective encounter → Start Game**. This encounter uses the tracked V2 terrain. To open it directly from the repository root, run:
 
 ```powershell
 cargo run -p ech_app --locked -- --scenario=italy-encounter

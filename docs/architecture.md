@@ -1,5 +1,12 @@
 # Architecture
 
+The scenario catalogue presents Northern Italy Free Play and the Piacenza
+logistics encounter on the same V3 terrain. Free Play composes the existing
+deployment, river, country, personnel, commander and supply rules through
+`ech_sim`. Its new versioned identity keeps legacy save bindings and starting
+rosters separate. Selecting a country is client-local and authorises that
+country's commands. [Free Play setup](northern-italy-free-play.md)
+
 Country ownership uses stable `CountryId` values in `ech_sim`. A session resolves
 physical unit and source ownership when it installs a validated scenario. Typed
 personnel accounts, supply balances and aggregate factory counts share this key.

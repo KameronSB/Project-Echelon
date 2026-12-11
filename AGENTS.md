@@ -45,6 +45,12 @@ isolated verification and the retained UI input boundary.
 
 ## Current development objective
 
+Integrate new gameplay mechanics into **Northern Italy — Free Play**, the
+canonical Northern Italy V3 sandbox. Add another player-facing scenario only
+for a distinct play experience. Keep specialised test setups and historical
+scenarios in Developer / Legacy with their original IDs, CLI aliases, map
+bindings and save compatibility.
+
 Build the first technical vertical slice only.
 
 The first vertical slice includes:

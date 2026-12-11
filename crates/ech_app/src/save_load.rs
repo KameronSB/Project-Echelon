@@ -987,11 +987,15 @@ fn scenario_content_fingerprint(
     }
     if matches!(
         choice,
-        Scenario::ItalyV3Rivers | Scenario::ItalyV3Supply | Scenario::BattleGroupSupply
+        Scenario::ItalyV3Rivers
+            | Scenario::ItalyV3Supply
+            | Scenario::BattleGroupSupply
+            | Scenario::ItalyFreePlay
     ) {
         let rules = ech_sim::RiverCrossingRules::v1();
         let mut hash = blake3::Hasher::new();
         hash.update(match choice {
+            Scenario::ItalyFreePlay => b"ech-northern-italy-free-play-v1\0",
             Scenario::BattleGroupSupply => b"ech-v3-battle-groups-supply-integration-v1\0",
             Scenario::ItalyV3Supply => b"ech-v3-basic-supply-integration-v1\0",
             _ => b"ech-v3-river-crossing-integration-v1\0",
@@ -1004,6 +1008,10 @@ fn scenario_content_fingerprint(
         }
         for value in rules.attack_remaining_basis_points {
             hash.update(&value.to_le_bytes());
+        }
+        if choice == Scenario::ItalyFreePlay {
+            hash.update(ech_sim::free_play_content_fingerprint().as_bytes());
+            hash.update(ech_sim::free_play_supply_config().fingerprint().as_bytes());
         }
         if choice == Scenario::ItalyV3Supply {
             hash.update(
@@ -1078,6 +1086,7 @@ fn load_candidate(path: &std::path::Path) -> Result<LoadedSession, String> {
             | Scenario::ItalyV3Supply
             | Scenario::ItalyV3Logistics
             | Scenario::BattleGroupSupply
+            | Scenario::ItalyFreePlay
     ) {
         let imported = imported
             .as_ref()
@@ -1092,6 +1101,12 @@ fn load_candidate(path: &std::path::Path) -> Result<LoadedSession, String> {
                 map,
                 crossings,
                 ech_sim::v3_logistics_supply_config(),
+            )
+        } else if choice == Scenario::ItalyFreePlay {
+            snapshot.restore_with_supply_environment(
+                map,
+                crossings,
+                ech_sim::free_play_supply_config(),
             )
         } else if choice == Scenario::ItalyV3Supply {
             snapshot.restore_with_supply_environment(
@@ -1113,10 +1128,14 @@ fn load_candidate(path: &std::path::Path) -> Result<LoadedSession, String> {
     }
     .map_err(|error| error.to_string())?;
     validate_demo_context(&metadata, &state)?;
-    if state.uses_explicit_countries() != (choice == Scenario::NationalResources) {
+    let national_scenario = matches!(
+        choice,
+        Scenario::NationalResources | Scenario::ItalyFreePlay
+    );
+    if state.uses_explicit_countries() != national_scenario {
         return Err("Saved national ownership does not match the scenario".into());
     }
-    if choice == Scenario::NationalResources
+    if national_scenario
         && (!state.national_supply_enabled()
             || !state.personnel_state().enabled()
             || !state.named_commanders_enabled()
@@ -1129,7 +1148,12 @@ fn load_candidate(path: &std::path::Path) -> Result<LoadedSession, String> {
                         .is_none_or(|country| country.faction != side)
                 }))
     {
-        return Err("Saved Countries and National Resources sandbox requires its country, supply and personnel setup".into());
+        return Err(
+            "This scenario requires its saved country, supply, personnel and player setup".into(),
+        );
+    }
+    if choice == Scenario::ItalyFreePlay && state.playable_encounter().is_some() {
+        return Err("Free Play saves cannot contain encounter authority".into());
     }
     if choice == Scenario::PersonnelCommand
         && (!state.named_commanders_enabled()
@@ -2315,6 +2339,77 @@ mod tests {
                 .resource::<crate::clock::ClockControl>()
                 .is_paused()
         );
+    }
+
+    #[test]
+    #[ignore = "requires the validated Northern Italy V3 package"]
+    fn free_play_restores_battalion_loan_national_supply_and_selected_country() {
+        use ech_sim::{
+            BattleGroupAction, BattleGroupCommandResult, BattleGroupRequest, CommandResult,
+            FactionId, FormationId, GameCommand, UnitId,
+        };
+        let choice = Scenario::ItalyFreePlay;
+        let (mut game, _) = session::load_scenario(choice).unwrap();
+        let a = FactionId::SideA;
+        let country = ech_sim::CountryId::legacy(a);
+        let opening_supply = game.state().country(country).unwrap().national_supply;
+        let loan = game
+            .state()
+            .preview_battle_group(&BattleGroupRequest {
+                issuing_faction: a,
+                action: BattleGroupAction::Create {
+                    host: FormationId::new(112),
+                    name: "Temporary regiment".into(),
+                    loan_units: vec![UnitId::new(1001)],
+                    duration_ticks: Some(12),
+                },
+            })
+            .unwrap();
+        assert!(loan.required_handoffs.is_empty());
+        assert!(matches!(
+            game.apply_player_command(&GameCommand::ApplyBattleGroup {
+                preview: Box::new(loan),
+                approved_handoffs: vec![],
+            })
+            .unwrap(),
+            CommandResult::BattleGroup(BattleGroupCommandResult::Created { .. })
+        ));
+        game.set_player_faction(FactionId::SideB);
+        for _ in 0..5 {
+            game.advance_one_tick();
+        }
+        assert!(game.state().country(country).unwrap().national_supply < opening_supply);
+        let assets = session::asset_directory(choice).unwrap();
+        let mut metadata = SaveMetadata {
+            name: "Free Play continuation".into(),
+            scenario: choice.slug().into(),
+            map_fingerprint: ech_sim::map_fingerprint(game.state().map()),
+            content_fingerprint: scenario_content_fingerprint(choice, assets.as_deref()).unwrap(),
+            player_faction: game.player_faction(),
+            objective_demo: None,
+        };
+        let directory = test_artifact_directory("free-play/app-save");
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("partial-cycle.echsave");
+        let snapshot = FrozenSimulation::capture(game.state()).unwrap();
+        save_files::write_save(&path, &metadata, &snapshot, true).unwrap();
+        let mut loaded = load_candidate(&path).unwrap();
+        assert_eq!(loaded.choice, choice);
+        assert_eq!(loaded.simulation.player_faction(), Some(FactionId::SideB));
+        assert!(loaded.simulation.state().playable_encounter().is_none());
+        assert_eq!(loaded.simulation.state().battle_groups().count(), 1);
+        for _ in 0..12 {
+            assert_eq!(loaded.simulation.state(), game.state());
+            assert_eq!(
+                loaded.simulation.advance_one_tick(),
+                game.advance_one_tick()
+            );
+        }
+        assert_eq!(loaded.simulation.state(), game.state());
+        assert_eq!(loaded.simulation.state().battle_groups().count(), 0);
+        metadata.scenario = Scenario::NationalResources.slug().into();
+        save_files::write_save(&path, &metadata, &snapshot, true).unwrap();
+        assert!(load_candidate(&path).err().unwrap().contains("fingerprint"));
     }
 
     #[test]

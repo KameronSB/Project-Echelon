@@ -6,7 +6,10 @@ With Rust 1.97.1 or newer installed, run this command from the repository root t
 cargo run -p ech_app --locked
 ```
 
-For a first game, open **Scenarios → Playable** and choose **Northern Italy V2 - Objective encounter**.
+For a first game, open **Scenarios**, select **Free Play** in Northern Italy,
+choose Country A or Country B, then press **Start Game**. Both theatre scenarios
+require the validated Northern Italy V3 runtime files. A fresh clone needs a
+local installation. [V3 package setup](docs/northern-italy-v3-package.md)
 
 Project Echelon is the development name for a top-down 3D operational wargame written in Rust. Authoritative game logic is kept independent of its Bevy presentation layer.
 
@@ -19,16 +22,21 @@ These candidates are provisional and are not used in package names, stable APIs,
 
 ## Current status
 
-**Start with the Northern Italy V2 Objective encounter.** Run
-`cargo run -p ech_app --locked -- --scenario=italy-encounter` or choose the
-recommended encounter in **Scenarios → Playable**. You command Side A. Defend
-the gold-ring hex until the deadline and use **Locate objective** in the mission
-briefing to find it. The [playable encounter UX guide](docs/playable-encounter-ux-v1.md)
-covers the first order, formation tasks, mission outcome and save/load.
+**Northern Italy — Free Play** starts paused. Both countries have finite
+personnel reserves, supply and independent formations. Give either side its
+orders through the Country panel. Play at your own pace without a scripted
+opponent or victory deadline. Direct launch uses `--scenario=free-play` and
+accepts `--faction=b`. [Starting forces and balances](docs/northern-italy-free-play.md)
+
+**Northern Italy — Defence of Piacenza** puts you in command of the defender
+against the existing supply-aware opponent. Open the mission briefing for the
+hold condition and deadline. Its direct launch is `--scenario=italy-v3-logistics`.
+Earlier encounters and feature demos are available under **Developer / Legacy**.
+[Scenario browser and saved identities](docs/scenario-browser-v1.md)
 
 **Countries and National Resources V1** adds country-owned manpower, finite national
 supply and saved civilian and military factory counts. Open **Countries and National
-Resources** in the scenario browser or use the `countries` CLI alias. The two
+Resources** in Developer / Legacy or use the `countries` CLI alias. The two
 prototype countries share the existing Northern Italy V2 map. See the
 [sandbox walkthrough and country schema](docs/countries-national-resources-v1.md).
 
@@ -75,7 +83,7 @@ Existing scenarios, supply rules and save identities retain their behavior.
 **River Crossing Mechanics v1** adds versioned shared-edge movement costs and
 per-attacker combat penalties in one labelled V3 sandbox. Launch with
 `cargo run -p ech_app -- --scenario=italy-v3-rivers`, or use **Main Menu ->
-Scenarios -> Sandbox -> Northern Italy V3 - River Crossing Sandbox v1 -> Start**.
+Scenarios -> Developer / Legacy -> Northern Italy V3 - River Crossing Sandbox v1 -> Start Game**.
 The [scenario browser](docs/scenario-browser-v1.md) keeps Load separate and
 preserves live sessions on Back. See the [rules](docs/river-crossing-mechanics-v1.md),
 [Corps/Army controls](docs/hierarchy-river-compatibility-v1.md), and
@@ -103,11 +111,11 @@ Play Side A, deny the marked objective to a recurring Side B commander, and use
 **Restart encounter** for a fresh paused session. See the
 [encounter rules, controls and verification](docs/playable-opponent-encounter-v1.md).
 
-The scenario menu retains **Northern Italy V2**: hybrid terrain, native-source
+Developer / Legacy retains **Northern Italy V2** with hybrid terrain, native-source
 cover/elevation, stored radius-eight macro membership and optional fitted rivers
 along shared hex edges. Games start paused with a fresh local battle. Run
 `cargo run -p ech_app --locked` **from the repository root**, then open **Scenarios**
-and choose a Playable or Sandbox entry. Original and every existing Italy scenario
+and choose a theatre or legacy scenario. Original and every existing Italy scenario
 retain their CLI aliases and saved identities.
 V3 loads the separately generated modern map with a configurable experimental
 urban preset, major-city labels, lake names and per-cell 2020 population.
@@ -301,7 +309,11 @@ cargo run -p ech_app --locked
 cargo run -p ech_app
 ```
 
-This builds and runs the Bevy presentation application with the `Project Echelon` scenario menu. Choose Original, checked-in Northern Italy V2, or separately generated Northern Italy V3; each starts paused. The standard roster has 34 combat Battalions and five physical HQs per faction: three Divisions, one independent Regiment and one independent Brigade. No Corps or Army exists at startup; explicit runtime creation allocates its own HQs. The angled orthographic camera shows individual counters close up and bounded macro summaries when zoomed out. Direct launches use `cargo run -p ech_app -- --scenario=original`, `--scenario=italy`, or `--scenario=italy-v3`.
+This opens the Project Echelon main menu. For the unified sandbox, run
+`cargo run -p ech_app -- --scenario=free-play`. For Defence of Piacenza, use
+`--scenario=italy-v3-logistics`. Developer / Legacy also offers the synthetic
+Original, the checked-in Northern Italy V2 map and earlier V3 scenarios. Their
+direct launch aliases include `original`, `italy` and `italy-v3`.
 
 The separately generated Northern Italy candidate uses an explicit launch flag:
 
@@ -309,22 +321,20 @@ The separately generated Northern Italy candidate uses an explicit launch flag:
 cargo run -p ech_app --locked -- --scenario=italy-candidate
 ```
 
-It loads `map-generation/output/northern-italy-candidate`; the menu's Northern
-Italy option continues to load checked-in V2. The candidate adds hybrid terrain,
+It loads `map-generation/output/northern-italy-candidate`. The candidate adds hybrid terrain,
 named settlements, unscaled 2020 population observations, and canonical shared-side
 rivers. Population has no recruitment/economic effects; rivers add no new combat
 or movement rules. See [candidate build instructions and validation limits](map-generation/README.md).
 
-**Northern Italy V3** has its own main-menu button and loads
+Both featured **Northern Italy V3** scenarios load
 `map-generation/output/northern-italy-v3`. It uses a configurable **experimental**
 40% town / 60% city whole-hex combined-built proxy preset. This is a deliberate
 change from the candidate's 10% / 35% non-water thresholds. V2 stays unchanged.
 City/lake labels and selected-place outlines describe observed geography;
 urban associations are bounded approximations, not municipality boundaries.
 The [V3 guide](docs/northern-italy-v3.md) explains the metric, alternatives,
-cached reclassification and native Windows preview commands. Missing V3 output
-shows a loading error; the game never generates GIS data at startup.
-Missing generated output produces a loading error and never starts GIS processing.
+cached reclassification and native Windows preview commands. If V3 is missing,
+the scenario browser shows the package installation guide.
 
 For 4K graphical testing on Windows, prefer a native Windows checkout and a release build so Bevy can use the hardware GPU directly. Bevy/wgpu normally chooses an available hardware backend automatically; a normal native-Windows launch does not guarantee DX12:
 

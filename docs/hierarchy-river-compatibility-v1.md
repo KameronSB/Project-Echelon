@@ -1,7 +1,7 @@
 # Corps/Army compatibility for River Crossing Mechanics v1
 
-Use **Main Menu -> Scenarios -> Sandbox -> Northern Italy V2 - Command
-sandbox -> Start** for command experiments. The existing `--scenario=italy`
+Use **Main Menu -> Scenarios -> Developer / Legacy -> Northern Italy V2 - Command
+sandbox -> Start Game** for command experiments. The existing `--scenario=italy`
 alias starts that same multi-formation sandbox. The balanced encounter roster
 has not been enlarged.
 

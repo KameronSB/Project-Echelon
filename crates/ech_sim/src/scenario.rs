@@ -647,6 +647,16 @@ fn build_northern_italy_from_state(
     mut state: GameState,
     supply: Option<crate::SupplyConfig>,
 ) -> Result<GameState, String> {
+    deploy_northern_italy_roster(&mut state)?;
+    if let Some(config) = supply {
+        state.enable_supply(config)?;
+    }
+    install_northern_italy_sectors(&mut state)?;
+    Ok(state)
+}
+
+/// Reuses the imported sandbox's placement and administrative roster without issuing orders.
+pub(crate) fn deploy_northern_italy_roster(state: &mut GameState) -> Result<(), String> {
     let template = build_provisional_scenario(
         ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration())
             .map_err(|e| e.to_string())?,
@@ -693,9 +703,10 @@ fn build_northern_italy_from_state(
     state
         .install_order_of_battle(provisional_oob_definition(false))
         .map_err(|e| e.to_string())?;
-    if let Some(config) = supply {
-        state.enable_supply(config)?;
-    }
+    Ok(())
+}
+
+fn install_northern_italy_sectors(state: &mut GameState) -> Result<(), String> {
     let mut edges = Vec::new();
     for r in -3..=0 {
         let friendly = MicroHexCoord::new(0, r);
@@ -714,7 +725,7 @@ fn build_northern_italy_from_state(
         }
     }
     edges.pop();
-    validate_front_line_edges(&state, FactionId::SideA, &edges)
+    validate_front_line_edges(state, FactionId::SideA, &edges)
         .map_err(|e| format!("Italy sector: {e:?}"))?;
     for (faction, formation, line) in [
         (FactionId::SideA, 110, edges.clone()),
@@ -729,7 +740,7 @@ fn build_northern_italy_from_state(
             other => return Err(format!("Italy deployment: {other:?}")),
         }
     }
-    Ok(state)
+    Ok(())
 }
 
 /// Installs two optional deterministic Division-owned demonstration frontlines.

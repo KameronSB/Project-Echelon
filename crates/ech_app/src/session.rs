@@ -34,6 +34,7 @@ pub(crate) enum Scenario {
     BattleGroupSupply,
     PersonnelCommand,
     NationalResources,
+    ItalyFreePlay,
     ItalyV3Playable,
     ItalyV3Logistics,
     ItalyV3Defence(DefensiveEncounterCase),
@@ -52,6 +53,7 @@ impl Scenario {
             Self::BattleGroupSupply => ech_sim::BATTLE_GROUP_SUPPLY_DEMO_SCENARIO_ID,
             Self::PersonnelCommand => "italy-personnel-command-v1",
             Self::NationalResources => ech_sim::NATIONAL_RESOURCES_SCENARIO_ID,
+            Self::ItalyFreePlay => ech_sim::FREE_PLAY_SCENARIO_ID,
             Self::ItalyV3Playable => ech_sim::V3_PLAYABLE_SCENARIO_ID,
             Self::ItalyV3Logistics => ech_sim::V3_LOGISTICS_SCENARIO_ID,
             Self::ItalyV3Defence(DefensiveEncounterCase::Adequate) => "italy-v3-defence-adequate",
@@ -66,6 +68,7 @@ impl Scenario {
         matches!(
             self,
             Self::ItalyV3
+                | Self::ItalyFreePlay
                 | Self::ItalyV3Rivers
                 | Self::ItalyV3Supply
                 | Self::BattleGroupSupply
@@ -140,6 +143,7 @@ pub(crate) fn hud_objective_status(world: &World) -> String {
             world.get_resource::<crate::clock::ClockControl>().is_none_or(|clock| clock.is_paused()),
         ),
         Some(Scenario::ItalyObjectives) => objective_demo_status(simulation),
+        Some(Scenario::ItalyFreePlay) => "Free Play has no victory deadline. Open Country to manage your reserves or switch sides. Select a formation to give orders.".into(),
         Some(choice @ Scenario::ItalyV3Defence(_)) => encounter_status(choice, false),
         Some(Scenario::ItalyV3Supply) => crate::supply::scenario_description().into(),
         Some(Scenario::BattleGroupSupply) => battle_group_supply_description().into(),
@@ -152,7 +156,7 @@ pub(crate) fn hud_objective_status(world: &World) -> String {
 pub(crate) enum Action {
     Scenarios,
     Group(ScenarioGroup),
-    ToggleDeveloper,
+    ToggleDetails,
     SelectScenario(Scenario),
     Back,
     Start(Scenario),
@@ -210,7 +214,7 @@ pub(crate) fn active_scenario(world: &World) -> Option<Scenario> {
 pub(crate) fn scenario_allows_sandbox_control(choice: Scenario) -> bool {
     matches!(
         choice,
-        Scenario::PersonnelCommand | Scenario::NationalResources
+        Scenario::PersonnelCommand | Scenario::NationalResources | Scenario::ItalyFreePlay
     ) || crate::scenario_catalogue::definition(choice)
         .player
         .is_none()
@@ -258,7 +262,7 @@ pub(crate) fn switch_controlled_faction(world: &mut World, faction: ech_sim::Fac
     world.insert_resource(crate::battle_groups::BattleGroupUi::default());
     world.insert_resource(crate::frontline_objective::ObjectiveTool::default());
     world.insert_resource(crate::combat::CombatPanelState::default());
-    world.insert_resource(crate::oob_panel::OobPanelState::default());
+    world.insert_resource(crate::oob_panel::OobPanelState::for_player(faction));
     if let Some(mut input) = world.get_resource_mut::<crate::ui_theme::UiInputCapture>() {
         input.reset_session();
     }
@@ -358,6 +362,20 @@ impl Plugin for SessionPlugin {
             imported_choice(choice.as_deref())
                 .map_or(Phase::Menu, |choice| Phase::Loading(choice, 0))
         };
+        let mut browser = ScenarioBrowser::default();
+        if let Some(faction) = std::env::args().find_map(|arg| {
+            match arg
+                .strip_prefix("--faction=")?
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "a" => Some(ech_sim::FactionId::SideA),
+                "b" => Some(ech_sim::FactionId::SideB),
+                _ => None,
+            }
+        }) {
+            browser.controlled_faction = faction;
+        }
         app.insert_resource(Session {
             phase,
             error: None,
@@ -369,7 +387,7 @@ impl Plugin for SessionPlugin {
         .init_resource::<ImportedTerrain>()
         .init_resource::<V3PlayablePresentation>()
         .init_resource::<ScenarioCatalogue>()
-        .init_resource::<ScenarioBrowser>()
+        .insert_resource(browser)
         .init_schedule(SessionSetup)
         .add_systems(Startup, start)
         .add_systems(
@@ -405,6 +423,12 @@ fn imported_choice(choice: Option<&str>) -> Option<Scenario> {
 }
 
 pub(crate) fn scenario_from_slug(slug: &str) -> Result<Scenario, String> {
+    if slug == "free-play" {
+        return Err(format!(
+            "Free Play saves require the versioned scenario ID {}",
+            ech_sim::FREE_PLAY_SCENARIO_ID
+        ));
+    }
     if slug == "countries" {
         return Err(format!(
             "Country saves require the versioned scenario ID {}",
@@ -487,14 +511,21 @@ pub(crate) fn load_saved_assets(
     Ok((imported.map.clone(), Some(imported), directory))
 }
 
-/// Called only after a background load has fully validated its isolated state.
-pub(crate) fn install_saved_session(
+fn install_scenario_resources(
     world: &mut World,
     choice: Scenario,
     simulation: SimulationResource,
     imported: Option<ImportedMap>,
 ) {
     clear_battle(world);
+    if let Some(faction) = simulation.player_faction() {
+        world.insert_resource(crate::oob_panel::OobPanelState::for_player(faction));
+        if scenario_allows_sandbox_control(choice)
+            && let Some(mut browser) = world.get_resource_mut::<ScenarioBrowser>()
+        {
+            browser.controlled_faction = faction;
+        }
+    }
     world.insert_resource(simulation);
     world.insert_resource(ImportedTerrain(imported));
     cache_v3_playable_presentation(world, choice);
@@ -507,6 +538,16 @@ pub(crate) fn install_saved_session(
     if choice == Scenario::BattleGroupSupply {
         configure_battle_group_supply_camera(world);
     }
+}
+
+/// Called only after a background load has fully validated its isolated state.
+pub(crate) fn install_saved_session(
+    world: &mut World,
+    choice: Scenario,
+    simulation: SimulationResource,
+    imported: Option<ImportedMap>,
+) {
+    install_scenario_resources(world, choice, simulation, imported);
     world.run_schedule(SessionSetup);
     if let Some(mut clock) = world.get_resource_mut::<crate::clock::ClockControl>() {
         *clock = crate::clock::ClockControl::default();
@@ -853,7 +894,9 @@ fn v3_preview_path(argument: &str) -> Result<PathBuf, String> {
     }
     Ok(path)
 }
-fn load_scenario(choice: Scenario) -> Result<(SimulationResource, Option<ImportedMap>), String> {
+pub(super) fn load_scenario(
+    choice: Scenario,
+) -> Result<(SimulationResource, Option<ImportedMap>), String> {
     let directory = asset_directory(choice)?;
     load_scenario_from(
         choice,
@@ -882,6 +925,7 @@ fn load_scenario_from(
         | Scenario::BattleGroupSupply
         | Scenario::PersonnelCommand
         | Scenario::NationalResources
+        | Scenario::ItalyFreePlay
         | Scenario::ItalyV3Playable
         | Scenario::ItalyV3Logistics
         | Scenario::ItalyV3Defence(_) => {
@@ -967,14 +1011,19 @@ fn load_scenario_from(
                 SimulationResource::for_player(encounter.state, ech_sim::FactionId::SideA)
             } else if matches!(
                 choice,
-                Scenario::ItalyV3Rivers | Scenario::ItalyV3Supply | Scenario::BattleGroupSupply
+                Scenario::ItalyV3Rivers
+                    | Scenario::ItalyV3Supply
+                    | Scenario::BattleGroupSupply
+                    | Scenario::ItalyFreePlay
             ) {
                 let crossings = ech_sim::RiverCrossings::from_imported(
                     &data.rivers,
                     &data.map,
                     ech_sim::RiverCrossingRules::v1(),
                 )?;
-                let state = if choice == Scenario::BattleGroupSupply {
+                let state = if choice == Scenario::ItalyFreePlay {
+                    ech_sim::build_northern_italy_free_play(data.map.clone(), crossings)?
+                } else if choice == Scenario::BattleGroupSupply {
                     let mut state = ech_sim::build_battle_group_supply_demo(data.map.clone())?;
                     state.set_river_crossings(crossings)?;
                     state
@@ -983,7 +1032,10 @@ fn load_scenario_from(
                 } else {
                     ech_sim::build_northern_italy_river_scenario(data.map.clone(), crossings)?
                 };
-                if choice == Scenario::BattleGroupSupply {
+                if matches!(
+                    choice,
+                    Scenario::BattleGroupSupply | Scenario::ItalyFreePlay
+                ) {
                     SimulationResource::for_player(state, ech_sim::FactionId::SideA)
                 } else {
                     SimulationResource::new(state)
@@ -1041,46 +1093,11 @@ fn finish_load(
                     browser.controlled_faction
                 });
             if scenario_allows_sandbox_control(choice) {
-                let faction = std::env::args()
-                    .find_map(|arg| arg.strip_prefix("--faction=").map(str::to_owned))
-                    .and_then(|value| match value.to_ascii_lowercase().as_str() {
-                        "a" => Some(ech_sim::FactionId::SideA),
-                        "b" => Some(ech_sim::FactionId::SideB),
-                        _ => None,
-                    })
-                    .unwrap_or(selected_faction);
-                simulation.set_player_faction(faction);
+                simulation.set_player_faction(selected_faction);
             }
-            clear_battle(world);
-            eprintln!("Project Echelon loaded scenario: {choice:?}");
-            world.insert_resource(simulation);
-            world.insert_resource(ImportedTerrain(import));
-            cache_v3_playable_presentation(world, choice);
+            install_scenario_resources(world, choice, simulation, import);
             crate::save_load::cache_identity(world, choice);
-            if matches!(
-                choice,
-                Scenario::Italy
-                    | Scenario::ItalyEncounter
-                    | Scenario::ItalyObjectives
-                    | Scenario::ItalyCandidate
-                    | Scenario::ItalyV3
-                    | Scenario::ItalyV3Rivers
-                    | Scenario::ItalyV3Supply
-                    | Scenario::BattleGroupSupply
-                    | Scenario::PersonnelCommand
-                    | Scenario::NationalResources
-                    | Scenario::ItalyV3Playable
-                    | Scenario::ItalyV3Logistics
-                    | Scenario::ItalyV3Defence(_)
-            ) {
-                let mut camera = world.resource_mut::<crate::camera::OperationalCameraSettings>();
-                camera.initial_yaw = -std::f32::consts::FRAC_PI_2;
-                camera.maximum_zoom_scale = 5.0;
-                camera.minimum_camera_height = 4.4;
-            }
-            if choice == Scenario::BattleGroupSupply {
-                configure_battle_group_supply_camera(world);
-            }
+            eprintln!("Project Echelon loaded scenario: {choice:?}");
             world.run_schedule(SessionSetup);
             if matches!(choice, Scenario::ItalyV3Defence(_)) {
                 focus_encounter(world);
@@ -1293,36 +1310,39 @@ pub(crate) fn interact(world: &mut World) {
             (Phase::Menu | Phase::Playing, Action::Scenarios) => {
                 world.init_resource::<ScenarioCatalogue>();
                 world.init_resource::<ScenarioBrowser>();
+                world
+                    .resource_mut::<ScenarioBrowser>()
+                    .open_group(ScenarioGroup::NorthernItaly);
                 let mut session = world.resource_mut::<Session>();
                 session.phase = Phase::Browsing;
                 session.dirty = true;
                 session.error = None;
             }
             (Phase::Browsing, Action::Group(group)) => {
-                let mut browser = world.resource_mut::<ScenarioBrowser>();
-                if group != ScenarioGroup::DeveloperLegacy || browser.show_developer {
-                    browser.group = group;
-                    browser.selected = None;
-                    world.resource_mut::<Session>().dirty = true;
-                }
+                world.resource_mut::<ScenarioBrowser>().open_group(group);
+                world.resource_mut::<Session>().dirty = true;
             }
-            (Phase::Browsing, Action::ToggleDeveloper) => {
+            (Phase::Browsing, Action::ToggleDetails) => {
                 let mut browser = world.resource_mut::<ScenarioBrowser>();
-                browser.show_developer = !browser.show_developer;
-                if !browser.show_developer && browser.group == ScenarioGroup::DeveloperLegacy {
-                    browser.group = ScenarioGroup::Playable;
-                    browser.selected = None;
-                }
+                browser.show_details = !browser.show_details;
                 world.resource_mut::<Session>().dirty = true;
             }
             (Phase::Browsing, Action::SelectScenario(choice)) => {
                 let mut browser = world.resource_mut::<ScenarioBrowser>();
-                browser.selected = Some(choice);
-                world.resource_mut::<Session>().dirty = true;
+                if crate::scenario_catalogue::definition(choice).group == browser.group {
+                    browser.selected = Some(choice);
+                    world.resource_mut::<Session>().dirty = true;
+                }
             }
             (Phase::Browsing, Action::ChooseFaction(faction)) => {
-                world.resource_mut::<ScenarioBrowser>().controlled_faction = faction;
-                world.resource_mut::<Session>().dirty = true;
+                let mut browser = world.resource_mut::<ScenarioBrowser>();
+                if browser
+                    .selected
+                    .is_some_and(scenario_allows_sandbox_control)
+                {
+                    browser.controlled_faction = faction;
+                    world.resource_mut::<Session>().dirty = true;
+                }
             }
             (Phase::Browsing, Action::Start(choice)) => {
                 let available =
@@ -1454,7 +1474,7 @@ fn rebuild_ui(world: &mut World) {
     let mut node = Node {
         position_type: PositionType::Absolute,
         flex_direction: FlexDirection::Column,
-        row_gap: px(14),
+        row_gap: px(if phase == Phase::Browsing { 8 } else { 14 }),
         padding: UiRect::all(px(26)),
         ..default()
     };
@@ -1510,52 +1530,15 @@ fn rebuild_ui(world: &mut World) {
     }
     let font = world.resource::<crate::oob_panel::BrowserFont>().0.clone();
     let hud_present = world.contains_resource::<crate::hud::HudLayout>();
-    let browser_rows = if phase == Phase::Browsing {
+    let browser_menu = (phase == Phase::Browsing).then(|| {
         world.init_resource::<ScenarioCatalogue>();
         world.init_resource::<ScenarioBrowser>();
-        let browser = world.resource::<ScenarioBrowser>();
-        Some((
-            browser.group,
-            browser.selected,
-            browser.show_developer,
-            world
-                .resource::<ScenarioCatalogue>()
-                .0
-                .iter()
-                .filter(|entry| entry.definition.group == browser.group)
-                .map(|entry| {
-                    let definition = entry.definition;
-                    let availability = match &entry.availability {
-                        Ok(()) => "Available · validated on Start".to_owned(),
-                        Err(reason) => format!("Unavailable: {reason}"),
-                    };
-                    (
-                        definition.scenario,
-                        format!(
-                            "{}{}\n{}\nPlayer: {} · {}\n{}",
-                            if browser.selected == Some(definition.scenario) {
-                                "Selected: "
-                            } else {
-                                ""
-                            },
-                            definition.name,
-                            definition.map_rules,
-                            definition.player_label(),
-                            definition.purpose,
-                            availability
-                        ),
-                    )
-                })
-                .collect::<Vec<_>>(),
-        ))
-    } else {
-        None
-    };
-    let fresh_faction = world
-        .get_resource::<ScenarioBrowser>()
-        .map_or(ech_sim::FactionId::SideA, |browser| {
-            browser.controlled_faction
-        });
+        crate::scenario_catalogue::browser_menu(
+            world.resource::<ScenarioCatalogue>(),
+            world.resource::<ScenarioBrowser>(),
+            active.is_some(),
+        )
+    });
     let mut add_text = |text: String, size: f32| {
         let e = world
             .spawn((
@@ -1591,7 +1574,7 @@ fn rebuild_ui(world: &mut World) {
         world.entity_mut(root).add_child(e);
         e
     };
-    if !playing {
+    if !playing && phase != Phase::Browsing {
         add_text("PROJECT ECHELON".into(), 32.0);
     }
     let mut buttons = Vec::new();
@@ -1609,63 +1592,15 @@ fn rebuild_ui(world: &mut World) {
             buttons.push(("Quit".into(), Action::Quit));
         }
         Phase::Browsing => {
-            if let Some((group, selected, show_developer, rows)) = browser_rows {
-                add_text(format!("Scenarios · {}", group.label()), 18.0);
-                add_text("Select a scenario, then Start. Back preserves the current session and pause/speed setting. Terrain uses modern sources, not verified 1935 geography.".into(), 14.0);
+            if let Some(menu) = browser_menu {
+                add_text(menu.title.into(), 32.0);
+                for detail in menu.details {
+                    add_text(detail, 14.0);
+                }
                 if let Some(error) = error {
-                    add_text(
-                        format!("Could not start: {error}\nCurrent session retained."),
-                        14.0,
-                    );
+                    add_text(format!("Could not start the scenario. {error}"), 14.0);
                 }
-                buttons.push(("Playable".into(), Action::Group(ScenarioGroup::Playable)));
-                buttons.push(("Sandbox".into(), Action::Group(ScenarioGroup::Sandbox)));
-                if group == ScenarioGroup::Sandbox {
-                    add_text(
-                        format!(
-                            "Fresh session controlled faction: {} (scripted encounters retain their authored player)",
-                            fresh_faction
-                        ),
-                        14.0,
-                    );
-                    buttons.push((
-                        "Control Side A".into(),
-                        Action::ChooseFaction(ech_sim::FactionId::SideA),
-                    ));
-                    buttons.push((
-                        "Control Side B".into(),
-                        Action::ChooseFaction(ech_sim::FactionId::SideB),
-                    ));
-                }
-                buttons.push((
-                    format!(
-                        "Developer / Legacy: {}",
-                        if show_developer { "shown" } else { "hidden" }
-                    ),
-                    Action::ToggleDeveloper,
-                ));
-                if show_developer {
-                    buttons.push((
-                        "Developer / Legacy".into(),
-                        Action::Group(ScenarioGroup::DeveloperLegacy),
-                    ));
-                }
-                buttons.push((
-                    "Start selected scenario".into(),
-                    Action::Start(selected.unwrap_or(Scenario::ItalyEncounter)),
-                ));
-                buttons.push((
-                    if active.is_some() {
-                        "Back to current session [Esc]"
-                    } else {
-                        "Back to Main Menu [Esc]"
-                    }
-                    .into(),
-                    Action::Back,
-                ));
-                for (scenario, label) in rows {
-                    buttons.push((label, Action::SelectScenario(scenario)));
-                }
+                buttons = menu.buttons;
             }
         }
         Phase::Replace(choice) => {
@@ -1762,26 +1697,15 @@ fn rebuild_ui(world: &mut World) {
         });
         crate::hud::add_restore_button(world, root, &theme);
     }
-    let browser_rows = if phase == Phase::Browsing {
-        let mut row = || {
-            let entity = world
-                .spawn((Node {
-                    width: px(640),
-                    max_width: percent(95),
-                    flex_direction: FlexDirection::Row,
-                    flex_wrap: FlexWrap::Wrap,
-                    column_gap: px(8),
-                    row_gap: px(8),
-                    ..default()
-                },))
-                .id();
-            world.entity_mut(root).add_child(entity);
-            entity
-        };
-        Some((row(), row()))
-    } else {
-        None
-    };
+    #[derive(Clone, Copy, PartialEq)]
+    enum BrowserRow {
+        Scenarios,
+        Countries,
+        Launch,
+        Options,
+    }
+    let browsing = phase == Phase::Browsing;
+    let mut current_row = None;
     for (label, action) in buttons {
         let enabled = match action {
             Action::Start(choice) => {
@@ -1804,36 +1728,28 @@ fn rebuild_ui(world: &mut World) {
                 crate::ui_theme::UiButtonEnabled(enabled),
                 action,
                 Node {
-                    width: px(
-                        if browser_rows.is_some()
-                            && matches!(action, Action::Group(_) | Action::ToggleDeveloper)
-                        {
-                            150.0
-                        } else if browser_rows.is_some()
-                            && matches!(action, Action::Start(_) | Action::Back)
-                        {
-                            316.0
-                        } else if playing
-                            && matches!(
-                                active,
-                                Some(
-                                    Scenario::ItalyEncounter
-                                        | Scenario::ItalyV3Playable
-                                        | Scenario::ItalyV3Logistics
-                                        | Scenario::ItalyObjectives
-                                )
+                    width: px(if browsing {
+                        316.0
+                    } else if playing
+                        && matches!(
+                            active,
+                            Some(
+                                Scenario::ItalyEncounter
+                                    | Scenario::ItalyV3Playable
+                                    | Scenario::ItalyV3Logistics
+                                    | Scenario::ItalyObjectives
                             )
-                        {
-                            296.0
-                        } else if playing {
-                            222.0
-                        } else {
-                            640.0
-                        },
-                    ),
+                        )
+                    {
+                        296.0
+                    } else if playing {
+                        222.0
+                    } else {
+                        640.0
+                    }),
                     max_width: percent(95),
                     flex_shrink: 0.,
-                    padding: UiRect::all(px(if browser_rows.is_some() { 10 } else { 14 })),
+                    padding: UiRect::all(px(if browsing { 8 } else { 14 })),
                     ..default()
                 },
                 BackgroundColor(theme.button_normal),
@@ -1845,21 +1761,42 @@ fn rebuild_ui(world: &mut World) {
                 Text::new(label),
                 TextFont {
                     font: font.clone().into(),
-                    font_size: FontSize::Px(if playing || browser_rows.is_some() {
-                        14.0
-                    } else {
-                        18.0
-                    }),
+                    font_size: FontSize::Px(if playing || browsing { 14.0 } else { 18.0 }),
                     ..default()
                 },
                 TextColor(theme.text),
             ))
             .id();
         world.entity_mut(button).add_child(text);
-        let parent = match (browser_rows, action) {
-            (Some((categories, _)), Action::Group(_) | Action::ToggleDeveloper) => categories,
-            (Some((_, controls)), Action::Start(_) | Action::Back) => controls,
-            _ => root,
+        let parent = if browsing {
+            let group = match action {
+                Action::SelectScenario(_) => BrowserRow::Scenarios,
+                Action::ChooseFaction(_) => BrowserRow::Countries,
+                Action::Start(_) | Action::Back => BrowserRow::Launch,
+                _ => BrowserRow::Options,
+            };
+            match current_row {
+                Some((previous, row)) if previous == group => row,
+                _ => {
+                    let row = world
+                        .spawn(Node {
+                            width: px(640),
+                            max_width: percent(100),
+                            flex_direction: FlexDirection::Row,
+                            flex_wrap: FlexWrap::Wrap,
+                            flex_shrink: 0.,
+                            column_gap: px(8),
+                            row_gap: px(6),
+                            ..default()
+                        })
+                        .id();
+                    world.entity_mut(root).add_child(row);
+                    current_row = Some((group, row));
+                    row
+                }
+            }
+        } else {
+            root
         };
         world.entity_mut(parent).add_child(button);
     }
@@ -1897,9 +1834,9 @@ fn native_probe(world: &mut World) {
     world.resource_mut::<NativeProbe>().frame += 1;
     let frame = world.resource::<NativeProbe>().frame;
     let action = match frame {
-        40 | 190 | 305 | 490 => Some(Action::Scenarios),
+        40 | 190 | 305 | 490 | 590 => Some(Action::Scenarios),
         310 => Some(Action::Back),
-        45 | 195 | 495 => Some(Action::Group(ScenarioGroup::Sandbox)),
+        45 | 195 | 495 => Some(Action::Group(ScenarioGroup::DeveloperLegacy)),
         50 | 500 => Some(Action::SelectScenario(Scenario::Original)),
         200 => Some(Action::SelectScenario(Scenario::Italy)),
         60 => Some(Action::Start(Scenario::Original)),
@@ -1908,7 +1845,34 @@ fn native_probe(world: &mut World) {
         210 => Some(Action::Start(Scenario::Italy)),
         290 | 350 => Some(Action::Overview),
         510 => Some(Action::Start(Scenario::Original)),
-        600 => {
+        600 => Some(Action::ChooseFaction(ech_sim::FactionId::SideB)),
+        610 => {
+            let entry = world
+                .resource::<ScenarioCatalogue>()
+                .0
+                .iter()
+                .find(|entry| entry.definition.scenario == Scenario::ItalyFreePlay)
+                .expect("Free Play catalogue entry");
+            if let Err(reason) = &entry.availability {
+                eprintln!(
+                    "Project Echelon scenario probe: skipped Free Play launch because the V3 package is unavailable: {reason}"
+                );
+                assert!(
+                    world
+                        .query::<(&Action, &crate::ui_theme::UiButtonEnabled)>()
+                        .iter(world)
+                        .any(
+                            |(action, enabled)| *action == Action::Start(Scenario::ItalyFreePlay)
+                                && !enabled.0
+                        )
+                );
+                world.write_message(AppExit::Success);
+                return;
+            }
+            Some(Action::Start(Scenario::ItalyFreePlay))
+        }
+        625 => Some(Action::Discard),
+        715 => {
             world.write_message(AppExit::Success);
             None
         }
@@ -1920,6 +1884,12 @@ fn native_probe(world: &mut World) {
             .iter(world)
             .find_map(|(e, a)| (*a == action).then_some(e))
             .expect("native probe button exists");
+        if matches!(frame, 600 | 610 | 625) {
+            assert!(
+                crate::hud_probe::rendered_entity(world, button),
+                "Free Play control must be visible and enabled at frame {frame}"
+            );
+        }
         world.entity_mut(button).insert(Interaction::Pressed);
         // Exercise the production interaction handler while the synthetic press is retained.
         interact(world);
@@ -2032,16 +2002,44 @@ fn native_probe(world: &mut World) {
             .resource_mut::<crate::frontline::FrontLineToolState>()
             .select_order(Some(line));
     }
+    if frame == 690 {
+        assert_eq!(
+            world.resource::<Session>().active,
+            Some(Scenario::ItalyFreePlay)
+        );
+        let sim = world.resource::<SimulationResource>();
+        assert_eq!(sim.player_faction(), Some(ech_sim::FactionId::SideB));
+        assert_eq!(sim.clock().elapsed(), ech_sim::SimTick::ZERO);
+        assert!(world.resource::<crate::clock::ClockControl>().is_paused());
+        assert!(sim.state().river_crossings().enabled());
+        assert!(sim.state().supply_config().is_some());
+        assert!(
+            sim.state()
+                .personnel_pools(ech_sim::FactionId::SideB)
+                .is_some()
+        );
+        assert!(sim.state().playable_encounter().is_none());
+        assert!(sim.state().logistics_commander().is_none());
+        assert!(
+            world
+                .query::<&Text>()
+                .iter(world)
+                .any(|text| text.as_str() == "Side B | command tree")
+        );
+        eprintln!("Project Echelon scenario probe: Free Play opened paused as Country B");
+    }
     let name = match frame {
         30 => Some("01-menu"),
-        43 => Some("08-scenarios-playable"),
+        43 => Some("08-northern-italy"),
         120 => Some("02-original"),
         180 => Some("03-returned-menu"),
-        205 => Some("09-scenarios-sandbox"),
+        205 => Some("09-developer-legacy"),
         270 => Some("04-italy-local"),
         330 => Some("05-italy-overview"),
         430 => Some("06-italy-deployed"),
         570 => Some("07-original-fresh"),
+        605 => Some("10-free-play-country-b"),
+        690 => Some("11-free-play-paused"),
         _ => None,
     };
     if let Some(name) = name {
@@ -2080,17 +2078,21 @@ fn native_probe(world: &mut World) {
 
 fn button_surfaces(
     theme: Res<OperationalUiTheme>,
-    mut buttons: Query<
-        (
-            &Interaction,
-            &crate::ui_theme::UiButtonEnabled,
-            &mut BackgroundColor,
-        ),
-        With<Action>,
-    >,
+    browser: Res<ScenarioBrowser>,
+    mut buttons: Query<(
+        &Action,
+        &Interaction,
+        &crate::ui_theme::UiButtonEnabled,
+        &mut BackgroundColor,
+    )>,
 ) {
-    for (interaction, enabled, mut color) in &mut buttons {
-        color.0 = theme.button_color(*interaction, enabled.0, false);
+    for (action, interaction, enabled, mut color) in &mut buttons {
+        let selected = match action {
+            Action::ChooseFaction(faction) => browser.controlled_faction == *faction,
+            Action::SelectScenario(choice) => browser.selected == Some(*choice),
+            _ => false,
+        };
+        color.0 = theme.button_color(*interaction, enabled.0, selected);
     }
 }
 
@@ -2341,7 +2343,9 @@ mod tests {
         );
         app.world_mut().resource_mut::<Session>().phase = Phase::Browsing;
         app.init_resource::<ScenarioBrowser>();
-        app.world_mut().resource_mut::<ScenarioBrowser>().group = ScenarioGroup::Sandbox;
+        app.world_mut()
+            .resource_mut::<ScenarioBrowser>()
+            .open_group(ScenarioGroup::DeveloperLegacy);
         rebuild_ui(app.world_mut());
         let actions = app
             .world_mut()
@@ -2363,7 +2367,8 @@ mod tests {
                 1
             );
         }
-        assert!(!actions.contains(&Action::SelectScenario(Scenario::ItalyCandidate)));
+        assert!(actions.contains(&Action::SelectScenario(Scenario::ItalyCandidate)));
+        assert!(!actions.contains(&Action::SelectScenario(Scenario::ItalyFreePlay)));
     }
     #[test]
     fn v3_loading_rejects_missing_assets_and_shipped_v2() {

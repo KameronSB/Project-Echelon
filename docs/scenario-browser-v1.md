@@ -1,26 +1,21 @@
-# Project Echelon Scenario Browser v1
+# Project Echelon scenario browser
 
-Launch once with `cargo run -p ech_app`. **Main Menu → Scenarios → Playable**
-shows the existing V2 Objective encounter and V3 Piacenza encounter. Select a
-row, then **Start selected scenario**. **Load Game** remains a separate Main
-Menu control and retains the existing named-save confirmation.
+Launch with `cargo run -p ech_app` and open **Scenarios**. The Northern Italy
+theatre offers two games on the same V3 map.
 
-**Scenarios → Sandbox** exposes **Northern Italy V2 - Command sandbox**, the
-existing multi-formation roster for command experiments, without adding units
-to either balanced encounter. Select that row and Start to exercise Corps and
-Army creation. Sandbox also contains Original, the V2 objective demo, the
-preserved V3 terrain sandbox, and the single new **Northern Italy V3 - River
-Crossing Sandbox v1**. The latter uses the existing roster and canonical V3
-shared-side river package with crossing rules v1. Legacy options retain rivers
-off or display-only behavior.
+- **Free Play** is the recommended starting scenario. Choose Country A or
+  Country B and press **Start Game**. The Country panel lets you switch sides
+  during play. Both sides wait for your orders.
+- **Defence of Piacenza** is the existing logistics encounter. Defend the city
+  as Side A against the supply-aware opponent. The mission briefing gives
+  the objective, hold duration and deadline.
 
-**Developer / Legacy: hidden** is the default. Toggle it to shown, then open
-**Developer / Legacy** for the candidate package and all three existing V3
-defence fixtures. Each row shows name, map/rules version, player authority,
-purpose and availability. Selecting a row never loads its map or issues an
-order. Missing package files show their reason and disable Start. A selected V3
-option never substitutes V2. Full map, membership, places and canonical-river
-validation still runs when Start or Load reads the chosen package.
+Open **Developer / Legacy** for the synthetic scenario, earlier terrain versions,
+feature demonstrations and regression encounters. Select an entry to inspect
+its details. An unavailable package disables Start and shows the reason.
+Start and Load validate the chosen map, membership, places and rivers.
+**Load Game** on the main menu opens saved sessions directly. A clean clone needs
+the local V3 runtime package for either featured game. [Package setup](northern-italy-v3-package.md)
 
 During play, **Menu → Scenarios** opens this same browser. **Back to current
 session [Esc]** preserves authoritative progress, physical and formation
@@ -40,6 +35,8 @@ authority. All previous scenario IDs/aliases/save bindings remain accepted:
 
 | Saved ID | CLI alias |
 | --- | --- |
+| `italy-free-play-v1` | `free-play`, `italy-free-play-v1` |
+| `italy-v3-logistics-v1` | `italy-v3-logistics`, `italy-v3-logistics-v1` |
 | `original` | `original` |
 | `italy` | `italy` |
 | `italy-encounter` | `italy-encounter` |
@@ -50,15 +47,17 @@ authority. All previous scenario IDs/aliases/save bindings remain accepted:
 | `italy-v3-defence-adequate` | `italy-v3-defence-adequate` |
 | `italy-v3-defence-gap` | `italy-v3-defence-gap` |
 | `italy-v3-defence-overextended` | `italy-v3-defence-overextended` |
-| `italy-v3-rivers-v1` (new) | `italy-v3-rivers`, `italy-v3-rivers-v1` |
+| `italy-v3-rivers-v1` | `italy-v3-rivers`, `italy-v3-rivers-v1` |
+| `italy-v3-supply-v1` | `italy-v3-supply`, `italy-v3-supply-v1` |
+| `italy-v3-battle-groups-supply-v1` | `battle-groups-supply`, `italy-v3-battle-groups-supply-v1` |
+| `italy-personnel-command-v1` | `personnel-command`, `italy-personnel-command-v1` |
+| `italy-countries-v1` | `countries`, `italy-countries-v1` |
 
-Only the new river scenario adds the crossing rules version and tuning to a new
-content-digest domain. Existing asset/rule fingerprints and river-off save
-format v1 remain unchanged. River-on saves use format v2 and bind the validated
-immutable crossing index/rules. Restore reconstructs that same index from the
-chosen V3 assets, verifies its binding, and restores partial movement without
-reissuing scenario opening orders. Renaming a river-on snapshot to a legacy
-river-off scenario fails validation.
+Free Play uses the V7 country save format. Its content fingerprint binds the V3
+package, river rules, source configuration, country templates and starting
+resources. Restore resolves that environment and resumes at the saved tick with
+the selected country. Existing scenarios retain their previous fingerprints and
+save formats.
 
 ## Bounds and evidence
 
@@ -74,11 +73,8 @@ Retained-widget tests cover category visibility, disabled admission, Back and
 replacement cancellation while paused/running, unchanged work diagnostics,
 selection preservation, failed replacement, and a confirmed scenario switch
 after complete legal Corps and Army transactions. These are Bevy interaction
-tests, not OS gesture claims. `ECH_SCENARIO_PROBE=1` exercises the rendered
-Main Menu → Scenarios → Sandbox → select → Start route and the existing
-Original → V2 → Original lifecycle with renderer captures. Exact native run
-results and broader river/hierarchy verification belong to the milestone
-verification report.
+tests. `ECH_SCENARIO_PROBE=1` exercises the rendered scenario browser and the
+session replacement and return controls.
 
 Set `ECH_SCENARIO_CAPTURE_DIRECTORY=target/river-crossing-v1/browser-native`
 when running that probe to retain this milestone's captures separately from

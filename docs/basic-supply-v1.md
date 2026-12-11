@@ -15,8 +15,8 @@ From `E:\Project-Echelon`, build and launch the supply sandbox:
 .\tools\launch_echelon.ps1 -Scenario italy-v3-supply
 ```
 
-Choose **Main Menu -> Scenarios -> Sandbox -> Northern Italy V3 - Supply and
-Isolation Sandbox v1 -> Start selected scenario**. The checked-in V3 package is
+Choose **Main Menu -> Scenarios -> Developer / Legacy -> Northern Italy V3 - Supply and
+Isolation Sandbox v1 -> Start Game**. The locally installed V3 package is
 required; a missing package reports a reason and never substitutes V2. The new
 saved ID is `italy-v3-supply-v1`; the CLI alias is `italy-v3-supply`. All sessions
 start paused. The helper builds current source in a temporary C: cache instead
@@ -51,8 +51,8 @@ guided roster with separate demo saves, see the
    refill. No formation, position or control is injected for this check.
 5. Choose **Menu -> Restart supply sandbox**. Check tick **0**, paused, **1010 at
    (-5,1) with 120/120**, fresh stock/cadence and cleared prior orders/selection.
-   Use the same menu's **Scenarios -> Sandbox -> Northern Italy V3 - River Crossing
-   Sandbox v1 -> Start -> Replace session and Start** to check the old river-only
+   Use the same menu's **Scenarios -> Developer / Legacy -> Northern Italy V3 - River Crossing
+   Sandbox v1 -> Start Game -> Replace session and Start** to check the old river-only
    option has no supply readout and retains its original river/save identity.
 
 ## Authority and balance assumptions

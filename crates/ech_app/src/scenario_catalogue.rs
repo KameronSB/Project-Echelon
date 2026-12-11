@@ -7,15 +7,13 @@ use std::{collections::BTreeMap, io::Read, path::Path};
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum ScenarioGroup {
     #[default]
-    Playable,
-    Sandbox,
+    NorthernItaly,
     DeveloperLegacy,
 }
 impl ScenarioGroup {
     pub(crate) const fn label(self) -> &'static str {
         match self {
-            Self::Playable => "Playable",
-            Self::Sandbox => "Sandbox",
+            Self::NorthernItaly => "Northern Italy",
             Self::DeveloperLegacy => "Developer / Legacy",
         }
     }
@@ -34,7 +32,7 @@ impl ScenarioDefinition {
     pub(crate) fn player_label(&self) -> &'static str {
         if matches!(
             self.scenario,
-            Scenario::PersonnelCommand | Scenario::NationalResources
+            Scenario::ItalyFreePlay | Scenario::PersonnelCommand | Scenario::NationalResources
         ) {
             return "Side A or B (session selection)";
         }
@@ -49,10 +47,28 @@ impl ScenarioDefinition {
 // These identities are shared by CLI admission, the browser, and save authority.
 pub(crate) const SCENARIOS: &[ScenarioDefinition] = &[
     ScenarioDefinition {
+        scenario: Scenario::ItalyFreePlay,
+        aliases: &["free-play", ech_sim::FREE_PLAY_SCENARIO_ID],
+        name: "Free Play",
+        group: ScenarioGroup::NorthernItaly,
+        map_rules: "Map V3 · river crossings, personnel and national supply · free play v1",
+        purpose: "Recommended. Choose a country, manage its reserves and command its formations. Play at your own pace with manual control of both sides.",
+        player: Some(FactionId::SideA),
+    },
+    ScenarioDefinition {
+        scenario: Scenario::ItalyV3Logistics,
+        aliases: &["italy-v3-logistics", "italy-v3-logistics-v1"],
+        name: "Defence of Piacenza",
+        group: ScenarioGroup::NorthernItaly,
+        map_rules: "Map V3 · crossing v1 + supply v1 · opponent logistics policy v1",
+        purpose: "Command the defenders against a computer opponent. Prevent a sustained enemy hold on Piacenza before the deadline.",
+        player: Some(FactionId::SideA),
+    },
+    ScenarioDefinition {
         scenario: Scenario::NationalResources,
         aliases: &["countries", ech_sim::NATIONAL_RESOURCES_SCENARIO_ID],
         name: "Countries and National Resources",
-        group: ScenarioGroup::Sandbox,
+        group: ScenarioGroup::DeveloperLegacy,
         map_rules: "Map V2 · personnel v1 · country-funded supply",
         purpose: "Compare Country A and B, convert finite manpower, and watch two local sources draw from Country A’s shared stockpile. Starts paused.",
         player: Some(FactionId::SideA),
@@ -61,7 +77,7 @@ pub(crate) const SCENARIOS: &[ScenarioDefinition] = &[
         scenario: Scenario::PersonnelCommand,
         aliases: &["personnel-command", "italy-personnel-command-v1"],
         name: "Personnel and Command Sandbox v1",
-        group: ScenarioGroup::Sandbox,
+        group: ScenarioGroup::DeveloperLegacy,
         map_rules: "Map V2 · personnel v1 · finite reserves · supply connection required",
         purpose: "Inspect staffing and named command links, convert finite manpower, observe bounded replacements and assign an independent HQ. Starts paused; choose A or B.",
         player: Some(FactionId::SideA),
@@ -70,25 +86,16 @@ pub(crate) const SCENARIOS: &[ScenarioDefinition] = &[
         scenario: Scenario::ItalyEncounter,
         aliases: &["italy-encounter"],
         name: "Northern Italy V2 - Objective encounter",
-        group: ScenarioGroup::Playable,
+        group: ScenarioGroup::DeveloperLegacy,
         map_rules: "Map V2 · scenario v1 · rules v1 · rivers off",
-        purpose: "Recommended first encounter. Defend one objective as Side A. Read the mission briefing, locate the target and give your first order while paused.",
-        player: Some(FactionId::SideA),
-    },
-    ScenarioDefinition {
-        scenario: Scenario::ItalyV3Logistics,
-        aliases: &["italy-v3-logistics", "italy-v3-logistics-v1"],
-        name: "Northern Italy V3 - Logistics encounter v1",
-        group: ScenarioGroup::Playable,
-        map_rules: "Map V3 · crossing v1 + supply v1 · opponent logistics policy v1",
-        purpose: "Defend Piacenza against a supply-aware opponent. Finite sources are scenario abstractions; capturing them grants no production.",
+        purpose: "Defend one objective as Side A. Read the mission briefing, locate the target and give your first order while paused.",
         player: Some(FactionId::SideA),
     },
     ScenarioDefinition {
         scenario: Scenario::ItalyV3Playable,
         aliases: &["italy-v3-playable", "italy-v3-playable-v1"],
         name: "Northern Italy V3 - Piacenza encounter",
-        group: ScenarioGroup::Playable,
+        group: ScenarioGroup::DeveloperLegacy,
         map_rules: "Map V3 · scenario v1 · rules v1 · rivers off",
         purpose: "Defend Piacenza; uses the existing balanced encounter roster.",
         player: Some(FactionId::SideA),
@@ -97,7 +104,7 @@ pub(crate) const SCENARIOS: &[ScenarioDefinition] = &[
         scenario: Scenario::Italy,
         aliases: &["italy"],
         name: "Northern Italy V2 - Command sandbox",
-        group: ScenarioGroup::Sandbox,
+        group: ScenarioGroup::DeveloperLegacy,
         map_rules: "Map V2 · rules v1 · rivers display only",
         purpose: "Existing multi-formation roster for Corps, Army and manual command experiments.",
         player: None,
@@ -106,7 +113,7 @@ pub(crate) const SCENARIOS: &[ScenarioDefinition] = &[
         scenario: Scenario::ItalyV3Rivers,
         aliases: &["italy-v3-rivers", "italy-v3-rivers-v1"],
         name: "Northern Italy V3 - River Crossing Sandbox v1",
-        group: ScenarioGroup::Sandbox,
+        group: ScenarioGroup::DeveloperLegacy,
         map_rules: "Map V3 · rules v1 + crossing v1 · rivers on",
         purpose: "Existing multi-formation roster; resolved shared-side rivers affect movement and attacks.",
         player: None,
@@ -115,7 +122,7 @@ pub(crate) const SCENARIOS: &[ScenarioDefinition] = &[
         scenario: Scenario::ItalyV3Supply,
         aliases: &["italy-v3-supply", "italy-v3-supply-v1"],
         name: "Northern Italy V3 - Supply and Isolation Sandbox v1",
-        group: ScenarioGroup::Sandbox,
+        group: ScenarioGroup::DeveloperLegacy,
         map_rules: "Map V3 · rules v1 + crossing v1 + supply v1 · rivers on",
         purpose: "Finite abstract faction sources, capped unit stock and gradual isolation effects; scenario abstractions, not historical infrastructure.",
         player: None,
@@ -124,7 +131,7 @@ pub(crate) const SCENARIOS: &[ScenarioDefinition] = &[
         scenario: Scenario::BattleGroupSupply,
         aliases: &["battle-groups-supply", "italy-v3-battle-groups-supply-v1"],
         name: "Battle Groups and Supply - Guided Sandbox",
-        group: ScenarioGroup::Sandbox,
+        group: ScenarioGroup::DeveloperLegacy,
         map_rules: "Map V3 · rules v1 + crossing v1 + supply v1 · guided roster v1",
         purpose: "Ctrl-select North donor 1020 (-8,-2) and South donor 1040 (-6,3), then create a group hosted by A Battle Group Host Regiment (112). Compare low-stock connected 1010 (-5,1) and isolated 1060 (-8,6). Starts paused; Objectives contains the guide.",
         player: Some(FactionId::SideA),
@@ -133,7 +140,7 @@ pub(crate) const SCENARIOS: &[ScenarioDefinition] = &[
         scenario: Scenario::ItalyObjectives,
         aliases: &["italy-objectives"],
         name: "Northern Italy V2 - Frontline objective demo",
-        group: ScenarioGroup::Sandbox,
+        group: ScenarioGroup::DeveloperLegacy,
         map_rules: "Map V2 · rules v1 · rivers off",
         purpose: "Author Hold and Capture and Hold operations as Side A.",
         player: Some(FactionId::SideA),
@@ -142,7 +149,7 @@ pub(crate) const SCENARIOS: &[ScenarioDefinition] = &[
         scenario: Scenario::ItalyV3,
         aliases: &["italy-v3"],
         name: "Northern Italy V3 - Terrain sandbox",
-        group: ScenarioGroup::Sandbox,
+        group: ScenarioGroup::DeveloperLegacy,
         map_rules: "Map V3 · rules v1 · rivers display only",
         purpose: "Preserved experimental urban preset, named places and existing roster.",
         player: None,
@@ -151,7 +158,7 @@ pub(crate) const SCENARIOS: &[ScenarioDefinition] = &[
         scenario: Scenario::Original,
         aliases: &["original"],
         name: "Original Test Scenario",
-        group: ScenarioGroup::Sandbox,
+        group: ScenarioGroup::DeveloperLegacy,
         map_rules: "Synthetic radius-10 map v1 · rules v1 · rivers off",
         purpose: "Synthetic regression map and independent formations.",
         player: None,
@@ -281,17 +288,145 @@ fn inspect_package(directory: &Path, scenario: Scenario) -> Result<(), String> {
 pub(crate) struct ScenarioBrowser {
     pub(crate) group: ScenarioGroup,
     pub(crate) selected: Option<Scenario>,
-    pub(crate) show_developer: bool,
+    pub(crate) show_details: bool,
     pub(crate) controlled_faction: FactionId,
 }
 impl Default for ScenarioBrowser {
     fn default() -> Self {
         Self {
-            group: ScenarioGroup::Playable,
-            selected: None,
-            show_developer: false,
+            group: ScenarioGroup::NorthernItaly,
+            selected: Some(Scenario::ItalyFreePlay),
+            show_details: false,
             controlled_faction: FactionId::SideA,
         }
+    }
+}
+
+impl ScenarioBrowser {
+    pub(crate) fn open_group(&mut self, group: ScenarioGroup) {
+        self.group = group;
+        self.selected = (group == ScenarioGroup::NorthernItaly).then_some(Scenario::ItalyFreePlay);
+        self.show_details = false;
+    }
+}
+
+pub(crate) struct BrowserMenu {
+    pub(crate) title: &'static str,
+    pub(crate) details: Vec<String>,
+    pub(crate) buttons: Vec<(String, session::Action)>,
+}
+
+/// Render from the bounded package checks cached when the catalogue was opened.
+pub(crate) fn browser_menu(
+    catalogue: &ScenarioCatalogue,
+    browser: &ScenarioBrowser,
+    active: bool,
+) -> BrowserMenu {
+    use session::Action;
+
+    let theatre = browser.group == ScenarioGroup::NorthernItaly;
+    let mut details = vec![
+        if theatre {
+            "Command formations across the Po Valley, its cities and Alpine foothills."
+        } else {
+            "Choose an older scenario or a test fixture to inspect its map and rules."
+        }
+        .into(),
+    ];
+    let mut buttons = Vec::new();
+    let mut selected = None;
+    for entry in &catalogue.0 {
+        let definition = entry.definition;
+        if definition.group != browser.group {
+            continue;
+        }
+        let is_selected = browser.selected == Some(definition.scenario);
+        if is_selected {
+            selected = Some(entry);
+        }
+        let mut label = if is_selected {
+            format!("{}  ·  Selected", definition.name)
+        } else {
+            definition.name.to_owned()
+        };
+        if theatre {
+            label.push('\n');
+            label.push_str(definition.purpose);
+        }
+        if entry.availability.is_err() {
+            label.push_str("\nMap unavailable");
+        }
+        buttons.push((label, Action::SelectScenario(definition.scenario)));
+    }
+    if let Some(entry) = selected {
+        let definition = entry.definition;
+        if !theatre {
+            details.push(definition.purpose.into());
+        }
+        if let Err(reason) = &entry.availability {
+            let help = if definition.scenario.is_v3() {
+                " Installation instructions are in docs/northern-italy-v3-package.md."
+            } else {
+                ""
+            };
+            details.push(format!("Map unavailable. {reason}.{help}"));
+        }
+        if browser.show_details || !theatre {
+            details.push(format!(
+                "{} · {}\n{}",
+                definition.map_rules,
+                definition.player_label(),
+                definition.scenario.slug()
+            ));
+        }
+        if session::scenario_allows_sandbox_control(definition.scenario) {
+            for (faction, country) in [(FactionId::SideA, "A"), (FactionId::SideB, "B")] {
+                let state = if faction == browser.controlled_faction {
+                    "  ·  Selected"
+                } else {
+                    ""
+                };
+                buttons.push((
+                    format!("Play as Country {country}{state}"),
+                    Action::ChooseFaction(faction),
+                ));
+            }
+        }
+        buttons.push(("Start Game".into(), Action::Start(definition.scenario)));
+    }
+    buttons.push((
+        (if active {
+            "Back to current session [Esc]"
+        } else {
+            "Back to Main Menu [Esc]"
+        })
+        .into(),
+        Action::Back,
+    ));
+    if theatre {
+        buttons.push((
+            (if browser.show_details {
+                "Hide scenario details"
+            } else {
+                "Scenario details"
+            })
+            .into(),
+            Action::ToggleDetails,
+        ));
+        buttons.push((
+            "Developer / Legacy".into(),
+            Action::Group(ScenarioGroup::DeveloperLegacy),
+        ));
+    } else {
+        buttons.push((
+            "Back to Northern Italy".into(),
+            Action::Group(ScenarioGroup::NorthernItaly),
+        ));
+    }
+    BrowserMenu {
+        title: browser.group.label(),
+        details,
+        buttons,
     }
 }
 
@@ -328,14 +463,33 @@ mod tests {
         );
         assert_eq!(
             definition(Scenario::BattleGroupSupply).group,
-            ScenarioGroup::Sandbox
+            ScenarioGroup::DeveloperLegacy
         );
         assert_eq!(
             definition(Scenario::BattleGroupSupply).player,
             Some(FactionId::SideA)
         );
-        assert_eq!(definition(Scenario::Italy).group, ScenarioGroup::Sandbox);
-        assert!(!ScenarioBrowser::default().show_developer);
+        assert_eq!(
+            definition(Scenario::Italy).group,
+            ScenarioGroup::DeveloperLegacy
+        );
+        assert_eq!(from_alias("free-play"), Some(Scenario::ItalyFreePlay));
+        assert_eq!(
+            definition(Scenario::ItalyV3Logistics).aliases,
+            &["italy-v3-logistics", "italy-v3-logistics-v1"]
+        );
+        assert_eq!(
+            SCENARIOS
+                .iter()
+                .filter(|entry| entry.group == ScenarioGroup::NorthernItaly)
+                .map(|entry| entry.scenario)
+                .collect::<Vec<_>>(),
+            [Scenario::ItalyFreePlay, Scenario::ItalyV3Logistics]
+        );
+        assert_eq!(
+            ScenarioBrowser::default().selected,
+            Some(Scenario::ItalyFreePlay)
+        );
     }
     #[test]
     fn scenario_catalogue_checks_versions_without_loading_map() {
@@ -352,8 +506,9 @@ mod tests {
                 .unwrap_err()
                 .contains("metadata")
         );
-        let v3 = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../map-generation/output/northern-italy-v3");
+        let v3 = session::asset_directory(Scenario::ItalyFreePlay)
+            .unwrap()
+            .unwrap();
         if v3.is_dir() {
             assert!(inspect_package(&v3, Scenario::ItalyV3Rivers).is_ok());
         }

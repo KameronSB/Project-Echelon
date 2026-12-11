@@ -23,8 +23,8 @@ and rebuilt without deleting saved games.
 Demo saves are kept in `%LOCALAPPDATA%/Project Echelon/battle-groups-supply-demo/saves`
 and its preferences in the adjacent `preferences` directory. The launcher prints
 the actual save path. Use `-Menu` to start at the normal menu with these same demo
-saves, then **Scenarios -> Sandbox -> Battle Groups and Supply - Guided Sandbox ->
-Start selected scenario**, or **Load Game** to continue a saved experiment.
+saves, then **Scenarios -> Developer / Legacy -> Battle Groups and Supply - Guided Sandbox ->
+Start Game**, or **Load Game** to continue a saved experiment.
 
 ```powershell
 .\tools\launch_battle_groups_supply.ps1 -Menu

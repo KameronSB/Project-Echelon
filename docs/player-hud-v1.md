@@ -7,8 +7,8 @@ No dependencies or pinned versions changed.
 
 ## Normal play
 
-Launch with `cargo run -p ech_app`, then choose **Main Menu → Scenarios → Playable
-→ Northern Italy V2 - Objective encounter → Start selected scenario**. This uses
+Launch with `cargo run -p ech_app`, then choose **Main Menu → Scenarios → Developer / Legacy
+→ Northern Italy V2 - Objective encounter → Start Game**. This uses
 the checked-in Northern Italy V2 map.
 The initial session is paused. The top strip contains the date, pause/speed
 controls, force view, terrain tint, objective status and **Menu**. Objective

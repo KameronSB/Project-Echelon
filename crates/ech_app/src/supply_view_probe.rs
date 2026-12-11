@@ -46,7 +46,7 @@ impl Plugin for SupplyViewProbePlugin {
         }
         let directory = PathBuf::from(directory);
         fs::create_dir_all(&directory).expect("task-owned supply view evidence");
-        app.insert_resource(Probe { directory, phase: 0, age: 0, started: Instant::now(), baseline: None, fresh: None, loaded: None, work: None, cache_work: None, last_frame: None, idle_milliseconds: Default::default(), trace: "Project Echelon logistics supply view native evidence\nMain Menu > Scenarios > Playable > Logistics Encounter v1 > Start. Framework retained widgets and production handlers; no OS gesture claim, authority injection, direct stock/control/position writes or tick injection.\n".into() })
+        app.insert_resource(Probe { directory, phase: 0, age: 0, started: Instant::now(), baseline: None, fresh: None, loaded: None, work: None, cache_work: None, last_frame: None, idle_milliseconds: Default::default(), trace: "Project Echelon logistics supply view native evidence\nMain Menu > Scenarios > Defence of Piacenza > Start Game. Framework retained widgets and production handlers; no OS gesture claim, authority injection, direct stock/control/position writes or tick injection.\n".into() })
             .insert_resource(bevy::winit::WinitSettings::continuous())
             .add_systems(Last, route.in_set(crate::timing_capture::ProbeFrameComplete));
     }
@@ -190,13 +190,6 @@ fn route(world: &mut World) {
         }
         40 => {
             session_action(world, crate::session::Action::Scenarios);
-            next(world, 1);
-        }
-        1 => {
-            session_action(
-                world,
-                crate::session::Action::Group(crate::scenario_catalogue::ScenarioGroup::Playable),
-            );
             next(world, 2);
         }
         2 => {

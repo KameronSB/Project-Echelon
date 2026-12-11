@@ -214,6 +214,7 @@ fn route(world: &mut World) {
         use crate::session::{Action, Scenario};
         let action = match world.resource::<Probe>().frame {
             20 => Action::Scenarios,
+            30 => Action::Group(crate::scenario_catalogue::ScenarioGroup::DeveloperLegacy),
             40 => Action::SelectScenario(Scenario::ItalyEncounter),
             60 => Action::Start(Scenario::ItalyEncounter),
             _ => return,
@@ -222,10 +223,10 @@ fn route(world: &mut World) {
             .query::<(Entity, &Action)>()
             .iter(world)
             .find_map(|(entity, actual)| (*actual == action).then_some(entity))
-            .expect("recommended encounter route exists in the scenario browser");
+            .expect("legacy objective encounter is accessible in the scenario browser");
         assert!(
             crate::hud_probe::rendered_entity(world, button),
-            "recommended browser control visible and enabled at frame {}",
+            "legacy encounter control visible and enabled at frame {}",
             world.resource::<Probe>().frame
         );
         world
