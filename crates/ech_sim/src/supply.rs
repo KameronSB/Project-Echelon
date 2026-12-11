@@ -220,6 +220,9 @@ pub struct UnitSupplyStatus {
     pub last_refill: u32,
     pub source: Option<SupplySourceId>,
     pub reason: SupplyAccessReason,
+    /// A valid local connection whose national stockpile is now empty.
+    /// This does not affect personnel replacement connectivity.
+    pub national_reserve_exhausted: bool,
     pub attack_basis_points: u16,
     pub recovery_basis_points: u16,
 }

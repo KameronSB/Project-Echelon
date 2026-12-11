@@ -24,10 +24,10 @@ pub(crate) fn unit_text(state: &GameState, unit: UnitId, viewer: Option<FactionI
         .and_then(|id| config.sources.iter().find(|source| source.id == id));
     let source = connected_source.or_else(|| {
         state.unit(unit).and_then(|unit| {
-            config
-                .sources
-                .iter()
-                .find(|source| source.faction == unit.faction())
+            config.sources.iter().find(|source| {
+                source.faction == unit.faction()
+                    && state.source_country(source.id) == state.unit_country(unit.id())
+            })
         })
     });
     let source_text = source.map_or_else(
@@ -51,8 +51,13 @@ pub(crate) fn unit_text(state: &GameState, unit: UnitId, viewer: Option<FactionI
     let refill_limit = state
         .unit(unit)
         .map_or(0, |unit| config.refill_limit(unit.role()));
+    let funding = if status.national_reserve_exhausted {
+        " (national supply reserve exhausted)"
+    } else {
+        ""
+    };
     format!(
-        "Supply stock {}/{}\nDemand {} / {} ticks; refill limit {}\nLast cycle: consumed {}, refill {}\n{}\nAccess: {}\nAttack retained {}.{:02}%; Organisation recovery {}.{:02}%\nSources are scenario abstractions. Connection alone does not guarantee refill.",
+        "Supply stock {}/{}\nDemand {} / {} ticks; refill limit {}\nLast cycle: consumed {}, refill {}\n{}\nAccess: {}{}\nAttack retained {}.{:02}%; Organisation recovery {}.{:02}%\nSources are scenario abstractions. Connection alone does not guarantee refill.",
         status.stock,
         status.capacity,
         status.demand_per_cycle,
@@ -62,6 +67,7 @@ pub(crate) fn unit_text(state: &GameState, unit: UnitId, viewer: Option<FactionI
         status.last_refill,
         source_text,
         status.reason.label(),
+        funding,
         status.attack_basis_points / 100,
         status.attack_basis_points % 100,
         status.recovery_basis_points / 100,

@@ -1,11 +1,14 @@
 //! Fixed-tick supply processing. Derived fields never perform work during reads.
 use super::*;
+use crate::CountryId;
 use crate::supply::{
     SUPPLY_RATION_SCALE, SupplyAccessReason, SupplyConfig, SupplyField, SupplySource,
     SupplySourceId, SupplySourceStatus, SupplyState, SupplyWorkDiagnostics, UnitSupplyStatus,
     apply_supply_modifier,
 };
 use std::collections::BinaryHeap;
+
+type RefillClaims = BTreeMap<SupplySourceId, Vec<(UnitId, u32, u32)>>;
 
 impl GameState {
     /// Scenario-authored fresh-session installation; no runtime policy mutation.
@@ -52,7 +55,18 @@ impl GameState {
             .saturating_add(self.combat_revision)
     }
     pub(crate) fn validate_supply_snapshot(&self, supply: &SupplyState) -> Result<(), String> {
-        supply.validate_saved(&self.units, self.clock.elapsed())
+        supply.validate_saved(&self.units, self.clock.elapsed())?;
+        if self.countries.national_supply
+            && supply.rationing_remainders.keys().any(|&(source, unit)| {
+                self.source_country(source)
+                    .is_none_or(|owner| self.unit_country(unit) != Some(owner))
+            })
+        {
+            return Err(
+                "saved supply rationing links another country's source and recipient".into(),
+            );
+        }
+        Ok(())
     }
     /// Restore retained values, never consume/refill or re-endow on load.
     pub(crate) fn restore_supply(&mut self, mut supply: SupplyState) -> Result<(), String> {
@@ -124,6 +138,11 @@ impl GameState {
             last_refill: stock.last_refill,
             source,
             reason,
+            national_reserve_exhausted: self.countries.national_supply
+                && source
+                    .and_then(|id| self.source_country(id))
+                    .and_then(|owner| self.country(owner))
+                    .is_some_and(|country| country.national_supply == 0),
             attack_basis_points,
             recovery_basis_points,
         })
@@ -259,11 +278,16 @@ impl GameState {
         let mut best = None;
         let mut any_active = false;
         let mut any_limited = false;
-        for source in config
-            .sources
-            .iter()
-            .filter(|source| source.faction == unit.faction())
-        {
+        let owner = self
+            .countries
+            .national_supply
+            .then(|| self.unit_country(unit.id()))
+            .flatten();
+        for source in config.sources.iter().filter(|source| {
+            source.faction == unit.faction()
+                && (!self.countries.national_supply
+                    || owner.is_some_and(|id| self.source_country(source.id) == Some(id)))
+        }) {
             let Some(field) = self.supply.cache.fields.get(&source.id) else {
                 continue;
             };
@@ -429,7 +453,7 @@ impl GameState {
             let Some(config) = self.supply.config.clone() else {
                 return changed;
             };
-            let mut claims = BTreeMap::<SupplySourceId, Vec<(UnitId, u32, u32)>>::new();
+            let mut claims = RefillClaims::new();
             let ids = self.units.keys().copied().collect::<Vec<_>>();
             let mut old_modifiers = BTreeMap::new();
             for id in ids {
@@ -462,22 +486,48 @@ impl GameState {
                     changed.push(id);
                 }
             }
+            let national_budgets = self
+                .countries
+                .national_supply
+                .then(|| self.national_source_budgets(&config, &claims));
             for source in &config.sources {
                 let Some(claimants) = claims.remove(&source.id) else {
                     continue;
                 };
+                let (output, funding) = if let Some(budgets) = &national_budgets {
+                    let Some(&(owner, budget)) = budgets.get(&source.id) else {
+                        continue;
+                    };
+                    let Some(country) = self.countries.entries.get_mut(&owner) else {
+                        continue;
+                    };
+                    if budget == 0 {
+                        continue;
+                    }
+                    (budget, Some(country))
+                } else {
+                    (source.output_per_cycle, None)
+                };
+                let mut delivered = 0;
                 for (id, credit) in ration_supply(
                     source.id,
-                    source.output_per_cycle,
+                    output,
                     claimants,
                     &mut self.supply.rationing_remainders,
                 ) {
                     if let Some(stock) = self.supply.stocks.get_mut(&id) {
                         stock.stock += credit;
                         stock.last_refill = credit;
-                        self.supply.cache.work.delivered += u64::from(credit);
+                        delivered += u64::from(credit);
                     }
                 }
+                if let Some(country) = funding {
+                    // Budgets across all of this country's sources were capped
+                    // together. Only stock actually credited is charged.
+                    country.national_supply -= delivered;
+                    country.delivered_supply += delivered;
+                }
+                self.supply.cache.work.delivered += delivered;
             }
             self.supply.cycle += 1;
             self.supply.next_cycle_tick = self
@@ -509,6 +559,63 @@ impl GameState {
         changed
     }
 
+    /// Divide each opening stockpile between sources with connected claimants.
+    /// A source can use at most its throughput and its actual requested refill.
+    /// Sharing weights are the combined unit demand behind each source.
+    fn national_source_budgets(
+        &self,
+        config: &SupplyConfig,
+        claims: &RefillClaims,
+    ) -> BTreeMap<SupplySourceId, (CountryId, u32)> {
+        let mut by_country = BTreeMap::<CountryId, Vec<_>>::new();
+        for source in &config.sources {
+            let (Some(owner), Some(claimants)) =
+                (self.source_country(source.id), claims.get(&source.id))
+            else {
+                continue;
+            };
+            let requested = claimants
+                .iter()
+                .map(|&(_, request, _)| u64::from(request))
+                .sum::<u64>();
+            let capacity = requested.min(u64::from(source.output_per_cycle)) as u32;
+            let demand = claimants
+                .iter()
+                .map(|&(_, _, weight)| u64::from(weight))
+                .sum::<u64>();
+            by_country
+                .entry(owner)
+                .or_default()
+                .push((source.id, capacity, demand));
+        }
+        let mut budgets = BTreeMap::new();
+        for (owner, sources) in by_country {
+            let Some(country) = self.country(owner) else {
+                continue;
+            };
+            // Validated policy permits at most eight sources at 1M points each.
+            let requested = sources.iter().map(|&(_, cap, _)| cap).sum::<u32>();
+            if country.national_supply >= u64::from(requested) {
+                budgets.extend(sources.into_iter().map(|(id, cap, _)| (id, (owner, cap))));
+            } else if country.national_supply > 0 {
+                // This cycle exhausts the stockpile. V1 has no inflows, so there
+                // cannot be a later national shortage to owe fractional shares to.
+                let credits = ration_weighted(
+                    owner,
+                    country.national_supply as u32,
+                    sources,
+                    &mut BTreeMap::new(),
+                );
+                budgets.extend(
+                    credits
+                        .into_iter()
+                        .map(|(id, credit)| (id, (owner, credit))),
+                );
+            }
+        }
+        budgets
+    }
+
     /// Shared attack aggregation for combat, estimates and retained planner inputs.
     pub(super) fn aggregate_unit_combat_value(&self, participants: &[UnitId], attack: bool) -> u32 {
         if self.supply.config.is_none() || !attack {
@@ -536,31 +643,40 @@ impl GameState {
 fn ration_supply(
     source: SupplySourceId,
     output: u32,
-    mut claims: Vec<(UnitId, u32, u32)>,
+    claims: Vec<(UnitId, u32, u32)>,
     remainders: &mut BTreeMap<(SupplySourceId, UnitId), i64>,
 ) -> Vec<(UnitId, u32)> {
+    ration_weighted(source, output, claims, remainders)
+}
+
+fn ration_weighted<Pool: Copy + Ord, Recipient: Copy + Ord, Weight: Into<u64> + Copy>(
+    source: Pool,
+    output: u32,
+    mut claims: Vec<(Recipient, u32, Weight)>,
+    remainders: &mut BTreeMap<(Pool, Recipient), i64>,
+) -> Vec<(Recipient, u32)> {
     claims.sort_by(|a, b| {
-        (u64::from(a.1) * u64::from(b.2))
-            .cmp(&(u64::from(b.1) * u64::from(a.2)))
+        (u64::from(a.1) * b.2.into())
+            .cmp(&(u64::from(b.1) * a.2.into()))
             .then_with(|| a.0.cmp(&b.0))
     });
     let mut budget = u64::from(output).min(claims.iter().map(|claim| u64::from(claim.1)).sum());
-    let mut weight: u64 = claims.iter().map(|claim| u64::from(claim.2)).sum();
+    let mut weight: u64 = claims.iter().map(|claim| claim.2.into()).sum();
     let mut credits = Vec::new();
     let mut start = 0;
     while let Some(&(id, request, demand)) = claims.get(start) {
-        if budget * u64::from(demand) < u64::from(request) * weight {
+        if budget * demand.into() < u64::from(request) * weight {
             break;
         }
         credits.push((id, request));
         budget -= u64::from(request);
-        weight -= u64::from(demand);
+        weight -= demand.into();
         start += 1;
     }
     let mut residual = Vec::new();
     let mut assigned = 0_u64;
     for &(id, request, demand) in &claims[start..] {
-        let numerator = budget * u64::from(demand);
+        let numerator = budget * demand.into();
         let credit = numerator / weight.max(1);
         let debt = remainders.entry((source, id)).or_default();
         *debt += ((numerator % weight.max(1)) * SUPPLY_RATION_SCALE as u64 / weight.max(1)) as i64;

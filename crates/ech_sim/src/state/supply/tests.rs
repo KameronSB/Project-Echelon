@@ -69,6 +69,134 @@ fn enable_line(state: &mut GameState, output: u32) {
         .unwrap();
 }
 
+fn national_supply_line(reserve: u64) -> GameState {
+    use crate::{CountrySetup, CountryTemplate, PersonnelPools, ScenarioCountry};
+    let mut state = friendly_line();
+    let side = FactionId::SideA;
+    let a = CountryId::legacy(side);
+    let b = CountryId::legacy(FactionId::SideB);
+    let c = CountryId::new(3);
+    for (id, q) in [(1, -3), (2, 0), (3, 3), (4, 3), (5, -3)] {
+        unit(&mut state, id, side, coordinate(q, 0), UnitRole::Battalion);
+    }
+    state
+        .enable_supply(SupplyConfig::v1(vec![
+            source(1, side, coordinate(-3, 0), 10, 1),
+            source(2, side, coordinate(0, 0), 10, 1),
+            source(3, side, coordinate(3, 0), 10, 1),
+        ]))
+        .unwrap();
+    let mut templates = Vec::new();
+    let mut countries = Vec::new();
+    for (id, faction, stock, label) in [
+        (a, side, reserve, "A"),
+        (b, FactionId::SideB, 23, "B"),
+        (c, side, 100, "C"),
+    ] {
+        templates.push(CountryTemplate {
+            id,
+            name: format!("Prototype {label}"),
+            short_label: label.into(),
+        });
+        countries.push(ScenarioCountry {
+            id,
+            faction,
+            national_supply: stock,
+            personnel: PersonnelPools::default(),
+            automatic_conversion: false,
+            civilian_factories: 1,
+            military_factories: 2,
+        });
+    }
+    let setup = CountrySetup {
+        version: 1,
+        personnel: false,
+        national_supply: true,
+        countries,
+        side_defaults: vec![(side, a), (FactionId::SideB, b)],
+        unit_owners: vec![(UnitId::new(4), c), (UnitId::new(5), c)],
+        source_owners: vec![
+            (SupplySourceId::new(1), a),
+            (SupplySourceId::new(2), a),
+            (SupplySourceId::new(3), c),
+        ],
+    };
+    state.install_countries(&templates, &setup).unwrap();
+    state
+}
+
+#[test]
+fn national_supply_allocates_one_opening_balance_across_sources_and_blocks_allied_refill() {
+    let mut state = national_supply_line(2);
+    state.advance_ticks(3);
+    let a = CountryId::legacy(FactionId::SideA);
+    let c = CountryId::new(3);
+    let unspent = state.clone();
+    for id in 1..=5 {
+        let _ = state.unit_supply_status(UnitId::new(id));
+    }
+    assert_eq!(state, unspent);
+    assert_eq!(state.country(a).unwrap().national_supply, 2);
+    state.advance_ticks(1);
+    let status = |id| state.unit_supply_status(UnitId::new(id)).unwrap();
+    for (id, refill) in [(1, 1), (2, 1), (3, 0), (4, 2), (5, 0)] {
+        assert_eq!(status(id).last_refill, refill);
+    }
+    assert_eq!(status(3).reason, SupplyAccessReason::NoConnection);
+    assert_eq!(status(5).reason, SupplyAccessReason::NoConnection);
+    assert!(!status(3).national_reserve_exhausted);
+    assert!(status(1).national_reserve_exhausted);
+    assert_eq!(status(1).reason, SupplyAccessReason::Connected);
+    assert_eq!(status(1).stock, 119);
+    assert_eq!(state.country(a).unwrap().national_supply, 0);
+    assert_eq!(state.country(c).unwrap().national_supply, 98);
+    state.advance_ticks(4);
+    let remaining = state.unit_supply_status(UnitId::new(1)).unwrap();
+    assert_eq!(
+        (
+            remaining.stock,
+            remaining.last_consumed,
+            remaining.last_refill
+        ),
+        (117, 2, 0)
+    );
+    assert_eq!(state.country(a).unwrap().delivered_supply, 2);
+    assert_eq!(state.country(c).unwrap().delivered_supply, 4);
+    // A residual from a same-side but foreign source is invalid on restore.
+    let mut forged = state.supply.clone();
+    forged
+        .rationing_remainders
+        .insert((SupplySourceId::new(1), UnitId::new(5)), 1);
+    assert!(state.validate_supply_snapshot(&forged).is_err());
+}
+
+#[test]
+fn national_supply_leaves_unused_output_unspent_and_capture_preserves_owner_and_capacities() {
+    let mut state = national_supply_line(100);
+    let a = CountryId::legacy(FactionId::SideA);
+    let b = CountryId::legacy(FactionId::SideB);
+    let before_b = state.country(b).unwrap().clone();
+    state.advance_ticks(4);
+    // Two connected A units each needed 2 of the available 20 throughput.
+    assert_eq!(state.country(a).unwrap().national_supply, 96);
+    for q in [-3, 0] {
+        state
+            .set_control(
+                coordinate(q, 0),
+                TerritorialControl::Controlled(FactionId::SideB),
+            )
+            .unwrap();
+    }
+    state.advance_ticks(12);
+    assert_eq!(state.country(a).unwrap().national_supply, 96);
+    assert_eq!(state.country(a).unwrap().delivered_supply, 4);
+    assert_eq!(state.country(b).unwrap(), &before_b);
+    assert_eq!(state.source_country(SupplySourceId::new(1)), Some(a));
+    let suppressed = state.unit_supply_status(UnitId::new(1)).unwrap();
+    assert_eq!(suppressed.reason, SupplyAccessReason::SourceDisabled);
+    assert_eq!(suppressed.last_refill, 0);
+}
+
 #[test]
 fn supply_refill_is_capacity_and_per_cycle_rate_capped_without_load_or_read_credit() {
     let mut state = friendly_line();
