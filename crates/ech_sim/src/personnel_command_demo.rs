@@ -9,6 +9,7 @@ use crate::{
 };
 
 pub const PERSONNEL_COMMAND_SCENARIO_ID: &str = "italy-personnel-command-v1";
+pub const NATIONAL_RESOURCES_SCENARIO_ID: &str = "italy-countries-v1";
 pub const PERSONNEL_COMMAND_DEPLETED: UnitId = UnitId::new(1001);
 pub const PERSONNEL_COMMAND_BOTTLENECK: UnitId = UnitId::new(1002);
 pub const PERSONNEL_COMMAND_ISOLATED: UnitId = UnitId::new(1040);
@@ -40,6 +41,41 @@ pub fn personnel_command_supply_config() -> SupplyConfig {
 /// No opening orders or generated terrain. Higher-command HQs are authored once,
 /// before the scenario's initial personnel endowment is counted.
 pub fn build_personnel_command_demo(map: MicroHexMap) -> Result<GameState, String> {
+    build_staffed_sandbox(map, |state| {
+        state.enable_supply(personnel_command_supply_config())?;
+        state.enable_personnel(PersonnelConfig::v1(
+            [PersonnelPools::new(600, 60, 6, 2); 2],
+            SupplyOffReplacementPolicy::Blocked,
+        ))
+    })
+}
+
+/// Country A has two local distribution points backed by its single national reserve.
+#[must_use]
+pub fn national_resources_supply_config() -> SupplyConfig {
+    let mut config = personnel_command_supply_config();
+    config.sources.push(SupplySource {
+        id: SupplySourceId::new(3),
+        faction: FactionId::SideA,
+        location: MicroHexCoord::new(-2, 0),
+        output_per_cycle: 256,
+        range_cost: 32,
+    });
+    config
+}
+
+/// Checked-in V2 roster with independently funded prototype countries.
+pub fn build_national_resources_demo(map: MicroHexMap) -> Result<GameState, String> {
+    build_staffed_sandbox(map, |state| {
+        state.enable_supply(national_resources_supply_config())?;
+        crate::install_national_resources_demo(state)
+    })
+}
+
+fn build_staffed_sandbox(
+    map: MicroHexMap,
+    install_resources: impl FnOnce(&mut GameState) -> Result<(), String>,
+) -> Result<GameState, String> {
     let template = crate::build_provisional_scenario(
         ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration())
             .map_err(|error| error.to_string())?,
@@ -150,14 +186,7 @@ pub fn build_personnel_command_demo(map: MicroHexMap) -> Result<GameState, Strin
     state
         .install_order_of_battle(definition)
         .map_err(|error| error.to_string())?;
-    state.enable_supply(personnel_command_supply_config())?;
-    state.enable_personnel(PersonnelConfig::v1(
-        [
-            PersonnelPools::new(600, 60, 6, 2),
-            PersonnelPools::new(600, 60, 6, 2),
-        ],
-        SupplyOffReplacementPolicy::Blocked,
-    ))?;
+    install_resources(&mut state)?;
     state.set_initial_unit_personnel(
         PERSONNEL_COMMAND_DEPLETED,
         PersonnelCounts::new(480, 48, 12),

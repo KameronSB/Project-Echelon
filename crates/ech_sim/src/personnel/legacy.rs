@@ -12,8 +12,6 @@ pub(crate) struct LegacyPersonnelState {
     pub(crate) raw_debts: [[i64; 3]; 2],
     pub(crate) ledger: PersonnelLedger,
     pub(crate) revision: u64,
-    #[serde(skip)]
-    pub(crate) summaries: PersonnelSummaryCache,
 }
 
 impl LegacyPersonnelState {
@@ -36,7 +34,6 @@ impl LegacyPersonnelState {
             raw_debts: [a.raw_debts, b.raw_debts],
             ledger: current.ledger(),
             revision: current.revision,
-            summaries: Default::default(),
         })
     }
 

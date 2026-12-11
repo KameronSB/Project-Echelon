@@ -165,7 +165,7 @@ impl CountryRegistry {
                 ));
             }
         }
-        if self.unit_owners.len() != state.units().count()
+        if self.unit_owners.len() != state.units().len()
             || state.units().any(|unit| {
                 self.unit_owners
                     .get(&unit.id())
@@ -229,6 +229,9 @@ impl GameState {
     pub fn national_supply_enabled(&self) -> bool {
         self.countries.national_supply
     }
+    pub fn uses_explicit_countries(&self) -> bool {
+        self.countries.explicit
+    }
     pub(crate) fn validate_countries(&self) -> Result<(), String> {
         if self.countries.explicit {
             self.countries
@@ -247,9 +250,14 @@ impl GameState {
         if self.countries.explicit
             || self.personnel.enabled()
             || self.clock().elapsed() != SimTick::ZERO
+            || self.orders().next().is_some()
+            || self.combats().next().is_some()
+            || self.front_line_orders().next().is_some()
             || setup.version != 1
             || templates.len() > MAX_COUNTRIES
             || setup.countries.len() > MAX_COUNTRIES
+            || setup.unit_owners.len() > self.units().len()
+            || setup.source_owners.len() != self.supply_config().map_or(0, |s| s.sources.len())
         {
             return Err(
                 "country setup requires a fresh session and a supported, bounded registry".into(),
@@ -342,13 +350,29 @@ impl GameState {
     }
 }
 
+/// Installs the A/B sandbox configuration after its physical roster and sources.
 pub fn install_national_resources_demo(state: &mut GameState) -> Result<(), String> {
     let templates: Vec<CountryTemplate> =
         serde_json::from_str(TEMPLATES).map_err(|e| e.to_string())?;
-    let setup = serde_json::from_str(DEMO_SETUP).map_err(|e| e.to_string())?;
+    let setup: CountrySetup = serde_json::from_str(DEMO_SETUP).map_err(|e| e.to_string())?;
+    for side in [FactionId::SideA, FactionId::SideB] {
+        if !setup
+            .countries
+            .iter()
+            .any(|country| country.id == CountryId::legacy(side) && country.faction == side)
+        {
+            return Err(format!(
+                "sandbox requires its controllable country on Side {side}"
+            ));
+        }
+    }
+    if !setup.national_supply || !setup.personnel {
+        return Err("country resource sandbox requires personnel and national supply".into());
+    }
     state.install_countries(&templates, &setup)
 }
 
+/// Immutable authoring content bound by the demonstration's save identity.
 pub fn national_resources_content_fingerprint() -> String {
     let mut hasher = blake3::Hasher::new();
     hasher.update(b"ech-national-resources-v1\0");
@@ -357,3 +381,6 @@ pub fn national_resources_content_fingerprint() -> String {
     hasher.update(DEMO_SETUP.as_bytes());
     hasher.finalize().to_hex().to_string()
 }
+
+#[cfg(test)]
+mod tests;
