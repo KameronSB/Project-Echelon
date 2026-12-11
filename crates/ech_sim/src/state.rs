@@ -553,6 +553,8 @@ impl Error for UnitPlacementError {}
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct GameState {
     #[serde(skip)]
+    pub(crate) countries: crate::countries::CountryRegistry,
+    #[serde(skip)]
     pub(crate) personnel: crate::PersonnelState,
     #[serde(skip)]
     pub(crate) command_personnel: crate::CommandPersonnelState,
@@ -747,6 +749,7 @@ impl GameState {
     pub fn new_at_epoch(map: MicroHexMap, epoch: SimEpoch) -> Self {
         let control = crate::control::neutral_control(&map);
         Self {
+            countries: Default::default(),
             command_personnel: Default::default(),
             personnel: Default::default(),
             logistics_commander: None,

@@ -22,6 +22,8 @@ mod command_authority;
 pub use command_authority::*;
 mod contact;
 mod control;
+mod countries;
+pub use countries::*;
 mod defensive;
 mod defensive_encounter;
 pub use defensive_encounter::{

@@ -543,6 +543,7 @@ impl GameState {
     }
 
     pub(crate) fn validate_persistence(&self) -> Result<(), SaveError> {
+        self.validate_countries().map_err(invalid)?;
         self.validate_persistence_bounds()?;
         self.validate_personnel().map_err(invalid)?;
         self.validate_named_commanders().map_err(invalid)?;
@@ -1517,6 +1518,7 @@ impl GameState {
     }
     pub(crate) fn freeze_persistence_state(&self) -> Self {
         Self {
+            countries: Default::default(),
             personnel: Default::default(),
             command_personnel: Default::default(),
             battle_groups: Default::default(),
