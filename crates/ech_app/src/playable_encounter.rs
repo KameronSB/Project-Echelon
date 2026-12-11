@@ -213,21 +213,32 @@ fn objective_label_rect(
     area: Rect,
     overlaps_counter: impl Fn(Rect) -> bool,
 ) -> Option<Rect> {
-    if !area.contains(point) {
+    if !area.contains(point) || !size.cmpgt(Vec2::ZERO).all() || !size.cmple(area.size()).all() {
         return None;
     }
-    let candidates = [
-        Vec2::new(-size.x / 2., -32. - size.y),
-        Vec2::new(-size.x / 2., 32.),
-        Vec2::new(24., -size.y / 2.),
-        Vec2::new(-24. - size.x, -size.y / 2.),
+    // Slide along the dock or viewport edge without moving the pin or crossing it.
+    let aligned = (point - size / 2.).clamp(area.min, area.max - size);
+    let above = point.y - 32. - size.y;
+    let below = point.y + 32.;
+    let right = point.x + 24.;
+    let left = point.x - 24. - size.x;
+    let mut visible = [
+        Vec2::new(aligned.x, above),
+        Vec2::new(aligned.x, below),
+        Vec2::new(right, aligned.y),
+        Vec2::new(left, aligned.y),
+        Vec2::new(right, above),
+        Vec2::new(left, above),
+        Vec2::new(right, below),
+        Vec2::new(left, below),
     ]
-    .map(|offset| Rect::from_corners(point + offset, point + offset + size));
-    let mut visible = candidates
-        .into_iter()
-        .filter(|r| area.contains(r.min) && area.contains(r.max));
+    .into_iter()
+    .map(|min| Rect::from_corners(min, min + size))
+    .filter(|r| area.contains(r.min) && area.contains(r.max));
     let fallback = visible.clone().next();
-    visible.find(|r| !overlaps_counter(*r)).or(fallback)
+    visible
+        .find(|r| !overlaps_counter(r.inflate(3.)))
+        .or(fallback)
 }
 
 fn project_objective_label(
@@ -371,6 +382,50 @@ mod tests {
                 assert!(actual.distance(desired) < 0.05, "{actual:?} vs {desired:?}");
             }
         }
+    }
+
+    #[test]
+    fn objective_label_clears_macro_badges_beside_the_open_dock() {
+        let area = Rect::new(388., 128., 850., 468.);
+        let point = Vec2::new(425., 233.);
+        let size = Vec2::new(76., 20.);
+        let badges = [
+            Rect::new(415., 176., 527., 212.),
+            Rect::new(415., 214., 527., 250.),
+        ];
+        let label = objective_label_rect(point, size, area, |r| {
+            badges.iter().any(|badge| !r.intersect(*badge).is_empty())
+        })
+        .unwrap();
+        assert!(area.contains(label.min) && area.contains(label.max));
+        assert!(
+            badges
+                .iter()
+                .all(|badge| label.inflate(3.).intersect(*badge).is_empty())
+        );
+    }
+
+    #[test]
+    fn objective_label_uses_a_clear_diagonal_in_a_crowded_view() {
+        let area = Rect::new(0., 0., 400., 400.);
+        let point = area.center();
+        let size = Vec2::new(76., 20.);
+        let badges = [
+            Rect::new(190., 169., 210., 185.), // One pixel below the preferred label.
+            Rect::new(190., 232., 210., 252.),
+            Rect::new(224., 192., 244., 208.),
+            Rect::new(150., 192., 170., 208.),
+        ];
+        let label = objective_label_rect(point, size, area, |r| {
+            badges.iter().any(|badge| !r.intersect(*badge).is_empty())
+        })
+        .unwrap();
+        assert!(label.min.x > point.x && label.max.y < point.y);
+        assert!(
+            badges
+                .iter()
+                .all(|badge| label.inflate(3.).intersect(*badge).is_empty())
+        );
     }
 
     #[test]

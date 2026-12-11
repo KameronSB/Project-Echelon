@@ -1,5 +1,13 @@
 # Project Echelon
 
+With Rust 1.97.1 or newer installed, run this command from the repository root to open the main menu.
+
+```powershell
+cargo run -p ech_app --locked
+```
+
+For a first game, open **Scenarios → Playable** and choose **Northern Italy V2 - Objective encounter**.
+
 Project Echelon is the development name for a top-down 3D operational wargame written in Rust. Authoritative game logic is kept independent of its Bevy presentation layer.
 
 The public title is undecided. Current candidates are:

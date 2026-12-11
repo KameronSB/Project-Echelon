@@ -68,7 +68,7 @@ The original workspace suite at `7ec74b6` passed 1,586 tests and marked 43 ignor
 | V2 counter input | The force-presentation route passed 20 pointer and selection-persistence checks, including HQ promotion, plus the overlap chooser and unchanged paused simulation. |
 | V2 relocation | A complete final run passed HQ double-click, target rejection, paused admission, physical arrival, cancellation during movement and manual override. Earlier runs intermittently missed the HQ double-click on both the original and integrated builds. One integrated run also missed the invalid destination click. The last run passed the original fixture without changing its assertions. |
 
-These runs used framework events and production handlers. The Windows desktop input check found the game window, but both frame-capture attempts timed out and the accessibility tree exposed only the title bar. Physical mouse and keyboard acceptance remains open. Use the player checklist above for both resolutions.
+These runs used framework events and production handlers. The initial Windows desktop input check found the game window, but both frame-capture attempts timed out and the accessibility tree exposed only the title bar.
 
 Each native check launched the built `ech_app.exe` from the repository root with its own temporary evidence and preference directories. The save and load processes shared their temporary save directory.
 
@@ -81,6 +81,14 @@ Each native check launched the built `ech_app.exe` from the repository root with
 | `--scenario=personnel-command` | `ECH_PERSONNEL_CAPTURE=<evidence>` |
 | `--scenario=italy-v3-supply` | `ECH_SUPPLY_CAPTURE=<evidence>` |
 | `--scenario=italy` in separate processes | `ECH_FORCE_PRESENTATION_CAPTURE=<evidence>`, then `ECH_RELOCATION_CAPTURE=<evidence>` |
+
+### Desktop playtest on 11 December 2026
+
+Through Windows desktop automation, we clicked **Locate objective**, selected battalion 1001 and right-clicked a destination. The receipt named unit 1001 at paused tick zero. Its counter moved after Space resumed the clock. We saved at tick 7 and saw the defeat debrief in a fresh encounter.
+
+At startup and again after Restart, the objective label covered the red macro badge beside the open dock. The label now slides along the dock edge or uses a diagonal position when nearby counters occupy the preferred spots. The pin stays on the objective hex. Rebuilt renderer captures at 1280×720 and 1920×1080 showed both faction counts clear of the label. A fresh process also loaded the desktop save paused at tick 7 and matched uninterrupted simulation through tick 10.
+
+The [player checklist](#player-acceptance) still covers HQ double-clicks, dock scrolling and Escape during a formation-task draft.
 
 ## Changed files
 
