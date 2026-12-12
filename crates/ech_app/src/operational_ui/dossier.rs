@@ -7,9 +7,12 @@ use crate::{
     ui_button::{UiButton as Button, UiInteraction as Interaction},
     ui_theme::{OperationalUiTheme, UiButtonEnabled, widgets},
 };
+mod intelligence;
 mod model;
 #[cfg(test)]
 mod tests;
+#[cfg(debug_assertions)]
+pub(crate) use intelligence::{Control as IntelligenceControl, intelligence_button};
 use model::Sheet;
 pub(super) use model::Stocks;
 pub(super) use model::delegated_rows;
@@ -23,6 +26,7 @@ pub(crate) enum Page {
     Logistics,
     Command,
     Advanced,
+    Intelligence,
 }
 
 impl Page {
@@ -34,6 +38,7 @@ impl Page {
             Self::Logistics => "Logistics",
             Self::Command => "Command",
             Self::Advanced => "Advanced",
+            Self::Intelligence => "Commander intelligence",
         }
     }
     fn available(self, subject: Subject, simulation: &SimulationResource) -> bool {
@@ -45,6 +50,16 @@ impl Page {
             return false;
         }
         match self {
+            Self::Intelligence => {
+                let Subject::Formation(id) = subject else {
+                    return false;
+                };
+                state.commander_eligible(id)
+                    && (!state.uses_explicit_countries()
+                        || simulation.strategic_country().is_some_and(|owner| {
+                            state.command_formation_country(id) == Some(owner)
+                        }))
+            }
             Self::Personnel => {
                 state.personnel_state().enabled()
                     && match subject {
@@ -90,6 +105,7 @@ pub(super) struct Navigation {
     delegated_front: Option<ech_sim::FrontLineOrderId>,
     join_front: Option<ech_sim::FrontLineOrderId>,
     actor: Option<ech_sim::CountryId>,
+    detail: intelligence::Detail,
 }
 
 #[cfg(debug_assertions)]
@@ -179,6 +195,7 @@ pub(super) fn prepare(
     if old.subject != subject
         || old.actor != actor
         || old.delegated_front != delegated_front
+        || (old.page == Page::Intelligence && formations.iter().len() != 1)
         || subject.is_some_and(|s| !old.page.available(s, &simulation))
     {
         inspector.dossier = Navigation {
@@ -186,6 +203,7 @@ pub(super) fn prepare(
             actor,
             delegated_front,
             join_front,
+            detail: default(),
             page: if delegated_front.is_some() {
                 Page::Operations
             } else {
@@ -214,7 +232,13 @@ pub(super) fn input(
     mut front: Option<ResMut<crate::frontline::FrontLineToolState>>,
     mut tool: Option<ResMut<ActiveMapTool>>,
     buttons: Query<
-        (&Interaction, &UiButtonEnabled, Option<&Page>, Has<Front>),
+        (
+            &Interaction,
+            &UiButtonEnabled,
+            Option<&Page>,
+            Has<Front>,
+            Option<&intelligence::Binding>,
+        ),
         Changed<Interaction>,
     >,
     mut viewport: Query<&mut ScrollPosition, With<InspectorViewport>>,
@@ -231,12 +255,29 @@ pub(super) fn input(
     if inspector.dossier.actor != simulation.strategic_country() {
         return;
     }
-    for (interaction, enabled, page, primary) in &buttons {
+    for (interaction, enabled, page, primary, binding) in &buttons {
         if *interaction != Interaction::Pressed || !enabled.0 {
             continue;
         }
-        if let Some(page) = page.filter(|p| p.available(subject, &simulation)) {
+        if let Some(binding) = binding {
+            if let Subject::Formation(id) = subject
+                && inspector.dossier.page == Page::Intelligence
+                && inspector.focus == InspectorFocus::Formation
+                && formations.selected() == Some(id)
+                && formations.iter().len() == 1
+                && Page::Intelligence.available(subject, &simulation)
+            {
+                binding.activate(
+                    id,
+                    &simulation,
+                    &mut inspector.dossier.detail,
+                    queue.as_deref_mut(),
+                );
+            }
+            break;
+        } else if let Some(page) = page.filter(|p| p.available(subject, &simulation)) {
             inspector.dossier.page = *page;
+            inspector.dossier.detail = default();
             if let Ok(mut scroll) = viewport.single_mut() {
                 scroll.0.y = 0.;
             }
@@ -296,6 +337,7 @@ pub(super) enum Element {
     Meter(usize),
     Tab(Page),
     TabLabel(Page),
+    Intelligence(intelligence::Part),
     Primary,
     Action,
     Row(usize),
@@ -451,6 +493,29 @@ pub(super) fn spawn(viewport: &mut ChildSpawnerCommands, theme: &OperationalUiTh
                 });
             }
             body.spawn((
+                Element::Tab(Page::Intelligence),
+                intelligence::Control::Open,
+                Button,
+                Page::Intelligence,
+                UiButtonEnabled(false),
+                Node {
+                    display: Display::None,
+                    flex_basis: Val::Auto,
+                    flex_grow: 0.,
+                    flex_shrink: 0.,
+                    ..button()
+                },
+                BorderColor::all(Color::NONE),
+                BackgroundColor(theme.button_normal),
+            ))
+            .with_child((
+                Element::TabLabel(Page::Intelligence),
+                Text::new(Page::Intelligence.label()),
+                widgets::label(13., 600),
+                TextColor(theme.accent),
+            ));
+            intelligence::spawn(body, theme);
+            body.spawn((
                 Element::Primary,
                 Front,
                 Button,
@@ -513,8 +578,9 @@ pub(super) fn spawn(viewport: &mut ChildSpawnerCommands, theme: &OperationalUiTh
 
 #[derive(Default)]
 pub(super) struct Retained {
-    stamp: Option<(Navigation, u64, bool, Entity)>,
+    stamp: Option<(Navigation, u64, bool, bool, Entity)>,
     sheet: Option<Sheet>,
+    briefing: Option<intelligence::Briefing>,
 }
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
@@ -522,6 +588,7 @@ pub(super) fn sync(
     hud: Option<Res<HudLayout>>,
     inspector: Res<InspectorState>,
     simulation: Res<SimulationResource>,
+    outcome: Option<Res<crate::simulation::CommandOutcome>>,
     theme: Res<OperationalUiTheme>,
     cache: Res<FormationSummaryCache>,
     formations: Res<FormationSelection>,
@@ -536,6 +603,7 @@ pub(super) fn sync(
         Option<&Interaction>,
         Option<&mut BackgroundColor>,
         Option<&mut BorderColor>,
+        Option<&mut intelligence::Binding>,
     )>,
 ) {
     if !hud
@@ -557,8 +625,11 @@ pub(super) fn sync(
         && toolbar
             .as_deref()
             .is_some_and(|t| t.context() == ToolbarContext::FormationSelection);
-    let next = (nav, cache.rebuild_count, front_action, entity);
-    let changed = retained.stamp != Some(next) || simulation.is_changed();
+    let single = formations.iter().len() == 1;
+    let next = (nav, cache.rebuild_count, front_action, single, entity);
+    let changed = retained.stamp != Some(next)
+        || simulation.is_changed()
+        || (nav.page == Page::Intelligence && outcome.as_ref().is_some_and(|o| o.is_changed()));
     if changed {
         retained.stamp = Some(next);
         retained.sheet = match nav.subject {
@@ -569,6 +640,22 @@ pub(super) fn sync(
                 .and_then(|s| Sheet::formation(&simulation, s, nav.page, front_action)),
             Some(Subject::Unit(unit)) => Sheet::unit(&simulation, unit, nav.page),
             None => None,
+        };
+        retained.briefing = match (nav.subject, retained.sheet.as_mut()) {
+            (Some(subject @ Subject::Formation(id)), Some(sheet))
+                if single
+                    && nav.page == Page::Intelligence
+                    && nav.page.available(subject, &simulation) =>
+            {
+                Some(intelligence::Briefing::read(
+                    &simulation,
+                    id,
+                    nav.detail,
+                    outcome.as_deref(),
+                    sheet,
+                ))
+            }
+            _ => None,
         };
         let desired = if retained.sheet.is_some() {
             Display::Flex
@@ -582,12 +669,23 @@ pub(super) fn sync(
     let Some((sheet, subject)) = retained.sheet.as_ref().zip(nav.subject) else {
         return;
     };
-    for (_, field, mut node, text, enabled, interaction, background, border) in &mut fields {
-        let selected = matches!(field,Element::Tab(page) if *page==nav.page);
+    let briefing = retained.briefing.as_ref();
+    let eligible = changed && single && Page::Intelligence.available(subject, &simulation);
+    for (_, field, mut node, text, enabled, interaction, background, border, binding) in &mut fields
+    {
+        let selected = match *field {
+            Element::Tab(page) => page == nav.page,
+            Element::Intelligence(part) => briefing.is_some_and(|view| view.selected(part)),
+            _ => false,
+        };
+        let active = match *field {
+            Element::Intelligence(part) => briefing.is_some_and(|view| view.enabled(part)),
+            _ => true,
+        };
         if let (Some(input), Some(mut color)) = (interaction, background) {
             color.set_if_neq(BackgroundColor(theme.button_color(
                 *input,
-                true,
+                active,
                 selected || matches!(field, Element::Primary),
             )));
         }
@@ -595,7 +693,9 @@ pub(super) fn sync(
             continue;
         }
         let shown = match *field {
+            Element::Tab(Page::Intelligence) => eligible,
             Element::Tab(page) => page.available(subject, &simulation),
+            Element::Intelligence(part) => briefing.is_some_and(|view| view.shown(part)),
             Element::Row(slot) => slot < sheet.rows.len(),
             Element::Primary => sheet.action.is_some(),
             Element::Brief => !sheet.brief.is_empty(),
@@ -610,12 +710,15 @@ pub(super) fn sync(
             node.display = display;
         }
         if let Some(mut enabled) = enabled
-            && enabled.0 != shown
+            && enabled.0 != (shown && active)
         {
-            enabled.0 = shown;
+            enabled.0 = shown && active;
+        }
+        if let Some(mut binding) = binding {
+            binding.bind(briefing.filter(|_| shown && active));
         }
         if let Some(mut border) = border
-            && matches!(field, Element::Tab(_))
+            && matches!(field, Element::Tab(_) | Element::Intelligence(_))
         {
             border.set_if_neq(BorderColor::all(if selected {
                 theme.accent
@@ -639,8 +742,26 @@ pub(super) fn sync(
         };
         let formatted;
         let label = match *field {
+            Element::Intelligence(part) => {
+                formatted = briefing.map_or_else(String::new, |view| view.label(part));
+                &formatted
+            }
             Element::TabLabel(page) if page == nav.page => {
                 formatted = format!("> {}", page.label());
+                &formatted
+            }
+            Element::TabLabel(Page::Intelligence) if eligible => {
+                let Subject::Formation(id) = subject else {
+                    continue;
+                };
+                let game = simulation.state();
+                let mode = game.commander_policy(id).mode;
+                let review = if game.commander_decision(id).is_some_and(|d| d.can_dismiss()) {
+                    "  ·  Review"
+                } else {
+                    ""
+                };
+                formatted = format!("Commander intelligence  ·  {mode}{review}");
                 &formatted
             }
             Element::TabLabel(page) => page.label(),
@@ -682,6 +803,10 @@ pub(super) fn spawn_scroll_buttons(parent: &mut ChildSpawnerCommands, theme: &Op
         parent
             .spawn((
                 step,
+                match step {
+                    ScrollStep::Up => intelligence::Control::Up,
+                    ScrollStep::Down => intelligence::Control::Down,
+                },
                 Button,
                 UiButtonEnabled(false),
                 Node {

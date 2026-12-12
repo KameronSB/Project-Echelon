@@ -132,6 +132,10 @@ struct MenuCamera;
 #[derive(Component)]
 struct EncounterStatus;
 
+fn intelligence_demo_enabled() -> bool {
+    std::env::var("ECH_COMMANDER_DEMO").as_deref() == Ok("1")
+}
+
 pub(crate) fn hud_objective_status(world: &World) -> String {
     let Some(simulation) = world.get_resource::<SimulationResource>() else {
         return String::new();
@@ -143,6 +147,7 @@ pub(crate) fn hud_objective_status(world: &World) -> String {
             world.get_resource::<crate::clock::ClockControl>().is_none_or(|clock| clock.is_paused()),
         ),
         Some(Scenario::ItalyObjectives) => objective_demo_status(simulation),
+        Some(Scenario::ItalyFreePlay) if intelligence_demo_enabled() => "COMMANDER INTELLIGENCE DEMO   ·   Free Play\nSelect 1st Infantry Division and open Intelligence. Choose Assisted, then advance one tick. The independent Regiment can request its Corps reserve.".into(),
         Some(Scenario::ItalyFreePlay) => "Free Play has no victory deadline. Open Country to manage your reserves or switch sides. Select a formation to give orders.".into(),
         Some(choice @ Scenario::ItalyV3Defence(_)) => encounter_status(choice, false),
         Some(Scenario::ItalyV3Supply) => crate::supply::scenario_description().into(),
@@ -1022,7 +1027,15 @@ fn load_scenario_from(
                     ech_sim::RiverCrossingRules::v1(),
                 )?;
                 let state = if choice == Scenario::ItalyFreePlay {
-                    ech_sim::build_northern_italy_free_play(data.map.clone(), crossings)?
+                    let mut game =
+                        ech_sim::build_northern_italy_free_play(data.map.clone(), crossings)?;
+                    if intelligence_demo_enabled() {
+                        let ids = ech_sim::prepare_intelligence_demo(&mut game)?;
+                        eprintln!(
+                            "Project Echelon · Commander intelligence demo · all Manual · {ids:?}"
+                        );
+                    }
+                    game
                 } else if choice == Scenario::BattleGroupSupply {
                     let mut state = ech_sim::build_battle_group_supply_demo(data.map.clone())?;
                     state.set_river_crossings(crossings)?;

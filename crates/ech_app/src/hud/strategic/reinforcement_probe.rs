@@ -20,6 +20,8 @@ mod case;
 mod frontline;
 #[path = "reinforcement_probe/handoff.rs"]
 mod handoff;
+#[path = "reinforcement_probe/intelligence.rs"]
+mod intelligence;
 #[cfg(test)]
 #[path = "reinforcement_tests.rs"]
 mod tests;
@@ -30,6 +32,7 @@ struct Run {
     side: FactionId,
     corps_first: bool,
     handoff: bool,
+    intelligence: bool,
     frontline: bool,
     miss_release: bool,
     pending: bool,
@@ -75,6 +78,7 @@ pub(super) fn install(app: &mut App) {
         miss_release: false,
         corps_first: std::env::var("ECH_REINFORCEMENT_CORPS_FIRST").as_deref() == Ok("1"),
         handoff: std::env::var("ECH_HANDOFF_ROUTE").as_deref() == Ok("1"),
+        intelligence: std::env::var("ECH_INTELLIGENCE_ROUTE").as_deref() == Ok("1"),
         pending: std::env::var("ECH_HANDOFF_PENDING").as_deref() == Ok("1"),
         frame: 0,
         step: 0,
@@ -345,6 +349,9 @@ fn route_step(world: &mut World, step: u8) -> bool {
     use ToolbarAction as A;
     let run = world.resource::<Run>();
     let side = run.side;
+    if run.intelligence {
+        return intelligence::advance(world, step);
+    }
     if run.frontline && step >= 16 {
         return frontline::advance(world, step);
     }

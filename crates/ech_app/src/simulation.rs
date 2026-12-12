@@ -252,6 +252,7 @@ impl CommandQueue {
 /// Latest command outcome relevant to the selected unit, for display.
 #[derive(Resource, Default, Clone, Debug)]
 pub(crate) struct CommandOutcome {
+    pub(crate) intelligence_result: Option<(ech_sim::FormationId, ech_sim::IntelligenceResult)>,
     pub(crate) result: Option<CommandResult>,
     pub(crate) authority_rejection: Option<ech_sim::CommandAuthorityRejection>,
     /// Retain relocation feedback when another command shares this frame boundary.

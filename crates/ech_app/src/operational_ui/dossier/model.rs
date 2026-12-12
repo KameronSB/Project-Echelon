@@ -52,7 +52,7 @@ pub(super) struct Sheet {
 }
 
 impl Sheet {
-    fn row(&mut self, label: &'static str, value: impl Into<String>) {
+    pub(super) fn row(&mut self, label: &'static str, value: impl Into<String>) {
         self.rows.push((label, value.into()));
     }
 
@@ -191,6 +191,12 @@ impl Sheet {
         }
         let line = state.front_line_order_for_formation(id);
         let status = order_status(state, id);
+        if tab == Page::Intelligence {
+            // Commander observation consumes only retained reports. Even the
+            // ordinary frontline participation preview is unnecessary here.
+            result.leader = format!("Intent   ·   {status}");
+            return Some(result);
+        }
         let outside = state.reinforcement_front(id);
         let join =
             outside.map(|source| state.preview_front_line_join(record.faction(), source, id));
@@ -404,7 +410,7 @@ impl Sheet {
                 result.row("Attached", brief(&summary.attached));
                 result.row("Detached", brief(&summary.detached));
             }
-            Page::Advanced => {}
+            Page::Advanced | Page::Intelligence => {}
         }
         Some(result)
     }
@@ -517,7 +523,7 @@ impl Sheet {
                     );
                 }
             }
-            Page::Advanced => {}
+            Page::Advanced | Page::Intelligence => {}
         }
         Some(result)
     }

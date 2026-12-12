@@ -1,5 +1,10 @@
 use super::*;
-use ech_sim::{FactionId, SimTick};
+use crate::simulation::CommandQueue;
+use ech_sim::{
+    CommandResult, CommanderMode, CommanderPolicy, FactionId, GameCommand, IntelligenceResult,
+    SimTick,
+};
+use intelligence::Control as C;
 
 fn demo() -> SimulationResource {
     let state = ech_sim::build_national_resources_demo(
@@ -78,6 +83,7 @@ fn dossier_physical_counts_match_authority_and_records_remain_private() {
         Page::Advanced,
         Page::Operations,
         Page::Command,
+        Page::Intelligence,
     ] {
         assert!(!page.available(Subject::Formation(id), &observer));
         assert!(!page.available(Subject::Unit(unit), &observer));
@@ -88,13 +94,10 @@ fn dossier_physical_counts_match_authority_and_records_remain_private() {
     assert_eq!(state.supply_work_diagnostics(), work);
 }
 
-#[test]
-fn selection_tabs_are_retained_and_primary_action_begins_the_existing_front_tool_only() {
+fn dossier_app(sim: SimulationResource, owner: FormationId) -> App {
     let mut app = App::new();
-    let sim = SimulationResource::provisional();
-    let before = sim.state().clone();
-    let owner = FormationId::new(110);
     app.insert_resource(sim)
+        .init_resource::<CommandQueue>()
         .init_resource::<InspectorState>()
         .init_resource::<FormationSelection>()
         .init_resource::<MapSelection>()
@@ -132,6 +135,15 @@ fn selection_tabs_are_retained_and_primary_action_begins_the_existing_front_tool
         .open_details(crate::hud::HudDetails::Selection);
     crate::hud::refresh_layout(app.world_mut());
     app.update();
+    app
+}
+
+#[test]
+fn selection_tabs_are_retained_and_primary_action_begins_the_existing_front_tool_only() {
+    let sim = SimulationResource::provisional();
+    let before = sim.state().clone();
+    let owner = FormationId::new(110);
+    let mut app = dossier_app(sim, owner);
     let ids = app
         .world_mut()
         .query_filtered::<Entity, With<Element>>()
@@ -219,4 +231,145 @@ fn selection_tabs_are_retained_and_primary_action_begins_the_existing_front_tool
         &before
     );
     assert_eq!(before.clock().elapsed(), SimTick::ZERO);
+}
+
+fn control_entity(app: &mut App, control: C) -> Entity {
+    app.world_mut()
+        .query::<(Entity, &C)>()
+        .iter(app.world())
+        .find_map(|(entity, c)| (*c == control).then_some(entity))
+        .unwrap()
+}
+
+fn press(app: &mut App, control: C) {
+    let id = control_entity(app, control);
+    assert!(
+        app.world().get::<UiButtonEnabled>(id).unwrap().0,
+        "{control:?}"
+    );
+    *app.world_mut().get_mut::<Interaction>(id).unwrap() = Interaction::Pressed;
+    app.update();
+    app.update();
+    *app.world_mut().get_mut::<Interaction>(id).unwrap() = Interaction::None;
+    app.update();
+}
+
+fn set_policy(app: &mut App, formation: FormationId, control: C, expected: CommanderPolicy) {
+    press(app, control);
+    let commands = app.world_mut().resource_mut::<CommandQueue>().drain();
+    assert_eq!(
+        commands,
+        [GameCommand::SetCommanderPolicy {
+            issuing_faction: FactionId::SideA,
+            formation,
+            policy: expected,
+        }]
+    );
+    let result = app
+        .world_mut()
+        .resource_mut::<SimulationResource>()
+        .apply_player_command(commands.first().unwrap())
+        .unwrap();
+    assert_eq!(
+        result,
+        CommandResult::Intelligence(IntelligenceResult::Configured)
+    );
+    app.update();
+    assert_eq!(
+        app.world()
+            .resource::<SimulationResource>()
+            .state()
+            .commander_policy(formation),
+        expected
+    );
+}
+
+#[test]
+fn intelligence_controls_preserve_permissions_and_observation_is_passive() {
+    let owner = FormationId::new(110);
+    let sim = demo();
+    let before = sim.state().clone();
+    let mut app = dossier_app(sim, owner);
+    press(&mut app, C::Open);
+    press(&mut app, C::Staff);
+    press(&mut app, C::Permissions);
+    assert_eq!(
+        app.world().resource::<InspectorState>().dossier.page,
+        Page::Intelligence
+    );
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+    assert_eq!(
+        app.world().resource::<SimulationResource>().state(),
+        &before
+    );
+    let mut policy = CommanderPolicy::assisted();
+    set_policy(&mut app, owner, C::Mode(policy.mode), policy);
+    policy.permissions.manage_operations = true;
+    set_policy(&mut app, owner, C::Manage, policy);
+    policy.permissions.suspend = true;
+    set_policy(&mut app, owner, C::Suspend, policy);
+    policy.mode = CommanderMode::Delegated;
+    set_policy(&mut app, owner, C::Mode(policy.mode), policy);
+    let reviewed = {
+        let mut sim = app.world_mut().resource_mut::<SimulationResource>();
+        for _ in 0..128 {
+            sim.advance_one_tick();
+            if sim.state().commander_decision(owner).is_some() {
+                break;
+            }
+        }
+        assert!(sim.state().commander_decision(owner).is_some());
+        sim.state().clone()
+    };
+    app.update();
+    let diagnostics = app
+        .world()
+        .resource::<SimulationResource>()
+        .state()
+        .intelligence_diagnostics();
+    for _ in 0..8 {
+        press(&mut app, C::Staff);
+    }
+    assert_eq!(
+        app.world()
+            .resource::<SimulationResource>()
+            .state()
+            .intelligence_diagnostics(),
+        diagnostics
+    );
+    assert_eq!(
+        app.world().resource::<SimulationResource>().state(),
+        &reviewed
+    );
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+    policy.mode = CommanderMode::Manual;
+    set_policy(&mut app, owner, C::Mode(policy.mode), policy);
+}
+
+#[test]
+fn intelligence_cannot_target_a_new_actor_or_multiple_selected_formations() {
+    let owner = FormationId::new(110);
+    let mut app = dossier_app(demo(), owner);
+    press(&mut app, C::Open);
+    let tab = control_entity(&mut app, C::Open);
+    let mode = control_entity(&mut app, C::Mode(CommanderMode::Assisted));
+    app.world_mut()
+        .resource_mut::<SimulationResource>()
+        .set_player_faction(FactionId::SideB);
+    press(&mut app, C::Mode(CommanderMode::Assisted));
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+    assert!(!app.world().get::<UiButtonEnabled>(tab).unwrap().0);
+    assert!(!app.world().get::<UiButtonEnabled>(mode).unwrap().0);
+    app.world_mut()
+        .resource_mut::<SimulationResource>()
+        .set_player_faction(FactionId::SideA);
+    app.update();
+    press(&mut app, C::Open);
+    app.world_mut()
+        .resource_mut::<FormationSelection>()
+        .replace_commands(&[owner, FormationId::new(130)], Some(owner));
+    press(&mut app, C::Mode(CommanderMode::Assisted));
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+    assert!(!app.world().get::<UiButtonEnabled>(tab).unwrap().0);
+    assert!(!app.world().get::<UiButtonEnabled>(mode).unwrap().0);
 }

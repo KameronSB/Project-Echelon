@@ -780,6 +780,19 @@ pub(crate) fn apply_queued_commands(
                 | ech_sim::GameCommand::KeepFormationIndependent { .. }
         );
         let admission = simulation.apply_player_command(&command);
+        if let ech_sim::GameCommand::SetCommanderPolicy { formation, .. }
+        | ech_sim::GameCommand::ReviewCommanderDecision { formation, .. } = &command
+        {
+            outcome.intelligence_result = Some((
+                *formation,
+                match &admission {
+                    Ok(ech_sim::CommandResult::Intelligence(result)) => *result,
+                    _ => ech_sim::IntelligenceResult::Rejected(
+                        ech_sim::IntelligenceReason::Authority,
+                    ),
+                },
+            ));
+        }
         draft.record(&command, admission.as_ref().ok());
         if feedback.is_some() {
             receipts::record(
