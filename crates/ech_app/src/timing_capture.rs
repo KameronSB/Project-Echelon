@@ -42,7 +42,66 @@ impl Plugin for TimingCapturePlugin {
                 .run_if(crate::session::playing),
         )
         .add_systems(Last, end_frame.after(ProbeFrameComplete));
+        if std::env::var_os("ECH_ROOM_BENCH").is_some() {
+            app.insert_resource(bevy::winit::WinitSettings::continuous())
+                .add_systems(
+                    Last,
+                    room_benchmark
+                        .in_set(ProbeFrameComplete)
+                        .run_if(crate::session::playing),
+                );
+        }
         eprintln!("Timing capture enabled: F11 starts/stops a buffered capture (maximum 60 s).");
+    }
+}
+
+/// Exercise equal-length presentation workloads with the regular native
+/// renderer and fixed-step driver. Frame 0 follows the five-second warmup.
+fn room_benchmark(world: &mut World) {
+    use crate::clock::{ClockButtonAction as Action, ClockControl, apply_clock_button};
+    let timing = world.resource::<TimingCapture>();
+    if timing.started.is_none() {
+        let mut window = world.query::<&mut Window>().single_mut(world).unwrap();
+        if window.physical_width() != 1920
+            || window.physical_height() != 1080
+            || window.scale_factor() != 1.0
+        {
+            window.resolution.set_scale_factor_override(Some(1.));
+            window.resolution.set(1920., 1080.);
+        }
+        return;
+    }
+    let next = timing.frames.len() + 1;
+    match next {
+        60..120 => {
+            let pan = (next as f32 * 0.105).sin();
+            let target = world
+                .resource::<crate::camera::OperationalCameraSettings>()
+                .initial_target;
+            world.resource_mut::<crate::camera::CameraFocusRequest>().0 =
+                Some(target + Vec3::X * pan * 8.);
+        }
+        120..180 if next.is_multiple_of(4) => {
+            let query = ["Division", "Regiment", "Brigade", ""][(next / 4) % 4];
+            world
+                .resource_mut::<crate::oob_panel::OobPanelState>()
+                .configure_hierarchy_probe_view(query);
+            world.resource_mut::<crate::hud::HudLayout>().open_browser();
+        }
+        180 => {
+            world
+                .resource_mut::<crate::oob_panel::OobPanelState>()
+                .configure_hierarchy_probe_view("");
+            let mut clock = world.resource_mut::<ClockControl>();
+            apply_clock_button(&mut clock, Action::SelectSpeed(SpeedLevel::Four));
+            if clock.is_paused() {
+                apply_clock_button(&mut clock, Action::PauseToggle);
+            }
+        }
+        240 => {
+            world.write_message(bevy::app::AppExit::Success);
+        }
+        _ => {}
     }
 }
 

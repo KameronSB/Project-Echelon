@@ -1069,6 +1069,7 @@ fn update_route_layer(
                 .spawn((
                     Name::new(format!("Route layer {kind:?}")),
                     Mesh3d(handle),
+                    bevy::light::NotShadowCaster,
                     MeshMaterial3d(material),
                     Transform::default(),
                     Visibility::Visible,

@@ -1,0 +1,746 @@
+//! Retained selection sheets. Tab changes and scrolling are purely local.
+use super::*;
+use crate::{
+    combat::CombatVisibilityPolicy,
+    hud::{HudLayout, HudPanel},
+    toolbar::{ActiveMapTool, ToolbarContext, ToolbarState},
+    ui_button::{UiButton as Button, UiInteraction as Interaction},
+    ui_theme::{OperationalUiTheme, UiButtonEnabled, widgets},
+};
+mod model;
+#[cfg(test)]
+mod tests;
+use model::Sheet;
+pub(super) use model::Stocks;
+pub(super) use model::delegated_rows;
+
+#[derive(Component, Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum Page {
+    #[default]
+    Overview,
+    Operations,
+    Personnel,
+    Logistics,
+    Command,
+    Advanced,
+}
+
+impl Page {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Overview => "Overview",
+            Self::Operations => "Operations",
+            Self::Personnel => "Personnel",
+            Self::Logistics => "Logistics",
+            Self::Command => "Command",
+            Self::Advanced => "Advanced",
+        }
+    }
+    fn available(self, subject: Subject, simulation: &SimulationResource) -> bool {
+        if self == Self::Overview {
+            return true;
+        }
+        let state = simulation.state();
+        if !subject.owned(simulation) {
+            return false;
+        }
+        match self {
+            Self::Personnel => {
+                state.personnel_state().enabled()
+                    && match subject {
+                        Subject::Unit(id) => simulation.can_inspect_unit_personnel(id),
+                        Subject::Formation(id) => {
+                            simulation.strategic_country().is_some_and(|owner| {
+                                state.command_formation_country(id) == Some(owner)
+                            })
+                        }
+                    }
+            }
+            Self::Logistics => state.supply_config().is_some(),
+            _ => true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Subject {
+    Formation(FormationId),
+    Unit(UnitId),
+}
+
+impl Subject {
+    fn owned(self, simulation: &SimulationResource) -> bool {
+        match self {
+            Self::Formation(id) => simulation
+                .state()
+                .oob()
+                .formation(id)
+                .is_some_and(|r| simulation.can_command_faction(r.faction())),
+            Self::Unit(id) => simulation
+                .unit(id)
+                .is_some_and(|u| simulation.can_command_faction(u.faction())),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) struct Navigation {
+    pub(super) subject: Option<Subject>,
+    pub(super) page: Page,
+    delegated_front: Option<ech_sim::FrontLineOrderId>,
+    actor: Option<ech_sim::CountryId>,
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn visible_page(world: &World) -> Option<Page> {
+    let nav = world.resource::<InspectorState>().dossier;
+    nav.subject.map(|_| nav.page)
+}
+
+impl Navigation {
+    pub(super) fn advanced(self) -> bool {
+        self.page == Page::Advanced
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn prepare(
+    hud: Option<Res<HudLayout>>,
+    mut inspector: ResMut<InspectorState>,
+    toolbar: Option<Res<ToolbarState>>,
+    front: Option<Res<crate::frontline::FrontLineToolState>>,
+    policy: Option<Res<CombatVisibilityPolicy>>,
+    selection: Res<MapSelection>,
+    formations: Res<FormationSelection>,
+    simulation: Res<SimulationResource>,
+    mut viewport: Query<&mut ScrollPosition, With<InspectorViewport>>,
+) {
+    if hud.is_none() {
+        return;
+    }
+    let policy = policy.as_deref().copied().unwrap_or_default();
+    let delegated_front = toolbar
+        .as_deref()
+        .filter(|t| t.context() == ToolbarContext::FrontLineSelection)
+        .and_then(|_| front.as_deref()?.selected_order())
+        .filter(|id| {
+            simulation.state().army_delegation(*id).is_some_and(|d| {
+                inspector.focus == InspectorFocus::Formation
+                    && formations.selected() == Some(d.army)
+                    && Subject::Formation(d.army).owned(&simulation)
+            })
+        });
+    let subject = match inspector.focus {
+        InspectorFocus::Formation
+            if toolbar.as_deref().is_none_or(|toolbar| {
+                delegated_front.is_some()
+                    || matches!(
+                        toolbar.context(),
+                        ToolbarContext::FormationSelection
+                            | ToolbarContext::GroupingSelection
+                            | ToolbarContext::FrontLineDrawing
+                            | ToolbarContext::FrontLineEditing
+                            | ToolbarContext::Hidden
+                    )
+            }) =>
+        {
+            formations
+                .selected()
+                .filter(|id| {
+                    simulation
+                        .state()
+                        .oob()
+                        .formation(*id)
+                        .is_some_and(|r| policy.permits(r.faction()))
+                })
+                .map(Subject::Formation)
+        }
+        InspectorFocus::Unit
+            if unit_inspector::is_unit_view(Some(&inspector), toolbar.as_deref()) =>
+        {
+            selection
+                .selected_unit()
+                .filter(|id| {
+                    simulation
+                        .unit(*id)
+                        .is_some_and(|unit| policy.permits(unit.faction()))
+                })
+                .map(Subject::Unit)
+        }
+        _ => None,
+    };
+    let old = inspector.dossier;
+    let actor = simulation.strategic_country();
+    if old.subject != subject
+        || old.actor != actor
+        || old.delegated_front != delegated_front
+        || subject.is_some_and(|s| !old.page.available(s, &simulation))
+    {
+        inspector.dossier = Navigation {
+            subject,
+            actor,
+            delegated_front,
+            page: if delegated_front.is_some() {
+                Page::Operations
+            } else {
+                Page::Overview
+            },
+        };
+        if let Ok(mut scroll) = viewport.single_mut() {
+            scroll.0.y = 0.;
+        }
+    }
+}
+
+#[derive(Component, Clone, Copy)]
+pub(super) struct Front;
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub(super) fn input(
+    hud: Option<Res<HudLayout>>,
+    simulation: Res<SimulationResource>,
+    formations: Res<FormationSelection>,
+    mut inspector: ResMut<InspectorState>,
+    mut toolbar: Option<ResMut<ToolbarState>>,
+    mut front: Option<ResMut<crate::frontline::FrontLineToolState>>,
+    mut tool: Option<ResMut<ActiveMapTool>>,
+    buttons: Query<
+        (&Interaction, &UiButtonEnabled, Option<&Page>, Has<Front>),
+        Changed<Interaction>,
+    >,
+    mut viewport: Query<&mut ScrollPosition, With<InspectorViewport>>,
+) {
+    if !hud
+        .as_deref()
+        .is_some_and(|h| h.visible(HudPanel::Inspector))
+    {
+        return;
+    }
+    let Some(subject) = inspector.dossier.subject else {
+        return;
+    };
+    if inspector.dossier.actor != simulation.strategic_country() {
+        return;
+    }
+    for (interaction, enabled, page, primary) in &buttons {
+        if *interaction != Interaction::Pressed || !enabled.0 {
+            continue;
+        }
+        if let Some(page) = page.filter(|p| p.available(subject, &simulation)) {
+            inspector.dossier.page = *page;
+            if let Ok(mut scroll) = viewport.single_mut() {
+                scroll.0.y = 0.;
+            }
+        } else if primary
+            && let Subject::Formation(id) = subject
+            && subject.owned(&simulation)
+            && !simulation.encounter_finished()
+            && inspector.focus == InspectorFocus::Formation
+            && formations.selected() == Some(id)
+            && formations.iter().len() == 1
+            && let (Some(front), Some(toolbar), Some(tool)) = (
+                front.as_deref_mut(),
+                toolbar.as_deref_mut(),
+                tool.as_deref_mut(),
+            )
+            && toolbar.context() == ToolbarContext::FormationSelection
+        {
+            crate::toolbar::activate_formation_front_line(
+                simulation.state(),
+                id,
+                front,
+                toolbar,
+                tool,
+            );
+        }
+    }
+}
+
+const ROWS: usize = 11;
+
+#[derive(Component, Clone, Copy)]
+pub(super) enum Element {
+    Root,
+    Portrait,
+    Heading,
+    Title,
+    Leader,
+    Brief,
+    Readings,
+    Value(usize),
+    Meter(usize),
+    Tab(Page),
+    TabLabel(Page),
+    Primary,
+    Action,
+    Row(usize),
+    Key(usize),
+    Detail(usize),
+}
+
+fn column() -> Node {
+    Node {
+        width: percent(100.),
+        flex_direction: FlexDirection::Column,
+        flex_shrink: 0.,
+        row_gap: px(5.),
+        ..default()
+    }
+}
+
+fn text(p: &mut ChildSpawnerCommands, element: Element, size: f32, weight: u16, color: Color) {
+    p.spawn((
+        element,
+        Text::default(),
+        widgets::label(size, weight),
+        TextColor(color),
+        Node {
+            max_width: percent(100.),
+            flex_shrink: 0.,
+            ..default()
+        },
+    ));
+}
+
+fn button() -> Node {
+    Node {
+        min_height: px(28.),
+        flex_basis: px(0.),
+        flex_grow: 1.,
+        min_width: px(0.),
+        align_items: AlignItems::Center,
+        justify_content: JustifyContent::Center,
+        border: UiRect::bottom(px(2.)),
+        ..default()
+    }
+}
+
+pub(super) fn spawn(viewport: &mut ChildSpawnerCommands, theme: &OperationalUiTheme) {
+    viewport
+        .spawn((
+            Name::new("Selection dossier"),
+            Element::Root,
+            Node {
+                display: Display::None,
+                padding: UiRect::bottom(px(6.)),
+                ..column()
+            },
+        ))
+        .with_children(|body| {
+            body.spawn((
+                Node {
+                    column_gap: px(10.),
+                    align_items: AlignItems::Center,
+                    padding: UiRect::all(px(9.)),
+                    flex_shrink: 0.,
+                    ..default()
+                },
+                BackgroundColor(theme.title_background),
+            ))
+            .with_children(|row| {
+                let portrait = widgets::portrait(row, 56.);
+                row.commands().entity(portrait).insert(Element::Portrait);
+                row.spawn(Node {
+                    flex_basis: px(0.),
+                    flex_grow: 1.,
+                    min_width: px(0.),
+                    width: Val::Auto,
+                    row_gap: px(2.),
+                    ..column()
+                })
+                .with_children(|labels| {
+                    text(labels, Element::Heading, 12., 600, theme.accent);
+                    text(labels, Element::Title, 17., 630, theme.text);
+                    text(labels, Element::Leader, 13., 450, theme.secondary);
+                });
+            });
+            text(body, Element::Brief, 13., 530, theme.text);
+            body.spawn((
+                Element::Readings,
+                Node {
+                    column_gap: px(5.),
+                    flex_shrink: 0.,
+                    ..default()
+                },
+            ))
+            .with_children(|row| {
+                for (i, (label, color)) in [
+                    ("Strength", theme.strength),
+                    ("Organisation", theme.organisation),
+                    ("Stock held", theme.ready),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    row.spawn((
+                        Node {
+                            flex_basis: px(0.),
+                            min_width: px(0.),
+                            flex_grow: 1.,
+                            width: Val::Auto,
+                            row_gap: px(2.),
+                            padding: UiRect::all(px(6.)),
+                            ..column()
+                        },
+                        BackgroundColor(theme.surface),
+                    ))
+                    .with_children(|tile| {
+                        tile.spawn((
+                            Text::new(label),
+                            widgets::label(12., 530),
+                            TextColor(theme.secondary),
+                        ));
+                        text(tile, Element::Value(i), 18., 640, theme.text);
+                        let meter = widgets::meter(tile, color, percent(100.));
+                        tile.commands().entity(meter).insert(Element::Meter(i));
+                    });
+                }
+            });
+            for pages in [
+                [Page::Overview, Page::Operations, Page::Command],
+                [Page::Personnel, Page::Logistics, Page::Advanced],
+            ] {
+                body.spawn(Node {
+                    column_gap: px(4.),
+                    flex_shrink: 0.,
+                    ..default()
+                })
+                .with_children(|row| {
+                    for page in pages {
+                        row.spawn((
+                            Element::Tab(page),
+                            Button,
+                            page,
+                            UiButtonEnabled(false),
+                            button(),
+                            BorderColor::all(Color::NONE),
+                            BackgroundColor(theme.button_normal),
+                        ))
+                        .with_child((
+                            Element::TabLabel(page),
+                            Text::new(page.label()),
+                            widgets::label(12., 570),
+                            TextColor(theme.text),
+                        ));
+                    }
+                });
+            }
+            body.spawn((
+                Element::Primary,
+                Front,
+                Button,
+                UiButtonEnabled(false),
+                Node {
+                    min_height: px(34.),
+                    flex_basis: Val::Auto,
+                    flex_grow: 0.,
+                    flex_shrink: 0.,
+                    ..button()
+                },
+                BorderColor::all(theme.accent),
+                BackgroundColor(theme.selection_highlight),
+            ))
+            .with_children(|row| text(row, Element::Action, 14., 630, theme.text));
+            for slot in 0..ROWS {
+                body.spawn((
+                    Element::Row(slot),
+                    Node {
+                        align_items: AlignItems::Center,
+                        padding: UiRect::all(px(7.)),
+                        column_gap: px(6.),
+                        flex_shrink: 0.,
+                        ..default()
+                    },
+                    BackgroundColor(if slot % 2 == 0 {
+                        theme.row_alternate
+                    } else {
+                        theme.panel_background
+                    }),
+                ))
+                .with_children(|row| {
+                    row.spawn((
+                        Element::Key(slot),
+                        Text::default(),
+                        widgets::label(12., 580),
+                        TextColor(theme.accent),
+                        Node {
+                            width: px(92.),
+                            flex_shrink: 0.,
+                            ..default()
+                        },
+                    ));
+                    row.spawn((
+                        Element::Detail(slot),
+                        Text::default(),
+                        widgets::label(13., 470),
+                        TextColor(theme.text),
+                        Node {
+                            min_width: px(0.),
+                            flex_grow: 1.,
+                            flex_basis: px(0.),
+                            ..default()
+                        },
+                    ));
+                });
+            }
+        });
+}
+
+#[derive(Default)]
+pub(super) struct Retained {
+    stamp: Option<(Navigation, u64, bool, Entity)>,
+    sheet: Option<Sheet>,
+}
+
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+pub(super) fn sync(
+    hud: Option<Res<HudLayout>>,
+    inspector: Res<InspectorState>,
+    simulation: Res<SimulationResource>,
+    theme: Res<OperationalUiTheme>,
+    cache: Res<FormationSummaryCache>,
+    formations: Res<FormationSelection>,
+    toolbar: Option<Res<ToolbarState>>,
+    mut retained: Local<Retained>,
+    mut fields: Query<(
+        Entity,
+        &Element,
+        &mut Node,
+        Option<&mut Text>,
+        Option<&mut UiButtonEnabled>,
+        Option<&Interaction>,
+        Option<&mut BackgroundColor>,
+        Option<&mut BorderColor>,
+    )>,
+) {
+    if !hud
+        .as_deref()
+        .is_some_and(|h| h.visible(HudPanel::Inspector))
+    {
+        // The simulation can change while this dock is closed.
+        retained.stamp = None;
+        return;
+    }
+    let nav = inspector.dossier;
+    let Some((entity, _, mut root, ..)) = fields
+        .iter_mut()
+        .find(|(_, e, ..)| matches!(e, Element::Root))
+    else {
+        return;
+    };
+    let front_action = formations.iter().len() == 1
+        && toolbar
+            .as_deref()
+            .is_some_and(|t| t.context() == ToolbarContext::FormationSelection);
+    let next = (nav, cache.rebuild_count, front_action, entity);
+    let changed = retained.stamp != Some(next) || simulation.is_changed();
+    if changed {
+        retained.stamp = Some(next);
+        retained.sheet = match nav.subject {
+            Some(Subject::Formation(id)) => cache
+                .summary
+                .as_ref()
+                .filter(|s| s.formation == id)
+                .and_then(|s| Sheet::formation(&simulation, s, nav.page, front_action)),
+            Some(Subject::Unit(unit)) => Sheet::unit(&simulation, unit, nav.page),
+            None => None,
+        };
+        let desired = if retained.sheet.is_some() {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if root.display != desired {
+            root.display = desired;
+        }
+    }
+    let Some((sheet, subject)) = retained.sheet.as_ref().zip(nav.subject) else {
+        return;
+    };
+    for (_, field, mut node, text, enabled, interaction, background, border) in &mut fields {
+        let selected = matches!(field,Element::Tab(page) if *page==nav.page);
+        if let (Some(input), Some(mut color)) = (interaction, background) {
+            color.set_if_neq(BackgroundColor(theme.button_color(
+                *input,
+                true,
+                selected || matches!(field, Element::Primary),
+            )));
+        }
+        if !changed {
+            continue;
+        }
+        let shown = match *field {
+            Element::Tab(page) => page.available(subject, &simulation),
+            Element::Row(slot) => slot < sheet.rows.len(),
+            Element::Primary => sheet.action.is_some(),
+            Element::Brief => !sheet.brief.is_empty(),
+            Element::Portrait => {
+                matches!(subject, Subject::Formation(_)) && nav.page == Page::Overview
+            }
+            Element::Readings => nav.page == Page::Overview,
+            _ => true,
+        };
+        let display = if shown { Display::Flex } else { Display::None };
+        if node.display != display {
+            node.display = display;
+        }
+        if let Some(mut enabled) = enabled
+            && enabled.0 != shown
+        {
+            enabled.0 = shown;
+        }
+        if let Some(mut border) = border
+            && matches!(field, Element::Tab(_))
+        {
+            border.set_if_neq(BorderColor::all(if selected {
+                theme.accent
+            } else {
+                Color::NONE
+            }));
+        }
+        if let Element::Meter(slot) = *field {
+            widgets::fill(
+                &mut node,
+                sheet
+                    .readings
+                    .get(slot)
+                    .copied()
+                    .flatten()
+                    .map(|n| f32::from(n) / 10_000.),
+            );
+        }
+        let Some(mut text) = text else {
+            continue;
+        };
+        let formatted;
+        let label = match *field {
+            Element::TabLabel(page) if page == nav.page => {
+                formatted = format!("> {}", page.label());
+                &formatted
+            }
+            Element::TabLabel(page) => page.label(),
+            Element::Title => sheet.title.as_str(),
+            Element::Heading => sheet.heading.as_str(),
+            Element::Leader => sheet.leader.as_str(),
+            Element::Brief => sheet.brief.as_str(),
+            Element::Action => sheet.action.unwrap_or_default(),
+            Element::Key(slot) => sheet.rows.get(slot).map_or("", |r| r.0),
+            Element::Detail(slot) => sheet.rows.get(slot).map_or("", |r| r.1.as_str()),
+            Element::Value(slot) => {
+                formatted = sheet
+                    .readings
+                    .get(slot)
+                    .copied()
+                    .flatten()
+                    .map_or_else(|| "N/A".to_owned(), |n| format!("{}%", n / 100));
+                &formatted
+            }
+            _ => continue,
+        };
+        if text.as_str() != label {
+            text.0.clear();
+            text.0.push_str(label);
+        }
+    }
+}
+
+/// Visible scroll targets outside the clipped content use the same native
+/// focus, keyboard activation and pointer capture as the tabs.
+#[derive(Component, Clone, Copy)]
+pub(super) enum ScrollStep {
+    Up,
+    Down,
+}
+
+pub(super) fn spawn_scroll_buttons(parent: &mut ChildSpawnerCommands, theme: &OperationalUiTheme) {
+    for (step, label, right) in [(ScrollStep::Up, "Up", 68.), (ScrollStep::Down, "Down", 10.)] {
+        parent
+            .spawn((
+                step,
+                Button,
+                UiButtonEnabled(false),
+                Node {
+                    display: Display::None,
+                    position_type: PositionType::Absolute,
+                    right: px(right),
+                    width: px(54.),
+                    height: px(24.),
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    border: UiRect::all(px(1.)),
+                    ..default()
+                },
+                theme.panel_border(),
+                BackgroundColor(theme.button_normal),
+            ))
+            .with_child((
+                Text::new(label),
+                widgets::label(12., 560),
+                TextColor(theme.text),
+            ));
+    }
+}
+
+pub(super) fn scroll_buttons(
+    hud: Option<Res<HudLayout>>,
+    inspector: Res<InspectorState>,
+    theme: Res<OperationalUiTheme>,
+    mut viewport: Query<(&ComputedNode, &mut ScrollPosition), With<InspectorViewport>>,
+    mut controls: Query<(
+        &ScrollStep,
+        Ref<Interaction>,
+        &mut Node,
+        &mut UiButtonEnabled,
+        &mut BackgroundColor,
+    )>,
+) {
+    if !hud
+        .as_deref()
+        .is_some_and(|h| h.visible(HudPanel::Inspector))
+    {
+        return;
+    }
+    let Ok((view, mut scroll)) = viewport.single_mut() else {
+        return;
+    };
+    let scale = view.inverse_scale_factor();
+    let max = ((view.content_size().y - view.size().y) * scale).max(0.);
+    let show = max > 1.0 && inspector.dossier.subject.is_some();
+    if show {
+        let jump = view.size().y * scale * 0.7;
+        for (step, input, _, enabled, _) in &controls {
+            if enabled.0 && input.is_changed() && *input == Interaction::Pressed {
+                let delta = match step {
+                    ScrollStep::Up => -jump,
+                    ScrollStep::Down => jump,
+                };
+                scroll.y = (scroll.y + delta).clamp(0., max);
+                break;
+            }
+        }
+    }
+    // Unit controls occupy the footer, formation controls leave the right
+    // side of that footer free. Keep both click targets away from the text.
+    let (top, bottom) = if matches!(inspector.dossier.subject, Some(Subject::Unit(_))) {
+        (px(25.), Val::Auto)
+    } else {
+        (Val::Auto, px(6.))
+    };
+    let display = if show { Display::Flex } else { Display::None };
+    for (step, input, mut node, mut enabled, mut background) in &mut controls {
+        let active = show
+            && match step {
+                ScrollStep::Up => scroll.y > 0.,
+                ScrollStep::Down => scroll.y < max,
+            };
+        if enabled.0 != active {
+            enabled.0 = active;
+        }
+        background.set_if_neq(BackgroundColor(theme.button_color(*input, active, false)));
+        if (node.display, node.top, node.bottom) != (display, top, bottom) {
+            node.display = display;
+            node.top = top;
+            node.bottom = bottom;
+        }
+    }
+}

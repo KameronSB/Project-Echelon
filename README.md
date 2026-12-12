@@ -92,11 +92,11 @@ preserves live sessions on Back. See the [rules](docs/river-crossing-mechanics-v
 [Corps/Army controls](docs/hierarchy-river-compatibility-v1.md), and
 [delivery verification](docs/river-crossing-v1-delivery.md).
 
-**Player HUD Consolidation v1** puts the clock, view controls, objective status
-and Menu in one top strip, with a collapsible command dock for OOB, inspection,
-orders, battle, relocation and terrain. Save/Load remains in Menu; raw diagnostics
-are in the off-by-default Developer drawer. See the
-[controls, layout and native verification](docs/player-hud-v1.md).
+**[Operational Command Room V2](docs/operational-command-room-v2.md)** keeps national
+accounts and map views at the top, with the Order of Battle on the left and a
+contextual inspector on the right. Smaller windows share one dock. Select an
+Army or Corps card to give orders above the shelf. **Panels** toggles the
+docks, **Menu** includes Save and Load, and **F3** opens diagnostics.
 
 **Save/Load v1** adds named **Save Game** and **Load Game** controls, including
 loading from the main menu after restarting the app. Loads validate full
@@ -416,15 +416,15 @@ Order of Battle controls:
 
 - Press `O` to show or hide the OOB panel.
 - Click the disclosure area on a formation row to expand or collapse it.
-- Command mode follows the current operational hierarchy and normally shows Force, Army, Corps, Division, and independently commandable subordinates. Use the header's `[DETAIL]` control for the full administrative hierarchy.
+- The Order of Battle follows the effective operational hierarchy. Use **Command** in the inspector and **Organise** to review reporting lines and organic parents.
 - Click an independently commandable OOB formation label normally to replace the current formation selection. Ctrl-click toggles an eligible Division or independent Regiment/Brigade in the client-local formation multi-selection; selected rows receive primary/additional feedback. Physical HQ map clicks retain the unit-selection behavior above. Clicking empty map space or using the normal deselection path clears it according to the active context.
 - Formation multi-selection is canonicalised deterministically: if both an ancestor and one of its administrative or current-effective operational descendants are selected, the ancestor is retained and the redundant descendant is removed. This prevents a Battalion roster from being represented twice.
 - With two or more compatible independent lower formations, choose `Create Corps` and review the proposed hierarchy before confirming. One transactional gameplay command carries sorted stable `FormationId` values, allocates a stable Corps identity and a dedicated stable Corps-HQ `UnitId`, and makes the selected formations direct operational children without changing their administrative parents or consuming any subordinate HQ/Battalion. Initial HQ placement first prefers a capacity-safe friendly traversable rear cell in the 4–8-microhex Corps band, then minimises summed distance to the selected subordinate HQs and uses coordinate order for the final tie. When no boundary/rear-band candidate exists, the same stable subordinate-centrality order supplies a friendly traversable capacity-safe fallback; only the absence of every legal cell rejects the command. A formation already reporting directly to a runtime-created Corps is rejected before identity, HQ, assignment, or card mutation.
 - **Independent Commands** opens the current country's roster. Select rows directly, use Ctrl or Shift to combine selections, or choose **Select all eligible**. **Form Army** keeps selected Corps and organises loose formations into new Corps. Neither creation action needs an existing frontline.
 - Choose **Organise** in the OOB or commander shelf to compare effective reporting lines and organic parents. Drag a formation to a superior, or choose **Assign to…** and select a destination. Review the change before confirming. See the [Free Play command guide](docs/northern-italy-free-play.md#command-organisation).
-- The commander shelf shows higher commands and their current subordinates. Use the breadcrumb buttons to move up the hierarchy, **All** for the top level and **Hide** to collapse it. Selecting a command card opens formation orders. **Draw front** starts the map tool and **Orders** focuses an existing line.
+- The commander shelf shows higher commands and their current subordinates. Use the breadcrumb buttons to move up the hierarchy, **All** for the top level and **Hide** to collapse it. Selecting a command card opens formation orders. **Draw front** starts the map tool and **View front** focuses an existing line.
 - For a selected operationally capable Army, Corps, or Division, `Front Line` begins drawing when that formation has no order; when it already owns one, the same button focuses the committed line for inspection, editing, or deletion. Deselecting that line returns to the formation commands.
-- Use `Select combat units` in the formation toolbar to replace unit selection with deterministic descendant battalions.
+- Use **Units** in the formation toolbar to select the formation's effective manoeuvre battalions.
 - Click a formation's `[HQ]` area to select its on-map HQ as an individual unit; this explicit unit-selection path clears the formation multi-selection. Selecting descendant combat units does not implicitly include the HQ.
 - Selecting an HQ, or focusing a formation with an HQ, draws one batched dotted command overlay. For a Corps this runs from its own `XXX` HQ to the physical HQs of its direct effective operational Divisions, Brigades, and independently commandable Regiments; other formations retain the reporting-Battalion view. Endpoint movement uses focused stable-`UnitId` position invalidation, so unrelated units and clock-only changes rebuild neither roster nor geometry. The lines and their managed mesh are presentation-only.
 - OOB, inspector, toolbar, stack-tray, battle-detail, and clock clicks are consumed by the UI and do not select or order the map beneath them. Native buttons and manual hit regions share the same responsive UI coordinate conversion as their rendered content.

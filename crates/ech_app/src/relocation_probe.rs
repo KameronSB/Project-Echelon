@@ -736,14 +736,21 @@ fn route(world: &mut World) {
         return;
     }
     if matches!(step, 1 | 4 | 12 | 17 | 30) && world.resource::<Probe>().hud_step != Some(step) {
+        if !world
+            .resource::<crate::hud::HudLayout>()
+            .visible(crate::hud::HudPanel::Menu)
+        {
+            assert!(crate::hud_probe::click_hud_button(world, "Menu"));
+            return;
+        }
         assert!(
-            crate::hud_probe::click_hud_button(world, "Relocate"),
-            "the rendered Relocate tab is available before step {step}"
+            crate::hud_probe::click_hud_button(world, "Relocate formation"),
+            "the rendered Relocate formation button is available before step {step}"
         );
         let mut probe = world.resource_mut::<Probe>();
         probe.hud_step = Some(step);
         probe.hud_wait = 20;
-        probe.checks.push_str(&format!("HUD step {step}: rendered Relocate tab through production handler; twenty layout frames before body input.\n"));
+        probe.checks.push_str(&format!("HUD step {step}: rendered Relocate formation button through production handler; twenty layout frames before body input.\n"));
     }
     if world.resource::<Probe>().hud_wait > 0 {
         world.resource_mut::<Probe>().hud_wait -= 1;

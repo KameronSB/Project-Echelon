@@ -12,7 +12,15 @@ use bevy::{
 pub(crate) const PERSISTENT_PANEL_Z: i32 = 18;
 pub(crate) const MAP_COMBAT_MARKER_Z: i32 = 16;
 
+pub(crate) mod widgets;
 pub(crate) struct OperationalUiThemePlugin;
+
+pub(crate) const GRAPHITE: Color = Color::srgb_u8(21, 28, 35);
+pub(crate) const NAVY: Color = Color::srgb_u8(27, 39, 49);
+pub(crate) const BRASS: Color = Color::srgb_u8(218, 192, 139);
+pub(crate) const IVORY: Color = Color::srgb_u8(244, 240, 227);
+pub(crate) const BLUE: Color = Color::srgb_u8(48, 96, 136);
+pub(crate) const RED: Color = Color::srgb_u8(145, 65, 62);
 
 #[cfg(test)]
 #[path = "ui_theme_input_tests.rs"]
@@ -22,6 +30,10 @@ impl Plugin for OperationalUiThemePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<OperationalUiTheme>()
             .init_resource::<UiInputCapture>()
+            .add_systems(
+                PostUpdate,
+                widgets::style_new.before(bevy::ui::UiSystems::Prepare),
+            )
             .add_systems(
                 PreUpdate,
                 (update_ui_scale, route_ui_input)
@@ -150,6 +162,20 @@ pub(crate) fn hud_blocks_pointer(
 #[allow(dead_code)]
 pub(crate) struct OperationalUiTheme {
     pub(crate) title_background: Color,
+    pub(crate) muted: Color,
+    pub(crate) secondary: Color,
+    pub(crate) surface: Color,
+    pub(crate) ready: Color,
+    pub(crate) critical: Color,
+    pub(crate) warning: Color,
+    pub(crate) friendly: Color,
+    pub(crate) enemy: Color,
+    pub(crate) strength: Color,
+    pub(crate) organisation: Color,
+    pub(crate) panel_padding: f32,
+    pub(crate) corner: f32,
+    pub(crate) caption_size: f32,
+    pub(crate) control_height: f32,
     pub(crate) border: Color,
     pub(crate) text: Color,
     pub(crate) accent: Color,
@@ -177,24 +203,38 @@ pub(crate) struct OperationalUiTheme {
 impl Default for OperationalUiTheme {
     fn default() -> Self {
         Self {
-            title_background: Color::srgb(0.13, 0.17, 0.20),
-            border: Color::srgb(0.32, 0.39, 0.42),
-            text: Color::srgb(0.94, 0.95, 0.92),
-            accent: Color::srgb(0.57, 0.76, 0.70),
-            focus: Color::srgb(1.0, 0.81, 0.38),
-            row_alternate: Color::srgb(0.095, 0.12, 0.14),
-            panel_background: Color::srgb(0.055, 0.07, 0.085),
-            tooltip_background: Color::srgb(0.025, 0.035, 0.045),
-            button_normal: Color::srgb(0.18, 0.23, 0.26),
-            button_hovered: Color::srgb(0.28, 0.36, 0.39),
-            button_pressed: Color::srgb(0.40, 0.54, 0.53),
-            button_disabled: Color::srgb(0.10, 0.12, 0.14),
+            title_background: NAVY,
+            surface: Color::srgb_u8(43, 59, 71),
+            muted: Color::srgb_u8(167, 184, 193),
+            secondary: Color::srgb_u8(200, 211, 215),
+            ready: Color::srgb_u8(146, 202, 166),
+            warning: Color::srgb_u8(248, 193, 108),
+            critical: Color::srgb_u8(255, 152, 137),
+            friendly: BLUE,
+            enemy: RED,
+            strength: Color::srgb_u8(140, 184, 149),
+            organisation: Color::srgb_u8(140, 188, 221),
+            border: Color::srgb_u8(66, 87, 102),
+            text: IVORY,
+            accent: BRASS,
+            focus: Color::srgb_u8(255, 212, 124),
+            row_alternate: Color::srgb_u8(32, 45, 55),
+            panel_background: Color::srgb_u8(36, 49, 59),
+            tooltip_background: GRAPHITE,
+            button_normal: Color::srgb_u8(52, 71, 83),
+            button_hovered: Color::srgb_u8(68, 94, 112),
+            button_pressed: Color::srgb_u8(41, 64, 78),
+            button_disabled: Color::srgb_u8(30, 42, 51),
+            panel_padding: 12.,
+            corner: 3.,
+            control_height: 32.,
+            caption_size: 12.,
             heading_size: 18.0,
             body_size: 14.0,
             row_height: 26.0,
             spacing: 8.0,
-            selection_highlight: Color::srgb(0.18, 0.39, 0.38),
-            disabled_tint: Color::srgb(0.48, 0.5, 0.54),
+            selection_highlight: Color::srgb_u8(53, 93, 111),
+            disabled_tint: Color::srgb_u8(156, 173, 181),
             bar_height: 8.0,
             portrait_size: 54.0,
             icon_size: 18.0,
@@ -220,6 +260,19 @@ impl OperationalUiTheme {
                 Interaction::None if selected => self.selection_highlight,
                 Interaction::None => self.button_normal,
             }
+        }
+    }
+
+    /// Primary intent uses a brass face and dark ink. Disabled and hovered
+    /// controls still follow the shared input state vocabulary.
+    pub(crate) fn primary(&self, i: Interaction, enabled: bool) -> Color {
+        if !enabled {
+            return self.button_disabled;
+        }
+        match i {
+            Interaction::Hovered => self.focus,
+            Interaction::Pressed => Color::srgb_u8(180, 152, 106),
+            Interaction::None => self.accent,
         }
     }
 
@@ -394,7 +447,10 @@ pub(crate) fn route_ui_input(
     if keys.just_pressed(KeyCode::Escape) {
         capture.surface_focus = None;
     }
-    if capture.external_keyboard {
+    // Pointer-only frames have no keyboard target to validate or traverse.
+    // A focused button still loses focus immediately on clipping or disable.
+    if capture.external_keyboard || (capture.focused.is_none() && !keys.just_pressed(KeyCode::Tab))
+    {
         return;
     }
     let mut eligible = buttons
@@ -443,30 +499,33 @@ pub(crate) fn route_ui_input(
     }
 }
 
+/// Keep focus separate from selected borders and the geometry used to hit
+/// a button. Retain the outline when hidden so Tab never reflows a panel.
 fn show_keyboard_focus(
     mut commands: Commands,
     capture: Res<UiInputCapture>,
     theme: Res<OperationalUiTheme>,
     mut previous: Local<Option<Entity>>,
-    mut buttons: Query<(&mut Node, Option<&mut BorderColor>), With<Button>>,
+    mut buttons: Query<Option<&mut bevy::ui::Outline>, With<Button>>,
 ) {
-    if *previous != capture.focused
-        && let Some(old) = *previous
-        && let Ok((_, Some(mut border))) = buttons.get_mut(old)
+    if *previous == capture.focused && !theme.is_changed() {
+        return;
+    }
+    if let Some(old) = *previous
+        && let Ok(Some(mut ring)) = buttons.get_mut(old)
     {
-        *border = theme.panel_border();
+        ring.color = Color::NONE;
     }
     *previous = capture.focused;
-    if let Some(entity) = capture.focused
-        && let Ok((mut node, border)) = buttons.get_mut(entity)
+    if let Some(id) = capture.focused
+        && let Ok(existing) = buttons.get_mut(id)
     {
-        node.border = UiRect::all(px(2.0));
-        if let Some(mut border) = border {
-            *border = BorderColor::all(theme.focus);
+        if let Some(mut ring) = existing {
+            ring.color = theme.focus;
         } else {
             commands
-                .entity(entity)
-                .insert(BorderColor::all(theme.focus));
+                .entity(id)
+                .insert(bevy::ui::Outline::new(px(2.), Val::ZERO, theme.focus));
         }
     }
 }

@@ -9,7 +9,18 @@ pub(super) struct Review {
     owner: Option<CountryId>,
     membership: u64,
     creation: Option<CommandCreationPreview>,
-    pub(super) description: String,
+    pub(super) description: Briefing,
+}
+
+/// Only a bounded page of headings and changes is bound to UI entities.
+/// The complete typed proposal stays in Review for the admission check.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct Briefing {
+    pub(super) title: String,
+    pub(super) scope: String,
+    pub(super) lines: Vec<String>,
+    pub(super) staffing: String,
+    pub(super) impact: String,
 }
 
 impl Review {
@@ -68,7 +79,7 @@ fn creation_text(
     state: &GameState,
     selected: &[FormationId],
     preview: &CommandCreationPreview,
-) -> String {
+) -> Briefing {
     let names = |ids: &[FormationId]| {
         ids.iter()
             .map(|id| {
@@ -81,12 +92,12 @@ fn creation_text(
             .collect::<Vec<_>>()
             .join(", ")
     };
-    let mut lines = vec![format!("Selected   {}", names(selected))];
+    let mut lines = Vec::new();
     for node in &preview.nodes {
         let status = if node.created { "New" } else { "Retained" };
         let mark = crate::units::formation_echelon_marker(node.kind).unwrap_or("");
         lines.push(format!(
-            "{mark}   {}    |    {status} HQ\n    Commands   {}",
+            "{mark}    {}     ·     {status} HQ\nReports from    {}",
             node.name,
             names(&node.children)
         ));
@@ -102,26 +113,41 @@ fn creation_text(
         .filter_map(|id| state.unit(*id))
         .map(|u| u.technical_label())
         .collect::<Vec<_>>();
-    lines.push(format!(
-        "Physical HQs    {new} new · friendly placement checked\n{} retained    {}",
+    let scope = format!(
+        "{} selected   ·   {}\nHQs    {new} new   /   {} retained    {}\nFriendly placement and capacity checked.",
+        selected.len(),
+        names(selected),
         retained.len(),
         retained.join(", ")
-    ));
+    );
+    let mut impact = String::new();
+    let mut staffing = String::new();
     if let (Some(need), Some(pool)) = (preview.required, preview.available) {
-        lines.push(format!("Staffing for new HQs    Required / reserve\nRegulars   {} / {}     NCOs   {} / {}     Officers   {} / {}",
-            need.regular, pool.regular, need.ncos, pool.ncos, need.officers, pool.officers));
+        staffing = format!(
+            "New HQs    ·    Required / reserve\nRegulars   {} / {}          NCOs   {} / {}          Officers   {} / {}",
+            need.regular, pool.regular, need.ncos, pool.ncos, need.officers, pool.officers
+        );
         if shortages(preview).contains(&true) {
-            lines.push("Shortage · current reserves cannot fully staff these HQs.".into());
+            impact.push_str("! Shortage in trained reserves. ");
         }
-        lines.push("HQs open vacant. Replacements draw from trained reserves over time. Named appointments require officers on site.".into());
+        impact.push_str("New HQs start vacant and draw replacements over time. Commanders need officers on site.");
     }
     if preview.nodes.len() > 1 {
-        lines.push(
-            "The Army delegates its front to the listed Corps. Draw a front after formation."
-                .into(),
-        );
+        if !impact.is_empty() {
+            impact.push('\n');
+        }
+        impact.push_str("Draw a front after forming the Army. Its Corps will take their sectors.");
     }
-    lines.join("\n\n")
+    Briefing {
+        title: preview.nodes.first().map_or_else(
+            || "Form command".into(),
+            |root| format!("Form {}", root.name),
+        ),
+        scope,
+        lines,
+        staffing,
+        impact,
+    }
 }
 
 fn propose(sim: &SimulationResource, command: GameCommand) -> Result<Review, String> {
@@ -160,7 +186,7 @@ fn propose(sim: &SimulationResource, command: GameCommand) -> Result<Review, Str
                 .preview_command_transfer(owner, formations, *parent)
                 .map_err(|r| r.to_string())?;
             let destination = parent.map_or("Independent", |p| name(state, p));
-            let mut lines = vec![format!("Operational assignment    >    {destination}")];
+            let mut lines = Vec::new();
             for &id in formations {
                 let old = state.oob().effective_parent(id, state.clock().elapsed());
                 let organic = state.oob().administrative_parent(id);
@@ -168,19 +194,30 @@ fn propose(sim: &SimulationResource, command: GameCommand) -> Result<Review, Str
                     "{}    |    From {}\nOrganic parent stays {}",
                     name(state, id),
                     old.map_or("Independent", |r| r.technical_label()),
-                    organic.map_or("None", |r| r.technical_label())
+                    organic.map_or("unassigned", |r| r.technical_label())
                 ));
             }
-            lines.push("Effective subordinates follow their command. Locations, national ownership, HQs and manual orders stay unchanged. Active responsibilities must be released first.".into());
+            let mut impact = String::from(
+                "Effective subordinates follow their command. Locations, ownership, HQs and manual orders stay unchanged. Active responsibilities must be released first.",
+            );
             if formations.iter().any(|id| {
                 state
                     .oob()
                     .formation(*id)
                     .is_some_and(|f| f.kind() == FormationKind::ArmyCorps)
             }) {
-                lines.push("An Army needs a Corps to take frontage.".into());
+                impact.push_str(" An Army needs a Corps to take frontage.");
             }
-            lines.join("\n\n")
+            Briefing {
+                title: format!("Operational assignment   ›   {destination}"),
+                scope: format!(
+                    "{} selected   ·   Organic relationships stay in place",
+                    formations.len()
+                ),
+                lines,
+                staffing: String::new(),
+                impact,
+            }
         }
         _ => return Err("Unavailable command.".into()),
     };
@@ -200,6 +237,7 @@ pub(crate) fn review_command(world: &mut World, command: GameCommand) {
     let proposal = propose(world.resource::<SimulationResource>(), command);
     let mut ui = world.resource_mut::<PersonnelUi>();
     ui.manager.assigning = false;
+    ui.manager.review_page = 0;
     ui.manager.press = None;
     ui.displayed = None;
     ui.searching = false;
@@ -254,6 +292,7 @@ pub(crate) fn confirm_review(world: &mut World) {
         Ok(new) if new.owner == old.owner && new.membership == old.membership => {
             let mut ui = world.resource_mut::<PersonnelUi>();
             ui.manager.review = Some(new);
+            ui.manager.review_page = 0;
             ui.feedback = "The proposal changed. Review the updated plan before confirming.".into();
         }
         Ok(_) => {

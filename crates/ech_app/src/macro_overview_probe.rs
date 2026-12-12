@@ -415,9 +415,12 @@ fn capture(world: &mut World) {
             }
             zoom(world, close_zoom(world));
         }
+        3 if v3_capture() && world.contains_resource::<crate::hud::HudLayout>() => {
+            assert!(crate::hud_probe::click_hud_button(world, "Menu"));
+        }
         5 if v3_capture() && world.contains_resource::<crate::hud::HudLayout>() => {
             assert!(
-                crate::hud_probe::click_hud_button(world, "Developer"),
+                crate::hud_probe::click_hud_button(world, "Developer  ·  F3"),
                 "rendered developer drawer tab"
             );
         }

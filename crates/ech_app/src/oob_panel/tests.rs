@@ -466,13 +466,29 @@ fn narrow_hud_rows_keep_full_condition_and_status_in_disjoint_boxes() {
             assert_eq!(condition.2.0, "STR 100%   ORG 100%");
             assert_eq!(badge.2.0, "Holding");
             for (_, node, _, font, text_layout, visibility) in parts {
-                assert_eq!(font.font_size, FontSize::Px(14.0));
+                assert_eq!(font.font_size, FontSize::Px(13.0));
                 assert_eq!(text_layout.linebreak, bevy::text::LineBreak::NoWrap);
                 assert_eq!(node.overflow, Overflow::clip());
-                assert_eq!(px_value(node.top), 27.0);
+                assert_eq!(px_value(node.top), 42.0);
                 assert!(px_value(node.top) + px_value(node.height) < ROW_HEIGHT - 2.0);
                 assert_eq!(*visibility, Visibility::Inherited);
             }
+            let bars = app
+                .world_mut()
+                .query::<(&Meter, &Node)>()
+                .iter(app.world())
+                .filter(|(track, _)| track.slot == slot)
+                .map(|(_, node)| node.width)
+                .collect::<Vec<_>>();
+            assert_eq!(bars, [percent(100.), percent(100.)]);
+            let names = app
+                .world_mut()
+                .query::<(&Widget, &Text)>()
+                .iter(app.world())
+                .find(|(w, _)| **w == Widget::Officer(slot))
+                .unwrap()
+                .1;
+            assert!(names.contains("No front"));
             let cache = app.world().resource::<BrowserCache>();
             let current_builds = (cache.structure_builds, cache.summary_builds);
             if let Some(builds) = builds {
@@ -1105,7 +1121,7 @@ fn visible_row_entities_are_reused_across_expansion_and_filter_changes() {
     let after = query.iter(app.world()).collect::<BTreeSet<_>>();
     assert_eq!(before, after);
     assert!(
-        before.len() < 120,
+        before.len() <= 22 + MAX_ROWS * 10,
         "only a bounded row pool, not a live tree per descendant"
     );
 }

@@ -23,8 +23,8 @@ mod tests;
 
 const LEFT: f32 = 12.0;
 const TOP: f32 = 12.0;
-const LIST_TOP: f32 = 168.0;
-const ROW_HEIGHT: f32 = 48.0;
+const LIST_TOP: f32 = 170.0;
+const ROW_HEIGHT: f32 = 72.0;
 const FOOTER: f32 = 38.0;
 const MAX_ROWS: usize = 12;
 const MIN_HUD_CONTENT_HEIGHT: f32 = 300.0;
@@ -124,7 +124,7 @@ impl Default for OobPanelState {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Layout {
     left: f32,
     top: f32,
@@ -206,6 +206,31 @@ struct BrowserCache {
     rows: Vec<VisibleRow>,
     structure_builds: u64,
     summary_builds: u64,
+    painted: Option<Paint>,
+    /// A changed tooltip needs one more pass after Bevy measures its text.
+    settle_tooltip: bool,
+}
+
+/// A map pan or an unrelated pointer move does not relayout the hierarchy.
+#[derive(PartialEq)]
+struct Paint {
+    layout: Layout,
+    scroll: usize,
+    follow: bool,
+    focused: Option<Key>,
+    focus: Focus,
+    marked: [bool; MAX_ROWS],
+    selected: Option<Key>,
+    local: Option<Vec2>,
+    pressed: bool,
+    screen: Vec2,
+    shown: bool,
+}
+
+#[derive(Component)]
+struct Meter {
+    slot: usize,
+    organisation: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Component)]
@@ -237,6 +262,9 @@ enum Widget {
     Count(usize),
     Condition(usize),
     Badge(usize),
+    Officer(usize),
+    Guide(usize),
+    Track(usize),
     Tooltip,
 }
 
@@ -316,9 +344,46 @@ fn setup(mut commands: Commands, theme: Res<OperationalUiTheme>, mut fonts: ResM
                                 Widget::Count(slot),
                                 Widget::Condition(slot),
                                 Widget::Badge(slot),
+                                Widget::Officer(slot),
                             ] {
                                 spawn_text(row, widget, &font, &theme);
                             }
+                            row.spawn((
+                                Widget::Guide(slot),
+                                Node {
+                                    position_type: PositionType::Absolute,
+                                    border: UiRect {
+                                        left: px(1.),
+                                        bottom: px(1.),
+                                        ..default()
+                                    },
+                                    ..default()
+                                },
+                                theme.panel_border(),
+                                BackgroundColor(Color::NONE),
+                            ));
+                            row.spawn((
+                                Widget::Track(slot),
+                                Node {
+                                    position_type: PositionType::Absolute,
+                                    justify_content: JustifyContent::SpaceBetween,
+                                    ..default()
+                                },
+                                theme.panel_border(),
+                                BackgroundColor(Color::NONE),
+                            ))
+                            .with_children(|tracks| {
+                                for (organisation, color) in
+                                    [(false, theme.strength), (true, theme.organisation)]
+                                {
+                                    let inner =
+                                        crate::ui_theme::widgets::meter(tracks, color, px(62.));
+                                    tracks
+                                        .commands()
+                                        .entity(inner)
+                                        .insert(Meter { slot, organisation });
+                                }
+                            });
                         });
                 }
             });
@@ -356,17 +421,29 @@ fn spawn_text(
         Text::default(),
         TextFont {
             font: font.into(),
-            font_size: FontSize::Px(if matches!(widget, Widget::Title) {
-                19.0
-            } else if matches!(widget, Widget::Name(_)) {
-                16.0
-            } else {
-                14.0
+            font_size: FontSize::Px(match widget {
+                Widget::Title => theme.heading_size,
+                Widget::Name(_) | Widget::Chevron(_) => 15.,
+                Widget::Condition(_) | Widget::Badge(_) | Widget::Officer(_) | Widget::Count(_) => {
+                    13.
+                }
+                _ => theme.body_size,
             }),
+            weight: if matches!(widget, Widget::Title | Widget::Name(_) | Widget::Symbol(_)) {
+                bevy::text::FontWeight::SEMIBOLD
+            } else {
+                default()
+            },
             ..default()
         },
         TextColor(theme.text),
-        TextLayout::no_wrap(),
+        TextLayout::no_wrap().with_justify(
+            if matches!(widget, Widget::Symbol(_) | Widget::Chevron(_)) {
+                Justify::Center
+            } else {
+                Justify::Left
+            },
+        ),
         Node {
             position_type: PositionType::Absolute,
             overflow: Overflow::clip(),
@@ -379,19 +456,20 @@ fn spawn_text(
 
 fn control_rect(widget: Widget, l: Layout) -> (f32, f32, f32, f32) {
     let w = l.width;
+    let extra = ((w - 320.) * 0.25).max(0.);
     match widget {
-        Widget::Title => (8.0, 5.0, w - 150.0, 30.0),
-        Widget::Hide => (w - 46.0, 5.0, 38.0, 28.0),
+        Widget::Title => (10.0, 6.0, w - 154.0, 30.0),
+        Widget::Hide => (w - 50.0, 5.0, 44.0, 28.0),
         Widget::Scope => (8.0, 40.0, w - 84.0, 26.0),
         Widget::Narrow => (w - 70.0, 40.0, 28.0, 26.0),
         Widget::Widen => (w - 38.0, 40.0, 28.0, 26.0),
         Widget::Search => (8.0, 73.0, w - 16.0, 30.0),
-        Widget::All => (8.0, 110.0, 42.0, 26.0),
-        Widget::Combat => (56.0, 110.0, 78.0, 26.0),
-        Widget::Reserve => (140.0, 110.0, 80.0, 26.0),
-        Widget::Attention => (226.0, 110.0, w - 234.0, 26.0),
-        Widget::Follow => (8.0, 140.0, 108.0, 23.0),
-        Widget::Notice => (122.0, 140.0, w - 130.0, 23.0),
+        Widget::All => (8.0, 110.0, 42.0 + extra, 26.0),
+        Widget::Combat => (56.0 + extra, 110.0, 76.0 + extra, 26.0),
+        Widget::Reserve => (137.0 + 2. * extra, 110.0, 76.0 + extra, 26.0),
+        Widget::Attention => (218.0 + 3. * extra, 110.0, w - 226.0 - 3. * extra, 26.0),
+        Widget::Follow => (8.0, 140.0, 108.0, 25.0),
+        Widget::Notice => (122.0, 140.0, w - 130.0, 25.0),
         Widget::Locate => (8.0, l.height - 32.0, 100.0, 26.0),
         Widget::Previous => (w - 66.0, l.height - 32.0, 26.0, 26.0),
         Widget::Next => (w - 36.0, l.height - 32.0, 26.0, 26.0),
@@ -802,7 +880,10 @@ fn navigate_tree(
         }
     }
     if keys.just_pressed(KeyCode::Enter) {
-        state.pending.push(Action::Select(key, false));
+        state.pending.push(Action::Select(
+            key,
+            keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]),
+        ));
     }
     if keys.get_just_pressed().any(|k| {
         matches!(
@@ -914,6 +995,7 @@ fn update_browser(
     hud: Option<Res<crate::hud::HudLayout>>,
     scroll_roots: Query<(&crate::hud::HudPanel, &ScrollPosition)>,
     mut widgets: Widgets,
+    mut meters: Query<(&Meter, &mut Node), Without<Widget>>,
 ) {
     let Ok(window) = windows.single() else {
         return;
@@ -929,6 +1011,7 @@ fn update_browser(
         .map_or(state.visible, |hud| hud.visible(crate::hud::HudPanel::Oob));
     if !shown && state.pending.is_empty() {
         cache.hidden_dirty |= sim.is_changed();
+        cache.painted = None;
         for (_, _, _, _, mut visibility, _, _, _) in &mut widgets {
             visibility.set_if_neq(Visibility::Hidden);
         }
@@ -952,6 +1035,7 @@ fn update_browser(
         state.dirty = true;
     }
     if structural || sim.is_changed() || cache.hidden_dirty {
+        cache.painted = None;
         cache.summaries = model::summaries(sim.state(), &cache.catalog);
         cache.summary_builds += 1;
         cache.hidden_dirty = false;
@@ -1031,6 +1115,7 @@ fn update_browser(
     }
     state.last_selection = selected;
     if state.dirty {
+        cache.painted = None;
         cache.rows = model::visible_rows(
             &cache.catalog,
             &cache.summaries,
@@ -1057,14 +1142,18 @@ fn update_browser(
         }
         state.dirty = false;
     }
-    state.selection_hidden = selected.is_some_and(|key| !cache.rows.iter().any(|r| r.key == key));
+    if cache.painted.is_none() || changed_selection {
+        state.selection_hidden =
+            selected.is_some_and(|key| !cache.rows.iter().any(|r| r.key == key));
+    }
     if follow {
         scroll_to(&mut state, &cache.rows, selected, l.rows);
     }
     state.scroll = state.scroll.min(cache.rows.len().saturating_sub(l.rows));
-    if state
-        .focused_row
-        .is_some_and(|key| !cache.rows.iter().any(|r| r.key == key))
+    if cache.painted.is_none()
+        && state
+            .focused_row
+            .is_some_and(|key| !cache.rows.iter().any(|r| r.key == key))
     {
         state.focused_row = cache.rows.first().map(|r| r.key);
     }
@@ -1081,6 +1170,58 @@ fn update_browser(
     let local = cursor
         .filter(|p| l.contains(*p))
         .map(|p| p - Vec2::new(l.left, l.top));
+    if widgets.is_empty() {
+        cache.painted = None;
+        return;
+    }
+    let marked = std::array::from_fn(|slot| {
+        let Some(entry) = cache
+            .rows
+            .get(state.scroll + slot)
+            .and_then(|r| cache.catalog.entries.get(&r.key))
+        else {
+            return false;
+        };
+        if let Some(unit) = entry.unit {
+            selection.units.units().contains(unit)
+        } else {
+            matches!(entry.key,Key::Formation(id) if selection.context.formations.as_deref().is_some_and(|f|f.contains(id)))
+        }
+    });
+    let paint = Paint {
+        layout: l,
+        scroll: state.scroll,
+        follow: state.follow_selection,
+        focused: state.focused_row,
+        focus: state.focus,
+        marked,
+        selected,
+        local,
+        pressed: mouse.pressed(MouseButton::Left),
+        screen: ui.logical_size(),
+        shown,
+    };
+    if cache.painted.as_ref() == Some(&paint) && !cache.settle_tooltip && !theme.is_changed() {
+        return;
+    }
+    cache.painted = Some(paint);
+    let mut settle_tooltip = false;
+    for (gauge, mut node) in &mut meters {
+        let Some(summary) = cache
+            .rows
+            .get(state.scroll + gauge.slot)
+            .and_then(|r| cache.summaries.get(&r.key))
+        else {
+            continue;
+        };
+        let bps = if gauge.organisation {
+            summary.readiness.organisation_bps
+        } else {
+            summary.readiness.personnel_strength_bps
+        };
+        let value = (summary.readiness.maximum_personnel > 0).then_some(f32::from(bps) / 10_000.);
+        crate::ui_theme::widgets::fill(&mut node, value);
+    }
     let hovered_row = cursor
         .filter(|p| l.contains(*p))
         .and_then(|p| l.row(p))
@@ -1126,7 +1267,7 @@ fn update_browser(
                 node.left =
                     px((l.left + l.width + 8.0).min((ui.logical_size().x - 460.0).max(0.0)));
                 let measured_height =
-                    (computed.size.y * computed.inverse_scale_factor()).max(290.0);
+                    (computed.size.y * computed.inverse_scale_factor()).max(190.0);
                 node.top = px(point
                     .y
                     .min((ui.logical_size().y - measured_height - 12.0).max(12.0)));
@@ -1149,33 +1290,44 @@ fn update_browser(
                 *visibility = Visibility::Hidden;
                 continue;
             };
-            let summary = cache.summaries.get(&row.key).cloned().unwrap_or_default();
+            let Some(summary) = cache.summaries.get(&row.key) else {
+                *visibility = Visibility::Hidden;
+                continue;
+            };
             let x = indent(entry);
-            let matching_selected = selected == Some(row.key);
+            let primary = selected == Some(row.key);
+            let matching_selected = primary || marked.get(slot).copied().unwrap_or(false);
             let hovered = hovered_row.is_some_and(|r| r.key == row.key);
             let focused = state.focus == Focus::Tree && state.focused_row == Some(row.key);
             let badge_left = l.width - 127.0;
-            // Compact rows use the space beneath the symbol for the readiness summary.
-            // Keep an explicit gap to the status badge without changing row hit geometry.
-            let condition_left = if l.width < 380.0 { 26.0 } else { 74.0 };
+            let condition_left = 24.0 + x.min((badge_left - 196.).max(0.));
+            let middle_left = 65. + x;
             let (left, top, width, height) = match part {
                 0 => (
                     5.0,
                     LIST_TOP + slot as f32 * ROW_HEIGHT,
-                    l.width - 10.0,
-                    ROW_HEIGHT - 2.0,
+                    l.width - 12.0,
+                    ROW_HEIGHT - 3.0,
                 ),
-                1 => (26.0 + x, 7.0, 44.0, 24.0),
-                2 => (4.0 + x, 6.0, 22.0, 25.0),
-                3 => (74.0 + x, 4.0, (l.width - 144.0 - x).max(40.0), 25.0),
-                4 => (l.width - 64.0, 7.0, 50.0, 22.0),
+                1 => (23.0 + x, 4.0, 37.0, 21.0),
+                2 => (2.0 + x, 3.0, 20.0, 22.0),
+                3 => (middle_left, 2.0, (l.width - 134.0 - x).max(40.0), 23.0),
+                4 => (l.width - 67.0, 4.0, 47.0, 22.0),
                 5 => (
                     condition_left,
-                    27.0,
+                    42.0,
                     (badge_left - 8.0 - condition_left).max(0.0),
-                    18.0,
+                    17.0,
                 ),
-                _ => (badge_left, 27.0, 110.0, 18.0),
+                6 => (badge_left, 42.0, 103.0, 21.0),
+                7 => (
+                    middle_left,
+                    23.0,
+                    (l.width - middle_left - 23.).max(40.),
+                    19.0,
+                ),
+                8 => (x - 6., 0., 9., 15.),
+                _ => (condition_left, 60., 132., 5.),
             };
             node.left = px(left);
             node.top = px(top);
@@ -1183,41 +1335,67 @@ fn update_browser(
             node.height = px(height);
             match part {
                 0 => {
-                    background.0 = theme.button_color(
-                        if hovered && mouse.pressed(MouseButton::Left) {
-                            Interaction::Pressed
-                        } else if hovered {
-                            Interaction::Hovered
-                        } else {
-                            Interaction::None
-                        },
-                        true,
-                        matching_selected,
-                    );
-                    node.border = UiRect::all(px(if focused { 2.0 } else { 1.0 }));
-                    if focused {
-                        *border = BorderColor::all(theme.focus);
-                    }
+                    background.0 = if hovered {
+                        theme.button_color(
+                            if mouse.pressed(MouseButton::Left) {
+                                Interaction::Pressed
+                            } else {
+                                Interaction::Hovered
+                            },
+                            true,
+                            matching_selected,
+                        )
+                    } else if matching_selected {
+                        theme.selection_highlight
+                    } else if entry.unit.is_some() {
+                        theme.row_alternate
+                    } else {
+                        theme.surface
+                    };
+                    node.border = if focused {
+                        UiRect::all(px(2.))
+                    } else {
+                        UiRect::left(px(3.))
+                    };
+                    *border = BorderColor::all(if focused {
+                        theme.focus
+                    } else if matching_selected {
+                        theme.accent
+                    } else {
+                        Color::NONE
+                    });
                 }
-                1 => label = entry.symbol.into(),
+                1 => {
+                    label = entry.symbol.into();
+                    tint = if entry.symbol == "HQ" {
+                        theme.text
+                    } else {
+                        theme.accent
+                    };
+                    background.0 = theme.title_background;
+                    node.border_radius = BorderRadius::all(px(theme.corner));
+                }
                 2 => {
                     label = if entry.children.is_empty() {
                         ""
                     } else if state.expanded_for_view(row.key) {
-                        "v"
+                        "−"
                     } else {
-                        ">"
+                        "+"
                     }
-                    .into()
+                    .into();
+                    tint = theme.secondary;
                 }
                 3 => {
-                    let name = model::display_name(&entry.name);
-                    let name = entry.unit_name.as_ref().map_or_else(
-                        || name.clone(),
-                        |designation| format!("{designation} | {name}"),
-                    );
-                    label = elide(&name, ((width / 8.0) as usize).max(10));
-                    if row.context && !matching_selected && !hovered {
+                    let mut name = model::display_name(&entry.name);
+                    if let Some(designation) = entry.unit_name.as_ref() {
+                        name = format!("{designation} · {name}");
+                    }
+                    if matching_selected {
+                        name.insert_str(0, if primary { "> " } else { "+ " });
+                    }
+                    label = elide(&name, ((width / 7.9) as usize).max(6));
+                    if row.context || matching_selected {
                         tint = theme.accent;
                     }
                 }
@@ -1234,19 +1412,59 @@ fn update_browser(
                         .collect::<Vec<_>>()
                         .join(" ");
                     }
+                    tint = theme.secondary;
                 }
                 5 => {
-                    label = if let Some(duty) = &summary.duty {
-                        duty.role.label().into()
-                    } else if row.context {
-                        "Context ancestor".into()
+                    label = if entry.symbol == "HQ" {
+                        "Physical HQ".into()
                     } else {
                         summary.condition()
-                    }
+                    };
+                    tint = theme.secondary;
                 }
-                _ => {
+                6 => {
                     label = summary.badge();
+                    if summary.attention() {
+                        label.insert_str(0, "! ");
+                        tint = theme.warning;
+                    } else if summary.readiness.engaged_count > 0 {
+                        tint = theme.critical;
+                    } else {
+                        tint = theme.secondary;
+                    }
+                    label = elide(&label, 15);
                 }
+                7 => {
+                    tint = theme.muted;
+                    label = if let Some(duty) = &summary.duty {
+                        if entry.symbol == "HQ" {
+                            "Command post".into()
+                        } else {
+                            duty.role.label().into()
+                        }
+                    } else if let Key::Formation(id) = entry.key {
+                        let state = sim.state();
+                        let leader = state.commander_for_formation(id).map_or_else(
+                            || {
+                                if state.named_commanders_enabled() {
+                                    "Vacant"
+                                } else {
+                                    "Unnamed command"
+                                }
+                            },
+                            |officer| officer.name.as_str(),
+                        );
+                        let status = crate::command_cards::operation_status(state, id);
+                        let detail = if row.context { "Ancestor" } else { status };
+                        let short = elide(leader, ((width - 85.).max(55.) / 7.) as usize);
+                        format!("{short}   ·   {detail}")
+                    } else {
+                        "Unit".into()
+                    };
+                }
+                8 if entry.depth == 0 => *visibility = Visibility::Hidden,
+                9 if summary.readiness.maximum_personnel == 0 => *visibility = Visibility::Hidden,
+                _ => {}
             }
         } else {
             let r = control_rect(*widget, l);
@@ -1280,7 +1498,16 @@ fn update_browser(
                     | Widget::Next
             );
             if interactive {
-                node.padding = UiRect::axes(px(5), px(3));
+                node.padding = UiRect::axes(px(6), px(3));
+                node.border = if selected_control {
+                    UiRect::bottom(px(2.))
+                } else {
+                    UiRect::default()
+                };
+                if selected_control {
+                    *border = BorderColor::all(theme.accent);
+                }
+                node.border_radius = BorderRadius::all(px(theme.corner));
                 background.0 = theme.button_color(
                     if hovered && mouse.pressed(MouseButton::Left) {
                         Interaction::Pressed
@@ -1296,7 +1523,9 @@ fn update_browser(
             match widget {
                 Widget::Title => {
                     label = "Order of Battle".into();
-                    background.0 = theme.title_background;
+                    node.border = UiRect::left(px(3.));
+                    node.padding = UiRect::left(px(6.));
+                    *border = BorderColor::all(theme.accent);
                 }
                 Widget::Hide => label = "Hide".into(),
                 Widget::Scope => {
@@ -1318,7 +1547,8 @@ fn update_browser(
                 Widget::Widen => label = "+".into(),
                 Widget::Search => {
                     label = if state.search.is_empty() {
-                        "Search names...".into()
+                        tint = theme.muted;
+                        "Search formations and units…".into()
                     } else {
                         format!(
                             "{}{}",
@@ -1330,28 +1560,29 @@ fn update_browser(
                             }
                         )
                     };
+                    background.0 = theme.title_background;
                     node.border = UiRect::all(px(1));
                     if state.focus == Focus::Search {
                         *border = BorderColor::all(theme.focus);
                     }
                 }
                 Widget::All => label = "All".into(),
-                Widget::Combat => label = "In combat".into(),
+                Widget::Combat => label = "Combat".into(),
                 Widget::Reserve => label = "Reserve".into(),
                 Widget::Attention => label = "Attention".into(),
                 Widget::Follow => {
                     label = if state.follow_selection {
-                        "Follow: on"
+                        "Following"
                     } else {
-                        "Follow: off"
+                        "Follow off"
                     }
                     .into()
                 }
                 Widget::Notice => {
                     label = if state.revealed.is_some() {
-                        "Clear reveal override".into()
+                        "Clear reveal".into()
                     } else if state.selection_hidden {
-                        "Reveal selected (hidden)".into()
+                        "Reveal hidden selection".into()
                     } else {
                         "Reveal selected".into()
                     }
@@ -1374,7 +1605,7 @@ fn update_browser(
                 Widget::Next => label = ">".into(),
                 Widget::Position => {
                     label = format!(
-                        "{}-{} / {} rows",
+                        "{}–{}  /  {}",
                         if cache.rows.is_empty() {
                             0
                         } else {
@@ -1414,12 +1645,16 @@ fn update_browser(
         if let Some(mut text) = text
             && **text != label
         {
+            if *widget == Widget::Tooltip {
+                settle_tooltip = true;
+            }
             **text = label;
         }
         if let Some(mut color) = color {
             color.0 = tint;
         }
     }
+    cache.settle_tooltip = settle_tooltip;
 }
 fn row_part(widget: Widget) -> Option<(usize, u8)> {
     match widget {
@@ -1430,6 +1665,9 @@ fn row_part(widget: Widget) -> Option<(usize, u8)> {
         Widget::Count(i) => Some((i, 4)),
         Widget::Condition(i) => Some((i, 5)),
         Widget::Badge(i) => Some((i, 6)),
+        Widget::Officer(i) => Some((i, 7)),
+        Widget::Guide(i) => Some((i, 8)),
+        Widget::Track(i) => Some((i, 9)),
         _ => None,
     }
 }
@@ -1481,7 +1719,7 @@ fn tooltip(
                 String::new()
             };
             return Some(format!(
-                "{full_name}\n{} | {}\n{}\nController: {}\nReserve owner: {}\n{} | {}\nDestination: {destination}\n{}{supported}\nM = protected player orders; C = retained commitment.\nNo commitment does not imply availability. Click to inspect.",
+                "{full_name}\n{}   ·   {}\n{}\nController    {}\nReserve owner    {}\n{}   ·   {}\nDestination    {destination}\n{}{supported}\nM  Protected orders    C  Retained commitment",
                 duty.role.label(),
                 duty.execution.label(),
                 s.condition(),
@@ -1501,13 +1739,13 @@ fn tooltip(
             ));
         }
         return Some(format!(
-            "{}\n{} | {}\nFull effective roster: {} unique battalions. HQs excluded.\nSTR: current / maximum personnel of surviving battalions.\nORG: maximum-strength-weighted organisation ratios.\nEngaged {} | moving {} | blocked {} | routed {} | defeated {}\nStationary {} | manual/protected {}\nReserves: uncommitted {} / committed {}\nReserve ownership: direct {} / descendant {} / higher or other {}\nCounts cover the full roster, including filtered-out units.\nStationary or uncommitted does not imply availability.\nClick selects only. Chevron expands. Arrows / Enter browse.",
+            "{}\n{}   ·   {}\n{} effective battalions  ·  HQs excluded\nEngaged {}   Moving {}   Blocked {}   Routed {}   Defeated {}\nStationary {}   Protected {}\nReserves    {} uncommitted   {} committed\nOwners    {} direct   {} subordinate   {} other\nCtrl-click to add or remove   ·   + to expand",
             full_name,
             s.condition(),
             if row.context {
-                "Context ancestor of a match"
+                "Parent of match"
             } else {
-                "Effective command tree"
+                "Full roster"
             },
             s.battalions,
             s.readiness.engaged_count,
@@ -1526,25 +1764,32 @@ fn tooltip(
     }
     let p = local?;
     if in_rect(p, control_rect(Widget::Locate, l)) {
-        return Some(if locate { "Centre on the existing unit or authoritative command host. Browsing never moves the camera." } else { "No on-map HQ/command host or unit is available for this selection." }.into());
+        return Some(
+            if locate {
+                "Centre the map on the selected unit or its command HQ."
+            } else {
+                "No on-map HQ/command host or unit is available for this selection."
+            }
+            .into(),
+        );
     }
     if in_rect(p, control_rect(Widget::Scope, l)) {
-        return Some("Viewing scope: click to cycle Side A, Side B and inspectable sides (debug). Existing visibility restrictions still apply. Browsing never changes command authority.".into());
+        return Some("Cycle Side A, Side B and all visible sides. Command authority stays with the controlled country.".into());
     }
     if in_rect(p, control_rect(Widget::Search, l)) {
-        return Some("Search full names. Backspace edits; Ctrl+Backspace clears. Tab enters the tree; arrows navigate, Enter selects. Escape releases keyboard focus.".into());
+        return Some("Search by full name. Ctrl+Backspace clears the search.\nTab enters the tree. Arrows navigate, Enter selects, Escape releases focus.".into());
     }
     if in_rect(p, control_rect(Widget::Attention, l)) {
         return Some("Existing blocked movement, routed/defeated battalions or critical frontage gaps. Holding alone is not a warning. Counts describe the full roster.".into());
     }
     if in_rect(p, control_rect(Widget::Follow, l)) {
-        return Some("Follow Selection reveals current command ancestry and changes the viewed side when necessary. It preserves search, filters, other expanded branches and command authority. It never moves the camera.".into());
+        return Some("Follow the selected command through the tree. Search, filters and map position stay unchanged.".into());
     }
     if in_rect(p, control_rect(Widget::Notice, l)) {
-        return Some("Reveal Selected opens its actual command ancestry and scrolls to its row. If search or filters hide it, a temporary reveal override keeps those settings intact. Click again to clear the override.".into());
+        return Some("Reveal the selected entry and its superiors even when filtered out. Click again to restore the filter.".into());
     }
     if in_rect(p, control_rect(Widget::Reserve, l)) {
-        return Some("Battalions with retained reserve identity, including staging, arrived, committed and manually protected reserves. Ancestors provide context. Physical HQs are excluded; full roster totals do not change with filters.".into());
+        return Some("Show reserve battalions and their superiors, including committed and protected reserves. Physical HQs are excluded.".into());
     }
     None
 }

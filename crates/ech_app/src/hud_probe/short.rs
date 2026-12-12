@@ -135,7 +135,8 @@ fn click(world: &mut World, entity: Entity) {
     next(world);
 }
 fn click_label(world: &mut World, label: &str) {
-    let button = rendered_button(world, label).expect("visible ordinary action");
+    let button =
+        rendered_button(world, label).unwrap_or_else(|| panic!("Missing rendered action {label}"));
     click(world, button);
 }
 fn scroll_point(world: &mut World, title: &str) -> Vec2 {
@@ -213,8 +214,8 @@ fn entries(world: &mut World) -> Vec<Entity> {
         .iter(world)
         .filter_map(|(text, parent)| {
             let entity = parent.parent();
-            (text.as_str().contains(" | tick ") && world.get::<Button>(entity).is_some()).then(
-                || {
+            (text.as_str().contains("    ·    Tick ") && world.get::<Button>(entity).is_some())
+                .then(|| {
                     (
                         entity,
                         world
@@ -224,8 +225,7 @@ fn entries(world: &mut World) -> Vec<Entity> {
                             .translation
                             .y,
                     )
-                },
-            )
+                })
         })
         .collect::<Vec<_>>();
     entries.sort_by(|a, b| a.1.total_cmp(&b.1));
@@ -242,6 +242,8 @@ fn route(world: &mut World) {
             return;
         }
         for mut window in world.query::<&mut Window>().iter_mut(world) {
+            window.resizable = false;
+            window.resolution.set_scale_factor_override(Some(1.));
             window.resolution.set(1280., 720.);
         }
         world
@@ -278,7 +280,7 @@ fn route(world: &mut World) {
                 world
                     .query::<&Text>()
                     .iter(world)
-                    .any(|text| text.as_str().starts_with("Name: HUD UI2_")),
+                    .any(|text| text.as_str() == "HUD UI2_"),
                 "normal text handler produced the named draft"
             );
             capture(world, "01-ui2-named-save-dialog");
@@ -301,7 +303,19 @@ fn route(world: &mut World) {
                     .resource::<crate::save_load::SaveLoad>()
                     .blocks_gameplay()
             );
-            click_label(world, "Return to Menu [Esc]");
+            if age == 25 && rendered_button(world, "Return to Menu [Esc]").is_none() {
+                let point = world
+                    .resource::<crate::hud::HudLayout>()
+                    .rect(crate::hud::HudPanel::Menu)
+                    .unwrap()
+                    .center()
+                    * world.resource::<UiScale>().0;
+                world.resource_mut::<Short>().wheel = Some((point, -3.));
+                return;
+            }
+            if age >= 40 {
+                click_label(world, "Return to Menu [Esc]");
+            }
         }
         7 => {
             assert!(crate::session::menu_visible(world));

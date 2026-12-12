@@ -66,6 +66,7 @@ pub(super) fn record(
     latest: &mut Option<Receipt>,
     command: &C,
     admission: Result<&R, &CommandAuthorityRejection>,
+    state: &ech_sim::GameState,
 ) {
     let halt = matches!(command, C::ClearMovementPlan { .. });
     let mut receipt = Receipt {
@@ -128,7 +129,11 @@ pub(super) fn record(
                     ..
                 }) => {
                     receipt.subject = format!(
-                        "Corps {corps_id} created with {} direct commands",
+                        "{} created with {} direct commands",
+                        state
+                            .oob()
+                            .formation(*corps_id)
+                            .map_or("Corps", |f| f.technical_label()),
                         direct_subordinates.len()
                     );
                 }
@@ -138,7 +143,11 @@ pub(super) fn record(
                     created_corps,
                 }) => {
                     receipt.subject = format!(
-                        "Army {army} formed with {} Corps ({} new)",
+                        "{} formed with {} Corps ({} new)",
+                        state
+                            .oob()
+                            .formation(*army)
+                            .map_or("Army", |f| f.technical_label()),
                         corps.len(),
                         created_corps.len()
                     );
@@ -441,6 +450,7 @@ mod tests {
                 append: false,
             },
             Ok(&admission),
+            crate::simulation::SimulationResource::provisional().state(),
         );
         let mut feedback = ContextualOrderFeedback::default();
         receipt.unwrap().publish(&mut feedback, SimTick::ZERO, None);
@@ -465,6 +475,7 @@ mod tests {
             &mut receipt,
             &C::ClearMovementPlan { unit_id: idle },
             Ok(&R::NoMovementPlan(idle)),
+            crate::simulation::SimulationResource::provisional().state(),
         );
         record(
             &mut receipt,
@@ -474,6 +485,7 @@ mod tests {
                 coordinate: MicroHexCoord::new(0, -3),
                 revision: 1,
             }),
+            crate::simulation::SimulationResource::provisional().state(),
         );
         let mut feedback = ContextualOrderFeedback::default();
         receipt.unwrap().publish(&mut feedback, SimTick::ZERO, None);

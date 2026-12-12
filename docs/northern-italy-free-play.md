@@ -10,7 +10,7 @@ details** control shows the map, rules and saved scenario ID.
 
 ## Starting forces
 
-The upper-right counters follow the country selected in the Country panel.
+The [command room](operational-command-room-v2.md) counters follow the country selected in the Country panel.
 Hover or keyboard-focus Manpower to see raw manpower and each trained reserve.
 Deployed shows actual staffing, establishment and vacancies. The Supply counter
 shows national points distributed between observed supply cycles. Both factory
@@ -70,7 +70,7 @@ conflicts before retrying.
 ### Give orders
 
 Choose **Draw front** on the selected command. Trace connected friendly
-boundary edges and confirm. **Orders** returns to the existing front. Use its
+boundary edges and confirm. **View front** returns to the existing front. Use its
 contextual controls for defence, fallback, an offensive line or a supported
 **Hold** or **Capture and Hold** objective. The Army delegates its frontage to
 Corps. Select a Corps to see its sector and use the existing Coverage display

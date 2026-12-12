@@ -118,7 +118,7 @@ impl Tree {
 
 pub(super) fn short_name(state: &GameState, id: FormationId) -> String {
     state.oob().formation(id).map_or_else(
-        || id.to_string(),
+        || "Unavailable".into(),
         |record| {
             record
                 .technical_label()
@@ -149,6 +149,7 @@ pub(super) struct Facts {
     commander: Option<ech_sim::OfficerId>,
     personnel: Option<ech_sim::PersonnelSummary>,
     supply: u64,
+    hq_off_map: bool,
     status: &'static str,
 }
 
@@ -158,6 +159,11 @@ impl Facts {
             commander: state.commander_for_formation(id).map(|o| o.id),
             personnel: state.formation_personnel_summary(id),
             supply: state.supply_revision(),
+            hq_off_map: state
+                .oob()
+                .formation(id)
+                .and_then(|f| f.hq_unit())
+                .is_some_and(|hq| state.unit(hq).is_none_or(|u| !u.is_on_map())),
             status: operation_status(state, id),
         }
     }
@@ -176,7 +182,21 @@ impl Branch {
             .collect()
     }
 
-    pub(super) fn text(&self, state: &GameState, id: FormationId, facts: &Facts) -> String {
+    pub(super) fn title(&self, state: &GameState, id: FormationId) -> String {
+        let name = short_name(state, id);
+        if self.parent.is_none()
+            && state
+                .oob()
+                .formation(id)
+                .is_some_and(|r| r.kind() == FormationKind::ArmyCorps)
+        {
+            format!("Ind.  {}", fit(&name, 15))
+        } else {
+            fit(&name, 20)
+        }
+    }
+
+    pub(super) fn view(&self, state: &GameState, id: FormationId, facts: &Facts) -> CardView {
         let members = self.present(state);
         let leader = state.commander_for_formation(id).map_or_else(
             || {
@@ -188,22 +208,31 @@ impl Branch {
             },
             |officer| officer.name.as_str(),
         );
-        let condition =
-            crate::personnel_ui::formation_summary(state, id, &members).replace("  ", " ");
-        let status = facts.status;
-        format!(
-            "{}\n{}\n{} sub  {} Bn  {status}\n{condition}",
-            fit(&short_name(state, id), 21),
-            fit(leader, 21),
-            self.children.len(),
-            members.len()
-        )
+        let condition = crate::personnel_ui::formation_summary(state, id, &members);
+        let status = if facts.hq_off_map {
+            "HQ off map"
+        } else {
+            facts.status
+        };
+        CardView {
+            commander: fit(leader, 22),
+            count: format!("{} sub  ·  {} Bn", self.children.len(), members.len()),
+            status,
+            condition,
+        }
     }
+}
+
+pub(super) struct CardView {
+    pub(super) commander: String,
+    pub(super) count: String,
+    pub(super) status: &'static str,
+    pub(super) condition: crate::personnel_ui::CommandCondition,
 }
 
 /// Use indexed, committed orders. A parent Army delegates execution, so its
 /// frontage does not imply an independently executing Army participant list.
-fn operation_status(state: &GameState, id: FormationId) -> &'static str {
+pub(crate) fn operation_status(state: &GameState, id: FormationId) -> &'static str {
     if let Some(front) = state.front_line_order_for_formation(id) {
         let source = front.id();
         if state

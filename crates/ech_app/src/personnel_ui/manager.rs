@@ -31,6 +31,8 @@ pub(super) enum Control {
     Locate,
     Confirm,
     Cancel,
+    NextChange,
+    PreviousChange,
 }
 
 #[derive(Component, Clone, Copy)]
@@ -39,13 +41,18 @@ enum Pane {
     Tree,
     Branch(usize),
     Review,
+    Change(usize),
 }
 
 #[derive(Clone, Copy)]
 pub(super) enum Caption {
     Selection,
     Reason,
-    Review,
+    ReviewTitle,
+    Scope,
+    Change(usize),
+    Staffing,
+    Impact,
     Position,
     Entry(usize),
     Branch(usize),
@@ -70,6 +77,7 @@ pub(super) struct Manager {
     pub(super) intent: Option<HierarchyAction>,
     pub(super) press: Option<Press>,
     pub(super) review: Option<review::Review>,
+    pub(super) review_page: usize,
     pub(super) assigning: bool,
     pub(super) anchor: Option<FormationId>,
     pub(super) branches: BTreeSet<FormationId>,
@@ -97,7 +105,7 @@ pub(crate) fn spawn_organisation_entry(
             Node {
                 position_type: PositionType::Absolute,
                 top: px(5.),
-                right: px(50.),
+                right: px(56.),
                 width: px(90.),
                 height: px(28.),
                 align_items: AlignItems::Center,
@@ -131,29 +139,7 @@ fn caption(body: &mut ChildSpawnerCommands, key: Caption, theme: &OperationalUiT
     label(body, LabelKind::Manage(key), theme);
 }
 
-fn title(body: &mut ChildSpawnerCommands, title: &str, theme: &OperationalUiTheme) {
-    body.spawn((
-        Text::new(title),
-        TextFont {
-            font_size: FontSize::Px(14.),
-            ..default()
-        },
-        TextColor(theme.accent),
-        Node {
-            flex_shrink: 0.,
-            padding: UiRect::axes(px(5.), px(3.)),
-            ..default()
-        },
-        BackgroundColor(theme.title_background),
-    ));
-}
-
-pub(super) fn pick(
-    body: &mut ChildSpawnerCommands,
-    key: Source,
-    caption: LabelKind,
-    theme: &OperationalUiTheme,
-) {
+pub(super) fn pick(body: &mut ChildSpawnerCommands, key: Source, theme: &OperationalUiTheme) {
     body.spawn((
         Button,
         Action::Manage(Control::Pick(key)),
@@ -164,12 +150,22 @@ pub(super) fn pick(
             flex_basis: px(0.),
             min_height: px(28.),
             padding: UiRect::all(px(5.)),
-            align_items: AlignItems::Center,
+            flex_direction: FlexDirection::Column,
+            row_gap: px(2.),
             ..default()
         },
         BackgroundColor(theme.button_normal),
     ))
-    .with_children(|p| label(p, caption, theme));
+    .with_children(|p| match key {
+        Source::Detach => label(p, LabelKind::Manage(Caption::Drop), theme),
+        Source::Tree(slot) => label(p, LabelKind::Manage(Caption::Entry(slot)), theme),
+        Source::Independent(slot) => {
+            use assignment::Field::{Availability, Forces, Leader, Name};
+            for field in [Name, Leader, Forces, Availability] {
+                label(p, LabelKind::Row(slot, field), theme);
+            }
+        }
+    });
 }
 
 #[derive(Component)]
@@ -271,16 +267,40 @@ pub(super) fn setup(body: &mut ChildSpawnerCommands, theme: &OperationalUiTheme)
         BackgroundColor(theme.row_alternate),
     ))
     .with_children(|review| {
-        title(review, "REVIEW COMMAND", theme);
+        caption(review, Caption::ReviewTitle, theme);
         controls(
             review,
             theme,
             &[(M(Confirm), "Confirm"), (M(Cancel), "Cancel")],
         );
-        caption(review, Caption::Review, theme);
+        caption(review, Caption::Scope, theme);
+        for slot in 0..PAGE_SIZE {
+            review
+                .spawn((
+                    Pane::Change(slot),
+                    Node {
+                        padding: UiRect::axes(px(12.), px(7.)),
+                        border: UiRect::left(px(3.)),
+                        ..column()
+                    },
+                    BackgroundColor(theme.surface),
+                    BorderColor::all(theme.accent),
+                ))
+                .with_children(|p| caption(p, Caption::Change(slot), theme));
+        }
+        controls(
+            review,
+            theme,
+            &[
+                (M(PreviousChange), "Previous changes"),
+                (M(NextChange), "Next changes"),
+            ],
+        );
+        caption(review, Caption::Staffing, theme);
+        caption(review, Caption::Impact, theme);
     });
     body.spawn((Pane::Main, column())).with_children(|main| {
-        title(main, "COMMAND ORGANISATION", theme);
+        crate::ui_theme::widgets::heading(main, "Command organisation", theme);
         controls(
             main,
             theme,
@@ -334,7 +354,7 @@ pub(super) fn setup(body: &mut ChildSpawnerCommands, theme: &OperationalUiTheme)
                     },
                 ))
                 .with_children(|tree| {
-                    title(tree, "OPERATIONAL HIERARCHY", theme);
+                    crate::ui_theme::widgets::heading(tree, "Operational hierarchy", theme);
                     caption(tree, Caption::Position, theme);
                     controls(tree, theme, &[(M(Earlier), "Previous"), (M(Later), "Next")]);
                     for slot in 0..TREE_PAGE {
@@ -360,12 +380,7 @@ pub(super) fn setup(body: &mut ChildSpawnerCommands, theme: &OperationalUiTheme)
                                 BackgroundColor(theme.button_normal),
                             ))
                             .with_children(|p| caption(p, Caption::Branch(slot), theme));
-                            pick(
-                                row,
-                                Source::Tree(slot),
-                                LabelKind::Manage(Caption::Entry(slot)),
-                                theme,
-                            );
+                            pick(row, Source::Tree(slot), theme);
                         });
                     }
                 });
@@ -476,52 +491,80 @@ pub(super) fn refresh(world: &mut World, owner: CountryId) {
     ui.displayed = None;
 }
 
+/// Current/maximum on-map battalion totals used by both the organisation
+/// list and the shelf. A missing denominator stays unavailable.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct CommandCondition {
+    pub(crate) strength: Option<f32>,
+    pub(crate) organisation: Option<f32>,
+    pub(crate) staffing: bool,
+    pub(crate) stock: bool,
+}
+
+impl CommandCondition {
+    pub(crate) fn warnings(self) -> &'static str {
+        match (self.staffing, self.stock) {
+            (true, true) => "!P  !S",
+            (true, false) => "!P",
+            (false, true) => "!S",
+            (false, false) => "",
+        }
+    }
+
+    pub(crate) fn percent(ratio: Option<f32>) -> String {
+        ratio.map_or_else(
+            || "–".into(),
+            |value| format!("{}%", (value * 10_000.).round() as u32 / 100),
+        )
+    }
+
+    pub(super) fn summary(self) -> String {
+        format!(
+            "STR {}    ORG {}  {}",
+            Self::percent(self.strength),
+            Self::percent(self.organisation),
+            self.warnings()
+        )
+    }
+}
+
 pub(crate) fn formation_summary(
     state: &GameState,
     id: FormationId,
     battalions: &[UnitId],
-) -> String {
-    let (mut strength, mut max_strength, mut org, mut max_org) = (0_u64, 0_u64, 0_u64, 0_u64);
-    for unit in battalions
-        .iter()
-        .filter_map(|id| state.unit(*id))
-        .filter(|u| u.is_on_map() && u.role() == ech_sim::UnitRole::Battalion)
-    {
-        strength += u64::from(unit.strength().value());
-        max_strength += u64::from(unit.maximum_strength().value());
-        org += u64::from(unit.organisation().value());
-        max_org += u64::from(unit.maximum_organisation().value());
+) -> CommandCondition {
+    // Use the OOB and inspector weighting for heterogeneous battalions.
+    // Both the command shelf and this panel omit HQs and off-map reserves.
+    let mut present = battalions.iter().copied().filter(|unit| {
+        state
+            .unit(*unit)
+            .is_some_and(|u| u.is_on_map() && u.role() == ech_sim::UnitRole::Battalion)
+    });
+    let readiness = crate::readiness::derive_readiness(state, present.clone());
+    let has_org = present.any(|unit| {
+        state
+            .unit(unit)
+            .is_some_and(|u| u.maximum_organisation().value() > 0)
+    });
+    CommandCondition {
+        strength: (readiness.maximum_personnel > 0)
+            .then_some(f32::from(readiness.personnel_strength_bps) / 10000.),
+        organisation: has_org.then_some(f32::from(readiness.organisation_bps) / 10000.),
+        staffing: state.formation_personnel_summary(id).is_some_and(|p| {
+            p.actual.regular < p.authorised.regular
+                || p.actual.ncos < p.authorised.ncos
+                || p.actual.officers < p.authorised.officers
+        }),
+        stock: battalions
+            .iter()
+            .copied()
+            .chain(state.oob().formation(id).and_then(|f| f.hq_unit()))
+            .any(|unit| {
+                state
+                    .unit_supply_status(unit)
+                    .is_some_and(|s| s.stock < s.capacity)
+            }),
     }
-    let percent = |n: u64, max: u64| {
-        (n * 100)
-            .checked_div(max)
-            .map_or_else(|| "–".into(), |n| format!("{n}%"))
-    };
-    let mut s = format!(
-        "STR {}  ORG {}",
-        percent(strength, max_strength),
-        percent(org, max_org)
-    );
-    if state.formation_personnel_summary(id).is_some_and(|p| {
-        p.actual.regular < p.authorised.regular
-            || p.actual.ncos < p.authorised.ncos
-            || p.actual.officers < p.authorised.officers
-    }) {
-        s.push_str("  !P");
-    }
-    if battalions
-        .iter()
-        .copied()
-        .chain(state.oob().formation(id).and_then(|f| f.hq_unit()))
-        .any(|unit| {
-            state
-                .unit_supply_status(unit)
-                .is_some_and(|s| s.stock < s.capacity)
-        })
-    {
-        s.push_str("  !S");
-    }
-    s
 }
 
 fn eligible(state: &GameState, id: FormationId, intent: HierarchyAction) -> bool {
@@ -621,18 +664,34 @@ pub(super) fn describe(
             let focus = if ui.manager.intent.is_some() {
                 intent
             } else {
-                "Click selects · Ctrl toggles · Shift selects a range"
+                "Ctrl toggles   ·   Shift selects a range"
             };
             format!(
                 "{focus}\n{} selected  |  !P staffing short  ·  !S low stock",
                 ui.marked.len()
             )
         }
-        Caption::Review => ui
-            .manager
-            .review
-            .as_ref()
-            .map_or_else(String::new, |r| r.description.clone()),
+        Caption::ReviewTitle
+        | Caption::Scope
+        | Caption::Change(_)
+        | Caption::Staffing
+        | Caption::Impact => {
+            let Some(review) = ui.manager.review.as_ref() else {
+                return String::new();
+            };
+            let view = &review.description;
+            match key {
+                Caption::ReviewTitle => view.title.clone(),
+                Caption::Scope => view.scope.clone(),
+                Caption::Change(slot) => view
+                    .lines
+                    .get(ui.manager.review_page * PAGE_SIZE + slot)
+                    .cloned()
+                    .unwrap_or_default(),
+                Caption::Staffing => view.staffing.clone(),
+                _ => view.impact.clone(),
+            }
+        }
         Caption::Position => format!(
             "{} commands shown · Page {} / {}\nExpand with + or drag a command to its superior.",
             ui.manager.tree.len(),
@@ -661,23 +720,36 @@ pub(super) fn describe(
                 return String::new();
             };
             let mark = crate::units::formation_echelon_marker(record.kind()).unwrap_or("Grp");
-            let op = state
-                .oob()
-                .effective_parent(id, state.clock().elapsed())
-                .map_or("Independent", |f| f.technical_label());
-            let organic = state
-                .oob()
-                .administrative_parent(id)
-                .map_or("None", |f| f.technical_label());
-            let details = destination(ui, state, owner, Some(id))
-                .unwrap_or_else(|| format!("Reports to {op}  ·  Organic {organic}"));
+            let details = destination(ui, state, owner, Some(id)).unwrap_or_else(|| {
+                let op = state.oob().effective_parent(id, state.clock().elapsed());
+                let organic = state.oob().administrative_parent(id);
+                match (op, organic) {
+                    (None, None) => "Independent command".into(),
+                    (None, Some(parent)) => {
+                        format!("Independent  ·  Organic to {}", parent.technical_label())
+                    }
+                    (Some(parent), None) => format!(
+                        "Reports to {}  ·  No organic parent",
+                        parent.technical_label()
+                    ),
+                    (Some(parent), Some(home)) if parent.id() == home.id() => {
+                        format!("Organic to {}", parent.technical_label())
+                    }
+                    (Some(parent), Some(home)) => format!(
+                        "Reports to {}  ·  Organic to {}",
+                        parent.technical_label(),
+                        home.technical_label()
+                    ),
+                }
+            });
             let retained = if state.formation_kept_independent(id) {
                 "  ·  Kept independent"
             } else {
                 ""
             };
             format!(
-                "{}{}   {}{retained}\n{details}",
+                "{}{}{}   {}{retained}\n{details}",
+                if ui.marked.contains(&id) { "> " } else { "" },
                 "    ".repeat(depth.min(6)),
                 mark,
                 name(id)
@@ -924,6 +996,19 @@ pub(super) fn handle(world: &mut World, action: Control) {
     match action {
         Open => open_organisation(world, None),
         Confirm => confirm_review(world),
+        PreviousChange | NextChange => {
+            let mut ui = world.resource_mut::<PersonnelUi>();
+            let page = ui.manager.review_page;
+            if let Some(review) = &ui.manager.review {
+                let last = review.description.lines.len().saturating_sub(1) / PAGE_SIZE;
+                ui.manager.review_page = if action == PreviousChange {
+                    page.saturating_sub(1)
+                } else {
+                    page.saturating_add(1).min(last)
+                };
+            }
+            scroll_top(world);
+        }
         Cancel | CancelAssign => {
             cancel(world);
         }
@@ -985,6 +1070,12 @@ pub(super) fn handle(world: &mut World, action: Control) {
 pub(super) fn apply(world: &mut World) {
     let ui = world.resource::<PersonnelUi>();
     let reviewing = ui.manager.review.is_some();
+    let review_count = ui
+        .manager
+        .review
+        .as_ref()
+        .map_or(0, |r| r.description.lines.len());
+    let review_page = ui.manager.review_page;
     let expanded = ui.manager.expanded;
     let page = ui.manager.page;
     let rows = ui.manager.tree.len();
@@ -1044,6 +1135,7 @@ pub(super) fn apply(world: &mut World) {
         let visible = match pane {
             Pane::Main => !reviewing,
             Pane::Review => reviewing,
+            Pane::Change(slot) => review_page * PAGE_SIZE + slot < review_count,
             Pane::Tree => expanded,
             Pane::Branch(slot) => page * TREE_PAGE + slot < rows,
         };
@@ -1061,7 +1153,9 @@ pub(super) fn apply(world: &mut World) {
             continue;
         };
         use Control::*;
-        node.display = if matches!(control, Expand) && expanded
+        node.display = if matches!(control, PreviousChange | NextChange)
+            && review_count <= PAGE_SIZE
+            || matches!(control, Expand) && expanded
             || matches!(control, Compact) && !expanded
             || matches!(control, CancelAssign) && !assigning
             || matches!(control, Assign) && assigning
@@ -1076,6 +1170,8 @@ pub(super) fn apply(world: &mut World) {
             Branch(slot) => branches.get(*slot).copied().unwrap_or(false),
             Inspect | Locate | Assign => has_selection,
             Confirm => reviewing,
+            PreviousChange => review_page > 0,
+            NextChange => (review_page + 1) * PAGE_SIZE < review_count,
             Create(HierarchyAction::CreateCorps) => corps.is_ok(),
             Create(HierarchyAction::FormArmy) => army.is_ok(),
             _ => true,
@@ -1096,10 +1192,10 @@ pub(super) fn row_color(
     {
         let valid = target(sim.state(), owner, &ids, parent).is_ok();
         return match (valid, interaction == Interaction::None) {
-            (true, true) => Color::srgb(0.11, 0.34, 0.25),
-            (true, false) => Color::srgb(0.14, 0.48, 0.33),
-            (false, true) => Color::srgb(0.29, 0.16, 0.17),
-            (false, false) => Color::srgb(0.45, 0.22, 0.2),
+            (true, true) => theme.panel_background.mix(&theme.ready, 0.25),
+            (true, false) => theme.panel_background.mix(&theme.ready, 0.4),
+            (false, true) => theme.panel_background.mix(&theme.critical, 0.17),
+            (false, false) => theme.panel_background.mix(&theme.critical, 0.28),
         };
     }
     theme.button_color(

@@ -1,0 +1,730 @@
+//! Read-only selected command/physical unit model. All ratios have explicit
+//! denominators. Supply is aggregated over distinct physical consumers.
+use super::*;
+use ech_sim::{GameState, PersonnelCounts, SupplyAccessReason};
+
+#[derive(Clone, Copy, Default, Debug, Eq, PartialEq)]
+pub(in crate::operational_ui) struct Stocks {
+    pub(in crate::operational_ui) stock: u64,
+    pub(in crate::operational_ui) capacity: u64,
+    units: usize,
+    connected: usize,
+    pending: usize,
+    demand: u64,
+    refill: u64,
+    consumed: u64,
+}
+
+impl Stocks {
+    pub(in crate::operational_ui) fn read(
+        state: &GameState,
+        physical: impl Iterator<Item = UnitId>,
+    ) -> Option<Self> {
+        state.supply_config()?;
+        let mut totals = Self::default();
+        for unit in physical {
+            if !state.unit(unit).is_some_and(ech_sim::Unit::is_on_map) {
+                continue;
+            }
+            let status = state.unit_supply_status(unit)?;
+            totals.units += 1;
+            totals.stock += u64::from(status.stock);
+            totals.capacity += u64::from(status.capacity);
+            totals.demand += u64::from(status.demand_per_cycle);
+            totals.refill += u64::from(status.last_refill);
+            totals.consumed += u64::from(status.last_consumed);
+            totals.connected += usize::from(status.reason == SupplyAccessReason::Connected);
+            totals.pending += usize::from(status.reason == SupplyAccessReason::Pending);
+        }
+        (totals.units > 0).then_some(totals)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Sheet {
+    pub(super) title: String,
+    pub(super) heading: String,
+    pub(super) leader: String,
+    pub(super) brief: String,
+    pub(super) readings: [Option<u16>; 3],
+    pub(super) action: Option<&'static str>,
+    pub(super) rows: Vec<(&'static str, String)>,
+}
+
+impl Sheet {
+    fn row(&mut self, label: &'static str, value: impl Into<String>) {
+        self.rows.push((label, value.into()));
+    }
+
+    fn personnel(&mut self, staff: Option<(PersonnelCounts, PersonnelCounts, usize)>) {
+        let Some((actual, authorised, containers)) = staff else {
+            self.row("Personnel", "Staffing records unavailable");
+            return;
+        };
+        let shortage = actual.deficit(authorised);
+        for (name, current, total, missing) in [
+            (
+                "Regulars",
+                actual.regular,
+                authorised.regular,
+                shortage.regular,
+            ),
+            ("NCOs", actual.ncos, authorised.ncos, shortage.ncos),
+            (
+                "Officers",
+                actual.officers,
+                authorised.officers,
+                shortage.officers,
+            ),
+        ] {
+            let state = if missing == 0 {
+                "Fully staffed".to_owned()
+            } else {
+                format!("Short by {missing}")
+            };
+            self.row(
+                name,
+                format!("{current} actual  /  {total} authorised\n{state}"),
+            );
+        }
+        self.row(
+            "Accounting",
+            format!("{containers} physical personnel records. Each HQ counts once."),
+        );
+    }
+
+    fn logistics(
+        &mut self,
+        state: &GameState,
+        supply: Option<Stocks>,
+        owner: Option<ech_sim::CountryId>,
+    ) {
+        if let Some(supply) = supply {
+            self.row(
+                "Stock held",
+                format!(
+                    "{} / {} across {} units",
+                    supply.stock, supply.capacity, supply.units
+                ),
+            );
+            self.row(
+                "Connection",
+                format!(
+                    "{} connected  ·  {} pending\n{} without access",
+                    supply.connected,
+                    supply.pending,
+                    supply.units - supply.connected - supply.pending
+                ),
+            );
+            self.row("Demand", format!("{} per supply cycle", supply.demand));
+            if state.supply_state().completed_cycles() == 0 {
+                self.row("Distribution", "First delivery pending");
+            } else {
+                self.row(
+                    "Last cycle",
+                    format!("{} received  ·  {} used", supply.refill, supply.consumed),
+                );
+            }
+        } else {
+            self.row("Stock held", "Unit stock unavailable");
+        }
+        if state.national_supply_enabled() {
+            if let Some(country) = owner.and_then(|owner| state.country(owner)) {
+                self.row(
+                    "National reserve",
+                    format!("{} points", country.national_supply),
+                );
+                self.row(
+                    "National delivery",
+                    format!("{} issued since the start", country.delivered_supply()),
+                );
+            } else {
+                self.row("National reserve", "Outside your account");
+            }
+        } else {
+            self.row("National reserve", "National funding unavailable");
+        }
+    }
+
+    pub(super) fn formation(
+        sim: &SimulationResource,
+        summary: &FormationSummary,
+        tab: Page,
+        front_action: bool,
+    ) -> Option<Self> {
+        let state = sim.state();
+        let id = summary.formation;
+        let record = state.oob().formation(id)?;
+        let owned = sim.can_command_faction(record.faction());
+        let account = sim
+            .strategic_country()
+            .filter(|owner| state.command_formation_country(id) == Some(*owner));
+        let marker = crate::units::formation_echelon_marker(record.kind()).unwrap_or("Group");
+        let leader = if !owned {
+            "Outside your command".to_owned()
+        } else if let Some(commander) = state.commander_for_formation(id) {
+            format!("{} {}", commander.rank.label(), commander.name)
+        } else if state.named_commanders_enabled() {
+            "Commander vacant".to_owned()
+        } else {
+            "Commander unavailable".to_owned()
+        };
+        let supply = owned.then_some(summary.supply).flatten();
+        let mut result = Self {
+            title: summary.label.clone(),
+            heading: format!(
+                "{marker}   /   {} direct reports  ·  {} Bn",
+                summary.children.len(),
+                summary.effective_battalions
+            ),
+            leader,
+            readings: [
+                (summary.readiness.maximum_personnel > 0)
+                    .then_some(summary.readiness.personnel_strength_bps),
+                (summary.maximum_organisation > 0).then_some(summary.readiness.organisation_bps),
+                stock_fraction(supply),
+            ],
+            ..default()
+        };
+        if !owned {
+            return Some(result);
+        }
+        let line = state.front_line_order_for_formation(id);
+        let status = order_status(state, id);
+        if front_action
+            && !sim.encounter_finished()
+            && matches!(tab, Page::Overview | Page::Operations)
+        {
+            result.action = if line.is_some() {
+                Some("Inspect frontline")
+            } else if crate::frontline::formation_is_eligible(record) {
+                Some("Draw frontline")
+            } else {
+                None
+            };
+        }
+        match tab {
+            Page::Overview => {
+                let hq = summary.hq.map_or_else(
+                    || headquarters(state, summary, false),
+                    |(id, _, _)| format!("HQ · {}", hq_duty(state, id)),
+                );
+                result.brief = format!("{hq}   /   {status}");
+                if let Some((id, position, _)) = summary.hq {
+                    let location = format!("({}, {})", position.q(), position.r());
+                    let detail = if account.is_some()
+                        && let Some(staff) = state.unit_personnel_status(id)
+                    {
+                        format!(
+                            "{location}  ·  {} / {} staff",
+                            staff.actual.total(),
+                            staff.authorised.total()
+                        )
+                    } else {
+                        location
+                    };
+                    result.row("Headquarters", detail);
+                }
+                result.row(
+                    "Battalions",
+                    format!(
+                        "{} engaged  ·  {} moving\n{} idle  ·  {} blocked",
+                        summary.engaged_units,
+                        summary.moving_units,
+                        summary.idle_units,
+                        summary.blocked_units
+                    ),
+                );
+                if let Some(s) = supply {
+                    result.row(
+                        "Supply",
+                        if s.pending > 0 {
+                            format!("{} connected  ·  {} pending", s.connected, s.pending)
+                        } else {
+                            format!("{} / {} units connected", s.connected, s.units)
+                        },
+                    );
+                }
+                if let Some(bg) = state.battle_group_for_host(id) {
+                    result.row(
+                        "Battle group",
+                        format!("{}  ·  {} loans", bg.name, bg.loans.len()),
+                    );
+                }
+            }
+            Page::Operations => {
+                result.row("Orders", status);
+                if let Some(line) = line {
+                    result.rows.extend(delegated_rows(state, line.id()));
+                    if let Some(point) = state.objective_for_source(line.id()) {
+                        result.row(
+                            "Target",
+                            format!(
+                                "({}, {})  ·  {}",
+                                point.objective.target.q(),
+                                point.objective.target.r(),
+                                crate::frontline_objective::objective_status(state, point)
+                            ),
+                        );
+                    }
+                }
+                if let Some(s) = state.operational_summary(id) {
+                    result.row(
+                        "Power",
+                        format!("{} ready   /   {} total", s.ready_power, s.power),
+                    );
+                    if line.is_none_or(|order| state.army_delegation(order.id()).is_none()) {
+                        result.row(
+                            "Frontage",
+                            format!(
+                                "{} windows  ·  {} critical gaps",
+                                s.frontage, s.critical_gaps
+                            ),
+                        );
+                    }
+                }
+                result.row(
+                    "Battalions",
+                    format!(
+                        "{} idle  ·  {} engaged\n{} moving  ·  {} blocked",
+                        summary.idle_units,
+                        summary.engaged_units,
+                        summary.moving_units,
+                        summary.blocked_units
+                    ),
+                );
+                result.row(
+                    "Readiness",
+                    format!(
+                        "{} routed  ·  {} defeated",
+                        summary.readiness.routed_count, summary.readiness.defeated_count
+                    ),
+                );
+                if let Some(reserve) = state.reserve_formation(id) {
+                    result.row(
+                        "Reserve duty",
+                        format!(
+                            "{} of {} battalions committed",
+                            reserve.committed.len(),
+                            reserve.participants.len()
+                        ),
+                    );
+                }
+            }
+            Page::Personnel => result.personnel(
+                account
+                    .and_then(|_| state.formation_personnel_summary(id))
+                    .map(|s| (s.actual, s.authorised, s.containers)),
+            ),
+            Page::Logistics => result.logistics(state, supply, account),
+            Page::Command => {
+                result.row(
+                    "Headquarters",
+                    headquarters(state, summary, account.is_some()),
+                );
+                result.row(
+                    "Reports to",
+                    state
+                        .oob()
+                        .effective_parent(id, state.clock().elapsed())
+                        .map_or("Independent", ech_sim::FormationRecord::technical_label),
+                );
+                result.row(
+                    "Organic parent",
+                    summary
+                        .administrative_parent
+                        .as_deref()
+                        .unwrap_or("Independent"),
+                );
+                result.row(
+                    "Attached to",
+                    summary
+                        .operational_parent
+                        .as_deref()
+                        .unwrap_or("No override"),
+                );
+                result.row(
+                    "HQ host",
+                    summary.command_host.as_deref().unwrap_or("No host"),
+                );
+                result.row("Direct reports", brief(&summary.children));
+                result.row("Attached", brief(&summary.attached));
+                result.row("Detached", brief(&summary.detached));
+            }
+            Page::Advanced => {}
+        }
+        Some(result)
+    }
+
+    pub(super) fn unit(sim: &SimulationResource, id: UnitId, tab: Page) -> Option<Self> {
+        let state = sim.state();
+        let unit = state.unit(id)?;
+        let owned = sim.can_command_faction(unit.faction());
+        let account = sim
+            .strategic_country()
+            .filter(|owner| state.unit_country(id) == Some(*owner));
+        let supply = owned
+            .then(|| Stocks::read(state, std::iter::once(id)))
+            .flatten();
+        let grade = if unit.role() == ech_sim::UnitRole::Headquarters {
+            "Physical HQ"
+        } else {
+            "Battalion"
+        };
+        let country = state
+            .unit_country(id)
+            .and_then(|owner| state.country(owner))
+            .map_or("Country unavailable", |country| country.name.as_str());
+        let mut result = Self {
+            title: unit.technical_label().to_owned(),
+            heading: format!("{grade}   /   Side {}   ·   {country}", unit.faction()),
+            leader: if !unit.is_on_map() {
+                "Off map".into()
+            } else {
+                format!(
+                    "Position  ({}, {})",
+                    unit.position().q(),
+                    unit.position().r()
+                )
+            },
+            readings: [
+                (unit.maximum_strength().value() > 0).then(|| {
+                    ratio_basis_points(unit.strength().value(), unit.maximum_strength().value())
+                }),
+                (unit.maximum_organisation().value() > 0).then(|| {
+                    ratio_basis_points(
+                        unit.organisation().value(),
+                        unit.maximum_organisation().value(),
+                    )
+                }),
+                stock_fraction(supply),
+            ],
+            ..default()
+        };
+        if !owned {
+            return Some(result);
+        }
+        match tab {
+            Page::Command | Page::Operations => {
+                if let Some(duty) = state.unit_duty(id) {
+                    if tab == Page::Command {
+                        result.unit_command(state, id, &duty);
+                    } else {
+                        result.unit_orders(state, &duty);
+                    }
+                } else {
+                    result.row("Duty", "Unit assignment unavailable");
+                }
+            }
+            Page::Personnel => {
+                result.personnel(
+                    account
+                        .and_then(|_| state.unit_personnel_status(id))
+                        .map(|s| (s.actual, s.authorised, 1)),
+                );
+                if let Some(status) = account.and_then(|_| state.unit_personnel_status(id)) {
+                    result.row(
+                        "Replacements",
+                        if status.replacements_enabled {
+                            "Enabled"
+                        } else {
+                            "Disabled"
+                        },
+                    );
+                    result.row(
+                        "Losses",
+                        format!(
+                            "{} regulars  ·  {} NCOs  ·  {} officers",
+                            status.losses.regular, status.losses.ncos, status.losses.officers
+                        ),
+                    );
+                }
+            }
+            Page::Logistics => {
+                result.logistics(state, supply, account);
+                if let Some(stock) = state.unit_supply_status(id) {
+                    result.row("Access", stock.reason.label());
+                }
+            }
+            Page::Overview => {
+                if let Some(duty) = state.unit_duty(id) {
+                    result.row("Current duty", duty.role.label());
+                    result.row("Execution", duty.execution.label());
+                    result.row("Situation", duty.reason);
+                }
+                if let Some(status) = state.unit_supply_status(id) {
+                    result.row(
+                        "Supply",
+                        format!(
+                            "{} / {}  ·  {}",
+                            status.stock,
+                            status.capacity,
+                            status.reason.label()
+                        ),
+                    );
+                }
+            }
+            Page::Advanced => {}
+        }
+        Some(result)
+    }
+
+    fn unit_orders(&mut self, state: &GameState, duty: &ech_sim::UnitDuty) {
+        self.row("Role", duty.role.label());
+        self.row("Execution", duty.execution.label());
+        self.row(
+            "Destination",
+            duty.destination.map_or_else(
+                || "None assigned".into(),
+                |cell| format!("({}, {})", cell.q(), cell.r()),
+            ),
+        );
+        self.row("Situation", duty.reason.as_str());
+        self.row(
+            "Commitment",
+            if duty.committed {
+                "Committed to current task"
+            } else {
+                "No active commitment"
+            },
+        );
+        self.row(
+            "Player orders",
+            if duty.manual_protected {
+                "Protected"
+            } else {
+                "No override"
+            },
+        );
+        if duty.role == ech_sim::UnitDutyRole::Reserve {
+            self.row(
+                "Reserve owner",
+                unit_inspector::formation_label(state, duty.reserve_owner),
+            );
+            self.row(
+                "Reserve unit",
+                unit_inspector::formation_label(state, duty.reserve_formation),
+            );
+        }
+    }
+
+    fn unit_command(&mut self, state: &GameState, unit: UnitId, duty: &ech_sim::UnitDuty) {
+        let node = unit_inspector::represented_formation(state, unit);
+        let parent = node.and_then(|id| state.oob().administrative_parent(id));
+        let assignment = node.and_then(|id| {
+            state
+                .oob()
+                .active_operational_assignment(id, state.clock().elapsed())
+        });
+        let chain = unit_inspector::command_chain(state, unit);
+        self.row(
+            "Controller",
+            unit_inspector::formation_label(state, duty.controller),
+        );
+        self.row(
+            "Organic parent",
+            parent.map_or("Independent", ech_sim::FormationRecord::technical_label),
+        );
+        self.row(
+            "Attached to",
+            unit_inspector::formation_label(state, assignment.map(|a| a.operational_parent)),
+        );
+        if duty.role == ech_sim::UnitDutyRole::Headquarters {
+            let supported = duty
+                .headquarters_formations
+                .iter()
+                .map(|id| unit_inspector::formation_label(state, Some(*id)))
+                .collect::<Vec<_>>();
+            self.row("Supports", brief(&supported));
+        }
+        self.row(
+            "Command line",
+            if chain.is_empty() {
+                "Independent unit".to_owned()
+            } else {
+                chain.join("\n")
+            },
+        );
+    }
+}
+
+fn stock_fraction(stock: Option<Stocks>) -> Option<u16> {
+    let s = stock?;
+    Some((s.stock * 10_000).checked_div(s.capacity)?.min(10_000) as u16)
+}
+
+/// Army orders own delegation, while only their Corps own line staffing.
+/// The passive audit reads committed sectors and never runs a projection.
+pub(in crate::operational_ui) fn delegated_rows(
+    state: &GameState,
+    source: ech_sim::FrontLineOrderId,
+) -> Vec<(&'static str, String)> {
+    use ech_sim::ArmyFrontageStatus as Status;
+    let Some(army) = state.army_delegation(source) else {
+        return Vec::new();
+    };
+    let mut rows = vec![(
+        "Delegation",
+        format!(
+            "{} Corps  ·  {} child objectives",
+            army.children.len(),
+            army.child_objectives.len()
+        ),
+    )];
+    let Some(audit) = state.army_frontage_audit(source) else {
+        rows.push(("Sectors", "Responsibility unavailable".to_owned()));
+        return rows;
+    };
+    let status = match audit.status {
+        Status::ProjectionPending => Some("Pending sector update"),
+        Status::Unresolved => Some("Unresolved frontline"),
+        Status::MultiComponent => Some("Frontline split. Sectors unavailable."),
+        Status::DelegationGap => Some("Sector boundaries need review"),
+        Status::Complete | Status::Fallback => None,
+    };
+    if let Some(status) = status {
+        rows.push(("Sectors", status.to_owned()));
+        return rows;
+    }
+    let mut sectors = Vec::new();
+    for sector in audit.sectors.iter().take(5) {
+        let label = unit_inspector::formation_label(state, Some(sector.corps));
+        if sector
+            .fallback_phase
+            .is_some_and(ech_sim::FallbackPhase::holds_responsibility)
+        {
+            sectors.push(format!("{label}  ·  Fallback"));
+        } else if let (Some(first), Some(last)) = (sector.edges.first(), sector.edges.last()) {
+            let (a, b) = (first.friendly(), last.friendly());
+            let gaps = state.operational_summary(sector.corps).map_or_else(
+                || "Coverage unavailable".to_owned(),
+                |s| format!("{} gaps  ·  {} critical", s.coverage_gaps, s.critical_gaps),
+            );
+            sectors.push(format!(
+                "{label}  ·  {} edges\n({}, {}) to ({}, {})\n{gaps}",
+                sector.edges.len(),
+                a.q(),
+                a.r(),
+                b.q(),
+                b.r()
+            ));
+        } else {
+            sectors.push(format!("{label}  ·  No current sector"));
+        }
+    }
+    if sectors.len() < audit.sectors.len() {
+        sectors.push(format!(
+            "+ {} more in the OOB",
+            audit.sectors.len() - sectors.len()
+        ));
+    }
+    if !sectors.is_empty() {
+        rows.push(("Corps sectors", sectors.join("\n\n")));
+    }
+    if let Some(s) = state.operational_summary(army.army) {
+        rows.push((
+            "Coverage",
+            format!(
+                "{} windows  ·  {} gaps\n{} critical  ·  {} thin",
+                s.frontage, s.coverage_gaps, s.critical_gaps, s.thin
+            ),
+        ));
+    }
+    if let Some(d) = state.defensive_operation(source) {
+        rows.push((
+            "Defence",
+            format!(
+                "{:?}  ·  {} reserve{}",
+                d.intent.posture,
+                crate::offensive::reserve_policy_label(d.intent.reserve_policy),
+                if d.suspended { "  ·  Suspended" } else { "" }
+            ),
+        ));
+    }
+    rows
+}
+
+fn brief(children: &[String]) -> String {
+    let names = children.iter().take(5).cloned().collect::<Vec<_>>();
+    if names.len() < children.len() {
+        format!(
+            "{}\n+ {} more in the OOB",
+            names.join("\n"),
+            children.len() - names.len()
+        )
+    } else if names.is_empty() {
+        "None".into()
+    } else {
+        names.join("\n")
+    }
+}
+
+fn hq_duty(state: &GameState, id: UnitId) -> &'static str {
+    state
+        .unit_duty(id)
+        .map_or("Duty unavailable", |duty| duty.execution.label())
+}
+
+fn headquarters(state: &GameState, summary: &FormationSummary, staffing: bool) -> String {
+    let Some((id, position, _)) = summary.hq else {
+        return if state
+            .oob()
+            .command_node_formation(summary.formation)
+            .and_then(ech_sim::FormationRecord::hq_unit)
+            .is_some()
+        {
+            "HQ off map".into()
+        } else {
+            "No physical headquarters".into()
+        };
+    };
+    let mut text = format!(
+        "({}, {})  ·  {}",
+        position.q(),
+        position.r(),
+        hq_duty(state, id)
+    );
+    if staffing && let Some(staff) = state.unit_personnel_status(id) {
+        text.push_str(&format!(
+            "\n{} / {} staff",
+            staff.actual.total(),
+            staff.authorised.total()
+        ));
+    }
+    text
+}
+
+fn order_status(state: &GameState, id: FormationId) -> String {
+    if let Some(reserve) = state.reserve_formation(id) {
+        return format!("Reserve  ·  {} committed", reserve.committed.len());
+    }
+    let Some(line) = state.front_line_order_for_formation(id) else {
+        return "No owned frontline".into();
+    };
+    let key = line.id();
+    if let Some(fallback) = state
+        .fallback_for_source(key)
+        .filter(|p| p.phase.holds_responsibility())
+    {
+        return format!("Fallback  ·  {:?}", fallback.phase);
+    }
+    if let Some(objective) = state.objective_for_source(key) {
+        match objective.phase {
+            ech_sim::FrontLineObjectivePhase::Capturing => return "Capture and hold".into(),
+            ech_sim::FrontLineObjectivePhase::Holding => return "Hold".into(),
+            ech_sim::FrontLineObjectivePhase::Cleared => {}
+        }
+    }
+    if let Some(plan) = state.offensive_plan_for_source(key) {
+        return format!("Offensive  ·  {}", crate::toolbar::phase_label(plan));
+    }
+    if let Some(delegation) = state.army_delegation(key) {
+        return format!("Delegated to {} Corps", delegation.children.len());
+    }
+    if state.defensive_operation(key).is_some() {
+        "Defending frontline"
+    } else {
+        "Frontline assigned"
+    }
+    .into()
+}

@@ -34,10 +34,10 @@ fn commander_shelf_shows_live_roots_and_effective_path_without_counting_hqs() {
     cache.refresh(&sim, &selection, default());
     assert_eq!(cache.level, [vec![army], corps.clone()].concat());
     assert_eq!(cache.builds, 1);
-    assert_eq!(cache.visible_page(681., &sim).cards, [army, corps[0]]);
+    assert_eq!(cache.visible_page(681.).cards, [army, corps[0]]);
     cache.page = 1;
-    assert_eq!(cache.visible_page(681., &sim).cards, [corps[1]]);
-    assert_eq!(cache.visible_page(1208., &sim).cards.len(), 3);
+    assert_eq!(cache.visible_page(681.).cards, [corps[1]]);
+    assert_eq!(cache.visible_page(1208.).cards.len(), 3);
     let corps = corps[0];
     selection.select(corps);
     cache.refresh(&sim, &selection, default());
@@ -85,7 +85,9 @@ fn rejected_duplicate_corps_creation_does_not_add_an_empty_command_card() {
     };
     cache.refresh(&sim, &selection, default());
     assert_eq!(cache.level, [corps_id]);
-    assert_eq!(cache.tree.branches[&corps_id].children.len(), 2);
+    let corps = &cache.tree.branches[&corps_id];
+    assert_eq!(corps.children.len(), 2);
+    assert!(corps.title(sim.state(), corps_id).starts_with("Ind."));
     assert_eq!(
         sim.apply_command(&command),
         CommandResult::CorpsCreation(CorpsCreationResult::Rejected(
@@ -223,9 +225,25 @@ fn shelf_release_uses_canonical_selection_and_draws_only_on_explicit_request() {
         app.world().resource::<FormationSelection>().selected(),
         Some(corps[0])
     );
-    let orders = button_entity(&mut app, Action::Orders(corps[0]));
-    *app.world_mut().get_mut::<Interaction>(orders).unwrap() = Interaction::Pressed;
-    app.update();
+    // The card selects the whole formation. The operational toolbar
+    // now owns the only Draw front action, using this exact selection.
+    let world = app.world_mut();
+    assert_eq!(*world.resource::<ActiveMapTool>(), ActiveMapTool::None);
+    let mut resources = bevy::ecs::system::SystemState::<(
+        Res<SimulationResource>,
+        Res<FormationSelection>,
+        ResMut<crate::frontline::FrontLineToolState>,
+        ResMut<ToolbarState>,
+        ResMut<ActiveMapTool>,
+    )>::new(world);
+    let (sim, formation, mut front, mut toolbar, mut tool) = resources.get_mut(world).unwrap();
+    assert!(crate::toolbar::activate_formation_front_line(
+        sim.state(),
+        formation.selected().unwrap(),
+        &mut front,
+        &mut toolbar,
+        &mut tool
+    ));
     assert_eq!(
         *app.world().resource::<ActiveMapTool>(),
         ActiveMapTool::FrontLineDraw
@@ -241,6 +259,37 @@ fn shelf_release_uses_canonical_selection_and_draws_only_on_explicit_request() {
         &baseline
     );
     assert!(app.world().resource::<CommandQueue>().is_empty());
+}
+
+#[test]
+fn card_hover_explains_only_the_current_attention_flags() {
+    let (sim, army, _) = fixture();
+    let mut app = build_app(sim);
+    let card = button_entity(&mut app, Action::Select(army));
+    *app.world_mut().get_mut::<Interaction>(card).unwrap() = Interaction::Hovered;
+    for (staffing, stock) in [(true, true), (true, false), (false, true), (false, false)] {
+        let mut label = app.world_mut().get_mut::<CardLabel>(card).unwrap();
+        let condition = label.condition.as_mut().unwrap();
+        condition.staffing = staffing;
+        condition.stock = stock;
+        app.update();
+        let (text, visibility) = app
+            .world_mut()
+            .query_filtered::<(&Text, &Visibility), With<CardTip>>()
+            .single(app.world())
+            .unwrap();
+        assert_eq!(*visibility, Visibility::Visible);
+        assert_eq!(text.contains("!P"), staffing);
+        assert_eq!(text.contains("!S"), stock);
+    }
+    *app.world_mut().get_mut::<Interaction>(card).unwrap() = Interaction::None;
+    app.update();
+    let visibility = app
+        .world_mut()
+        .query_filtered::<&Visibility, With<CardTip>>()
+        .single(app.world())
+        .unwrap();
+    assert_eq!(*visibility, Visibility::Hidden);
 }
 
 #[test]
@@ -269,4 +318,34 @@ fn shelf_collapse_hides_commands_and_creation_controls_without_changing_selectio
         app.world().resource::<FormationSelection>().selected(),
         Some(army)
     );
+}
+
+#[test]
+fn shelf_meters_and_commander_are_derived_from_live_effective_members() {
+    let (sim, army, _) = fixture();
+    let mut app = build_app(sim);
+    let before = app.world().resource::<SimulationResource>().state().clone();
+    let button = button_entity(&mut app, Action::Select(army));
+    let card = app.world().get::<CardLabel>(button).unwrap();
+    assert_eq!(
+        app.world().get::<Text>(card.count).unwrap().0,
+        "2 sub  ·  34 Bn"
+    );
+    for (label, track) in [card.strength, card.organisation] {
+        assert!(app.world().get::<Text>(label).unwrap().contains("100%"));
+        assert_eq!(app.world().get::<Node>(track).unwrap().width, percent(100.));
+    }
+    assert_eq!(
+        app.world().get::<Text>(card.commander).unwrap().0,
+        "Unnamed command"
+    );
+    for _ in 0..4 {
+        app.update();
+    }
+    assert_eq!(button_entity(&mut app, Action::Select(army)), button);
+    assert_eq!(
+        app.world().resource::<SimulationResource>().state(),
+        &before
+    );
+    assert!(app.world().resource::<CommandQueue>().is_empty());
 }

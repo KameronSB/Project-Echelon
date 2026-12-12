@@ -41,17 +41,11 @@ fn country_panel_tracks_its_controlled_country_across_conversion_selection_and_r
     let mut world = fixture_with(ech_sim::build_national_resources_demo);
     crate::session::install_control_switch_test_session(&mut world);
     show(&mut world, HudDetails::Personnel);
-    let summary = |world: &mut World| {
-        world
-            .query::<(&Label, &Text)>()
-            .iter(world)
-            .find_map(|(label, text)| matches!(label.0, LabelKind::Summary).then(|| text.0.clone()))
-            .unwrap()
-    };
+    let summary = country_labels;
     let initial = summary(&mut world);
     assert!(initial.contains("Raw manpower 40"));
     assert!(initial.contains("National supply reserve 24"));
-    assert!(initial.contains("Factory capacity — production not implemented."));
+    assert!(initial.contains("Factory capacity only. Production inactive."));
     assert!(initial.contains("Civilian 3 · Military 2"));
     click(&mut world, |a| {
         matches!(a, Action::Convert(PersonnelCategory::Officer))
@@ -79,6 +73,14 @@ fn country_panel_tracks_its_controlled_country_across_conversion_selection_and_r
     assert!(second.contains("National supply reserve 60"));
     assert!(second.contains("Civilian 5 · Military 1"));
     assert_eq!(world.resource::<SimulationResource>().state(), &after);
+}
+fn country_labels(world: &mut World) -> String {
+    world
+        .query::<&Text>()
+        .iter(world)
+        .map(|t| t.as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 fn show(world: &mut World, details: HudDetails) {
     world.resource_mut::<HudLayout>().open_details(details);
@@ -108,11 +110,17 @@ fn personnel_ui_is_read_only_cached_and_has_finite_explicit_reserves() {
     }
     assert_eq!(world.resource::<PersonnelUi>().render_builds, builds);
     assert_eq!(world.resource::<SimulationResource>().state(), &before);
-    let body = world
-        .query::<(&Label, &Text)>()
+    let body = country_labels(&mut world);
+    let bars = world
+        .query::<(&country::StaffingBar, &Node)>()
         .iter(&world)
-        .find_map(|(label, text)| matches!(label.0, LabelKind::Summary).then_some(text.as_str()))
-        .unwrap();
+        .map(|(_, node)| node.width)
+        .collect::<Vec<_>>();
+    assert_eq!(bars.len(), 3);
+    assert!(
+        bars.iter()
+            .all(|v| matches!(v,Val::Percent(f) if (0.0..=100.).contains(f)))
+    );
     for expected in [
         "Raw manpower 600",
         "Regular reserve 60",
@@ -278,7 +286,7 @@ fn command_detail_shows_counted_named_billets_and_real_hierarchy_links() {
         assert!(text.contains(&name), "{text}");
     }
     assert!(text.contains("age"));
-    assert!(text.contains("Personnel container"));
+    assert!(text.contains("Posted at") && text.contains("Active"));
     assert_eq!(
         world
             .query::<&Name>()
@@ -425,28 +433,22 @@ fn assignment_search_claims_keyboard_after_the_existing_oob_input_phase() {
 }
 
 #[test]
-fn command_portrait_uses_the_shared_replaceable_asset_handle() {
+fn command_portrait_uses_the_shared_silhouette_without_image_files() {
     let mut world = World::new();
-    world.init_resource::<Assets<Image>>();
-    world.init_resource::<OfficerPortrait>();
     world.init_resource::<OperationalUiTheme>();
     world.run_system_once(setup).unwrap();
-    let handle = world
-        .resource::<OfficerPortrait>()
-        .0
-        .as_ref()
-        .unwrap()
-        .clone();
-    assert_eq!(world.resource::<Assets<Image>>().len(), 1);
-    let image = world.resource::<Assets<Image>>().get(&handle).unwrap();
-    assert_eq!(image.data.as_deref(), Some([0, 0, 0, 255].as_slice()));
-    let images = world
-        .query::<(&Name, &ImageNode)>()
+    let portraits = world
+        .query::<(&Name, &Children, &Node)>()
         .iter(&world)
-        .filter(|(name, _)| name.as_str() == ech_sim::OFFICER_PORTRAIT_PLACEHOLDER)
-        .map(|(_, image)| image.image.id())
+        .filter(|(name, _, _)| name.as_str() == ech_sim::OFFICER_PORTRAIT_PLACEHOLDER)
         .collect::<Vec<_>>();
-    assert_eq!(images, vec![handle.id()]);
+    assert_eq!(portraits.len(), 1);
+    let (_, details, node) = portraits[0];
+    assert!(details.len() >= 4);
+    assert_eq!(
+        node.width,
+        px(world.resource::<OperationalUiTheme>().portrait_size)
+    );
 }
 
 #[test]
@@ -464,8 +466,12 @@ fn independent_commands_filters_marks_and_selects_a_whole_formation_without_orde
     let row = world
         .query::<(&Label, &Text)>()
         .iter(&world)
-        .find_map(|(label, text)| matches!(label.0, LabelKind::Row(0)).then_some(text.as_str()))
-        .unwrap();
+        .filter_map(|(label, text)| {
+            matches!(label.0, LabelKind::Row(0, _)).then_some(text.as_str())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(row.len(), 4);
+    let row = row.join(" ");
     assert!(
         row.contains("XX")
             && row.contains("9 Battalions")
@@ -558,7 +564,7 @@ fn explicit_scenario_without_an_actor_clears_private_accounts_and_rejects_stale_
     for (label, text) in world.query::<(&Label, &Text)>().iter(&world) {
         match label.0 {
             LabelKind::Actor => assert_eq!(text.as_str(), "No controlled country"),
-            LabelKind::Summary | LabelKind::Replacement | LabelKind::Auto => {
+            LabelKind::Ledger(_) | LabelKind::Replacement | LabelKind::Auto => {
                 assert!(text.0.is_empty())
             }
             _ => (),
@@ -586,7 +592,7 @@ fn explicit_scenario_without_an_actor_clears_private_accounts_and_rejects_stale_
         world
             .query::<(&Label, &Text)>()
             .iter(&world)
-            .any(|(label, text)| matches!(label.0, LabelKind::Summary)
+            .any(|(label, text)| matches!(label.0, LabelKind::Ledger(_))
                 && text.contains("Raw manpower 75"))
     );
 }

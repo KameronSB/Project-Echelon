@@ -1352,8 +1352,12 @@ fn poll_job(world: &mut World) {
     }
 }
 
+#[derive(Component)]
+struct SaveName;
+
 fn edit_name(
     mut text: MessageReader<KeyboardInput>,
+    mut field: Query<&mut Text, With<SaveName>>,
     mut saves: ResMut<SaveLoad>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
 ) {
@@ -1361,23 +1365,27 @@ fn edit_name(
         text.clear();
         return;
     }
+    let mut edited = false;
     for event in text
         .read()
         .filter(|event| event.state == ButtonState::Pressed)
     {
         if event.key_code == KeyCode::Backspace {
             saves.name.pop();
-            saves.dirty = true;
+            edited = true;
         } else if let Some(value) = &event.text {
             for character in value.chars() {
                 if saves.name.len() < MAX_NAME
                     && (character.is_ascii_alphanumeric() || matches!(character, ' ' | '_' | '-'))
                 {
                     saves.name.push(character);
-                    saves.dirty = true;
+                    edited = true;
                 }
             }
         }
+    }
+    if edited && let Ok(mut label) = field.single_mut() {
+        label.0 = format!("{}_", saves.name);
     }
     keys.reset_all();
 }
@@ -1408,7 +1416,14 @@ fn rebuild_ui(world: &mut World) {
             (
                 index,
                 entry.name.clone(),
-                entry.scenario.clone(),
+                session::scenario_from_slug(&entry.scenario).map_or_else(
+                    |_| entry.scenario.clone(),
+                    |choice| {
+                        crate::scenario_catalogue::definition(choice)
+                            .name
+                            .to_owned()
+                    },
+                ),
                 entry.tick,
                 entry.error.is_some(),
             )
@@ -1436,7 +1451,7 @@ fn rebuild_ui(world: &mut World) {
                 justify_content: JustifyContent::Center,
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.01, 0.015, 0.025, 0.96)),
+            BackgroundColor(Color::srgba(0.035, 0.055, 0.08, 0.83)),
         ))
         .id();
     if session::menu_visible(world)
@@ -1456,8 +1471,11 @@ fn rebuild_ui(world: &mut World) {
                 flex_direction: FlexDirection::Column,
                 row_gap: px(12),
                 padding: UiRect::all(px(24)),
+                border_radius: BorderRadius::all(px(theme.corner)),
+                border: UiRect::top(px(3)),
                 ..default()
             },
+            BorderColor::all(theme.accent),
             BackgroundColor(theme.panel_background),
         ))
         .id();
@@ -1468,12 +1486,16 @@ fn rebuild_ui(world: &mut World) {
         Dialog::Busy => "Save / Load",
         _ => "Project Echelon",
     };
-    let mut labels = vec![(title.to_owned(), 24.0), (message, 16.0)];
+    let mut labels = vec![
+        ("SESSION ARCHIVE".to_owned(), 12.),
+        (title.to_owned(), 24.0),
+    ];
+    if !message.is_empty() {
+        labels.push((message, 15.));
+    }
     if matches!(dialog, Dialog::Save) {
-        labels.push((
-            format!("Name: {name}_\nBackspace edits the name. Maximum {MAX_NAME} characters."),
-            18.0,
-        ));
+        labels.push((format!("Save name   /   up to {MAX_NAME} characters"), 14.));
+        labels.push((format!("{name}_"), 18.));
     }
     if matches!(dialog, Dialog::Load) && count > PAGE_SIZE {
         labels.push((
@@ -1497,6 +1519,21 @@ fn rebuild_ui(world: &mut World) {
                 TextColor(theme.text),
             ))
             .id();
+        if size == 18. {
+            world.entity_mut(child).insert((
+                SaveName,
+                BackgroundColor(crate::ui_theme::GRAPHITE),
+                Node {
+                    padding: UiRect::all(px(12.)),
+                    flex_shrink: 0.,
+                    border: UiRect::bottom(px(2.)),
+                    ..default()
+                },
+                BorderColor::all(theme.accent),
+            ));
+        } else if size <= 14. {
+            world.entity_mut(child).insert(TextColor(theme.accent));
+        }
         world.entity_mut(panel).add_child(child);
     }
     let mut buttons = Vec::new();
@@ -1514,7 +1551,7 @@ fn rebuild_ui(world: &mut World) {
             for (index, name, scenario, tick, invalid) in entries {
                 buttons.push((
                     format!(
-                        "{name} | {scenario} | tick {tick}{}",
+                        "{name}\n{scenario}    ·    Tick {tick}{}",
                         if invalid { " | unavailable" } else { "" }
                     ),
                     Action::Select(index),
@@ -1540,7 +1577,13 @@ fn rebuild_ui(world: &mut World) {
                 crate::ui_theme::UiButtonEnabled(true),
                 crate::ui_theme::UiPointerSurface,
                 Node {
-                    padding: UiRect::all(px(12)),
+                    padding: UiRect::axes(px(14), px(9)),
+                    min_height: px(theme.control_height),
+                    justify_content: if matches!(action, Action::Select(_)) {
+                        JustifyContent::FlexStart
+                    } else {
+                        JustifyContent::Center
+                    },
                     flex_shrink: 0.,
                     ..default()
                 },
@@ -1555,7 +1598,11 @@ fn rebuild_ui(world: &mut World) {
                     font_size: FontSize::Px(16.0),
                     ..default()
                 },
-                TextColor(theme.text),
+                TextColor(if matches!(action, Action::Save | Action::Load) {
+                    crate::ui_theme::GRAPHITE
+                } else {
+                    theme.text
+                }),
             ))
             .id();
         world.entity_mut(button).add_child(child);
@@ -1592,7 +1639,11 @@ fn scroll_dialog(
 type SaveLoadButtonSurfaces<'world, 'state> = Query<
     'world,
     'state,
-    (&'static Interaction, &'static mut BackgroundColor),
+    (
+        &'static Action,
+        &'static Interaction,
+        &'static mut BackgroundColor,
+    ),
     (With<Action>, Changed<Interaction>),
 >;
 
@@ -1600,12 +1651,16 @@ fn button_surfaces(
     theme: Res<crate::ui_theme::OperationalUiTheme>,
     mut buttons: SaveLoadButtonSurfaces<'_, '_>,
 ) {
-    for (interaction, mut background) in &mut buttons {
-        background.set_if_neq(BackgroundColor(theme.button_color(
-            *interaction,
-            true,
-            false,
-        )));
+    for (action, interaction, mut background) in &mut buttons {
+        background.set_if_neq(BackgroundColor(
+            if matches!(action, Action::Save | Action::Load) {
+                theme.primary(*interaction, true)
+            } else if matches!(action, Action::Overwrite) && *interaction == Interaction::None {
+                theme.enemy
+            } else {
+                theme.button_color(*interaction, true, false)
+            },
+        ));
     }
 }
 

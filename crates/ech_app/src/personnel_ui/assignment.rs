@@ -2,6 +2,14 @@
 use super::*;
 use crate::ui_theme::UiKeyboardSurface;
 
+#[derive(Clone, Copy)]
+pub(super) enum Field {
+    Name,
+    Leader,
+    Forces,
+    Availability,
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 enum AssignmentStatus {
     #[default]
@@ -103,22 +111,15 @@ pub(super) fn setup_roots(body: &mut ChildSpawnerCommands, theme: &OperationalUi
         flex_shrink: 0.,
         ..default()
     })
-    .with_children(|row| {
-        manager::pick(
-            row,
-            manager::Source::Detach,
-            LabelKind::Manage(manager::Caption::Drop),
-            theme,
-        )
-    });
+    .with_children(|row| manager::pick(row, manager::Source::Detach, theme));
     controls(
         body,
         theme,
         &[
             (Action::Echelon, "Echelon"),
             (Action::Status, "Status"),
-            (Action::Previous, "Previous"),
-            (Action::Next, "Next"),
+            (Action::Previous, "<"),
+            (Action::Next, ">"),
         ],
     );
     super::label(body, LabelKind::Page, theme);
@@ -165,14 +166,7 @@ pub(super) fn setup_roots(body: &mut ChildSpawnerCommands, theme: &OperationalUi
                 flex_shrink: 0.,
                 ..default()
             })
-            .with_children(|line| {
-                manager::pick(
-                    line,
-                    manager::Source::Independent(slot),
-                    LabelKind::Row(slot),
-                    theme,
-                )
-            });
+            .with_children(|line| manager::pick(line, manager::Source::Independent(slot), theme));
             controls(
                 row,
                 theme,
@@ -415,32 +409,30 @@ pub(super) fn label(
             .map_or("Unavailable", |record| record.technical_label())
     };
     match kind {
-        LabelKind::Echelon => format!(
-            "Echelon: {}",
-            ui.filter
-                .echelon
-                .map_or("All", FormationKind::technical_label)
-        ),
-        LabelKind::Status => format!(
-            "Status: {}",
-            match ui.filter.status {
-                AssignmentStatus::All => "All",
-                AssignmentStatus::Available => "Available",
-                AssignmentStatus::Blocked => "Blocked",
-            }
-        ),
+        LabelKind::Echelon => ui
+            .filter
+            .echelon
+            .map_or("All ranks", FormationKind::technical_label)
+            .into(),
+        LabelKind::Status => match ui.filter.status {
+            AssignmentStatus::All => "Any status",
+            AssignmentStatus::Available => "Available",
+            AssignmentStatus::Blocked => "Blocked",
+        }
+        .into(),
         LabelKind::Search if ui.searching => format!("Search: {} | Enter to finish", ui.search),
         LabelKind::Search if !ui.search.is_empty() => format!("Search: {}", ui.search),
         LabelKind::Search => String::new(),
+        LabelKind::Page if ui.candidates.is_empty() => "No matching independent commands.".into(),
         LabelKind::Page => format!(
-            "Superior HQs found for {}  |  {} without a match\n{} matching  |  Page {} of {}",
+            "{} assignable   ·   {} blocked   ·   {} matches   ·   {}/{}",
             ui.ready,
             ui.blocked,
             ui.candidates.len(),
             ui.page + 1,
             ui.candidates.len().div_ceil(PAGE_SIZE).max(1)
         ),
-        LabelKind::Row(slot) => {
+        LabelKind::Row(slot, field) => {
             let Some(id) = candidate(ui, slot) else {
                 return String::new();
             };
@@ -450,30 +442,46 @@ pub(super) fn label(
             let Some(record) = state.oob().formation(id) else {
                 return String::new();
             };
-            let mark = crate::units::formation_echelon_marker(record.kind()).unwrap_or("Grp");
-            let status = blocker(state, owner, root).map_or_else(
-                || "Available for assignment".to_owned(),
-                |reason| format!("Assignment blocked · {reason}"),
-            );
-            let count = match root.battalions {
-                1 => "1 Battalion".into(),
-                n => format!("{n} Battalions"),
-            };
-            let commander = state.commander_for_formation(id).map_or_else(
-                || "Vacant".to_owned(),
-                |o| format!("{} {}", o.rank.label(), o.name),
-            );
-            let children = state
-                .oob()
-                .effective_children(id, state.clock().elapsed())
-                .len();
-            let units = state.effective_operational_manoeuvre_battalion_ids(id);
-            let summary = formation_summary(state, id, &units);
-            let status = manager::destination(ui, state, owner, Some(id)).unwrap_or(status);
-            format!(
-                "{mark}    {}    |    {commander}\n{children} direct  ·  {count}  ·  {summary}\n{status}",
-                name(id)
-            )
+            match field {
+                Field::Name => {
+                    let marker = if ui.marked.contains(&id) { "> " } else { "" };
+                    let mark =
+                        crate::units::formation_echelon_marker(record.kind()).unwrap_or("Grp");
+                    format!("{marker}{mark}    {}", name(id))
+                }
+                Field::Leader => state.commander_for_formation(id).map_or_else(
+                    || {
+                        if state.named_commanders_enabled() {
+                            "Commander vacant"
+                        } else {
+                            "Unnamed command"
+                        }
+                        .to_owned()
+                    },
+                    |o| format!("{} {}", o.rank.label(), o.name),
+                ),
+                Field::Forces => {
+                    let count = match root.battalions {
+                        1 => "1 Battalion".into(),
+                        n => format!("{n} Battalions"),
+                    };
+                    let children = state
+                        .oob()
+                        .effective_children(id, state.clock().elapsed())
+                        .len();
+                    let units = state.effective_operational_manoeuvre_battalion_ids(id);
+                    let summary = formation_summary(state, id, &units).summary();
+                    format!("{children} direct  ·  {count}  ·  {summary}")
+                }
+                Field::Availability => manager::destination(ui, state, owner, Some(id))
+                    .unwrap_or_else(|| match blocker(state, owner, root) {
+                        None => "Available for assignment".into(),
+                        Some(ech_sim::CommandAssignmentRejection::NoLegalSuperior) => {
+                            "Blocked  ·  No eligible superior HQ".into()
+                        }
+                        Some(reason) => format!("Blocked  ·  {reason}"),
+                    }),
+            }
         }
         LabelKind::ParentPage => ui.chosen.map_or_else(String::new, |id| {
             if ui.parents.is_empty() {
@@ -615,6 +623,7 @@ pub(super) fn style_buttons(
             }
             let selected = match *action {
                 Action::Choose(slot) => ui.chosen.is_some() && candidate(&ui, slot) == ui.chosen,
+                Action::Quantity(quantity) => ui.quantity.max(1) == quantity,
                 Action::Mark(slot) => {
                     candidate(&ui, slot).is_some_and(|id| ui.marked.contains(&id))
                 }

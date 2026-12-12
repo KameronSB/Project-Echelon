@@ -21,6 +21,7 @@ const INSPECTOR_HEIGHT: f32 = 330.0;
 /// Bounded rows fit the shared 216px membership viewport above its fixed footer.
 pub(crate) const LOCAL_INSPECTOR_PAGE_SIZE: usize = 3;
 
+pub(crate) mod dossier;
 mod local_inspector;
 mod unit_inspector;
 
@@ -41,6 +42,7 @@ impl Plugin for OperationalUiPlugin {
                 (
                     toggle_debug_overlay,
                     toggle_ownership_details,
+                    dossier::input,
                     unit_inspector::interact,
                     local_inspector::interact,
                 ),
@@ -50,12 +52,15 @@ impl Plugin for OperationalUiPlugin {
                 (
                     update_summary_cache,
                     update_selection_readiness_cache,
+                    dossier::prepare,
                     update_inspector,
                     update_inspector_bars,
                     update_inspector_layout,
                     unit_inspector::update,
                     local_inspector::update,
+                    dossier::sync,
                     scroll_inspector,
+                    dossier::scroll_buttons,
                 )
                     .chain()
                     .after(crate::selection::SelectionResolved)
@@ -230,6 +235,7 @@ pub(crate) enum LocalInspection {
 pub(crate) struct InspectorState {
     focus: InspectorFocus,
     ownership_details: bool,
+    dossier: dossier::Navigation,
     local: Option<LocalInspection>,
     local_page: usize,
     local_formations: bool,
@@ -332,7 +338,10 @@ struct FormationSummary {
     attached_units: usize,
     detached_units: usize,
     operational_summary: String,
-    supply_summary: String,
+    effective: BTreeSet<UnitId>,
+    physical: BTreeSet<UnitId>,
+    children: Vec<String>,
+    supply: Option<dossier::Stocks>,
     idle_units: usize,
     moving_units: usize,
     blocked_units: usize,
@@ -486,6 +495,9 @@ struct FrontLineInspectorCache {
     stamp: Option<FrontLineInspectorStamp>,
     raw_stamp: Option<FrontLineInspectorStamp>,
     assigned_ids: Vec<UnitId>,
+    /// Exact direct-Corps signal, including child exchanges that leave the
+    /// aggregate Army readiness unchanged.
+    delegated: Vec<(ech_sim::FrontLineOrderId, [u64; 10])>,
     output: String,
     player_output: String,
     sector_stamp: Option<FrontLineSectorInspectorStamp>,
@@ -664,7 +676,9 @@ fn setup_operational_ui(
                         },
                     ))
                     .with_children(|viewport| {
-                        crate::personnel_ui::spawn_command_entry(viewport, &theme);
+                        if hud.is_some() {
+                            dossier::spawn(viewport, &theme);
+                        }
                         viewport.spawn((
                             InspectorText,
                             Text::new(
@@ -687,6 +701,7 @@ fn setup_operational_ui(
                         ));
                         unit_inspector::spawn_sections(viewport, &theme, browser_font.as_deref());
                         local_inspector::spawn_sections(viewport, &theme, browser_font.as_deref());
+                        crate::personnel_ui::spawn_command_entry(viewport, &theme);
                     });
                 panel.spawn((
                     unit_inspector::LegacyHint,
@@ -712,6 +727,9 @@ fn setup_operational_ui(
                     &theme,
                 );
                 unit_inspector::spawn_controls(panel, &theme, browser_font.as_deref());
+                if hud.is_some() {
+                    dossier::spawn_scroll_buttons(panel, &theme);
+                }
                 local_inspector::spawn_controls(panel, &theme, browser_font.as_deref());
                 crate::battle_groups::spawn_inspector_control(panel, &theme);
                 spawn_inspector_bar(
@@ -827,9 +845,13 @@ fn update_summary_cache(
         .summary
         .as_ref()
         .is_some_and(|summary| summary_dependencies_changed(summary, &invalidations));
-    let needs_rebuild = cache.selection_revision != selection.revision()
+    // The OOB walk is structural. Tick, order, supply and readiness changes only
+    // revisit the selected command's retained members.
+    let membership_changed = cache.selection_revision != selection.revision()
         || cache.oob_version != simulation.oob_version()
         || cache.operational_revision != operational_revision
+        || simulation.is_added();
+    let needs_rebuild = membership_changed
         || cache.supply_revision != supply_revision
         || dependencies_changed
         || simulation.is_changed();
@@ -840,9 +862,13 @@ fn update_summary_cache(
     cache.oob_version = simulation.oob_version();
     cache.operational_revision = operational_revision;
     cache.supply_revision = supply_revision;
-    cache.summary = selection
-        .selected()
-        .and_then(|id| build_formation_summary(&simulation, id, tick));
+    if membership_changed {
+        cache.summary = selection
+            .selected()
+            .and_then(|id| build_formation_summary(&simulation, id, tick));
+    } else if let Some(summary) = cache.summary.as_mut() {
+        refresh_formation_condition(summary, &simulation);
+    }
     cache.personnel_text = selection.selected().and_then(|id| simulation.state().formation_personnel_summary(id)).map_or_else(String::new, |personnel| format!("\n\nPERSONNEL | Actual / Authorised\nRegular {} / {}\nNCO {} / {}\nOfficer {} / {}\n{} unique personnel containers", personnel.actual.regular, personnel.authorised.regular, personnel.actual.ncos, personnel.authorised.ncos, personnel.actual.officers, personnel.authorised.officers, personnel.containers));
     cache.rebuild_count = cache.rebuild_count.saturating_add(1);
 }
@@ -897,15 +923,41 @@ fn build_formation_summary(
     attached.sort();
     detached.sort();
 
-    let effective_ids = oob
-        .effective_descendant_unit_ids(formation, tick)
-        .into_iter()
-        .filter(|id| {
-            simulation
-                .unit(*id)
+    // Build the selected effective roster once in display order. An HQ
+    // shared by logical commands remains one physical supply consumer.
+    let mut children_by_parent = std::collections::BTreeMap::<_, Vec<_>>::new();
+    for node in oob.formations().filter(|node| node.is_active()) {
+        if let Some(parent) = oob.effective_parent(node.id(), tick) {
+            children_by_parent
+                .entry(parent.id())
+                .or_default()
+                .push(node);
+        }
+    }
+    let mut children = children_by_parent
+        .get(&formation)
+        .cloned()
+        .unwrap_or_default();
+    children.sort_by_key(|child| (child.display_slot(), child.id()));
+    let mut physical = BTreeSet::new();
+    let mut effective_ids = BTreeSet::new();
+    let mut pending = vec![record];
+    while let Some(node) = pending.pop() {
+        if !node.is_active() {
+            continue;
+        }
+        physical.extend(node.hq_unit());
+        if let Some(unit) = node.unit() {
+            physical.insert(unit);
+            if simulation
+                .unit(unit)
                 .is_some_and(|u| u.role() == ech_sim::UnitRole::Battalion)
-        })
-        .collect::<BTreeSet<_>>();
+            {
+                effective_ids.insert(unit);
+            }
+        }
+        pending.extend(children_by_parent.remove(&node.id()).into_iter().flatten());
+    }
     let effective_battalions = effective_ids.len();
     let mut path = vec![record.technical_label().to_owned()];
     let mut cursor = oob.effective_parent(formation, tick);
@@ -915,8 +967,72 @@ fn build_formation_summary(
     }
     path.reverse();
     let command_chain = path.join(" > ");
+    let administrative_parent = oob
+        .administrative_parent(formation)
+        .map(|parent| parent.technical_label().to_owned());
+    let operational_parent = oob
+        .active_operational_assignment(formation, tick)
+        .filter(|assignment| record.administrative_parent() != Some(assignment.operational_parent))
+        .and_then(|assignment| oob.formation(assignment.operational_parent))
+        .map(|parent| parent.technical_label().to_owned());
+    let command_host = oob
+        .command_node_formation(formation)
+        .map(|host| host.technical_label().to_owned());
+    let mut dependencies = physical.clone();
+    dependencies.extend(organic_ids.iter().copied());
+    dependencies.extend(
+        oob.command_node_formation(formation)
+            .and_then(ech_sim::FormationRecord::hq_unit),
+    );
+
+    let mut summary = FormationSummary {
+        formation,
+        label: record.technical_label().to_owned(),
+        kind: record.kind(),
+        administrative_parent,
+        operational_parent,
+        command_chain,
+        command_host,
+        effective_battalions,
+        hq: None,
+        organic_units: organic_ids.len(),
+        attached_units: attached_ids.len(),
+        detached_units: detached_ids.len(),
+        operational_summary: String::new(),
+        effective: effective_ids,
+        children: children
+            .into_iter()
+            .map(|child| child.technical_label().to_owned())
+            .collect(),
+        physical,
+        supply: None,
+        idle_units: 0,
+        moving_units: 0,
+        blocked_units: 0,
+        engaged_units: 0,
+        current_strength: 0,
+        maximum_strength: 0,
+        current_organisation: 0,
+        maximum_organisation: 0,
+        readiness: ReadinessSummary::default(),
+        organic: oob
+            .children(formation)
+            .map(|child| child.technical_label().to_owned())
+            .collect(),
+        attached,
+        detached,
+        dependencies,
+    };
+    refresh_formation_condition(&mut summary, simulation);
+    Some(summary)
+}
+
+fn refresh_formation_condition(summary: &mut FormationSummary, simulation: &SimulationResource) {
+    let oob = simulation.state().oob();
+    let formation = summary.formation;
+    let effective_ids = &summary.effective;
     let mut operational_counts = [0_usize; 8];
-    for id in &effective_ids {
+    for id in effective_ids {
         if simulation
             .unit(*id)
             .is_none_or(|u| u.role() == ech_sim::UnitRole::Headquarters)
@@ -963,7 +1079,7 @@ fn build_formation_summary(
     let mut maximum_strength = 0_u32;
     let mut current_organisation = 0_u32;
     let mut maximum_organisation = 0_u32;
-    for unit in &effective_ids {
+    for unit in effective_ids {
         if simulation.unit(*unit).is_none_or(|u| !u.is_on_map()) {
             continue;
         }
@@ -988,17 +1104,6 @@ fn build_formation_summary(
         }
     }
 
-    let administrative_parent = oob
-        .administrative_parent(formation)
-        .map(|parent| parent.technical_label().to_owned());
-    let operational_parent = oob
-        .active_operational_assignment(formation, tick)
-        .filter(|assignment| record.administrative_parent() != Some(assignment.operational_parent))
-        .and_then(|assignment| oob.formation(assignment.operational_parent))
-        .map(|parent| parent.technical_label().to_owned());
-    let command_host = oob
-        .command_node_formation(formation)
-        .map(|host| host.technical_label().to_owned());
     let hq = oob
         .command_node_formation(formation)
         .and_then(ech_sim::FormationRecord::hq_unit)
@@ -1021,48 +1126,19 @@ fn build_formation_summary(
             .copied()
             .chain(hq.map(|(unit_id, _, _)| unit_id)),
     );
-    let mut dependencies = effective_ids;
-    dependencies.extend(organic_ids.iter().copied());
-    if let Some((hq, _, _)) = hq {
-        dependencies.insert(hq);
-    }
 
-    Some(FormationSummary {
-        formation,
-        label: record.technical_label().to_owned(),
-        kind: record.kind(),
-        administrative_parent,
-        operational_parent,
-        command_chain,
-        command_host,
-        effective_battalions,
-        hq,
-        organic_units: organic_ids.len(),
-        attached_units: attached_ids.len(),
-        detached_units: detached_ids.len(),
-        operational_summary,
-        supply_summary: crate::supply::formation_text(
-            simulation.state(),
-            formation,
-            simulation.player_faction(),
-        ),
-        idle_units,
-        moving_units,
-        blocked_units,
-        engaged_units,
-        current_strength,
-        maximum_strength,
-        current_organisation,
-        maximum_organisation,
-        readiness,
-        organic: oob
-            .children(formation)
-            .map(|child| child.technical_label().to_owned())
-            .collect(),
-        attached,
-        detached,
-        dependencies,
-    })
+    summary.supply = dossier::Stocks::read(simulation.state(), summary.physical.iter().copied());
+    summary.hq = hq;
+    summary.operational_summary = operational_summary;
+    summary.idle_units = idle_units;
+    summary.moving_units = moving_units;
+    summary.blocked_units = blocked_units;
+    summary.engaged_units = engaged_units;
+    summary.current_strength = current_strength;
+    summary.maximum_strength = maximum_strength;
+    summary.current_organisation = current_organisation;
+    summary.maximum_organisation = maximum_organisation;
+    summary.readiness = readiness;
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1071,6 +1147,7 @@ struct InspectorTools<'w> {
     toolbar: Option<Res<'w, crate::toolbar::ToolbarState>>,
     map_tool: Option<Res<'w, crate::toolbar::ActiveMapTool>>,
     hud: Option<Res<'w, crate::hud::HudLayout>>,
+    policy: Option<Res<'w, crate::combat::CombatVisibilityPolicy>>,
 }
 
 #[derive(Default)]
@@ -1102,6 +1179,7 @@ fn update_inspector(
         toolbar,
         map_tool,
         hud,
+        policy,
     } = tools;
     if hud
         .as_deref()
@@ -1117,6 +1195,34 @@ fn update_inspector(
         .map_or(crate::toolbar::ToolbarContext::Hidden, |state| {
             state.context()
         });
+    // The player dossier owns the ordinary formation and unit views. The
+    // full legacy readout remains reachable under Advanced and in standalone
+    // tools. Active operation inspectors keep their existing dedicated route.
+    if hud.is_some()
+        && focus.dossier.subject.is_some()
+        && (!focus.dossier.advanced() || focus.focus == InspectorFocus::Unit)
+    {
+        return;
+    }
+    if focus.focus == InspectorFocus::Formation
+        && let Some(summary) = cache.summary.as_ref()
+        && simulation
+            .state()
+            .oob()
+            .formation(summary.formation)
+            .is_some_and(|record| {
+                policy
+                    .as_ref()
+                    .is_some_and(|policy| !policy.permits(record.faction()))
+            })
+    {
+        if let Ok((_, mut current)) = text.single_mut() {
+            current.set_if_neq(Text::new(
+                "Formation details unavailable for this viewing policy.",
+            ));
+        }
+        return;
+    }
     let details = hud.is_none()
         && focus.ownership_details
         && focus.focus == InspectorFocus::Formation
@@ -1200,7 +1306,7 @@ fn update_inspector(
                         &invalidations,
                         front_line.as_deref().map_or(0, |tool| tool.revision()),
                         &mut front_line_cache,
-                        false,
+                        focus.dossier.advanced(),
                     )
                 },
             )
@@ -1238,7 +1344,7 @@ fn update_inspector(
                     text.push_str(&format!("\n[BG] {} | {} owned loans\nManage battle group below; orders use this host.", group.name, group.loans.len()));
                 }
                 if private_details {
-                    text.push_str(&cache.personnel_text);
+                    if simulation.strategic_country().is_some_and(|owner|state.command_formation_country(summary.formation)==Some(owner)) { text.push_str(&cache.personnel_text); }
                     let id = summary.formation;
                     if let Some(reserve) = reserve_inspector_text(
                         simulation.state(),
@@ -1256,12 +1362,8 @@ fn update_inspector(
                         ));
                     }
                 }
-                if hud.is_some() {
-                    text = text
-                        .lines()
-                        .filter(|line| !line.starts_with("Diagnostic formation ID:"))
-                        .collect::<Vec<_>>()
-                        .join("\n");
+                if hud.is_none() {
+                    text.push_str(&crate::supply::formation_text(state, summary.formation, simulation.player_faction()));
                 }
                 text
             },
@@ -1568,6 +1670,13 @@ fn player_front_line_text(
             ));
         }
     }
+    if state.army_delegation(order.id()).is_some() {
+        for (label, detail) in dossier::delegated_rows(state, order.id()) {
+            text.push_str(&format!("\n\n{label}\n{detail}"));
+        }
+        text.push_str("\n\nUse Edit or Delete in the command dock.");
+        return text;
+    }
     if let Some(coverage) = state.front_line_coverage_for_effective(order.id(), effective) {
         text.push_str(&format!(
             "\nCoverage: {}\nFrontage: {} hexes | Assigned {} / Usable {} / Aligned {}",
@@ -1599,23 +1708,27 @@ fn player_front_line_text(
             text.push_str("\nPENDING: replacement geometry is being reconciled");
         }
     }
-    if let Some(delegation) = state.army_delegation(order.id()) {
-        text.push_str(&format!(
-            "\nDelegated to {} Corps\nCorps own combat-unit execution.",
-            delegation.children.len()
-        ));
-    }
     if let Some(defence) = state.defensive_operation(order.id()) {
-        text.push_str(&format!("\nDefence: {:?} | reserve {}\nResponses: {} | Counterattacks {}{}\nF5 Defence off | F6 Posture | F7 Reserve | F8 Counterattack",
-            defence.intent.posture, crate::offensive::reserve_policy_label(defence.intent.reserve_policy),
-            defence.responses.len(), if defence.intent.counterattacks { "allowed" } else { "disabled" },
-            if defence.suspended { " | SUSPENDED" } else { "" }));
+        text.push_str(&format!(
+            "\n\nDefence   {:?}  ·  {} reserve\n{} responses  ·  Counterattacks {}{}",
+            defence.intent.posture,
+            crate::offensive::reserve_policy_label(defence.intent.reserve_policy),
+            defence.responses.len(),
+            if defence.intent.counterattacks {
+                "allowed"
+            } else {
+                "disabled"
+            },
+            if defence.suspended {
+                " | SUSPENDED"
+            } else {
+                ""
+            }
+        ));
     } else {
         text.push_str("\nF5 Enable defensive operations");
     }
-    text.push_str(
-        "\nReference intent changes through Edit. Use Edit or Delete in the command dock.",
-    );
+    text.push_str("\n\nUse Edit or Delete in the command dock.");
     text
 }
 
@@ -1665,10 +1778,20 @@ fn cached_front_line_inspector_text_with_mode(
         .changed_units()
         .iter()
         .any(|id| cache.assigned_ids.binary_search(id).is_ok());
+    let delegated = || {
+        state
+            .army_delegation(order.id())
+            .into_iter()
+            .flat_map(|d| d.children.values().copied())
+            .map(|id| (id, crate::frontline::army_sectors::source_stamp(state, id)))
+    };
     if cache.stamp != Some(stamp)
         || relevant_unit_changed
+        || !delegated().eq(cache.delegated.iter().copied())
         || (diagnostics && cache.raw_stamp != Some(stamp))
     {
+        cache.delegated.clear();
+        cache.delegated.extend(delegated());
         let effective = projections.map_or_else(
             || {
                 state
@@ -2325,10 +2448,14 @@ fn update_inspector_bars(
                 )
             })
     };
-    if let Ok(mut node) = strength.single_mut() {
+    if let Ok(mut node) = strength.single_mut()
+        && node.width != percent(f32::from(strength_bps) / 100.0)
+    {
         node.width = percent(f32::from(strength_bps) / 100.0);
     }
-    if let Ok(mut node) = organisation.single_mut() {
+    if let Ok(mut node) = organisation.single_mut()
+        && node.width != percent(f32::from(organisation_bps) / 100.0)
+    {
         node.width = percent(f32::from(organisation_bps) / 100.0);
     }
 }
@@ -2493,7 +2620,13 @@ fn formation_summary_text(
         } else {
             ""
         },
-        summary.supply_summary,
+        summary
+            .supply
+            .filter(|_| private_details)
+            .map_or_else(String::new, |s| format!(
+                "Supply held {} / {}",
+                s.stock, s.capacity
+            )),
         composition_label(&summary.organic),
         composition_label(&summary.attached),
         composition_label(&summary.detached),
@@ -3345,6 +3478,54 @@ mod tests {
             output.lines().count() <= 12,
             "compact Corps inspector should not consume the fixed panel with detailed deployment rows: {output}",
         );
+    }
+
+    #[test]
+    fn delegated_army_rows_use_real_corps_spans_without_parent_understaffing_warning() {
+        let mut state = simulation().state().clone();
+        let issuing_faction = FactionId::SideA;
+        let CommandResult::ArmyFormation(ech_sim::ArmyFormationResult::Created { army, .. }) =
+            state.apply_command(&GameCommand::FormArmy {
+                issuing_faction,
+                subordinate_formations: [110, 130, 140, 115, 112].map(FormationId::new).to_vec(),
+            })
+        else {
+            panic!("army fixture")
+        };
+        let edges = crate::frontline::army_sectors::verification_frontage(&state);
+        let CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::Created {
+            order_id,
+            ..
+        }) = state.apply_command(&GameCommand::CreateDefensiveFrontLineOrder {
+            issuing_faction,
+            commanding_formation: army,
+            edges,
+        })
+        else {
+            panic!("army frontline fixture")
+        };
+        let before = state.clone();
+        let order = state.front_line_order(order_id).unwrap();
+        assert!(order.deployment().unit_ids().is_empty());
+        let text = player_front_line_text(
+            &state,
+            order,
+            state.committed_effective_front_line_result(order_id),
+        );
+        for sector in state.army_frontage_audit(order_id).unwrap().sectors {
+            assert!(
+                text.contains(
+                    state
+                        .oob()
+                        .formation(sector.corps)
+                        .unwrap()
+                        .technical_label()
+                )
+            );
+            assert!(text.contains(&format!("{} edges", sector.edges.len())));
+        }
+        assert!(!text.contains("Assigned 0") && !text.contains("no assigned Battalions"));
+        assert_eq!(state, before);
     }
 
     #[test]

@@ -21,6 +21,7 @@ use crate::{
 
 const PAGE: usize = 6;
 const WIDTH: f32 = 266.;
+const MAX_FACE_OFFSET: f32 = 150.;
 
 pub(crate) struct CounterAccessPlugin;
 impl Plugin for CounterAccessPlugin {
@@ -207,6 +208,158 @@ fn setup(mut commands: Commands) {
 
 fn intersects(a: Rect, b: Rect) -> bool {
     a.min.x < b.max.x && a.max.x > b.min.x && a.min.y < b.max.y && a.max.y > b.min.y
+}
+
+/// Keep one complete counter or stack in the playable rectangle. Only visible
+/// anchors may pull an off-edge face inwards. Never move the world anchor.
+pub(crate) fn keep_in_map(area: Rect, anchor: Vec2, rect: Rect) -> Rect {
+    if !area.contains(anchor) || !area.size().cmpge(rect.size()).all() {
+        return rect;
+    }
+    let delta = (area.min - rect.min).max(Vec2::ZERO) + (area.max - rect.max).min(Vec2::ZERO);
+    Rect::from_corners(rect.min + delta, rect.max + delta)
+}
+
+/// Formations view projects physical HQs first, then formation presences.
+/// Only screen rectangles enter these spatial bins. Accepted faces do not
+/// overlap, bounding the number of comparisons per bin at any force size.
+#[derive(Default)]
+pub(crate) struct CounterSlots {
+    occupied: std::collections::HashMap<IVec2, Vec<Rect>>,
+}
+
+impl CounterSlots {
+    pub(crate) fn clear(&mut self) {
+        self.occupied.values_mut().for_each(Vec::clear);
+    }
+
+    fn bins(rect: Rect) -> impl Iterator<Item = IVec2> {
+        let cell = Vec2::new(96., 48.);
+        let min = (rect.min / cell).floor().as_ivec2();
+        let max = (rect.max / cell).floor().as_ivec2();
+        (min.y..=max.y).flat_map(move |y| (min.x..=max.x).map(move |x| IVec2::new(x, y)))
+    }
+
+    fn blocker(&self, face: Rect) -> Option<Rect> {
+        // Deterministic bin and insertion order, independent of hash order.
+        let padded = face.inflate(2.);
+        Self::bins(padded)
+            .filter_map(|bin| self.occupied.get(&bin))
+            .flatten()
+            .copied()
+            .find(|other| intersects(*other, padded))
+    }
+
+    fn occupy(&mut self, face: Rect) -> Rect {
+        for bin in Self::bins(face) {
+            self.occupied.entry(bin).or_default().push(face);
+        }
+        face
+    }
+
+    pub(crate) fn place(&mut self, area: Rect, anchor: Vec2, nominal: Rect) -> Rect {
+        // A completely covered presence keeps its own location. Pulling it
+        // into the playable view would create false edge stacks while panning.
+        if !intersects(area, nominal) || !area.size().cmpge(nominal.size()).all() {
+            return nominal;
+        }
+        let edge = anchor.clamp(area.min, area.max);
+        let preferred = keep_in_map(area, edge, nominal);
+        let Some(blocker) = self.blocker(preferred) else {
+            return self.occupy(preferred);
+        };
+        let centre = preferred.center();
+        let size = preferred.size();
+        let separation = (size + blocker.size()) * 0.5 + Vec2::splat(3.);
+        let difference = centre - blocker.center();
+        // First separate nearly touching neighbours by the smallest local
+        // correction, then try a bounded fan. Large moves expose the existing
+        // CounterAnchor leader. A saturated fan falls back to the published
+        // face and the normal + / Overlaps chooser, never to a missing unit.
+        let dx = separation.x.copysign(difference.x) - difference.x;
+        let dy = separation.y.copysign(difference.y) - difference.y;
+        let nudge = if dx.abs() < dy.abs() {
+            Vec2::new(dx, 0.)
+        } else {
+            Vec2::new(0., dy)
+        };
+        let row = size.y + 4.;
+        let column = size.x + 4.;
+        let steps = [
+            (0., -1.),
+            (0., 1.),
+            (-0.5, -1.),
+            (0.5, -1.),
+            (-0.5, 1.),
+            (0.5, 1.),
+            (0., -2.),
+            (0., 2.),
+            (-1., 0.),
+            (1., 0.),
+            (-1., -1.),
+            (1., -1.),
+            (-1., 1.),
+            (1., 1.),
+            (-0.5, -2.),
+            (0.5, -2.),
+            (-0.5, 2.),
+            (0.5, 2.),
+            (-1., -2.),
+            (1., -2.),
+            (-1., 2.),
+            (1., 2.),
+            (0., -3.),
+            (0., 3.),
+            (-1.5, 0.),
+            (1.5, 0.),
+            (-1.5, -1.),
+            (1.5, -1.),
+            (-1.5, 1.),
+            (1.5, 1.),
+            (-1., -2.5),
+            (1., -2.5),
+            (-1., 2.5),
+            (1., 2.5),
+        ];
+        let offsets = std::iter::once(nudge).chain(
+            steps
+                .into_iter()
+                .map(|(x, y)| Vec2::new(x * column, y * row)),
+        );
+        for offset in offsets {
+            let candidate = Rect::from_center_size(centre + offset, size);
+            let face = keep_in_map(area, edge, candidate);
+            if face.center().distance_squared(anchor) > MAX_FACE_OFFSET * MAX_FACE_OFFSET {
+                continue;
+            }
+            let distance = anchor.distance(anchor.clamp(face.min, face.max));
+            if distance > 0. && distance <= crate::counter_style::LEADER_DISTANCE {
+                continue;
+            }
+            if self.blocker(face).is_none() {
+                return self.occupy(face);
+            }
+        }
+        preferred
+    }
+}
+
+/// Keep the small + attached to the same face near a dock or deck. Prefer
+/// the right edge, then the left, then a corner within the face itself.
+fn access_marker(area: Rect, rect: Rect, slots: &CounterSlots) -> Vec2 {
+    let default = Vec2::new(rect.max.x + 2., rect.min.y - 9.);
+    if !intersects(area, rect) {
+        return default;
+    }
+    let size = Vec2::new(27., 20.);
+    let anchor = rect.center().clamp(area.min, area.max);
+    for point in [default, Vec2::new(rect.min.x - size.x - 2., default.y)] {
+        let candidate = keep_in_map(area, anchor, Rect::from_corners(point, point + size));
+        if !intersects(rect, candidate) && slots.blocker(candidate).is_none() {
+            return candidate.min;
+        }
+    }
+    keep_in_map(area, anchor, Rect::from_corners(default, default + size)).min
 }
 
 fn overlapping_keys(
@@ -472,6 +625,11 @@ fn project(world: &mut World) {
         let scale = world.resource::<UiScale>().0;
         Vec2::new(window.width(), window.height()) / scale
     };
+    let view = Rect::from_corners(Vec2::ZERO, viewport);
+    let area = world
+        .get_resource::<crate::hud::HudLayout>()
+        .and_then(|layout| crate::playable_encounter::usable_map(view, |panel| layout.rect(panel)))
+        .unwrap_or(view);
     let published = world
         .resource::<crate::selection::CounterOverlapState>()
         .published()
@@ -580,11 +738,12 @@ fn project(world: &mut World) {
             }
             continue;
         };
+        let point = access_marker(area, *rect, &world.resource::<MicroCounterRegions>().slots);
         let mut node = world
             .get_mut::<Node>(entity)
             .expect("retained access marker");
-        let left = px(rect.max.x + 2.);
-        let top = px(rect.min.y - 9.);
+        let left = px(point.x);
+        let top = px(point.y);
         if (node.display, node.left, node.top) != (Display::Flex, left, top) {
             node.display = Display::Flex;
             node.left = left;
@@ -677,18 +836,13 @@ fn project(world: &mut World) {
                     .oob()
                     .hq_formation_for_unit(id)
                     .map_or_else(
-                        || {
+                        || crate::units::bounded_unit_label(unit.technical_label(), 26),
+                        |f| {
                             format!(
-                                "{} {}",
-                                if unit.role() == ech_sim::UnitRole::Headquarters {
-                                    "HQ"
-                                } else {
-                                    "BN"
-                                },
-                                id.value()
+                                "HQ   {}",
+                                crate::units::bounded_unit_label(f.technical_label(), 22)
                             )
                         },
-                        |f| format!("{:?} HQ {}", f.kind(), id.value()),
                     );
                 Some((
                     AccessAction::Unit(id),
@@ -717,7 +871,9 @@ fn project(world: &mut World) {
         access.rows_stamp = Some(rows_stamp);
     }
     let rows = world.resource::<CounterAccess>().rows.clone();
-    let page = page.min(rows.len().saturating_sub(1) / PAGE);
+    // Short viewports show fewer rows so navigation stays above the deck.
+    let page_size = (((area.height() - 66.) / 35.).floor() as usize).clamp(1, PAGE);
+    let page = page.min(rows.len().saturating_sub(1) / page_size);
     world.resource_mut::<CounterAccess>().page = page;
     for mut node in world
         .query_filtered::<&mut Node, With<AccessPanel>>()
@@ -728,8 +884,21 @@ fn project(world: &mut World) {
         } else {
             Display::None
         };
-        let left = px(anchor.x.min((viewport.x - WIDTH - 4.).max(0.)).max(0.));
-        let top = px(anchor.y.min((viewport.y - 270.).max(0.)).max(0.));
+        let occupied = rows.len().saturating_sub(page * page_size).min(page_size);
+        let size = Vec2::new(WIDTH, 66. + 35. * occupied as f32);
+        let bounds = if area.size().cmpge(size).all() {
+            area
+        } else {
+            view
+        };
+        let point = keep_in_map(
+            bounds,
+            anchor.clamp(bounds.min, bounds.max),
+            Rect::from_corners(anchor, anchor + size),
+        )
+        .min;
+        let left = px(point.x);
+        let top = px(point.y);
         if (node.display, node.left, node.top) != (display, left, top) {
             node.display = display;
             node.left = left;
@@ -744,7 +913,7 @@ fn project(world: &mut World) {
     let title = format!(
         "{title}   {}/{}",
         page + 1,
-        rows.len().div_ceil(PAGE).max(1)
+        rows.len().div_ceil(page_size).max(1)
     );
     for mut text in world
         .query_filtered::<&mut Text, With<AccessTitle>>()
@@ -760,7 +929,9 @@ fn project(world: &mut World) {
         .map(|(entity, row, children)| (entity, row.0, children.first().copied()))
         .collect::<Vec<_>>();
     for (entity, index, child) in widgets {
-        let item = rows.get(page * PAGE + index);
+        let item = rows
+            .get(page * page_size + index)
+            .filter(|_| index < page_size);
         let selected = item.is_some_and(|(action, _)| match action {
             AccessAction::Unit(id) => world.resource::<MapSelection>().units().contains(*id),
             _ => false,
@@ -817,6 +988,78 @@ mod tests {
     use crate::{macro_units::LocalFormationKey, units::micro_stacks::StackFilter};
     use ech_core::MicroHexCoord;
     use ech_sim::{FactionId, FormationId};
+
+    #[test]
+    fn bounded_slots_keep_dense_hq_and_formation_rows_above_the_deck() {
+        use crate::counter_style::{HQ_SIZE as HQ, OPERATIONAL_SIZE as REGIMENT};
+        let area = Rect::new(388., 70., 1532., 814.);
+        let projected = [
+            (HQ, 1045., 684.),
+            (HQ, 1066., 719.),
+            (HQ, 1109., 719.),
+            (HQ, 1024., 788.),
+            (HQ, 896., 788.),
+            (REGIMENT, 960., 682.),
+            (REGIMENT, 1110., 683.),
+            (REGIMENT, 939., 717.),
+            (REGIMENT, 1045., 752.),
+            (REGIMENT, 980., 790.),
+            (REGIMENT, 1110., 790.),
+            (REGIMENT, 1066., 805.),
+        ];
+        let mut slots = CounterSlots::default();
+        let mut first = Vec::new();
+        for attempt in 0..2 {
+            slots.clear();
+            let mut drawn = Vec::new();
+            for (size, x, y) in projected {
+                let anchor = Vec2::new(x, y);
+                let nominal = Rect::from_center_size(anchor, size);
+                let placed = slots.place(area, anchor, nominal);
+                assert!(area.contains(placed.min) && area.contains(placed.max));
+                assert_eq!(size, placed.size());
+                assert!(placed.center().distance(anchor) <= MAX_FACE_OFFSET);
+                assert!(
+                    !drawn.iter().any(|other| intersects(*other, placed)),
+                    "{drawn:?} vs {placed:?}"
+                );
+                drawn.push(placed);
+            }
+            if attempt == 0 {
+                first = drawn;
+            } else {
+                assert_eq!(drawn, first);
+            }
+        }
+    }
+
+    #[test]
+    fn occupied_stack_clamps_as_one_face_and_its_access_marker_stays_reachable() {
+        let area = Rect::new(300., 75., 940., 515.);
+        let anchor = Vec2::new(938., 510.);
+        let block = Rect::from_center_size(anchor, Vec2::new(112., 78.));
+        let adjusted = keep_in_map(area, anchor, block);
+        assert_eq!(adjusted.max, area.max);
+        assert_eq!(adjusted.size(), block.size());
+        let plus = access_marker(area, adjusted, &CounterSlots::default());
+        assert!(plus.x + 27. <= adjusted.min.x && area.contains(plus + Vec2::new(27., 20.)));
+        assert_eq!(block, keep_in_map(area, area.max + Vec2::ONE, block));
+        let oversized = Rect::from_center_size(anchor, area.size() + Vec2::ONE);
+        assert_eq!(oversized, keep_in_map(area, anchor, oversized));
+    }
+
+    #[test]
+    fn saturated_formation_fan_preserves_face_for_the_overlap_chooser() {
+        let area = Rect::new(200., 240., 288., 278.);
+        let mut slots = CounterSlots::default();
+        for _ in 0..128 {
+            assert_eq!(slots.place(area, area.center(), area), area);
+        }
+        // Repeated overflow does not increase the work to place another face.
+        assert!(slots.occupied.values().all(|v| v.len() == 1));
+        let hidden = Rect::new(100., 100., 180., 132.);
+        assert_eq!(slots.place(area, hidden.center(), hidden), hidden);
+    }
 
     #[derive(Default, Debug, Eq, PartialEq, Resource)]
     struct AccessChanges {

@@ -431,6 +431,7 @@ fn update_command_line_layer(
                 .spawn((
                     Name::new("Selected command relationships"),
                     Mesh3d(handle.clone()),
+                    bevy::light::NotShadowCaster,
                     MeshMaterial3d(material),
                     Transform::IDENTITY,
                     Visibility::Visible,

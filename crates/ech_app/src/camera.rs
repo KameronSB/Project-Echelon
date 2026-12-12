@@ -149,6 +149,12 @@ impl Plugin for OperationalCameraPlugin {
                     .chain()
                     .after(crate::clock::AuthoritativeTick)
                     .after(crate::clock::GameplayCommandCollection::Toolbar),
+            )
+            .add_session_systems(
+                PostUpdate,
+                apply_camera_focus
+                    .after(bevy::camera::CameraUpdateSystems)
+                    .before(TransformSystems::Propagate),
             );
     }
 }
@@ -333,6 +339,44 @@ fn spawn_operational_camera(mut commands: Commands, settings: Res<OperationalCam
     ));
 }
 
+/// Zoom, window size and dock changes can all accompany a single Locate.
+/// Use the refreshed projection before propagating this frame's camera pose.
+fn apply_camera_focus(
+    mut focus: ResMut<CameraFocusRequest>,
+    settings: Res<OperationalCameraSettings>,
+    hud: Option<Res<crate::hud::HudLayout>>,
+    ui_scale: Option<Res<bevy::ui::UiScale>>,
+    mut cameras: Query<(&Camera, &mut OperationalCamera, &mut Transform), With<Camera3d>>,
+) {
+    let Some(anchor) = focus.0 else { return };
+    let Ok((camera, mut controller, mut transform)) = cameras.single_mut() else {
+        return;
+    };
+    // A minimised window can briefly have no projectable viewport.
+    if camera
+        .logical_viewport_rect()
+        .is_none_or(|view| view.is_empty())
+    {
+        return;
+    }
+    let target = hud
+        .as_deref()
+        .and_then(|hud| {
+            crate::playable_encounter::frame_anchor(
+                camera,
+                &GlobalTransform::from(*transform),
+                hud,
+                ui_scale.as_deref().map_or(1., |scale| scale.0),
+                anchor,
+            )
+        })
+        .unwrap_or(anchor);
+    controller.target = settings.sanitize_target(target);
+    controller.local_pan_velocity = Vec2::ZERO;
+    *transform = camera_transform(*controller, &settings);
+    focus.0 = None;
+}
+
 #[allow(clippy::too_many_arguments)]
 fn update_operational_camera(
     mut focus: Option<ResMut<CameraFocusRequest>>,
@@ -366,11 +410,10 @@ fn update_operational_camera(
         .shared
         .as_deref()
         .is_some_and(crate::ui_theme::UiInputCapture::keyboard_focused);
-    if let Some(target) = focus.as_deref_mut().and_then(|request| request.0.take()) {
-        controller.target = settings.sanitize_target(target);
-        controller.local_pan_velocity = Vec2::ZERO;
-    }
     if keyboard_enabled && keyboard.just_pressed(KeyCode::Home) {
+        if let Some(request) = focus.as_deref_mut() {
+            request.0 = None;
+        }
         *controller = settings.initial_state();
         orthographic.scale = settings.clamp_zoom(settings.default_zoom_scale);
     } else {
@@ -752,6 +795,71 @@ mod tests {
     };
 
     const EPSILON: f32 = 0.000_01;
+
+    #[test]
+    fn locate_survives_missing_viewport_and_uses_the_refreshed_zoom_and_dock() {
+        use bevy::camera::{CameraProjection, ComputedCameraValues, RenderTargetInfo, ScalingMode};
+        let mut app = App::new();
+        let settings = OperationalCameraSettings::default();
+        let controller = settings.initial_state();
+        let anchor = Vec3::new(-4., 0.4, 2.);
+        app.insert_resource(super::CameraFocusRequest(Some(anchor)))
+            .insert_resource(settings.clone())
+            .init_resource::<crate::hud::HudLayout>()
+            .init_resource::<bevy::ui::UiScale>()
+            .add_plugins(TransformPlugin)
+            .add_systems(
+                PostUpdate,
+                super::apply_camera_focus.before(TransformSystems::Propagate),
+            );
+        let mut window = Window::default();
+        window.resolution.set(1280., 720.);
+        app.world_mut().spawn((window, bevy::window::PrimaryWindow));
+        let entity = app
+            .world_mut()
+            .spawn((
+                Camera3d::default(),
+                controller,
+                camera_transform(controller, &settings),
+            ))
+            .id();
+        crate::hud::refresh_layout(app.world_mut());
+        app.update();
+        assert_eq!(
+            app.world().resource::<super::CameraFocusRequest>().0,
+            Some(anchor)
+        );
+
+        for scale in [4., 0.9] {
+            let mut projection = OrthographicProjection {
+                scale,
+                scaling_mode: ScalingMode::FixedVertical {
+                    viewport_height: 44.,
+                },
+                ..OrthographicProjection::default_3d()
+            };
+            projection.update(1280., 720.);
+            app.world_mut().get_mut::<Camera>(entity).unwrap().computed = ComputedCameraValues {
+                clip_from_view: projection.get_clip_from_view(),
+                target_info: Some(RenderTargetInfo {
+                    physical_size: UVec2::new(1280, 720),
+                    scale_factor: 1.,
+                }),
+                ..default()
+            };
+            app.world_mut()
+                .resource_mut::<super::CameraFocusRequest>()
+                .0 = Some(anchor);
+            app.update();
+            assert!(
+                app.world()
+                    .resource::<super::CameraFocusRequest>()
+                    .0
+                    .is_none()
+            );
+            crate::playable_encounter::assert_anchor_centred_for_probe(app.world_mut(), anchor);
+        }
+    }
 
     #[test]
     fn geographic_registration_keeps_handedness_under_camera_rotation_and_pan() {

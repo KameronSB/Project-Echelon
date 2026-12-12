@@ -169,7 +169,7 @@ fn setup(
             .and_then(|point| geographic_point_xz(data, coord, point))
             .map(|p| Vec3::new(p.x, height, p.y));
         let text = bounded_name(&place.name);
-        let font_size = if lake { 14.0 } else { 16.0 };
+        let font_size = if lake { 13.0 } else { 14.0 };
         let size = Vec2::new(text.chars().count() as f32 * font_size * 0.65 + 12.0, 24.0);
         cache.labels.push(PlaceLabel {
             id: place.id.clone(),
@@ -192,6 +192,7 @@ fn setup(
             TextFont {
                 font: font.0.clone().into(),
                 font_size: FontSize::Px(font_size),
+                weight: bevy::text::FontWeight::MEDIUM,
                 ..default()
             },
             TextLayout::no_wrap(),
@@ -200,12 +201,13 @@ fn setup(
             } else {
                 Color::srgb(1.0, 0.96, 0.83)
             }),
-            BackgroundColor(Color::srgba(0.035, 0.055, 0.075, 0.88)),
+            BackgroundColor(Color::srgba(0.06, 0.095, 0.122, 0.78)),
             Node {
                 position_type: PositionType::Absolute,
                 width: px(size.x),
                 height: px(size.y),
                 padding: UiRect::horizontal(px(6)),
+                border_radius: BorderRadius::all(px(3)),
                 ..default()
             },
             Visibility::Hidden,
@@ -652,11 +654,13 @@ fn project(
         .collect::<std::collections::BTreeMap<_, _>>();
     for (label, mut node, mut visibility) in &mut labels {
         if let Some(region) = placements.get(label.0.as_str()) {
-            node.left = px(region.min.x);
-            node.top = px(region.min.y);
-            *visibility = Visibility::Visible;
+            if (node.left, node.top) != (px(region.min.x), px(region.min.y)) {
+                node.left = px(region.min.x);
+                node.top = px(region.min.y);
+            }
+            visibility.set_if_neq(Visibility::Visible);
         } else {
-            *visibility = Visibility::Hidden;
+            visibility.set_if_neq(Visibility::Hidden);
         }
     }
 }

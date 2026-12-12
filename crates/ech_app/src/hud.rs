@@ -18,6 +18,7 @@ pub(crate) enum HudPanel {
     Clock,
     Oob,
     Inspector,
+    Operations,
     Toolbar,
     Battle,
     Defensive,
@@ -43,6 +44,7 @@ pub(crate) enum HudPanel {
 pub(crate) enum HudDetails {
     #[default]
     Selection,
+    Operations,
     Battle,
     Relocation,
     Objective,
@@ -253,7 +255,7 @@ impl Plugin for PlayerHudPlugin {
                     .chain()
                     .in_set(HudApplied),
             )
-            .add_systems(Update, apply_layout.after(HudApplied))
+            .add_systems(Update, (apply_layout, navigation_faces).after(HudApplied))
             .add_systems(
                 PostUpdate,
                 apply_layout
@@ -265,6 +267,7 @@ impl Plugin for PlayerHudPlugin {
 #[derive(Component, Clone, Copy)]
 pub(crate) enum HudAction {
     Dock,
+    CloseDetails,
     Browser,
     Details(HudDetails),
     Menu,
@@ -427,6 +430,7 @@ struct OwnershipStamp {
     formation: Option<ech_sim::FormationId>,
     line: Option<ech_sim::FrontLineOrderId>,
     revisions: [u64; 8],
+    sector_revision: u64,
     defence: String,
     offensive: String,
 }
@@ -476,8 +480,9 @@ fn root_node() -> Node {
 }
 fn setup(
     mut commands: Commands,
+    mut images: Option<ResMut<Assets<Image>>>,
     theme: Res<OperationalUiTheme>,
-    browser_font: Option<Res<crate::oob_panel::BrowserFont>>,
+
     mut hud: ResMut<HudLayout>,
     mut text_cache: ResMut<HudTextCache>,
     mut warnings: ResMut<HudWarnings>,
@@ -499,17 +504,21 @@ fn setup(
     *feedback = HudFeedbackCache::default();
     commands
         .spawn((
-            Name::new("Player top strip"),
+            Name::new("Strategic instruments"),
             HudPanel::Strip,
-            root_node(),
-            BackgroundColor(theme.panel_background),
+            Node {
+                border: UiRect::bottom(px(2.)),
+                ..root_node()
+            },
+            BorderColor::all(theme.border),
+            BackgroundColor(crate::ui_theme::GRAPHITE),
             GlobalZIndex(17),
             crate::ui_theme::UiPointerSurface,
         ))
         .with_children(|parent| {
-            button(parent, "Command", HudAction::Dock, 8., 6., 82., &theme);
+            button(parent, "Panels", HudAction::Dock, 8., 6., 82., &theme);
             button(parent, "Menu", HudAction::Menu, 8., 36., 82., &theme);
-            strategic::spawn_controls(parent, &theme, browser_font.as_deref());
+            strategic::spawn_controls(parent, &theme, images.as_deref_mut());
             for (label, action, marker) in [
                 (
                     "View: Auto",
@@ -590,7 +599,7 @@ fn setup(
                 ))
                 .with_child((
                     SupplyButtonText,
-                    Text::new("Supply: off"),
+                    Text::new("Supply overlay · off"),
                     TextFont {
                         font_size: FontSize::Px(14.),
                         ..default()
@@ -608,70 +617,25 @@ fn setup(
             crate::ui_theme::UiPointerSurface,
         ))
         .with_children(|parent| {
-            button(parent, "OOB", HudAction::Browser, 6., 4., 58., &theme);
-            button(
-                parent,
-                "Inspect",
-                HudAction::Details(HudDetails::Selection),
-                68.,
-                4.,
-                68.,
-                &theme,
-            );
-            button(
-                parent,
-                "Battle",
-                HudAction::Details(HudDetails::Battle),
-                140.,
-                4.,
-                64.,
-                &theme,
-            );
-            button(
-                parent,
-                "Relocate",
-                HudAction::Details(HudDetails::Relocation),
-                208.,
-                4.,
-                82.,
-                &theme,
-            );
-            button(
-                parent,
-                "Orders",
-                HudAction::Details(HudDetails::Defensive),
-                6.,
-                36.,
-                64.,
-                &theme,
-            );
-            button(
-                parent,
-                "Objectives",
-                HudAction::Details(HudDetails::Objective),
-                74.,
-                36.,
-                88.,
-                &theme,
-            );
-            button(
-                parent,
-                "Terrain",
-                HudAction::Details(HudDetails::Terrain),
-                166.,
-                36.,
-                68.,
-                &theme,
-            );
-            button(
-                parent,
-                "Developer",
-                HudAction::Details(HudDetails::Developer),
-                238.,
-                36.,
-                78.,
-                &theme,
-            );
+            for (title, action, x, w) in [
+                ("OOB", HudAction::Browser, 4., 44.),
+                (
+                    "Inspect",
+                    HudAction::Details(HudDetails::Selection),
+                    51.,
+                    61.,
+                ),
+                ("Battle", HudAction::Details(HudDetails::Battle), 115., 55.),
+                (
+                    "Terrain",
+                    HudAction::Details(HudDetails::Terrain),
+                    173.,
+                    60.,
+                ),
+                ("Close", HudAction::CloseDetails, 236., 56.),
+            ] {
+                button(parent, title, action, x, 4., w, &theme);
+            }
         });
 
     commands
@@ -691,6 +655,7 @@ fn setup(
             crate::ui_theme::UiPointerSurface,
         ))
         .with_children(|parent| {
+            crate::ui_theme::widgets::heading(parent, "Mission brief", &theme);
             parent
                 .spawn((
                     LocateMissionObjective,
@@ -736,6 +701,9 @@ fn setup(
             Name::new("Terrain details"),
             HudPanel::Terrain,
             Node {
+                flex_direction: FlexDirection::Column,
+                padding: UiRect::all(px(10.)),
+                row_gap: px(theme.spacing),
                 overflow: Overflow::scroll_y(),
                 ..root_node()
             },
@@ -744,20 +712,22 @@ fn setup(
             GlobalZIndex(30),
             crate::ui_theme::UiPointerSurface,
         ))
-        .with_child((
-            TerrainText,
-            Text::new("Select a map hex to inspect terrain."),
-            TextFont {
-                font_size: FontSize::Px(15.),
-                ..default()
-            },
-            TextColor(theme.text),
-            Node {
-                margin: UiRect::all(px(10)),
-                flex_shrink: 0.,
-                ..default()
-            },
-        ));
+        .with_children(|p| {
+            crate::ui_theme::widgets::heading(p, "Terrain survey", &theme);
+            p.spawn((
+                TerrainText,
+                Text::new("Select a map hex to inspect terrain."),
+                TextFont {
+                    font_size: FontSize::Px(15.),
+                    ..default()
+                },
+                TextColor(theme.text),
+                Node {
+                    flex_shrink: 0.,
+                    ..default()
+                },
+            ));
+        });
     commands
         .spawn((
             Name::new("Developer drawer — private observations"),
@@ -838,6 +808,7 @@ fn setup(
         ))
         .with_child((
             OwnershipText,
+            crate::ui_theme::widgets::Technical,
             Text::new("Select a unit or formation."),
             TextFont {
                 font_size: FontSize::Px(13.),
@@ -856,7 +827,10 @@ fn setup(
             Name::new("Player feedback"),
             HudPanel::Feedback,
             crate::ui_theme::UiPointerSurface,
+            BorderColor::all(theme.accent),
             Node {
+                padding: UiRect::left(px(8.)),
+                border: UiRect::left(px(3.)),
                 flex_direction: FlexDirection::Column,
                 ..root_node()
             },
@@ -874,7 +848,11 @@ fn setup(
                         font_size: FontSize::Px(FEEDBACK_FONT_SIZE),
                         ..default()
                     },
-                    TextColor(theme.text),
+                    TextColor(if row == 0 {
+                        theme.text
+                    } else {
+                        theme.secondary
+                    }),
                     Node {
                         width: percent(100.),
                         height: px(FEEDBACK_ROW_HEIGHT),
@@ -937,9 +915,11 @@ pub(crate) fn refresh_layout(world: &mut World) {
     } else if world
         .get_resource::<crate::offensive::OffensiveTool>()
         .is_some_and(|s| s.draft_active())
-        || world
-            .get_resource::<crate::frontline::FrontLineToolState>()
-            .is_some_and(|s| s.blocks_map_orders())
+    {
+        Some(HudDetails::Operations)
+    } else if world
+        .get_resource::<crate::frontline::FrontLineToolState>()
+        .is_some_and(|s| s.blocks_map_orders())
     {
         Some(HudDetails::Selection)
     } else {
@@ -973,6 +953,7 @@ pub(crate) fn refresh_layout(world: &mut World) {
         .get_resource::<crate::simulation::SimulationResource>()
         .and_then(|s| s.state().playable_encounter())
         .is_some_and(|encounter| encounter.terminal());
+    let (single_width, single_height, wrapped_height) = crate::toolbar::room_size(world);
     let mut hud = world.resource_mut::<HudLayout>();
     let opening = hud.selection_stamp.is_none() && reference_encounter;
     if hud.draft && draft_details.is_none() {
@@ -991,6 +972,10 @@ pub(crate) fn refresh_layout(world: &mut World) {
         hud.selection_stamp = Some(stamp);
         if !hud.draft
             && (hud.details != HudDetails::Assignment || hud.browser_pane || !hud.dock_open)
+            && !(hud.details == HudDetails::Operations
+                && formation.is_some()
+                && unit.is_none()
+                && !hud.browser_pane)
             && (unit.is_some() || formation.is_some() || local)
         {
             hud.open_details(HudDetails::Selection);
@@ -1017,14 +1002,14 @@ pub(crate) fn refresh_layout(world: &mut World) {
     hud.strip.resize(size.x);
     let strip_height = hud.strip.height();
     let width = hud.dock_width().min((size.x - 32.).max(280.));
-    hud.narrow = size.y < 940. || size.x < 1240.;
+    hud.narrow = size.x < (2. * width + 744.).max(1460.) || size.y < 700.;
     hud.rects.insert(
         HudPanel::Strip,
         Rect::from_corners(Vec2::ZERO, Vec2::new(size.x, strip_height)),
     );
     hud.rects.insert(
         HudPanel::Clock,
-        Rect::from_corners(Vec2::new(96., 4.), Vec2::new(476., 64.)),
+        Rect::new((size.x - 388.).max(96.), 4., (size.x - 8.).max(100.), 64.),
     );
     let feedback_height = if hud.feedback.is_empty()
         && player_feedback.is_empty()
@@ -1069,75 +1054,120 @@ pub(crate) fn refresh_layout(world: &mut World) {
         }
     }
     let managing = hud.dock_open && !hud.browser_pane && hud.details == HudDetails::Assignment;
-    if !hud.draft
-        && !(managing && wide_organisation)
+    let has_selection = unit.is_some()
+        || formation.is_some()
+        || local
+        || context != crate::toolbar::ToolbarContext::Hidden;
+    let show_details = hud.dock_open
+        && !hud.browser_pane
+        && (has_selection || hud.details != HudDetails::Selection);
+    let right = show_details && !hud.narrow && !managing && !hud.mission_peek;
+    let show_oob = hud.dock_open && hud.browser_open && !managing && (!show_details || right);
+    let top = strip_height + 6.;
+    let bottom = size.y - 8. - feedback_height;
+    let side_width = if managing && wide_organisation {
+        (size.x - 16.).min(878.)
+    } else {
+        width
+    };
+    let dock_x = if right { size.x - width - 8. } else { 8. };
+    let header_height = 36.;
+    let body_top = top + header_height + 2.;
+    let map_left = if show_oob || hud.dock_open && !right {
+        side_width + 16.
+    } else {
+        8.
+    };
+    let map_right = if right {
+        size.x - width - 16.
+    } else {
+        size.x - 8.
+    };
+    let map_width = (map_right - map_left).max(0.);
+    let deck = !(hud.menu_open || managing && wide_organisation);
+    let mut deck_top = bottom;
+    if deck
+        && !hud.draft
         && let Some((collapsed, desired)) = shelf
         && let Some(rect) = crate::command_cards::shelf_rect(
-            size,
-            if hud.dock_open { width + 16. } else { 8. },
+            Vec2::new(map_right + 8., size.y),
+            map_left,
             feedback_height,
             collapsed,
             desired,
         )
+        && rect.min.y > top + 96.
     {
+        deck_top = rect.min.y - 5.;
         hud.rects.insert(HudPanel::CommandCards, rect);
+    }
+    let bar = deck
+        && context != crate::toolbar::ToolbarContext::Hidden
+        && (!show_details
+            || matches!(
+                hud.details,
+                HudDetails::Selection
+                    | HudDetails::Operations
+                    | HudDetails::Battle
+                    | HudDetails::Objective
+                    | HudDetails::Relocation
+                    | HudDetails::Defensive
+            ));
+    let stack = map_width < 520.;
+    let mut content_bottom = bottom;
+    if bar && (!stack || show_details || hud.draft) {
+        let bar_width = if stack {
+            size.x - 16.
+        } else {
+            map_width.min(1070.)
+        };
+        let left = if stack {
+            8.
+        } else {
+            map_left + (map_width - bar_width) * 0.5
+        };
+        if stack {
+            hud.rects.remove(&HudPanel::CommandCards);
+            deck_top = bottom;
+        }
+        let h = (if bar_width >= single_width {
+            single_height
+        } else {
+            wrapped_height
+        })
+        .min((deck_top - body_top - 56.).max(30.));
+        if h > 0. {
+            hud.rects.insert(
+                HudPanel::Toolbar,
+                Rect::new(left, deck_top - h, left + bar_width, deck_top),
+            );
+            if stack {
+                content_bottom = deck_top - h - 3.;
+            }
+        }
     }
     if !hud.dock_open {
         return;
     }
-    let top = strip_height + 6.;
     hud.rects.insert(
         HudPanel::DockHeader,
-        Rect::from_corners(Vec2::new(8., top), Vec2::new(8. + width, top + 68.)),
+        Rect::new(dock_x, top, dock_x + side_width, top + header_height),
     );
-    let body_top = top + 70.;
-    let bottom = (size.y - 8. - feedback_height).max(body_top + 80.);
-    let toolbar_height = if hud.browser_pane
-        || context == crate::toolbar::ToolbarContext::Hidden
-        || !matches!(hud.details, HudDetails::Selection)
-    {
-        0.
-    } else {
-        // Both faces scroll. Reserve a visible inspector row on short, scaled windows.
-        (bottom - body_top - 40.).clamp(28., 112.)
-    };
-    let content_bottom = bottom - toolbar_height;
-    if toolbar_height > 0. {
-        hud.rects.insert(
-            HudPanel::Toolbar,
-            Rect::from_corners(Vec2::new(8., content_bottom), Vec2::new(8. + width, bottom)),
-        );
-    }
-    let has_selection = unit.is_some()
-        || formation.is_some()
-        || local
-        || !matches!(context, crate::toolbar::ToolbarContext::Hidden);
-    let show_details = !hud.browser_pane && (has_selection || hud.details != HudDetails::Selection);
-    let mut detail_top = body_top;
-    if hud.browser_open && !managing && (!show_details || !hud.narrow()) {
-        let oob_bottom = if show_details {
-            (body_top + (content_bottom - body_top) * 0.4).min(content_bottom - 260.)
-        } else {
-            content_bottom
-        };
-        let oob_bottom = oob_bottom.clamp(body_top + 1., content_bottom);
+    if show_oob {
         hud.rects.insert(
             HudPanel::Oob,
-            Rect::from_corners(Vec2::new(8., body_top), Vec2::new(8. + width, oob_bottom)),
+            Rect::new(
+                8.,
+                if right { top } else { body_top },
+                width + 8.,
+                content_bottom,
+            ),
         );
-        detail_top = oob_bottom + 4.;
     }
     if show_details {
-        let width = if managing && wide_organisation {
-            (size.x - 16.).min(840.)
-        } else {
-            width
-        };
-        let rect = Rect::from_corners(
-            Vec2::new(8., detail_top),
-            Vec2::new(8. + width, content_bottom),
-        );
+        let rect = Rect::new(dock_x, body_top, dock_x + side_width, content_bottom);
         let panel = match hud.details {
+            HudDetails::Operations => HudPanel::Operations,
             HudDetails::Selection => HudPanel::Inspector,
             HudDetails::Battle => HudPanel::Battle,
             HudDetails::Relocation => HudPanel::Relocation,
@@ -1205,6 +1235,9 @@ fn apply_layout(
             continue;
         };
         let (left, top, control_width) = (rect.min.x, rect.min.y, rect.width());
+        if node.height != px(rect.height()) {
+            node.height = px(rect.height());
+        }
         if (node.left, node.top, node.width) != (px(left), px(top), px(control_width)) {
             node.left = px(left);
             node.top = px(top);
@@ -1318,6 +1351,17 @@ pub(crate) fn handle_actions(world: &mut World) {
                     hud.dock_open = !hud.dock_open;
                     hud.preference_revision = hud.preference_revision.wrapping_add(1);
                 }
+                HudAction::CloseDetails => {
+                    if hud.browser_pane
+                        || !hud.browser_open
+                        || (hud.details == HudDetails::Selection
+                            && !hud.visible(HudPanel::Inspector))
+                    {
+                        hud.dock_open = false;
+                    } else {
+                        hud.browser_pane = true;
+                    }
+                }
                 HudAction::Browser => {
                     hud.browser_open = true;
                     hud.browser_pane = true;
@@ -1376,34 +1420,80 @@ pub(crate) fn handle_actions(world: &mut World) {
     }
 }
 pub(crate) fn add_restore_button(world: &mut World, root: Entity, theme: &OperationalUiTheme) {
-    let button = world
-        .spawn((
-            Button,
-            HudAction::Restore,
-            crate::ui_theme::UiButtonEnabled(true),
-            crate::ui_theme::UiPointerSurface,
-            Node {
-                width: percent(100),
-                height: px(32),
-                flex_shrink: 0.,
-                padding: UiRect::all(px(6)),
-                ..default()
-            },
-            BackgroundColor(theme.button_normal),
-        ))
-        .id();
-    let label = world
-        .spawn((
-            Text::new("Restore layout"),
-            TextFont {
-                font_size: FontSize::Px(14.),
-                ..default()
-            },
-            TextColor(theme.text),
-        ))
-        .id();
-    world.entity_mut(button).add_child(label);
-    world.entity_mut(root).add_child(button);
+    for (title, action) in [
+        (
+            "Relocate formation",
+            HudAction::Details(HudDetails::Relocation),
+        ),
+        (
+            "Defensive orders",
+            HudAction::Details(HudDetails::Defensive),
+        ),
+        (
+            "Developer  ·  F3",
+            HudAction::Details(HudDetails::Developer),
+        ),
+        ("Restore layout", HudAction::Restore),
+    ] {
+        let button = world
+            .spawn((
+                Button,
+                action,
+                crate::ui_theme::UiButtonEnabled(true),
+                crate::ui_theme::UiPointerSurface,
+                Node {
+                    width: percent(100),
+                    height: px(32),
+                    flex_shrink: 0.,
+                    padding: UiRect::all(px(6)),
+                    ..default()
+                },
+                BackgroundColor(theme.button_normal),
+            ))
+            .id();
+        let label = world
+            .spawn((
+                Text::new(title),
+                TextFont {
+                    font_size: FontSize::Px(14.),
+                    ..default()
+                },
+                TextColor(theme.text),
+            ))
+            .id();
+        world.entity_mut(button).add_child(label);
+        world.entity_mut(root).add_child(button);
+    }
+}
+
+fn navigation_faces(
+    hud: Res<HudLayout>,
+    theme: Res<OperationalUiTheme>,
+    mut buttons: Query<
+        (
+            &HudAction,
+            &Interaction,
+            &mut BackgroundColor,
+            Option<&crate::ui_theme::UiButtonEnabled>,
+        ),
+        Without<StrategicControl>,
+    >,
+) {
+    for (a, i, mut bg, enabled) in &mut buttons {
+        let selected = match a {
+            HudAction::Dock => hud.dock_open,
+            HudAction::Details(d) => !hud.browser_pane && *d == hud.details,
+            HudAction::Browser => hud.browser_pane,
+            HudAction::Menu => hud.menu_open,
+            HudAction::Developer(d) => *d == hud.developer_tab,
+            _ => false,
+        };
+        bg.set_if_neq(BackgroundColor(theme.button_color(
+            *i,
+            enabled.is_none_or(|e| e.0),
+            selected,
+        )));
+    }
 }
 
 fn update_text(world: &mut World) {
@@ -1416,9 +1506,9 @@ fn update_text(world: &mut World) {
     let supply_label = if !supply_available {
         "Supply: n/a"
     } else if supply_enabled {
-        "Supply: on"
+        "Supply overlay · on"
     } else {
-        "Supply: off"
+        "Supply overlay · off"
     };
     for (control, mut enabled) in world
         .query::<(&TopControl, &mut crate::ui_theme::UiButtonEnabled)>()
@@ -1644,6 +1734,8 @@ fn update_text(world: &mut World) {
                 state.offensive_plan_revision(),
             ]
         });
+        let sectors = world.get_resource::<crate::frontline::army_sectors::ArmySectorOverlay>();
+        let sector_revision = sectors.map_or(0, |s| s.rebuilds);
         let defence_text = world
             .get_resource::<crate::defensive::DefensivePanel>()
             .map_or("", |d| d.diagnostic_text());
@@ -1662,6 +1754,7 @@ fn update_text(world: &mut World) {
                     && stamp.formation == formation
                     && stamp.line == line
                     && stamp.revisions == revisions
+                    && stamp.sector_revision == sector_revision
                     && stamp.defence == defence_text
                     && stamp.offensive == offensive_text
             })
@@ -1675,6 +1768,13 @@ fn update_text(world: &mut World) {
         });
         label.push_str("\n\n");
         label.push_str(&crate::operational_ui::developer_frontline_text(world));
+        if let Some(sectors) = world
+            .get_resource::<crate::frontline::army_sectors::ArmySectorOverlay>()
+            .filter(|s| !s.legend.is_empty())
+        {
+            label.push_str("\n\n");
+            label.push_str(&sectors.legend);
+        }
         if let Some(offensive) = world.get_resource::<crate::offensive::OffensiveTool>() {
             label.push_str("\n\nOFFENSIVE OBSERVATIONS\n");
             label.push_str(&offensive.inspector);
@@ -1688,6 +1788,7 @@ fn update_text(world: &mut World) {
             formation,
             line,
             revisions,
+            sector_revision,
             defence: defence_text,
             offensive: offensive_text,
         });
@@ -1719,6 +1820,10 @@ fn scroll_panels(
         return;
     };
     for (panel, node, mut position) in &mut roots {
+        if *panel != HudPanel::Menu && hud.rect(HudPanel::Menu).is_some_and(|r| r.contains(cursor))
+        {
+            continue;
+        }
         if hud.rect(*panel).is_some_and(|r| {
             r.contains(cursor)
                 && *panel != HudPanel::Inspector

@@ -20,6 +20,14 @@ use crate::{
 mod roles;
 pub(crate) use roles::RoleFilter;
 
+#[cfg(test)]
+pub(crate) fn install_toolbar_test(app: &mut App) {
+    app.init_resource::<PreviewCache>().add_systems(
+        PreUpdate,
+        maintain_objectives.after(crate::clock::apply_queued_commands),
+    );
+}
+
 pub(crate) struct OffensivePresentationPlugin;
 impl Plugin for OffensivePresentationPlugin {
     fn build(&self, app: &mut App) {
@@ -65,12 +73,33 @@ pub(crate) struct OffensiveTool {
     draft: Vec<MicroHexCoord>,
     error: Option<String>,
     awaiting: bool,
+    pending_corps: Option<ech_sim::FormationId>,
     pending_execution: Option<ech_sim::OffensiveExecutionAction>,
     pub(crate) revision: u64,
     pub(crate) inspector: String,
 }
 
 impl OffensiveTool {
+    pub(crate) const fn source(&self) -> Option<FrontLineOrderId> {
+        self.source
+    }
+    /// Exercise the exact objective sampling and validation path in input probes.
+    #[cfg(any(test, debug_assertions))]
+    pub(crate) fn stage_offensive_stroke(&mut self, state: &GameState, cells: &[MicroHexCoord]) {
+        if self.drawing {
+            for (index, cell) in cells.iter().enumerate() {
+                self.sample(state, Some(*cell), index == 0);
+            }
+            self.stroke = false;
+            self.revision = self.revision.saturating_add(1);
+        }
+    }
+    pub(crate) fn draft_size(&self) -> usize {
+        self.draft.len()
+    }
+    pub(crate) fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
     pub(crate) const fn draft_active(&self) -> bool {
         self.drawing || self.awaiting
     }
@@ -92,6 +121,7 @@ impl OffensiveTool {
         self.error = None;
         self.stroke = false;
         self.awaiting = false;
+        self.pending_corps = None;
         self.revision = self.revision.saturating_add(1);
         true
     }
@@ -156,8 +186,10 @@ impl OffensiveTool {
         let Some(line) = self.source.and_then(|id| state.front_line_order(id)) else {
             return;
         };
+        self.pending_corps = None;
         queue.push(if let Some(plan_id) = self.selected {
             if state.corps_can_receive_objective(line.commanding_formation()) {
+                self.pending_corps = Some(line.commanding_formation());
                 GameCommand::SetCorpsObjective {
                     issuing_faction: line.owning_faction(),
                     corps: line.commanding_formation(),
@@ -271,6 +303,7 @@ impl OffensiveTool {
         self.drawing = false;
         self.stroke = false;
         self.awaiting = false;
+        self.pending_corps = None;
         self.draft.clear();
         self.error = None;
         self.revision = self.revision.saturating_add(1);
@@ -923,11 +956,27 @@ fn maintain_objectives(
     if tool.awaiting {
         // The previous frame's queue has been drained. Match authoritative
         // identity and payload, rather than whichever producer last wrote UI feedback.
+        let pending_corps = tool.pending_corps.take();
         let accepted = tool
             .source
             .and_then(|source| state.offensive_plan_for_source(source))
             .filter(|plan| {
-                tool.selected.is_none_or(|id| id == plan.id) && plan.objective_cells == tool.draft
+                // An explicit Corps override gets a new ID. Verify both ends of
+                // the delegation instead of accepting any fresh plan here.
+                let matches_identity = if let Some(corps) = pending_corps {
+                    state
+                        .oob()
+                        .effective_parent(corps, state.clock().elapsed())
+                        .and_then(|parent| state.front_line_order_for_formation(parent.id()))
+                        .and_then(|line| state.army_delegation(line.id()))
+                        .is_some_and(|d| {
+                            d.child_objectives.get(&corps).copied() == tool.selected
+                                && d.overrides.get(&corps) == Some(&plan.id)
+                        })
+                } else {
+                    tool.selected.is_none_or(|id| id == plan.id)
+                };
+                matches_identity && plan.objective_cells == tool.draft
             });
         if let Some(plan) = accepted {
             tool.selected = Some(plan.id);
@@ -939,6 +988,14 @@ fn maintain_objectives(
                 Some(CommandResult::OffensivePlan(OffensivePlanCommandResult::Rejected(
                     reason,
                 ))) => reason.to_string(),
+                Some(CommandResult::HierarchyRejected(
+                    ech_sim::CommandHierarchyRejection::InsufficientScope,
+                )) if pending_corps.is_some() => {
+                    "Keep the Corps objective close to its assigned lane.".to_owned()
+                }
+                Some(CommandResult::HierarchyRejected(
+                    ech_sim::CommandHierarchyRejection::InsufficientScope,
+                )) => "Draw at least two connected objective cells per Corps.".to_owned(),
                 _ => "The objective was not accepted. Redraw or cancel and try again.".to_owned(),
             });
             *map_tool = if tool.selected.is_some() {
@@ -1065,6 +1122,7 @@ struct PointerContext<'w> {
 
 #[allow(clippy::too_many_arguments)]
 fn objective_pointer(
+    mut commands: Commands,
     mouse: Res<ButtonInput<MouseButton>>,
     simulation: Res<SimulationResource>,
     windows: Query<&Window, With<PrimaryWindow>>,
@@ -1158,6 +1216,9 @@ fn objective_pointer(
         context.frontline.select_order(None);
         context.combat.close();
         context.toolbar.activate(ToolbarContext::OffensivePlan);
+        if context.hud.is_some() && simulation.can_command_faction(plan.faction) {
+            commands.queue(crate::toolbar::open_offensive);
+        }
         *context.map_tool = ActiveMapTool::None;
         context.capture.consume_objective_pointer();
     }
@@ -1346,6 +1407,7 @@ fn render_objectives(
                     .spawn((
                         Name::new("Offensive objective planning layer"),
                         Mesh3d(mesh),
+                        bevy::light::NotShadowCaster,
                         MeshMaterial3d(layers.materials[i].clone()),
                         Transform::default(),
                         Visibility::Visible,
@@ -1540,8 +1602,8 @@ mod tests {
         let rect = app
             .world()
             .resource::<crate::hud::HudLayout>()
-            .rect(crate::hud::HudPanel::Inspector)
-            .expect("draft inspector controls are retained");
+            .rect(crate::hud::HudPanel::Operations)
+            .expect("draft operations controls are retained");
         for (point, captured) in [(rect.center(), false), (Vec2::new(600., 950.), true)] {
             app.world_mut()
                 .resource_mut::<ButtonInput<MouseButton>>()

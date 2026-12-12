@@ -50,9 +50,13 @@ fn organisation_range_toggle_and_army_review_are_read_only_until_confirmed() {
         .review
         .as_ref()
         .unwrap();
-    for word in ["XXXX", "XXX", "5 retained", "3 new", "Officers", "Shortage"] {
-        assert!(review.description.contains(word), "{review:?}");
-    }
+    let briefing = &review.description;
+    assert_eq!(briefing.lines.len(), 3);
+    assert!(briefing.lines[0].contains("XXXX"));
+    assert!(briefing.lines[1..].iter().all(|s| s.contains("XXX")));
+    assert!(briefing.scope.contains("5 retained") && briefing.scope.contains("3 new"));
+    assert!(briefing.staffing.contains("Officers"));
+    assert!(briefing.impact.contains("Shortage"));
     press(&mut world, Cancel);
     assert!(world.resource::<CommandQueue>().is_empty());
     assert_eq!(world.resource::<SimulationResource>().state(), &initial);
@@ -150,7 +154,13 @@ fn organisation_drag_and_keyboard_prepare_the_same_transfer_and_escape_cancels()
         .review
         .clone()
         .expect("valid drag should open review");
-    assert!(review.description.contains("Organic parent stays"));
+    assert!(
+        review
+            .description
+            .lines
+            .iter()
+            .any(|s| s.contains("Organic parent stays"))
+    );
     world
         .resource_mut::<ButtonInput<KeyCode>>()
         .press(KeyCode::Escape);

@@ -47,9 +47,9 @@ const BUTTON_HEIGHT: f32 = 32.0;
 
 const READOUT_COLOR: Color = Color::WHITE;
 const STATUS_COLOR: Color = Color::srgb(0.86, 0.86, 0.88);
-const PAUSED_COLOR: Color = Color::srgb(0.92, 0.34, 0.30);
-const RUNNING_COLOR: Color = Color::srgb(0.36, 0.78, 0.42);
-const SELECTED_SPEED_COLOR: Color = Color::srgb(1.0, 0.84, 0.20);
+const PAUSED_COLOR: Color = crate::ui_theme::BRASS;
+const RUNNING_COLOR: Color = Color::srgb_u8(153, 219, 169);
+const SELECTED_SPEED_COLOR: Color = Color::srgb_u8(255, 226, 158);
 const DEFAULT_SPEED_COLOR: Color = Color::WHITE;
 
 pub(crate) struct ClockPlugin;
@@ -376,9 +376,14 @@ fn setup_clock_ui(
             Text::new(initial_date),
             TextFont {
                 font_size: FontSize::Px(if compact { 15. } else { 20. }),
+                weight: bevy::text::FontWeight::SEMIBOLD,
                 ..default()
             },
-            TextColor(READOUT_COLOR),
+            TextColor(if compact {
+                crate::ui_theme::IVORY
+            } else {
+                READOUT_COLOR
+            }),
             Node {
                 position_type: PositionType::Absolute,
                 top: px(if compact { 2. } else { 8. }),
@@ -391,10 +396,15 @@ fn setup_clock_ui(
             Name::new("Clock status"),
             Text::new(initial_status),
             TextFont {
-                font_size: FontSize::Px(if compact { 14. } else { 16. }),
+                font_size: FontSize::Px(if compact { 13. } else { 16. }),
+                weight: bevy::text::FontWeight::SEMIBOLD,
                 ..default()
             },
-            TextColor(STATUS_COLOR),
+            TextColor(if compact {
+                crate::ui_theme::BRASS
+            } else {
+                STATUS_COLOR
+            }),
             Node {
                 position_type: PositionType::Absolute,
                 top: px(if compact { 2. } else { 36. }),
@@ -765,7 +775,12 @@ pub(crate) fn apply_queued_commands(
         );
         let admission = simulation.apply_player_command(&command);
         if feedback.is_some() {
-            receipts::record(&mut receipt, &command, admission.as_ref());
+            receipts::record(
+                &mut receipt,
+                &command,
+                admission.as_ref(),
+                simulation.state(),
+            );
         }
         let result = match admission {
             Ok(result) => result,

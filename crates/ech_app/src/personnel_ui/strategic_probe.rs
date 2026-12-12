@@ -104,6 +104,20 @@ fn press(world: &mut World, panel: HudPanel, action: Action) -> bool {
     true
 }
 
+/// Use the same retained roster, Army review and confirmation controls as
+/// the player. A false result requests another frame after a scroll adjustment.
+#[cfg(debug_assertions)]
+pub(crate) fn room_army_step(world: &mut World, step: u8) -> bool {
+    use manager::Control;
+    let control = match step {
+        0 => Control::All,
+        1 => Control::Create(crate::hierarchy_input::HierarchyAction::FormArmy),
+        2 => Control::Confirm,
+        _ => return false,
+    };
+    press(world, HudPanel::Assignment, Action::Manage(control))
+}
+
 /// Switch via the retained country management control, including its scroll viewport.
 pub(crate) fn switch_to_b(world: &mut World) -> bool {
     press(world, HudPanel::Personnel, Action::Switch(FactionId::SideB))
@@ -196,7 +210,8 @@ pub(crate) fn advance(world: &mut World) -> bool {
         let ui = world.resource::<PersonnelUi>();
         let action = if let Some(review) = &ui.manager.review {
             assert!(
-                review.description.contains("3 new") && review.description.contains("5 retained")
+                review.description.scope.contains("3 new")
+                    && review.description.scope.contains("5 retained")
             );
             capture(world, "army-first");
             world.resource_mut::<Route>().army_checked = true;
@@ -217,7 +232,13 @@ pub(crate) fn advance(world: &mut World) -> bool {
         let route = world.resource::<Route>();
         let parent = route.parent.unwrap();
         if let Some(review) = &ui.manager.review {
-            assert!(review.description.contains("Organic parent stays"));
+            assert!(
+                review
+                    .description
+                    .lines
+                    .iter()
+                    .any(|s| s.contains("Organic parent stays"))
+            );
             assert!(world.resource::<CommandQueue>().is_empty());
             assert_eq!(
                 simulation.state().operational_membership_revision(),

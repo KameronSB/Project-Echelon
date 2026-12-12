@@ -194,6 +194,8 @@ fn route(world: &mut World) {
             return;
         }
         for mut window in world.query::<&mut Window>().iter_mut(world) {
+            window.resizable = false;
+            window.resolution.set_scale_factor_override(Some(1.));
             window.resolution.set(1920., 1080.);
         }
         world
@@ -231,8 +233,8 @@ fn route(world: &mut World) {
                     .visible(HudPanel::DeveloperHeader)
             );
             assert!(world.resource::<HudLayout>().visible(HudPanel::Inspector));
-            assert!(rendered_button(world, "-> Move").is_some());
-            assert!(rendered_button(world, ">> Attack").is_some());
+            assert!(rendered_button(world, "Move").is_some());
+            assert!(rendered_button(world, "Attack").is_some());
             checkpoint(world, "01-wide-inspection");
             advance(world, "Terrain");
         }
@@ -244,7 +246,8 @@ fn route(world: &mut World) {
                     .visible(HudPanel::TerrainLegend)
             );
             checkpoint(world, "02-terrain-on-demand");
-            advance(world, "Developer");
+            world.resource_mut::<Flow>().key = Some(KeyCode::F3);
+            next(world);
         }
         3 => {
             assert_eq!(
@@ -284,12 +287,12 @@ fn route(world: &mut World) {
                     .visible(HudPanel::DeveloperHeader)
             );
             checkpoint(world, "06-inspection-restored");
-            advance(world, "Command");
+            advance(world, "Panels");
         }
         7 => {
             assert!(!world.resource::<HudLayout>().visible(HudPanel::Inspector));
             assert!(!world.resource::<HudLayout>().visible(HudPanel::Oob));
-            assert!(!world.resource::<HudLayout>().visible(HudPanel::Toolbar));
+            assert!(world.resource::<HudLayout>().visible(HudPanel::Toolbar));
             let scale = world.resource::<UiScale>().0;
             let point = Vec2::new(100., 300.) * scale;
             for mut window in world.query::<&mut Window>().iter_mut(world) {
@@ -310,7 +313,7 @@ fn route(world: &mut World) {
                 window.bypass_change_detection().set_cursor_position(None);
             }
             checkpoint(world, "07-command-dock-collapsed");
-            advance(world, "Command");
+            advance(world, "Panels");
         }
         8 => {
             checkpoint(world, "08-command-dock-reopened");
@@ -341,8 +344,8 @@ fn route(world: &mut World) {
             assert!(world.resource::<HudLayout>().visible(HudPanel::Inspector));
             assert!(!world.resource::<HudLayout>().visible(HudPanel::Oob));
             if age == 25 {
-                assert!(rendered_button(world, "-> Move").is_some());
-                assert!(rendered_button(world, ">> Attack").is_some());
+                assert!(rendered_button(world, "Move").is_some());
+                assert!(rendered_button(world, "Attack").is_some());
                 checkpoint(world, "11-narrow-inspection");
                 let point = world
                     .resource::<HudLayout>()
@@ -356,7 +359,7 @@ fn route(world: &mut World) {
             if age < 50 {
                 return;
             }
-            let halt = rendered_button_geometry(world, "[] Halt").expect(
+            let halt = rendered_button_geometry(world, "Halt").expect(
                 "remaining ordinary command fully visible after production wheel scrolling",
             );
             let selected = world

@@ -1,0 +1,422 @@
+// Production command-room controls against a deterministic reference state.
+fn room_fixture(sim: SimulationResource, id: FormationId) -> App {
+    let mut app = hierarchy_toolbar_app(sim);
+    app.init_resource::<room::Room>()
+        .init_resource::<crate::frontline_objective::ObjectiveTool>()
+        .init_resource::<UiScale>()
+        .add_systems(Update, room::refresh.after(handle_toolbar_buttons))
+        .add_systems(PostUpdate, crate::hud::refresh_layout);
+    crate::offensive::install_toolbar_test(&mut app);
+    app.world_mut().spawn((Window::default(), PrimaryWindow));
+    app.world_mut()
+        .resource_mut::<FormationSelection>()
+        .select(id);
+    app.world_mut()
+        .resource_mut::<InspectorState>()
+        .focus_formation();
+    app.world_mut()
+        .resource_mut::<ToolbarState>()
+        .activate(ToolbarContext::FormationSelection);
+    app.update();
+    app.update();
+    app
+}
+
+fn room_click(app: &mut App, action: ToolbarAction) {
+    let entity = icon_button(app, action);
+    assert_eq!(
+        app.world().get::<Visibility>(entity),
+        Some(&Visibility::Visible),
+        "{action:?}"
+    );
+    let state = app.world().get::<ToolbarButtonState>(entity).unwrap();
+    assert!(state.enabled, "{action:?}: {:?}", state.disabled_reason);
+    interact_icon(app, action, Interaction::Pressed);
+    interact_icon(app, action, Interaction::None);
+    app.update();
+}
+
+#[test]
+fn operational_room_initial_strip_fits_narrow_viewport_and_explains_missing_sources() {
+    let mut app = room_fixture(simulation(), FormationId::new(110));
+    let (minimum, single, wrapped) = room_size(app.world());
+    assert!(single < wrapped);
+    let mut width = 16.;
+    let mut count = 0;
+    for (action, node, visible) in app
+        .world_mut()
+        .query::<(&ToolbarAction, &Node, &Visibility)>()
+        .iter(app.world())
+    {
+        if *visible != Visibility::Visible || node.display == Display::None {
+            continue;
+        }
+        let Val::Px(slot) = node.flex_basis else {
+            panic!("{action:?}");
+        };
+        width += slot;
+        if let Val::Px(gap) = node.margin.left {
+            width += gap;
+        }
+        count += 1;
+    }
+    width += (count - 1) as f32 * 3.;
+    assert!(width <= minimum, "{width} > {minimum}");
+    for action in [
+        ToolbarAction::OffensiveLine,
+        ToolbarAction::Defence,
+        ToolbarAction::AddObjective,
+        ToolbarAction::Capture,
+        ToolbarAction::Fallback,
+    ] {
+        let id = icon_button(&mut app, action);
+        let button = app.world().get::<ToolbarButtonState>(id).unwrap();
+        assert!(!button.enabled);
+        assert!(
+            button
+                .disabled_reason
+                .as_deref()
+                .is_some_and(|s| s.contains("frontline")),
+            "{button:?}"
+        );
+    }
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+    room_click(&mut app, ToolbarAction::FrontLine);
+    assert_eq!(
+        app.world().resource::<FrontLineToolState>().draft_owner(),
+        Some(FormationId::new(110))
+    );
+    room_click(&mut app, ToolbarAction::CancelFrontLine);
+    assert_eq!(
+        app.world().resource::<ToolbarState>().context(),
+        ToolbarContext::FormationSelection
+    );
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+}
+
+#[test]
+fn operational_room_reserve_navigation_is_local_and_designation_uses_live_actor() {
+    use ToolbarAction as A;
+    let mut state = simulation().state().clone();
+    let CommandResult::CorpsCreation(ech_sim::CorpsCreationResult::Created { corps_id, .. }) =
+        state.apply_command(&GameCommand::CreateCorps {
+            issuing_faction: FactionId::SideA,
+            subordinate_formations: [112, 115].map(FormationId::new).to_vec(),
+        })
+    else {
+        panic!("Corps");
+    };
+    let mut app = room_fixture(SimulationResource::new(state.clone()), corps_id);
+    room_click(&mut app, A::Reserves);
+    room_click(&mut app, A::NextFormation);
+    room_click(&mut app, A::PrevFormation);
+    assert_eq!(app.world().resource::<SimulationResource>().state(), &state);
+    room_click(&mut app, A::ToggleReserveFormation);
+    let id = FormationId::new(112);
+    assert!(
+        app.world()
+            .resource::<SimulationResource>()
+            .state()
+            .reserve_formation(id)
+            .is_some()
+    );
+    room_click(&mut app, A::CommitReserveFormation);
+    let held = app
+        .world()
+        .resource::<SimulationResource>()
+        .state()
+        .reserve_formation(id)
+        .unwrap();
+    assert_eq!(held.participants, held.committed);
+    let commit = icon_button(&mut app, A::CommitReserveFormation);
+    assert!(
+        !app.world()
+            .get::<ToolbarButtonState>(commit)
+            .unwrap()
+            .enabled
+    );
+    room_click(&mut app, A::ToggleReserveFormation);
+    assert!(
+        app.world()
+            .resource::<SimulationResource>()
+            .state()
+            .reserve_formation(id)
+            .is_none()
+    );
+    app.world_mut()
+        .resource_mut::<SimulationResource>()
+        .set_player_faction(FactionId::SideB);
+    app.update();
+    let id = icon_button(&mut app, A::ToggleReserveFormation);
+    assert!(!app.world().get::<ToolbarButtonState>(id).unwrap().enabled);
+}
+
+#[test]
+#[ignore = "requires the canonical Northern Italy V3 package"]
+fn operational_room_free_play_army_plan_and_reserve_match_authoritative_commands() {
+    use ToolbarAction as A;
+    use ech_sim::HexDirection;
+    let dir = std::env::var_os("ECH_V3_ASSET_DIR").map_or_else(
+        || {
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../map-generation/output/northern-italy-v3")
+        },
+        std::path::PathBuf::from,
+    );
+    let data = ech_core::imported_map::ImportedMap::load(&dir).unwrap();
+    let rivers = ech_sim::RiverCrossings::from_imported(
+        &data.rivers,
+        &data.map,
+        ech_sim::RiverCrossingRules::v1(),
+    )
+    .unwrap();
+    let mut game = ech_sim::build_northern_italy_free_play(data.map, rivers).unwrap();
+    let issuing_faction = FactionId::SideA;
+    let country = game.unique_country_for_faction(issuing_faction).unwrap();
+    let selected = game
+        .independent_commands(country)
+        .iter()
+        .map(|r| r.formation)
+        .collect::<Vec<_>>();
+    let CommandResult::ArmyFormation(ech_sim::ArmyFormationResult::Created { army, corps, .. }) =
+        game.apply_country_command(
+            country,
+            &GameCommand::FormArmy {
+                issuing_faction,
+                subordinate_formations: selected,
+            },
+        )
+        .unwrap()
+    else {
+        panic!("Army");
+    };
+    let mut reference = SimulationResource::for_player(game, issuing_faction);
+    let mut app = room_fixture(
+        SimulationResource::for_player(reference.state().clone(), issuing_faction),
+        army,
+    );
+    let child = *corps.iter().min().unwrap();
+    room_click(&mut app, A::Reserves);
+    room_click(&mut app, A::ToggleReserveFormation);
+    reference
+        .apply_player_command(&GameCommand::SetReserveFormation {
+            issuing_faction,
+            owner: army,
+            formation: child,
+            designated: true,
+        })
+        .unwrap();
+    assert!(reference.state() == app.world().resource::<SimulationResource>().state());
+    room_click(&mut app, A::FrontLine);
+    let edges = (-3..=0)
+        .flat_map(|r| {
+            let cell = MicroHexCoord::new(0, r);
+            [
+                ech_sim::FrontLineEdge::new(
+                    cell,
+                    MicroHexCoord::new(1, r - 1),
+                    HexDirection::NorthEast,
+                ),
+                ech_sim::FrontLineEdge::new(cell, MicroHexCoord::new(1, r), HexDirection::East),
+            ]
+        })
+        .collect::<Vec<_>>();
+    app.world_mut()
+        .resource_mut::<FrontLineToolState>()
+        .stage_frontline_stroke(reference.state(), edges.clone());
+    app.update();
+    room_click(&mut app, A::ConfirmFrontLine);
+    let CommandResult::FrontLineOrder(FrontLineCommandResult::Created {
+        order_id: source, ..
+    }) = reference
+        .apply_player_command(&GameCommand::CreateDefensiveFrontLineOrder {
+            issuing_faction,
+            commanding_formation: army,
+            edges,
+        })
+        .unwrap()
+    else {
+        panic!("Army source");
+    };
+    assert_eq!(
+        reference
+            .state()
+            .army_delegation(source)
+            .unwrap()
+            .children
+            .len(),
+        2
+    );
+    assert!(reference.state() == app.world().resource::<SimulationResource>().state());
+    let edit = icon_button(&mut app, A::EditFrontLine);
+    let edit_state = app.world().get::<ToolbarButtonState>(edit).unwrap();
+    assert!(!edit_state.enabled);
+    assert!(
+        edit_state
+            .disabled_reason
+            .as_deref()
+            .unwrap()
+            .contains("Review sectors")
+    );
+    room_click(&mut app, A::OffensiveLine);
+    let objective_cells = (-3..=0)
+        .map(|r| MicroHexCoord::new(2, r))
+        .collect::<Vec<_>>();
+    app.world_mut()
+        .resource_mut::<crate::offensive::OffensiveTool>()
+        .stage_offensive_stroke(reference.state(), &objective_cells);
+    app.update();
+    room_click(&mut app, A::ConfirmOffensive);
+    let CommandResult::OffensivePlan(ech_sim::OffensivePlanCommandResult::Created(plan_id)) =
+        reference
+            .apply_player_command(&GameCommand::CreateOffensivePlan {
+                issuing_faction,
+                source,
+                objective_cells,
+            })
+            .unwrap()
+    else {
+        panic!("Army objective");
+    };
+    assert!(reference.state() == app.world().resource::<SimulationResource>().state());
+    for (action, command) in [
+        (
+            A::CautiousPosture,
+            GameCommand::SetOffensivePosture {
+                issuing_faction,
+                plan_id,
+                posture: ech_sim::OffensivePosture::Cautious,
+            },
+        ),
+        (
+            A::TenPercentReserve,
+            GameCommand::SetOffensiveReservePolicy {
+                issuing_faction,
+                plan_id,
+                policy: ech_sim::OffensiveReservePolicy::Percent10,
+            },
+        ),
+        (
+            A::ExecuteOffensive,
+            GameCommand::SetOffensiveExecution {
+                issuing_faction,
+                plan_id,
+                action: ech_sim::OffensiveExecutionAction::Execute,
+            },
+        ),
+        (
+            A::CommitReserveFormation,
+            GameCommand::CommitReserveFormation {
+                issuing_faction,
+                owner: army,
+                formation: child,
+            },
+        ),
+        (
+            A::PauseOffensive,
+            GameCommand::SetOffensiveExecution {
+                issuing_faction,
+                plan_id,
+                action: ech_sim::OffensiveExecutionAction::Pause,
+            },
+        ),
+    ] {
+        if action == A::CommitReserveFormation {
+            room_click(&mut app, A::Reserves);
+        }
+        if action == A::PauseOffensive {
+            room_click(&mut app, A::PlanSettings);
+            for _ in 0..4 {
+                reference.advance_one_tick();
+                app.world_mut()
+                    .resource_mut::<SimulationResource>()
+                    .advance_one_tick();
+                app.update();
+            }
+        }
+        room_click(&mut app, action);
+        let result = reference.apply_player_command(&command).unwrap();
+        assert!(
+            matches!(
+                result,
+                CommandResult::OffensivePlan(_)
+                    | CommandResult::ReserveFormation(ech_sim::ReserveFormationResult::Updated(_))
+            ),
+            "{result:?}"
+        );
+        assert!(
+            reference.state() == app.world().resource::<SimulationResource>().state(),
+            "outcome of {action:?} must match identical direct commands"
+        );
+    }
+    let d = reference.state().army_delegation(source).unwrap();
+    assert_eq!(d.child_objectives.len(), 2);
+    for &plan in d.child_objectives.values() {
+        let execution = &reference.state().offensive_plan(plan).unwrap().execution;
+        assert_eq!(execution.phase, ech_sim::OffensiveExecutionPhase::Paused);
+        assert!(!execution.participants.is_empty());
+    }
+    let before = reference.state().clone();
+    room_click(&mut app, A::InspectCorps);
+    assert_eq!(
+        app.world().resource::<FormationSelection>().selected(),
+        Some(child)
+    );
+    room_click(&mut app, A::ParentPlan);
+    assert_eq!(
+        app.world().resource::<FormationSelection>().selected(),
+        Some(army)
+    );
+    assert!(app.world().resource::<SimulationResource>().state() == &before);
+
+    // A local Corps objective supersedes the assigned plan with a new ID.
+    // The inspector must follow that ID without replacing the parent plan.
+    room_click(&mut app, A::ResumeOffensive);
+    reference
+        .apply_player_command(&GameCommand::SetOffensiveExecution {
+            issuing_faction,
+            plan_id,
+            action: ech_sim::OffensiveExecutionAction::Resume,
+        })
+        .unwrap();
+    room_click(&mut app, A::InspectCorps);
+    room_click(&mut app, A::EditOffensive);
+    let original = reference
+        .state()
+        .army_delegation(source)
+        .unwrap()
+        .child_objectives[&child];
+    let cells = reference
+        .state()
+        .offensive_plan(original)
+        .unwrap()
+        .objective_cells
+        .iter()
+        .map(|cell| MicroHexCoord::new(1, cell.r()))
+        .collect::<Vec<_>>();
+    app.world_mut()
+        .resource_mut::<crate::offensive::OffensiveTool>()
+        .stage_offensive_stroke(reference.state(), &cells);
+    app.update();
+    room_click(&mut app, A::ConfirmOffensive);
+    let outcome = reference
+        .apply_player_command(&GameCommand::SetCorpsObjective {
+            issuing_faction,
+            corps: child,
+            objective_cells: cells,
+        })
+        .unwrap();
+    let CommandResult::OffensivePlan(ech_sim::OffensivePlanCommandResult::Created(id)) = outcome
+    else {
+        panic!("Corps objective: {outcome:?}");
+    };
+    assert_ne!(id, original);
+    let tool = app.world().resource::<crate::offensive::OffensiveTool>();
+    assert!(!tool.drawing);
+    assert_eq!(tool.selected, Some(id));
+    assert_eq!(
+        reference.state().army_delegation(source).unwrap().offensive,
+        Some(plan_id)
+    );
+    assert!(reference.state() == app.world().resource::<SimulationResource>().state());
+}

@@ -40,6 +40,40 @@ fn keyboard_frame(app: &mut App, pressed: &[KeyCode]) {
 }
 
 #[test]
+fn focus_ring_preserves_selected_borders_and_layout_on_traversal_and_escape() {
+    let mut app = input_app();
+    app.init_resource::<OperationalUiTheme>()
+        .add_systems(PostUpdate, show_keyboard_focus);
+    let first = button(&mut app, 20.);
+    let second = button(&mut app, 40.);
+    let selected = BorderColor::all(BRASS);
+    let border = UiRect::bottom(px(3.));
+    app.world_mut().entity_mut(first).insert((
+        Node {
+            border,
+            ..default()
+        },
+        selected,
+    ));
+    for (key, active) in [
+        (KeyCode::Tab, Some(first)),
+        (KeyCode::Tab, Some(second)),
+        (KeyCode::Escape, None),
+    ] {
+        keyboard_frame(&mut app, &[key]);
+        assert_eq!(app.world().get::<Node>(first).unwrap().border, border);
+        assert_eq!(app.world().get::<BorderColor>(first), Some(&selected));
+        for id in [first, second] {
+            let visible = app
+                .world()
+                .get::<bevy::ui::Outline>(id)
+                .is_some_and(|ring| ring.color != Color::NONE);
+            assert_eq!(visible, Some(id) == active);
+        }
+    }
+}
+
+#[test]
 fn keyboard_traversal_skips_disabled_and_hidden_buttons_in_rendered_order() {
     let mut app = input_app();
     let disabled = button(&mut app, 10.0);

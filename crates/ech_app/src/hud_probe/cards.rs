@@ -105,7 +105,15 @@ fn card(world: &mut World, index: usize) -> Entity {
         .x
         + button.size().x * 0.5;
     let height = button.size().y;
-    let (_, node, transform, text) = world
+    let bottom = world
+        .get::<UiGlobalTransform>(entity)
+        .unwrap()
+        .affine()
+        .translation
+        .y
+        + height * 0.5;
+    let mut count = 0;
+    for (parent, node, transform, text) in world
         .query::<(
             &ChildOf,
             &ComputedNode,
@@ -113,14 +121,23 @@ fn card(world: &mut World, index: usize) -> Entity {
             &bevy::text::TextLayoutInfo,
         )>()
         .iter(world)
-        .find(|(parent, ..)| parent.parent() == entity)
-        .expect("commander card label");
-    let left = transform.affine().translation.x - node.size().x * 0.5;
+    {
+        if parent.parent() != entity {
+            continue;
+        }
+        count += 1;
+        let origin = transform.affine().translation - node.size() * 0.5;
+        assert!(
+            origin.x + text.size.x <= right + 0.5 && origin.y + text.size.y <= bottom + 0.5,
+            "{name} text {:?} exceeds available {} x {}",
+            text.size,
+            right - origin.x,
+            bottom - origin.y
+        );
+    }
     assert!(
-        left + text.size.x <= right + 0.5 && text.size.y <= height + 0.5,
-        "{name} text {:?} exceeds available {} x {height}",
-        text.size,
-        right - left
+        count >= 7,
+        "card must expose title, commander, command scope, state, warnings and two conditions"
     );
     entity
 }
@@ -199,6 +216,8 @@ fn route(world: &mut World) {
             return;
         }
         for mut window in world.query::<&mut Window>().iter_mut(world) {
+            window.resizable = false;
+            window.resolution.set_scale_factor_override(Some(1.));
             window.resolution.set(1280., 720.);
         }
         world
@@ -249,6 +268,17 @@ fn route(world: &mut World) {
     if age < 25 {
         return;
     }
+    let (width, height) = if phase >= 10 {
+        (1920., 1080.)
+    } else {
+        (1280., 720.)
+    };
+    let window = world.query::<&Window>().single(world).unwrap();
+    assert_eq!(
+        (window.physical_width(), window.physical_height()),
+        (width as u32, height as u32),
+        "expected evidence viewport at stage {phase}"
+    );
     match phase {
         1 => {
             assert!(
@@ -293,9 +323,9 @@ fn route(world: &mut World) {
             );
             card(world, 0);
             card(world, 1);
-            shelf_control(world, "XXXX\n+\nNew Army");
-            shelf_control(world, "XXX\n+\nNew Corps");
-            shelf_control(world, "Draw front");
+            shelf_control(world, "+  New Army");
+            shelf_control(world, "+  New Corps");
+            shelf_control(world, "Organise");
             checkpoint(world, "01-two-cards-and-navigation");
             let next = shelf_control(world, ">");
             click(world, next);

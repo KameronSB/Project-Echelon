@@ -15,6 +15,8 @@ use crate::{
 
 #[path = "toolbar_icons.rs"]
 mod icons;
+mod room;
+pub(crate) use room::{open_offensive, open_reserves, phase_label, room_size};
 
 const COMPACT_TOOLBAR_WIDTH: f32 = 500.0;
 const SELECTION_TOOLBAR_HEIGHT: f32 = 180.0;
@@ -49,6 +51,7 @@ impl Plugin for ContextualToolbarPlugin {
             .init_session_resource::<ActiveMapTool>()
             .init_session_resource::<ToolbarUiCache>()
             .init_session_resource::<ToolbarTooltipDelay>()
+            .init_session_resource::<room::Room>()
             .add_session_systems(Startup, setup_toolbar)
             .add_session_systems(
                 Update,
@@ -60,6 +63,8 @@ impl Plugin for ContextualToolbarPlugin {
                     derive_toolbar_state,
                     update_toolbar_nodes,
                     handle_toolbar_buttons,
+                    room::refresh,
+                    icons::tint,
                     update_button_visuals,
                     update_toolbar_pointer_capture,
                 )
@@ -324,6 +329,19 @@ pub(crate) enum ToolbarAction {
     ConfirmFrontLine,
     CancelFrontLine,
     CloseCombat,
+    Defence,
+    Fallback,
+    Relocate,
+    Organise,
+    Capture,
+    PlanSettings,
+    Reserves,
+    PrevFormation,
+    NextFormation,
+    ShowFormation,
+    InspectCorps,
+    ParentPlan,
+    AutomaticPolicy,
 }
 
 const ACTIONS: [ToolbarAction; 52] = [
@@ -474,9 +492,9 @@ impl ToolbarAction {
 
     const fn label(self) -> &'static str {
         match self {
-            Self::Move => "-> Move",
-            Self::Attack => ">> Attack",
-            Self::Halt => "[] Halt",
+            Self::Move => "Move",
+            Self::Attack => "Attack",
+            Self::Halt => "Halt",
             Self::SelectCombatUnits => "Select combat units",
             Self::SelectCommandedFormation => "Select formation",
             Self::CreateCorps => "Create Corps",
@@ -526,13 +544,47 @@ impl ToolbarAction {
             Self::RemoveFromFront => "- Remove from Front",
             Self::ConfirmFrontLine => "+ Confirm",
             Self::CancelFrontLine => "X Cancel",
-            Self::CloseCombat => "X Close combat",
+            Self::CloseCombat => "Close battle",
+            Self::Defence => "Defence",
+            Self::Fallback => "Fallback",
+            Self::Relocate => "Relocate",
+            Self::Organise => "Organise",
+            Self::Capture => "Capture and Hold",
+            Self::PlanSettings => "Plan settings",
+            Self::Reserves => "Reserves",
+            Self::PrevFormation => "Previous",
+            Self::NextFormation => "Next",
+            Self::ShowFormation => "Select on map",
+            Self::InspectCorps => "Inspect Corps",
+            Self::ParentPlan => "Army plan",
+            Self::AutomaticPolicy => "Set policy",
         }
     }
 
     const fn icon(self) -> Option<icons::CommandIcon> {
         use icons::CommandIcon as Icon;
         Some(match self {
+            Self::Defence => Icon::Defence,
+            Self::Fallback => Icon::Fallback,
+            Self::Capture => Icon::Capture,
+            Self::AddObjective => Icon::Hold,
+            Self::Relocate | Self::Move => Icon::Relocate,
+            Self::Organise | Self::SelectCommandedFormation | Self::CreateBattleGroup => {
+                Icon::Hierarchy
+            }
+            Self::PlanSettings | Self::ParentPlan => Icon::Details,
+            Self::Reserves => Icon::SelectReserves,
+            Self::EditFrontLine => Icon::Edit,
+            Self::DeleteFrontLine => Icon::Delete,
+            Self::AssignToFront => Icon::Corps,
+            Self::RemoveFromFront => Icon::SelectWaiting,
+            Self::Attack => Icon::Aggressive,
+            Self::Halt => Icon::Stop,
+            Self::ConfirmFrontLine | Self::ConfirmOffensive => Icon::Confirm,
+            Self::CancelFrontLine
+            | Self::CancelOffensive
+            | Self::CloseCombat
+            | Self::DeselectFrontLine => Icon::Close,
             Self::SelectCombatUnits => Icon::Units,
             Self::CreateCorps | Self::FormArmy => Icon::Corps,
             Self::ToggleReserveFormation => Icon::SelectReserves,
@@ -594,7 +646,7 @@ impl ToolbarAction {
         match self {
             Self::Halt => Some("H"),
             Self::ConfirmFrontLine | Self::ConfirmOffensive => Some("Enter"),
-            Self::CancelFrontLine | Self::CancelOffensive => Some("Escape"),
+            Self::CancelFrontLine | Self::CancelOffensive | Self::CloseCombat => Some("Escape"),
             _ => None,
         }
     }
@@ -644,7 +696,7 @@ impl ToolbarAction {
                 "Designate this capable formation as its parent command's coherent reserve, or remove its designation."
             }
             Self::CommitReserveFormation => {
-                "Release the designated formation to its current command responsibility as an operational package."
+                "Release the reserve as a formation. An Army also requests execution of the Corps’ existing delegated objective."
             }
             Self::CreateCorps => {
                 "Create one Corps from the canonical selected Division and independent Regiment/Brigade commands."
@@ -742,6 +794,37 @@ impl ToolbarAction {
             Self::ConfirmFrontLine => "Submit the provisional boundary through the command queue.",
             Self::CancelFrontLine => "Discard the client-local frontline preview.",
             Self::CloseCombat => "Close the selected combat presentation.",
+            Self::Defence => {
+                "Inspect coverage, policy and withdrawal. F5 toggles defence. When enabled, F6 cycles posture, F7 cycles reserve policy and F8 toggles counterattacks."
+            }
+            Self::Fallback => {
+                "Draw a connected friendly rear line or inspect the current withdrawal. Movement requires explicit execution."
+            }
+            Self::Relocate => "Preview a whole formation relocation including its own physical HQ.",
+            Self::Organise => "Manage operational reporting lines or create new commands.",
+            Self::Capture => {
+                "Set a Capture and Hold task on one target hex. If the source already owns a task, inspect it before editing."
+            }
+            Self::PlanSettings => {
+                "Open the plan, its policy selectors and delegated Corps responsibilities."
+            }
+            Self::Reserves => {
+                "Inspect reserve policy or designate, release and commit a direct subordinate formation."
+            }
+            Self::PrevFormation => {
+                "Inspect the preceding subordinate without changing the map selection."
+            }
+            Self::NextFormation => {
+                "Inspect the next subordinate without changing the map selection."
+            }
+            Self::ShowFormation => {
+                "Select the listed battalions on the map. This issues no orders."
+            }
+            Self::InspectCorps => "Open this Corps’ active objective or its delegated sector.",
+            Self::ParentPlan => "Return to the Army offensive directing this Corps.",
+            Self::AutomaticPolicy => {
+                "Review automatic allocation for the current operation. The defensive target uses eligible combat power."
+            }
         }
     }
 }
@@ -780,7 +863,10 @@ fn setup_toolbar(
     theme: Res<crate::ui_theme::OperationalUiTheme>,
     hud: Option<Res<crate::hud::HudLayout>>,
 ) {
-    let compact = hud.is_some();
+    if hud.is_some() {
+        room::setup(&mut commands, &theme);
+        return;
+    }
     let mut root = commands.spawn((
         Name::new("Contextual command toolbar"),
         ToolbarRoot,
@@ -796,49 +882,29 @@ fn setup_toolbar(
             padding: UiRect::all(px(8.0)),
             column_gap: px(7.0),
             border: UiRect::all(px(1.0)),
-            align_items: if compact {
-                AlignItems::FlexStart
-            } else {
-                AlignItems::FlexEnd
-            },
-            flex_wrap: if compact {
-                FlexWrap::Wrap
-            } else {
-                FlexWrap::NoWrap
-            },
+            align_items: AlignItems::FlexEnd,
+            flex_wrap: FlexWrap::NoWrap,
             row_gap: px(6),
-            overflow: if compact {
-                Overflow::scroll_y()
-            } else {
-                Overflow::visible()
-            },
             ..default()
         },
         BackgroundColor(theme.panel_background),
         theme.panel_border(),
         Visibility::Hidden,
     ));
-    if compact {
-        root.insert((crate::hud::HudPanel::Toolbar, ScrollPosition::default()));
-    }
+
     root.with_children(|root| {
         root.spawn((
             ToolbarInstruction,
             Text::new(""),
             TextFont {
-                font_size: FontSize::Px(if compact { 14. } else { theme.body_size }),
+                font_size: FontSize::Px(theme.body_size),
                 ..default()
             },
             TextColor(Color::srgb(0.8, 0.86, 0.94)),
             Node {
-                position_type: if compact {
-                    PositionType::Relative
-                } else {
-                    PositionType::Absolute
-                },
-                left: if compact { Val::Auto } else { px(9.0) },
-                top: if compact { Val::Auto } else { px(5.0) },
-                width: if compact { percent(100.) } else { Val::Auto },
+                position_type: PositionType::Absolute,
+                left: px(9.),
+                top: px(5.),
                 flex_shrink: 0.,
                 max_width: percent(96.0),
                 ..default()
@@ -857,18 +923,15 @@ fn setup_toolbar(
                     subject: None,
                 },
                 Node {
-                    position_type: if !compact
-                        && (action.policy_slot().is_some()
-                            || action.role_slot().is_some()
-                            || action.enemy_handling_slot().is_some())
+                    position_type: if action.policy_slot().is_some()
+                        || action.role_slot().is_some()
+                        || action.enemy_handling_slot().is_some()
                     {
                         PositionType::Absolute
                     } else {
                         PositionType::Relative
                     },
-                    left: if compact {
-                        Val::Auto
-                    } else if let Some(slot) = action.enemy_handling_slot() {
+                    left: if let Some(slot) = action.enemy_handling_slot() {
                         px(8.0 + f32::from(slot) * 137.0)
                     } else {
                         action
@@ -884,9 +947,7 @@ fn setup_toolbar(
                                     })
                             })
                     },
-                    top: if compact {
-                        Val::Auto
-                    } else if action.enemy_handling_slot().is_some() {
+                    top: if action.enemy_handling_slot().is_some() {
                         px(32.0)
                     } else if action.role_slot().is_some() {
                         px(120.0)
@@ -1129,7 +1190,7 @@ fn offensive_action_state(
         shown,
         shown && !blocked,
         (shown && blocked).then(|| if point_edit_blocked {
-            "Use Add objective, then Edit objective or Cancel objective before replacing this point task.".to_owned()
+            "Return to the frontline and choose View task, then Edit objective or Cancel objective.".to_owned()
         } else { match state.offensive_plan_status(plan.id) {
             Some(ech_sim::OffensivePlanStatus::Blocked(reason)) => {
                 crate::offensive::block_reason_text(reason)
@@ -1275,7 +1336,7 @@ fn action_state_for_button(
             .map_or_else(|| Some("Create or select a source frontline first.".to_owned()), |line| {
                 if simulation.state().offensive_plan_for_source(line.id()).is_some() { None }
                 else if simulation.state().objective_for_source(line.id()).is_some_and(|objective| objective.phase != ech_sim::FrontLineObjectivePhase::Cleared) {
-                    Some("This frontline owns a point objective. Use Add objective, then Edit objective or Cancel objective before creating an Offensive Line.".to_owned())
+                    Some("This frontline has a point objective. Choose View task, then Edit objective or Cancel objective before creating an offensive.".to_owned())
                 }
                 else { simulation.state().offensive_source_eligibility(line.id(), line.owning_faction()).err().map(|e| e.to_string()) }
             }),
@@ -1618,8 +1679,10 @@ fn update_toolbar_nodes(
         if subject_changed && let Some(mut scroll) = scroll {
             scroll.0.y = 0.;
         }
-        node.width = px(toolbar_width(toolbar.context));
-        node.height = px(toolbar_height(toolbar.context));
+        if hud.is_none() {
+            node.width = px(toolbar_width(toolbar.context));
+            node.height = px(toolbar_height(toolbar.context));
+        }
         *visibility = if matches!(
             toolbar.context,
             ToolbarContext::Hidden | ToolbarContext::FrontLineObjective
@@ -1629,7 +1692,22 @@ fn update_toolbar_nodes(
             Visibility::Visible
         };
     }
+    let grouping = toolbar.context == ToolbarContext::FormationSelection
+        && (formations.iter().len() > 1
+            || units.units().iter().any(|id| {
+                simulation
+                    .unit(id)
+                    .is_some_and(|u| u.role() == UnitRole::Headquarters)
+            }));
+    let foreign_units = toolbar.context == ToolbarContext::UnitSelection
+        && units
+            .units()
+            .faction()
+            .is_some_and(|faction| !simulation.can_command_faction(faction));
     for (action, mut state, ui_enabled, mut visibility, mut colour, mut node) in &mut buttons {
+        if hud.is_some() && action.in_roster() {
+            continue;
+        }
         let mut subject = None;
         let (mut shown, mut enabled, mut reason) = action_state_for_button(
             *action,
@@ -1653,6 +1731,42 @@ fn update_toolbar_nodes(
                 simulation.state(),
                 offensive.as_deref().is_some_and(|tool| tool.can_confirm()),
             );
+        }
+        if hud.is_some() {
+            room::adjust(
+                *action,
+                toolbar.context,
+                &simulation,
+                &formations,
+                grouping,
+                &front_line,
+                offensive.as_deref(),
+                &mut shown,
+                &mut enabled,
+                &mut reason,
+            );
+            if shown
+                && foreign_units
+                && matches!(
+                    action,
+                    ToolbarAction::Move
+                        | ToolbarAction::Attack
+                        | ToolbarAction::Halt
+                        | ToolbarAction::CreateBattleGroup
+                )
+            {
+                enabled = false;
+                reason = Some("These units belong to another country.".into());
+            }
+            if shown
+                && enabled
+                && *action == ToolbarAction::SelectCombatUnits
+                && effective_battalions == Some(0)
+            {
+                enabled = false;
+                reason =
+                    Some("No combat battalions are currently assigned to this formation.".into());
+            }
         }
         *visibility = if shown {
             Visibility::Visible
@@ -1704,7 +1818,7 @@ fn update_toolbar_nodes(
                     .is_some_and(|plan| {
                         Some(plan.execution.exploitation_policy) == action.exploitation_policy()
                     }),
-                ToolbarAction::PauseOffensive | ToolbarAction::ResumeOffensive => true,
+                ToolbarAction::PauseOffensive | ToolbarAction::ResumeOffensive => hud.is_none(),
                 _ => false,
             };
         state.disabled_reason = reason;
@@ -1735,7 +1849,7 @@ fn update_toolbar_nodes(
     }
     if let Ok(mut text) = instructions.single_mut() {
         if hud.is_some() {
-            text.0 = match toolbar.context {
+            let scoped = match toolbar.context {
                 ToolbarContext::FrontLineDrawing | ToolbarContext::FrontLineEditing => {
                     let owner = front_line.draft_owner().and_then(|id| simulation.state().oob().formation(id))
                         .map_or("Formation", |record| record.technical_label());
@@ -1755,7 +1869,10 @@ fn update_toolbar_nodes(
                         .map_or_else(|| "Offensive draft | draw an objective for the selected frontline".into(), |plan| {
                             if !simulation.can_command_faction(plan.faction) { return "Observed plan | outside your command".into(); }
                             let owner = simulation.state().oob().formation(plan.owner).map_or("Formation", |f| f.technical_label());
-                            if plan.execution.phase == ech_sim::OffensiveExecutionPhase::Planned {
+                            if let Some(source) = simulation.state().front_line_order_for_formation(plan.owner)
+                                && let Some(delegation) = simulation.state().army_delegation(source.id()) {
+                                format!("{} | {owner}\nExecution delegated to {} Corps", phase_label(plan), delegation.children.len())
+                            } else if plan.execution.phase == ech_sim::OffensiveExecutionPhase::Planned {
                                 format!("Offensive plan | {owner}\nExecute snapshots the source frontline's participants")
                             } else {
                                 format!("Offensive orders | {owner}\n{} Battalions in the execution snapshot", plan.execution.participants.len())
@@ -1765,6 +1882,7 @@ fn update_toolbar_nodes(
                 ToolbarContext::CombatSelection => "Battle presentation controls".into(),
                 ToolbarContext::Hidden | ToolbarContext::FrontLineObjective => String::new(),
                 ToolbarContext::UnitSelection => direct_order_subject(&simulation, &units, map_tool),
+                ToolbarContext::FormationSelection if grouping => format!("Command organisation | {} formations and {} physical units selected", formations.iter().len(), units.units().len()),
                 ToolbarContext::FormationSelection => formations.selected().and_then(|id| simulation.state().oob().formation(id)).map_or_else(String::new, |record| {
                     if !simulation.can_command_faction(record.faction()) { return "Observed formation | outside your command".into(); }
                     let roster = effective_battalions.map_or_else(|| "current effective roster".into(), |count| format!("{count} Battalions in effective command"));
@@ -1778,6 +1896,10 @@ fn update_toolbar_nodes(
                 }),
                 ToolbarContext::GroupingSelection => format!("Hierarchy sources | {} selected units / {} formations\nLocal occupants are inspection only.", units.units().len(), formations.iter().len()),
             };
+            let scoped = scoped.replace('\n', "    ·    ");
+            if text.as_str() != scoped {
+                **text = scoped;
+            }
             return;
         }
         let instruction = match toolbar.context {
@@ -2034,7 +2156,33 @@ fn handle_toolbar_buttons(
         );
         match action {
             ToolbarAction::CreateBattleGroup => {} // The chooser consumes this explicit action.
-            ToolbarAction::AddObjective => {
+            ToolbarAction::Defence | ToolbarAction::Fallback => {
+                if let Some(hud) = hud.as_deref_mut() {
+                    hud.open_details(crate::hud::HudDetails::Defensive);
+                }
+                if *action == ToolbarAction::Fallback {
+                    commands.queue(crate::defensive::open_fallback);
+                }
+            }
+            ToolbarAction::Organise => commands
+                .queue(|world: &mut World| crate::personnel_ui::open_organisation(world, None)),
+            ToolbarAction::Relocate => {
+                if let Some(hud) = hud.as_deref_mut() {
+                    hud.open_details(crate::hud::HudDetails::Relocation);
+                }
+            }
+            ToolbarAction::Reserves => commands.queue(open_reserves),
+            ToolbarAction::PlanSettings
+            | ToolbarAction::PrevFormation
+            | ToolbarAction::NextFormation
+            | ToolbarAction::ShowFormation
+            | ToolbarAction::InspectCorps
+            | ToolbarAction::ParentPlan
+            | ToolbarAction::AutomaticPolicy => {
+                let request = *action;
+                commands.queue(move |world: &mut World| room::dispatch(world, request));
+            }
+            ToolbarAction::Capture | ToolbarAction::AddObjective => {
                 match crate::frontline_objective::player_source_for_context(
                     &simulation,
                     &formations,
@@ -2043,6 +2191,12 @@ fn handle_toolbar_buttons(
                     Ok(source) => {
                         if let Some(tool) = objective.as_deref_mut() {
                             tool.open(simulation.state(), source);
+                            if *action == ToolbarAction::Capture {
+                                tool.begin_capture();
+                            }
+                            if let Some(hud) = hud.as_deref_mut() {
+                                hud.open_details(crate::hud::HudDetails::Objective);
+                            }
                             units.clear_units();
                             inspector.focus_formation();
                             combat.close();
@@ -2159,6 +2313,9 @@ fn handle_toolbar_buttons(
                     units.clear_units();
                     combat.close();
                     toolbar.activate(ToolbarContext::OffensivePlan);
+                    commands.queue(|world: &mut World| {
+                        room::dispatch(world, ToolbarAction::PlanSettings)
+                    });
                     *input_mode = if tool.drawing {
                         ActiveMapTool::OffensiveDraw
                     } else {
@@ -2182,6 +2339,9 @@ fn handle_toolbar_buttons(
                     tool.close();
                 }
                 toolbar.activate(ToolbarContext::FormationSelection);
+                if let Some(hud) = hud.as_deref_mut() {
+                    hud.open_details(crate::hud::HudDetails::Selection);
+                }
                 *input_mode = ActiveMapTool::None;
             }
             ToolbarAction::ConfirmOffensive => {
@@ -2236,6 +2396,11 @@ fn handle_toolbar_buttons(
                 }
             }
             ToolbarAction::ToggleReserveFormation | ToolbarAction::CommitReserveFormation => {
+                if hud.is_some() {
+                    let request = *action;
+                    commands.queue(move |world: &mut World| room::dispatch(world, request));
+                    continue;
+                }
                 if let Some(formation) = formations.selected()
                     && let Some(parent) = simulation
                         .state()
@@ -2371,6 +2536,7 @@ fn context_after_front_line_deselect(formations: &FormationSelection) -> Toolbar
 }
 
 #[allow(clippy::type_complexity)]
+#[allow(clippy::too_many_arguments)]
 fn update_button_visuals(
     mut buttons: Query<
         (
@@ -2397,13 +2563,17 @@ fn update_button_visuals(
     time: Res<Time>,
     mut delay: ResMut<ToolbarTooltipDelay>,
     toolbar: Res<ToolbarState>,
+    hud: Option<Res<crate::hud::HudLayout>>,
+    focus: Option<Res<crate::ui_theme::UiInputCapture>>,
 ) {
     let mut hovered_action = None;
     // Typed action order resolves simultaneous headless/pointer interactions.
-    for (_, interaction, action, state, visibility, mut colour, mut border, mut enabled) in
+    for (entity, interaction, action, state, visibility, mut colour, mut border, mut enabled) in
         &mut buttons
     {
-        enabled.0 = state.enabled;
+        if enabled.0 != state.enabled {
+            enabled.0 = state.enabled;
+        }
         colour.set_if_neq(BackgroundColor(theme.button_color(
             *interaction,
             state.enabled,
@@ -2415,7 +2585,8 @@ fn update_button_visuals(
             theme.border
         }));
         if *visibility == Visibility::Visible
-            && *interaction != Interaction::None
+            && (*interaction != Interaction::None
+                || focus.as_deref().and_then(|c| c.focused_button()) == Some(entity))
             && hovered_action
                 .as_ref()
                 .is_none_or(|(previous, _)| action < previous)
@@ -2440,7 +2611,19 @@ fn update_button_visuals(
         });
     }
     if let Ok((mut text, mut visibility, mut node)) = tooltip.single_mut() {
-        let bottom = px(toolbar_height(toolbar.context) + 6.0);
+        let bottom = if let Some(hud) = hud.as_deref() {
+            let Some(rect) = hud.rect(crate::hud::HudPanel::Toolbar) else {
+                visibility.set_if_neq(Visibility::Hidden);
+                return;
+            };
+            let position = (px(rect.min.x + 4.), px((rect.min.y - 152.).max(6.)));
+            if (node.left, node.top) != position {
+                (node.left, node.top) = position;
+            }
+            Val::Auto
+        } else {
+            px(toolbar_height(toolbar.context) + 6.0)
+        };
         if node.bottom != bottom {
             node.bottom = bottom;
         }
@@ -4095,6 +4278,7 @@ mod tests {
             .count();
         assert_eq!(count, ACTIONS.len());
     }
+    include!("toolbar/room_tests.rs");
     include!("toolbar_icon_tests.rs");
     include!("hierarchy_toolbar_tests.rs");
     include!("toolbar_grouping_tests.rs");

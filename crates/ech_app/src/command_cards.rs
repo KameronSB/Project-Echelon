@@ -10,28 +10,29 @@ use crate::{
     hierarchy_input::HierarchyAction,
     hud::{HudLayout, HudPanel},
     operational_ui::{FormationSelection, InspectorState},
-    personnel_ui::OfficerPortrait,
+    personnel_ui::CommandCondition,
     selection::{MapSelection, SelectionContext},
     session::SessionAppExt,
     simulation::SimulationResource,
     ui_button::{UiButton as Button, UiInteraction as Interaction},
+    ui_theme::widgets::{fill, meter, portrait},
     ui_theme::{OperationalUiTheme, UiButtonEnabled, UiPointerSurface, UiScaleContext},
 };
 use bevy::{prelude::*, window::PrimaryWindow};
 use ech_sim::FormationId;
+pub(crate) use model::operation_status;
 use model::{Structure, Tree};
 
-const HEIGHT: f32 = 118.;
-const BAR_HEIGHT: f32 = 26.;
-const CARD_HEIGHT: f32 = 78.;
-const GAP: f32 = 4.;
-const CREATE_WIDTH: f32 = 76.;
-const CREATE_SPACE: f32 = 2. * (CREATE_WIDTH + GAP) + 8.;
-// Allow the 23-character compact condition line, shared portrait and
-// keyboard focus border to fit at the narrowest paginated slot.
-const CARD_SLOT: f32 = 232.;
+const BAR_HEIGHT: f32 = 28.;
+const CARD_HEIGHT: f32 = 98.;
+const GAP: f32 = 6.;
+const CREATE_WIDTH: f32 = 115.;
+const CREATE_SPACE: f32 = CREATE_WIDTH + GAP + 10.;
+const CARD_SLOT: f32 = 264.;
 const MAX_CARDS: usize = 5;
-const MIN_WIDTH: f32 = 430.;
+const MIN_WIDTH: f32 = 402.;
+const HEIGHT: f32 = BAR_HEIGHT + CARD_HEIGHT + GAP + 10.;
+const EMPTY_HEIGHT: f32 = BAR_HEIGHT + 36. + GAP + 10.;
 
 pub(crate) struct CorpsCommandCardsPlugin;
 
@@ -50,7 +51,9 @@ impl Plugin for CorpsCommandCardsPlugin {
             )
             .add_session_systems(
                 Update,
-                (render, update_cards).chain().after(crate::hud::HudApplied),
+                (render, update_cards, show_card_tip)
+                    .chain()
+                    .after(crate::hud::HudApplied),
             );
     }
 }
@@ -80,7 +83,6 @@ struct Shelf;
 enum Action {
     All,
     Select(FormationId),
-    Orders(FormationId),
     Open(Option<HierarchyAction>),
     Previous,
     Next,
@@ -91,6 +93,15 @@ enum Action {
 struct CardLabel {
     id: FormationId,
     facts: Option<model::Facts>,
+    condition: Option<CommandCondition>,
+    title: Entity,
+    commander: Entity,
+    count: Entity,
+    status: Entity,
+    warnings: Entity,
+    strength: (Entity, Entity),
+    organisation: (Entity, Entity),
+    selected: bool,
 }
 
 #[derive(PartialEq)]
@@ -100,7 +111,6 @@ struct Page {
     cards: Vec<FormationId>,
     page: usize,
     pages: usize,
-    orders: Option<bool>,
     collapsed: bool,
 }
 
@@ -176,20 +186,10 @@ impl CorpsCommandCardCache {
         }
     }
 
-    fn visible_page(&mut self, width: f32, sim: &SimulationResource) -> Page {
+    fn visible_page(&mut self, width: f32) -> Page {
         let capacity = (((width - CREATE_SPACE) / CARD_SLOT).floor() as usize).clamp(1, MAX_CARDS);
         let pages = self.level.len().div_ceil(capacity).max(1);
         self.page = self.page.min(pages - 1);
-        let orders = self.focus.and_then(|id| {
-            let state = sim.state();
-            let line = state.front_line_order_for_formation(id).is_some();
-            (line
-                || state
-                    .oob()
-                    .formation(id)
-                    .is_some_and(crate::frontline::formation_is_eligible))
-            .then_some(line)
-        });
         let collapsed = self.collapsed || width < MIN_WIDTH;
         Page {
             width,
@@ -206,7 +206,6 @@ impl CorpsCommandCardCache {
             },
             page: self.page,
             pages,
-            orders,
             collapsed,
         }
     }
@@ -227,9 +226,11 @@ pub(crate) fn shelf_rect(
         return None;
     }
     let (width, height) = if available < MIN_WIDTH {
-        (106., BAR_HEIGHT + 8.)
+        (106., BAR_HEIGHT + 10.)
     } else if collapsed {
-        (206., BAR_HEIGHT + 8.)
+        (206., BAR_HEIGHT + 10.)
+    } else if desired_cards == 0 {
+        (MIN_WIDTH, EMPTY_HEIGHT)
     } else {
         (
             (CREATE_SPACE + desired_cards.min(MAX_CARDS) as f32 * CARD_SLOT)
@@ -241,7 +242,26 @@ pub(crate) fn shelf_rect(
     Some(Rect::new(left, bottom - height, left + width, bottom))
 }
 
+#[derive(Component)]
+struct CardTip;
+
 fn setup(mut commands: Commands, theme: Res<OperationalUiTheme>) {
+    commands.spawn((
+        CardTip,
+        GlobalZIndex(52),
+        bevy::ui::FocusPolicy::Pass,
+        Text::default(),
+        crate::ui_theme::widgets::label(theme.body_size, 440),
+        TextColor(theme.text),
+        BackgroundColor(theme.tooltip_background),
+        Node {
+            position_type: PositionType::Absolute,
+            width: px(390.),
+            padding: UiRect::all(px(theme.spacing)),
+            ..default()
+        },
+        Visibility::Hidden,
+    ));
     commands.spawn((
         Name::new("Commander shelf"),
         Shelf,
@@ -252,7 +272,7 @@ fn setup(mut commands: Commands, theme: Res<OperationalUiTheme>) {
             display: Display::None,
             position_type: PositionType::Absolute,
             flex_direction: FlexDirection::Column,
-            padding: UiRect::all(px(4)),
+            padding: UiRect::all(px(5)),
             row_gap: px(GAP),
             overflow: Overflow::clip(),
             ..default()
@@ -292,6 +312,8 @@ fn interact(
     keys: Res<ButtonInput<KeyCode>>,
     sim: Res<SimulationResource>,
     policy: Res<CombatVisibilityPolicy>,
+    scroll: Option<Res<bevy::input::mouse::AccumulatedMouseScroll>>,
+    capture: Res<CorpsCommandCardPointerCapture>,
     mut cache: ResMut<CorpsCommandCardCache>,
     mut selection: ResMut<MapSelection>,
     mut inspector: ResMut<InspectorState>,
@@ -305,6 +327,23 @@ fn interact(
         || mouse.just_pressed(MouseButton::Right)
     {
         cache.pressed = None;
+        return;
+    }
+    if capture.active
+        && let Some(scroll) = scroll
+        && scroll.delta.y != 0.
+        && !mouse.pressed(MouseButton::Left)
+        && cache
+            .displayed
+            .as_ref()
+            .is_some_and(|p| !p.collapsed && p.pages > 1)
+    {
+        cache.pressed = None;
+        cache.page = if scroll.delta.y > 0. {
+            cache.page.saturating_sub(1)
+        } else {
+            cache.page.saturating_add(1)
+        };
         return;
     }
     let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
@@ -364,28 +403,6 @@ fn interact(
             {
                 hud.open_details(crate::hud::HudDetails::Selection);
                 cache.selection_revision = None;
-            }
-        }
-        Action::Orders(id) => {
-            if current.admits(sim.state(), id)
-                && context
-                    .formations
-                    .as_deref()
-                    .is_some_and(|f| f.selected() == Some(id) && f.iter().len() == 1)
-                && let (Some(front), Some(toolbar), Some(tool)) = (
-                    context.front_line.as_deref_mut(),
-                    context.toolbar.as_deref_mut(),
-                    context.map_tool.as_deref_mut(),
-                )
-                && crate::toolbar::activate_formation_front_line(
-                    sim.state(),
-                    id,
-                    front,
-                    toolbar,
-                    tool,
-                )
-            {
-                hud.open_details(crate::hud::HudDetails::Selection);
             }
         }
     }
@@ -481,12 +498,11 @@ fn header(
         control(bar, Action::Open(None), "Organise", 88.);
         return;
     }
-    control(bar, Action::All, "All", 36.);
+    if page.focus.is_some() {
+        control(bar, Action::All, "All", 36.);
+    }
     let pages = page.pages > 1;
-    let room = page.width
-        - 194.
-        - if pages { 108. } else { 0. }
-        - if page.orders.is_some() { 92. } else { 0. };
+    let room = page.width - 194. - if pages { 108. } else { 0. };
     if let Some(id) = page.focus {
         let path = tree.path(id);
         let count = path.len().min((room / 87.).floor().max(1.) as usize);
@@ -499,7 +515,15 @@ fn header(
             control(bar, Action::Select(part), &format!("> {name}"), span - GAP);
         }
     } else {
-        bar.spawn(label("COMMANDS", 13., theme.accent));
+        bar.spawn(label(
+            if page.cards.is_empty() {
+                "NEW COMMAND"
+            } else {
+                "HIGH COMMAND"
+            },
+            13.,
+            theme.accent,
+        ));
     }
     bar.spawn(Node {
         flex_grow: 1.,
@@ -514,32 +538,65 @@ fn header(
         ));
         control(bar, Action::Next, ">", 28.);
     }
-    if let (Some(id), Some(existing)) = (page.focus, page.orders) {
-        control(
-            bar,
-            Action::Orders(id),
-            if existing { "Orders" } else { "Draw front" },
-            86.,
-        );
-    }
     control(bar, Action::Open(None), "Organise", 76.);
     control(bar, Action::Collapse, "Hide", 46.);
+}
+
+fn card_text(
+    parent: &mut ChildSpawnerCommands,
+    text: &str,
+    size: f32,
+    color: Color,
+    left: f32,
+    top: f32,
+) -> Entity {
+    parent
+        .spawn((
+            label(text, size, color),
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(left),
+                top: px(top),
+                ..default()
+            },
+        ))
+        .id()
+}
+
+/// Text and track are separate so changing readiness never rebuilds a card.
+fn gauge(
+    parent: &mut ChildSpawnerCommands,
+    theme: &OperationalUiTheme,
+    color: Color,
+    left: f32,
+    width: f32,
+) -> (Entity, Entity) {
+    let caption = card_text(parent, "", 12., theme.secondary, left, 60.);
+    let mut bar = Entity::PLACEHOLDER;
+    parent
+        .spawn(Node {
+            position_type: PositionType::Absolute,
+            left: px(left),
+            top: px(81.),
+            width: px(width),
+            ..default()
+        })
+        .with_children(|p| bar = meter(p, color, percent(100.)));
+    (caption, bar)
 }
 
 fn card(
     body: &mut ChildSpawnerCommands,
     state: &ech_sim::GameState,
     theme: &OperationalUiTheme,
-    portrait: Option<&Handle<Image>>,
     id: FormationId,
     width: f32,
 ) {
     let Some(record) = state.oob().formation(id) else {
         return;
     };
-    let mark = crate::units::formation_echelon_marker(record.kind())
-        .unwrap_or(record.kind().technical_label());
-    body.spawn((
+    let mark = crate::units::formation_echelon_marker(record.kind()).unwrap_or("Grp");
+    let mut holder = body.spawn((
         Name::new(format!("{} command card", record.technical_label())),
         Button,
         Action::Select(id),
@@ -548,49 +605,82 @@ fn card(
             width: px(width),
             height: px(CARD_HEIGHT),
             flex_shrink: 0.,
-            padding: UiRect::all(px(4.)),
-            column_gap: px(6.),
-            align_items: AlignItems::Center,
+            border: UiRect::all(px(2.)),
             overflow: Overflow::clip(),
             ..default()
         },
+        BorderColor::all(theme.button_normal),
         BackgroundColor(theme.button_normal),
-    ))
-    .with_children(|card| {
+    ));
+    let mut content = None;
+    holder.with_children(|card| {
         card.spawn(Node {
-            width: px(34.),
-            flex_shrink: 0.,
+            position_type: PositionType::Absolute,
+            left: px(6.),
+            top: px(6.),
+            width: px(48.),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
-            row_gap: px(2.),
+            row_gap: px(1.),
             ..default()
         })
-        .with_children(|picture| {
-            let mut image = picture.spawn((
-                Name::new(crate::personnel_ui::OFFICER_PORTRAIT_ASSET),
-                Node {
-                    width: px(34.),
-                    height: px(44.),
-                    ..default()
-                },
-                BackgroundColor(Color::BLACK),
-            ));
-            if let Some(handle) = portrait {
-                image.insert(ImageNode::new(handle.clone()));
-            }
-            picture.spawn(label(mark, 12., theme.accent));
+        .with_children(|p| {
+            portrait(p, 40.);
+            p.spawn(label(mark, 13., theme.accent));
         });
-        card.spawn((CardLabel { id, facts: None }, label("", 12., theme.text)));
+        let commander = card_text(card, "", 13., theme.secondary, 62., 24.);
+        let count = card_text(card, "", 12., theme.text, 62., 43.);
+        let status = card_text(card, "", 12., theme.accent, width - 85., 43.);
+        let warnings = card_text(card, "", 12., theme.warning, 11., 73.);
+        let span = (width - 84.) * 0.5;
+        let strength = gauge(card, theme, theme.strength, 62., span);
+        let organisation = gauge(card, theme, theme.organisation, 72. + span, span);
+        // The button's last direct text child is also its accessibility label.
+        let title = card_text(card, "", 15., theme.text, 62., 2.);
+        content = Some(CardLabel {
+            id,
+            facts: None,
+            condition: None,
+            commander,
+            count,
+            status,
+            warnings,
+            strength,
+            organisation,
+            title,
+            selected: false,
+        });
     });
+    if let Some(content) = content {
+        holder.insert(content);
+    }
 }
 
-#[allow(clippy::too_many_arguments)]
+fn creations(parent: &mut ChildSpawnerCommands, theme: &OperationalUiTheme, compact: bool) {
+    for (action, name) in [
+        (HierarchyAction::FormArmy, "+  New Army"),
+        (HierarchyAction::CreateCorps, "+  New Corps"),
+    ] {
+        button(
+            parent,
+            theme,
+            Action::Open(Some(action)),
+            name,
+            if compact { 190. } else { CREATE_WIDTH },
+            if compact {
+                36.
+            } else {
+                (CARD_HEIGHT - GAP) * 0.5
+            },
+        );
+    }
+}
+
 fn render(
     mut commands: Commands,
     hud: Res<HudLayout>,
     theme: Res<OperationalUiTheme>,
     sim: Res<SimulationResource>,
-    portrait: Option<Res<OfficerPortrait>>,
     mut cache: ResMut<CorpsCommandCardCache>,
     shelf: Query<Entity, With<Shelf>>,
 ) {
@@ -603,7 +693,7 @@ fn render(
         }
         return;
     };
-    let page = cache.visible_page(rect.width(), &sim);
+    let page = cache.visible_page(rect.width());
     if cache.displayed.as_ref() == Some(&page) {
         return;
     }
@@ -615,45 +705,65 @@ fn render(
             track
                 .spawn(row(BAR_HEIGHT))
                 .with_children(|bar| header(bar, &theme, sim.state(), &cache.tree, &page));
-            if !page.collapsed {
-                track.spawn(row(CARD_HEIGHT)).with_children(|body| {
-                    for (action, name) in [
-                        (HierarchyAction::FormArmy, "XXXX\n+\nNew Army"),
-                        (HierarchyAction::CreateCorps, "XXX\n+\nNew Corps"),
-                    ] {
-                        button(
-                            body,
-                            &theme,
-                            Action::Open(Some(action)),
-                            name,
-                            CREATE_WIDTH,
-                            CARD_HEIGHT,
-                        );
-                    }
-                    if page.cards.is_empty() {
-                        body.spawn(label(
-                            "Choose independent formations\nto create a Corps or form an Army.",
-                            13.,
-                            theme.accent,
-                        ));
-                    } else {
-                        let width =
-                            ((page.width - CREATE_SPACE) / page.cards.len() as f32).min(274.) - GAP;
-                        for &id in &page.cards {
-                            card(
-                                body,
-                                sim.state(),
-                                &theme,
-                                portrait.as_deref().and_then(|p| p.0.as_ref()),
-                                id,
-                                width,
-                            );
-                        }
-                    }
-                });
+            if page.collapsed {
+                return;
             }
+            if page.cards.is_empty() {
+                track
+                    .spawn(row(36.))
+                    .with_children(|body| creations(body, &theme, true));
+                return;
+            }
+            track.spawn(row(CARD_HEIGHT)).with_children(|body| {
+                body.spawn(Node {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: px(GAP),
+                    flex_shrink: 0.,
+                    width: px(CREATE_WIDTH),
+                    ..default()
+                })
+                .with_children(|p| creations(p, &theme, false));
+                let width = ((page.width - CREATE_SPACE) / page.cards.len() as f32).min(292.) - GAP;
+                for &id in &page.cards {
+                    card(body, sim.state(), &theme, id, width);
+                }
+            });
         });
     cache.displayed = Some(page);
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+struct CardWidgets<'w, 's> {
+    texts: Query<'w, 's, &'static mut Text>,
+    bars: Query<'w, 's, &'static mut Node>,
+    buttons: Query<
+        'w,
+        's,
+        (
+            &'static Action,
+            Ref<'static, Interaction>,
+            &'static mut BackgroundColor,
+            Option<&'static mut BorderColor>,
+        ),
+    >,
+}
+
+impl CardWidgets<'_, '_> {
+    fn write(&mut self, entity: Entity, value: impl Into<String>) {
+        if let Ok(mut text) = self.texts.get_mut(entity) {
+            text.set_if_neq(Text::new(value));
+        }
+    }
+
+    fn gauge(&mut self, (text, bar): (Entity, Entity), name: &str, ratio: Option<f32>) {
+        self.write(
+            text,
+            format!("{name}   {}", CommandCondition::percent(ratio)),
+        );
+        if let Ok(mut node) = self.bars.get_mut(bar) {
+            fill(&mut node, ratio);
+        }
+    }
 }
 
 fn update_cards(
@@ -662,28 +772,49 @@ fn update_cards(
     theme: Res<OperationalUiTheme>,
     selection: Res<FormationSelection>,
     changes: Option<Res<crate::simulation::PresentationInvalidations>>,
-    mut labels: Query<(&mut CardLabel, &mut Text)>,
-    mut buttons: Query<(&Action, Ref<Interaction>, &mut BackgroundColor)>,
+    mut labels: Query<&mut CardLabel>,
+    mut widgets: CardWidgets,
 ) {
-    for (mut card, mut text) in &mut labels {
+    for mut card in &mut labels {
         let Some(branch) = cache.tree.branches.get(&card.id) else {
             continue;
         };
+        let selected = selection.contains(card.id);
+        if card.is_added() || card.selected != selected {
+            let prefix = if selected { "> " } else { "" };
+            let name = branch.title(sim.state(), card.id);
+            widgets.write(card.title, format!("{prefix}{name}"));
+            card.selected = selected;
+        }
         let affected = changes
             .as_deref()
             .map_or(sim.is_changed(), |c| branch.affected(c));
-        if !affected && !text.is_added() && !sim.is_changed() {
+        if !affected && card.facts.is_some() && !sim.is_changed() {
             continue;
         }
         let facts = model::Facts::read(sim.state(), card.id);
         if affected || card.facts.as_ref() != Some(&facts) {
-            text.set_if_neq(Text::new(branch.text(sim.state(), card.id, &facts)));
+            let view = branch.view(sim.state(), card.id, &facts);
+            widgets.write(card.commander, view.commander);
+            widgets.write(card.count, view.count);
+            widgets.write(card.status, view.status);
+            widgets.write(card.warnings, view.condition.warnings());
+            widgets.gauge(card.strength, "STR", view.condition.strength);
+            widgets.gauge(card.organisation, "ORG", view.condition.organisation);
+            card.condition = Some(view.condition);
             card.facts = Some(facts);
         }
     }
-    for (action, interaction, mut background) in &mut buttons {
+    for (action, interaction, mut background, border) in &mut widgets.buttons {
         if interaction.is_changed() || selection.is_changed() || theme.is_changed() {
             let selected = matches!(action, Action::Select(id) if selection.contains(*id));
+            if let Some(mut border) = border {
+                border.set_if_neq(BorderColor::all(if selected {
+                    theme.accent
+                } else {
+                    theme.button_normal
+                }));
+            }
             background.set_if_neq(BackgroundColor(theme.button_color(
                 *interaction,
                 true,
@@ -691,4 +822,51 @@ fn update_cards(
             )));
         }
     }
+}
+
+/// The tooltip is passive and sits clear of the order controls and cards.
+fn show_card_tip(
+    hud: Res<HudLayout>,
+    theme: Res<OperationalUiTheme>,
+    time: Option<Res<Time>>,
+    mut hover: Local<(Option<FormationId>, std::time::Duration)>,
+    cards: Query<(&CardLabel, &Interaction)>,
+    mut tip: Query<(&mut Text, &mut Visibility, &mut Node), With<CardTip>>,
+) {
+    let Ok((mut text, mut visibility, mut node)) = tip.single_mut() else {
+        return;
+    };
+    let shelf = hud.rect(HudPanel::CommandCards);
+    let card = cards
+        .iter()
+        .find_map(|(card, interaction)| (*interaction == Interaction::Hovered).then_some(card));
+    let current = card.map(|c| c.id);
+    if current != hover.0 {
+        *hover = (current, default());
+    }
+    hover.1 += time
+        .as_ref()
+        .map_or(theme.tooltip_delay, |time| time.delta());
+    let Some((rect, condition)) = shelf
+        .zip(card.and_then(|c| c.condition))
+        .filter(|_| hover.1 >= theme.tooltip_delay)
+    else {
+        visibility.set_if_neq(Visibility::Hidden);
+        return;
+    };
+    let mut message = String::from("Sub  Direct commands     Bn  On-map battalions");
+    if condition.staffing {
+        message.push_str("\n!P   Personnel below establishment");
+    }
+    if condition.stock {
+        message.push_str("\n!S   Unit supply stock below capacity");
+    }
+    message.push_str("\nCtrl-click to change the group selection.");
+    text.set_if_neq(Text::new(message));
+    let top = hud
+        .rect(HudPanel::Toolbar)
+        .map_or(rect.min.y, |bar| bar.min.y.min(rect.min.y));
+    node.left = px(rect.center().x - 195.);
+    node.top = px((top - 102.).max(0.));
+    visibility.set_if_neq(Visibility::Visible);
 }

@@ -237,6 +237,14 @@ fn route(world: &mut World) {
             capture(world, "06-eligible-parents-1920");
             press(world, |a| matches!(a, Action::Parent(0)));
         }
+        330 => {
+            assert!(world.resource::<PersonnelUi>().manager.review.is_some());
+            unchanged(world);
+            capture(world, "06b-confirm-transfer");
+            press(world, |a| {
+                matches!(a, Action::Manage(manager::Control::Confirm))
+            });
+        }
         340 => {
             assert!(
                 !world

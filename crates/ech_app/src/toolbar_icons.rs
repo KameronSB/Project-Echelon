@@ -28,6 +28,13 @@ pub(super) enum CommandIcon {
     Edit,
     Delete,
     Close,
+    Defence,
+    Fallback,
+    Hold,
+    Capture,
+    Relocate,
+    Hierarchy,
+    Confirm,
 }
 
 type Stroke = (f32, f32, f32, f32);
@@ -44,6 +51,60 @@ impl CommandIcon {
             ]);
         };
         match self {
+            Self::Defence => {
+                lines.extend([
+                    (4., 4., 24., 4.),
+                    (4., 4., 6., 19.),
+                    (6., 19., 14., 25.),
+                    (14., 25., 22., 19.),
+                    (22., 19., 24., 4.),
+                    (14., 4., 14., 25.),
+                    (5., 11., 23., 11.),
+                ]);
+            }
+            Self::Hold | Self::Capture => {
+                lines.extend([(5., 25., 5., 4.), (5., 4., 22., 7.), (22., 7., 5., 13.)]);
+                if self == Self::Hold {
+                    lines.push((2., 25., 15., 25.));
+                } else {
+                    lines.extend([
+                        (10., 20., 25., 20.),
+                        (19., 14., 25., 20.),
+                        (19., 26., 25., 20.),
+                    ]);
+                }
+            }
+            Self::Fallback => lines.extend([
+                (3., 23., 25., 23.),
+                (8., 20., 3., 23.),
+                (8., 26., 3., 23.),
+                (8., 4., 8., 15.),
+                (8., 15., 16., 15.),
+                (16., 15., 16., 9.),
+                (16., 9., 25., 9.),
+            ]),
+            Self::Relocate => {
+                rectangle(2., 15., 9., 9.);
+                rectangle(17., 3., 9., 9.);
+                lines.extend([
+                    (11., 23., 23., 23.),
+                    (23., 23., 23., 14.),
+                    (20., 17., 23., 14.),
+                    (26., 17., 23., 14.),
+                ]);
+            }
+            Self::Hierarchy => {
+                rectangle(10., 2., 8., 6.);
+                rectangle(2., 18., 8., 6.);
+                rectangle(18., 18., 8., 6.);
+                lines.extend([
+                    (14., 8., 14., 13.),
+                    (6., 13., 22., 13.),
+                    (6., 13., 6., 18.),
+                    (22., 13., 22., 18.),
+                ]);
+            }
+            Self::Confirm => lines.extend([(3., 14., 10., 21.), (10., 21., 25., 5.)]),
             Self::Role(role) => {
                 use crate::offensive::RoleFilter;
                 // A corner frame means highlight; internal strokes give role identity.
@@ -260,14 +321,51 @@ impl CommandIcon {
     }
 }
 
+#[derive(Component)]
+pub(super) struct Ink(Color);
+
+/// Muted symbols distinguish unavailable tools, including at narrow scales.
+pub(super) fn tint(
+    buttons: Query<&super::ToolbarButtonState, Changed<super::ToolbarButtonState>>,
+    symbols: Query<(&ChildOf, &Ink, &Children)>,
+    mut strokes: Query<&mut BackgroundColor>,
+    theme: Res<crate::ui_theme::OperationalUiTheme>,
+) {
+    if buttons.is_empty() {
+        return;
+    }
+    for (button, ink, lines) in &symbols {
+        if let Ok(state) = buttons.get(button.parent()) {
+            let color = if state.enabled { ink.0 } else { theme.muted };
+            for line in lines.iter() {
+                if let Ok(mut stroke) = strokes.get_mut(line) {
+                    stroke.set_if_neq(BackgroundColor(color));
+                }
+            }
+        }
+    }
+}
+
 pub(super) fn spawn_icon(parent: &mut ChildSpawnerCommands, icon: CommandIcon) {
+    spawn_at(parent, icon, 28.0, Color::WHITE);
+}
+
+pub(super) fn spawn_at(
+    parent: &mut ChildSpawnerCommands,
+    icon: CommandIcon,
+    size: f32,
+    color: Color,
+) {
+    let scale = size / 28.;
     parent
         .spawn((
             Node {
-                width: px(28.),
-                height: px(28.),
+                width: px(size),
+                height: px(size),
+                flex_shrink: 0.,
                 ..default()
             },
+            Ink(color),
             FocusPolicy::Pass,
         ))
         .with_children(|drawing| {
@@ -276,14 +374,14 @@ pub(super) fn spawn_icon(parent: &mut ChildSpawnerCommands, icon: CommandIcon) {
                 drawing.spawn((
                     Node {
                         position_type: PositionType::Absolute,
-                        left: px((x1 + x2 - delta.length()) / 2.),
-                        top: px((y1 + y2) / 2. - 1.),
-                        width: px(delta.length()),
-                        height: px(2.),
+                        left: px(scale * (x1 + x2 - delta.length()) / 2.),
+                        top: px(scale * (y1 + y2) / 2. - 0.9),
+                        width: px(scale * delta.length()),
+                        height: px(1.8),
                         ..default()
                     },
                     UiTransform::from_rotation(Rot2::radians(delta.y.atan2(delta.x))),
-                    BackgroundColor(Color::WHITE),
+                    BackgroundColor(color),
                     FocusPolicy::Pass,
                 ));
             }

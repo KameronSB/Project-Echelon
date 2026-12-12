@@ -439,17 +439,22 @@ HQ safety and frontline defense remain outside move-to-contact. A contextual rig
 `ech_app` owns rendering, cameras, lighting, window integration, and input presentation. A single Bevy resource wraps the authoritative `ech_sim::GameState`; terrain rendering reads its core-owned map, and unit presentation reads its simulation-owned units. Rendering components and Bevy types remain inside this crate.
 
 The player HUD has one client-local `HudLayout` authority for retained panel
-geometry and visibility. A compact top strip hosts clock/view/objective/Menu
-controls; a collapsible left dock hosts OOB and contextual inspection/actions,
-with pane switching at narrow sizes. Terrain and the off-default Developer
-drawer reuse existing views. Manual adapters use the published visible roots;
-native controls additionally respect their actual clipping. Hidden views skip
+geometry and visibility. [Operational Command Room V2](operational-command-room-v2.md)
+places the OOB on the left and the selected subject on the right when the
+logical viewport has room. A single dock switches panes on smaller screens.
+The toolbar and commander shelf share the remaining horizontal space. Locate
+requests, counter placement and pointer handling consume these same bounds.
+Native controls also respect their actual clipping. Hidden views skip
 formatting, while reopening uses the existing revision caches. Layout changes
 never submit commands or run simulation solvers. Dock width/open preferences
 live outside saves in a bounded local file. Session setup clears contextual
 references and warning/readout stamps without replacing those preferences.
-See [Player HUD Consolidation v1](player-hud-v1.md) for the control inventory,
-supported viewport evidence and measured limits.
+The retained dossier reads typed personnel, logistics, HQ and command data.
+The operations panel reuses the current line, plan and reserve snapshots.
+Only the simulation admits a command. Its read-only reserve checks share
+validation with designation, release and commitment. All tabs, pages, hover
+state, panel positions and counter offsets stay outside saved state.
+The [previous HUD report](player-hud-v1.md) records the V1 evidence.
 
 The current startup scene:
 

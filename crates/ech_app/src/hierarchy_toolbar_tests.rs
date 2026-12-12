@@ -251,7 +251,8 @@ fn hierarchy_toolbar_creates_corps_from_hqs_and_explicit_sources_at_admission_on
             .resource::<crate::selection::ContextualOrderFeedback>()
             .message()
             .contains(&format!(
-                "Accepted | Corps {corps_id} created with 2 direct commands"
+                "Accepted | {} created with 2 direct commands",
+                after.oob().formation(corps_id).unwrap().technical_label()
             ))
     );
     assert_eq!(
@@ -370,7 +371,8 @@ fn hierarchy_toolbar_forms_army_preserving_existing_corps_and_creating_missing_h
             .resource::<crate::selection::ContextualOrderFeedback>()
             .message()
             .contains(&format!(
-                "Accepted | Army {army} formed with 2 Corps (1 new)"
+                "Accepted | {} formed with 2 Corps (1 new)",
+                after.oob().formation(army).unwrap().technical_label()
             ))
     );
     assert_eq!(child_ids(after, existing_corps), existing_children);

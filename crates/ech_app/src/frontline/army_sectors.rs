@@ -118,7 +118,7 @@ pub(crate) struct ArmySectorOverlay {
     stamp: Option<OverlayStamp>,
     watch: CoverageWatch,
     pub(crate) audit: Option<ArmyFrontageAudit>,
-    legend: String,
+    pub(crate) legend: String,
     layers: BTreeMap<u64, ManagedMeshLayer>,
     materials: BTreeMap<(u64, bool), Handle<StandardMaterial>>,
     labels: Vec<Entity>,
@@ -158,8 +158,9 @@ pub(super) fn setup(mut commands: Commands) {
             font_size: FontSize::Px(13.0),
             ..default()
         },
-        TextColor(Color::srgb(0.90, 0.94, 0.96)),
-        BackgroundColor(Color::srgba(0.025, 0.04, 0.05, 0.94)),
+        TextColor(crate::ui_theme::IVORY),
+        BackgroundColor(crate::ui_theme::GRAPHITE),
+        crate::ui_theme::UiPointerSurface,
         Node {
             position_type: PositionType::Absolute,
             right: px(12.),
@@ -395,7 +396,11 @@ pub(super) fn update(
     for (index, sector) in audit.sectors.iter().enumerate() {
         let selected = stamp.selected == sector.corps;
         let dim = stamp.selected != audit.army && !selected;
-        let label = format!("XXX C{}", sector.corps);
+        let name = state
+            .oob()
+            .formation(sector.corps)
+            .map_or("Corps", |f| f.technical_label());
+        let label = format!("XXX  {name}");
         text.push_str(&format!(
             "\n{}{} | CoverageGap {} | Critical {}",
             if selected { "> " } else { "" },
@@ -467,7 +472,7 @@ pub(super) fn update(
                         dim,
                     ));
                     labels.push((
-                        format!("XXX C{} rear {phase:?}", sector.corps),
+                        format!("XXX  {name} rear {phase:?}"),
                         points[points.len() / 2] + Vec3::Y * 0.15,
                         sector_color(sector.corps, false),
                         sector
@@ -625,6 +630,7 @@ pub(super) fn update(
                     .spawn((
                         Name::new("Corps responsibility span"),
                         Mesh3d(mesh),
+                        bevy::light::NotShadowCaster,
                         MeshMaterial3d(material),
                         Transform::default(),
                         Visibility::Visible,
@@ -673,11 +679,54 @@ pub(super) fn update(
         }
     }
     if let Ok((mut output, mut visible)) = legend.single_mut() {
-        **output = text.clone();
-        *visible = Visibility::Visible;
+        **output = format!(
+            "Corps boundaries   /   {} sectors\n{} gaps   ·   {} critical   ·   {} overlaps\nHollow   Thin or open     Filled   Critical",
+            audit.sectors.len(),
+            audit.sectors.iter().map(|s| s.coverage_gaps).sum::<usize>(),
+            audit.sectors.iter().map(|s| s.critical_gaps).sum::<usize>(),
+            audit.overlaps.len()
+        );
+        *visible = if stamp.coverage {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
     }
     overlay.legend = text;
     overlay.audit = Some(audit);
+}
+
+// Full observations live in the developer drawer. Only the compact key
+// accompanies defensive coverage, and only inside the usable map.
+pub(super) fn place_key(
+    hud: Option<Res<crate::hud::HudLayout>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    scale: Option<Res<UiScale>>,
+    mut key: Query<&mut Node, With<SectorLegend>>,
+) {
+    let (Some(hud), Ok(window), Ok(mut node)) = (hud, windows.single(), key.single_mut()) else {
+        return;
+    };
+    let size =
+        crate::ui_theme::UiScaleContext::from_window(window, scale.as_deref().map_or(1., |s| s.0))
+            .logical_size();
+    let area =
+        crate::playable_encounter::usable_map(Rect::from_corners(Vec2::ZERO, size), |role| {
+            hud.rect(role)
+        });
+    let Some(area) = area.filter(|r| r.width() >= 396. && r.height() >= 220.) else {
+        if node.display != Display::None {
+            node.display = Display::None;
+        }
+        return;
+    };
+    let right = px(size.x - area.max.x + 12.);
+    let bottom = px(size.y - area.max.y + 12.);
+    if node.right != right || node.bottom != bottom || node.display != Display::Flex {
+        node.right = right;
+        node.bottom = bottom;
+        node.display = Display::Flex;
+    }
 }
 
 /// Centre of responsibility, displaced several hex widths to the friendly rear.
@@ -732,6 +781,7 @@ fn label_candidate(anchor: Vec2, size: Vec2, blocked: &[Rect], rear: Vec2) -> Op
 type LabelObstacleFilter = (
     Without<SectorLabel>,
     Or<(
+        With<crate::hud::HudPanel>,
         With<SectorLegend>,
         With<crate::defensive::PanelRoot>,
         With<crate::toolbar::ToolbarRoot>,

@@ -1162,7 +1162,7 @@ fn objective_demo_status(simulation: &SimulationResource) -> String {
         return String::new();
     };
     format!(
-        "Frontline objective demo | Side A\nSelect Add objective, then click a loaded hex.\nTry Hold ({}, {}) or Capture and Hold ({}, {}).\nReview the target and Confirm objective.\nPress Resume for ordinary movement and combat.",
+        "Frontline objective demo | Side A\nSelect Hold or Capture + hold, then click a loaded hex.\nTry Hold ({}, {}) or Capture and Hold ({}, {}).\nReview the target and Confirm objective.\nPress Resume for ordinary movement and combat.",
         context.hold_target.q(),
         context.hold_target.r(),
         context.capture_target.q(),
@@ -1433,6 +1433,10 @@ pub(crate) fn interact(world: &mut World) {
         world.resource_mut::<ButtonInput<KeyCode>>().reset_all();
     }
 }
+fn primary_action(action: Action, playing: bool) -> bool {
+    matches!(action, Action::Start(_) | Action::Cancel) || (!playing && action == Action::Scenarios)
+}
+
 fn rebuild_ui(world: &mut World) {
     let roots = world
         .query_filtered::<Entity, With<MenuRoot>>()
@@ -1493,20 +1497,31 @@ fn rebuild_ui(world: &mut World) {
             node.right = px(416);
         }
         node.top = px(12);
-        node.padding = UiRect::all(px(8));
-        node.row_gap = px(6);
+        node.padding = UiRect::all(px(theme.panel_padding));
+        node.border = UiRect::top(px(3.));
+        node.row_gap = px(5);
         node.overflow = Overflow::scroll_y();
     } else {
         node.width = percent(100);
         node.height = percent(100);
         node.align_items = AlignItems::Center;
         node.justify_content = JustifyContent::FlexStart;
+        node.padding.top = if phase == Phase::Browsing {
+            vh(9.)
+        } else {
+            vh(20.)
+        };
         node.overflow = Overflow::scroll_y();
     }
     let root = world
         .spawn((
             node,
-            BackgroundColor(theme.panel_background),
+            BackgroundColor(if playing {
+                theme.panel_background
+            } else {
+                crate::ui_theme::GRAPHITE
+            }),
+            BorderColor::all(theme.accent),
             GlobalZIndex(1000),
             Persistent,
             MenuRoot,
@@ -1524,6 +1539,7 @@ fn rebuild_ui(world: &mut World) {
         world
             .entity_mut(root)
             .insert((MenuScrollViewport, ScrollPosition::default()));
+        crate::ui_theme::widgets::chart(world, root);
     }
     if !playing && let Some(camera) = camera {
         world.entity_mut(root).insert(UiTargetCamera(camera));
@@ -1540,16 +1556,34 @@ fn rebuild_ui(world: &mut World) {
         )
     });
     let mut add_text = |text: String, size: f32| {
+        let heading = size >= 24.;
+        let eyebrow = size <= 12.;
+        let alert = text.starts_with("Could not") || text.starts_with("Map unavailable");
         let e = world
             .spawn((
                 Text::new(text),
                 TextFont {
                     font: font.clone().into(),
                     font_size: FontSize::Px(size),
+                    weight: if heading || eyebrow {
+                        bevy::text::FontWeight::SEMIBOLD
+                    } else {
+                        default()
+                    },
                     ..default()
                 },
-                TextColor(theme.text),
+                TextColor(if alert {
+                    theme.critical
+                } else if eyebrow {
+                    theme.accent
+                } else if heading {
+                    theme.text
+                } else {
+                    theme.secondary
+                }),
                 Node {
+                    flex_shrink: 0.,
+                    margin: UiRect::bottom(px(if heading { 6. } else { 0. })),
                     max_width: px(
                         if playing
                             && matches!(
@@ -1575,12 +1609,13 @@ fn rebuild_ui(world: &mut World) {
         e
     };
     if !playing && phase != Phase::Browsing {
-        add_text("PROJECT ECHELON".into(), 32.0);
+        add_text("O P E R A T I O N A L    C O M M A N D".into(), 12.);
+        add_text("Project Echelon".into(), 44.);
     }
     let mut buttons = Vec::new();
     match phase {
         Phase::Menu => {
-            add_text("Main Menu".into(), 18.0);
+            add_text("Northern Italy   /   Po Valley".into(), 16.);
             if let Some(error) = error {
                 add_text(
                     format!("Could not load the selected scenario.\n{error}"),
@@ -1593,6 +1628,7 @@ fn rebuild_ui(world: &mut World) {
         }
         Phase::Browsing => {
             if let Some(menu) = browser_menu {
+                add_text("PROJECT ECHELON     /     SCENARIOS".into(), 12.);
                 add_text(menu.title.into(), 32.0);
                 for detail in menu.details {
                     add_text(detail, 14.0);
@@ -1629,6 +1665,15 @@ fn rebuild_ui(world: &mut World) {
             buttons.push(("Continue battle".into(), Action::Cancel));
         }
         Phase::Playing => {
+            add_text("SESSION".into(), 12.);
+            if let Some(scenario) = active {
+                add_text(
+                    crate::scenario_catalogue::definition(scenario)
+                        .name
+                        .to_owned(),
+                    18.,
+                );
+            }
             let status = playable_status
                 .or_else(|| {
                     active
@@ -1695,7 +1740,6 @@ fn rebuild_ui(world: &mut World) {
             Action::Return => 3,
             _ => 4,
         });
-        crate::hud::add_restore_button(world, root, &theme);
     }
     #[derive(Clone, Copy, PartialEq)]
     enum BrowserRow {
@@ -1728,31 +1772,18 @@ fn rebuild_ui(world: &mut World) {
                 crate::ui_theme::UiButtonEnabled(enabled),
                 action,
                 Node {
-                    width: px(if browsing {
-                        316.0
-                    } else if playing
-                        && matches!(
-                            active,
-                            Some(
-                                Scenario::ItalyEncounter
-                                    | Scenario::ItalyV3Playable
-                                    | Scenario::ItalyV3Logistics
-                                    | Scenario::ItalyObjectives
-                            )
-                        )
-                    {
-                        296.0
-                    } else if playing {
-                        222.0
-                    } else {
-                        640.0
-                    }),
-                    max_width: percent(95),
-                    flex_shrink: 0.,
-                    padding: UiRect::all(px(if browsing { 8 } else { 14 })),
+                    width: if browsing {px(348.)}else if playing{percent(100.)}else{px(358.)},
+                    max_width:percent(100.),
+                    min_height:px(if playing{34.}else if browsing{40.}else{50.}),
+                    align_items:AlignItems::Center,
+                    justify_content:if matches!(action,Action::SelectScenario(_)) || playing{JustifyContent::FlexStart}else{JustifyContent::Center},
+                    border:UiRect::left(px(if matches!(action,Action::SelectScenario(_)){3.}else{0.})),
+                    flex_shrink:0.,
+                    padding:UiRect::axes(px(14.),px(if playing{5.}else{9.})),
                     ..default()
                 },
                 BackgroundColor(theme.button_normal),
+                BorderColor::all(if matches!(action,Action::SelectScenario(c) if world.resource::<ScenarioBrowser>().selected==Some(c)) {theme.accent}else{theme.border}),
                 crate::ui_theme::UiPointerSurface,
             ))
             .id();
@@ -1761,10 +1792,21 @@ fn rebuild_ui(world: &mut World) {
                 Text::new(label),
                 TextFont {
                     font: font.clone().into(),
-                    font_size: FontSize::Px(if playing || browsing { 14.0 } else { 18.0 }),
+                    font_size: FontSize::Px(if playing || browsing { 14.0 } else { 17.0 }),
+                    weight: if primary_action(action, playing) {
+                        bevy::text::FontWeight::BOLD
+                    } else {
+                        bevy::text::FontWeight::MEDIUM
+                    },
                     ..default()
                 },
-                TextColor(theme.text),
+                TextColor(if !enabled {
+                    theme.disabled_tint
+                } else if primary_action(action, playing) {
+                    crate::ui_theme::GRAPHITE
+                } else {
+                    theme.text
+                }),
             ))
             .id();
         world.entity_mut(button).add_child(text);
@@ -1780,7 +1822,7 @@ fn rebuild_ui(world: &mut World) {
                 _ => {
                     let row = world
                         .spawn(Node {
-                            width: px(640),
+                            width: px(704),
                             max_width: percent(100),
                             flex_direction: FlexDirection::Row,
                             flex_wrap: FlexWrap::Wrap,
@@ -1790,6 +1832,27 @@ fn rebuild_ui(world: &mut World) {
                             ..default()
                         })
                         .id();
+                    if let Some(title) = match group {
+                        BrowserRow::Scenarios => Some("CHOOSE A SCENARIO"),
+                        BrowserRow::Countries => Some("COMMAND COUNTRY"),
+                        _ => None,
+                    } {
+                        let label = world
+                            .spawn((
+                                Text::new(title),
+                                crate::ui_theme::widgets::label(12., 650),
+                                TextColor(theme.accent),
+                                Node {
+                                    width: px(704.),
+                                    max_width: percent(100.),
+                                    margin: UiRect::top(px(5.)),
+                                    flex_shrink: 0.,
+                                    ..default()
+                                },
+                            ))
+                            .id();
+                        world.entity_mut(root).add_child(label);
+                    }
                     world.entity_mut(root).add_child(row);
                     current_row = Some((group, row));
                     row
@@ -1799,6 +1862,9 @@ fn rebuild_ui(world: &mut World) {
             root
         };
         world.entity_mut(parent).add_child(button);
+    }
+    if playing && hud_present {
+        crate::hud::add_restore_button(world, root, &theme);
     }
     world.resource_mut::<Session>().dirty = false;
 }
@@ -2079,6 +2145,7 @@ fn native_probe(world: &mut World) {
 fn button_surfaces(
     theme: Res<OperationalUiTheme>,
     browser: Res<ScenarioBrowser>,
+    session: Res<Session>,
     mut buttons: Query<(
         &Action,
         &Interaction,
@@ -2092,7 +2159,13 @@ fn button_surfaces(
             Action::SelectScenario(choice) => browser.selected == Some(*choice),
             _ => false,
         };
-        color.0 = theme.button_color(*interaction, enabled.0, selected);
+        color.set_if_neq(BackgroundColor(
+            if primary_action(*action, session.phase == Phase::Playing) {
+                theme.primary(*interaction, enabled.0)
+            } else {
+                theme.button_color(*interaction, enabled.0, selected)
+            },
+        ));
     }
 }
 

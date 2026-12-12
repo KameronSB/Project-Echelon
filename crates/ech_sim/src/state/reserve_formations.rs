@@ -346,15 +346,28 @@ impl GameState {
         }
     }
 
-    pub(super) fn set_reserve_formation(
-        &mut self,
+    /// Check an explicit designation or release without running placement or
+    /// changing the snapshot. Admission uses this same participant check.
+    pub fn check_reserve_designation(
+        &self,
         faction: FactionId,
         owner: FormationId,
         formation: FormationId,
         designated: bool,
-    ) -> Result {
+    ) -> std::result::Result<(), Rejection> {
+        self.reserve_designation_roster(faction, owner, formation, designated)
+            .map(|_| ())
+    }
+
+    fn reserve_designation_roster(
+        &self,
+        faction: FactionId,
+        owner: FormationId,
+        formation: FormationId,
+        designated: bool,
+    ) -> std::result::Result<BTreeSet<UnitId>, Rejection> {
         let Some(record) = self.oob.formation(formation) else {
-            return Result::Rejected(Rejection::IneligibleFormation(formation));
+            return Err(Rejection::IneligibleFormation(formation));
         };
         if record.faction() != faction
             || self
@@ -362,14 +375,14 @@ impl GameState {
                 .formation(owner)
                 .is_none_or(|f| f.faction() != faction)
         {
-            return Result::Rejected(Rejection::WrongFaction);
+            return Err(Rejection::WrongFaction);
         }
         if self
             .oob
             .formation(owner)
             .is_none_or(|f| !f.capabilities().can_execute_operations())
         {
-            return Result::Rejected(Rejection::IneligibleFormation(owner));
+            return Err(Rejection::IneligibleFormation(owner));
         }
         if !designated {
             if self
@@ -378,8 +391,58 @@ impl GameState {
                 .get(&formation)
                 .is_some_and(|r| r.owner != owner)
             {
-                return Result::Rejected(Rejection::InvalidHierarchy);
+                return Err(Rejection::InvalidHierarchy);
             }
+            return Ok(BTreeSet::new());
+        }
+        if !record.is_active()
+            || !record.capabilities().is_independently_commandable()
+            || self
+                .oob
+                .effective_parent(formation, self.clock.elapsed())
+                .map(FormationRecord::id)
+                != Some(owner)
+            || (self.is_army(owner) && record.kind() != FormationKind::ArmyCorps)
+        {
+            return Err(Rejection::IneligibleFormation(formation));
+        }
+        if let Some(existing) = self.command.reserves.get(&formation) {
+            if existing.owner != owner {
+                return Err(Rejection::InvalidHierarchy);
+            }
+            return Ok(BTreeSet::new());
+        }
+        let participants = self
+            .effective_operational_manoeuvre_battalion_ids(formation)
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+        if participants.is_empty()
+            || participants
+                .iter()
+                .any(|u| self.command.reserve_by_unit.contains_key(u))
+        {
+            return Err(Rejection::OperationalConflict(formation));
+        }
+        // Higher reserve authority cannot seize an executing Corps operation.
+        if self.is_army(owner) && self.formation_has_operational_conflict(formation) {
+            return Err(Rejection::OperationalConflict(formation));
+        }
+        Ok(participants)
+    }
+
+    pub(super) fn set_reserve_formation(
+        &mut self,
+        faction: FactionId,
+        owner: FormationId,
+        formation: FormationId,
+        designated: bool,
+    ) -> Result {
+        let participants =
+            match self.reserve_designation_roster(faction, owner, formation, designated) {
+                Ok(participants) => participants,
+                Err(reason) => return Result::Rejected(reason),
+            };
+        if !designated {
             if let Some(cells) = self.command.reserve_coordinates.remove(&formation) {
                 for cell in cells {
                     if let Some(ids) = self.command.reserve_watched.get_mut(&cell) {
@@ -409,40 +472,11 @@ impl GameState {
             }
             return Result::Removed(formation);
         }
-        if !record.is_active()
-            || !record.capabilities().is_independently_commandable()
-            || self
-                .oob
-                .effective_parent(formation, self.clock.elapsed())
-                .map(FormationRecord::id)
-                != Some(owner)
-            || (self.is_army(owner) && record.kind() != FormationKind::ArmyCorps)
-        {
-            return Result::Rejected(Rejection::IneligibleFormation(formation));
-        }
         if let Some(existing) = self.command.reserves.get_mut(&formation) {
-            if existing.owner != owner {
-                return Result::Rejected(Rejection::InvalidHierarchy);
-            }
             if existing.automatic_source.take().is_some() {
                 existing.revision = existing.revision.saturating_add(1);
             }
             return Result::Updated(formation);
-        }
-        let participants = self
-            .effective_operational_manoeuvre_battalion_ids(formation)
-            .into_iter()
-            .collect::<BTreeSet<_>>();
-        if participants.is_empty()
-            || participants
-                .iter()
-                .any(|u| self.command.reserve_by_unit.contains_key(u))
-        {
-            return Result::Rejected(Rejection::OperationalConflict(formation));
-        }
-        // Higher reserve authority cannot seize an executing Corps operation.
-        if self.is_army(owner) && self.formation_has_operational_conflict(formation) {
-            return Result::Rejected(Rejection::OperationalConflict(formation));
         }
         self.admit_reserve_formation(owner, formation, participants, None)
     }
@@ -521,27 +555,40 @@ impl GameState {
         Result::Updated(formation)
     }
 
-    pub(super) fn commit_reserve_formation(
-        &mut self,
+    /// Read the exact committed source snapshot used by the Commit command.
+    pub fn check_reserve_commit(
+        &self,
         faction: FactionId,
         owner: FormationId,
         formation: FormationId,
-    ) -> Result {
+    ) -> std::result::Result<&ReserveFormation, Rejection> {
         if self
             .oob
             .formation(owner)
             .is_none_or(|f| f.faction() != faction)
         {
-            return Result::Rejected(Rejection::WrongFaction);
+            return Err(Rejection::WrongFaction);
         }
         let Some(reserve) = self
             .command
             .reserves
             .get(&formation)
             .filter(|r| r.owner == owner)
-            .cloned()
         else {
-            return Result::Rejected(Rejection::InvalidHierarchy);
+            return Err(Rejection::InvalidHierarchy);
+        };
+        Ok(reserve)
+    }
+
+    pub(super) fn commit_reserve_formation(
+        &mut self,
+        faction: FactionId,
+        owner: FormationId,
+        formation: FormationId,
+    ) -> Result {
+        let reserve = match self.check_reserve_commit(faction, owner, formation) {
+            Err(reason) => return Result::Rejected(reason),
+            Ok(reserve) => reserve.clone(),
         };
         for unit in reserve.participants {
             self.commit_reserve_unit(owner, unit);

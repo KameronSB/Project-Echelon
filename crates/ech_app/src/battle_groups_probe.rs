@@ -457,7 +457,17 @@ fn save_route(world: &mut World) {
             advance(world);
         }
         13 => {
-            assert!(crate::hud_probe::click_hud_button(world, "Relocate"));
+            if !world
+                .resource::<crate::hud::HudLayout>()
+                .visible(crate::hud::HudPanel::Menu)
+            {
+                assert!(crate::hud_probe::click_hud_button(world, "Menu"));
+                return;
+            }
+            assert!(crate::hud_probe::click_hud_button(
+                world,
+                "Relocate formation"
+            ));
             advance(world);
         }
         14 => {
@@ -894,7 +904,10 @@ fn guided_readouts(world: &mut World) {
             select(world, &[ech_sim::BATTLE_GROUP_SUPPLY_DEMO_CONNECTED]);
             assert!(crate::hud_probe::click_hud_button(world, "Inspect"));
             if !world.resource::<crate::supply_view::SupplyView>().enabled {
-                assert!(crate::hud_probe::click_hud_button(world, "Supply: off"));
+                assert!(crate::hud_probe::click_hud_button(
+                    world,
+                    "Supply overlay · off"
+                ));
             }
             advance(world);
         }

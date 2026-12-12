@@ -412,8 +412,49 @@ fn select_physical(world: &mut World) {
 }
 
 #[test]
+fn dual_dock_framing_tracks_resized_sides_and_both_footer_surfaces() {
+    for (width, height, scale) in [(1920., 1080., 1.), (2560., 1440., 1.25)] {
+        let mut world = fixture(width, height, scale);
+        world.init_resource::<crate::command_cards::CorpsCommandCardCache>();
+        select_physical(&mut world);
+        let view = Rect::from_corners(Vec2::ZERO, Vec2::new(width, height) / scale);
+        let ui = UiScaleContext::new(Vec2::new(width, height), scale);
+        for dock in [320., 380., 440.] {
+            world.resource_mut::<HudLayout>().set_dock_width(dock);
+            refresh_layout(&mut world);
+            let hud = world.resource::<HudLayout>();
+            let area = crate::playable_encounter::usable_map(view, |p| hud.rect(p)).unwrap();
+            let left = hud.rect(HudPanel::Oob).unwrap();
+            let right = hud.rect(HudPanel::Inspector).unwrap();
+            let bar = hud.rect(HudPanel::Toolbar).unwrap();
+            let shelf = hud.rect(HudPanel::CommandCards).unwrap();
+            assert_eq!(left.width(), dock);
+            assert_eq!(right.width(), dock);
+            assert_eq!(area.min.x, left.max.x);
+            assert_eq!(area.max.x, right.min.x);
+            assert!(bar.max.y <= shelf.min.y && area.max.y <= bar.min.y);
+            for rect in [left, right, bar, shelf] {
+                assert!(area.intersect(rect).is_empty());
+                assert!(hud.contains_pointer(Some(rect.center() * scale), ui));
+            }
+            assert!(!hud.contains_pointer(Some(area.center() * scale), ui));
+            assert!((shelf.center().x - area.center().x).abs() < 1.);
+        }
+        world.resource_mut::<HudLayout>().close_browser();
+        refresh_layout(&mut world);
+        let hud = world.resource::<HudLayout>();
+        assert!(!hud.visible(HudPanel::Oob));
+        assert!(hud.visible(HudPanel::Inspector));
+        assert!(hud.rect(HudPanel::CommandCards).unwrap().center().x < view.center().x);
+        action(&mut world, HudAction::CloseDetails);
+        assert!(!world.resource::<HudLayout>().visible(HudPanel::Inspector));
+        assert!(world.resource::<CommandQueue>().is_empty());
+    }
+}
+
+#[test]
 fn hud_geometry_fits_supported_viewports_without_an_empty_inspector() {
-    for (width, height) in [(1280., 720.), (1920., 1080.)] {
+    for (width, height) in [(1280., 720.), (1920., 1080.), (2560., 1440.)] {
         for scale in [1., 1.25, 1.5, 2.] {
             let mut world = fixture(width, height, scale);
             refresh_layout(&mut world);
@@ -452,10 +493,16 @@ fn hud_geometry_fits_supported_viewports_without_an_empty_inspector() {
                             "{width}x{height} scale {scale} {role:?}: {rect:?} outside {viewport:?}"
                         );
                     }
-                    assert!(!hud.contains_pointer(
-                        Some(Vec2::new(width - 20., height * 0.6)),
-                        UiScaleContext::new(Vec2::new(width, height), scale)
-                    ));
+                    let cursor = Vec2::new(width - 20., height * 0.6);
+                    let ui = UiScaleContext::new(Vec2::new(width, height), scale);
+                    let right_dock = !hud.narrow()
+                        && details != HudDetails::Assignment
+                        && (selected || details != HudDetails::Selection);
+                    assert_eq!(
+                        hud.contains_pointer(Some(cursor), ui),
+                        right_dock,
+                        "{details:?} {viewport:?}"
+                    );
                     if selected && details == HudDetails::Selection && hud.narrow() {
                         assert!(hud.visible(HudPanel::Inspector));
                         assert!(!hud.visible(HudPanel::Oob));
@@ -770,9 +817,17 @@ fn offensive_and_frontline_drafts_keep_the_canonical_inspector_controls() {
         assert!(world.resource::<HudLayout>().draft);
         assert_eq!(
             world.resource::<HudLayout>().details(),
-            HudDetails::Selection
+            if offensive {
+                HudDetails::Operations
+            } else {
+                HudDetails::Selection
+            }
         );
-        assert!(world.resource::<HudLayout>().visible(HudPanel::Inspector));
+        assert!(world.resource::<HudLayout>().visible(if offensive {
+            HudPanel::Operations
+        } else {
+            HudPanel::Inspector
+        }));
         assert!(world.resource::<HudLayout>().visible(HudPanel::Toolbar));
         assert!(world.resource::<CommandQueue>().is_empty());
         assert_eq!(world.resource::<SimulationResource>().state(), &baseline);

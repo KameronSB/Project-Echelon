@@ -238,7 +238,7 @@ fn hierarchy_text_buttons_and_visible_selection_rows_fit_shared_geometry() {
     for action in [ToolbarAction::CreateCorps, ToolbarAction::FormArmy] {
         let entity = icon_button(&mut app, action);
         assert_eq!(
-            app.world().get::<Node>(entity).unwrap().width,
+            app.world().get::<Node>(entity).unwrap().flex_basis,
             px(action.button_width())
         );
         assert!(

@@ -31,7 +31,7 @@ const SMALL_FONT_SIZE: f32 = 10.5;
 const OPERATIONAL_BODY_OFFSET: f32 = 4.0;
 const METER_TOPS: [f32; 2] = [26.0, 30.0];
 const METER_HEIGHT: f32 = 2.0;
-const LEADER_DISTANCE: f32 = 16.0;
+pub(crate) const LEADER_DISTANCE: f32 = 16.0;
 
 /// A shared occupied hex uses short rows; ordinary singleton artwork is retained.
 #[derive(Component, Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -127,14 +127,14 @@ pub(crate) fn background() -> Color {
 
 pub(crate) fn faction_color(faction: FactionId) -> Color {
     match faction {
-        FactionId::SideA => Color::srgb(47.0 / 255.0, 110.0 / 255.0, 165.0 / 255.0),
-        FactionId::SideB => Color::srgb(168.0 / 255.0, 63.0 / 255.0, 67.0 / 255.0),
+        FactionId::SideA => crate::ui_theme::BLUE,
+        FactionId::SideB => crate::ui_theme::RED,
     }
 }
 
 pub(crate) fn outline(selected: bool, hovered: bool) -> Color {
     if selected {
-        Color::srgb(1.0, 0.89, 0.48)
+        Color::srgb_u8(255, 223, 136)
     } else if hovered {
         Color::WHITE
     } else {
@@ -216,7 +216,7 @@ fn presence_label(echelon: Option<&str>) -> &'static str {
     }
 }
 
-type Stroke = (f32, f32, f32, f32);
+pub(crate) type Stroke = (f32, f32, f32, f32);
 
 fn symbol_strokes(symbol: CounterSymbol) -> Vec<Stroke> {
     let mut lines = vec![
@@ -247,7 +247,8 @@ fn symbol_strokes(symbol: CounterSymbol) -> Vec<Stroke> {
     lines
 }
 
-fn glyph_image(size: UVec2, lines: &[Stroke]) -> Image {
+/// Rasterise a small original line icon at four times its logical size.
+pub(crate) fn glyph_image(size: UVec2, lines: &[Stroke]) -> Image {
     let resolution = size * 4;
     let mut pixels = Vec::with_capacity((resolution.x * resolution.y * 4) as usize);
     for y in 0..resolution.y {

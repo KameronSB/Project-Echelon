@@ -154,13 +154,80 @@ pub(crate) fn selected_source(
         owned.or(front.selected_order())
     }
 }
+pub(crate) fn open_fallback(world: &mut World) {
+    let sim = world.resource::<SimulationResource>();
+    let source = selected_source(
+        sim.state(),
+        world.resource(),
+        world.resource(),
+        world.resource(),
+        world.resource::<ToolbarState>().context(),
+    );
+    let Some(id) = source else {
+        return;
+    };
+    let existing = sim
+        .state()
+        .fallback_for_source(id)
+        .filter(|p| {
+            !matches!(
+                p.phase,
+                FallbackPhase::Cancelled | FallbackPhase::Failed | FallbackPhase::Superseded
+            )
+        })
+        .map(|p| p.id);
+    let mut panel = world.resource_mut::<DefensivePanel>();
+    panel.source = Some(id);
+    panel.error = None;
+    panel.selected_plan = existing;
+    panel.selected_segment = 0;
+    if existing.is_none() {
+        panel.drawing = true;
+        panel.editing = false;
+        panel.draft.clear();
+        *world.resource_mut::<ActiveMapTool>() = ActiveMapTool::FallbackDraw;
+    }
+}
+
+/// Army fallback parents have no segments. The inspector and map selection
+/// must both follow their bindings to the actual Corps plans.
+fn fallback_segments<'a>(
+    state: &'a GameState,
+    plan: &'a ech_sim::FallbackPlan,
+) -> Vec<(&'a ech_sim::FallbackPlan, &'a ech_sim::FallbackSegment)> {
+    if let Some(delegation) = state.army_delegation(plan.source) {
+        delegation
+            .fallback
+            .values()
+            .filter_map(|&id| state.fallback_plan(id))
+            .flat_map(|p| p.segments.iter().map(move |s| (p, s)))
+            .collect()
+    } else {
+        plan.segments.iter().map(|s| (plan, s)).collect()
+    }
+}
+
+fn fallback_phase(phase: FallbackPhase) -> &'static str {
+    match phase {
+        FallbackPhase::Planned => "Planned",
+        FallbackPhase::Preparing => "Preparing",
+        FallbackPhase::Executing => "Withdrawing",
+        FallbackPhase::Establishing => "Establishing",
+        FallbackPhase::Complete => "Complete",
+        FallbackPhase::Suspended => "Suspended",
+        FallbackPhase::Cancelled => "Cancelled",
+        FallbackPhase::Failed => "Failed",
+        FallbackPhase::Superseded => "Replaced",
+    }
+}
+
 fn reserve_label(policy: OffensiveReservePolicy) -> &'static str {
     match policy {
         OffensiveReservePolicy::Auto => "Auto",
         OffensiveReservePolicy::None => "None",
-        OffensiveReservePolicy::Percent10 => "Small",
-        OffensiveReservePolicy::Percent20 => "Standard",
-        OffensiveReservePolicy::Percent30 => "Strong",
+        OffensiveReservePolicy::Percent10 => "10%",
+        OffensiveReservePolicy::Percent20 => "20%",
+        OffensiveReservePolicy::Percent30 => "30%",
     }
 }
 fn counter_label(reason: ech_sim::DefensiveCounterattackReason) -> &'static str {
@@ -213,6 +280,7 @@ enum Action {
     Conservative,
     Balanced,
     Active,
+    NoReserve,
     Auto,
     Small,
     Standard,
@@ -233,46 +301,20 @@ enum Action {
     SelectUnits,
 }
 impl Action {
-    const ALL: [Self; 25] = [
-        Self::Toggle,
-        Self::Hold,
-        Self::Preserve,
-        Self::AllowWithdrawal,
-        Self::Conservative,
-        Self::Balanced,
-        Self::Active,
-        Self::Auto,
-        Self::Small,
-        Self::Standard,
-        Self::Strong,
-        Self::Counter,
-        Self::Draw,
-        Self::CurrentFallback,
-        Self::Coverage,
-        Self::Reconsider,
-        Self::NextGap,
-        Self::Confirm,
-        Self::StopDrawing,
-        Self::Execute,
-        Self::Resume,
-        Self::Edit,
-        Self::Cancel,
-        Self::Segment,
-        Self::SelectUnits,
-    ];
     fn label(self) -> &'static str {
         match self {
             Self::Toggle => "Enable / Disable",
             Self::Hold => "Hold",
             Self::Preserve => "Preserve Line",
-            Self::AllowWithdrawal => "Allow local withdrawal",
+            Self::AllowWithdrawal => "Local pullback",
             Self::Conservative => "Conservative",
             Self::Balanced => "Balanced",
             Self::Active => "Active",
+            Self::NoReserve => "None",
             Self::Auto => "Auto",
-            Self::Small => "Small",
-            Self::Standard => "Standard",
-            Self::Strong => "Strong",
+            Self::Small => "10%",
+            Self::Standard => "20%",
+            Self::Strong => "30%",
             Self::Counter => "Counter: toggle",
             Self::Draw => "Fallback Line",
             Self::CurrentFallback => "Select current fallback",
@@ -289,39 +331,6 @@ impl Action {
             Self::SelectUnits => "Select participants",
         }
     }
-    fn placement(self) -> (f32, f32, f32) {
-        let (left, top, width) = match self {
-            Self::Toggle => (8., 206., 136.),
-            Self::Hold => (150., 206., 70.),
-            Self::Preserve => (226., 206., 146.),
-            Self::AllowWithdrawal => (8., 238., 364.),
-            Self::Conservative => (8., 238., 118.),
-            Self::Balanced => (132., 238., 118.),
-            Self::Active => (256., 238., 116.),
-            Self::Auto => (8., 270., 86.),
-            Self::Small => (100., 270., 86.),
-            Self::Standard => (192., 270., 86.),
-            Self::Strong => (284., 270., 88.),
-            Self::Counter => (8., 302., 174.),
-            Self::Draw | Self::CurrentFallback => (188., 302., 184.),
-            Self::Confirm => (8., 334., 174.),
-            Self::StopDrawing => (188., 334., 184.),
-            Self::Execute | Self::Resume => (8., 334., 96.),
-            Self::Edit => (110., 334., 90.),
-            Self::Cancel => (206., 334., 166.),
-            Self::Segment => (8., 366., 174.),
-            Self::SelectUnits => (188., 366., 184.),
-            Self::Coverage => (8., 400., 116.),
-            Self::Reconsider => (130., 400., 116.),
-            Self::NextGap => (252., 400., 120.),
-        };
-        let extra = if top >= 238. && self != Self::AllowWithdrawal {
-            32.
-        } else {
-            0.
-        };
-        (left, top + 112. + extra, width)
-    }
     fn intent(self, mut intent: DefensiveIntent) -> Option<DefensiveIntent> {
         match self {
             Self::Hold => intent.policy = DefensivePolicy::Hold,
@@ -330,6 +339,7 @@ impl Action {
             Self::Conservative => intent.posture = DefensivePosture::Conservative,
             Self::Balanced => intent.posture = DefensivePosture::Balanced,
             Self::Active => intent.posture = DefensivePosture::Active,
+            Self::NoReserve => intent.reserve_policy = OffensiveReservePolicy::None,
             Self::Auto => intent.reserve_policy = OffensiveReservePolicy::Auto,
             Self::Small => intent.reserve_policy = OffensiveReservePolicy::Percent10,
             Self::Standard => intent.reserve_policy = OffensiveReservePolicy::Percent20,
@@ -340,10 +350,106 @@ impl Action {
         Some(intent)
     }
 }
+
+#[derive(Component)]
+enum Detail {
+    Heading(&'static str),
+    Coverage,
+    Policy,
+    Withdrawal,
+    Status,
+    Label(Action),
+}
+
+fn section(
+    root: &mut ChildSpawnerCommands,
+    theme: &crate::ui_theme::OperationalUiTheme,
+    title: &'static str,
+    key: Detail,
+) {
+    root.spawn((
+        Detail::Heading(title),
+        Text::new(title),
+        TextFont {
+            font_size: FontSize::Px(12.),
+            ..default()
+        },
+        TextColor(theme.accent),
+        Node {
+            flex_shrink: 0.,
+            width: percent(100.),
+            margin: UiRect::top(px(5.)),
+            padding: UiRect::axes(px(6.), px(3.)),
+            ..default()
+        },
+        BackgroundColor(theme.title_background),
+    ));
+    root.spawn((
+        key,
+        Text::default(),
+        TextFont {
+            font_size: FontSize::Px(13.),
+            ..default()
+        },
+        TextColor(theme.secondary),
+        Node {
+            flex_shrink: 0.,
+            width: percent(100.),
+            ..default()
+        },
+    ));
+}
+
+fn row(
+    root: &mut ChildSpawnerCommands,
+    theme: &crate::ui_theme::OperationalUiTheme,
+    actions: &[Action],
+) {
+    root.spawn(Node {
+        width: percent(100.),
+        flex_shrink: 0.,
+        column_gap: px(3.),
+        ..default()
+    })
+    .with_children(|p| {
+        for &action in actions {
+            p.spawn((
+                Button,
+                action,
+                Name::new(action.label()),
+                crate::ui_theme::UiButtonEnabled(true),
+                Node {
+                    flex_basis: px(0.),
+                    min_width: px(0.),
+                    flex_grow: 1.,
+                    min_height: px(31.),
+                    padding: UiRect::all(px(3.)),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    border: UiRect::all(px(1.)),
+                    ..default()
+                },
+                BackgroundColor(theme.button_normal),
+                theme.panel_border(),
+            ))
+            .with_child((
+                Detail::Label(action),
+                Text::new(action.label()),
+                TextFont {
+                    font_size: FontSize::Px(12.),
+                    ..default()
+                },
+                TextColor(theme.text),
+            ));
+        }
+    });
+}
+
 fn setup(mut commands: Commands, theme: Res<crate::ui_theme::OperationalUiTheme>) {
+    use Action as A;
     commands
         .spawn((
-            Name::new("Defensive Operations panel"),
+            Name::new("Defensive operations"),
             PanelRoot,
             crate::hud::HudPanel::Defensive,
             crate::ui_theme::UiPointerSurface,
@@ -355,6 +461,9 @@ fn setup(mut commands: Commands, theme: Res<crate::ui_theme::OperationalUiTheme>
                 top: px(TOP),
                 width: px(WIDTH),
                 height: px(HEIGHT),
+                flex_direction: FlexDirection::Column,
+                row_gap: px(4.),
+                padding: UiRect::all(px(9.)),
                 overflow: Overflow::scroll_y(),
                 ..default()
             },
@@ -363,72 +472,61 @@ fn setup(mut commands: Commands, theme: Res<crate::ui_theme::OperationalUiTheme>
             ScrollPosition::default(),
         ))
         .with_children(|root| {
-            root.spawn(Node {
-                width: percent(100.),
-                height: px(HEIGHT),
-                flex_shrink: 0.,
-                ..default()
-            }).with_children(|root| {
             root.spawn((
                 PanelText,
-                Text::new(""),
+                Text::default(),
                 TextFont {
-                    font_size: FontSize::Px(13.0),
+                    font_size: FontSize::Px(16.),
                     ..default()
                 },
-                TextColor(Color::srgb(0.88, 0.94, 0.94)),
+                TextColor(theme.accent),
                 Node {
-                    position_type: PositionType::Absolute,
-                    left: px(8.),
-                    top: px(8.),
-                    width: px(364.),
+                    width: percent(100.),
+                    flex_shrink: 0.,
                     ..default()
                 },
             ));
-            for action in Action::ALL {
-                let (left, top, width) = action.placement();
-                root.spawn((
-                    Button,
-                    action,
-                    Name::new(action.label()),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: px(left),
-                        top: px(top),
-                        width: px(width),
-                        height: px(27.),
-                        border: UiRect::all(px(1.0)),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        ..default()
-                    },
-                    BackgroundColor(theme.button_normal),
-                    theme.panel_border(),
-                ))
-                .with_child((
-                    Text::new(action.label()),
-                    TextFont {
-                        font_size: FontSize::Px(12.),
-                        ..default()
-                    },
-                    TextColor(Color::WHITE),
-                ));
-            }
             root.spawn((
-                Text::new("Coverage can span several contact edges.\nPreserve Line does not authorise withdrawal.\nReplan replaces the fallback with a new ID."),
+                Detail::Status,
+                Text::default(),
                 TextFont {
-                    font_size: FontSize::Px(12.),
+                    font_size: FontSize::Px(13.),
                     ..default()
                 },
-                TextColor(Color::srgb(0.64, 0.74, 0.8)),
+                TextColor(theme.text),
                 Node {
-                    position_type: PositionType::Absolute,
-                    left: px(8.),
-                    top: px(574.),
+                    width: percent(100.),
+                    flex_shrink: 0.,
                     ..default()
                 },
             ));
-            });
+            section(root, &theme, "WITHDRAWAL", Detail::Withdrawal);
+            row(
+                root,
+                &theme,
+                &[
+                    A::Draw,
+                    A::CurrentFallback,
+                    A::Confirm,
+                    A::StopDrawing,
+                    A::Execute,
+                    A::Resume,
+                    A::Edit,
+                    A::Cancel,
+                ],
+            );
+            row(root, &theme, &[A::Segment, A::SelectUnits]);
+            section(root, &theme, "FRONTAGE", Detail::Coverage);
+            row(root, &theme, &[A::Coverage, A::NextGap, A::Reconsider]);
+            section(root, &theme, "DEFENSIVE POLICY", Detail::Policy);
+            row(root, &theme, &[A::Toggle, A::Counter]);
+            row(root, &theme, &[A::Hold, A::Preserve, A::AllowWithdrawal]);
+            row(root, &theme, &[A::Conservative, A::Balanced, A::Active]);
+            row(
+                root,
+                &theme,
+                &[A::NoReserve, A::Auto, A::Small, A::Standard, A::Strong],
+            );
         });
 }
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -444,6 +542,8 @@ fn maintain(
     mut map_tool: ResMut<ActiveMapTool>,
     mut root: Query<&mut Visibility, With<PanelRoot>>,
     mut text: Query<(&mut Text, &mut Node), (With<PanelText>, Without<Action>)>,
+    mut details: Query<(&Detail, &mut Text), Without<PanelText>>,
+    theme: Option<Res<crate::ui_theme::OperationalUiTheme>>,
     mut actions: Query<
         (
             &Action,
@@ -482,7 +582,22 @@ fn maintain(
     if panel.awaiting {
         panel.awaiting = false;
         if let Some(ech_sim::CommandResult::HierarchyRejected(reason)) = &outcome.result {
-            panel.error = Some(format!("Responsibility unchanged: {reason:?}"));
+            use ech_sim::CommandHierarchyRejection as R;
+            panel.error = Some(
+                match reason {
+                    R::FallbackRejected(cause) => fallback_reason_label(*cause),
+                    R::InsufficientScope => "Draw at least two connected rear hexes per Corps.",
+                    R::OperationalConflict(_) => {
+                        "An existing operation prevents this change. Check the Army orders."
+                    }
+                    R::UnsafeResponsibilityChange => "The sector change would leave critical gaps.",
+                    R::ChildOperationRejected => {
+                        "One of the Corps could not accept the order. Inspect each sector."
+                    }
+                    _ => "Check the current command authority and reporting lines.",
+                }
+                .into(),
+            );
         } else if let Some(ech_sim::CommandResult::ArmyResponsibility { changed, .. }) =
             &outcome.result
         {
@@ -524,6 +639,11 @@ fn maintain(
             *visibility = Visibility::Hidden;
         }
         if hud.is_some() {
+            for (_, mut text) in &mut details {
+                if !text.is_empty() {
+                    text.0.clear();
+                }
+            }
             if let Ok((mut text, _)) = text.single_mut() {
                 text.set_if_neq(Text::new("Select a friendly frontline or its command formation to view defensive orders."));
             }
@@ -538,6 +658,11 @@ fn maintain(
     }
     if hud.is_some() && !simulation.can_command_faction(line.owning_faction()) {
         panel.diagnostic_text.clear();
+        for (_, mut text) in &mut details {
+            if !text.is_empty() {
+                text.0.clear();
+            }
+        }
         if let Ok((mut text, _)) = text.single_mut() {
             text.set_if_neq(Text::new("Enemy operational details are unavailable."));
         }
@@ -567,6 +692,10 @@ fn maintain(
             FallbackPhase::Cancelled | FallbackPhase::Failed | FallbackPhase::Superseded
         )
     });
+    let delegated = state.army_delegation(line.id());
+    let segments = plan
+        .map(|p| fallback_segments(state, p))
+        .unwrap_or_default();
     if let Some(current) = plan
         && panel.selected_plan.is_some_and(|id| id != current.id)
     {
@@ -638,7 +767,7 @@ fn maintain(
     if state.army_delegation(line.id()).is_some() {
         let summary = state.operational_summary(line.commanding_formation());
         coverage_text = format!(
-            "Corps CoverageGap {} | Critical {}\nCoverage is evaluated by each Corps.",
+            "{} coverage gaps    ·    {} critical gaps\nEach Corps assesses its own frontage.",
             summary.map_or(0, |s| s.coverage_gaps),
             summary.map_or(0, |s| s.critical_gaps)
         );
@@ -693,11 +822,11 @@ fn maintain(
             if panel.drawing {
                 format!("Drawing {} rear cells", panel.draft.len())
             } else {
-                "Ready; movement requires running clock".to_owned()
+                "Movement begins when time advances.".to_owned()
             }
         });
-    let output = if diagnostics {
-        format!(
+    if diagnostics {
+        panel.diagnostic_text = format!(
             "DEFENSIVE OPERATIONS | Owner {}\n{} | {} | {:?} | Reserve {}\nReserve power {} / {} target | {} units\nThreat: {}\nContinuity: {}\nResponses: {} | Counterattacks {}\nCounter decision: {}\n{}\n{}\n{}\nStatus: {}\n{}",
             line.commanding_formation(),
             if record.is_some() {
@@ -741,57 +870,123 @@ fn maintain(
             } else {
                 ""
             }
-        )
-    } else {
-        format!(
-            "DEFENSIVE OPERATIONS\n{} | {} | Reserve {}\n{}\n{}\n{}\nStatus: {}{}",
-            if record.is_some() {
-                "Enabled"
-            } else {
-                "Disabled"
-            },
-            match intent.policy {
-                DefensivePolicy::Hold => "Hold",
-                DefensivePolicy::PreserveLine => "Preserve Line",
-                DefensivePolicy::AllowLocalWithdrawal => "Allow local withdrawal",
-            },
-            reserve_label(intent.reserve_policy),
-            coverage_text,
-            fallback,
-            segment,
-            status,
-            if panel.drawing {
-                "\nDraft: Confirm line or Cancel drawing."
-            } else {
-                ""
-            },
-        )
-    };
-    if diagnostics && panel.diagnostic_text != output {
-        panel.diagnostic_text.clone_from(&output);
+        );
     }
-    if let Ok((mut text, _)) = text.single_mut()
-        && text.as_str() != output
-    {
-        **text = output;
+    let theme = theme.as_deref().cloned().unwrap_or_default();
+    let owner = state
+        .oob()
+        .formation(line.commanding_formation())
+        .map_or("Formation", |f| f.technical_label());
+    if let Ok((mut title, _)) = text.single_mut() {
+        title.set_if_neq(Text::new(format!("DEFENCE    /    {owner}")));
     }
-    if let Some(rect) = hud
-        .as_deref()
-        .and_then(|hud| hud.rect(crate::hud::HudPanel::Defensive))
-        && let Ok((_, mut node)) = text.single_mut()
-    {
-        node.width = px((rect.width() - 16.).max(200.));
+    let enabled = record.is_some();
+    for (detail, mut text) in &mut details {
+        let value = match detail {
+            Detail::Heading(title) => (*title).to_owned(),
+            Detail::Status => {
+                if panel.drawing {
+                    format!("{status}\nDrag connected rear hexes. Retrace to erase the tail.")
+                } else {
+                    status.clone()
+                }
+            }
+            Detail::Coverage => coverage_text.clone(),
+            Detail::Policy => {
+                if !enabled {
+                    "Choose a policy to enable defence. Reserve targets use eligible combat power."
+                        .into()
+                } else if state.army_delegation(line.id()).is_some() {
+                    format!(
+                        "Reserve    /    {}\nEach Corps uses eligible combat power.",
+                        reserve_label(intent.reserve_policy)
+                    )
+                } else {
+                    format!(
+                        "Reserve   {}   /   {} available · {} target power\n{}",
+                        reserve_label(intent.reserve_policy),
+                        record.map_or(0, |r| r.reserve_available_power),
+                        record.map_or(0, |r| r.reserve_target_power),
+                        record.map_or("No report", |r| counter_label(r.counterattack_reason))
+                    )
+                }
+            }
+            Detail::Withdrawal => plan.map_or_else(
+                || "No fallback line. Select a friendly rear position.".to_owned(),
+                |p| {
+                    let mut label = format!(
+                        "{}    /    {} segments",
+                        fallback_phase(p.phase),
+                        segments.len()
+                    );
+                    if let Some((group, s)) =
+                        segments.get(panel.selected_segment % segments.len().max(1))
+                    {
+                        if delegated.is_some() {
+                            let name = state
+                                .oob()
+                                .formation(group.owner)
+                                .map_or("Corps", |f| f.technical_label());
+                            label.push_str(&format!(
+                                "\n{name}    /    {}",
+                                fallback_phase(group.phase)
+                            ));
+                            if let Some(reason) = group.reason {
+                                label.push_str(&format!("\n{}", fallback_reason_label(reason)));
+                            }
+                        }
+                        let formation = state
+                            .oob()
+                            .formation(s.formation)
+                            .map_or("Segment", |f| f.technical_label());
+                        label.push_str(&format!(
+                            "\n{formation}    {} / {} arrived",
+                            s.established.len(),
+                            s.participants.len()
+                        ));
+                        if let Some(reason) = s.compromised {
+                            label.push_str(&format!("\n{}", fallback_reason_label(reason)));
+                        }
+                    }
+                    if delegated.is_some() {
+                        label.push_str("\nCancel an Army fallback before drawing its replacement.");
+                    }
+                    label
+                },
+            ),
+            Detail::Label(action) => {
+                let active = match action {
+                    Action::Coverage => panel.coverage_overlay,
+                    Action::Counter => enabled && intent.counterattacks,
+                    _ => enabled && action.intent(intent).is_some_and(|i| i == intent),
+                };
+                match action {
+                    Action::Toggle => if enabled {
+                        "Disable defence"
+                    } else {
+                        "Enable defence"
+                    }
+                    .into(),
+                    Action::Counter => if active {
+                        "Counters on"
+                    } else {
+                        "Counters off"
+                    }
+                    .into(),
+                    Action::Reconsider => "Review sectors".into(),
+                    Action::CurrentFallback => "Select line".into(),
+                    Action::Cancel => "Cancel".into(),
+                    Action::Coverage => if active { "Hide coverage" } else { "Coverage" }.into(),
+                    _ if active => format!("• {}", action.label()),
+                    _ => action.label().to_owned(),
+                }
+            }
+        };
+        if text.as_str() != value {
+            **text = value;
+        }
     }
     for (action, interaction, mut visible, mut color, mut node) in &mut actions {
-        if let Some(rect) = hud
-            .as_deref()
-            .and_then(|hud| hud.rect(crate::hud::HudPanel::Defensive))
-        {
-            let ratio = rect.width() / WIDTH;
-            let (left, _, width) = action.placement();
-            node.left = px(left * ratio);
-            node.width = px(width * ratio);
-        }
         let shown = match action {
             Action::NextGap => panel.coverage_overlay,
             Action::Reconsider => !panel.drawing && state.army_delegation(line.id()).is_some(),
@@ -802,19 +997,23 @@ fn maintain(
             Action::Resume => {
                 !panel.drawing && plan.is_some_and(|p| p.phase == FallbackPhase::Suspended)
             }
-            Action::Edit => !panel.drawing && plan.is_some(),
+            Action::Edit => !panel.drawing && plan.is_some() && delegated.is_none(),
             Action::CurrentFallback => !panel.drawing && plan.is_some(),
-            Action::Cancel | Action::Segment | Action::SelectUnits => {
-                !panel.drawing && plan.is_some()
-            }
+            Action::Cancel => !panel.drawing && plan.is_some(),
+            Action::Segment => !panel.drawing && segments.len() > 1,
+            Action::SelectUnits => !panel.drawing && !segments.is_empty(),
             Action::Draw => !panel.drawing && plan.is_none(),
             _ => true,
         };
-        *visible = if shown {
+        let display = if shown { Display::Flex } else { Display::None };
+        if node.display != display {
+            node.display = display;
+        }
+        visible.set_if_neq(if shown {
             Visibility::Inherited
         } else {
             Visibility::Hidden
-        };
+        });
         let selected = (*action == Action::Coverage && panel.coverage_overlay)
             || record.is_some()
                 && (action.intent(intent).is_some_and(|i| i == intent)
@@ -822,11 +1021,11 @@ fn maintain(
                         && plan.is_some_and(|p| panel.selected_plan == Some(p.id)))
                     || *action == Action::Toggle
                     || (*action == Action::Counter && intent.counterattacks));
-        color.0 = crate::ui_theme::OperationalUiTheme::default().button_color(
+        color.set_if_neq(BackgroundColor(theme.button_color(
             *interaction,
             true,
             selected,
-        );
+        )));
     }
 }
 fn refresh_coverage(
@@ -976,10 +1175,11 @@ fn buttons(
                 panel.selected_segment = panel.selected_segment.wrapping_add(1);
             }
             Action::SelectUnits => {
-                if let Some(plan) = plan
-                    && let Some(segment) = plan
-                        .segments
-                        .get(panel.selected_segment % plan.segments.len().max(1))
+                let segments = plan
+                    .map(|p| fallback_segments(state, p))
+                    .unwrap_or_default();
+                if let Some((_, segment)) =
+                    segments.get(panel.selected_segment % segments.len().max(1))
                 {
                     units.select_units(&segment.participants, &simulation, false);
                 }
@@ -1262,6 +1462,7 @@ fn render(
                     .spawn((
                         Name::new("Fallback responsibility layer"),
                         Mesh3d(mesh),
+                        bevy::light::NotShadowCaster,
                         MeshMaterial3d(layers.materials[i].clone()),
                         Transform::default(),
                         Visibility::Visible,

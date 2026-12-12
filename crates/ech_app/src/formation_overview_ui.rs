@@ -231,6 +231,8 @@ struct View<'w, 's> {
     policy: Res<'w, CombatVisibilityPolicy>,
     mouse: Res<'w, ButtonInput<MouseButton>>,
     micro_hover: Res<'w, crate::units::micro_stacks::MicroCounterHover>,
+    micro_regions: ResMut<'w, crate::units::micro_stacks::MicroCounterRegions>,
+    hud: Option<Res<'w, crate::hud::HudLayout>>,
     keyboard: Res<'w, ButtonInput<KeyCode>>,
     time: Option<Res<'w, Time>>,
     scroll: Option<Res<'w, bevy::input::mouse::AccumulatedMouseScroll>>,
@@ -349,6 +351,13 @@ fn project_counters(
     let active = view.overview.level == RepresentationLevel::Formations;
     let mut projected = BTreeMap::new();
     if active {
+        let map = view
+            .hud
+            .as_deref()
+            .and_then(|layout| {
+                crate::playable_encounter::usable_map(viewport, |panel| layout.rect(panel))
+            })
+            .unwrap_or(viewport);
         for (rank, (&key, entry)) in pool.entries.iter().enumerate() {
             let Some(presence) = view.cache.local_formations.get(&key) else {
                 continue;
@@ -376,7 +385,8 @@ fn project_counters(
                 point,
                 nominal.center() - point,
             );
-            let rect = Rect::from_center_size(centre, OPERATIONAL_SIZE);
+            let nominal = Rect::from_center_size(centre, OPERATIONAL_SIZE);
+            let rect = view.micro_regions.slots.place(map, point, nominal);
             projected.insert(key, (point, rect, selected, rank));
         }
     }

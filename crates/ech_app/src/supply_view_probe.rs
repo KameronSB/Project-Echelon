@@ -239,7 +239,7 @@ fn route(world: &mut World) {
             next(world, 42);
         }
         42 => {
-            hud_label(world, "Supply: off");
+            hud_label(world, "Supply overlay · off");
             select(world, ech_sim::UnitId::new(1001));
             let source = world
                 .resource::<SimulationResource>()
@@ -327,11 +327,11 @@ fn route(world: &mut World) {
             next(world, 45);
         }
         45 => {
-            hud_label(world, "Supply: on");
+            hud_label(world, "Supply overlay · on");
             next(world, 9);
         }
         9 if age >= 60 => {
-            hud_label(world, "Supply: off");
+            hud_label(world, "Supply overlay · off");
             next(world, 10);
         }
         10 if age >= 120 => {
@@ -445,7 +445,7 @@ fn route(world: &mut World) {
             next(world, 22);
         }
         22 => {
-            hud_label(world, "Supply: off");
+            hud_label(world, "Supply overlay · off");
             select(world, ech_sim::UnitId::new(1001));
             clock(world);
             next(world, 23);

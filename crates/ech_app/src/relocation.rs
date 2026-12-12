@@ -131,7 +131,7 @@ fn relocation_subject(preview: &RelocationPreview) -> String {
 
 /// Cheap source checks mirror relocation's structural admission requirements.
 /// Participant readiness, complete membership and routes stay with preview/admission.
-fn begin_unavailable(
+pub(crate) fn begin_unavailable(
     record: Option<&ech_sim::FormationRecord>,
     state: &ech_sim::GameState,
 ) -> Option<&'static str> {
@@ -855,6 +855,7 @@ fn render_preview(
                     Name::new("Proposed relocation destinations"),
                     RelocationLayer,
                     Mesh3d(handle),
+                    bevy::light::NotShadowCaster,
                     MeshMaterial3d(material.0.clone()),
                     Transform::IDENTITY,
                 ))

@@ -22,6 +22,7 @@ pub(super) fn install(app: &mut App) {
         .init_session_resource::<Notifications>()
         .init_session_resource::<tooltip::TooltipState>()
         .add_session_systems(Startup, tooltip::setup)
+        .add_session_systems(Update, fit_icons.after(HudApplied))
         .add_session_systems(
             Update,
             (refresh, display)
@@ -178,13 +179,14 @@ impl StripGeometry {
             .find(|(role, _)| *role == key)
             .map(|(_, r)| *r)
     }
-    fn place(&mut self, role: TopControl, x: f32, y: f32, width: f32) {
-        self.slots.push((
-            role,
-            Rect::from_corners(Vec2::new(x, y), Vec2::new(x + width, y + 28.)),
-        ));
-        self.height = self.height.max(y + 32.);
+    fn place(&mut self, role: TopControl, x: f32, y: f32, width: f32, height: f32) {
+        self.slots
+            .push((role, Rect::new(x, y, x + width, y + height)));
+        self.height = self.height.max(y + height + 5.);
     }
+
+    /// A single instrument rail on a wide window. Preserve whole groups as
+    /// the map controls and then the accounts fold below the clock.
     pub(super) fn resize(&mut self, width: f32) {
         let width = width.max(24.);
         if self.width == width {
@@ -192,82 +194,78 @@ impl StripGeometry {
         }
         self.width = width;
         self.slots.clear();
-        self.height = 68.;
-        let widths = ResourceKind::ALL.map(|kind| match kind {
-            ResourceKind::Country => 112.,
-            ResourceKind::Manpower | ResourceKind::Deployed => 122.,
-            ResourceKind::Supply => 94.,
-            ResourceKind::Civilian | ResourceKind::Military => 72.,
-        });
-        let total = widths.iter().sum::<f32>() + 4. * (widths.len() - 1) as f32;
-        let mut y = if width >= 490. + total + 8. { 4. } else { 68. };
-        let mut first = 0;
-        while first < widths.len() {
-            let mut end = first + 1;
-            let mut used = widths[first];
-            while end < widths.len() && used + 4. + widths[end] <= width - 16. {
-                used += 4. + widths[end];
-                end += 1;
+        self.height = 70.;
+        let wide = width >= 1840.;
+        let inline = width >= 1006.;
+        let mut x = if inline { 100. } else { 8. };
+        let mut y = if inline { 6. } else { 70. };
+        let h = if inline { 56. } else { 46. };
+        let widths = if wide {
+            [136., 122., 122., 106., 112., 112.]
+        } else if width >= 1160. {
+            [122., 106., 106., 98., 100., 100.]
+        } else {
+            [92., 85., 82., 76., 75., 75.]
+        };
+        for (kind, w) in ResourceKind::ALL.into_iter().zip(widths) {
+            if x + w > width - 5. {
+                x = 8.;
+                y += h + 3.;
             }
-            let mut x = (width - 8. - used).max(8.);
-            for (&kind, &w) in ResourceKind::ALL[first..end]
-                .iter()
-                .zip(&widths[first..end])
-            {
-                self.place(
-                    TopControl::Strategic(StrategicControl::Resource(kind)),
-                    x,
-                    y,
-                    w,
-                );
-                x += w + 4.;
-            }
-            first = end;
-            y += 32.;
+            self.place(
+                TopControl::Strategic(StrategicControl::Resource(kind)),
+                x,
+                y,
+                w,
+                h,
+            );
+            x += w + 3.;
         }
-        // Pack remaining controls into free stretches, retaining declaration order.
-        for (role, w, right_aligned) in DEFINITIONS
-            .iter()
-            .map(|def| {
-                (
-                    TopControl::Strategic(StrategicControl::Notification(def.kind)),
-                    206.,
-                    true,
-                )
-            })
-            .chain([
-                (TopControl::View, 180., false),
-                (TopControl::Tint, 147., false),
-                (TopControl::Supply, 114., false),
-                (TopControl::Objectives, 228., false),
-            ])
+        // View controls are adjacent, always distinct from national supply.
+        let map_x = if wide { x + 10. } else { 8. };
+        if !wide {
+            y = if inline { 68. } else { y + h + 4. };
+        }
+        x = map_x;
+        for (i, (role, w)) in [
+            (TopControl::View, 164.),
+            (TopControl::Tint, 143.),
+            (TopControl::Supply, 164.),
+            (TopControl::Objectives, 206.),
+        ]
+        .into_iter()
+        .enumerate()
         {
-            let w = f32::min(w, (width - 16.).max(1.));
-            let mut y = 4.;
-            loop {
-                let mut x: f32 = if y < 68. { 484. } else { 8. };
-                if right_aligned {
-                    x = x.max(width - 8. - w);
-                }
-                while x + w <= width - 7. {
-                    let bounds =
-                        Rect::from_corners(Vec2::new(x - 3., y), Vec2::new(x + w + 3., y + 28.));
-                    if let Some((_, other)) = self
-                        .slots
-                        .iter()
-                        .find(|(_, r)| !bounds.intersect(*r).is_empty())
-                    {
-                        x = other.max.x + 4.;
-                    } else {
-                        break;
-                    }
-                }
-                if x + w <= width - 7. {
-                    self.place(role, x, y, w);
-                    break;
-                }
-                y += 32.;
+            if wide && i == 2 {
+                x = map_x;
+                y += 30.;
             }
+            if x + w > width - 5. {
+                x = 8.;
+                y += 30.;
+            }
+            self.place(role, x, y, w, 27.);
+            x += w + 3.;
+        }
+        for def in DEFINITIONS {
+            let w = 211.;
+            let mut nx = if wide {
+                width - 395. - w
+            } else {
+                width - 8. - w
+            };
+            if nx < x {
+                y += 31.;
+                nx = 8.;
+            }
+            self.place(
+                TopControl::Strategic(StrategicControl::Notification(def.kind)),
+                nx,
+                if wide && y < 60. { 12. } else { y },
+                w,
+                if wide { 45. } else { 27. },
+            );
+            x = nx + w + 4.;
         }
     }
 }
@@ -276,11 +274,14 @@ impl StripGeometry {
 struct CounterText(StrategicControl);
 #[derive(Component)]
 struct CountryColour;
+#[derive(Component)]
+struct AccountIcon;
 
 pub(super) fn spawn_controls(
     parent: &mut ChildSpawnerCommands,
     theme: &OperationalUiTheme,
-    font: Option<&crate::oob_panel::BrowserFont>,
+
+    mut images: Option<&mut Assets<Image>>,
 ) {
     for key in ResourceKind::ALL
         .into_iter()
@@ -295,6 +296,10 @@ pub(super) fn spawn_controls(
             .spawn((
                 Button,
                 key,
+                Name::new(match key {
+                    StrategicControl::Resource(kind) => kind.label(),
+                    StrategicControl::Notification(_) => "Command alerts",
+                }),
                 TopControl::Strategic(key),
                 HudAction::Details(key.destination()),
                 UiButtonEnabled(false),
@@ -308,58 +313,174 @@ pub(super) fn spawn_controls(
                     column_gap: px(4.),
                     ..default()
                 },
-                BackgroundColor(theme.button_normal),
+                BackgroundColor(theme.surface),
+                BorderColor::all(theme.accent),
             ))
             .with_children(|p| {
-                spawn_icon(p, key, theme);
-                p.spawn((
-                    CounterText(key),
-                    Text::default(),
-                    TextLayout::no_wrap(),
-                    TextFont {
-                        font: font.map_or_else(default, |font| font.0.clone().into()),
-                        font_size: FontSize::Px(13.),
+                spawn_icon(p, key, theme, images.as_deref_mut());
+                let mut stack = p.spawn((
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        align_items: AlignItems::FlexStart,
                         ..default()
                     },
-                    TextColor(theme.text),
                     FocusPolicy::Pass,
                 ));
+                stack.with_children(|p| {
+                    if let StrategicControl::Resource(kind) = key {
+                        let title = match kind {
+                            ResourceKind::Country => "COMMAND",
+                            ResourceKind::Manpower => "MANPOWER",
+                            ResourceKind::Deployed => "DEPLOYED",
+                            ResourceKind::Supply => "SUPPLY",
+                            ResourceKind::Civilian => "CIV · IDLE",
+                            ResourceKind::Military => "MIL · IDLE",
+                        };
+                        p.spawn((
+                            Text::new(title),
+                            crate::ui_theme::widgets::label(10.5, 650),
+                            TextColor(theme.secondary),
+                            TextLayout::no_wrap(),
+                            FocusPolicy::Pass,
+                        ));
+                    }
+                    p.spawn((
+                        CounterText(key),
+                        Text::default(),
+                        TextLayout::no_wrap(),
+                        TextFont {
+                            font_size: FontSize::Px(
+                                if matches!(key, StrategicControl::Notification(_)) {
+                                    13.
+                                } else {
+                                    16.
+                                },
+                            ),
+                            weight: bevy::text::FontWeight::SEMIBOLD,
+                            ..default()
+                        },
+                        TextColor(if matches!(key, StrategicControl::Notification(_)) {
+                            theme.warning
+                        } else {
+                            theme.text
+                        }),
+                        FocusPolicy::Pass,
+                    ));
+                });
             });
     }
 }
 
-// Solid, font-independent pictograms in a 14 px square, following the command strip's drawn icons.
+// Symbology is drawn in a common 20 point square. Use the same supersampled
+// ink as deployed map counters and retain the resulting image per session.
 fn spawn_icon(
     parent: &mut ChildSpawnerCommands,
     key: StrategicControl,
     theme: &OperationalUiTheme,
+    images: Option<&mut Assets<Image>>,
 ) {
     use ResourceKind::*;
     let pieces: &[(u8, u8, u8, u8)] = match key {
-        StrategicControl::Resource(Country) => &[(1, 1, 2, 13), (3, 1, 10, 6)],
-        StrategicControl::Resource(Manpower) => &[(5, 1, 4, 4), (3, 7, 8, 6)],
-        StrategicControl::Resource(Deployed) => {
-            &[(2, 2, 3, 3), (9, 2, 3, 3), (0, 7, 7, 5), (8, 7, 6, 5)]
-        }
-        StrategicControl::Resource(Supply) => &[(1, 3, 12, 2), (2, 6, 10, 7), (6, 5, 2, 4)],
-        StrategicControl::Resource(Civilian) => {
-            &[(1, 7, 12, 6), (2, 2, 3, 5), (7, 5, 2, 2), (11, 4, 2, 3)]
-        }
-        StrategicControl::Resource(Military) => {
-            &[(1, 8, 12, 5), (2, 1, 2, 7), (6, 2, 2, 6), (10, 4, 2, 4)]
-        }
+        StrategicControl::Resource(Country) => &[(1, 1, 2, 15), (3, 1, 13, 9)],
         StrategicControl::Notification(_) => &[(5, 1, 4, 8), (5, 11, 4, 3)],
+        StrategicControl::Resource(kind) => {
+            let Some(images) = images else {
+                return;
+            };
+            let strokes: &[crate::counter_style::Stroke] = match kind {
+                Manpower => &[
+                    (8., 2., 12., 2.),
+                    (12., 2., 13., 4.),
+                    (13., 4., 12., 8.),
+                    (12., 8., 10., 9.),
+                    (10., 9., 8., 8.),
+                    (8., 8., 7., 4.),
+                    (7., 4., 8., 2.),
+                    (7., 11., 3., 13.),
+                    (3., 13., 2., 18.),
+                    (2., 18., 18., 18.),
+                    (18., 18., 17., 13.),
+                    (17., 13., 13., 11.),
+                    (13., 11., 10., 14.),
+                    (10., 14., 7., 11.),
+                ],
+                Deployed => &[
+                    (2., 3., 18., 3.),
+                    (18., 3., 18., 14.),
+                    (18., 14., 2., 14.),
+                    (2., 14., 2., 3.),
+                    (2., 3., 18., 14.),
+                    (18., 3., 2., 14.),
+                    (6., 17., 6., 18.),
+                    (10., 17., 10., 18.),
+                    (14., 17., 14., 18.),
+                ],
+                Supply => &[
+                    (2., 5., 10., 2.),
+                    (10., 2., 18., 5.),
+                    (18., 5., 18., 15.),
+                    (18., 15., 10., 18.),
+                    (10., 18., 2., 15.),
+                    (2., 15., 2., 5.),
+                    (2., 5., 10., 8.),
+                    (10., 8., 18., 5.),
+                    (10., 8., 10., 18.),
+                    (6., 4., 14., 7.),
+                    (14., 7., 14., 11.),
+                ],
+                Civilian => &[
+                    (2., 18., 2., 3.),
+                    (2., 3., 5., 3.),
+                    (5., 3., 5., 10.),
+                    (5., 10., 11., 6.),
+                    (11., 6., 11., 10.),
+                    (11., 10., 18., 6.),
+                    (18., 6., 18., 18.),
+                    (18., 18., 2., 18.),
+                    (6., 13., 6., 14.),
+                    (10., 13., 10., 14.),
+                    (14., 13., 14., 14.),
+                ],
+                Military => &[
+                    (10., 2., 18., 5.),
+                    (18., 5., 17., 13.),
+                    (17., 13., 10., 18.),
+                    (10., 18., 3., 13.),
+                    (3., 13., 2., 5.),
+                    (2., 5., 10., 2.),
+                    (6., 8., 10., 11.),
+                    (10., 11., 14., 8.),
+                    (6., 11., 10., 14.),
+                    (10., 14., 14., 11.),
+                ],
+                Country => return,
+            };
+            let icon = images.add(crate::counter_style::glyph_image(UVec2::splat(20), strokes));
+            parent.spawn((
+                AccountIcon,
+                ImageNode::new(icon).with_color(theme.accent),
+                Node {
+                    width: px(19.),
+                    height: px(19.),
+                    flex_shrink: 0.,
+                    ..default()
+                },
+                FocusPolicy::Pass,
+            ));
+            return;
+        }
     };
     parent
         .spawn((
             Node {
-                width: px(14.),
-                height: px(14.),
+                width: px(16.),
+                height: px(16.),
                 flex_shrink: 0.,
                 ..default()
             },
             FocusPolicy::Pass,
         ))
+        .insert(AccountIcon)
         .with_children(|icon| {
             for &(x, y, w, h) in pieces {
                 let mut stroke = icon.spawn((
@@ -383,6 +504,19 @@ fn spawn_icon(
                 }
             }
         });
+}
+
+fn fit_icons(hud: Res<HudLayout>, mut icons: Query<&mut Node, With<AccountIcon>>) {
+    let target = if hud.strip.width < 1160. {
+        Display::None
+    } else {
+        Display::Flex
+    };
+    for mut node in &mut icons {
+        if node.display != target {
+            node.display = target;
+        }
+    }
 }
 
 fn refresh(
@@ -418,22 +552,12 @@ fn display(
 ) {
     if resources.is_changed() || notifications.is_changed() {
         for (key, mut text) in &mut labels {
-            let label =
-                key.0
-                    .text(&resources, &notifications)
-                    .map_or_else(String::new, |(value, _)| match key.0 {
-                        StrategicControl::Resource(ResourceKind::Civilian) => {
-                            format!("Civ {value}")
-                        }
-                        StrategicControl::Resource(ResourceKind::Military) => {
-                            format!("Mil {value}")
-                        }
-                        StrategicControl::Resource(ResourceKind::Country)
-                        | StrategicControl::Notification(_) => value.to_owned(),
-                        StrategicControl::Resource(kind) => format!("{} {value}", kind.label()),
-                    });
+            let label = key
+                .0
+                .text(&resources, &notifications)
+                .map_or("", |(v, _)| v);
             if label != text.as_str() {
-                text.0 = label;
+                text.0 = label.to_owned();
             }
         }
     }
@@ -465,9 +589,15 @@ fn display(
             StrategicControl::Resource(kind) => resources.counter(*kind).and_then(|c| c.status),
             _ => None,
         };
-        let normal = if status == Some("Inactive") && *interaction == Interaction::None && !selected
+        let normal = if *interaction == Interaction::None
+            && !selected
+            && matches!(key, StrategicControl::Notification(_))
         {
+            Color::srgb_u8(69, 56, 40)
+        } else if status == Some("Inactive") && *interaction == Interaction::None && !selected {
             theme.button_disabled
+        } else if *interaction == Interaction::None && !selected {
+            theme.surface
         } else {
             theme.button_color(*interaction, visible, selected)
         };

@@ -155,7 +155,7 @@ fn setup(
             let across = (micro_hex_center_xz(other) - center).normalize();
             let mid = (center + micro_hex_center_xz(other)) * 0.5;
             let tangent = Vec2::new(-across.y, across.x) * 0.5;
-            let width = across * 0.09;
+            let width = across * 0.054;
             let height = data
                 .map
                 .get(coord)
@@ -190,7 +190,8 @@ fn setup(
         commands.spawn((
             Mesh3d(mesh),
             MeshMaterial3d(materials.add(StandardMaterial {
-                base_color: Color::srgb(0.96, 0.82, 0.47),
+                base_color: Color::srgba(0.85, 0.79, 0.60, 0.63),
+                alpha_mode: AlphaMode::Blend,
                 unlit: true,
                 cull_mode: None,
                 ..default()

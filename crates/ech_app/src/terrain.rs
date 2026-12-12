@@ -25,7 +25,7 @@ pub(crate) struct TerrainPlugin;
 
 impl Plugin for TerrainPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(ClearColor(Color::srgb(0.08, 0.11, 0.14)))
+        app.insert_resource(ClearColor(crate::ui_theme::GRAPHITE))
             .insert_resource(GlobalAmbientLight {
                 color: Color::srgb(0.72, 0.78, 0.9),
                 brightness: 250.0,
@@ -154,7 +154,9 @@ fn setup_terrain(
 
     commands.spawn((
         DirectionalLight {
-            illuminance: 12_000.0,
+            // Linear presentation previously clipped pale cropland and urban
+            // relief to bright yellow. Leave headroom for selected orders.
+            illuminance: 5_400.0,
             shadow_maps_enabled: true,
             ..default()
         },

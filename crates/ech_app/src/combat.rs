@@ -443,8 +443,9 @@ struct CombatDetailView {
     id: CombatId,
     target: MicroHexCoord,
     terrain_label: String,
-    terrain_symbol: &'static str,
     started: String,
+    start_tick: ech_sim::SimTick,
+    next_resolution: ech_sim::SimTick,
     attacking_faction: FactionId,
     defending_faction: FactionId,
     status: CombatStatus,
@@ -530,7 +531,10 @@ fn sync_combat_markers(
         .collect::<BTreeMap<_, _>>();
     for (entity, marker, mut text) in &mut markers {
         if let Some(view) = views.remove(&marker.id) {
-            **text = combat_marker_label(&view);
+            let next = combat_marker_label(&view);
+            if text.as_str() != next {
+                **text = next;
+            }
         } else {
             commands.entity(entity).despawn();
         }
@@ -539,19 +543,20 @@ fn sync_combat_markers(
         commands.spawn((
             Name::new(format!("Combat marker {}", view.id)),
             Text::new(combat_marker_label(&view)),
-            TextFont {
-                font_size: FontSize::Px(13.0),
-                ..default()
-            },
-            TextColor(Color::WHITE),
+            crate::ui_theme::widgets::label(13., 640),
+            TextLayout::justify(Justify::Center),
+            TextColor(crate::ui_theme::IVORY),
             Node {
                 position_type: PositionType::Absolute,
                 width: px(MARKER_WIDTH),
                 height: px(MARKER_HEIGHT),
-                padding: UiRect::all(px(4.0)),
+                padding: UiRect::axes(px(4.), px(2.)),
+                border_radius: BorderRadius::all(px(3.)),
+                border: UiRect::bottom(px(2.)),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.42, 0.06, 0.05, 0.94)),
+            BackgroundColor(combat_marker_background(false, false, false)),
+            BorderColor::all(crate::ui_theme::BRASS),
             GlobalZIndex(crate::ui_theme::MAP_COMBAT_MARKER_Z),
             ZIndex(25),
             crate::units::CounterLabelObstacle,
@@ -666,9 +671,11 @@ fn update_combat_marker_positions_and_input(
             *visibility = Visibility::Hidden;
             continue;
         };
-        node.left = px(minimum_ui.x);
-        node.top = px(minimum_ui.y);
-        *visibility = Visibility::Visible;
+        if node.left != px(minimum_ui.x) || node.top != px(minimum_ui.y) {
+            node.left = px(minimum_ui.x);
+            node.top = px(minimum_ui.y);
+        }
+        visibility.set_if_neq(Visibility::Visible);
         regions.push(region);
     }
     regions.sort_unstable_by_key(|region| region.id);
@@ -706,12 +713,21 @@ fn update_combat_marker_positions_and_input(
         toolbar.activate(crate::toolbar::ToolbarContext::CombatSelection);
     }
 
-    for (marker, _, _, mut background) in &mut markers {
-        background.0 = combat_marker_background(
-            selected.selected() == Some(marker.id),
+    for (marker, mut node, _, mut background) in &mut markers {
+        let focused = selected.selected() == Some(marker.id);
+        let border = if focused {
+            UiRect::all(px(2.))
+        } else {
+            UiRect::bottom(px(2.))
+        };
+        if node.border != border {
+            node.border = border;
+        }
+        background.set_if_neq(BackgroundColor(combat_marker_background(
+            focused,
             capture.hovered == Some(marker.id),
             front_line.selected_order().is_some(),
-        );
+        )));
     }
 }
 
@@ -859,8 +875,7 @@ fn combat_marker_label(view: &CombatMarkerView) -> String {
         }
     };
     format!(
-        "BATTLE {}\nA{} D{}",
-        view.id,
+        "BATTLE\nA{} D{}",
         count(view.attackers_visible, view.active_attackers),
         count(view.defenders_visible, view.active_defenders)
     )
@@ -1131,12 +1146,8 @@ fn build_visible_combat_detail_view(
             || "Terrain unavailable".to_owned(),
             |terrain| format!("{terrain:?}"),
         ),
-        terrain_symbol: match terrain {
-            Some(ech_core::TerrainClass::Plains) => "___",
-            Some(ech_core::TerrainClass::Hills) => "~^~",
-            Some(ech_core::TerrainClass::Mountains) => "/^\\",
-            None => "?",
-        },
+        start_tick: combat.started_at(),
+        next_resolution: combat.next_resolution_tick(),
         started: simulation
             .clock()
             .calendar_at(combat.started_at())

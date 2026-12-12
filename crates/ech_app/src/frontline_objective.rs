@@ -126,6 +126,12 @@ pub(crate) struct ObjectiveTool {
 }
 
 impl ObjectiveTool {
+    /// A shortcut only sets the mode on a new draft. Existing tasks open for review.
+    pub(crate) fn begin_capture(&mut self) {
+        if self.drawing && self.target.is_none() {
+            self.spec.mode = FrontLineObjectiveMode::CaptureAndHold;
+        }
+    }
     pub(crate) const fn draft_active(&self) -> bool {
         self.drawing || self.awaiting
     }
@@ -371,7 +377,7 @@ fn setup(mut commands: Commands, theme: Res<crate::ui_theme::OperationalUiTheme>
         ))
         .with_children(|root| {
             root.spawn((
-                Text::new("FORMATION TASK"),
+                Text::new("POINT OBJECTIVE"),
                 TextFont {
                     font_size: FontSize::Px(16.),
                     ..default()
@@ -381,7 +387,7 @@ fn setup(mut commands: Commands, theme: Res<crate::ui_theme::OperationalUiTheme>
                     height: px(24.),
                     ..default()
                 },
-                TextColor(Color::WHITE),
+                TextColor(theme.accent),
             ));
             for action in ObjectiveAction::ALL {
                 root.spawn((
@@ -405,7 +411,7 @@ fn setup(mut commands: Commands, theme: Res<crate::ui_theme::OperationalUiTheme>
                             font_size: FontSize::Px(14.),
                             ..default()
                         },
-                        TextColor(Color::WHITE),
+                        TextColor(theme.text),
                     ));
                 });
             }
@@ -442,6 +448,7 @@ fn update_panel(
     mut actions: Query<
         (
             &ObjectiveAction,
+            &Interaction,
             &mut Node,
             &mut crate::ui_theme::UiButtonEnabled,
             &mut BackgroundColor,
@@ -478,7 +485,7 @@ fn update_panel(
         .source
         .and_then(|s| simulation.state().objective_for_source(s))
         .is_some_and(|o| o.phase != FrontLineObjectivePhase::Cleared);
-    for (action, mut node, mut enabled, mut color) in &mut actions {
+    for (action, interaction, mut node, mut enabled, mut color) in &mut actions {
         if let Some(rect) = hud
             .as_deref()
             .and_then(|hud| hud.rect(crate::hud::HudPanel::Objective))
@@ -503,16 +510,28 @@ fn update_panel(
             || matches!(action, ObjectiveAction::Capture)
                 && tool.spec.mode == FrontLineObjectiveMode::CaptureAndHold
             || matches!(action, ObjectiveAction::Handoff) && tool.allow_handoff;
-        color.0 = if !enabled.0 {
-            theme.button_disabled
-        } else if chosen {
-            Color::srgb(0.18, 0.43, 0.5)
-        } else {
-            theme.button_normal
-        };
+        color.set_if_neq(BackgroundColor(theme.button_color(
+            *interaction,
+            enabled.0,
+            chosen,
+        )));
     }
     for (action, mut label) in &mut labels {
-        **label = action.0.label(&tool);
+        let chosen = matches!(
+            (action.0, tool.spec.mode),
+            (ObjectiveAction::Hold, FrontLineObjectiveMode::Hold)
+                | (
+                    ObjectiveAction::Capture,
+                    FrontLineObjectiveMode::CaptureAndHold
+                )
+        );
+        let mut text = action.0.label(&tool);
+        if chosen {
+            text.insert_str(0, "• ");
+        }
+        if label.as_str() != text {
+            **label = text;
+        }
     }
 }
 
@@ -750,10 +769,10 @@ fn maintain(
         .and_then(|line| state.oob().formation(line.commanding_formation()))
         .map_or_else(
             || "Source unavailable".to_owned(),
-            |record| format!("{} [{}]", record.technical_label(), record.id()),
+            |record| record.technical_label().to_owned(),
         );
     let objective = state.objective_for_source(source);
-    let mut text = format!("FORMATION TASK\n{owner}\n");
+    let mut text = format!("{owner}\n");
     if tool.drawing {
         text.push_str("Draft · confirm to submit this formation's order.\n");
     } else if let Some(order) = objective {
@@ -767,7 +786,7 @@ fn maintain(
                 .saturating_mul(ech_sim::MINUTES_PER_SIMULATION_TICK)
         ));
     }
-    text.push_str(&format!("Source {source}\n\n"));
+    text.push('\n');
     if let Some(target) = tool.target {
         if tool
             .target_metadata
@@ -804,8 +823,11 @@ fn maintain(
     if tool.drawing {
         if let Some(preview) = &tool.preview {
             text.push_str(&format!(
-                "Execution source {}\n{} available snapshot Battalions\n",
-                preview.execution_source,
+                "Execution   {}\n{} available battalions\n",
+                state
+                    .front_line_order(preview.execution_source)
+                    .and_then(|line| state.oob().formation(line.commanding_formation()))
+                    .map_or("Unavailable", |f| f.technical_label()),
                 preview.participants.len()
             ));
         }
@@ -830,22 +852,18 @@ fn maintain(
             })
             .count();
         text.push_str(&format!(
-            "\nAvailable {} | unavailable {}\nAssigned {} | released {}\nRevision {}\n",
+            "\nAvailable {} | unavailable {}\nAssigned {} | released {}\n",
             available,
             objective.participants.len().saturating_sub(available),
             objective.assigned_holders.len(),
-            objective.released.len(),
-            objective.revision
+            objective.released.len()
         ));
         if objective.execution_source != objective.source {
             let executor = state.oob().formation(objective.execution_owner).map_or(
                 "Unavailable execution owner",
                 ech_sim::FormationRecord::technical_label,
             );
-            text.push_str(&format!(
-                "Execution: {executor} [{}]\nDelegated Corps source {}\n",
-                objective.execution_owner, objective.execution_source
-            ));
+            text.push_str(&format!("Delegated to {executor}\n"));
         }
     }
     if let Some(error) = &tool.error {
@@ -1240,6 +1258,7 @@ fn render_marker(
                     Name::new("Selected frontline objective"),
                     ObjectiveMesh,
                     Mesh3d(mesh),
+                    bevy::light::NotShadowCaster,
                     MeshMaterial3d(material),
                     Transform::default(),
                     Visibility::Visible,

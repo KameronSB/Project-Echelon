@@ -330,6 +330,8 @@ fn route(world: &mut World) {
     }
     if offset == 55 {
         validate(world);
+        let anchor = world.resource::<Probe>().anchor;
+        crate::playable_encounter::assert_anchor_centred_for_probe(world, anchor);
         screenshot(world, &format!("{scene:02}-hud"));
         inventory(world, scene);
     }

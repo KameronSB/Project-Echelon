@@ -122,16 +122,30 @@ fn setup_objective_marker(
 
 /// The dock and strip span fixed edges. A mission peek or menu can also occupy
 /// the right side. Choose the largest remaining rectangle around those panels.
-fn usable_map(view: Rect, panel: impl Fn(HudPanel) -> Option<Rect>) -> Option<Rect> {
+pub(crate) fn usable_map(view: Rect, panel: impl Fn(HudPanel) -> Option<Rect>) -> Option<Rect> {
     let mut area = view;
     if let Some(strip) = panel(HudPanel::Strip) {
         area.min.y = area.min.y.max(strip.max.y);
     }
-    if let Some(dock) = panel(HudPanel::DockHeader) {
-        area.min.x = area.min.x.max(dock.max.x);
+    for side in [HudPanel::Oob, HudPanel::DockHeader]
+        .into_iter()
+        .filter_map(&panel)
+    {
+        if side.min.x <= view.center().x {
+            area.min.x = area.min.x.max(side.max.x);
+        } else {
+            area.max.x = area.max.x.min(side.min.x);
+        }
     }
-    if let Some(feedback) = panel(HudPanel::Feedback) {
-        area.max.y = area.max.y.min(feedback.min.y);
+    for footer in [
+        HudPanel::Feedback,
+        HudPanel::CommandCards,
+        HudPanel::Toolbar,
+    ]
+    .into_iter()
+    .filter_map(&panel)
+    {
+        area.max.y = area.max.y.min(footer.min.y);
     }
     for cover in [HudPanel::Encounter, HudPanel::Menu]
         .into_iter()
@@ -181,30 +195,25 @@ pub(crate) fn locate_objective(world: &mut World) {
 
 /// Frame a single explicit location in the map area left clear by the HUD.
 pub(crate) fn locate_on_map(world: &mut World, anchor: Vec3) {
-    let Ok((camera, transform)) = world
-        .query_filtered::<(&Camera, &GlobalTransform), With<Camera3d>>()
-        .single(world)
-    else {
-        return;
-    };
-    let Some((ui, view)) = viewport_ui(camera, world.resource::<UiScale>().0) else {
-        return;
-    };
-    let hud = world.resource::<HudLayout>();
-    let Some(area) = usable_map(view, |role| hud.rect(role)) else {
-        return;
-    };
+    world.resource_mut::<CameraFocusRequest>().0 = Some(anchor);
+}
+
+/// Resolve Locate after pane switching, using the projection used by picking.
+pub(crate) fn frame_anchor(
+    camera: &Camera,
+    transform: &GlobalTransform,
+    hud: &HudLayout,
+    scale: f32,
+    anchor: Vec3,
+) -> Option<Vec3> {
+    let (ui, view) = viewport_ui(camera, scale)?;
+    let area = usable_map(view, |role| hud.rect(role))?;
     let ray_at = |point| {
         camera
             .viewport_to_world(transform, ui.ui_to_screen(point)?)
             .ok()
     };
-    let Some((centre, desired)) = ray_at(view.center()).zip(ray_at(area.center())) else {
-        return;
-    };
-    if let Some(target) = focus_target(anchor, centre, desired) {
-        world.resource_mut::<CameraFocusRequest>().0 = Some(target);
-    }
+    focus_target(anchor, ray_at(view.center())?, ray_at(area.center())?)
 }
 
 fn focus_target(anchor: Vec3, centre: Ray3d, desired: Ray3d) -> Option<Vec3> {
@@ -298,6 +307,20 @@ pub(crate) fn assert_located_for_probe(world: &mut World) {
         .single(world)
         .expect("one objective label");
     assert_eq!(*visibility, Visibility::Visible);
+    let point = assert_anchor_centred_for_probe(world, anchor);
+    let (pin, visibility) = world
+        .query_filtered::<(&Node, &Visibility), With<ObjectivePin>>()
+        .single(world)
+        .expect("one objective pin");
+    assert_eq!(*visibility, Visibility::Visible);
+    assert_eq!(
+        (pin.left, pin.top),
+        (px(point.x - PIN_RADIUS), px(point.y - PIN_RADIUS))
+    );
+}
+
+/// Verify the rendered position against the actual unoccupied map rectangle.
+pub(crate) fn assert_anchor_centred_for_probe(world: &mut World, anchor: Vec3) -> Vec2 {
     let (camera, transform) = world
         .query_filtered::<(&Camera, &GlobalTransform), With<Camera3d>>()
         .single(world)
@@ -310,17 +333,9 @@ pub(crate) fn assert_located_for_probe(world: &mut World) {
         .unwrap();
     assert!(
         point.distance(area.center()) < 2.,
-        "objective {point:?}, map {area:?}"
+        "anchor {point:?}, map {area:?}"
     );
-    let (pin, visibility) = world
-        .query_filtered::<(&Node, &Visibility), With<ObjectivePin>>()
-        .single(world)
-        .expect("one objective pin");
-    assert_eq!(*visibility, Visibility::Visible);
-    assert_eq!(
-        (pin.left, pin.top),
-        (px(point.x - PIN_RADIUS), px(point.y - PIN_RADIUS))
-    );
+    point
 }
 
 #[cfg(test)]

@@ -652,6 +652,7 @@ pub(crate) struct MicroCounterHover {
 #[derive(Default, Resource)]
 pub(crate) struct MicroCounterRegions {
     pub(crate) hqs: Vec<(Vec2, Vec2)>,
+    pub(crate) slots: crate::counter_access::CounterSlots,
     pub(crate) stacks: Vec<LocalStackRegion>,
 }
 
@@ -728,6 +729,7 @@ impl SelectionAppearance {
 struct CounterOverlayState<'w, 's> {
     hover: ResMut<'w, MicroCounterHover>,
     regions: ResMut<'w, MicroCounterRegions>,
+    hud: Option<Res<'w, crate::hud::HudLayout>>,
     diagnostics: Option<ResMut<'w, MicroCounterDiagnostics>>,
     highlight: Option<Res<'w, super::FormationHighlight>>,
     appearance: Local<'s, SelectionAppearance>,
@@ -770,6 +772,18 @@ struct LocalEntry {
 }
 
 impl LocalEntry {
+    /// Keep the primary selection above adjacent faces and below the overlap
+    /// chooser. Unselected HQs still take priority over ordinary counters.
+    fn layer(&self, primary: Option<UnitId>) -> i32 {
+        if primary.is_some_and(|id| self.members.contains(&id)) {
+            14
+        } else if self.content.symbol == CounterSymbol::Headquarters {
+            13
+        } else {
+            8
+        }
+    }
+
     fn selected(&self, selection: &MapSelection) -> bool {
         self.members
             .iter()
@@ -1147,6 +1161,7 @@ fn project_counters(
     let CounterOverlayState {
         mut hover,
         mut regions,
+        hud,
         mut diagnostics,
         highlight,
         mut appearance,
@@ -1161,6 +1176,7 @@ fn project_counters(
     hover.description.clear();
     hover.group_summary = false;
     regions.hqs.clear();
+    regions.slots.clear();
     regions.stacks.clear();
     let Some((window, (camera, transform))) = windows.single().ok().zip(cameras.single().ok())
     else {
@@ -1185,7 +1201,7 @@ fn project_counters(
         .and_then(|rect| ui.screen_to_ui(rect.max))
         .map_or(ui.logical_size(), |max| max - viewport_origin);
     // UI and battle surfaces take priority over map counters. Their actual
-    // bounds block input only; they never displace a geographical counter.
+    // bounds block input. Only shared HUD geometry constrains placement.
     let surface_regions = surfaces
         .iter()
         .filter_map(|(computed, transform, inherited, visibility, node)| {
@@ -1223,6 +1239,11 @@ fn project_counters(
     let formation_view = overview
         .as_deref()
         .is_some_and(|overview| overview.formations());
+    let view = Rect::from_corners(viewport_origin, viewport_origin + viewport);
+    let map = hud
+        .as_deref()
+        .and_then(|layout| crate::playable_encounter::usable_map(view, |panel| layout.rect(panel)))
+        .unwrap_or(view);
     let mut projected = Vec::new();
     let mut legacy_projected = Vec::new();
     let mut eligible = BTreeSet::new();
@@ -1274,6 +1295,15 @@ fn project_counters(
         {
             rect.min += viewport_origin;
             rect.max += viewport_origin;
+            if formation_view {
+                // Reserve physical HQ faces before placing formation counters.
+                // The terrain projection remains the counter's leader endpoint.
+                let face = regions
+                    .slots
+                    .place(map, point, Rect::from_corners(rect.min, rect.max));
+                rect.min = face.min;
+                rect.max = face.max;
+            }
             projected.push((entry, rect, point));
         }
     }
@@ -1357,8 +1387,9 @@ fn project_counters(
             .combat
             .as_deref()
             .is_some_and(|battle| battle.contains_pointer(window.cursor_position(), ui));
-    // Later stable slots draw on top. Exactly the same current-frame rectangle
-    // supplies deterministic hit priority, including counter overlaps.
+    // Drawing and picking use the same selection snapshot. Later stable slots
+    // break ties even if a click changes the selection in the loop below.
+    let primary = selection.selected_unit();
     let hovered = (!panel_hovered)
         .then(|| {
             cursor.and_then(|cursor| {
@@ -1366,9 +1397,7 @@ fn project_counters(
                     .iter()
                     .enumerate()
                     .filter(|(_, (_, rect, _))| contains(*rect, cursor))
-                    .max_by_key(|(index, (entry, _, _))| {
-                        (entry.content.symbol == CounterSymbol::Headquarters, *index)
-                    })
+                    .max_by_key(|(index, (entry, _, _))| (entry.layer(primary), *index))
                     .map(|(index, _)| index)
             })
         })
@@ -1406,13 +1435,7 @@ fn project_counters(
         };
         anchor.set_if_neq(CounterAnchor(Some(*point - rect.min)));
         layout.set_if_neq(CounterLayout(entry.layout.0 && !formation_view));
-        z_index.set_if_neq(GlobalZIndex(
-            if entry.content.symbol == CounterSymbol::Headquarters {
-                14
-            } else {
-                8
-            },
-        ));
+        z_index.set_if_neq(GlobalZIndex(entry.layer(primary)));
         if node.display != Display::Flex {
             node.display = Display::Flex;
         }
@@ -2116,6 +2139,18 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(rects.windows(2).all(|pair| !pair[0].overlaps(pair[1])));
         assert!(rects.last().unwrap().max.y - rects[0].min.y <= 64.);
+    }
+
+    #[test]
+    fn micro_stack_primary_selection_wins_overlapping_hq_without_moving_either() {
+        let groups = fixture_groups(MicroHexCoord::new(-7, -2));
+        let unit = group_entry(groups[0].0, &groups[0].1, 0);
+        let mut hq = group_entry(groups[1].0, &groups[1].1, 1);
+        hq.content.symbol = CounterSymbol::Headquarters;
+        let primary = unit.members.first().copied();
+        assert!(hq.layer(None) > unit.layer(None));
+        assert!(unit.layer(primary) > hq.layer(primary));
+        assert!(unit.layer(primary) < 15, "overlap chooser stays accessible");
     }
 
     #[test]

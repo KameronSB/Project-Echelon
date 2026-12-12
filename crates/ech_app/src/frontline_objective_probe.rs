@@ -354,7 +354,7 @@ fn route(world: &mut World) {
     let current = world.resource::<Probe>().stage;
     let bootstrap = match current {
         2 | 43 | 44 => Some("Inspect"),
-        9 | 18 | 45 => Some("Objectives"),
+        9 | 18 | 45 => Some("Objectives / status"),
         41 => Some("OOB"),
         19 => Some("Menu"),
         _ => None,

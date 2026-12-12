@@ -3,6 +3,8 @@ use super::*;
 use crate::{personnel_ui::strategic_probe as commands, save_load, session};
 use bevy::app::AppExit;
 use std::path::PathBuf;
+#[path = "room_probe.rs"]
+mod room;
 
 #[derive(Resource)]
 struct Probe {
@@ -15,6 +17,7 @@ struct Probe {
 }
 
 pub(super) fn install(app: &mut App) {
+    room::install(app);
     let Some(path) = std::env::var_os("ECH_STRATEGIC_CAPTURE") else {
         return;
     };
@@ -27,7 +30,7 @@ pub(super) fn install(app: &mut App) {
         .unwrap_or_default()
         .parse()
         .unwrap_or(1280);
-    assert!(matches!(width, 1280 | 1920));
+    assert!(matches!(width, 1280 | 1920 | 2560));
     let path = PathBuf::from(path);
     std::fs::create_dir_all(&path).expect("capture directory");
     app.insert_resource(Probe {
@@ -135,16 +138,15 @@ fn advance(world: &mut World) {
     match stage {
         0 => {
             let mut window = world.query::<&mut Window>().single_mut(world).unwrap();
+            window.resizable = false;
             window.resolution.set_scale_factor_override(Some(1.));
-            window
-                .resolution
-                .set(width as f32, if width == 1280 { 720. } else { 1080. });
+            window.resolution.set(width as f32, width as f32 * 9. / 16.);
         }
         1 => {
             let window = world.query::<&Window>().single(world).unwrap();
             assert_eq!(
                 (window.physical_width(), window.physical_height()),
-                (width, if width == 1280 { 720 } else { 1080 })
+                (width, width * 9 / 16)
             );
             for key in ResourceKind::ALL {
                 button(world, resource(key));
@@ -230,7 +232,10 @@ fn advance(world: &mut World) {
             save_load::open_save(world);
             save_load::probe_enter_save_name(world, "Strategic HUD");
         }
-        10 => save_load::probe_submit_save(world),
+        10 => {
+            capture(world, "save");
+            save_load::probe_submit_save(world);
+        }
         11 if !save_load::probe_saved_notice(world) => return,
         11 => {
             save_load::probe_close_notice(world);
@@ -238,7 +243,10 @@ fn advance(world: &mut World) {
         }
         12 if !save_load::probe_select_named_load(world, "Strategic HUD") => return,
         12 => {}
-        13 => save_load::probe_submit_load(world),
+        13 => {
+            capture(world, "load");
+            save_load::probe_submit_load(world);
+        }
         14 if !save_load::probe_loaded_notice(world) => return,
         14 => {
             save_load::probe_close_notice(world);

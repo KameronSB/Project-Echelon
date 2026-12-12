@@ -9,10 +9,8 @@ use crate::{
     ui_theme::{OperationalUiTheme, UiButtonEnabled, UiInputCapture, UiPointerSurface},
 };
 use bevy::{
-    asset::RenderAssetUsages,
     input::{ButtonState, keyboard::KeyboardInput},
     prelude::*,
-    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
 use ech_sim::{
     CountryId, FactionId, FormationId, FormationKind, GameCommand, PersonnelCategory, UnitId,
@@ -21,9 +19,13 @@ use std::collections::BTreeSet;
 
 const PAGE_SIZE: usize = 4;
 mod assignment;
+mod country;
+pub(crate) use country::country_summary;
 mod manager;
 mod review;
-pub(crate) use manager::{formation_summary, spawn_organisation_entry, wide_organisation};
+pub(crate) use manager::{
+    CommandCondition, formation_summary, spawn_organisation_entry, wide_organisation,
+};
 pub(crate) use review::confirm_review;
 pub(crate) use review::{open_organisation, review_command};
 mod probe;
@@ -38,35 +40,11 @@ mod tests;
 /// One shared, replaceable portrait reference; no commander-specific artwork in v1.
 pub(crate) const OFFICER_PORTRAIT_ASSET: &str = ech_sim::OFFICER_PORTRAIT_PLACEHOLDER;
 
-/// One retained image handle shared by visible command details across sessions.
-#[derive(Resource)]
-pub(crate) struct OfficerPortrait(pub(crate) Option<Handle<Image>>);
-impl FromWorld for OfficerPortrait {
-    fn from_world(world: &mut World) -> Self {
-        // The pinned renderer has no PNG decoder. This ordinary shared Image
-        // asset is replaced centrally when portrait artwork is introduced.
-        Self(world.get_resource_mut::<Assets<Image>>().map(|mut images| {
-            images.add(Image::new(
-                Extent3d {
-                    width: 1,
-                    height: 1,
-                    depth_or_array_layers: 1,
-                },
-                TextureDimension::D2,
-                vec![0, 0, 0, 255],
-                TextureFormat::Rgba8UnormSrgb,
-                RenderAssetUsages::default(),
-            ))
-        }))
-    }
-}
-
 pub(crate) struct PersonnelCommandUiPlugin;
 impl Plugin for PersonnelCommandUiPlugin {
     fn build(&self, app: &mut App) {
         probe::install(app);
-        app.init_resource::<OfficerPortrait>()
-            .init_session_resource::<PersonnelUi>()
+        app.init_session_resource::<PersonnelUi>()
             .add_systems(
                 PreUpdate,
                 capture_search_keyboard
@@ -153,7 +131,8 @@ struct Label(LabelKind);
 #[derive(Clone, Copy)]
 enum LabelKind {
     Manage(manager::Caption),
-    Summary,
+    Ledger(country::Field),
+    Sandbox,
     Feedback,
     Quantity,
     Auto,
@@ -162,7 +141,7 @@ enum LabelKind {
     Page,
     Echelon,
     Status,
-    Row(usize),
+    Row(usize, assignment::Field),
     ParentPage,
     Parent(usize),
     Command,
@@ -234,6 +213,7 @@ pub(crate) fn reset_controlled_faction(world: &mut World) {
     if let Some(mut ui) = world.get_resource_mut::<PersonnelUi>() {
         *ui = PersonnelUi::default();
     }
+    country::render(world, &country::Ledger::default());
     // Hidden retained panels must not keep the previous command side's details.
     // The ordinary revision-driven update fills the current side's visible text.
     for mut text in world
@@ -258,7 +238,7 @@ fn text(parent: &mut ChildSpawnerCommands, label: &str, theme: &OperationalUiThe
             font_size: FontSize::Px(13.),
             ..default()
         },
-        TextColor(theme.text),
+        TextColor(theme.secondary),
         Node {
             width: percent(100.),
             flex_shrink: 0.,
@@ -267,27 +247,35 @@ fn text(parent: &mut ChildSpawnerCommands, label: &str, theme: &OperationalUiThe
     ));
 }
 fn label(parent: &mut ChildSpawnerCommands, kind: LabelKind, theme: &OperationalUiTheme) {
-    label_with_font(
-        parent,
-        kind,
-        theme,
-        TextFont {
-            font_size: FontSize::Px(13.),
-            ..default()
-        },
-    );
-}
-fn label_with_font(
-    parent: &mut ChildSpawnerCommands,
-    kind: LabelKind,
-    theme: &OperationalUiTheme,
-    font: TextFont,
-) {
+    let (size, weight, tint) = match kind {
+        LabelKind::Actor
+        | LabelKind::Ledger(country::Field::Raw)
+        | LabelKind::Manage(manager::Caption::ReviewTitle) => (theme.heading_size, 600, theme.text),
+        LabelKind::Ledger(country::Field::Staffing(_))
+        | LabelKind::Quantity
+        | LabelKind::Manage(manager::Caption::Staffing | manager::Caption::Drop) => {
+            (theme.body_size, 600, theme.accent)
+        }
+        LabelKind::Feedback | LabelKind::Manage(manager::Caption::Reason) => {
+            (13., 520, theme.warning)
+        }
+        LabelKind::Sandbox
+        | LabelKind::Page
+        | LabelKind::Manage(manager::Caption::Position | manager::Caption::Selection) => {
+            (theme.caption_size, 400, theme.secondary)
+        }
+        LabelKind::Row(_, assignment::Field::Name) => (theme.body_size, 620, theme.text),
+        LabelKind::Row(_, assignment::Field::Leader) => (13., 440, theme.secondary),
+        LabelKind::Row(_, assignment::Field::Availability) => (13., 540, theme.accent),
+        LabelKind::Row(_, assignment::Field::Forces)
+        | LabelKind::Manage(manager::Caption::Entry(_)) => (13., 480, theme.text),
+        _ => (theme.body_size, 420, theme.text),
+    };
     parent.spawn((
         Label(kind),
         Text::default(),
-        font,
-        TextColor(theme.text),
+        crate::ui_theme::widgets::label(size, weight),
+        TextColor(tint),
         Node {
             width: percent(100.),
             flex_shrink: 0.,
@@ -307,8 +295,8 @@ fn button(
             action,
             UiButtonEnabled(true),
             Node {
-                min_height: px(26.),
-                padding: UiRect::axes(px(6.), px(4.)),
+                min_height: px(28.),
+                padding: UiRect::axes(px(8.), px(4.)),
                 flex_shrink: 0.,
                 align_items: AlignItems::Center,
                 ..default()
@@ -316,13 +304,14 @@ fn button(
             BackgroundColor(theme.button_normal),
         ))
         .with_children(|row| {
+            let primary = matches!(
+                action,
+                Action::Manage(manager::Control::Confirm | manager::Control::Create(_))
+            );
             let mut caption = row.spawn((
                 Text::new(title),
-                TextFont {
-                    font_size: FontSize::Px(12.),
-                    ..default()
-                },
-                TextColor(theme.text),
+                crate::ui_theme::widgets::label(13., if primary { 620 } else { 460 }),
+                TextColor(if primary { theme.accent } else { theme.text }),
             ));
             match action {
                 Action::Echelon => {
@@ -357,16 +346,8 @@ fn controls(
 fn setup(
     mut commands: Commands,
     theme: Res<OperationalUiTheme>,
-    portrait: Option<Res<OfficerPortrait>>,
     browser_font: Option<Res<crate::oob_panel::BrowserFont>>,
 ) {
-    let country_font = TextFont {
-        font: browser_font
-            .as_ref()
-            .map_or_else(default, |font| font.0.clone().into()),
-        font_size: FontSize::Px(14.),
-        ..default()
-    };
     commands
         .spawn((
             Name::new("Personnel command details"),
@@ -383,33 +364,26 @@ fn setup(
             BackgroundColor(theme.panel_background),
             GlobalZIndex(30),
         ))
-        .with_children(|body| {
-            spawn_inspector_links(
-                body,
-                &theme,
-                portrait.as_deref().and_then(|portrait| portrait.0.as_ref()),
-            )
-        });
-    commands.spawn((Name::new("Country resources"), HudPanel::Personnel, UiPointerSurface,
-        Node { display: Display::None, flex_direction: FlexDirection::Column, padding: UiRect::all(px(10.)),
-            row_gap: px(7.), overflow: Overflow::scroll_y(), ..default() }, ScrollPosition::default(),
-        Visibility::Hidden, BackgroundColor(theme.panel_background), GlobalZIndex(30)))
-        .with_children(|body| {
-            label_with_font(body,LabelKind::Actor,&theme,country_font.clone());
-            label_with_font(body,LabelKind::Summary,&theme,country_font);
-            text(body,"Convert raw manpower 1:1 into one chosen reserve. No reverse conversion.",&theme);
-            label(body,LabelKind::Quantity,&theme);
-            controls(body,&theme,&[(Action::Quantity(1),"1"),(Action::Quantity(10),"10"),(Action::Quantity(100),"100"),(Action::Quantity(1000),"1,000")]);
-            controls(body,&theme,&[(Action::Convert(PersonnelCategory::Regular),"To regular"),(Action::Convert(PersonnelCategory::Nco),"To NCO"),(Action::Convert(PersonnelCategory::Officer),"To officer")]);
-            label(body,LabelKind::Auto,&theme);
-            controls(body,&theme,&[(Action::Auto,"Toggle automatic conversion")]);
-            label(body,LabelKind::Replacement,&theme);
-            controls(body,&theme,&[(Action::Replacements,"Toggle selected unit replacements")]);
-            label(body,LabelKind::Feedback,&theme);
-            text(body,"Sandbox control: switches the local actor, clears selection and pending commands. Ownership remains authoritative.",&theme);
-            controls(body,&theme,&[(Action::Switch(FactionId::SideA),"Sandbox: control A"),(Action::Switch(FactionId::SideB),"Sandbox: control B")]);
-            controls(body,&theme,&[(Action::Back,"Back to organisation")]);
-        });
+        .with_children(|body| spawn_inspector_links(body, &theme));
+    commands
+        .spawn((
+            Name::new("Country resources"),
+            HudPanel::Personnel,
+            UiPointerSurface,
+            Node {
+                display: Display::None,
+                flex_direction: FlexDirection::Column,
+                padding: UiRect::all(px(10.)),
+                row_gap: px(7.),
+                overflow: Overflow::scroll_y(),
+                ..default()
+            },
+            ScrollPosition::default(),
+            Visibility::Hidden,
+            BackgroundColor(theme.panel_background),
+            GlobalZIndex(30),
+        ))
+        .with_children(|body| country::setup(body, &theme));
     assignment::setup(&mut commands, &theme, browser_font.map(|f| f.0.clone()));
     manager::spawn_hint(&mut commands, &theme);
 }
@@ -431,7 +405,7 @@ pub(crate) fn spawn_command_entry(parent: &mut ChildSpawnerCommands, theme: &Ope
             BackgroundColor(theme.button_normal),
         ))
         .with_child((
-            Text::new("Commanders and command links"),
+            Text::new("View commanders & reporting lines"),
             TextFont {
                 font_size: FontSize::Px(13.),
                 ..default()
@@ -441,11 +415,7 @@ pub(crate) fn spawn_command_entry(parent: &mut ChildSpawnerCommands, theme: &Ope
 }
 
 /// Named command links occupy the ordinary command dock's detail body.
-fn spawn_inspector_links(
-    parent: &mut ChildSpawnerCommands,
-    theme: &OperationalUiTheme,
-    portrait: Option<&Handle<Image>>,
-) {
+fn spawn_inspector_links(parent: &mut ChildSpawnerCommands, theme: &OperationalUiTheme) {
     parent
         .spawn((
             InspectorLinks,
@@ -461,26 +431,30 @@ fn spawn_inspector_links(
             BackgroundColor(theme.row_alternate),
         ))
         .with_children(|body| {
-            text(body, "COMMAND", theme);
+            crate::ui_theme::widgets::heading(body, "Command links", theme);
             controls(
                 body,
                 theme,
                 &[(Action::BackInspector, "Back to inspection")],
             );
-            let mut placeholder = body.spawn((
-                Name::new(OFFICER_PORTRAIT_ASSET),
-                Node {
-                    width: px(42.),
-                    height: px(48.),
-                    flex_shrink: 0.,
+            body.spawn(Node {
+                flex_shrink: 0.,
+                column_gap: px(theme.spacing),
+                ..default()
+            })
+            .with_children(|p| {
+                let emblem = crate::ui_theme::widgets::portrait(p, theme.portrait_size);
+                p.commands()
+                    .entity(emblem)
+                    .insert(Name::new(OFFICER_PORTRAIT_ASSET));
+                p.spawn(Node {
+                    flex_basis: px(0.),
+                    flex_grow: 1.,
+                    min_width: px(0.),
                     ..default()
-                },
-                BackgroundColor(Color::BLACK),
-            ));
-            if let Some(portrait) = portrait {
-                placeholder.insert(ImageNode::new(portrait.clone()));
-            }
-            label(body, LabelKind::Command, theme);
+                })
+                .with_children(|p| label(p, LabelKind::Command, theme));
+            });
             label(body, LabelKind::Link, theme);
             controls(
                 body,
@@ -605,8 +579,7 @@ fn escape_panel(world: &mut World) {
 }
 fn queued(world: &mut World, command: GameCommand) {
     world.resource_mut::<CommandQueue>().push(command);
-    world.resource_mut::<PersonnelUi>().feedback =
-        "Command queued; live admission runs at the next simulation boundary.".into();
+    world.resource_mut::<PersonnelUi>().feedback = "Order queued for validation.".into();
 }
 
 pub(crate) fn interact(world: &mut World) {
@@ -919,7 +892,13 @@ fn staffing_explanation(state: &ech_sim::GameState) -> String {
         f64::from(floor) / 100.
     )
 }
-fn command_feedback(result: &ech_sim::CommandResult) -> String {
+fn command_feedback(state: &ech_sim::GameState, result: &ech_sim::CommandResult) -> String {
+    let name = |id| {
+        state
+            .oob()
+            .formation(id)
+            .map_or("Unavailable", |f| f.technical_label())
+    };
     match result {
         ech_sim::CommandResult::Personnel(ech_sim::PersonnelCommandResult::Converted {
             category,
@@ -949,7 +928,8 @@ fn command_feedback(result: &ech_sim::CommandResult) -> String {
             ech_sim::CommandAssignmentResult::Transferred { formations, parent },
         ) => match parent {
             Some(id) => format!(
-                "Selected command group now reports to {id} ({} reassigned).",
+                "Selected command group now reports to {} ({} reassigned).",
+                name(*id),
                 formations.len()
             ),
             None => format!("{} commands are now independent.", formations.len()),
@@ -957,7 +937,11 @@ fn command_feedback(result: &ech_sim::CommandResult) -> String {
         ech_sim::CommandResult::CommandAssignment(ech_sim::CommandAssignmentResult::Assigned {
             formation,
             parent,
-        }) => format!("Formation {formation} now reports operationally to {parent}."),
+        }) => format!(
+            "{} now reports operationally to {}.",
+            name(*formation),
+            name(*parent)
+        ),
         ech_sim::CommandResult::CommandAssignment(
             ech_sim::CommandAssignmentResult::IndependenceRetained { .. },
         ) => "Kept independent by decision.".into(),
@@ -973,52 +957,22 @@ fn commander_text(state: &ech_sim::GameState, id: FormationId) -> String {
         .iter()
         .map(|officer| {
             format!(
-                "{}: {} {} | age {}\nPersonnel container {} | {:?}",
+                "{}\n{} {}  ·  age {}\nPosted at {}  ·  {}",
                 officer.billet.label(),
                 officer.rank.label(),
                 officer.name,
                 officer.age(state.clock().calendar()),
-                officer.container,
-                officer.status
+                state
+                    .unit(officer.container)
+                    .map_or("Unavailable", |u| u.technical_label()),
+                match officer.status {
+                    ech_sim::OfficerStatus::Active => "Active",
+                    ech_sim::OfficerStatus::Lost => "Lost",
+                }
             )
         })
         .collect::<Vec<_>>()
         .join("\n\n")
-}
-
-pub(super) fn country_summary(state: &ech_sim::GameState, owner: CountryId) -> String {
-    let Some(country) = state.country(owner) else {
-        return "Country data unavailable.".into();
-    };
-    let mut sections = Vec::new();
-    if let Some(pools) = state.country_personnel_pools(owner) {
-        let deployed = state.country_personnel_summary(owner);
-        sections.push(format!(
-            "Raw manpower {}\nRegular reserve {}\nNCO reserve {}\nOfficer reserve {}\n\nDeployed / Required\nRegular {} / {}\nNCO {} / {}\nOfficer {} / {}\nRecorded personnel losses {}",
-            pools.raw, pools.regular, pools.ncos, pools.officers,
-            deployed.actual.regular, deployed.authorised.regular,
-            deployed.actual.ncos, deployed.authorised.ncos,
-            deployed.actual.officers, deployed.authorised.officers,
-            state.country_personnel_losses(owner),
-        ));
-    } else {
-        sections.push("Personnel accounting is disabled in this scenario.".into());
-    }
-    if state.national_supply_enabled() {
-        let reserve = country.national_supply;
-        let status = if reserve == 0 { " (exhausted)" } else { "" };
-        sections.push(format!("National supply reserve {reserve}{status}"));
-    } else {
-        sections.push(format!(
-            "National supply reserve {} · national backing disabled",
-            country.national_supply
-        ));
-    }
-    sections.push(format!(
-        "Factory capacity — production not implemented.\nCivilian {} · Military {}",
-        country.civilian_factories, country.military_factories
-    ));
-    sections.join("\n\n")
 }
 
 fn update(world: &mut World) {
@@ -1103,7 +1057,9 @@ fn update(world: &mut World) {
                 Ok(ech_sim::CommandResult::CommandAssignment(
                     ech_sim::CommandAssignmentResult::Rejected(reason),
                 )) => format!("Assignment rejected: {reason}"),
-                Ok(result) => command_feedback(result),
+                Ok(result) => {
+                    command_feedback(world.resource::<SimulationResource>().state(), result)
+                }
                 Err(reason) => format!(
                     "Command rejected: Side {} lacks command authority.",
                     reason.issuing_faction
@@ -1207,11 +1163,8 @@ fn update(world: &mut World) {
         .collect::<Vec<_>>();
     let state = world.resource::<SimulationResource>().state();
     let ui = world.resource::<PersonnelUi>();
-    let summary = if personnel_visible {
-        country_summary(state, owner)
-    } else {
-        String::new()
-    };
+    let summary = personnel_visible.then(|| country_summary(state, owner));
+    let sandbox = crate::session::sandbox_control_allowed(world);
     let command = if command_visible {
         selected.map_or_else(String::new, |id| commander_text(state, id))
     } else {
@@ -1219,23 +1172,23 @@ fn update(world: &mut World) {
     };
     let label_for = |kind: &LabelKind| -> String {
         let formation_name = |id: FormationId| {
-            state.oob().formation(id).map_or_else(
-                || "Unavailable".into(),
-                |f| format!("{} [{id}]", f.technical_label()),
-            )
+            state
+                .oob()
+                .formation(id)
+                .map_or_else(|| "Unavailable".into(), |f| f.technical_label().to_owned())
         };
         match kind {
             LabelKind::Manage(key)=>manager::describe(*key,ui,state,owner),
-            LabelKind::Actor=>state.country(owner).map_or_else(||format!("Side {actor}"), |country| format!("{} · Side {actor}", country.name)),LabelKind::Summary=>summary.clone(),LabelKind::Feedback=>ui.feedback.clone(),
+            LabelKind::Actor=>state.country(owner).map_or_else(||format!("Side {actor}"), |country| format!("{} · Side {actor}", country.name)),LabelKind::Ledger(field)=>summary.as_ref().map(|v|v.describe(*field)).unwrap_or_default(),LabelKind::Sandbox=>if sandbox {"Switching countries clears selections and queued orders.".into()}else{String::new()},LabelKind::Feedback=>ui.feedback.clone(),
             LabelKind::Quantity=>format!("Conversion quantity: {}",ui.quantity.max(1)),LabelKind::Auto=>format!("Automatic conversion: {}",if state.country_automatic_conversion(owner){"ON - eligible delivery demand only"}else{"OFF"}),
             LabelKind::Replacement=>unit.map_or_else(||"Select a visible unit to inspect replacement status.".into(),|id| {
                 if state.unit_country(id) == Some(owner) { personnel_text(state,id) }
                 else { "Replacement details belong to another country.".into() }
             }),
-            LabelKind::Search | LabelKind::Page | LabelKind::Echelon | LabelKind::Status | LabelKind::Row(_) | LabelKind::ParentPage | LabelKind::Parent(_) =>
+            LabelKind::Search | LabelKind::Page | LabelKind::Echelon | LabelKind::Status | LabelKind::Row(..) | LabelKind::ParentPage | LabelKind::Parent(_) =>
                 assignment::label(*kind, state, owner, ui),
             LabelKind::Command=>command.clone(),LabelKind::Link=>selected.map_or_else(String::new,|id|{let organic=state.oob().administrative_parent(id).map(ech_sim::FormationRecord::id);format!("Reports to (operational): {}\nOrganic parent: {}\nCommands {} direct formations",ui.superior.map_or_else(||"Independent / top-level".into(),formation_name),organic.map_or_else(||"None".into(),formation_name),ui.children.len())}),
-            LabelKind::Child(slot)=>ui.children.get(ui.children_page*PAGE_SIZE+slot).map_or_else(String::new,|id|format!("Commands: {}",formation_name(*id))),
+            LabelKind::Child(slot)=>ui.children.get(ui.children_page*PAGE_SIZE+slot).map_or_else(String::new,|id|format!("›   {}",formation_name(*id))),
         }
     };
     let replacements_available = world
@@ -1245,7 +1198,6 @@ fn update(world: &mut World) {
             state.unit_country(id) == Some(owner) && state.unit_personnel_status(id).is_some()
         });
     let personnel_available = state.country_personnel_pools(owner).is_some();
-    let sandbox = crate::session::sandbox_control_allowed(world);
     let mut labels = Vec::new();
     for (entity, kind) in label_entities {
         let visible = matches!(
@@ -1259,14 +1211,15 @@ fn update(world: &mut World) {
                     | LabelKind::Echelon
                     | LabelKind::Status
                     | LabelKind::Page
-                    | LabelKind::Row(_)
+                    | LabelKind::Row(..)
                     | LabelKind::ParentPage
                     | LabelKind::Parent(_)
             ) && assignment_visible
             || matches!(
                 kind,
                 LabelKind::Actor
-                    | LabelKind::Summary
+                    | LabelKind::Ledger(_)
+                    | LabelKind::Sandbox
                     | LabelKind::Quantity
                     | LabelKind::Auto
                     | LabelKind::Replacement
@@ -1288,6 +1241,9 @@ fn update(world: &mut World) {
     } else {
         assignment::PageActions::default()
     };
+    if let Some(summary) = summary {
+        country::render(world, &summary);
+    }
     for (entity, value) in labels {
         if let Some(mut text) = world.get_mut::<Text>(entity)
             && text.0 != value

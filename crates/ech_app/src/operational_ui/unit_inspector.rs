@@ -85,6 +85,7 @@ type UnitContentStamp = (
     Option<UnitId>,
     Option<ech_sim::FactionId>,
     Option<ech_sim::CountryId>,
+    dossier::Page,
     bool,
     bool,
     usize,
@@ -190,7 +191,7 @@ pub(super) fn spawn_controls(
     parent.spawn((
         Widget::SelectionSummary,
         Content::SelectionSummary,
-        Text::new("Selected: 0 units | 0 formations"),
+        Text::new("Units 0  ·  Formations 0"),
         font(browser_font, 11.),
         TextColor(theme.text),
         BackgroundColor(theme.title_background),
@@ -207,8 +208,8 @@ pub(super) fn spawn_controls(
     ));
     parent.spawn((
         Widget::ScrollHint,
-        Text::new("Scroll for command and execution details"),
-        font(browser_font, 9.),
+        Text::new("Scroll for more"),
+        font(browser_font, 11.),
         TextColor(theme.accent),
         Node {
             display: Display::None,
@@ -236,8 +237,8 @@ pub(super) fn spawn_controls(
         .with_child((
             Content::Title,
             Text::new("UNIT INSPECTOR"),
-            font(browser_font, 14.),
-            TextColor(theme.text),
+            font(browser_font, 13.),
+            TextColor(theme.accent),
         ));
     parent
         .spawn((
@@ -282,14 +283,17 @@ pub(super) fn spawn_controls(
         });
 }
 
-fn formation_label(state: &ech_sim::GameState, id: Option<FormationId>) -> String {
+pub(super) fn formation_label(state: &ech_sim::GameState, id: Option<FormationId>) -> String {
     id.and_then(|id| state.oob().formation(id)).map_or_else(
         || "None".to_owned(),
         |formation| formation.technical_label().to_owned(),
     )
 }
 
-fn represented_formation(state: &ech_sim::GameState, unit: UnitId) -> Option<FormationId> {
+pub(super) fn represented_formation(
+    state: &ech_sim::GameState,
+    unit: UnitId,
+) -> Option<FormationId> {
     state
         .oob()
         .hq_formation_for_unit(unit)
@@ -318,7 +322,7 @@ fn formation_target(
         .or_else(|| represented_formation(state, unit))
 }
 
-fn command_text(state: &ech_sim::GameState, unit: UnitId, duty: &ech_sim::UnitDuty) -> String {
+pub(super) fn command_chain(state: &ech_sim::GameState, unit: UnitId) -> Vec<String> {
     let mut chain = Vec::new();
     let mut cursor = represented_formation(state, unit);
     let mut seen = BTreeSet::new();
@@ -333,6 +337,11 @@ fn command_text(state: &ech_sim::GameState, unit: UnitId, duty: &ech_sim::UnitDu
             .map(ech_sim::FormationRecord::id);
     }
     chain.reverse();
+    chain
+}
+
+fn command_text(state: &ech_sim::GameState, unit: UnitId, duty: &ech_sim::UnitDuty) -> String {
+    let chain = command_chain(state, unit);
     let administrative = represented_formation(state, unit)
         .and_then(|id| state.oob().administrative_parent(id))
         .map(ech_sim::FormationRecord::id);
@@ -681,14 +690,14 @@ pub(super) fn update(
             "Whole formation | effective command membership".into()
         } else if visible {
             format!(
-                "Selected: {} units ({} HQ) | {} formations",
+                "Units {}  ·  HQs {}  ·  Formations {}",
                 key.0.len(),
                 hqs,
                 count
             )
         } else {
             format!(
-                "Selected: {} units | {} formations | restricted",
+                "Units {}  ·  Formations {}  ·  Restricted",
                 key.0.len(),
                 count
             )
@@ -714,6 +723,7 @@ pub(super) fn update(
         selected,
         simulation.player_faction(),
         simulation.strategic_country(),
+        focus.dossier.page,
         visible,
         focus.ownership_details,
         selection.units().len(),
@@ -763,18 +773,27 @@ pub(super) fn update(
         *previous = Some(identity);
     }
     if let Ok(mut node) = legacy.single_mut() {
-        node.display = if visible || focus.focus() == InspectorFocus::Local {
+        let desired = if visible
+            || focus.focus() == InspectorFocus::Local
+            || (hud.is_some() && focus.dossier.subject.is_some() && !focus.dossier.advanced())
+        {
             Display::None
         } else {
             Display::Flex
         };
+        if node.display != desired {
+            node.display = desired;
+        }
     }
     for mut hint in &mut hint {
-        hint.set_if_neq(if visible || focus.focus() == InspectorFocus::Local {
-            Visibility::Hidden
-        } else {
-            Visibility::Inherited
-        });
+        hint.set_if_neq(
+            if visible || focus.focus() == InspectorFocus::Local || focus.dossier.subject.is_some()
+            {
+                Visibility::Hidden
+            } else {
+                Visibility::Inherited
+            },
+        );
     }
     for (widget, mut node) in &mut widgets {
         let shown = matches!(widget, Widget::SelectionSummary)
@@ -783,6 +802,13 @@ pub(super) fn update(
                     Widget::Section(section) => {
                         if duty.is_none() {
                             *section == Section::Identity
+                        } else if hud.is_some()
+                            && matches!(focus.dossier.subject, Some(dossier::Subject::Unit(_)))
+                        {
+                            friendly
+                                && focus.dossier.advanced()
+                                && (*section != Section::Personnel
+                                    || simulation.state().personnel_state().enabled())
                         } else {
                             match section {
                                 Section::Current | Section::Identity | Section::Condition => true,
@@ -842,8 +868,9 @@ pub(super) fn update(
             Content::SelectionSummary => summary.text.clone(),
             Content::Title if selection.units().len() > 1 => format!("{} UNITS SELECTED", selection.units().len()),
             Content::Title if selected.is_some() && !friendly => "OBSERVED UNIT".into(),
+            Content::Title if focus.dossier.subject.is_some()=> "Unit report".into(),
             Content::Title => duty.as_ref().map_or_else(|| "UNIT INSPECTOR".to_owned(), |duty| format!("{} | {}", duty.role.label().to_uppercase(), duty.execution.label())),
-            Content::Section(Section::Details) if duty.is_some() && !focus.ownership_details => continue,
+            Content::Section(Section::Details) if duty.is_some() && !focus.ownership_details && !focus.dossier.advanced() => continue,
             Content::Section(Section::Personnel) if selected.is_some_and(|unit| !simulation.can_inspect_unit_personnel(unit)) => "Staffing details belong to the unit’s country.".into(),
             Content::Section(section) => selected.zip(duty.as_ref()).map_or_else(|| if restricted { "Unit details unavailable for the current viewing policy.".to_owned() } else { "Select a battalion or physical HQ.\nMap, stack and battle rows share selection.".to_owned() },
                 |(unit, duty)| section_text(simulation.state(), unit, duty, *section, simulation.player_faction())),

@@ -148,7 +148,11 @@ impl Plugin for FrontLinePresentationPlugin {
             )
             .add_session_systems(
                 PostUpdate,
-                (army_sectors::update, army_sectors::position_labels)
+                (
+                    army_sectors::update,
+                    army_sectors::place_key,
+                    army_sectors::position_labels,
+                )
                     .chain()
                     .after(update_front_line_rendering)
                     .before(bevy::asset::AssetEventSystems)
@@ -306,6 +310,19 @@ impl FrontLineToolState {
             self.replace_reference_on_next_stroke = false;
             self.revision = self.revision.saturating_add(1);
         }
+    }
+
+    /// Feed an already sampled connected stroke to the ordinary release
+    /// validator in native probes and command-routing tests.
+    #[cfg(any(debug_assertions, test))]
+    pub(crate) fn stage_frontline_stroke(
+        &mut self,
+        state: &ech_sim::GameState,
+        edges: Vec<ech_sim::FrontLineEdge>,
+    ) {
+        self.begin_boundary_stroke();
+        self.preview = edges;
+        self.finish_boundary_stroke(state, true);
     }
 
     fn begin_boundary_stroke(&mut self) {
@@ -2554,6 +2571,7 @@ fn apply_front_line_layer(
                 .spawn((
                     Name::new(format!("Front line {kind:?}")),
                     Mesh3d(handle),
+                    bevy::light::NotShadowCaster,
                     MeshMaterial3d(materials.0[&kind].clone()),
                     Transform::IDENTITY,
                     Visibility::Visible,

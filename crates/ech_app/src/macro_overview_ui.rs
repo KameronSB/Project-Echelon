@@ -373,6 +373,7 @@ struct View<'w, 's> {
     windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
     cameras: Query<'w, 's, (&'static Camera, &'static GlobalTransform), With<Camera3d>>,
     scale: Res<'w, UiScale>,
+    hud: Option<Res<'w, crate::hud::HudLayout>>,
     overview: Res<'w, Overview>,
     cache: Res<'w, MacroUnitCache>,
     selection: Res<'w, MapSelection>,
@@ -468,6 +469,12 @@ fn project_counters(
         min: ui.screen_to_ui(viewport.min).unwrap_or(Vec2::ZERO),
         max: ui.screen_to_ui(viewport.max).unwrap_or(ui.logical_size()),
     };
+    let view_rect = Rect::from_corners(viewport.min, viewport.max);
+    let playable = view
+        .hud
+        .as_deref()
+        .and_then(|hud| crate::playable_encounter::usable_map(view_rect, |role| hud.rect(role)))
+        .unwrap_or(view_rect);
     if selected_cache.stamp.refresh(
         view.cache.generation,
         &view.selection,
@@ -502,9 +509,17 @@ fn project_counters(
             else {
                 continue;
             };
-            let Some(region) = projected_region(entry.slot, point, viewport) else {
+            let Some(mut region) = projected_region(entry.slot, point, viewport) else {
                 continue;
             };
+            // Translate the pair as a unit, retaining one world anchor and
+            // the same screen rectangles for paint, overlap cycling and picking.
+            let stack_height = FORCE_TOTAL_SIZE.y * entry.slot.count as f32
+                + STACK_GAP * entry.slot.count.saturating_sub(1) as f32;
+            let stack = Rect::from_center_size(point, Vec2::new(FORCE_TOTAL_SIZE.x, stack_height));
+            let delta = crate::counter_access::keep_in_map(playable, point, stack).min - stack.min;
+            region.min += delta;
+            region.max += delta;
             let selected = selected_cache.keys.contains(&key);
             projected.push((key, entry, point, region, selected, rank));
         }
