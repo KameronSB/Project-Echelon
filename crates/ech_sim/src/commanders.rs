@@ -410,4 +410,5 @@ pub(crate) struct CommandPersonnelIndexes {
     pub future_assignments: BTreeSet<FormationId>,
     pub independent: BTreeMap<CountryId, IndependentCommandRoster>,
     pub independent_revision: u64,
+    pub destinations_dirty: bool,
 }

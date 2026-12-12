@@ -459,6 +459,7 @@ impl GameState {
                 !formations.is_empty()
             });
             if let Some(reserve) = self.command.reserves.remove(&formation) {
+                self.invalidate_command_destinations();
                 for unit in reserve.participants {
                     self.command.reserve_by_unit.remove(&unit);
                     self.clear_reserve_staging(formation, unit);
@@ -526,6 +527,7 @@ impl GameState {
                 self.wake_offensive_source(source);
             }
         }
+        self.invalidate_command_destinations();
         self.command.reserves.insert(
             formation,
             ReserveFormation {

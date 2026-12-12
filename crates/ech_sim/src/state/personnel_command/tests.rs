@@ -207,6 +207,127 @@ fn command_transfer_free_play_batch_preserves_manual_orders_identity_and_save_co
 }
 
 #[test]
+fn reinforcement_keeps_delegation_and_updates_roster_when_the_source_acquires_duties() {
+    use crate::{ArmyFormationResult, FrontLineEdge, HexDirection};
+    use ech_core::MicroHexCoord;
+
+    let map = generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap();
+    let rivers = crate::RiverCrossings::test_environment(&map, &[]);
+    let mut game = crate::build_northern_italy_free_play(map.clone(), rivers.clone()).unwrap();
+    let issuing_faction = FactionId::SideA;
+    let country = game.unique_country_for_faction(issuing_faction).unwrap();
+    let CommandResult::ArmyFormation(ArmyFormationResult::Created { army, .. }) = game
+        .apply_country_command(
+            country,
+            &GameCommand::FormArmy {
+                issuing_faction,
+                subordinate_formations: [110, 112, 115].map(FormationId::new).to_vec(),
+            },
+        )
+        .unwrap()
+    else {
+        panic!("create initial Army")
+    };
+    let CommandResult::CorpsCreation(CorpsCreationResult::Created { corps_id, .. }) = game
+        .apply_country_command(
+            country,
+            &GameCommand::CreateCorps {
+                issuing_faction,
+                subordinate_formations: [130, 140].map(FormationId::new).to_vec(),
+            },
+        )
+        .unwrap()
+    else {
+        panic!("create reinforcement Corps")
+    };
+    let draw = |game: &mut GameState, commanding_formation| {
+        let edges = (-3..=0)
+            .flat_map(|r| {
+                let friendly = MicroHexCoord::new(0, r);
+                [
+                    FrontLineEdge::new(
+                        friendly,
+                        MicroHexCoord::new(1, r - 1),
+                        HexDirection::NorthEast,
+                    ),
+                    FrontLineEdge::new(friendly, MicroHexCoord::new(1, r), HexDirection::East),
+                ]
+            })
+            .collect();
+        let result = game
+            .apply_country_command(
+                country,
+                &GameCommand::CreateDefensiveFrontLineOrder {
+                    issuing_faction,
+                    commanding_formation,
+                    edges,
+                },
+            )
+            .unwrap();
+        let CommandResult::FrontLineOrder(FrontLineCommandResult::Created { order_id, .. }) =
+            result
+        else {
+            panic!("{result:?}")
+        };
+        order_id
+    };
+    let proposal = game
+        .preview_command_transfer(country, &[corps_id], Some(army))
+        .unwrap();
+    let blocked = |game: &GameState| {
+        game.independent_commands(country)
+            .iter()
+            .find(|r| r.formation == corps_id)
+            .unwrap()
+            .blocked
+            .clone()
+    };
+    assert_eq!(blocked(&game), None);
+    let source = draw(&mut game, corps_id);
+    let conflict = AssignmentRejection::FrontLineConflict(corps_id);
+    assert_eq!(blocked(&game), Some(conflict.clone()));
+    assert!(game.country_command_parents(country, corps_id).is_empty());
+    let before = game.clone();
+    assert_eq!(
+        game.apply_country_command(country, &proposal).unwrap(),
+        CommandResult::CommandAssignment(CommandAssignmentResult::Rejected(conflict))
+    );
+    assert_eq!(game, before);
+    game.apply_country_command(
+        country,
+        &GameCommand::DeleteFrontLineOrder {
+            issuing_faction,
+            order_id: source,
+        },
+    )
+    .unwrap();
+    assert_eq!(blocked(&game), None);
+    let source = draw(&mut game, army);
+    assert_eq!(blocked(&game), None);
+    assert_eq!(game.country_command_parents(country, corps_id), [army]);
+    let before = game.clone();
+    apply_transfer(&mut game, &[corps_id], Some(army));
+    assert_eq!(game.army_delegation(source), before.army_delegation(source));
+    assert!(game.front_line_orders().eq(before.front_line_orders()));
+    assert_eq!(game.reinforcement_front(corps_id), Some(source));
+    assert!(game.front_line_order_for_formation(corps_id).is_none());
+    assert_eq!(
+        game.preview_front_line_join(issuing_faction, source, corps_id),
+        Err(FrontLineRejection::ParticipationRequiresCorps)
+    );
+    let mut restored = crate::FrozenSimulation::capture(&game)
+        .unwrap()
+        .restore_with_supply_environment(map, rivers, crate::free_play_supply_config())
+        .unwrap();
+    assert_eq!(game, restored);
+    game.advance_ticks(4);
+    restored.advance_ticks(4);
+    assert_eq!(game, restored);
+    assert_eq!(restored.reinforcement_front(corps_id), Some(source));
+    assert!(restored.front_line_order_for_formation(corps_id).is_none());
+}
+
+#[test]
 fn command_transfer_rejects_bad_batch_and_revalidates_new_frontage_before_commit() {
     let mut game = fixture();
     let owner = CountryId::legacy(FactionId::SideA);

@@ -784,7 +784,7 @@ impl GameState {
             .contains(&formation)
     }
 
-    fn command_hq_live(&self, formation: FormationId) -> bool {
+    pub(super) fn command_hq_live(&self, formation: FormationId) -> bool {
         self.oob.formation(formation).is_some_and(|record| {
             record.is_active()
                 && record.capabilities().is_independently_commandable()
@@ -816,6 +816,29 @@ impl GameState {
             .flat_map(|(_, ids)| ids.iter().copied())
     }
 
+    /// Coalesce a delegated Army command or a batch of relocation releases.
+    /// Only the existing country root lists need refreshing, never the map.
+    pub(super) fn invalidate_command_destinations(&mut self) {
+        self.command_personnel.indexes.destinations_dirty = self.command_personnel.enabled;
+    }
+
+    pub(super) fn publish_command_destinations(&mut self) {
+        if !std::mem::take(&mut self.command_personnel.indexes.destinations_dirty) {
+            return;
+        }
+        let mut countries = std::mem::take(&mut self.command_personnel.indexes.independent);
+        for (&country, roster) in &mut countries {
+            roster.ready = 0;
+            for row in &mut roster.rows {
+                row.blocked = self.independent_assignment_block(country, row.formation);
+                roster.ready += usize::from(row.blocked.is_none());
+            }
+        }
+        let indexes = &mut self.command_personnel.indexes;
+        indexes.independent = countries;
+        indexes.independent_revision = indexes.independent_revision.saturating_add(1);
+    }
+
     fn independent_assignment_block(
         &self,
         country: CountryId,
@@ -840,8 +863,8 @@ impl GameState {
         }
         let mut blocked = AssignmentRejection::NoLegalSuperior;
         for parent in self.command_parent_candidates(country, record.kind()) {
-            match self.validate_command_assignment(record.faction(), child, parent, false) {
-                Ok(()) => return None,
+            match self.validate_transfer(country, &[child], Some(parent)) {
+                Ok(_) => return None,
                 Err(reason) => blocked = reason,
             }
         }
@@ -888,10 +911,17 @@ impl GameState {
         {
             return Vec::new();
         }
+        if self
+            .oob
+            .effective_parent(formation, self.clock.elapsed())
+            .is_some()
+        {
+            return Vec::new();
+        }
         let mut parents = self
             .command_parent_candidates(country, record.kind())
             .filter(|parent| {
-                self.validate_command_assignment(record.faction(), formation, *parent, false)
+                self.validate_transfer(country, &[formation], Some(*parent))
                     .is_ok()
             })
             .collect::<Vec<_>>();
@@ -1015,35 +1045,19 @@ impl GameState {
         if let Err(reason) = admission {
             return CommandAssignmentResult::Rejected(reason);
         }
-        let (Some(assignment_id), Some(sequence)) = (
-            self.next_operational_assignment_id,
-            self.next_operational_assignment_sequence,
-        ) else {
-            return CommandAssignmentResult::Rejected(AssignmentRejection::IdentityExhausted);
-        };
-        let mut definition = self.oob.definition().clone();
-        definition
-            .operational_assignments
-            .push(OperationalAssignment {
-                assignment_id,
-                assignee: formation,
-                operational_parent: parent,
-                effective_tick: self.clock.elapsed(),
-                expiry_tick: None,
-                sequence,
-            });
-        // Installation validates the complete OOB before any mutation. Repeating
-        // its construction here cloned and revalidated the same authority.
-        if self.install_order_of_battle(definition).is_err() {
-            return CommandAssignmentResult::Rejected(AssignmentRejection::InvalidHierarchy);
+        // The original single-HQ action has narrower source eligibility, but
+        // must pass the same operational checks and publish the same changes.
+        match self.transfer_formations(
+            faction,
+            &[formation],
+            Some(parent),
+            expected_membership_revision,
+        ) {
+            CommandAssignmentResult::Transferred { .. } => {
+                CommandAssignmentResult::Assigned { formation, parent }
+            }
+            other => other,
         }
-        self.command_personnel
-            .retained_independent
-            .remove(&formation);
-        self.command_personnel.revision = self.command_personnel.revision.saturating_add(1);
-        // Installation already rebuilt the indexes. An attached child remains
-        // excluded regardless of its former independence preference.
-        CommandAssignmentResult::Assigned { formation, parent }
     }
 
     /// Country-scoped preview of the explicit decision to retain this command's independence.

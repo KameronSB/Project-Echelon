@@ -1164,6 +1164,7 @@ impl GameState {
         self.refresh_operational_summaries();
         self.resolve_encounter_objective();
         self.observe_frontline_objective_progress();
+        self.publish_command_destinations();
         TickOutcome { changed_units }
     }
 
@@ -1852,6 +1853,7 @@ impl GameState {
             ));
         }
         if let Some(result) = self.army_command(command) {
+            self.publish_command_destinations();
             return result;
         }
         let result = self.apply_local_command(actor, command);
@@ -1859,6 +1861,7 @@ impl GameState {
         self.encounter_manual_result(&result);
         self.frontline_objective_manual_result(&result);
         self.frontline_objective_operation_result(command, &result);
+        self.publish_command_destinations();
         result
     }
 
@@ -2588,6 +2591,7 @@ impl GameState {
         let revision = order.revision();
         self.front_line_orders.insert(id, order);
         self.front_line_by_formation.insert(formation, id);
+        self.invalidate_command_destinations();
         self.front_line_projection_revisions.insert(id, 1);
         self.front_line_revision = self.front_line_revision.saturating_add(1);
         let _ = self.reconcile_front_line_deployment(id, FrontLineReconcileRequest::full());
@@ -2656,30 +2660,45 @@ impl GameState {
         }
     }
 
-    fn set_front_line_participation(
-        &mut self,
+    /// Passive admission for an explicitly selected direct Corps subordinate.
+    /// This changes only frontline participation, never a running plan's roster.
+    pub fn preview_front_line_join(
+        &self,
+        faction: FactionId,
+        id: FrontLineOrderId,
+        formation: FormationId,
+    ) -> Result<GameCommand, FrontLineRejection> {
+        self.check_front_line_participation(faction, id, formation, true)?;
+        Ok(GameCommand::SetFrontLineParticipation {
+            issuing_faction: faction,
+            order_id: id,
+            formation,
+            participating: true,
+        })
+    }
+
+    fn check_front_line_participation(
+        &self,
         faction: FactionId,
         id: FrontLineOrderId,
         formation: FormationId,
         participating: bool,
-    ) -> FrontLineCommandResult {
+    ) -> Result<&FrontLineOrder, FrontLineRejection> {
         let Some(order) = self.front_line_orders.get(&id) else {
-            return FrontLineCommandResult::Rejected(FrontLineRejection::UnknownOrder);
+            return Err(FrontLineRejection::UnknownOrder);
         };
         if order.owning_faction() != faction {
-            return FrontLineCommandResult::Rejected(FrontLineRejection::WrongFaction);
+            return Err(FrontLineRejection::WrongFaction);
         }
         let owner = order.commanding_formation();
         if self.oob.formation(owner).map(FormationRecord::kind) != Some(FormationKind::ArmyCorps) {
-            return FrontLineCommandResult::Rejected(
-                FrontLineRejection::ParticipationRequiresCorps,
-            );
+            return Err(FrontLineRejection::ParticipationRequiresCorps);
         }
         let Some(candidate) = self.oob.formation(formation) else {
-            return FrontLineCommandResult::Rejected(FrontLineRejection::UnknownFormation);
+            return Err(FrontLineRejection::UnknownFormation);
         };
         if candidate.faction() != faction {
-            return FrontLineCommandResult::Rejected(FrontLineRejection::WrongFaction);
+            return Err(FrontLineRejection::WrongFaction);
         }
         if self
             .oob
@@ -2687,38 +2706,67 @@ impl GameState {
             .map(FormationRecord::id)
             != Some(owner)
         {
-            return FrontLineCommandResult::Rejected(
-                FrontLineRejection::FormationNotDirectOperationalSubordinate,
-            );
+            return Err(FrontLineRejection::FormationNotDirectOperationalSubordinate);
         }
         if !matches!(
             candidate.kind(),
             FormationKind::Division | FormationKind::Brigade | FormationKind::Regiment
         ) {
-            return FrontLineCommandResult::Rejected(
-                FrontLineRejection::UnsupportedParticipantKind,
-            );
+            return Err(FrontLineRejection::UnsupportedParticipantKind);
         }
         if !candidate.is_active() {
-            return FrontLineCommandResult::Rejected(FrontLineRejection::InactiveFormation);
+            return Err(FrontLineRejection::InactiveFormation);
         }
         if !candidate.capabilities().can_execute_operations() {
-            return FrontLineCommandResult::Rejected(
-                FrontLineRejection::FormationNotIndependentlyCommandable,
-            );
+            return Err(FrontLineRejection::FormationNotIndependentlyCommandable);
         }
         if self.oob.command_node_formation(formation).is_none() {
-            return FrontLineCommandResult::Rejected(FrontLineRejection::MissingCommandNode);
+            return Err(FrontLineRejection::MissingCommandNode);
         }
-        if self
-            .effective_operational_manoeuvre_battalion_ids(formation)
-            .is_empty()
-        {
-            return FrontLineCommandResult::Rejected(
-                FrontLineRejection::ParticipantHasNoManoeuvreUnits,
-            );
+        let members = self.effective_operational_manoeuvre_battalion_ids(formation);
+        if members.is_empty() {
+            return Err(FrontLineRejection::ParticipantHasNoManoeuvreUnits);
         }
 
+        if participating
+            && !order.participating_formations().contains(&formation)
+            && ((self.command_personnel.enabled && !self.command_hq_live(formation))
+                || self.front_line_orders().any(|other| {
+                    let other = other.commanding_formation();
+                    other == formation
+                        || self
+                            .oob
+                            .is_effective_ancestor_of(formation, other, self.clock.elapsed())
+                })
+                || self.reserve_formation(formation).is_some()
+                || self
+                    .fallback_for_source(id)
+                    .is_some_and(|plan| plan.phase.holds_responsibility())
+                || members.iter().any(|unit| {
+                    self.front_line_assignment_by_unit
+                        .get(unit)
+                        .is_some_and(|&source| source != id)
+                        || self.command.reserve_by_unit.contains_key(unit)
+                        || self.relocation_owner(*unit).is_some()
+                }))
+        {
+            return Err(FrontLineRejection::ConflictingResponsibility);
+        }
+        Ok(order)
+    }
+
+    fn set_front_line_participation(
+        &mut self,
+        faction: FactionId,
+        id: FrontLineOrderId,
+        formation: FormationId,
+        participating: bool,
+    ) -> FrontLineCommandResult {
+        let order = match self.check_front_line_participation(faction, id, formation, participating)
+        {
+            Ok(order) => order,
+            Err(reason) => return FrontLineCommandResult::Rejected(reason),
+        };
         let mut participants = order.participating_formations().to_vec();
         match participants.binary_search(&formation) {
             Ok(index) if !participating => {
@@ -2787,6 +2835,7 @@ impl GameState {
         self.offensive.remove_source(id);
         self.front_line_orders.remove(&id);
         self.front_line_by_formation.remove(&formation);
+        self.invalidate_command_destinations();
         self.front_line_revision = self.front_line_revision.saturating_add(1);
         self.mark_all_front_lines_pending(FrontLineReconcileRequest::membership());
         let _ = self.reconcile_pending_front_lines();

@@ -469,10 +469,7 @@ impl GameState {
                 continue;
             }
             self.record_work(crate::WorkMetric::DefensiveReconsiderations, 1);
-            let members = self
-                .effective_operational_manoeuvre_battalion_ids(record.owner)
-                .into_iter()
-                .collect::<BTreeSet<_>>();
+            let members = inputs.members.iter().copied().collect::<BTreeSet<_>>();
             let removed = record
                 .participants
                 .iter()
@@ -646,7 +643,13 @@ impl GameState {
                     })
                 })
                 .collect(),
-            members: self.effective_operational_manoeuvre_battalion_ids(record.owner),
+            // Membership can invalidate an admitted participant. An unrelated
+            // arrival under the same Corps is not an input to this operation.
+            members: self
+                .effective_operational_manoeuvre_battalion_ids(record.owner)
+                .into_iter()
+                .filter(|unit| record.participants.contains(unit))
+                .collect(),
             orders: record
                 .participants
                 .iter()

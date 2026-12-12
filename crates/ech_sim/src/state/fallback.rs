@@ -466,6 +466,7 @@ impl GameState {
             }
             _ => return FallbackCommandResult::Rejected(FallbackReason::InvalidTransition),
         }
+        self.invalidate_command_destinations();
         if matches!(action, FallbackAction::Execute | FallbackAction::Resume) {
             // Only owned defensive contacts are retired. Player plans remain intact.
             let contacts = self

@@ -408,6 +408,7 @@ impl GameState {
             });
         }
         self.relocations.next_id = next_id;
+        self.invalidate_command_destinations();
         self.relocations.records.insert(
             id,
             RelocationPlan {
@@ -458,6 +459,7 @@ impl GameState {
         let Some(id) = self.relocations.owners.remove(&unit) else {
             return;
         };
+        self.invalidate_command_destinations();
         if clear
             && self.order(unit).is_some_and(|order| {
                 order.source() == (MovementPlanSource::FormationRelocation { plan_id: id })

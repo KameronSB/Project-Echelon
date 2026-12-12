@@ -783,6 +783,7 @@ pub enum FrontLineRejection {
     DuplicateEdge,
     DisconnectedChain,
     ClosedLoop,
+    ConflictingResponsibility,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

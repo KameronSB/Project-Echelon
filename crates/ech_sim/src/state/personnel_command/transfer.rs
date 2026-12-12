@@ -24,7 +24,7 @@ impl GameState {
         })
     }
 
-    fn validate_transfer(
+    pub(super) fn validate_transfer(
         &self,
         country: CountryId,
         submitted: &[FormationId],
@@ -146,32 +146,143 @@ impl GameState {
                 return Err(R::IdentityExhausted);
             }
         }
-        for &id in selected.iter().chain(parent.iter()) {
-            let overlaps = |other| {
-                id == other
-                    || self.oob.is_effective_ancestor_of(id, other, now)
-                    || self.oob.is_effective_ancestor_of(other, id, now)
-            };
-            if let Some(line) = self
-                .front_line_orders()
-                .find(|line| overlaps(line.commanding_formation()))
-            {
-                return Err(R::FrontLineConflict(line.commanding_formation()));
-            }
-            if self.formation_has_operational_conflict(id) {
-                return Err(R::OperationalConflict(id));
-            }
-            if let Some(plan) = self.relocation_plans().find(|plan| {
-                overlaps(plan.preview.request.formation)
-                    && plan
-                        .participants
-                        .iter()
-                        .any(|p| self.relocation_owner(p.unit_id) == Some(plan.id))
-            }) {
-                return Err(R::RelocationConflict(plan.preview.request.formation));
+        for &id in &selected {
+            self.validate_idle_branch(id)?;
+        }
+        if let Some(target) = parent {
+            if self.snapshot_destination(&selected, target) {
+                // No old superior loses a participant. The target's explicit
+                // subordinate list and Army delegation stay byte-for-byte intact.
+                self.validate_reinforcement_destination(target)?;
+            } else {
+                self.validate_idle_branch(target)?;
             }
         }
         Ok(selected)
+    }
+
+    fn overlaps_branch(&self, id: FormationId, other: FormationId) -> bool {
+        let now = self.clock.elapsed();
+        id == other
+            || self.oob.is_effective_ancestor_of(id, other, now)
+            || self.oob.is_effective_ancestor_of(other, id, now)
+    }
+
+    fn validate_idle_branch(&self, id: FormationId) -> Result<(), R> {
+        if let Some(line) = self
+            .front_line_orders()
+            .find(|line| self.overlaps_branch(id, line.commanding_formation()))
+        {
+            return Err(R::FrontLineConflict(line.commanding_formation()));
+        }
+        if self.formation_has_operational_conflict(id) {
+            return Err(R::OperationalConflict(id));
+        }
+        self.validate_no_relocation(id)
+    }
+
+    fn validate_no_relocation(&self, id: FormationId) -> Result<(), R> {
+        if let Some(plan) = self.relocation_plans().find(|plan| {
+            self.overlaps_branch(id, plan.preview.request.formation)
+                && plan
+                    .participants
+                    .iter()
+                    .any(|p| self.relocation_owner(p.unit_id) == Some(plan.id))
+        }) {
+            return Err(R::RelocationConflict(plan.preview.request.formation));
+        }
+        Ok(())
+    }
+
+    /// Only these two levels have an explicit, persisted participation boundary.
+    /// A Division's own line, for example, takes all effective manoeuvre units.
+    fn snapshot_destination(&self, ids: &[FormationId], target: FormationId) -> bool {
+        let Some(parent) = self.oob.formation(target) else {
+            return false;
+        };
+        ids.iter().all(|&id| {
+            self.oob
+                .effective_parent(id, self.clock.elapsed())
+                .is_none()
+                && self.oob.formation(id).is_some_and(|child| {
+                    matches!(
+                        (parent.kind(), child.kind()),
+                        (
+                            FormationKind::ArmyCorps,
+                            FormationKind::Division
+                                | FormationKind::Brigade
+                                | FormationKind::Regiment
+                        ) | (FormationKind::Army, FormationKind::ArmyCorps)
+                    )
+                })
+        })
+    }
+
+    fn validate_reinforcement_destination(&self, target: FormationId) -> Result<(), R> {
+        // A higher dynamic roster would bypass the Corps participation boundary.
+        for line in self.front_line_orders() {
+            let owner = line.commanding_formation();
+            if owner != target
+                && !self
+                    .oob
+                    .is_effective_ancestor_of(owner, target, self.clock.elapsed())
+            {
+                continue;
+            }
+            if self.is_army(owner) {
+                if self.army_delegation(line.id()).is_none() {
+                    return Err(R::FrontLineConflict(owner));
+                }
+            } else if owner != target {
+                return Err(R::FrontLineConflict(owner));
+            }
+            if self
+                .fallback_for_source(line.id())
+                .is_some_and(|plan| plan.phase.holds_responsibility())
+            {
+                return Err(R::OperationalConflict(owner));
+            }
+        }
+        // Do not expand a coherent reserve group or an active temporary host.
+        if self.command.reserves.keys().any(|&group| {
+            group == target
+                || self
+                    .oob
+                    .is_effective_ancestor_of(group, target, self.clock.elapsed())
+        }) {
+            return Err(R::OperationalConflict(target));
+        }
+        if self.battle_groups.records.values().any(|group| {
+            group.host == target
+                || self
+                    .oob
+                    .is_effective_ancestor_of(group.host, target, self.clock.elapsed())
+        }) {
+            return Err(R::BattleGroupConflict);
+        }
+        self.validate_no_relocation(target)
+    }
+
+    /// A destination with an authored or delegated line accepts membership
+    /// independently of that line's current execution snapshot.
+    pub fn command_has_retained_orders(&self, formation: FormationId) -> bool {
+        self.front_line_order_for_formation(formation).is_some()
+    }
+
+    /// Returns the superior's retained line only when the direct subordinate
+    /// has no admitted sector. This is also true after explicit removal.
+    pub fn reinforcement_front(&self, formation: FormationId) -> Option<FrontLineOrderId> {
+        let parent = self.oob.effective_parent(formation, self.clock.elapsed())?;
+        let line = self.front_line_order_for_formation(parent.id())?;
+        let admitted = match parent.kind() {
+            FormationKind::ArmyCorps => line.participating_formations().contains(&formation),
+            FormationKind::Army => self
+                .army_delegation(line.id())?
+                .children
+                .contains_key(&formation),
+            _ => return None,
+        };
+        (!admitted).then_some(line.id())
     }
 
     pub(in crate::state) fn transfer_formations(
@@ -200,6 +311,7 @@ impl GameState {
             Ok(ids) => ids,
             Err(error) => return CommandAssignmentResult::Rejected(error),
         };
+        let membership_only = parent.is_some_and(|id| self.snapshot_destination(&formations, id));
         let now = self.clock.elapsed();
         let mut definition = self.oob.definition().clone();
         // Inclusive expiry preserves past intervals. An override installed
@@ -256,10 +368,14 @@ impl GameState {
         self.operational_membership_revision =
             self.operational_membership_revision.saturating_add(1);
         self.observed_oob_operational_boundary_revision = self.oob.operational_revision_at(now);
-        self.battle_groups
-            .pending
-            .extend(self.battle_groups.records.keys().copied());
-        self.mark_all_front_lines_pending(FrontLineReconcileRequest::membership());
+        if !membership_only {
+            self.battle_groups
+                .pending
+                .extend(self.battle_groups.records.keys().copied());
+        }
+        // Validation proved the changed roots had no incumbent duties. Corps
+        // lines and Army delegation use their persisted admission lists. A
+        // global membership retry here would disturb unrelated pending work.
         if parent.is_some() {
             for id in &formations {
                 self.command_personnel.retained_independent.remove(id);
