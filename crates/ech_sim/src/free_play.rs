@@ -1,6 +1,8 @@
 //! Free Play composes the ordinary Italy roster and versioned simulation policies.
+mod intelligence_demo;
 use crate::{GameState, RiverCrossingRules, RiverCrossings, SupplyConfig};
 use ech_core::MicroHexMap;
+pub use intelligence_demo::*;
 
 pub const FREE_PLAY_SCENARIO_ID: &str = "italy-free-play-v1";
 const COUNTRY_SETUP: &str = include_str!("../../../assets/scenarios/italy-free-play-v1.json");
