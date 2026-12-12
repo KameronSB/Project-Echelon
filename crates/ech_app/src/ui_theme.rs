@@ -360,6 +360,7 @@ pub(crate) fn route_ui_input(
     windows: Query<&Window, With<PrimaryWindow>>,
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
+    map_tool: Option<Res<crate::toolbar::ActiveMapTool>>,
     surfaces: Query<
         (
             Entity,
@@ -370,6 +371,8 @@ pub(crate) fn route_ui_input(
             &Visibility,
             Option<&UiKeyboardSurface>,
             Option<&CalculatedClip>,
+            Has<crate::units::CounterIdentityLabel>,
+            Has<crate::counter_access::AccessMarker>,
         ),
         With<UiPointerSurface>,
     >,
@@ -395,19 +398,21 @@ pub(crate) fn route_ui_input(
         .single()
         .ok()
         .and_then(|window| window.physical_cursor_position());
+    let drafting = crate::selection::terrain_drafting(map_tool.as_deref());
     let over = cursor.is_some_and(|point| {
         surfaces.iter().any(
-            |(_, computed, transform, node, inherited, visible, _, clip)| {
+            |(_, computed, transform, node, inherited, visible, _, clip, counter, marker)| {
                 node.display != Display::None
                     && *visible != Visibility::Hidden
                     && inherited.get()
                     && ui_node_contains_point(computed, transform, clip, point)
+                    && !(drafting && (counter || marker))
             },
         )
     });
     if capture.surface_focus.is_some_and(|entity| {
         surfaces.get(entity).ok().is_none_or(
-            |(_, computed, transform, node, inherited, visible, _, clip)| {
+            |(_, computed, transform, node, inherited, visible, _, clip, ..)| {
                 node.display == Display::None
                     || *visible == Visibility::Hidden
                     || !inherited.get()
@@ -420,7 +425,7 @@ pub(crate) fn route_ui_input(
     if mouse.get_just_pressed().next().is_some() {
         capture.surface_focus = cursor.and_then(|point| {
             surfaces.iter().find_map(
-                |(entity, computed, transform, node, inherited, visible, keyboard, clip)| {
+                |(entity, computed, transform, node, inherited, visible, keyboard, clip, ..)| {
                     (keyboard.is_some()
                         && node.display != Display::None
                         && *visible != Visibility::Hidden

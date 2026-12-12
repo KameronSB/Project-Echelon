@@ -1539,6 +1539,28 @@ mod tests {
     }
 
     #[test]
+    fn occupied_hex_offensive_draw_and_edit_sample_terrain_through_release() {
+        for edit in [false, true] {
+            let (mut state, source) = fixture();
+            if edit {
+                install_plan(&mut state, source);
+            }
+            let mut app = pointer_app(state.clone(), source, true);
+            if edit {
+                app.world_mut()
+                    .resource_mut::<OffensiveTool>()
+                    .begin_edit(&state);
+                app.insert_resource(ActiveMapTool::OffensiveEdit);
+            }
+            let cells = crate::selection::drawing_tests::drag_over_counters(&mut app);
+            let tool = app.world().resource::<OffensiveTool>();
+            assert_eq!(tool.draft, cells);
+            assert!(!tool.stroke);
+            assert_eq!(tool.source, Some(source));
+        }
+    }
+
+    #[test]
     fn hud_offensive_pointer_uses_published_bounds_and_preserves_legacy_fallback() {
         let (state, source) = fixture();
         let before = state.clone();

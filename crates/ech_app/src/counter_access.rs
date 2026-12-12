@@ -52,7 +52,7 @@ pub(crate) enum AccessAction {
 }
 
 #[derive(Component)]
-struct AccessMarker;
+pub(crate) struct AccessMarker;
 #[derive(Component)]
 struct AccessPanel;
 #[derive(Component)]
@@ -496,7 +496,7 @@ fn input(
                     && computed.contains_point(*transform, point)
             })
         });
-    if context.objective_drafting() {
+    if context.terrain_drafting() {
         access.navigation.cancel();
         access.clicks.cancel();
         return;

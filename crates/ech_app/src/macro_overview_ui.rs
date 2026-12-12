@@ -414,7 +414,7 @@ fn complete_macro_browse(
     context: &mut SelectionContext,
     inspector: &mut InspectorState,
 ) {
-    if context.objective_drafting() {
+    if context.terrain_drafting() {
         gesture.cancel();
         return;
     }
@@ -584,7 +584,9 @@ fn project_counters(
         if hover.summary != entry.summary {
             hover.summary.clone_from(&entry.summary);
         }
-        capture.capture_pointer();
+        if !context.terrain_drafting() {
+            capture.capture_pointer();
+        }
     }
     complete_macro_browse(
         &input,
@@ -1042,6 +1044,9 @@ mod tests {
             (true, crate::toolbar::ActiveMapTool::Move),
             (false, crate::toolbar::ActiveMapTool::Move),
             (false, crate::toolbar::ActiveMapTool::ObjectivePick),
+            (false, crate::toolbar::ActiveMapTool::OffensiveDraw),
+            (false, crate::toolbar::ActiveMapTool::OffensiveEdit),
+            (false, crate::toolbar::ActiveMapTool::FallbackDraw),
         ] {
             *app.world_mut().resource_mut::<InspectorState>() = InspectorState::default();
             *app.world_mut()
@@ -1079,17 +1084,17 @@ mod tests {
             mouse.clear();
             mouse.release(MouseButton::Left);
             app.update();
+            let browse = !cancel && map_tool == crate::toolbar::ActiveMapTool::Move;
             assert_eq!(
                 app.world().resource::<InspectorState>().local_inspection(),
-                (!cancel && map_tool != crate::toolbar::ActiveMapTool::ObjectivePick)
-                    .then_some(LocalInspection::Macro(key(7, FactionId::SideA)))
+                browse.then_some(LocalInspection::Macro(key(7, FactionId::SideA)))
             );
             assert_eq!(
                 *app.world().resource::<crate::toolbar::ActiveMapTool>(),
-                if cancel || map_tool == crate::toolbar::ActiveMapTool::ObjectivePick {
-                    map_tool
-                } else {
+                if browse {
                     crate::toolbar::ActiveMapTool::None
+                } else {
+                    map_tool
                 }
             );
             assert_eq!(

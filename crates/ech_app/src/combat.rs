@@ -327,6 +327,7 @@ const fn combat_markers_own_input(tool: crate::toolbar::ActiveMapTool) -> bool {
         crate::toolbar::ActiveMapTool::ObjectivePick
             | crate::toolbar::ActiveMapTool::OffensiveDraw
             | crate::toolbar::ActiveMapTool::OffensiveEdit
+            | crate::toolbar::ActiveMapTool::FallbackDraw
             | crate::toolbar::ActiveMapTool::FrontLineDraw
             | crate::toolbar::ActiveMapTool::FrontLineEdit
     )
@@ -1699,6 +1700,9 @@ mod tests {
 
     #[test]
     fn frontline_tools_exclusively_own_pointer_input_over_combat_markers() {
+        assert!(!combat_markers_own_input(
+            crate::toolbar::ActiveMapTool::FallbackDraw
+        ));
         assert!(!combat_markers_own_input(
             crate::toolbar::ActiveMapTool::FrontLineDraw
         ));

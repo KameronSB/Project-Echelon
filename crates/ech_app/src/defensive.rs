@@ -1257,7 +1257,9 @@ fn pointer(
         context.capture.consume_objective_pointer();
         if !blocked
             && (mouse.just_pressed(MouseButton::Left)
-                || (context.panel.stroke && mouse.pressed(MouseButton::Left)))
+                || (context.panel.stroke
+                    && (mouse.pressed(MouseButton::Left)
+                        || mouse.just_released(MouseButton::Left))))
             && let Some(cell) = context.selection.hovered()
         {
             context
@@ -2020,6 +2022,26 @@ mod tests {
         assert_eq!(state.work_diagnostics(), counters);
     }
     #[test]
+    fn occupied_hex_fallback_samples_terrain_through_release() {
+        let (state, source) = fixture();
+        let mut app = fallback_pointer_app(state);
+        let mut window = Window::default();
+        window.resolution.set(1920., 1080.);
+        app.world_mut().spawn((window, PrimaryWindow));
+        app.insert_resource(ActiveMapTool::FallbackDraw)
+            .insert_resource(DefensivePanel {
+                source: Some(source),
+                drawing: true,
+                ..default()
+            });
+        let cells = crate::selection::drawing_tests::drag_over_counters(&mut app);
+        let tool = app.world().resource::<DefensivePanel>();
+        assert_eq!(tool.draft, cells);
+        assert!(!tool.stroke);
+        assert_eq!(tool.source, Some(source));
+    }
+
+    #[test]
     fn fallback_v12_near_line_pointer_selects_id_owner_and_consumes_map_click() {
         let (state, source, id) = fallback_ui_fixture();
         let baseline = state.clone();
@@ -2043,26 +2065,10 @@ mod tests {
             ..default()
         };
         window.set_cursor_position(Some((a + b) * 0.5 + normal * 10.));
-        let mut mouse = ButtonInput::<MouseButton>::default();
-        mouse.press(MouseButton::Left);
-        let mut app = App::new();
-        app.insert_resource(SimulationResource::new(state))
-            .insert_resource(mouse)
-            .init_resource::<UiScale>()
-            .init_resource::<DefensivePanel>()
-            .init_resource::<crate::selection::MapSelection>()
-            .init_resource::<crate::operational_ui::FormationSelection>()
-            .init_resource::<crate::frontline::FrontLineToolState>()
-            .init_resource::<ToolbarState>()
-            .init_resource::<ActiveMapTool>()
-            .init_resource::<crate::offensive::OffensiveTool>()
-            .init_resource::<crate::frontline::FrontLinePointerCapture>()
-            .init_resource::<crate::oob_panel::OobPanelState>()
-            .init_resource::<crate::toolbar::ToolbarPointerCapture>()
-            .init_resource::<crate::selection::StackTrayState>()
-            .init_resource::<crate::command_cards::CorpsCommandCardPointerCapture>()
-            .init_resource::<crate::combat::CombatPointerCapture>()
-            .add_systems(Update, pointer);
+        let mut app = fallback_pointer_app(state);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
         app.world_mut().spawn((window, PrimaryWindow));
         app.world_mut()
             .spawn((camera, Camera3d::default(), transform));
@@ -2085,6 +2091,27 @@ mod tests {
             app.world().resource::<SimulationResource>().state(),
             &baseline
         );
+    }
+    fn fallback_pointer_app(state: GameState) -> App {
+        let mut app = App::new();
+        app.insert_resource(SimulationResource::new(state))
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<UiScale>()
+            .init_resource::<DefensivePanel>()
+            .init_resource::<crate::selection::MapSelection>()
+            .init_resource::<crate::operational_ui::FormationSelection>()
+            .init_resource::<crate::frontline::FrontLineToolState>()
+            .init_resource::<ToolbarState>()
+            .init_resource::<ActiveMapTool>()
+            .init_resource::<crate::offensive::OffensiveTool>()
+            .init_resource::<crate::frontline::FrontLinePointerCapture>()
+            .init_resource::<crate::oob_panel::OobPanelState>()
+            .init_resource::<crate::toolbar::ToolbarPointerCapture>()
+            .init_resource::<crate::selection::StackTrayState>()
+            .init_resource::<crate::command_cards::CorpsCommandCardPointerCapture>()
+            .init_resource::<crate::combat::CombatPointerCapture>()
+            .add_systems(Update, pointer);
+        app
     }
     #[test]
     fn fallback_v12_formation_entry_and_active_replan_queue_explicit_successor() {

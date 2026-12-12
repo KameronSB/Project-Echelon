@@ -1405,7 +1405,7 @@ fn project_counters(
     let target = hovered
         .and_then(|index| projected.get(index))
         .and_then(|(entry, _, _)| click_target(entry));
-    let click = if context.objective_drafting()
+    let click = if context.terrain_drafting()
         || front_line_capture
             .as_deref()
             .is_some_and(|capture| capture.blocks_map_pointer())
@@ -1464,7 +1464,9 @@ fn project_counters(
             hover.description.clone_from(&entry.description);
             hover.group_summary = entry.headquarters.is_none()
                 && (entry.members.len() > 1 || entry.filter.group.is_none());
-            input.capture_pointer();
+            if !context.terrain_drafting() {
+                input.capture_pointer();
+            }
             if let Some(click) = click {
                 if let Some(overlaps) = context.overlaps.as_deref_mut() {
                     overlaps.request(crate::operational_ui::LocalInspection::Micro(entry.filter));

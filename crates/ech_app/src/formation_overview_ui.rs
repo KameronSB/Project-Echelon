@@ -425,7 +425,9 @@ fn project_counters(
             .map(|(key, _)| *key)
     });
     if let Some(key) = hovered {
-        capture.capture_pointer();
+        if !context.terrain_drafting() {
+            capture.capture_pointer();
+        }
         if let Some((_, rect, _, _)) = projected.get(&key) {
             hover.target = Some(FormationHoverTarget {
                 key,
@@ -445,7 +447,7 @@ fn project_counters(
         cursor,
         view.time.as_deref().map_or(0., Time::elapsed_secs_f64),
         crate::selection::SelectionModifiers::from_keys(Some(&view.keyboard)),
-        !context.objective_drafting()
+        !context.terrain_drafting()
             && window.focused
             && view.motion.as_deref().is_none_or(|motion| !motion.moving)
             && !crate::selection::selection_cancel_key(&view.keyboard)

@@ -852,11 +852,19 @@ pub(crate) struct SelectionContext<'w> {
     pub(crate) map_tool: Option<ResMut<'w, crate::toolbar::ActiveMapTool>>,
 }
 
+/// Geography tools pick the terrain under the pointer even when a projected
+/// counter overhangs an adjacent hex. Panels still own their entire gestures.
+pub(crate) fn terrain_drafting(tool: Option<&crate::toolbar::ActiveMapTool>) -> bool {
+    use crate::toolbar::ActiveMapTool::*;
+    matches!(
+        tool,
+        Some(ObjectivePick | OffensiveDraw | OffensiveEdit | FallbackDraw)
+    )
+}
+
 impl SelectionContext<'_> {
-    /// A point draft picks geography beneath presentation counters and must not
-    /// turn a summary or physical face into a selection gesture.
-    pub(crate) fn objective_drafting(&self) -> bool {
-        self.map_tool.as_deref() == Some(&crate::toolbar::ActiveMapTool::ObjectivePick)
+    pub(crate) fn terrain_drafting(&self) -> bool {
+        terrain_drafting(self.map_tool.as_deref())
     }
 
     /// Opening a membership browser changes only inspector/tool context. Existing
@@ -1920,18 +1928,20 @@ fn update_hovered_hex(
     simulation: Res<SimulationResource>,
     counter_hover: Option<Res<crate::units::micro_stacks::MicroCounterHover>>,
     access: Option<Res<crate::counter_access::CounterAccess>>,
+    map_tool: Option<Res<crate::toolbar::ActiveMapTool>>,
     mut selection: ResMut<MapSelection>,
 ) {
     // Counter faces own their occupied hex even when screen-space artwork
     // extends beyond that hex or captures terrain picking underneath it.
-    if let Some(coordinate) = access
-        .as_deref()
-        .and_then(crate::counter_access::CounterAccess::hovered_coordinate)
-        .or_else(|| {
-            counter_hover
-                .as_deref()
-                .and_then(|hover| hover.target.map(|target| target.coordinate))
-        })
+    if !terrain_drafting(map_tool.as_deref())
+        && let Some(coordinate) = access
+            .as_deref()
+            .and_then(crate::counter_access::CounterAccess::hovered_coordinate)
+            .or_else(|| {
+                counter_hover
+                    .as_deref()
+                    .and_then(|hover| hover.target.map(|target| target.coordinate))
+            })
     {
         selection.hovered = Some(coordinate);
         return;
@@ -2615,6 +2625,9 @@ fn selection_readout(selected: Option<MicroHexCoord>, elevation: Option<f32>) ->
         _ => "Selected micro hex: none\nSynthetic elevation: --".to_owned(),
     }
 }
+
+#[cfg(test)]
+pub(crate) mod drawing_tests;
 
 /// Installs the real terrain press/release adapters for cross-surface tests.
 #[cfg(test)]
