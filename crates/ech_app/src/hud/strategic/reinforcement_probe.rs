@@ -16,6 +16,8 @@ use ech_sim::{FactionId, FormationId, FormationKind, GameState};
 
 #[path = "reinforcement_case.rs"]
 mod case;
+#[path = "reinforcement_probe/frontline.rs"]
+mod frontline;
 #[path = "reinforcement_probe/handoff.rs"]
 mod handoff;
 #[cfg(test)]
@@ -28,6 +30,8 @@ struct Run {
     side: FactionId,
     corps_first: bool,
     handoff: bool,
+    frontline: bool,
+    miss_release: bool,
     pending: bool,
     frame: u32,
     step: u8,
@@ -67,6 +71,8 @@ pub(super) fn install(app: &mut App) {
     app.insert_resource(Run {
         path,
         side,
+        frontline: std::env::var("ECH_FRONTLINE_ROUTE").as_deref() == Ok("1"),
+        miss_release: false,
         corps_first: std::env::var("ECH_REINFORCEMENT_CORPS_FIRST").as_deref() == Ok("1"),
         handoff: std::env::var("ECH_HANDOFF_ROUTE").as_deref() == Ok("1"),
         pending: std::env::var("ECH_HANDOFF_PENDING").as_deref() == Ok("1"),
@@ -120,6 +126,14 @@ fn inject(
             buttons.press(gesture.button);
         }
         if gesture.frame == finish {
+            if std::mem::take(&mut run.miss_release) {
+                let drift = if run.side == FactionId::SideA {
+                    Vec2::X
+                } else {
+                    Vec2::Y
+                };
+                point = Some(gesture.end + drift * 120.);
+            }
             buttons.release(gesture.button);
         } else {
             gesture.frame += 1;
@@ -274,6 +288,10 @@ fn stage_line(world: &mut World, side: FactionId) {
             tool.stage_frontline_stroke(game(world), case::front(side));
         },
     );
+    focus_boundary(world);
+}
+
+fn focus_boundary(world: &mut World) {
     let at = crate::offensive::world_cell(game(world), MicroHexCoord::new(0, -2)).unwrap();
     world.resource_mut::<crate::camera::CameraFocusRequest>().0 = Some(at);
     if let Projection::Orthographic(projection) = &mut *world
@@ -327,6 +345,9 @@ fn route_step(world: &mut World, step: u8) -> bool {
     use ToolbarAction as A;
     let run = world.resource::<Run>();
     let side = run.side;
+    if run.frontline && step >= 16 {
+        return frontline::advance(world, step);
+    }
     let corps_first = run.corps_first;
     let retained = run.retained;
     let [first, second, third, fourth, division] = case::roots(side);
