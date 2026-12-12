@@ -2643,30 +2643,16 @@ impl GameState {
         }
     }
 
-    fn replace_front_line_geometry(
+    /// Installs an admitted reference on an unpublished command candidate.
+    fn install_front_line_geometry(
         &mut self,
-        faction: FactionId,
         id: FrontLineOrderId,
-        edges: &[crate::FrontLineEdge],
-    ) -> FrontLineCommandResult {
-        let Some(order) = self.front_line_orders.get(&id) else {
-            return FrontLineCommandResult::Rejected(FrontLineRejection::UnknownOrder);
-        };
-        if order.owning_faction() != faction {
-            return FrontLineCommandResult::Rejected(FrontLineRejection::WrongFaction);
-        }
-        let formation = order.commanding_formation();
-        if let Err(reason) = crate::frontline::validate_owner(self, formation, faction) {
-            return FrontLineCommandResult::Rejected(reason);
-        }
-        let edges = match crate::frontline::validate_front_line_edges(self, faction, edges) {
-            Ok(edges) => edges,
-            Err(reason) => return FrontLineCommandResult::Rejected(reason),
-        };
+        edges: Vec<FrontLineEdge>,
+    ) -> Result<u64, FrontLineRejection> {
         let order = self
             .front_line_orders
             .get_mut(&id)
-            .expect("validated order exists");
+            .ok_or(FrontLineRejection::UnknownOrder)?;
         let changed = order.replace_edges(edges);
         let revision = order.revision();
         if changed {
@@ -2676,6 +2662,9 @@ impl GameState {
             self.front_line_contact_continuations.remove(&id);
             self.front_line_projections.remove(&id);
             if let Some(topology) = self.front_line_topologies.get_mut(&id) {
+                // The projector compares against the newly authored seed. If
+                // it is already exact, no later geometry delta advances this stamp.
+                topology.generation = topology.generation.saturating_add(1);
                 let retained_primary = topology.primary.or(topology.continuation_primary);
                 topology.primary = None;
                 topology.components.clear();
@@ -2694,12 +2683,11 @@ impl GameState {
                 topology.primary_contact_closed = false;
             }
             self.front_line_sector_partition_cache.remove(&id);
-            let _ = self.reconcile_front_line_deployment(id, FrontLineReconcileRequest::full());
         }
-        FrontLineCommandResult::Replaced {
-            order_id: id,
-            revision,
-        }
+        // An elastic child may return to its original reference. Its changed
+        // parent scope still requires reconciliation in this transaction.
+        let _ = self.reconcile_front_line_deployment(id, FrontLineReconcileRequest::full());
+        Ok(revision)
     }
 
     /// Passive admission for an explicitly selected direct Corps subordinate.

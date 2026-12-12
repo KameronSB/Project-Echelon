@@ -1,4 +1,5 @@
 //! Army commands delegate to stable Corps scopes; no Army Battalion controller exists.
+mod edit;
 mod restructure;
 #[cfg(test)]
 mod sector_tests;
@@ -92,8 +93,8 @@ impl GameState {
             GameCommand::CreateOffensivePlan { source, .. }
             | GameCommand::SetDefensiveIntent { source, .. }
             | GameCommand::CreateFallbackLine { source, .. } => Some(*source),
-            GameCommand::ReplaceFrontLineGeometry { order_id, .. }
-            | GameCommand::DeleteFrontLineOrder { order_id, .. } => Some(*order_id),
+            // Geometry edits use the same checked transaction for all echelons.
+            GameCommand::DeleteFrontLineOrder { order_id, .. } => Some(*order_id),
             GameCommand::SetOffensiveExecution { plan_id, .. }
             | GameCommand::SetOffensivePosture { plan_id, .. }
             | GameCommand::SetOffensiveReservePolicy { plan_id, .. }
@@ -119,8 +120,7 @@ impl GameState {
                 .any(|d| d.children.get(&owner) == Some(&source))
                 && matches!(
                     command,
-                    GameCommand::ReplaceFrontLineGeometry { .. }
-                        | GameCommand::DeleteFrontLineOrder { .. }
+                    GameCommand::DeleteFrontLineOrder { .. }
                         | GameCommand::EditOffensivePlan { .. }
                         | GameCommand::DeleteOffensivePlan { .. }
                 )
@@ -1135,7 +1135,8 @@ impl GameState {
         };
         let mut owners = BTreeMap::<MicroHexCoord, BTreeSet<FormationId>>::new();
         let mut sectors = Vec::new();
-        let mut released = BTreeSet::new();
+        let mut partition = Vec::new();
+        let mut wrong_scope = false;
         for &corps in &d.scope_order {
             let child = *d.children.get(&corps)?;
             let summary = self.operational_summary(corps);
@@ -1154,13 +1155,9 @@ impl GameState {
             }
             let mut edges = Vec::new();
             if relinquished {
-                released.extend(
-                    d.scopes
-                        .get(&corps)
-                        .into_iter()
-                        .flatten()
-                        .map(|e| e.friendly()),
-                );
+                // Released edges still account for their place in the ordered
+                // partition, but confer no ordinary authority on a falling-back Corps.
+                partition.extend(d.scopes.get(&corps).into_iter().flatten().copied());
                 if status == Status::Complete {
                     status = Status::Fallback;
                 }
@@ -1171,6 +1168,8 @@ impl GameState {
                     }
                 } else if let Some(c) = t.primary_component() {
                     edges = c.edges.clone();
+                    wrong_scope |= edges.is_empty() || d.scopes.get(&corps) != Some(&edges);
+                    partition.extend_from_slice(&edges);
                     for edge in &edges {
                         owners.entry(edge.friendly()).or_default().insert(corps);
                     }
@@ -1187,20 +1186,24 @@ impl GameState {
                 fallback_phase,
             });
         }
-        let parent_positions = topology
-            .and_then(|t| t.primary_component())
-            .map_or_else(BTreeSet::new, |c| {
-                c.edges.iter().map(|e| e.friendly()).collect()
-            });
-        let delegation_gaps = if matches!(status, Status::Complete | Status::Fallback) {
-            parent_positions
+        // Two distinct edges can share a friendly position. An apparently
+        // occupied position cannot prove that the whole contact was delegated.
+        let mut delegation_gaps = Vec::new();
+        if matches!(status, Status::Complete | Status::Fallback)
+            && let Some(parent) = topology.and_then(|t| t.primary_component())
+            && (wrong_scope || partition != parent.edges)
+        {
+            let accounted = partition.into_iter().collect::<BTreeSet<_>>();
+            delegation_gaps = parent
+                .edges
                 .iter()
-                .filter(|p| !owners.contains_key(p) && !released.contains(p))
-                .copied()
-                .collect()
-        } else {
-            Vec::new()
-        };
+                .filter(|e| !accounted.contains(e))
+                .map(|e| e.friendly())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            status = Status::Unresolved;
+        }
         let overlaps = owners
             .iter()
             .filter_map(|(p, owner)| (owner.len() > 1).then_some(*p))

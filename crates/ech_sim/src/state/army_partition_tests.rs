@@ -241,6 +241,20 @@ fn army_partition_audit_marks_fallback_relinquishment_without_ordinary_gap() {
     });
     let audit = state.army_frontage_audit(source).unwrap();
     assert_eq!(audit.status, crate::ArmyFrontageStatus::Fallback);
+    let during_fallback = state.clone();
+    let mut shorter = straight_front(0);
+    shorter.pop();
+    assert_eq!(
+        state.apply_command(&GameCommand::ReplaceFrontLineGeometry {
+            issuing_faction: FactionId::SideA,
+            order_id: source,
+            edges: shorter,
+        }),
+        CommandResult::FrontLineOrder(FrontLineCommandResult::Rejected(
+            crate::FrontLineRejection::ActiveFrontlineDuty
+        ))
+    );
+    assert!(state == during_fallback);
     assert!(audit.sectors.iter().all(|s| s.edges.is_empty()));
     assert!(audit.delegation_gaps.is_empty());
     let before = state.clone();
@@ -417,6 +431,148 @@ fn army_partition_unsupported_multicomponent_authority_fails_closed_and_retains_
             child_primaries[child]
         );
     }
+}
+
+#[test]
+fn army_partition_real_split_withholds_authority_then_recovers_exact_scopes() {
+    let (mut state, _, source) = command_v13_front();
+    let prior = state.command.armies[&source].clone();
+    let mut twin = state.clone();
+    let mut split = false;
+    for (q, r, faction) in [
+        (1, -1, FactionId::SideA),
+        (2, -1, FactionId::SideA),
+        (2, 0, FactionId::SideA),
+        (2, 1, FactionId::SideA),
+        (1, 2, FactionId::SideA),
+        (2, 1, FactionId::SideB),
+    ] {
+        for game in [&mut state, &mut twin] {
+            game.set_control(
+                MicroHexCoord::new(q, r),
+                TerritorialControl::Controlled(faction),
+            )
+            .unwrap();
+            game.advance_one_tick();
+        }
+        assert!(state == twin);
+        let audit = state.army_frontage_audit(source).unwrap();
+        let t = state.committed_frontage_topology(source).unwrap();
+        let d = &state.command.armies[&source];
+        assert_eq!(d.children, prior.children);
+        assert_eq!(d.scope_generation, Some(t.generation));
+        assert_eq!(state.validate_combat_indexes(), Ok(()));
+        if t.components.len() > 1 {
+            split = true;
+            assert_eq!(audit.status, crate::ArmyFrontageStatus::MultiComponent);
+            assert!(d.scopes.is_empty());
+            assert!(!d.retained_scopes.is_empty());
+            for sector in &audit.sectors {
+                assert!(sector.edges.is_empty());
+                assert!(
+                    state
+                        .front_line_order(sector.source)
+                        .unwrap()
+                        .deployment()
+                        .assignments()
+                        .is_empty()
+                );
+            }
+            let before = state.clone();
+            assert_eq!(
+                state.apply_command(&GameCommand::ReplaceFrontLineGeometry {
+                    issuing_faction: FactionId::SideA,
+                    order_id: source,
+                    edges: t.primary_component().unwrap().edges.clone(),
+                }),
+                CommandResult::FrontLineOrder(FrontLineCommandResult::Rejected(
+                    crate::FrontLineRejection::UnsafeFrontageChange
+                ))
+            );
+            assert!(state == before);
+        } else {
+            assert_army_partition_complete(&state, source);
+        }
+    }
+    assert!(split);
+    assert_army_partition_complete(&state, source);
+}
+
+#[test]
+fn corps_edit_preserves_both_factions_manual_queues_reserves_and_rosters() {
+    for side in [FactionId::SideA, FactionId::SideB] {
+        let (mut state, _, source) = formation_reserve_fixture(side, true);
+        state.advance_ticks(450);
+        let group = FormationId::new(if side == FactionId::SideA { 112 } else { 212 });
+        let reserve = state.reserve_formation(group).unwrap().clone();
+        let line = state.front_line_order(source).unwrap().clone();
+        let unit = *line
+            .deployment()
+            .unit_ids()
+            .iter()
+            .find(|id| !reserve.participants.contains(id))
+            .unwrap();
+        let destination = MicroHexCoord::new(if side == FactionId::SideA { -3 } else { 4 }, 0);
+        state.apply_command(&GameCommand::ReplaceMovementPlan {
+            unit_id: unit,
+            destination,
+        });
+        let manual = state.order(unit).unwrap().clone();
+        assert!(manual.status().is_active());
+        let mut edges = line.reference_edges().to_vec();
+        edges.pop();
+        let before = state.clone();
+        let result = state.apply_command(&GameCommand::ReplaceFrontLineGeometry {
+            issuing_faction: side,
+            order_id: source,
+            edges,
+        });
+        assert!(
+            matches!(
+                result,
+                CommandResult::FrontLineOrder(FrontLineCommandResult::Replaced { .. })
+            ),
+            "{result:?}"
+        );
+        assert_eq!(state.reserve_formation(group), Some(&reserve));
+        assert_eq!(state.order(unit), Some(&manual));
+        assert_eq!(
+            state.defensive_operation(source).unwrap().participants,
+            before.defensive_operation(source).unwrap().participants
+        );
+        let edited = state.front_line_order(source).unwrap();
+        assert_eq!(
+            edited.participation_revision(),
+            line.participation_revision()
+        );
+        assert_eq!(
+            edited.participating_formations(),
+            line.participating_formations()
+        );
+        assert_eq!(edited.deployment().unit_ids(), line.deployment().unit_ids());
+    }
+}
+
+#[test]
+fn army_partition_same_hex_missing_edge_cannot_report_complete_coverage() {
+    let (mut state, _, source) = command_v13_front();
+    let child = *state.command.armies[&source]
+        .children
+        .values()
+        .next()
+        .unwrap();
+    // Simulate a partial child publish. The friendly position still has a
+    // second edge, so a position-only audit would silently accept the gap.
+    let topology = state.front_line_topologies.get_mut(&child).unwrap();
+    let edges = &mut topology.components[0].edges;
+    let pair = edges
+        .windows(2)
+        .position(|w| w[0].friendly() == w[1].friendly())
+        .unwrap();
+    let missing = edges.remove(pair);
+    let audit = state.army_frontage_audit(source).unwrap();
+    assert_eq!(audit.status, crate::ArmyFrontageStatus::DelegationGap);
+    assert!(audit.delegation_gaps.contains(&missing.friendly()));
 }
 
 #[test]

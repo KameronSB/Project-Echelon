@@ -784,6 +784,14 @@ pub enum FrontLineRejection {
     DisconnectedChain,
     ClosedLoop,
     ConflictingResponsibility,
+    /// A delegated Corps receives its exact scope from the Army master.
+    EditArmyMaster,
+    /// At least one distinct, indivisible contact group is needed per Corps.
+    InsufficientDelegatedScope,
+    /// The change would lose component authority or worsen a critical gap.
+    UnsafeFrontageChange,
+    /// A fallback or independent objective owns an affected sector.
+    ActiveFrontlineDuty,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

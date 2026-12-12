@@ -7,6 +7,20 @@ use ech_core::{SyntheticMapConfig, generate_synthetic_map};
 
 const SIDE: FactionId = FactionId::SideA;
 
+mod edit_tests;
+
+fn geometry(rows: i32) -> Vec<FrontLineEdge> {
+    (1 - rows..=0)
+        .flat_map(|r| {
+            let f = MicroHexCoord::new(0, r);
+            [
+                FrontLineEdge::new(f, MicroHexCoord::new(1, r - 1), HexDirection::NorthEast),
+                FrontLineEdge::new(f, MicroHexCoord::new(1, r), HexDirection::East),
+            ]
+        })
+        .collect()
+}
+
 fn issue(state: &mut GameState, command: GameCommand) -> CommandResult {
     let owner = state.unique_country_for_faction(SIDE).unwrap();
     state.apply_country_command(owner, &command).unwrap()
@@ -46,15 +60,7 @@ fn front(rows: i32, two_corps: bool) -> (GameState, FrontLineOrderId, FormationI
         panic!("{result:?}")
     };
     let arriving = create(&mut state, [130, 140]);
-    let edges = (1 - rows..=0)
-        .flat_map(|r| {
-            let f = MicroHexCoord::new(0, r);
-            [
-                FrontLineEdge::new(f, MicroHexCoord::new(1, r - 1), HexDirection::NorthEast),
-                FrontLineEdge::new(f, MicroHexCoord::new(1, r), HexDirection::East),
-            ]
-        })
-        .collect();
+    let edges = geometry(rows);
     let result = issue(
         &mut state,
         GameCommand::CreateDefensiveFrontLineOrder {

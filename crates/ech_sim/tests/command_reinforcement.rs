@@ -141,6 +141,98 @@ fn load_free_play_v3() -> (GameState, RiverCrossings) {
 
 #[test]
 #[ignore = "requires checked-in Northern Italy V3 package"]
+fn free_play_v3_army_edit_preserves_active_attack_and_exact_corps_duties() {
+    let (initial, rivers) = load_free_play_v3();
+    let (mut state, country, _, _, _, source) = army_with_orders(initial);
+    let issuing_faction = FactionId::SideA;
+    let before = state.clone();
+    let mut edges = before
+        .front_line_order(source)
+        .unwrap()
+        .reference_edges()
+        .to_vec();
+    let friendly = MicroHexCoord::new(0, -4);
+    edges.splice(
+        ..0,
+        [
+            FrontLineEdge::new(friendly, MicroHexCoord::new(1, -5), HexDirection::NorthEast),
+            FrontLineEdge::new(friendly, MicroHexCoord::new(1, -4), HexDirection::East),
+        ],
+    );
+    let prior = before.army_delegation(source).unwrap();
+    let work = state.work_diagnostics();
+    assert_eq!(
+        state.check_front_line_edit(issuing_faction, source, &edges),
+        Ok(())
+    );
+    assert_eq!(state.work_diagnostics(), work);
+    assert!(state == before);
+    let result = state
+        .apply_country_command(
+            country,
+            &GameCommand::ReplaceFrontLineGeometry {
+                issuing_faction,
+                order_id: source,
+                edges: edges.clone(),
+            },
+        )
+        .unwrap();
+    assert!(
+        matches!(result, CommandResult::FrontLineOrder(FrontLineCommandResult::Replaced { order_id, .. }) if order_id == source),
+        "{result:?}"
+    );
+    let work = state.work_diagnostics().since(work);
+    let after = state.army_delegation(source).unwrap();
+    assert_eq!(prior.children, after.children);
+    assert_eq!(prior.child_objectives, after.child_objectives);
+    assert!(before.offensive_plans().eq(state.offensive_plans()));
+    let audit = state.army_frontage_audit(source).unwrap();
+    assert_eq!(audit.status, ArmyFrontageStatus::Complete);
+    assert_eq!(
+        audit
+            .sectors
+            .iter()
+            .flat_map(|s| s.edges.iter().copied())
+            .collect::<Vec<_>>(),
+        edges
+    );
+    let mut units = BTreeSet::new();
+    for sector in &audit.sectors {
+        let line = state.front_line_order(sector.source).unwrap();
+        let old = before.front_line_order(sector.source).unwrap();
+        assert_eq!(
+            line.participating_formations(),
+            old.participating_formations()
+        );
+        assert_eq!(line.participation_revision(), old.participation_revision());
+        assert_eq!(line.deployment().unit_ids(), old.deployment().unit_ids());
+        state.validate_frontage_topology(sector.source).unwrap();
+        for &id in line.deployment().unit_ids() {
+            assert!(units.insert(id));
+            assert_eq!(state.unit_duty(id).unwrap().source, Some(sector.source));
+        }
+        println!(
+            "Corps {:?}, {} edges, {} participants, {} coverage gaps, {} critical",
+            sector.corps,
+            sector.edges.len(),
+            line.deployment().unit_ids().len(),
+            sector.coverage_gaps,
+            sector.critical_gaps
+        );
+    }
+    println!(
+        "V3 edit {} edges / {} units / {} projections / {} reconciliations",
+        edges.len(),
+        units.len(),
+        work.front_line_projections,
+        work.front_line_reconciliations
+    );
+    assert_eq!(units.len(), 25);
+    assert_continuation(state, &rivers);
+}
+
+#[test]
+#[ignore = "requires checked-in Northern Italy V3 package"]
 fn free_play_v3_reinforcement() {
     let (initial, rivers) = load_free_play_v3();
     let (state, country, army, corps, arriving, source) = army_with_orders(initial);
