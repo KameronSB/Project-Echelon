@@ -1,5 +1,12 @@
 # Prototype scope
 
+[Operational Command Intelligence V1](operational-command-intelligence-v1.md)
+permits opt-in advice and bounded delegation on assigned operations, including
+support requests, eligible reserve commitments and safe offensive suspension
+and resumption. Players still author geometry and organise formations.
+Country-level autonomy, new opponent strategies and networking remain outside
+this milestone. Older AI exclusions below describe their respective slices.
+
 V1.3 includes explicit Army formation with mandatory Corps, stable strength/locality allocation, Army operational delegation, bounded Corps objectives, capable formation reserve designation, Critical-gap priority and explanations, and offensive reorganisation on the retained objective. Each side gains one standard Division. See the [V1.3 report](operational-command-reserve-v1.3.md) for boundaries and verification; these additions supersede the earlier Army exclusions below.
 
 ## Operational Cohesion V1.2

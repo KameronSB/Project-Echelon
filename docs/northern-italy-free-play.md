@@ -8,6 +8,12 @@ and its formations open in the Order of Battle. The browser's **Scenario
 details** control shows the map, rules and saved scenario ID.
 [V3 installation and source credits](northern-italy-v3-package.md)
 
+To review a formation's orders, select it and choose **Inspect → Commander
+intelligence**. **Manual** is the default. A country switch changes which
+policies you can edit. Existing commanders continue under their original
+country and permissions. See the [opt-in command demonstration](operational-command-intelligence-v1.md)
+to try Assisted approvals and Delegated execution.
+
 ## Starting forces
 
 The [command room](operational-command-room-v2.md) counters follow the country selected in the Country panel.

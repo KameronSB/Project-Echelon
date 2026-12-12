@@ -82,7 +82,7 @@ The first vertical slice does not include:
 - Multiplayer.
 - Network transport, save files, runtime Army Group creation, and arbitrary ad hoc command-group creation.
 - Command bonuses and formation-derived combat effects.
-- General operational/strategic AI and battle-plan automation beyond explicit bounded offensive local coordination, formation operational reserves and shallow secured-breach exploitation, and defensive frontline deployment/redeployment.
+- General operational/strategic AI and battle-plan automation beyond explicit bounded offensive local coordination, formation operational reserves and shallow secured-breach exploitation, defensive frontline deployment/redeployment and the opt-in [Operational Command Intelligence V1](docs/operational-command-intelligence-v1.md) policy for assigned operations.
 - Final public branding.
 
 Do not implement out-of-scope systems unless explicitly requested.
@@ -135,6 +135,7 @@ ech_mapgen -> ech_core
 ## Engineering rules
 
 - Keep authoritative game logic independent from Bevy ECS.
+- Keep commander policies local to a stable command. Manual is the default, Assisted requires explicit approval, and Delegated needs the relevant permissions. Preserve the country actor, current operational authority, player overrides and the original execution systems. Store future-affecting observations, review schedules, requests and suspension ownership in simulation saves. Inspectors and diagnostics must only read retained evidence.
 - Keep macro overview aggregation, view policy, selection and tint settings in `ech_app`; never merge simulation units, create formations/HQs, or alter movement or command authority to implement zoom levels.
 - Derive imported macro membership from the current loaded cells and actual map footprint, including partial parents. Cache faction-separated counts on occupancy, OOB structure, effective membership, assignment time boundaries, map and visibility changes; camera motion must only project cached summaries, never rescan the world per badge.
 - Count each physical on-map Battalion once under its current effective Division, or the appropriate independent Brigade/Regiment/fallback formation. Presence `6/9` means six local Battalions out of nine known current on-map members, including reserves; it is not strength or readiness. Count physical HQs separately, exclude them from denominators, omit removed/off-map units and hidden factions, and never invent an unknown denominator.

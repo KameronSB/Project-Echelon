@@ -16,6 +16,12 @@ Drag with **Freehand**, click two points with **Endpoints**, or click once with
 **Automatic**. Review the highlighted chain before confirming.
 [Frontline controls, editing and Free Play checks](docs/frontline-authoring-v2.md)
 
+For help managing an assigned operation, select a formation and open **Inspect →
+Commander intelligence**. Choose **Assisted**, advance the clock and review the
+recommendation. **Delegated** uses only the permissions enabled for that command.
+Every formation starts in **Manual**. The [Free Play walkthrough](docs/operational-command-intelligence-v1.md)
+includes a launch command for two active offensives and a Corps reserve.
+
 Project Echelon is the development name for a top-down 3D operational wargame written in Rust. Authoritative game logic is kept independent of its Bevy presentation layer.
 
 The public title is undecided. Current candidates are:

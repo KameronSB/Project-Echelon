@@ -7,6 +7,15 @@ deployment, river, country, personnel, commander and supply rules through
 rosters separate. Selecting a country is client-local and authorises that
 country's commands. [Free Play setup](northern-italy-free-play.md)
 
+[Operational Command Intelligence V1](operational-command-intelligence-v1.md)
+adds a formation-level decision stage after fixed-tick handoffs and summary
+reduction in `ech_sim`. It reads own-side observations, ranks bounded proposals
+and submits authorised actions through ordinary command admission. Army intent
+still executes through Corps. A player or future host changes policy and reviews
+proposals using stable IDs. The inspector reads retained decisions and never
+drives the scheduler. The optional v9 envelope retains decision inputs, action
+ownership, pending work and linked support reports. Earlier saves start Manual.
+
 Country ownership uses stable `CountryId` values in `ech_sim`. A session resolves
 physical unit and source ownership when it installs a validated scenario. Typed
 personnel accounts, supply balances and aggregate factory counts share this key.
