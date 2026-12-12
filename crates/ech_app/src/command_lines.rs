@@ -1,5 +1,5 @@
 use crate::session::SessionAppExt;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::prelude::*;
 use ech_core::MicroHexCoord;
@@ -323,10 +323,16 @@ fn build_command_line_geometry(
     else {
         return geometry;
     };
+    // Several headquarters can share a physical stack. Keep every target in
+    // the roster and invalidate on every move, but draw that connection once.
+    let mut destinations = BTreeSet::new();
     for &target_id in target_units {
         let Some(target) = state.unit(target_id).filter(|unit| unit.is_on_map()) else {
             continue;
         };
+        if !destinations.insert(target.position()) {
+            continue;
+        }
         let Some(height) = terrain_clear_height(state, hq.position(), target.position()) else {
             continue;
         };
@@ -530,6 +536,12 @@ mod tests {
         let first = build_command_line_geometry(&state, Some(UnitId::new(1190)), &targets);
         let second = build_command_line_geometry(&state, Some(UnitId::new(1190)), &targets);
         assert_eq!(first, second);
+        let repeated = build_command_line_geometry(
+            &state,
+            Some(UnitId::new(1190)),
+            &[targets[0], targets[1], targets[0]],
+        );
+        assert_eq!(first, repeated);
         assert!(first.is_valid());
         assert_eq!(first.indices.len() % 6, 0);
     }

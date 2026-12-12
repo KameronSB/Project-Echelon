@@ -5,8 +5,9 @@ use bevy::prelude::*;
 use ech_core::MicroHexCoord;
 use ech_sim::{
     CommandResult, DEFAULT_PLANNING_HORIZON, FactionId, GameState, InvalidDestinationReason,
-    MINUTES_PER_SIMULATION_TICK, OrderStatus, PlannedRoute, ReachableArea, RoutePlan, TravelTicks,
-    UNBOUNDED_ROUTE_HORIZON, UnitId, plan_route, plan_route_from, reachable_area,
+    MINUTES_PER_SIMULATION_TICK, MovementPlanSource, OrderStatus, PlannedRoute, ReachableArea,
+    RoutePlan, TravelTicks, UNBOUNDED_ROUTE_HORIZON, UnitId, plan_route, plan_route_from,
+    reachable_area,
 };
 
 use crate::{
@@ -278,6 +279,22 @@ fn route_emphasis(
     }
 }
 
+/// Manual movement remains visible across command views. Show automatic
+/// movement at the executing formation or unit, leaving Army frontage clear.
+fn context_route_visible(
+    source: MovementPlanSource,
+    selected_units: bool,
+    executing_formation: bool,
+) -> bool {
+    match source {
+        MovementPlanSource::Direct
+        | MovementPlanSource::GroupArea
+        | MovementPlanSource::FormationRelocation { .. } => true,
+        MovementPlanSource::HeadquartersPositioning { .. } => selected_units,
+        _ => selected_units || executing_formation,
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Resource)]
 struct RouteOwnershipPolicy {
     side_a_locally_controlled: bool,
@@ -374,7 +391,9 @@ struct RouteArrowStamp {
     policy: RouteDisplayPolicy,
     locally_controlled_factions: (bool, bool),
     selected: Option<UnitId>,
+    selected_units: Vec<UnitId>,
     selected_formations: Vec<ech_sim::FormationId>,
+    operational_membership_revision: u64,
     preview_path: Vec<MicroHexCoord>,
     permitted_plans: Vec<(UnitId, u64, MicroHexCoord, OrderStatus)>,
     selected_destinations: Vec<SelectedDestinationStamp>,
@@ -661,6 +680,8 @@ fn update_route_arrows(
         stamp.occupancy_revision != query_stamp.occupancy_revision
             || stamp.map_revision != query_stamp.map_revision
             || stamp.movement_rule_revision != query_stamp.movement_rule_revision
+            || (!stamp.selected_formations.is_empty()
+                && stamp.operational_membership_revision != state.operational_membership_revision())
     });
     let units_changed = invalidations
         .as_deref()
@@ -705,7 +726,9 @@ fn update_route_arrows(
             ownership.side_b_locally_controlled,
         ),
         selected,
+        selected_units: selection.units().iter().collect(),
         selected_formations: formation_selection.iter().collect(),
+        operational_membership_revision: state.operational_membership_revision(),
         preview_path: preview_path.clone(),
         permitted_plans,
         selected_destinations: selected_destinations.clone(),
@@ -721,6 +744,12 @@ fn update_route_arrows(
 
     let selected_formation_units = formation_selection
         .iter()
+        .filter(|id| {
+            state
+                .oob()
+                .formation(*id)
+                .is_some_and(|f| f.kind() != ech_sim::FormationKind::Army)
+        })
         .flat_map(|id| {
             let mut ids = state
                 .oob()
@@ -779,14 +808,26 @@ fn update_route_arrows(
         .expect("stamp was set")
         .permitted_plans
         .clone();
+    let mut context_config = config.clone();
+    context_config.ribbon_width *= 0.50;
+    context_config.arrowhead_size *= 0.68;
+    let mut paths = BTreeSet::new();
+    let mut arrowheads = BTreeSet::new();
+    if let Some(plan) = selected.and_then(|id| state.order(id)) {
+        paths.insert(plan.remaining_path());
+        arrowheads.extend(plan.remaining_path().last().copied());
+    }
     for (unit_id, _, _, status) in visible_plans {
         let Some(plan) = state.order(unit_id) else {
             continue;
         };
         let in_selected_formation = selected_formation_units.binary_search(&unit_id).is_ok();
-        if route_emphasis(*display_policy, unit_id, selected, in_selected_formation)
-            == Some(RouteEmphasis::Selected)
-        {
+        let Some(emphasis) =
+            route_emphasis(*display_policy, unit_id, selected, in_selected_formation)
+        else {
+            continue;
+        };
+        if emphasis == RouteEmphasis::Selected {
             selected_status = Some(status);
             let display = cached_display_plan(&mut cache.display_plans, state, unit_id, plan);
             if let Some(active) = display
@@ -819,6 +860,13 @@ fn update_route_arrows(
             continue;
         }
 
+        if !context_route_visible(
+            plan.source(),
+            selection.units().contains(unit_id),
+            in_selected_formation,
+        ) {
+            continue;
+        }
         let path = plan.remaining_path();
         if path.len() < 2 {
             if status == OrderStatus::Blocked
@@ -828,14 +876,14 @@ fn update_route_arrows(
             }
             continue;
         }
-        match route_emphasis(*display_policy, unit_id, selected, in_selected_formation) {
-            Some(RouteEmphasis::Formation) => {
-                append_route_ribbon(state, path, &config, true, true, &mut formation_active);
-            }
-            Some(RouteEmphasis::Local) => {
-                append_route_ribbon(state, path, &config, true, true, &mut local_active);
-            }
-            Some(RouteEmphasis::Selected) | None => {}
+        if paths.insert(path) {
+            let arrow = arrowheads.insert(path[path.len() - 1]);
+            let geometry = if emphasis == RouteEmphasis::Formation {
+                &mut formation_active
+            } else {
+                &mut local_active
+            };
+            append_route_ribbon(state, path, &context_config, true, arrow, geometry);
         }
     }
 
@@ -2250,12 +2298,35 @@ mod tests {
     }
 
     #[test]
+    fn automatic_routes_follow_executing_selection_and_hq_follows_unit_selection() {
+        use ech_sim::{FormationId, MovementPlanSource};
+        let formation = FormationId::new(110);
+        let hq = MovementPlanSource::HeadquartersPositioning {
+            formation_id: formation,
+            responsibility_revision: 0,
+        };
+        let automatic = MovementPlanSource::OperationalReserve { formation };
+        assert!(!super::context_route_visible(hq, false, true));
+        assert!(super::context_route_visible(hq, true, false));
+        assert!(!super::context_route_visible(automatic, false, false));
+        assert!(super::context_route_visible(automatic, false, true));
+        assert!(super::context_route_visible(automatic, true, false));
+        assert!(super::context_route_visible(
+            MovementPlanSource::Direct,
+            false,
+            false
+        ));
+    }
+
+    #[test]
     fn route_arrow_rebuild_is_change_driven() {
         let stamp = RouteArrowStamp {
             policy: RouteDisplayPolicy::AllLocallyControlledActiveOrders,
             locally_controlled_factions: (true, true),
             selected: Some(UnitId::new(1)),
+            selected_units: vec![UnitId::new(1)],
             selected_formations: Vec::new(),
+            operational_membership_revision: 0,
             preview_path: vec![MicroHexCoord::new(0, 0)],
             permitted_plans: vec![(
                 UnitId::new(1),

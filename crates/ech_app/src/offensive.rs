@@ -1273,7 +1273,7 @@ fn objective_at_cursor(
 struct ObjectiveLayers {
     layers: [ManagedMeshLayer; 4],
     materials: Vec<Handle<StandardMaterial>>,
-    stamp: Option<(u64, u64)>,
+    stamp: Option<(u64, u64, Option<OffensivePlanId>)>,
 }
 
 pub(crate) fn ribbon(data: &mut MeshData, a: Vec3, b: Vec3, width: f32) {
@@ -1307,16 +1307,25 @@ pub(crate) fn diamond(data: &mut MeshData, p: Vec3, radius: f32, crossed: bool) 
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_objectives(
     mut commands: Commands,
     simulation: Res<SimulationResource>,
     cache: Res<PreviewCache>,
     tool: Res<OffensiveTool>,
+    formations: Option<Res<crate::operational_ui::FormationSelection>>,
     mut layers: ResMut<ObjectiveLayers>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let stamp = (cache.revision, tool.revision);
+    // All fixed objectives stay selectable. Only one command supplies the
+    // approach arrow, even when Army and Corps share an objective segment.
+    let focused = tool.selected.or_else(|| {
+        let state = simulation.state();
+        let line = state.front_line_order_for_formation(formations.as_ref()?.selected()?)?;
+        state.offensive_plan_for_source(line.id()).map(|p| p.id)
+    });
+    let stamp = (cache.revision, tool.revision, focused);
     if layers.stamp == Some(stamp) {
         return;
     }
@@ -1339,28 +1348,28 @@ fn render_objectives(
     for (id, p) in &cache.plans {
         let blocked = p.preview.status != OffensivePlanStatus::Ready;
         let layer = usize::from(blocked);
-        let points = p
+        let Some(points) = p
             .plan
             .objective_cells
             .iter()
-            .filter_map(|c| world_cell(simulation.state(), *c))
-            .collect::<Vec<_>>();
+            .map(|c| world_cell(simulation.state(), *c))
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
         for pair in points.windows(2) {
             ribbon(
                 &mut geometry[layer],
                 pair[0],
                 pair[1],
-                if tool.selected == Some(*id) {
-                    0.16
-                } else {
-                    0.09
-                },
+                if focused == Some(*id) { 0.16 } else { 0.07 },
             );
         }
         for p in points {
             diamond(&mut geometry[layer], p, 0.22, blocked);
         }
-        if let Some((source, target)) = p.preview.direction
+        if focused == Some(*id)
+            && let Some((source, target)) = p.preview.direction
             && let (Some(a), Some(b)) = (
                 world_cell(simulation.state(), source),
                 world_cell(simulation.state(), target),
@@ -1888,6 +1897,32 @@ mod tests {
         assert_eq!(
             state.offensive_plan(id).unwrap().objective_cells,
             vec![MicroHexCoord::new(4, 0), MicroHexCoord::new(4, 1)]
+        );
+    }
+
+    #[test]
+    fn objective_arrow_tracks_formation_focus_without_changing_fixed_plans() {
+        let (mut state, source) = fixture();
+        let id = install_plan(&mut state, source);
+        let owner = state.offensive_plan(id).unwrap().owner;
+        let before = state.clone();
+        let mut app = app_for(state);
+        app.update();
+        assert_eq!(
+            app.world().resource::<ObjectiveLayers>().stamp.unwrap().2,
+            None
+        );
+        app.world_mut()
+            .resource_mut::<crate::operational_ui::FormationSelection>()
+            .select(owner);
+        app.update();
+        assert_eq!(
+            app.world().resource::<ObjectiveLayers>().stamp.unwrap().2,
+            Some(id)
+        );
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
         );
     }
 
