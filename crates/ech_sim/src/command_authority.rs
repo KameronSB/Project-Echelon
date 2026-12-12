@@ -27,6 +27,7 @@ impl GameCommand {
                 Self::CreateCorps { .. }
                     | Self::FormArmy { .. }
                     | Self::AssignFormation { .. }
+                    | Self::TransferFormations { .. }
                     | Self::KeepFormationIndependent { .. }
             )
     }
@@ -78,6 +79,18 @@ impl GameState {
                 };
         }
         match command {
+            GameCommand::TransferFormations {
+                issuing_faction,
+                formations,
+                parent,
+                ..
+            } => {
+                return country.faction == *issuing_faction
+                    && formations
+                        .iter()
+                        .chain(parent)
+                        .all(|id| self.command_formation_country(*id) == Some(actor));
+            }
             GameCommand::AssignFormation {
                 issuing_faction,
                 formation,
@@ -148,6 +161,9 @@ impl GameState {
                 issuing_faction, ..
             } => !self.countries.explicit && *issuing_faction == faction,
             GameCommand::AssignFormation {
+                issuing_faction, ..
+            }
+            | GameCommand::TransferFormations {
                 issuing_faction, ..
             }
             | GameCommand::KeepFormationIndependent {

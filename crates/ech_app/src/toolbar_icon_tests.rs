@@ -527,6 +527,8 @@ fn formation_icon_clicks_preserve_existing_selection_and_command_dispatch() {
     ] {
         let (mut app, id) = icon_toolbar_app();
         if action == ToolbarAction::CreateCorps {
+            app.init_resource::<crate::personnel_ui::PersonnelUi>()
+                .init_resource::<crate::hud::HudLayout>();
             let state = app.world().resource::<SimulationResource>().state().clone();
             // The fixture's 110 owns an offensive objective and must remain
             // unavailable for regrouping. Exercise dispatch with free sources.
@@ -543,6 +545,10 @@ fn formation_icon_clicks_preserve_existing_selection_and_command_dispatch() {
         }
         let before = app.world().resource::<SimulationResource>().state().clone();
         interact_icon(&mut app, action, Interaction::Pressed);
+        if action == ToolbarAction::CreateCorps {
+            assert!(app.world().resource::<CommandQueue>().is_empty());
+            crate::personnel_ui::confirm_review(app.world_mut());
+        }
         match action {
             ToolbarAction::SelectCombatUnits => {
                 assert!(!app.world().resource::<MapSelection>().units().is_empty())

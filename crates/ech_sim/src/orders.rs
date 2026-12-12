@@ -233,6 +233,14 @@ pub enum GameCommand {
         formation: FormationId,
         keep: bool,
     },
+    /// Atomic operational reassignment. None releases overrides to independence
+    /// and is only legal for formations without an administrative superior.
+    TransferFormations {
+        issuing_faction: FactionId,
+        formations: Vec<FormationId>,
+        parent: Option<FormationId>,
+        expected_membership_revision: u64,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]

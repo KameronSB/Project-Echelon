@@ -960,9 +960,10 @@ pub(crate) fn refresh_layout(world: &mut World) {
     let warning_visible = world
         .get_resource::<HudWarnings>()
         .is_some_and(|w| !w.message.is_empty());
-    let cards = world
+    let wide_organisation = crate::personnel_ui::wide_organisation(world);
+    let shelf = world
         .get_resource::<crate::command_cards::CorpsCommandCardCache>()
-        .map_or(0, |c| c.count());
+        .map(|c| (c.collapsed(), c.desired_cards()));
     let offensive_selected = world
         .get_resource::<crate::offensive::OffensiveTool>()
         .is_some_and(|t| t.selected.is_some());
@@ -988,7 +989,10 @@ pub(crate) fn refresh_layout(world: &mut World) {
     let stamp = (unit, formation, focus, local_inspection);
     if hud.selection_stamp != Some(stamp) {
         hud.selection_stamp = Some(stamp);
-        if !hud.draft && (unit.is_some() || formation.is_some() || local) {
+        if !hud.draft
+            && (hud.details != HudDetails::Assignment || hud.browser_pane || !hud.dock_open)
+            && (unit.is_some() || formation.is_some() || local)
+        {
             hud.open_details(HudDetails::Selection);
         }
     }
@@ -1012,7 +1016,7 @@ pub(crate) fn refresh_layout(world: &mut World) {
     }
     hud.strip.resize(size.x);
     let strip_height = hud.strip.height();
-    let width = hud.dock_width.min((size.x - 32.).max(280.));
+    let width = hud.dock_width().min((size.x - 32.).max(280.));
     hud.narrow = size.y < 940. || size.x < 1240.;
     hud.rects.insert(
         HudPanel::Strip,
@@ -1064,6 +1068,20 @@ pub(crate) fn refresh_layout(world: &mut World) {
             );
         }
     }
+    let managing = hud.dock_open && !hud.browser_pane && hud.details == HudDetails::Assignment;
+    if !hud.draft
+        && !(managing && wide_organisation)
+        && let Some((collapsed, desired)) = shelf
+        && let Some(rect) = crate::command_cards::shelf_rect(
+            size,
+            if hud.dock_open { width + 16. } else { 8. },
+            feedback_height,
+            collapsed,
+            desired,
+        )
+    {
+        hud.rects.insert(HudPanel::CommandCards, rect);
+    }
     if !hud.dock_open {
         return;
     }
@@ -1096,33 +1114,25 @@ pub(crate) fn refresh_layout(world: &mut World) {
         || !matches!(context, crate::toolbar::ToolbarContext::Hidden);
     let show_details = !hud.browser_pane && (has_selection || hud.details != HudDetails::Selection);
     let mut detail_top = body_top;
-    if hud.browser_open && (!show_details || !hud.narrow()) {
+    if hud.browser_open && !managing && (!show_details || !hud.narrow()) {
         let oob_bottom = if show_details {
             (body_top + (content_bottom - body_top) * 0.4).min(content_bottom - 260.)
         } else {
             content_bottom
         };
-        let card_height = if cards > 0 { 88. } else { 0. };
         let oob_bottom = oob_bottom.clamp(body_top + 1., content_bottom);
         hud.rects.insert(
             HudPanel::Oob,
-            Rect::from_corners(
-                Vec2::new(8., body_top),
-                Vec2::new(8. + width, oob_bottom - card_height),
-            ),
+            Rect::from_corners(Vec2::new(8., body_top), Vec2::new(8. + width, oob_bottom)),
         );
-        if cards > 0 {
-            hud.rects.insert(
-                HudPanel::CommandCards,
-                Rect::from_corners(
-                    Vec2::new(8., oob_bottom - card_height),
-                    Vec2::new(8. + width, oob_bottom),
-                ),
-            );
-        }
         detail_top = oob_bottom + 4.;
     }
     if show_details {
+        let width = if managing && wide_organisation {
+            (size.x - 16.).min(840.)
+        } else {
+            width
+        };
         let rect = Rect::from_corners(
             Vec2::new(8., detail_top),
             Vec2::new(8. + width, content_bottom),
@@ -1267,6 +1277,9 @@ pub(crate) fn handle_actions(world: &mut World) {
     let playable = world
         .get_resource::<crate::simulation::SimulationResource>()
         .is_some_and(|s| s.state().playable_encounter().is_some());
+    let independent = actions
+        .iter()
+        .any(|action| matches!(action, HudAction::Details(HudDetails::Assignment)));
     let (consume_escape, next_detail, toggle_supply, locate) = {
         let mut hud = world.resource_mut::<HudLayout>();
         let mut next_detail = false;
@@ -1336,6 +1349,9 @@ pub(crate) fn handle_actions(world: &mut World) {
         }
         (consume_escape, next_detail, toggle_supply, locate)
     };
+    if independent && world.resource::<HudLayout>().details() == HudDetails::Assignment {
+        crate::personnel_ui::open_independent(world);
+    }
     if locate {
         crate::playable_encounter::locate_objective(world);
     }

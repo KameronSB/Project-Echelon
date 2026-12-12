@@ -1,4 +1,5 @@
 //! Named officer appointments and narrow physical-HQ command assignments.
+mod transfer;
 use super::*;
 use crate::{
     AppointmentRankPolicy, CommandAssignmentRejection as AssignmentRejection,
@@ -759,7 +760,8 @@ impl GameState {
 
     /// Physical command ownership stays with the country which owns the HQ
     /// or Battalion. A shared host never transfers an allied unit's authority.
-    pub(crate) fn command_formation_country(&self, formation: FormationId) -> Option<CountryId> {
+    #[must_use]
+    pub fn command_formation_country(&self, formation: FormationId) -> Option<CountryId> {
         let record = self.oob.formation(formation)?;
         let hq_owner = self
             .oob

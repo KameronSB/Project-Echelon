@@ -11,6 +11,7 @@ struct Cards {
     phase: u32,
     age: u32,
     click: Option<Vec2>,
+    release: Option<Vec2>,
     parents: Vec<(FormationId, Option<FormationId>)>,
     formations: Vec<(FormationId, String)>,
     baseline: Option<GameState>,
@@ -24,9 +25,9 @@ pub(super) fn install(app: &mut App) {
     assert!(std::env::var_os("ECH_HUD_CAPTURE").is_none());
     assert!(std::env::var_os("ECH_HUD_FLOW_CAPTURE").is_none());
     app.insert_resource(Cards {
-        directory: directory.into(), frame: 0, phase: 0, age: 0, click: None,
+        directory: directory.into(), frame: 0, phase: 0, age: 0, click: None, release: None,
         parents: Vec::new(), formations: Vec::new(), baseline: None,
-        checks: "Project Echelon created formation cards\nFixture: one legal queued FormArmy command; production admission creates one Army and two Corps, retaining administrative parents.\nEvidence: framework pointer events over fully rendered cards/navigation at 1280x720, configured scale1.25, dock320; no manual OS input.\n".into(),
+        checks: "Project Echelon commander shelf\nFixture: one legal queued FormArmy command creates one Army and two Corps, retaining administrative parents.\nFramework pointer press/release at 1280x720 (scale 1.25) and 1920x1080 (scale 1), dock 320. No manual OS input.\n".into(),
     }).insert_resource(bevy::winit::WinitSettings::continuous())
       .add_systems(First, begin)
       .add_systems(PreUpdate, input.after(bevy::input::InputSystems).before(bevy::ui::UiSystems::Focus).before(crate::ui_theme::route_ui_input))
@@ -38,21 +39,27 @@ fn begin(mut probe: ResMut<Cards>) {
 }
 fn input(world: &mut World) {
     world.resource_mut::<ButtonInput<KeyCode>>().reset_all();
-    world.resource_mut::<ButtonInput<MouseButton>>().reset_all();
     world
         .resource_mut::<bevy::input::mouse::AccumulatedMouseMotion>()
         .delta = Vec2::ZERO;
     world
         .resource_mut::<bevy::input::mouse::AccumulatedMouseScroll>()
         .delta = Vec2::ZERO;
-    let click = world.resource_mut::<Cards>().click.take();
+    let mut probe = world.resource_mut::<Cards>();
+    let click = probe.click.take();
+    let release = probe.release.take();
+    probe.release = click;
     for mut window in world.query::<&mut Window>().iter_mut(world) {
-        window.bypass_change_detection().set_cursor_position(click);
+        window
+            .bypass_change_detection()
+            .set_cursor_position(click.or(release));
     }
+    let mut mouse = world.resource_mut::<ButtonInput<MouseButton>>();
+    mouse.clear();
     if click.is_some() {
-        world
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .press(MouseButton::Left);
+        mouse.press(MouseButton::Left);
+    } else if release.is_some() {
+        mouse.release(MouseButton::Left);
     }
 }
 fn advance(world: &mut World) {
@@ -87,6 +94,47 @@ fn card(world: &mut World, index: usize) -> Entity {
         .find_map(|(entity, label)| (label.as_str() == name).then_some(entity))
         .expect("requested stable formation's rendered command card");
     assert!(rendered_entity(world, entity));
+    // Checking the outside rectangle alone misses a clipped final status or
+    // shortage marker. Compare actual shaped text and button in physical px.
+    let button = world.get::<ComputedNode>(entity).unwrap();
+    let right = world
+        .get::<UiGlobalTransform>(entity)
+        .unwrap()
+        .affine()
+        .translation
+        .x
+        + button.size().x * 0.5;
+    let height = button.size().y;
+    let (_, node, transform, text) = world
+        .query::<(
+            &ChildOf,
+            &ComputedNode,
+            &UiGlobalTransform,
+            &bevy::text::TextLayoutInfo,
+        )>()
+        .iter(world)
+        .find(|(parent, ..)| parent.parent() == entity)
+        .expect("commander card label");
+    let left = transform.affine().translation.x - node.size().x * 0.5;
+    assert!(
+        left + text.size.x <= right + 0.5 && text.size.y <= height + 0.5,
+        "{name} text {:?} exceeds available {} x {height}",
+        text.size,
+        right - left
+    );
+    entity
+}
+fn shelf_control(world: &mut World, label: &str) -> Entity {
+    let expected = format!("Commander shelf {label}");
+    let entity = world
+        .query_filtered::<(Entity, &Name), With<Button>>()
+        .iter(world)
+        .find_map(|(entity, name)| (name.as_str() == expected).then_some(entity))
+        .unwrap_or_else(|| panic!("missing shelf control {label}"));
+    assert!(
+        rendered_entity(world, entity),
+        "clipped shelf control {label}"
+    );
     entity
 }
 fn unchanged(world: &World) {
@@ -235,7 +283,6 @@ fn route(world: &mut World) {
             probe.formations = formations;
             probe.baseline = Some(state);
             fs::create_dir_all(&probe.directory).expect("card evidence directory");
-            assert!(click_hud_button(world, "OOB"));
             advance(world);
         }
         2 => {
@@ -246,9 +293,11 @@ fn route(world: &mut World) {
             );
             card(world, 0);
             card(world, 1);
+            shelf_control(world, "XXXX\n+\nNew Army");
+            shelf_control(world, "XXX\n+\nNew Corps");
+            shelf_control(world, "Draw front");
             checkpoint(world, "01-two-cards-and-navigation");
-            let next =
-                rendered_button(world, "More formations").expect("fully rendered card next page");
+            let next = shelf_control(world, ">");
             click(world, next);
         }
         3 => {
@@ -266,25 +315,62 @@ fn route(world: &mut World) {
                 Some(expected),
                 "actual card picking selects its stable FormationId"
             );
-            assert!(click_hud_button(world, "OOB"));
-            advance(world);
+            card(world, 2);
+            checkpoint(world, "03-corps-expanded");
+            let name = world.resource::<Cards>().formations[0].1.clone();
+            let parent = shelf_control(world, &format!("> {name}"));
+            click(world, parent);
         }
         5 => {
-            let previous =
-                rendered_button(world, "Previous").expect("fully rendered card previous page");
-            click(world, previous);
-        }
-        6 => {
-            card(world, 0);
-            card(world, 1);
-            let expected = world.resource::<Cards>().formations[2].0;
+            let expected = world.resource::<Cards>().formations[0].0;
             assert_eq!(
                 world
                     .resource::<crate::operational_ui::FormationSelection>()
                     .selected(),
                 Some(expected)
             );
-            checkpoint(world, "03-previous-page-selection-retained");
+            card(world, 0);
+            card(world, 1);
+            let hide = shelf_control(world, "Hide");
+            click(world, hide);
+        }
+        6 => {
+            checkpoint(world, "04-collapsed");
+            let show = shelf_control(world, "Commands");
+            click(world, show);
+        }
+        7 => {
+            let expected = world.resource::<Cards>().formations[0].0;
+            assert_eq!(
+                world
+                    .resource::<crate::operational_ui::FormationSelection>()
+                    .selected(),
+                Some(expected)
+            );
+            let next = shelf_control(world, ">");
+            click(world, next);
+        }
+        8 => {
+            card(world, 2);
+            let previous = shelf_control(world, "<");
+            click(world, previous);
+        }
+        9 => {
+            card(world, 0);
+            card(world, 1);
+            for mut window in world.query::<&mut Window>().iter_mut(world) {
+                window.resolution.set(1920., 1080.);
+            }
+            world
+                .resource_mut::<crate::ui_theme::OperationalUiTheme>()
+                .configured_scale = 1.;
+            advance(world);
+        }
+        10 => {
+            for index in 0..3 {
+                card(world, index);
+            }
+            checkpoint(world, "05-army-and-corps-wide");
             advance(world);
         }
         _ if age > 60 => {

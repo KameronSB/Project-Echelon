@@ -39,6 +39,13 @@ pub(super) fn install(app: &mut App) {
         digest: None,
     })
     .insert_resource(bevy::winit::WinitSettings::continuous())
+    .add_systems(
+        PreUpdate,
+        commands::drag_input
+            .after(bevy::input::InputSystems)
+            .before(bevy::ui::UiSystems::Focus)
+            .before(crate::ui_theme::route_ui_input),
+    )
     .add_systems(PostUpdate, inject_hover.before(tooltip::update))
     .add_systems(Last, advance);
 }

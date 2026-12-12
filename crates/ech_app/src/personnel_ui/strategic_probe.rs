@@ -3,6 +3,9 @@ use super::*;
 
 #[derive(Resource, Default)]
 struct Route {
+    army_checked: bool,
+    drag_checked: bool,
+    drag: Option<(Vec2, Vec2, u8)>,
     stage: u8,
     attempts: usize,
     original: Option<ech_sim::GameState>,
@@ -10,6 +13,40 @@ struct Route {
     parent: Option<FormationId>,
     original_revision: u64,
     original_count: usize,
+}
+
+/// Real framework pointer phases across the two visible lists. Keep the
+/// gesture held long enough for the overlay to paint before releasing.
+pub(crate) fn drag_input(world: &mut World) {
+    let Some((start, end, phase)) = world.get_resource::<Route>().and_then(|r| r.drag) else {
+        return;
+    };
+    let mut window = world.query::<&mut Window>().single_mut(world).unwrap();
+    window
+        .bypass_change_detection()
+        .set_physical_cursor_position(Some(if phase == 0 { start } else { end }.into()));
+    let mut buttons = world.resource_mut::<ButtonInput<MouseButton>>();
+    buttons.clear();
+    if phase == 0 {
+        buttons.press(MouseButton::Left);
+    }
+    if phase == 8 {
+        buttons.release(MouseButton::Left);
+    }
+    world.resource_mut::<Route>().drag = (phase < 8).then_some((start, end, phase + 1));
+}
+
+fn rendered_row(world: &mut World, source: manager::Source) -> Vec2 {
+    let entity = world
+        .query::<(Entity, &Action)>()
+        .iter(world)
+        .find_map(|(e, a)| (*a == Action::Manage(manager::Control::Pick(source))).then_some(e))
+        .unwrap();
+    assert!(
+        crate::hud_probe::rendered_entity(world, entity),
+        "unavailable drag row {source:?}"
+    );
+    world.get::<UiGlobalTransform>(entity).unwrap().translation
 }
 
 /// Requires a fully rendered button. Move its containing scroll face first if needed,
@@ -146,6 +183,89 @@ pub(crate) fn advance(world: &mut World) -> bool {
     let first = FormationId::new(110 + base);
     let second = FormationId::new(130 + base);
     let child = FormationId::new(140 + base);
+    let capture = |world: &mut World, name: &str| {
+        if let Some(path) = std::env::var_os("ECH_STRATEGIC_CAPTURE") {
+            crate::hud_probe::save_screenshot(
+                world,
+                std::path::PathBuf::from(path).join(format!("{name}.ppm")),
+            );
+        }
+    };
+    if stage == 0 && !world.resource::<Route>().army_checked {
+        use manager::Control;
+        let ui = world.resource::<PersonnelUi>();
+        let action = if let Some(review) = &ui.manager.review {
+            assert!(
+                review.description.contains("3 new") && review.description.contains("5 retained")
+            );
+            capture(world, "army-first");
+            world.resource_mut::<Route>().army_checked = true;
+            Control::Cancel
+        } else if ui.marked.is_empty() {
+            Control::All
+        } else {
+            Control::Create(crate::hierarchy_input::HierarchyAction::FormArmy)
+        };
+        assert!(press(world, HudPanel::Assignment, Action::Manage(action)));
+        return false;
+    }
+    if stage == 12
+        && !world.resource::<Route>().drag_checked
+        && world.resource::<PersonnelUi>().manager.expanded
+    {
+        let ui = world.resource::<PersonnelUi>();
+        let route = world.resource::<Route>();
+        let parent = route.parent.unwrap();
+        if let Some(review) = &ui.manager.review {
+            assert!(review.description.contains("Organic parent stays"));
+            assert!(world.resource::<CommandQueue>().is_empty());
+            assert_eq!(
+                simulation.state().operational_membership_revision(),
+                route.original_revision
+            );
+            assert!(
+                simulation
+                    .state()
+                    .oob()
+                    .effective_parent(child, simulation.state().clock().elapsed())
+                    .is_none()
+            );
+            capture(world, "drop-review");
+            assert!(press(
+                world,
+                HudPanel::Assignment,
+                Action::Manage(manager::Control::Cancel)
+            ));
+            world.resource_mut::<Route>().drag_checked = true;
+        } else {
+            assert!(route.drag.is_none());
+            let slot = ui.manager.tree.iter().position(|r| r.0 == parent).unwrap();
+            let index = slot_for(world, child);
+            let start = rendered_row(world, manager::Source::Independent(index));
+            let end = rendered_row(world, manager::Source::Tree(slot));
+            let mut route = world.resource_mut::<Route>();
+            assert!(route.attempts < 4, "drag should prepare a review");
+            route.attempts += 1;
+            route.drag = Some((start, end, 0));
+        }
+        return false;
+    }
+    if world.resource::<PersonnelUi>().manager.review.is_some() {
+        capture(
+            world,
+            if stage == 11 {
+                "review-creation"
+            } else {
+                "review-assignment"
+            },
+        );
+        press(
+            world,
+            HudPanel::Assignment,
+            Action::Manage(manager::Control::Confirm),
+        );
+        return false;
+    }
     let done = match stage {
         0 => {
             let original = simulation.state().clone();
@@ -186,7 +306,12 @@ pub(crate) fn advance(world: &mut World) -> bool {
         }
         7 | 8 => {
             let slot = slot_for(world, if stage == 7 { first } else { second });
-            press(world, HudPanel::Assignment, Action::Mark(slot))
+            let action = if stage == 7 {
+                Action::Manage(manager::Control::Pick(manager::Source::Independent(slot)))
+            } else {
+                Action::Mark(slot)
+            };
+            press(world, HudPanel::Assignment, action)
         }
         9 => press(world, HudPanel::Assignment, Action::UseMarked),
         10 => {
@@ -244,7 +369,16 @@ pub(crate) fn advance(world: &mut World) -> bool {
             assignment_panel(world);
             true
         }
+        12 if !world.resource::<PersonnelUi>().manager.expanded => {
+            press(
+                world,
+                HudPanel::Assignment,
+                Action::Manage(manager::Control::Expand),
+            );
+            false
+        }
         12 => {
+            capture(world, "hierarchy");
             let slot = slot_for(world, child);
             press(world, HudPanel::Assignment, Action::Choose(slot))
         }

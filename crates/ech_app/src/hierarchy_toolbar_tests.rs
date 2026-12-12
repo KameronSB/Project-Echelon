@@ -7,6 +7,8 @@ fn hierarchy_toolbar_app(simulation: SimulationResource) -> App {
     );
     app.insert_resource(simulation)
         .init_resource::<InspectorState>()
+        .init_resource::<crate::hud::HudLayout>()
+        .init_resource::<crate::personnel_ui::PersonnelUi>()
         .init_resource::<CombatPanelState>()
         .init_resource::<ActiveMapTool>()
         .init_resource::<CommandQueue>()
@@ -93,6 +95,8 @@ fn hierarchy_sandbox_toolbar_transactions_admit_paused_and_running_without_dupli
             sources.map(|id| initial.effective_operational_manoeuvre_battalion_ids(id));
         select_hierarchy_hqs(&mut app, &[1190, 1290, 1490]);
         interact_icon(&mut app, ToolbarAction::CreateCorps, Interaction::Pressed);
+        assert!(app.world().resource::<CommandQueue>().is_empty());
+        crate::personnel_ui::confirm_review(app.world_mut());
         assert_eq!(
             app.world().resource::<SimulationResource>().state(),
             &initial
@@ -116,6 +120,8 @@ fn hierarchy_sandbox_toolbar_transactions_admit_paused_and_running_without_dupli
         // is added to the physical selection exactly as a Ctrl-left gesture does.
         select_hierarchy_hqs(&mut app, &[1590]);
         interact_icon(&mut app, ToolbarAction::FormArmy, Interaction::Pressed);
+        assert!(app.world().resource::<CommandQueue>().is_empty());
+        crate::personnel_ui::confirm_review(app.world_mut());
         app.update();
         let CommandResult::ArmyFormation(ech_sim::ArmyFormationResult::Created {
             army,
@@ -206,6 +212,8 @@ fn hierarchy_toolbar_creates_corps_from_hqs_and_explicit_sources_at_admission_on
     ));
     let generation = cache.generation;
     interact_icon(&mut app, ToolbarAction::CreateCorps, Interaction::Pressed);
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+    crate::personnel_ui::confirm_review(app.world_mut());
     assert_eq!(
         app.world().resource::<SimulationResource>().state(),
         &before
@@ -310,6 +318,8 @@ fn hierarchy_toolbar_forms_army_preserving_existing_corps_and_creating_missing_h
     let mut app = hierarchy_toolbar_app(simulation());
     select_hierarchy_hqs(&mut app, &[1090, 1190]);
     interact_icon(&mut app, ToolbarAction::CreateCorps, Interaction::Pressed);
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+    crate::personnel_ui::confirm_review(app.world_mut());
     app.update();
     let existing_corps = app
         .world()
@@ -321,6 +331,8 @@ fn hierarchy_toolbar_forms_army_preserving_existing_corps_and_creating_missing_h
     let existing_record = before.oob().formation(existing_corps).unwrap().clone();
     let existing_children = child_ids(&before, existing_corps);
     interact_icon(&mut app, ToolbarAction::FormArmy, Interaction::Pressed);
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+    crate::personnel_ui::confirm_review(app.world_mut());
     assert_eq!(
         app.world()
             .resource::<crate::selection::ContextualOrderFeedback>()
@@ -449,6 +461,8 @@ fn hierarchy_toolbar_admission_revalidates_pending_sources_and_reports_operation
     let mut app = hierarchy_toolbar_app(simulation());
     select_hierarchy_hqs(&mut app, &[1090, 1190]);
     interact_icon(&mut app, ToolbarAction::CreateCorps, Interaction::Pressed);
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+    crate::personnel_ui::confirm_review(app.world_mut());
     assert!(!app.world().resource::<CommandQueue>().is_empty());
     let mut changed = app.world().resource::<SimulationResource>().state().clone();
     let source = install_provisional_front_lines(&mut changed).unwrap()[0];

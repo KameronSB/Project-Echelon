@@ -25,6 +25,309 @@ fn standard_fixture() -> GameState {
     state
 }
 
+fn apply_transfer(game: &mut GameState, ids: &[FormationId], parent: Option<FormationId>) {
+    let owner = game.unique_country_for_faction(FactionId::SideA).unwrap();
+    let before = game.clone();
+    let command = game.preview_command_transfer(owner, ids, parent).unwrap();
+    assert_eq!(game, &before);
+    assert_eq!(
+        game.independent_commands_revision(),
+        before.independent_commands_revision()
+    );
+    let mut sorted = ids.to_vec();
+    sorted.sort_unstable();
+    assert_eq!(
+        game.apply_country_command(owner, &command).unwrap(),
+        CommandResult::CommandAssignment(CommandAssignmentResult::Transferred {
+            formations: sorted,
+            parent
+        })
+    );
+    assert_eq!(
+        game.operational_membership_revision(),
+        before.operational_membership_revision() + 1
+    );
+    assert_eq!(game.units, before.units);
+    assert_eq!(game.orders, before.orders);
+    assert_eq!(game.personnel, before.personnel);
+    assert_eq!(
+        game.command_personnel.records,
+        before.command_personnel.records
+    );
+    assert_eq!(
+        game.oob.definition().formations,
+        before.oob.definition().formations
+    );
+    for &id in ids {
+        assert_eq!(
+            game.oob
+                .effective_parent(id, game.clock.elapsed())
+                .map(FormationRecord::id),
+            parent
+        );
+    }
+}
+
+#[test]
+fn command_transfer_free_play_batch_preserves_manual_orders_identity_and_save_continuation() {
+    let map = generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap();
+    let rivers = crate::RiverCrossings::test_environment(&map, &[]);
+    let mut game = crate::build_northern_italy_free_play(map.clone(), rivers.clone()).unwrap();
+    let side = FactionId::SideA;
+    let owner = game.unique_country_for_faction(side).unwrap();
+    let enemy = game.unique_country_for_faction(FactionId::SideB).unwrap();
+    let create = |state: &mut GameState, ids: [u32; 2]| {
+        let result = state
+            .apply_country_command(
+                owner,
+                &GameCommand::CreateCorps {
+                    issuing_faction: side,
+                    subordinate_formations: ids.map(FormationId::new).to_vec(),
+                },
+            )
+            .unwrap();
+        let CommandResult::CorpsCreation(CorpsCreationResult::Created { corps_id, .. }) = result
+        else {
+            panic!("{result:?}");
+        };
+        corps_id
+    };
+    let first = create(&mut game, [112, 115]);
+    let second = create(&mut game, [130, 140]);
+    let selected = [140, 110].map(FormationId::new);
+    let command = game
+        .preview_command_transfer(owner, &selected, Some(first))
+        .unwrap();
+    let before = game.clone();
+    assert!(game.apply_country_command(enemy, &command).is_err());
+    assert!(game.apply_faction_command(side, &command).is_err());
+    assert_eq!(
+        game.apply_command(&command),
+        CommandResult::CommandAssignment(CommandAssignmentResult::Rejected(
+            AssignmentRejection::CountryAuthorityRequired
+        ))
+    );
+    assert_eq!(game, before);
+    let unit_id = UnitId::new(1001);
+    let destination = game
+        .unit(unit_id)
+        .unwrap()
+        .position()
+        .checked_neighbours()
+        .unwrap()
+        .into_iter()
+        .find(|coord| {
+            game.occupants_at(*coord).is_empty()
+                && game.control_at(*coord) == Some(TerritorialControl::Controlled(side))
+                && game
+                    .map()
+                    .get(*coord)
+                    .is_some_and(|cell| cell.is_traversable())
+        })
+        .unwrap();
+    game.apply_command(&GameCommand::ReplaceMovementPlan {
+        unit_id,
+        destination,
+    });
+    assert!(
+        game.order(unit_id)
+            .is_some_and(|order| order.status().is_active())
+    );
+    // An unrelated manual order after preview remains under its original owner.
+    assert_eq!(
+        game.preview_command_transfer(owner, &selected, Some(first))
+            .unwrap(),
+        command
+    );
+    apply_transfer(&mut game, &selected, Some(first));
+    assert_eq!(game.independent_commands(owner).len(), 2);
+    let before = game.clone();
+    assert_eq!(
+        game.apply_country_command(owner, &command).unwrap(),
+        CommandResult::CommandAssignment(CommandAssignmentResult::Rejected(
+            AssignmentRejection::StaleMembership
+        ))
+    );
+    assert_eq!(game, before);
+    game.advance_one_tick();
+    apply_transfer(&mut game, &selected, Some(second));
+    assert_eq!(
+        game.oob
+            .effective_parent(selected[0], SimTick::ZERO)
+            .unwrap()
+            .id(),
+        first
+    );
+    let next_id = game.next_operational_assignment_id;
+    apply_transfer(&mut game, &selected, None);
+    assert_eq!(game.next_operational_assignment_id, next_id);
+    assert_eq!(game.independent_commands(owner).len(), 4);
+    let form_army = |state: &mut GameState, child| {
+        let result = state
+            .apply_country_command(
+                owner,
+                &GameCommand::FormArmy {
+                    issuing_faction: side,
+                    subordinate_formations: vec![child],
+                },
+            )
+            .unwrap();
+        let CommandResult::ArmyFormation(crate::ArmyFormationResult::Created { army, .. }) = result
+        else {
+            panic!("{result:?}");
+        };
+        army
+    };
+    let army_one = form_army(&mut game, first);
+    let army_two = form_army(&mut game, selected[0]);
+    let organic_corps = game.oob.effective_children(army_two, game.clock.elapsed())[0].id();
+    assert_eq!(
+        game.preview_command_transfer(owner, &[organic_corps], None),
+        Err(AssignmentRejection::OrganicSuperior(army_two))
+    );
+    apply_transfer(&mut game, &[second], Some(army_one));
+    apply_transfer(&mut game, &[second], Some(army_two));
+    apply_transfer(&mut game, &[second], None);
+    apply_transfer(&mut game, &[organic_corps], Some(army_one));
+    apply_transfer(&mut game, &[organic_corps], Some(army_two));
+    assert!(
+        game.oob
+            .active_operational_assignment(organic_corps, game.clock.elapsed())
+            .is_none()
+    );
+    game.validate_countries().unwrap();
+    let mut restored = crate::FrozenSimulation::capture(&game)
+        .unwrap()
+        .restore_with_supply_environment(map, rivers, crate::free_play_supply_config())
+        .unwrap();
+    assert_eq!(game, restored);
+    game.advance_ticks(4);
+    restored.advance_ticks(4);
+    assert_eq!(game, restored);
+}
+
+#[test]
+fn command_transfer_rejects_bad_batch_and_revalidates_new_frontage_before_commit() {
+    let mut game = fixture();
+    let owner = CountryId::legacy(FactionId::SideA);
+    let [corps, division, loose, regiment, brigade] =
+        [102, 110, 140, 112, 115].map(FormationId::new);
+    let mut oob = game.oob.definition().clone();
+    oob.policy.division_max_manoeuvre_formations = 4;
+    game.install_order_of_battle(oob).unwrap();
+    let before = game.clone();
+    assert!(
+        game.preview_command_transfer(owner, &[regiment], Some(division))
+            .is_ok()
+    );
+    assert!(
+        game.preview_command_transfer(owner, &[brigade], Some(division))
+            .is_ok()
+    );
+    for (ids, target, reason) in [
+        (
+            vec![regiment, brigade],
+            division,
+            AssignmentRejection::CapacityReached,
+        ),
+        (
+            vec![loose, FormationId::new(210)],
+            corps,
+            AssignmentRejection::WrongFaction,
+        ),
+        (vec![corps], division, AssignmentRejection::Cycle),
+        (
+            vec![corps, division],
+            loose,
+            AssignmentRejection::InvalidTransferSelection,
+        ),
+        (
+            vec![division, loose],
+            corps,
+            AssignmentRejection::SameSuperior,
+        ),
+    ] {
+        assert_eq!(
+            game.preview_command_transfer(owner, &ids, Some(target)),
+            Err(reason.clone())
+        );
+        assert_eq!(
+            game.apply_command(&GameCommand::TransferFormations {
+                issuing_faction: FactionId::SideA,
+                formations: ids,
+                parent: Some(target),
+                expected_membership_revision: game.operational_membership_revision(),
+            }),
+            CommandResult::CommandAssignment(CommandAssignmentResult::Rejected(reason))
+        );
+    }
+    assert_eq!(game, before);
+    let command = game
+        .preview_command_transfer(owner, &[division], None)
+        .unwrap();
+    crate::install_provisional_front_lines(&mut game).unwrap();
+    let before = game.clone();
+    assert_eq!(
+        game.apply_country_command(owner, &command).unwrap(),
+        CommandResult::CommandAssignment(CommandAssignmentResult::Rejected(
+            AssignmentRejection::FrontLineConflict(division)
+        ))
+    );
+    assert_eq!(game, before);
+}
+
+#[test]
+fn command_transfer_preserves_reserve_rosters_and_army_delegation() {
+    let mut game = fixture();
+    let side = FactionId::SideA;
+    let owner = CountryId::legacy(side);
+    let [army, corps, division] = [101, 102, 110].map(FormationId::new);
+    let proposal = game
+        .preview_command_transfer(owner, &[division], None)
+        .unwrap();
+    let reserve = |designated| GameCommand::SetReserveFormation {
+        issuing_faction: side,
+        owner: corps,
+        formation: division,
+        designated,
+    };
+    game.apply_command(&reserve(true));
+    assert!(game.reserve_formation(division).is_some());
+    let before = game.clone();
+    assert_eq!(
+        game.apply_country_command(owner, &proposal).unwrap(),
+        CommandResult::CommandAssignment(CommandAssignmentResult::Rejected(
+            AssignmentRejection::OperationalConflict(division)
+        ))
+    );
+    assert_eq!(game, before);
+    game.apply_command(&reserve(false));
+    let [order_id, _] = crate::install_provisional_front_lines(&mut game).unwrap();
+    let edges = game.front_line_order(order_id).unwrap().edges().to_vec();
+    game.apply_command(&GameCommand::DeleteFrontLineOrder {
+        issuing_faction: side,
+        order_id,
+    });
+    let result = game.apply_command(&GameCommand::CreateFrontLineOrder {
+        issuing_faction: side,
+        commanding_formation: army,
+        edges,
+    });
+    let CommandResult::FrontLineOrder(FrontLineCommandResult::Created { order_id, .. }) = result
+    else {
+        panic!("{result:?}");
+    };
+    assert!(game.army_delegation(order_id).is_some());
+    let before = game.clone();
+    assert_eq!(
+        game.apply_country_command(owner, &proposal).unwrap(),
+        CommandResult::CommandAssignment(CommandAssignmentResult::Rejected(
+            AssignmentRejection::FrontLineConflict(army)
+        ))
+    );
+    assert_eq!(game, before);
+}
+
 #[test]
 fn independent_commands_count_effective_roots_across_assignment_loss_and_restore() {
     let mut game = standard_fixture();

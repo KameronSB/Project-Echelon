@@ -269,11 +269,6 @@ const fn selection_context(context: ToolbarContext) -> bool {
     )
 }
 
-/// Shared by command-card drawing and hit geometry above selection controls.
-pub(crate) const fn selection_toolbar_top_from_bottom() -> f32 {
-    TOOLBAR_BOTTOM + SELECTION_TOOLBAR_HEIGHT
-}
-
 #[derive(Clone, Copy, Component, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum ToolbarAction {
     Move,
@@ -1366,19 +1361,6 @@ fn selected_front_line_participation_command(
     )
 }
 
-fn queue_hierarchy_command(
-    action: crate::hierarchy_input::HierarchyAction,
-    simulation: &SimulationResource,
-    units: &MapSelection,
-    formations: &FormationSelection,
-    queue: &mut CommandQueue,
-) -> Result<(), String> {
-    queue.push(crate::hierarchy_input::resolve(
-        action, simulation, units, formations,
-    )?);
-    Ok(())
-}
-
 fn unit_command_ui_states(
     simulation: &SimulationResource,
     units: &MapSelection,
@@ -1977,7 +1959,7 @@ fn handle_toolbar_buttons(
     mut combat: ResMut<CombatPanelState>,
     mut toolbar: ResMut<ToolbarState>,
     mut input_mode: ResMut<ActiveMapTool>,
-    mut queue: ResMut<CommandQueue>,
+    (mut queue, mut commands): (ResMut<CommandQueue>, Commands),
     mut feedback: ResMut<crate::selection::ContextualOrderFeedback>,
     mut offensive: Option<ResMut<crate::offensive::OffensiveTool>>,
     outcome: Res<CommandOutcome>,
@@ -2239,17 +2221,18 @@ fn handle_toolbar_buttons(
                     *input_mode = ActiveMapTool::None;
                 }
             }
-            ToolbarAction::FormArmy => {
-                if let Err(reason) = queue_hierarchy_command(
-                    crate::hierarchy_input::HierarchyAction::FormArmy,
-                    &simulation,
-                    &units,
-                    &formations,
-                    &mut queue,
-                ) {
-                    feedback.set(reason);
+            ToolbarAction::FormArmy | ToolbarAction::CreateCorps => {
+                use crate::hierarchy_input::HierarchyAction;
+                let intent = if *action == ToolbarAction::CreateCorps {
+                    HierarchyAction::CreateCorps
                 } else {
-                    feedback.set("Form Army queued for authoritative admission.");
+                    HierarchyAction::FormArmy
+                };
+                match crate::hierarchy_input::resolve(intent, &simulation, &units, &formations) {
+                    Ok(command) => commands.queue(move |world: &mut World| {
+                        crate::personnel_ui::review_command(world, command);
+                    }),
+                    Err(reason) => feedback.set(reason),
                 }
             }
             ToolbarAction::ToggleReserveFormation | ToolbarAction::CommitReserveFormation => {
@@ -2275,19 +2258,6 @@ fn handle_toolbar_buttons(
                             formation,
                         });
                     }
-                }
-            }
-            ToolbarAction::CreateCorps => {
-                if let Err(reason) = queue_hierarchy_command(
-                    crate::hierarchy_input::HierarchyAction::CreateCorps,
-                    &simulation,
-                    &units,
-                    &formations,
-                    &mut queue,
-                ) {
-                    feedback.set(reason);
-                } else {
-                    feedback.set("Create Corps queued for authoritative admission.");
                 }
             }
             ToolbarAction::FrontLine => {
@@ -2368,7 +2338,7 @@ pub(crate) fn next_operational_detail(tool: &mut crate::offensive::OffensiveTool
     tool.revision = tool.revision.saturating_add(1);
 }
 
-fn activate_formation_front_line(
+pub(crate) fn activate_formation_front_line(
     state: &ech_sim::GameState,
     formation: ech_sim::FormationId,
     front_line: &mut FrontLineToolState,
@@ -3715,23 +3685,17 @@ mod tests {
             (true, true, None)
         );
 
-        let mut queue = CommandQueue::default();
-        assert!(
-            queue_hierarchy_command(
+        assert_eq!(
+            crate::hierarchy_input::resolve(
                 crate::hierarchy_input::HierarchyAction::CreateCorps,
                 &simulation,
                 &units,
                 &formations,
-                &mut queue
-            )
-            .is_ok()
-        );
-        assert_eq!(
-            queue.drain(),
-            vec![GameCommand::CreateCorps {
+            ),
+            Ok(GameCommand::CreateCorps {
                 issuing_faction: ech_sim::FactionId::SideA,
                 subordinate_formations: vec![FormationId::new(110), FormationId::new(112),],
-            }]
+            })
         );
     }
 

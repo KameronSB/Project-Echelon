@@ -233,6 +233,14 @@ pub enum CommandAssignmentRejection {
     IdentityExhausted,
     NoLegalSuperior,
     CountryAuthorityRequired,
+    InvalidTransferSelection,
+    SameSuperior,
+    OrganicSuperior(FormationId),
+    TimedAssignment(FormationId),
+    OperationalConflict(FormationId),
+    FrontLineConflict(FormationId),
+    RelocationConflict(FormationId),
+    BattleGroupLoan(FormationId),
 }
 impl fmt::Display for CommandAssignmentRejection {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -274,6 +282,14 @@ impl fmt::Display for CommandAssignmentRejection {
             }
             Self::NoLegalSuperior => f.write_str("No live national HQ can command this echelon"),
             Self::CountryAuthorityRequired => f.write_str("The owning country must issue this command"),
+            Self::InvalidTransferSelection => f.write_str("Select separate commands without their subordinates"),
+            Self::SameSuperior => f.write_str("A selected formation already reports here"),
+            Self::OrganicSuperior(id) => write!(f, "Organic parent {id} remains in place. Choose another operational superior"),
+            Self::TimedAssignment(id) => write!(f, "Wait for the temporary assignment of formation {id} to end"),
+            Self::OperationalConflict(id) => write!(f, "Release the operation or reserve involving formation {id} first"),
+            Self::FrontLineConflict(id) => write!(f, "Remove the affected frontline for formation {id} first"),
+            Self::RelocationConflict(id) => write!(f, "Cancel the relocation of formation {id} first"),
+            Self::BattleGroupLoan(id) => write!(f, "Return formation {id} through its battle group first"),
         }
     }
 }
@@ -288,6 +304,10 @@ pub enum CommandAssignmentResult {
         keep: bool,
     },
     Rejected(CommandAssignmentRejection),
+    Transferred {
+        formations: Vec<FormationId>,
+        parent: Option<FormationId>,
+    },
 }
 
 /// Authority lives in this sidecar; indexes are disposable and rebuilt on load.

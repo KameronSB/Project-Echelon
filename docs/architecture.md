@@ -79,6 +79,24 @@ physical-unit gestures and Corps/Army workflows retain their meanings.
 
 [Command-input compatibility and compact counter access](command-input-compatibility-v1.md) supplies the current modifier contract and shared-hex layout. Completed gestures retain stable targets and modifiers; physical HQ selection stays separate from formation selection. Explicit Corps/Army actions resolve selected HQs through an app-only intent adapter and the existing authoritative commands. Compact faction/hex blocks and an anchored access list reuse cached membership; screen overlaps remain distinct local presences. The available history contains no Ctrl-right attachment command; that gesture is guarded from issuing terrain orders pending recovery of its contract.
 
+[Command Organisation and Operational Command UX V1](northern-italy-free-play.md#command-organisation)
+uses the controlled country's indexed independent roots, the effective OOB and
+stable client selection for the roster, expanded hierarchy and commander shelf.
+The shelf caches effective paths and membership by country, visibility and OOB
+revisions. Its paging and the dock's review, filters and drag state are local.
+The same HudLayout rectangles govern drawing and pointer capture.
+
+The hierarchy adapter resolves explicit formations and physical HQs. Lightweight
+source checks share admission with ech_sim. On explicit review, the simulation
+runs the real structural transaction on an unpublished copy. Confirmation
+checks the proposed hierarchy, shortages and membership again before queueing.
+A transfer carries the original membership revision and stable formation IDs.
+Admission validates all sources, destination capacity, operation and loan
+ownership and the resulting OOB before publishing a replacement. A same-tick
+override has no historical interval. Older overrides end on the previous
+inclusive tick. Returning to an organic parent removes the override. No new
+persistent field or save format is required.
+
 Create Corps and Form Army have visible text buttons. Local browsing with retained
 selection shows a grouping-only toolbar, so inspection keeps explicit hierarchy
 actions available without turning local members into recipients. The adapter

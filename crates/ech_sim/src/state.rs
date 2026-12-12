@@ -35,6 +35,7 @@ use std::{
 
 mod frontage_topology;
 
+pub use command_hierarchy::{CommandCreationFailure, CommandCreationNode, CommandCreationPreview};
 use ech_core::{MicroHexCoord, MicroHexMap};
 
 use crate::frontline::{
@@ -1824,6 +1825,7 @@ impl GameState {
         if actor.is_none() && self.countries.explicit {
             match command {
                 GameCommand::AssignFormation { .. }
+                | GameCommand::TransferFormations { .. }
                 | GameCommand::KeepFormationIndependent { .. } => {
                     return CommandResult::CommandAssignment(
                         crate::CommandAssignmentResult::Rejected(
@@ -1876,6 +1878,17 @@ impl GameState {
             ));
         }
         match command {
+            GameCommand::TransferFormations {
+                issuing_faction,
+                formations,
+                parent,
+                expected_membership_revision,
+            } => CommandResult::CommandAssignment(self.transfer_formations(
+                *issuing_faction,
+                formations,
+                *parent,
+                *expected_membership_revision,
+            )),
             GameCommand::AssignFormation {
                 issuing_faction,
                 formation,
@@ -2229,34 +2242,41 @@ impl GameState {
         }
     }
 
-    fn create_corps(
-        &mut self,
+    /// Check canonical Corps membership without solving HQ placement. For one
+    /// valid source this returns TooFewFormations until a second is selected.
+    pub fn validate_corps_sources(
+        &self,
         issuing_faction: FactionId,
         submitted: &[FormationId],
-    ) -> CorpsCreationResult {
+    ) -> Result<Vec<FormationId>, CorpsCreationRejection> {
+        self.corps_sources(issuing_faction, submitted)
+            .map(|(sources, _)| sources)
+    }
+
+    fn corps_sources(
+        &self,
+        issuing_faction: FactionId,
+        submitted: &[FormationId],
+    ) -> Result<(Vec<FormationId>, Option<FormationId>), CorpsCreationRejection> {
         let mut submitted = submitted.to_vec();
         submitted.sort_unstable();
         submitted.dedup();
         let current_tick = self.clock.elapsed();
         for formation in submitted.iter().copied() {
             let Some(record) = self.oob.formation(formation) else {
-                return CorpsCreationResult::Rejected(CorpsCreationRejection::UnknownFormation(
-                    formation,
-                ));
+                return Err(CorpsCreationRejection::UnknownFormation(formation));
             };
             if record.faction() != issuing_faction {
-                return CorpsCreationResult::Rejected(CorpsCreationRejection::WrongFaction {
+                return Err(CorpsCreationRejection::WrongFaction {
                     formation,
                     issuing_faction,
                 });
             }
             if !record.is_active() {
-                return CorpsCreationResult::Rejected(CorpsCreationRejection::InactiveFormation(
-                    formation,
-                ));
+                return Err(CorpsCreationRejection::InactiveFormation(formation));
             }
             if !record.capabilities().is_independently_commandable() {
-                return CorpsCreationResult::Rejected(
+                return Err(
                     CorpsCreationRejection::FormationNotIndependentlyCommandable(formation),
                 );
             }
@@ -2267,18 +2287,16 @@ impl GameState {
                     | FormationKind::Regiment
                     | FormationKind::AdHocGroup
             ) {
-                return CorpsCreationResult::Rejected(
-                    CorpsCreationRejection::UnsupportedFormationKind {
-                        formation,
-                        kind: record.kind(),
-                    },
-                );
+                return Err(CorpsCreationRejection::UnsupportedFormationKind {
+                    formation,
+                    kind: record.kind(),
+                });
             }
             if let Some(parent) = self.oob.effective_parent(formation, current_tick)
                 && parent.kind() == FormationKind::ArmyCorps
                 && parent.is_runtime_created()
             {
-                return CorpsCreationResult::Rejected(
+                return Err(
                     CorpsCreationRejection::AlreadyDirectlyCommandedByRuntimeCorps {
                         formation,
                         corps: parent.id(),
@@ -2288,18 +2306,21 @@ impl GameState {
         }
 
         for &formation in &submitted {
-            if self.formation_has_operational_conflict(formation) {
-                return CorpsCreationResult::Rejected(CorpsCreationRejection::OperationalConflict(
-                    formation,
-                ));
+            if self.command_creation_conflict(formation) {
+                return Err(CorpsCreationRejection::OperationalConflict(formation));
             }
         }
 
         let direct_subordinates = self
             .oob
             .canonicalise_formation_selection(&submitted, self.clock.elapsed());
+        if let Some(formation) = self.future_command_source(&direct_subordinates) {
+            return Err(CorpsCreationRejection::FutureOperationalAssignment(
+                formation,
+            ));
+        }
         if direct_subordinates.len() < 2 {
-            return CorpsCreationResult::Rejected(CorpsCreationRejection::TooFewFormations {
+            return Err(CorpsCreationRejection::TooFewFormations {
                 minimum: 2,
                 actual: direct_subordinates.len(),
             });
@@ -2315,15 +2336,26 @@ impl GameState {
                 .map(FormationRecord::id)
         });
         let Some(administrative_parent) = administrative_parents.next() else {
-            return CorpsCreationResult::Rejected(
-                CorpsCreationRejection::NoCommonAdministrativeCommand,
-            );
+            return Err(CorpsCreationRejection::NoCommonAdministrativeCommand);
         };
         if administrative_parents.any(|candidate| candidate != administrative_parent) {
-            return CorpsCreationResult::Rejected(
-                CorpsCreationRejection::NoCommonAdministrativeCommand,
-            );
+            return Err(CorpsCreationRejection::NoCommonAdministrativeCommand);
         }
+
+        Ok((direct_subordinates, administrative_parent))
+    }
+
+    fn create_corps(
+        &mut self,
+        issuing_faction: FactionId,
+        submitted: &[FormationId],
+    ) -> CorpsCreationResult {
+        let current_tick = self.clock.elapsed();
+        let (direct_subordinates, administrative_parent) =
+            match self.corps_sources(issuing_faction, submitted) {
+                Ok(sources) => sources,
+                Err(reason) => return CorpsCreationResult::Rejected(reason),
+            };
 
         let subordinate_headquarters = direct_subordinates
             .iter()
@@ -2431,31 +2463,6 @@ impl GameState {
         };
 
         let selected = direct_subordinates.iter().copied().collect::<BTreeSet<_>>();
-        if self
-            .oob
-            .definition()
-            .operational_assignments
-            .iter()
-            .any(|assignment| {
-                selected.contains(&assignment.assignee) && assignment.effective_tick > current_tick
-            })
-        {
-            let formation = self
-                .oob
-                .definition()
-                .operational_assignments
-                .iter()
-                .filter(|assignment| {
-                    selected.contains(&assignment.assignee)
-                        && assignment.effective_tick > current_tick
-                })
-                .map(|assignment| assignment.assignee)
-                .min()
-                .unwrap_or(direct_subordinates[0]);
-            return CorpsCreationResult::Rejected(
-                CorpsCreationRejection::FutureOperationalAssignment(formation),
-            );
-        }
 
         let mut definition = self.oob.definition().clone();
         let mut retained_assignments = Vec::with_capacity(
@@ -2493,25 +2500,13 @@ impl GameState {
             });
         }
         definition.operational_assignments = retained_assignments;
-        let runtime_corps_ordinal = self
-            .oob
-            .formations()
-            .filter(|formation| {
-                formation.faction() == issuing_faction
-                    && formation.kind() == FormationKind::ArmyCorps
-                    && formation.is_runtime_created()
-            })
-            .count()
-            .saturating_add(1);
+        let label = self.next_command_name(issuing_faction, FormationKind::ArmyCorps);
         definition.formations.push(
             FormationRecord::new(
                 corps_id,
                 FormationKind::ArmyCorps,
                 issuing_faction,
-                format!(
-                    "{} Corps {runtime_corps_ordinal}",
-                    issuing_faction.technical_label()
-                ),
+                label.clone(),
                 administrative_parent,
                 display_slot,
                 None,
@@ -2525,10 +2520,7 @@ impl GameState {
         let headquarters = Unit::new_with_role(
             headquarters_unit,
             issuing_faction,
-            format!(
-                "{} Corps {runtime_corps_ordinal} HQ",
-                issuing_faction.technical_label()
-            ),
+            format!("{label} HQ"),
             headquarters_position,
             MovementProfile::ProvisionalGround,
             UnitRole::Headquarters,
@@ -2557,6 +2549,10 @@ impl GameState {
             self.oob.operational_revision_at(current_tick);
         self.mark_all_front_lines_pending(FrontLineReconcileRequest::membership());
 
+        // Publish the new Corps and its effective staffing before a paused
+        // inspector or save can observe the changed membership.
+        self.refresh_command_graph();
+        self.refresh_operational_summaries();
         self.refresh_personnel_command_indexes();
         CorpsCreationResult::Created {
             corps_id,

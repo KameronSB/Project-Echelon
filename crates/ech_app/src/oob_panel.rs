@@ -294,6 +294,7 @@ fn setup(mut commands: Commands, theme: Res<OperationalUiTheme>, mut fonts: ResM
                 ] {
                     spawn_text(panel, widget, &font, &theme);
                 }
+                crate::personnel_ui::spawn_organisation_entry(panel, &theme);
                 for slot in 0..MAX_ROWS {
                     panel
                         .spawn((
@@ -379,7 +380,7 @@ fn spawn_text(
 fn control_rect(widget: Widget, l: Layout) -> (f32, f32, f32, f32) {
     let w = l.width;
     match widget {
-        Widget::Title => (8.0, 5.0, w - 58.0, 30.0),
+        Widget::Title => (8.0, 5.0, w - 150.0, 30.0),
         Widget::Hide => (w - 46.0, 5.0, 38.0, 28.0),
         Widget::Scope => (8.0, 40.0, w - 84.0, 26.0),
         Widget::Narrow => (w - 70.0, 40.0, 28.0, 26.0),

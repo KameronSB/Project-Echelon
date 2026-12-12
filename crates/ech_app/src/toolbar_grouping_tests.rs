@@ -10,6 +10,7 @@ fn local_browse_and_close_retain_usable_grouping_actions_and_exact_admitted_sour
         units::micro_stacks::{MicroCounterRegions, MicroStackCache},
     };
     let mut app = hierarchy_toolbar_app(simulation());
+    app.world_mut().remove_resource::<crate::hud::HudLayout>();
     let before = app.world().resource::<SimulationResource>().state().clone();
     let mut macros = MacroUnitCache::default();
     macros.refresh(
@@ -142,12 +143,15 @@ fn local_browse_and_close_retain_usable_grouping_actions_and_exact_admitted_sour
         .unwrap();
     assert!(instruction.contains("1 units (1 HQ), 2 formations"));
     assert!(instruction.contains("commands use selected sources"));
+    app.init_resource::<crate::hud::HudLayout>();
     interact_icon(&mut app, ToolbarAction::CreateCorps, Interaction::Pressed);
     assert_eq!(
         app.world().resource::<SimulationResource>().state(),
         &before,
         "only command admission mutates authority"
     );
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+    crate::personnel_ui::confirm_review(app.world_mut());
     app.update();
     let Some(CommandResult::CorpsCreation(ech_sim::CorpsCreationResult::Created {
         corps_id,
@@ -171,6 +175,7 @@ fn local_browse_and_close_retain_usable_grouping_actions_and_exact_admitted_sour
 #[test]
 fn local_browse_without_sources_hides_grouping_and_invalid_sources_show_actionable_feedback() {
     let mut app = hierarchy_toolbar_app(simulation());
+    app.world_mut().remove_resource::<crate::hud::HudLayout>();
     let before = app.world().resource::<SimulationResource>().state().clone();
     app.add_systems(Update, derive_toolbar_state.before(update_toolbar_nodes));
     app.world_mut()
@@ -228,6 +233,7 @@ fn local_browse_without_sources_hides_grouping_and_invalid_sources_show_actionab
 #[test]
 fn hierarchy_text_buttons_and_visible_selection_rows_fit_shared_geometry() {
     let mut app = hierarchy_toolbar_app(simulation());
+    app.world_mut().remove_resource::<crate::hud::HudLayout>();
     select_hierarchy_hqs(&mut app, &[1090, 1190]);
     for action in [ToolbarAction::CreateCorps, ToolbarAction::FormArmy] {
         let entity = icon_button(&mut app, action);

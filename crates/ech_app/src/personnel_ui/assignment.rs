@@ -56,8 +56,12 @@ pub(super) struct AssignmentRosterStamp {
     chosen: Option<FormationId>,
 }
 
-pub(super) fn setup(commands: &mut Commands, theme: &OperationalUiTheme) {
-    commands
+pub(super) fn setup(
+    commands: &mut Commands,
+    theme: &OperationalUiTheme,
+    font: Option<Handle<Font>>,
+) {
+    let panel = commands
         .spawn((
             Name::new("Independent Commands"),
             HudPanel::Assignment,
@@ -76,81 +80,111 @@ pub(super) fn setup(commands: &mut Commands, theme: &OperationalUiTheme) {
             BackgroundColor(theme.panel_background),
             GlobalZIndex(30),
         ))
-        .with_children(|body| {
-            text(body, "INDEPENDENT COMMANDS", theme);
-            super::label(body, LabelKind::Feedback, theme);
-            controls(
-                body,
-                theme,
-                &[
-                    (Action::Echelon, "Echelon"),
-                    (Action::Status, "Status"),
-                    (Action::Search, "Search"),
-                ],
-            );
-            super::label(body, LabelKind::Search, theme);
-            super::label(body, LabelKind::Page, theme);
-            controls(
-                body,
-                theme,
-                &[(Action::Previous, "Previous"), (Action::Next, "Next")],
-            );
-            super::label(body, LabelKind::Marked, theme);
-            button(body, Action::UseMarked, "Use marked commands", theme);
-            super::label(body, LabelKind::ParentPage, theme);
-            for slot in 0..PAGE_SIZE {
-                body.spawn((
-                    ParentRow(slot),
-                    Button,
-                    Action::Parent(slot),
-                    UiButtonEnabled(false),
-                    Node {
-                        padding: UiRect::all(px(5.)),
-                        flex_shrink: 0.,
-                        ..default()
-                    },
-                    BackgroundColor(theme.button_normal),
-                ))
-                .with_children(|row| super::label(row, LabelKind::Parent(slot), theme));
+        .with_children(|body| manager::setup(body, theme))
+        .id();
+    // Match the OOB's bundled typeface, including accents in officer names.
+    if let Some(font) = font {
+        commands.queue(move |world: &mut World| {
+            let mut pending = vec![panel];
+            while let Some(id) = pending.pop() {
+                if let Some(children) = world.get::<Children>(id) {
+                    pending.extend(children.iter());
+                }
+                if let Some(mut style) = world.get_mut::<TextFont>(id) {
+                    style.font = font.clone().into();
+                }
             }
-            controls(
-                body,
-                theme,
-                &[
-                    (Action::ParentPrevious, "Previous superiors"),
-                    (Action::ParentNext, "Next superiors"),
-                    (Action::Keep, "Keep independent"),
-                    (Action::CancelParent, "Close choices"),
-                ],
-            );
-            for slot in 0..PAGE_SIZE {
-                body.spawn((
-                    Row(slot),
-                    Node {
-                        flex_direction: FlexDirection::Column,
-                        row_gap: px(3.),
-                        padding: UiRect::all(px(5.)),
-                        flex_shrink: 0.,
-                        ..default()
-                    },
-                    BackgroundColor(theme.row_alternate),
-                ))
-                .with_children(|row| {
-                    super::label(row, LabelKind::Row(slot), theme);
-                    controls(
-                        row,
-                        theme,
-                        &[
-                            (Action::Inspect(slot), "Select"),
-                            (Action::Locate(slot), "Locate"),
-                            (Action::Choose(slot), "Manage"),
-                            (Action::Mark(slot), "Mark"),
-                        ],
-                    );
-                });
-            }
-            button(body, Action::Back, "Back to organisation", theme);
         });
+    }
+}
+
+pub(super) fn setup_roots(body: &mut ChildSpawnerCommands, theme: &OperationalUiTheme) {
+    body.spawn(Node {
+        flex_shrink: 0.,
+        ..default()
+    })
+    .with_children(|row| {
+        manager::pick(
+            row,
+            manager::Source::Detach,
+            LabelKind::Manage(manager::Caption::Drop),
+            theme,
+        )
+    });
+    controls(
+        body,
+        theme,
+        &[
+            (Action::Echelon, "Echelon"),
+            (Action::Status, "Status"),
+            (Action::Previous, "Previous"),
+            (Action::Next, "Next"),
+        ],
+    );
+    super::label(body, LabelKind::Page, theme);
+    super::label(body, LabelKind::ParentPage, theme);
+    for slot in 0..PAGE_SIZE {
+        body.spawn((
+            ParentRow(slot),
+            Button,
+            Action::Parent(slot),
+            UiButtonEnabled(false),
+            Node {
+                padding: UiRect::all(px(5.)),
+                flex_shrink: 0.,
+                ..default()
+            },
+            BackgroundColor(theme.button_normal),
+        ))
+        .with_children(|row| super::label(row, LabelKind::Parent(slot), theme));
+    }
+    controls(
+        body,
+        theme,
+        &[
+            (Action::ParentPrevious, "Previous superiors"),
+            (Action::ParentNext, "Next superiors"),
+            (Action::Keep, "Keep independent"),
+            (Action::CancelParent, "Close choices"),
+        ],
+    );
+    for slot in 0..PAGE_SIZE {
+        body.spawn((
+            Row(slot),
+            Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: px(3.),
+                padding: UiRect::all(px(5.)),
+                flex_shrink: 0.,
+                ..default()
+            },
+            BackgroundColor(theme.row_alternate),
+        ))
+        .with_children(|row| {
+            row.spawn(Node {
+                flex_shrink: 0.,
+                ..default()
+            })
+            .with_children(|line| {
+                manager::pick(
+                    line,
+                    manager::Source::Independent(slot),
+                    LabelKind::Row(slot),
+                    theme,
+                )
+            });
+            controls(
+                row,
+                theme,
+                &[
+                    (Action::Inspect(slot), "Inspect"),
+                    (Action::Locate(slot), "Locate"),
+                    (Action::Choose(slot), "Manage"),
+                    (Action::Mark(slot), "Mark"),
+                ],
+            );
+        });
+    }
 }
 
 pub(super) fn candidate(ui: &PersonnelUi, slot: usize) -> Option<FormationId> {
@@ -239,12 +273,7 @@ pub(super) fn refresh(
             .is_some_and(|_| state.can_keep_independent(owner, *id))
     });
     let parents = chosen.map_or_else(Vec::new, |id| state.country_command_parents(owner, id));
-    let marks: BTreeSet<_> = ui
-        .marked
-        .iter()
-        .copied()
-        .filter(|id| row_for(roots, *id).is_some())
-        .collect();
+
     let mut ui = world.resource_mut::<PersonnelUi>();
     ui.stamp = Some(AssignmentRosterStamp {
         owner,
@@ -255,7 +284,7 @@ pub(super) fn refresh(
         chosen,
     });
     ui.chosen = chosen;
-    ui.marked = marks;
+    ui.manager.selection = None;
     ui.echelons = kinds.into_iter().collect();
     ui.ready = ready;
     ui.blocked = blocked;
@@ -333,38 +362,44 @@ pub(super) fn locate(world: &mut World, id: FormationId) {
 
 /// Transfer explicit stable sources to the existing Create Corps / Form Army workflow.
 pub(super) fn use_marked(world: &mut World) {
-    let marks = world.resource::<PersonnelUi>().marked.clone();
-    let simulation = world.resource::<SimulationResource>();
-    let state = simulation.state();
-    let Some(owner) = simulation.strategic_country() else {
-        return;
-    };
-    let roots = state.independent_commands(owner);
-    let mut selected = world.resource::<FormationSelection>().clone();
-    selected.clear();
-    for id in marks {
-        if row_for(roots, id).is_none()
-            || !selected.toggle_corps_candidate(id, state.oob(), state.clock().elapsed())
-        {
-            world.resource_mut::<PersonnelUi>().feedback =
-                "A marked command changed. Review the current list.".into();
-            return;
-        }
-    }
-    if selected.is_empty() {
+    let count = world.resource::<FormationSelection>().iter().len();
+    if count == 0 {
         return;
     }
-    *world.resource_mut::<FormationSelection>() = selected;
     let mut units = world.resource_mut::<MapSelection>();
     units.clear_units();
     units.set_selected(None);
     world.resource_mut::<InspectorState>().focus_formation();
     world
         .resource_mut::<crate::toolbar::ToolbarState>()
-        .activate(crate::toolbar::ToolbarContext::GroupingSelection);
+        .activate(if count > 1 {
+            crate::toolbar::ToolbarContext::GroupingSelection
+        } else {
+            crate::toolbar::ToolbarContext::FormationSelection
+        });
     world
         .resource_mut::<HudLayout>()
         .open_details(HudDetails::Selection);
+}
+
+/// Structural candidates come from the indexed notification. The visible
+/// rows must also check live operation and temporary-assignment ownership.
+fn blocker(
+    state: &ech_sim::GameState,
+    owner: CountryId,
+    row: &ech_sim::IndependentCommandRow,
+) -> Option<ech_sim::CommandAssignmentRejection> {
+    if let Some(reason) = row.blocked.clone() {
+        return Some(reason);
+    }
+    let mut last = ech_sim::CommandAssignmentRejection::NoLegalSuperior;
+    for parent in state.country_command_parents(owner, row.formation) {
+        match state.preview_command_transfer(owner, &[row.formation], Some(parent)) {
+            Ok(_) => return None,
+            Err(reason) => last = reason,
+        }
+    }
+    Some(last)
 }
 
 pub(super) fn label(
@@ -398,17 +433,13 @@ pub(super) fn label(
         LabelKind::Search if !ui.search.is_empty() => format!("Search: {}", ui.search),
         LabelKind::Search => String::new(),
         LabelKind::Page => format!(
-            "{} available  /  {} blocked\n{} matching  |  Page {} of {}",
+            "Superior HQs found for {}  |  {} without a match\n{} matching  |  Page {} of {}",
             ui.ready,
             ui.blocked,
             ui.candidates.len(),
             ui.page + 1,
             ui.candidates.len().div_ceil(PAGE_SIZE).max(1)
         ),
-        LabelKind::Marked if !ui.marked.is_empty() => {
-            format!("{} marked for Create Corps / Form Army", ui.marked.len())
-        }
-        LabelKind::Marked => String::new(),
         LabelKind::Row(slot) => {
             let Some(id) = candidate(ui, slot) else {
                 return String::new();
@@ -420,23 +451,28 @@ pub(super) fn label(
                 return String::new();
             };
             let mark = crate::units::formation_echelon_marker(record.kind()).unwrap_or("Grp");
-            let status = root.blocked.as_ref().map_or_else(
+            let status = blocker(state, owner, root).map_or_else(
                 || "Available for assignment".to_owned(),
-                |reason| format!("Blocked: {reason}"),
+                |reason| format!("Assignment blocked · {reason}"),
             );
             let count = match root.battalions {
                 1 => "1 Battalion".into(),
                 n => format!("{n} Battalions"),
             };
-            let marked = if ui.marked.contains(&id) {
-                "  |  Marked"
-            } else {
-                ""
-            };
+            let commander = state.commander_for_formation(id).map_or_else(
+                || "Vacant".to_owned(),
+                |o| format!("{} {}", o.rank.label(), o.name),
+            );
+            let children = state
+                .oob()
+                .effective_children(id, state.clock().elapsed())
+                .len();
+            let units = state.effective_operational_manoeuvre_battalion_ids(id);
+            let summary = formation_summary(state, id, &units);
+            let status = manager::destination(ui, state, owner, Some(id)).unwrap_or(status);
             format!(
-                "{mark}   {}{marked}\n{}  |  {count}\n{status}",
-                name(id),
-                record.kind().technical_label()
+                "{mark}    {}    |    {commander}\n{children} direct  ·  {count}  ·  {summary}\n{status}",
+                name(id)
             )
         }
         LabelKind::ParentPage => ui.chosen.map_or_else(String::new, |id| {
@@ -447,7 +483,7 @@ pub(super) fn label(
                 );
             }
             format!(
-                "Assign {}\n{} legal superiors  |  Page {} of {}",
+                "Assign {}\n{} possible superiors  |  Page {} of {}",
                 name(id),
                 ui.parents.len(),
                 ui.parent_page + 1,
@@ -457,7 +493,13 @@ pub(super) fn label(
         LabelKind::Parent(slot) => ui
             .parents
             .get(ui.parent_page * PAGE_SIZE + slot)
-            .map_or_else(String::new, |id| format!("Assign to {}", name(*id))),
+            .zip(ui.chosen)
+            .map_or_else(String::new, |(id, child)| {
+                match state.preview_command_transfer(owner, &[child], Some(*id)) {
+                    Ok(_) => format!("Assign to {}", name(*id)),
+                    Err(why) => format!("{}  |  {why}", name(*id)),
+                }
+            }),
         _ => String::new(),
     }
 }
@@ -472,6 +514,7 @@ pub(super) struct PageActions {
     pub(super) has_echelons: bool,
     pub(super) has_marks: bool,
     pub(super) assignable: [bool; PAGE_SIZE],
+    pub(super) destinations: [bool; PAGE_SIZE],
     pub(super) locatable: [bool; PAGE_SIZE],
     pub(super) can_group: [bool; PAGE_SIZE],
 }
@@ -487,6 +530,15 @@ impl PageActions {
             has_echelons: !ui.echelons.is_empty() || ui.filter.echelon.is_some(),
             has_marks: !ui.marked.is_empty(),
             assignable: [false; PAGE_SIZE],
+            destinations: std::array::from_fn(|slot| {
+                ui.chosen
+                    .zip(ui.parents.get(ui.parent_page * PAGE_SIZE + slot))
+                    .is_some_and(|(id, parent)| {
+                        state
+                            .preview_command_transfer(owner, &[id], Some(*parent))
+                            .is_ok()
+                    })
+            }),
             locatable: [false; PAGE_SIZE],
             can_group: [false; PAGE_SIZE],
         };
@@ -501,7 +553,7 @@ impl PageActions {
                 continue;
             };
             actions.assignable[slot] =
-                row.blocked.is_none() || state.can_keep_independent(owner, id);
+                state.can_keep_independent(owner, id) || blocker(state, owner, row).is_none();
             actions.locatable[slot] =
                 row.battalions > 0 || own_physical_unit(state, record).is_some();
             actions.can_group[slot] = crate::operational_ui::formation_is_command_candidate(record);
@@ -539,6 +591,7 @@ pub(super) fn scroll_with_keyboard(
 }
 
 pub(super) fn style_buttons(
+    simulation: Res<SimulationResource>,
     ui: Res<PersonnelUi>,
     theme: Res<OperationalUiTheme>,
     mut buttons: Query<(
@@ -550,6 +603,16 @@ pub(super) fn style_buttons(
 ) {
     for (action, interaction, enabled, mut color) in &mut buttons {
         if ui.is_changed() || interaction.is_changed() || enabled.is_changed() {
+            if let Action::Manage(manager::Control::Pick(source)) = *action {
+                color.set_if_neq(BackgroundColor(manager::row_color(
+                    &ui,
+                    &simulation,
+                    source,
+                    &theme,
+                    *interaction,
+                )));
+                continue;
+            }
             let selected = match *action {
                 Action::Choose(slot) => ui.chosen.is_some() && candidate(&ui, slot) == ui.chosen,
                 Action::Mark(slot) => {

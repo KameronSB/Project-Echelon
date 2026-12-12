@@ -1,0 +1,1110 @@
+//! Stable command selections and a paged view of the effective hierarchy.
+//! Only explicit review actions prepare commands. Rows never change authority.
+use super::*;
+use crate::hierarchy_input::{self, HierarchyAction};
+use bevy::{ui::CalculatedClip, window::PrimaryWindow};
+use ech_sim::GameState;
+
+const TREE_PAGE: usize = 8;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Source {
+    Independent(usize),
+    Tree(usize),
+    Detach,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Control {
+    Open,
+    Expand,
+    Compact,
+    All,
+    Create(HierarchyAction),
+    Assign,
+    CancelAssign,
+    Pick(Source),
+    Branch(usize),
+    Earlier,
+    Later,
+    Inspect,
+    Locate,
+    Confirm,
+    Cancel,
+}
+
+#[derive(Component, Clone, Copy)]
+enum Pane {
+    Main,
+    Tree,
+    Branch(usize),
+    Review,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Caption {
+    Selection,
+    Reason,
+    Review,
+    Position,
+    Entry(usize),
+    Branch(usize),
+    Drop,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct Press {
+    origin: IVec2,
+    id: FormationId,
+    source: Source,
+    ctrl: bool,
+    shift: bool,
+    revision: u64,
+    dragging: bool,
+    selected: Vec<FormationId>,
+}
+
+#[derive(Debug, Default, Eq, PartialEq)]
+pub(super) struct Manager {
+    pub(super) expanded: bool,
+    pub(super) intent: Option<HierarchyAction>,
+    pub(super) press: Option<Press>,
+    pub(super) review: Option<review::Review>,
+    pub(super) assigning: bool,
+    pub(super) anchor: Option<FormationId>,
+    pub(super) branches: BTreeSet<FormationId>,
+    pub(super) page: usize,
+    pub(super) tree: Vec<(FormationId, usize, bool)>,
+    pub(super) stamp: Option<(CountryId, u64, u64, String)>,
+    pub(super) selection: Option<u64>,
+}
+
+pub(crate) fn wide_organisation(world: &World) -> bool {
+    world
+        .get_resource::<PersonnelUi>()
+        .is_some_and(|ui| ui.manager.expanded || ui.manager.review.is_some())
+}
+
+pub(crate) fn spawn_organisation_entry(
+    panel: &mut ChildSpawnerCommands,
+    theme: &OperationalUiTheme,
+) {
+    panel
+        .spawn((
+            Button,
+            Action::Manage(Control::Open),
+            UiButtonEnabled(true),
+            Node {
+                position_type: PositionType::Absolute,
+                top: px(5.),
+                right: px(50.),
+                width: px(90.),
+                height: px(28.),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            BackgroundColor(theme.button_normal),
+        ))
+        .with_children(|p| {
+            p.spawn((
+                Text::new("Organise"),
+                TextFont {
+                    font_size: FontSize::Px(13.),
+                    ..default()
+                },
+                TextColor(theme.text),
+            ));
+        });
+}
+
+fn column() -> Node {
+    Node {
+        flex_direction: FlexDirection::Column,
+        row_gap: px(4.),
+        flex_shrink: 0.,
+        ..default()
+    }
+}
+
+fn caption(body: &mut ChildSpawnerCommands, key: Caption, theme: &OperationalUiTheme) {
+    label(body, LabelKind::Manage(key), theme);
+}
+
+fn title(body: &mut ChildSpawnerCommands, title: &str, theme: &OperationalUiTheme) {
+    body.spawn((
+        Text::new(title),
+        TextFont {
+            font_size: FontSize::Px(14.),
+            ..default()
+        },
+        TextColor(theme.accent),
+        Node {
+            flex_shrink: 0.,
+            padding: UiRect::axes(px(5.), px(3.)),
+            ..default()
+        },
+        BackgroundColor(theme.title_background),
+    ));
+}
+
+pub(super) fn pick(
+    body: &mut ChildSpawnerCommands,
+    key: Source,
+    caption: LabelKind,
+    theme: &OperationalUiTheme,
+) {
+    body.spawn((
+        Button,
+        Action::Manage(Control::Pick(key)),
+        UiButtonEnabled(true),
+        Node {
+            flex_grow: 1.,
+            min_width: px(0.),
+            flex_basis: px(0.),
+            min_height: px(28.),
+            padding: UiRect::all(px(5.)),
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        BackgroundColor(theme.button_normal),
+    ))
+    .with_children(|p| label(p, caption, theme));
+}
+
+#[derive(Component)]
+pub(super) struct DropHint;
+
+pub(super) fn spawn_hint(commands: &mut Commands, theme: &OperationalUiTheme) {
+    commands.spawn((
+        DropHint,
+        Text::default(),
+        TextFont {
+            font_size: FontSize::Px(13.),
+            ..default()
+        },
+        TextColor(theme.text),
+        BackgroundColor(theme.tooltip_background),
+        GlobalZIndex(55),
+        Visibility::Hidden,
+        bevy::ui::FocusPolicy::Pass,
+        Node {
+            position_type: PositionType::Absolute,
+            width: px(310.),
+            padding: UiRect::all(px(8.)),
+            ..default()
+        },
+    ));
+}
+
+/// Render the reason without moving the row under the pointer.
+pub(super) fn hint(world: &mut World) {
+    let display = dragging(world.resource()).is_some()
+        && world.resource::<HudLayout>().visible(HudPanel::Assignment);
+    let point = if display { cursor(world) } else { None };
+    let Some(point) = point else {
+        for mut v in world
+            .query_filtered::<&mut Visibility, With<DropHint>>()
+            .iter_mut(world)
+        {
+            v.set_if_neq(Visibility::Hidden);
+        }
+        return;
+    };
+    let hit = hit(world, point);
+    let Ok(window) = world
+        .query_filtered::<&Window, With<PrimaryWindow>>()
+        .single(world)
+    else {
+        return;
+    };
+    let scale = world.resource::<bevy::ui::UiScale>().0 * window.scale_factor();
+    let pos = point / scale;
+    let max = Vec2::new(
+        window.physical_width() as f32,
+        window.physical_height() as f32,
+    ) / scale;
+    let ui = world.resource::<PersonnelUi>();
+    let sim = world.resource::<SimulationResource>();
+    let Some(owner) = sim.strategic_country() else {
+        return;
+    };
+    let Some(press) = dragging(ui) else { return };
+    let details = if let Some(source) = hit {
+        let parent = id_for(ui, source);
+        let destination = parent
+            .and_then(|id| sim.state().oob().formation(id))
+            .map_or("Independent", |f| f.technical_label());
+        match target(sim.state(), owner, &press.selected, parent) {
+            Ok(_) => format!("Release to review  >  {destination}"),
+            Err(reason) => format!("Unavailable - {reason}"),
+        }
+    } else {
+        "Drag onto a command or Independent. Release outside to cancel.".into()
+    };
+    for (mut node, mut v, mut text) in world
+        .query_filtered::<(&mut Node, &mut Visibility, &mut Text), With<DropHint>>()
+        .iter_mut(world)
+    {
+        node.left = px((pos.x + 14.).min(max.x - 318.).max(0.));
+        node.top = px(if pos.y > max.y - 100. {
+            pos.y - 90.
+        } else {
+            pos.y + 18.
+        });
+        v.set_if_neq(Visibility::Visible);
+        text.0.clone_from(&details);
+    }
+}
+
+pub(super) fn setup(body: &mut ChildSpawnerCommands, theme: &OperationalUiTheme) {
+    use Action::Manage as M;
+    use Control::*;
+    label(body, LabelKind::Feedback, theme);
+    body.spawn((
+        Pane::Review,
+        Node {
+            padding: UiRect::all(px(12.)),
+            row_gap: px(10.),
+            ..column()
+        },
+        BackgroundColor(theme.row_alternate),
+    ))
+    .with_children(|review| {
+        title(review, "REVIEW COMMAND", theme);
+        controls(
+            review,
+            theme,
+            &[(M(Confirm), "Confirm"), (M(Cancel), "Cancel")],
+        );
+        caption(review, Caption::Review, theme);
+    });
+    body.spawn((Pane::Main, column())).with_children(|main| {
+        title(main, "COMMAND ORGANISATION", theme);
+        controls(
+            main,
+            theme,
+            &[
+                (M(Expand), "Show hierarchy"),
+                (M(Compact), "Compact"),
+                (Action::Search, "Search"),
+                (Action::Back, "Back to OOB"),
+            ],
+        );
+        label(main, LabelKind::Search, theme);
+        caption(main, Caption::Selection, theme);
+        controls(
+            main,
+            theme,
+            &[
+                (M(All), "Select all eligible"),
+                (M(Create(HierarchyAction::CreateCorps)), "Create Corps"),
+                (M(Create(HierarchyAction::FormArmy)), "Form Army"),
+                (M(Assign), "Assign to…"),
+                (M(CancelAssign), "Cancel assignment"),
+                (M(Inspect), "Inspect"),
+                (M(Locate), "Locate"),
+                (Action::UseMarked, "Orders"),
+            ],
+        );
+        caption(main, Caption::Reason, theme);
+        main.spawn(Node {
+            column_gap: px(8.),
+            flex_shrink: 0.,
+            align_items: AlignItems::FlexStart,
+            ..default()
+        })
+        .with_children(|columns| {
+            columns
+                .spawn(Node {
+                    flex_basis: px(0.),
+                    flex_grow: 1.,
+                    min_width: px(0.),
+                    ..column()
+                })
+                .with_children(|left| assignment::setup_roots(left, theme));
+            columns
+                .spawn((
+                    Pane::Tree,
+                    Node {
+                        flex_basis: px(0.),
+                        flex_grow: 1.,
+                        min_width: px(0.),
+                        ..column()
+                    },
+                ))
+                .with_children(|tree| {
+                    title(tree, "OPERATIONAL HIERARCHY", theme);
+                    caption(tree, Caption::Position, theme);
+                    controls(tree, theme, &[(M(Earlier), "Previous"), (M(Later), "Next")]);
+                    for slot in 0..TREE_PAGE {
+                        tree.spawn((
+                            Pane::Branch(slot),
+                            Node {
+                                column_gap: px(3.),
+                                flex_shrink: 0.,
+                                ..default()
+                            },
+                        ))
+                        .with_children(|row| {
+                            row.spawn((
+                                Button,
+                                M(Branch(slot)),
+                                UiButtonEnabled(false),
+                                Node {
+                                    width: px(30.),
+                                    padding: UiRect::left(px(8.)),
+                                    align_items: AlignItems::Center,
+                                    ..default()
+                                },
+                                BackgroundColor(theme.button_normal),
+                            ))
+                            .with_children(|p| caption(p, Caption::Branch(slot), theme));
+                            pick(
+                                row,
+                                Source::Tree(slot),
+                                LabelKind::Manage(Caption::Entry(slot)),
+                                theme,
+                            );
+                        });
+                    }
+                });
+        });
+    });
+}
+
+pub(super) fn scroll_top(world: &mut World) {
+    for (role, mut pos) in world
+        .query::<(&HudPanel, &mut ScrollPosition)>()
+        .iter_mut(world)
+    {
+        if *role == HudPanel::Assignment {
+            pos.y = 0.;
+        }
+    }
+}
+
+fn tree_entry(ui: &PersonnelUi, slot: usize) -> Option<(FormationId, usize, bool)> {
+    ui.manager
+        .tree
+        .get(ui.manager.page * TREE_PAGE + slot)
+        .copied()
+}
+
+fn id_for(ui: &PersonnelUi, source: Source) -> Option<FormationId> {
+    match source {
+        Source::Independent(slot) => assignment::candidate(ui, slot),
+        Source::Tree(slot) => tree_entry(ui, slot).map(|e| e.0),
+        Source::Detach => None,
+    }
+}
+
+pub(super) fn refresh(world: &mut World, owner: CountryId) {
+    let sim = world.resource::<SimulationResource>();
+    let state = sim.state();
+    let ui = world.resource::<PersonnelUi>();
+    let selected = world.resource::<FormationSelection>();
+    let sync = ui.manager.selection != Some(selected.revision());
+    let stamp = (
+        owner,
+        state.oob_structure_revision(),
+        state.operational_membership_revision(),
+        ui.search.clone(),
+    );
+    let rebuild = ui.manager.expanded && ui.manager.stamp.as_ref() != Some(&stamp);
+    if !sync && !rebuild {
+        return;
+    }
+    let selection = selected.revision();
+    let marks = selected
+        .iter()
+        .filter(|id| state.command_formation_country(*id) == Some(owner))
+        .collect();
+    let mut tree = Vec::new();
+    if rebuild {
+        let now = state.clock().elapsed();
+        let search = ui.search.to_lowercase();
+        let mut pending: Vec<_> = state
+            .oob()
+            .formations()
+            .filter(|r| {
+                r.is_active()
+                    && state.oob().effective_parent(r.id(), now).is_none()
+                    && state.command_formation_country(r.id()) == Some(owner)
+            })
+            .map(|r| (r.id(), 0))
+            .collect();
+        pending.sort_by_key(|(id, _)| std::cmp::Reverse(*id));
+        while let Some((id, depth)) = pending.pop() {
+            let Some(record) = state.oob().formation(id) else {
+                continue;
+            };
+            let children = state.oob().effective_children(id, now);
+            if search.is_empty() || record.technical_label().to_lowercase().contains(&search) {
+                tree.push((id, depth, !children.is_empty()));
+            }
+            if !search.is_empty() || ui.manager.branches.contains(&id) {
+                pending.extend(
+                    children
+                        .into_iter()
+                        .rev()
+                        .filter(|r| {
+                            r.is_active() && state.command_formation_country(r.id()) == Some(owner)
+                        })
+                        .map(|r| (r.id(), depth + 1)),
+                );
+            }
+        }
+    }
+    let mut ui = world.resource_mut::<PersonnelUi>();
+    if sync {
+        if ui.marked != marks {
+            ui.manager.assigning = false;
+            ui.manager.anchor = None;
+        }
+        ui.marked = marks;
+        ui.manager.selection = Some(selection);
+    }
+    if rebuild {
+        ui.manager.page = ui
+            .manager
+            .page
+            .min(tree.len().saturating_sub(1) / TREE_PAGE);
+        ui.manager.tree = tree;
+        ui.manager.stamp = Some(stamp);
+    }
+    ui.displayed = None;
+}
+
+pub(crate) fn formation_summary(
+    state: &GameState,
+    id: FormationId,
+    battalions: &[UnitId],
+) -> String {
+    let (mut strength, mut max_strength, mut org, mut max_org) = (0_u64, 0_u64, 0_u64, 0_u64);
+    for unit in battalions
+        .iter()
+        .filter_map(|id| state.unit(*id))
+        .filter(|u| u.is_on_map() && u.role() == ech_sim::UnitRole::Battalion)
+    {
+        strength += u64::from(unit.strength().value());
+        max_strength += u64::from(unit.maximum_strength().value());
+        org += u64::from(unit.organisation().value());
+        max_org += u64::from(unit.maximum_organisation().value());
+    }
+    let percent = |n: u64, max: u64| {
+        (n * 100)
+            .checked_div(max)
+            .map_or_else(|| "–".into(), |n| format!("{n}%"))
+    };
+    let mut s = format!(
+        "STR {}  ORG {}",
+        percent(strength, max_strength),
+        percent(org, max_org)
+    );
+    if state.formation_personnel_summary(id).is_some_and(|p| {
+        p.actual.regular < p.authorised.regular
+            || p.actual.ncos < p.authorised.ncos
+            || p.actual.officers < p.authorised.officers
+    }) {
+        s.push_str("  !P");
+    }
+    if battalions
+        .iter()
+        .copied()
+        .chain(state.oob().formation(id).and_then(|f| f.hq_unit()))
+        .any(|unit| {
+            state
+                .unit_supply_status(unit)
+                .is_some_and(|s| s.stock < s.capacity)
+        })
+    {
+        s.push_str("  !S");
+    }
+    s
+}
+
+fn eligible(state: &GameState, id: FormationId, intent: HierarchyAction) -> bool {
+    let Some(f) = state.oob().formation(id) else {
+        return false;
+    };
+    match intent {
+        HierarchyAction::FormArmy => state.validate_army_sources(f.faction(), &[id]).is_ok(),
+        HierarchyAction::CreateCorps => matches!(
+            state.validate_corps_sources(f.faction(), &[id]),
+            Ok(_) | Err(ech_sim::CorpsCreationRejection::TooFewFormations { .. })
+        ),
+    }
+}
+
+pub(super) fn selection_command(
+    world: &World,
+    action: HierarchyAction,
+) -> Result<GameCommand, String> {
+    let sim = world.resource::<SimulationResource>();
+    let ui = world.resource::<PersonnelUi>();
+    let sources = hierarchy_input::HierarchySources {
+        formations: ui.marked.iter().copied().collect(),
+        physical_units: Vec::new(),
+    };
+    hierarchy_input::resolve_sources(action, sim, &sources)
+}
+
+fn target(
+    state: &GameState,
+    owner: CountryId,
+    ids: &[FormationId],
+    parent: Option<FormationId>,
+) -> Result<GameCommand, String> {
+    state
+        .preview_command_transfer(owner, ids, parent)
+        .map_err(|r| r.to_string())
+}
+
+fn dragging(ui: &PersonnelUi) -> Option<&Press> {
+    ui.manager.press.as_ref().filter(|p| p.dragging)
+}
+
+fn transfer_sources(ui: &PersonnelUi) -> Option<Vec<FormationId>> {
+    if let Some(press) = dragging(ui) {
+        Some(press.selected.clone())
+    } else if ui.manager.assigning {
+        Some(ui.marked.iter().copied().collect())
+    } else {
+        None
+    }
+}
+
+pub(super) fn destination(
+    ui: &PersonnelUi,
+    state: &GameState,
+    owner: CountryId,
+    parent: Option<FormationId>,
+) -> Option<String> {
+    if dragging(ui).is_some() {
+        return None;
+    }
+    let ids = transfer_sources(ui)?;
+    Some(match target(state, owner, &ids, parent) {
+        Ok(_) => "Valid destination".into(),
+        Err(reason) => format!("Unavailable · {reason}"),
+    })
+}
+
+pub(super) fn describe(
+    key: Caption,
+    ui: &PersonnelUi,
+    state: &GameState,
+    owner: CountryId,
+) -> String {
+    let name = |id| {
+        state
+            .oob()
+            .formation(id)
+            .map_or("Independent", |f| f.technical_label())
+    };
+    match key {
+        Caption::Reason => String::new(),
+        Caption::Selection => {
+            if ui.manager.assigning
+                && let Some(ids) = transfer_sources(ui)
+            {
+                return format!(
+                    "Moving {} · choose a green destination or Independent. Esc cancels.",
+                    ids.len()
+                );
+            }
+            let intent = match ui.manager.intent {
+                Some(HierarchyAction::CreateCorps) => "Corps · select at least two lower commands",
+                _ => "Army · select one or more commands",
+            };
+            let focus = if ui.manager.intent.is_some() {
+                intent
+            } else {
+                "Click selects · Ctrl toggles · Shift selects a range"
+            };
+            format!(
+                "{focus}\n{} selected  |  !P staffing short  ·  !S low stock",
+                ui.marked.len()
+            )
+        }
+        Caption::Review => ui
+            .manager
+            .review
+            .as_ref()
+            .map_or_else(String::new, |r| r.description.clone()),
+        Caption::Position => format!(
+            "{} commands shown · Page {} / {}\nExpand with + or drag a command to its superior.",
+            ui.manager.tree.len(),
+            ui.manager.page + 1,
+            ui.manager.tree.len().div_ceil(TREE_PAGE).max(1)
+        ),
+        Caption::Drop => destination(ui, state, owner, None).map_or_else(
+            || "INDEPENDENT COMMANDS".into(),
+            |s| format!("Independent    |    {s}"),
+        ),
+        Caption::Branch(slot) => tree_entry(ui, slot).map_or_else(String::new, |(id, _, has)| {
+            if !has {
+                "·"
+            } else if ui.manager.branches.contains(&id) {
+                "−"
+            } else {
+                "+"
+            }
+            .into()
+        }),
+        Caption::Entry(slot) => {
+            let Some((id, depth, _)) = tree_entry(ui, slot) else {
+                return String::new();
+            };
+            let Some(record) = state.oob().formation(id) else {
+                return String::new();
+            };
+            let mark = crate::units::formation_echelon_marker(record.kind()).unwrap_or("Grp");
+            let op = state
+                .oob()
+                .effective_parent(id, state.clock().elapsed())
+                .map_or("Independent", |f| f.technical_label());
+            let organic = state
+                .oob()
+                .administrative_parent(id)
+                .map_or("None", |f| f.technical_label());
+            let details = destination(ui, state, owner, Some(id))
+                .unwrap_or_else(|| format!("Reports to {op}  ·  Organic {organic}"));
+            let retained = if state.formation_kept_independent(id) {
+                "  ·  Kept independent"
+            } else {
+                ""
+            };
+            format!(
+                "{}{}   {}{retained}\n{details}",
+                "    ".repeat(depth.min(6)),
+                mark,
+                name(id)
+            )
+        }
+    }
+}
+
+fn selected_ids(ui: &PersonnelUi, id: FormationId) -> Vec<FormationId> {
+    if ui.marked.contains(&id) {
+        ui.marked.iter().copied().collect()
+    } else {
+        vec![id]
+    }
+}
+
+fn select(world: &mut World, ids: &[FormationId], primary: Option<FormationId>) {
+    let state = world.resource::<SimulationResource>().state();
+    let canonical = state
+        .oob()
+        .canonicalise_formation_selection(ids, state.clock().elapsed());
+    // Reuse the map and shelf's cleanup of incompatible combat and line
+    // context. The range is local and never expands into physical orders.
+    let mut context =
+        bevy::ecs::system::SystemState::<crate::selection::SelectionContext>::new(world);
+    if let Ok(mut selection_context) = context.get_mut(world) {
+        selection_context.activate_hq_selection(false);
+    }
+    let mut selected = world.resource_mut::<FormationSelection>();
+    selected.replace_commands(&canonical, primary);
+    let revision = selected.revision();
+    let mut units = world.resource_mut::<MapSelection>();
+    units.clear_units();
+    units.set_selected(None);
+    world.resource_mut::<InspectorState>().focus_formation();
+    world
+        .resource_mut::<crate::toolbar::ToolbarState>()
+        .activate(match canonical.len() {
+            0 => crate::toolbar::ToolbarContext::Hidden,
+            1 => crate::toolbar::ToolbarContext::FormationSelection,
+            _ => crate::toolbar::ToolbarContext::GroupingSelection,
+        });
+    let mut ui = world.resource_mut::<PersonnelUi>();
+    ui.marked = canonical.into_iter().collect();
+    ui.manager.selection = Some(revision);
+    ui.displayed = None;
+    ui.feedback.clear();
+    ui.chosen = None;
+}
+
+pub(super) fn click_row(world: &mut World, source: Source, ctrl: bool, shift: bool) {
+    let ui = world.resource::<PersonnelUi>();
+    let id = id_for(ui, source);
+    if ui.manager.assigning {
+        if id.is_some() || source == Source::Detach {
+            transfer(world, &ui.marked.iter().copied().collect::<Vec<_>>(), id);
+        }
+        return;
+    }
+    let Some(id) = id else { return };
+    let mut ids = if ctrl {
+        ui.marked.clone()
+    } else {
+        BTreeSet::new()
+    };
+    let range = if shift && let Some(anchor) = ui.manager.anchor {
+        let rows: Vec<_> = match source {
+            Source::Independent(_) => ui.candidates.iter().map(|r| r.0).collect(),
+            _ => ui.manager.tree.iter().map(|r| r.0).collect(),
+        };
+        rows.iter()
+            .position(|x| *x == anchor)
+            .zip(rows.iter().position(|x| *x == id))
+            .map(|(a, b)| rows[a.min(b)..=a.max(b)].to_vec())
+    } else {
+        None
+    };
+    if let Some(range) = range {
+        ids.extend(range);
+    } else {
+        if !ids.insert(id) {
+            ids.remove(&id);
+        }
+        world.resource_mut::<PersonnelUi>().manager.anchor = Some(id);
+    }
+    select(world, &ids.into_iter().collect::<Vec<_>>(), Some(id));
+}
+
+fn cursor(world: &mut World) -> Option<Vec2> {
+    world
+        .query_filtered::<&Window, With<PrimaryWindow>>()
+        .single(world)
+        .ok()?
+        .physical_cursor_position()
+}
+
+fn begin(world: &mut World, source: Source) {
+    let keys = world.resource::<ButtonInput<KeyCode>>();
+    let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
+    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    let mouse = world
+        .get_resource::<ButtonInput<MouseButton>>()
+        .is_some_and(|b| b.just_pressed(MouseButton::Left));
+    if !mouse || world.resource::<PersonnelUi>().manager.assigning {
+        click_row(world, source, ctrl, shift);
+        return;
+    }
+    let Some(origin) = cursor(world) else { return };
+    let ui = world.resource::<PersonnelUi>();
+    let Some(id) = id_for(ui, source) else { return };
+    let revision = world
+        .resource::<SimulationResource>()
+        .state()
+        .operational_membership_revision();
+    let selected = selected_ids(ui, id);
+    world.resource_mut::<PersonnelUi>().manager.press = Some(Press {
+        origin: origin.as_ivec2(),
+        id,
+        source,
+        ctrl,
+        shift,
+        revision,
+        selected,
+        dragging: false,
+    });
+}
+
+fn hit(world: &mut World, point: Vec2) -> Option<Source> {
+    world
+        .query::<(
+            &Action,
+            &ComputedNode,
+            &UiGlobalTransform,
+            Option<&CalculatedClip>,
+            &InheritedVisibility,
+        )>()
+        .iter(world)
+        .find_map(|(action, node, transform, clip, visible)| {
+            if let Action::Manage(Control::Pick(source)) = action
+                && visible.get()
+                && crate::ui_theme::ui_node_contains_point(node, transform, clip, point)
+            {
+                Some(*source)
+            } else {
+                None
+            }
+        })
+}
+
+/// Pointer capture is owned by UiPointerSurface through release outside.
+/// Recheck both the logical press identity and membership before preparing a drop.
+pub(super) fn finish_gesture(world: &mut World) {
+    let Some(mut press) = world.resource::<PersonnelUi>().manager.press.clone() else {
+        return;
+    };
+    let active = world.resource::<HudLayout>().visible(HudPanel::Assignment)
+        && !crate::session::menu_visible(world)
+        && world
+            .resource::<SimulationResource>()
+            .state()
+            .operational_membership_revision()
+            == press.revision
+        && id_for(world.resource(), press.source) == Some(press.id);
+    let Some(point) = cursor(world).filter(|_| active) else {
+        clear_press(world);
+        return;
+    };
+    let mouse = world.resource::<ButtonInput<MouseButton>>();
+    if mouse.just_pressed(MouseButton::Right)
+        || (!mouse.pressed(MouseButton::Left) && !mouse.just_released(MouseButton::Left))
+    {
+        clear_press(world);
+        return;
+    }
+    let dpi = world
+        .query_filtered::<&Window, With<PrimaryWindow>>()
+        .single(world)
+        .map_or(1., |w| w.scale_factor());
+    let scale = world
+        .get_resource::<bevy::ui::UiScale>()
+        .map_or(dpi, |scale| dpi * scale.0);
+    let mouse = world.resource::<ButtonInput<MouseButton>>();
+    press.dragging |= point.distance_squared(press.origin.as_vec2()) > (6. * scale).powi(2);
+    if !mouse.just_released(MouseButton::Left) {
+        if press.dragging && dragging(world.resource()).is_none() {
+            let mut ui = world.resource_mut::<PersonnelUi>();
+            ui.manager.press = Some(press);
+            ui.displayed = None;
+        }
+        return;
+    }
+    let hovered = hit(world, point);
+    clear_press(world);
+    let Some(source) = hovered else { return };
+    if !press.dragging && source == press.source {
+        click_row(world, source, press.ctrl, press.shift);
+    } else if press.dragging && source != press.source {
+        let parent = id_for(world.resource(), source);
+        if parent.is_some() || source == Source::Detach {
+            transfer(world, &press.selected, parent);
+        }
+    }
+}
+
+fn clear_press(world: &mut World) {
+    let mut ui = world.resource_mut::<PersonnelUi>();
+    ui.manager.press = None;
+    ui.displayed = None;
+}
+
+pub(super) fn transfer(world: &mut World, ids: &[FormationId], parent: Option<FormationId>) {
+    let sim = world.resource::<SimulationResource>();
+    let Some(owner) = sim.strategic_country() else {
+        return;
+    };
+    match target(sim.state(), owner, ids, parent) {
+        Ok(command) => review_command(world, command),
+        Err(reason) => {
+            let mut ui = world.resource_mut::<PersonnelUi>();
+            ui.feedback = reason;
+            ui.displayed = None;
+            scroll_top(world);
+        }
+    }
+}
+
+pub(super) fn cancel(world: &mut World) -> bool {
+    let mut ui = world.resource_mut::<PersonnelUi>();
+    if ui.manager.press.take().is_none()
+        && ui.manager.review.take().is_none()
+        && !std::mem::take(&mut ui.manager.assigning)
+        && ui.chosen.take().is_none()
+    {
+        return false;
+    }
+    ui.displayed = None;
+    ui.feedback.clear();
+    scroll_top(world);
+    true
+}
+
+pub(super) fn handle(world: &mut World, action: Control) {
+    use Control::*;
+    match action {
+        Open => open_organisation(world, None),
+        Confirm => confirm_review(world),
+        Cancel | CancelAssign => {
+            cancel(world);
+        }
+        Create(intent) => match selection_command(world, intent) {
+            Ok(command) => review_command(world, command),
+            Err(reason) => world.resource_mut::<PersonnelUi>().feedback = reason,
+        },
+        Pick(source) => begin(world, source),
+        All => {
+            let state = world.resource::<SimulationResource>().state();
+            let ui = world.resource::<PersonnelUi>();
+            let intent = ui.manager.intent.unwrap_or(HierarchyAction::FormArmy);
+            let ids = ui
+                .candidates
+                .iter()
+                .map(|r| r.0)
+                .filter(|id| eligible(state, *id, intent))
+                .collect::<Vec<_>>();
+            select(world, &ids, ids.first().copied());
+        }
+        Inspect | Locate => {
+            if let Some(id) = world.resource::<FormationSelection>().selected() {
+                if action == Inspect {
+                    assignment::select_command(world, id)
+                } else {
+                    assignment::locate(world, id)
+                }
+            }
+        }
+        Expand | Compact | Assign => {
+            let mut ui = world.resource_mut::<PersonnelUi>();
+            ui.manager.expanded = action != Compact;
+            ui.manager.assigning = action == Assign;
+            ui.chosen = None;
+            ui.feedback.clear();
+            scroll_top(world);
+        }
+        Earlier | Later => {
+            let mut ui = world.resource_mut::<PersonnelUi>();
+            if action == Earlier {
+                ui.manager.page = ui.manager.page.saturating_sub(1)
+            } else {
+                ui.manager.page += 1;
+            }
+            scroll_top(world);
+        }
+        Branch(slot) => {
+            let mut ui = world.resource_mut::<PersonnelUi>();
+            if let Some((id, _, true)) = tree_entry(&ui, slot) {
+                if !ui.manager.branches.insert(id) {
+                    ui.manager.branches.remove(&id);
+                }
+                ui.manager.stamp = None;
+            }
+        }
+    }
+}
+
+pub(super) fn apply(world: &mut World) {
+    let ui = world.resource::<PersonnelUi>();
+    let reviewing = ui.manager.review.is_some();
+    let expanded = ui.manager.expanded;
+    let page = ui.manager.page;
+    let rows = ui.manager.tree.len();
+    let assigning = ui.manager.assigning;
+    let has_selection = !ui.marked.is_empty();
+    let corps = selection_command(world, HierarchyAction::CreateCorps);
+    let army = selection_command(world, HierarchyAction::FormArmy);
+    let has_corps = ui.marked.iter().any(|id| {
+        world
+            .resource::<SimulationResource>()
+            .state()
+            .oob()
+            .formation(*id)
+            .is_some_and(|f| f.kind() == FormationKind::ArmyCorps)
+    });
+    let reason = if !has_selection || assigning || reviewing {
+        String::new()
+    } else if let Some(intent) = ui.manager.intent {
+        match intent {
+            HierarchyAction::CreateCorps => corps.as_ref(),
+            HierarchyAction::FormArmy => army.as_ref(),
+        }
+        .err()
+        .cloned()
+        .unwrap_or_default()
+    } else if let Err(reason) = &army {
+        reason.clone()
+    } else if let Err(reason) = &corps {
+        if has_corps {
+            "Form Army can retain existing Corps.".into()
+        } else if ui.marked.len() == 1 {
+            "Create Corps needs at least two lower commands.".into()
+        } else {
+            reason.clone()
+        }
+    } else {
+        String::new()
+    };
+    let mut branches = [false; TREE_PAGE];
+    for (slot, value) in branches.iter_mut().enumerate() {
+        *value = tree_entry(ui, slot).is_some_and(|entry| entry.2) && ui.search.is_empty();
+    }
+    for (label, mut text, mut node) in world
+        .query::<(&Label, &mut Text, &mut Node)>()
+        .iter_mut(world)
+    {
+        if matches!(label.0, LabelKind::Manage(Caption::Reason)) {
+            node.display = if reason.is_empty() {
+                Display::None
+            } else {
+                Display::Flex
+            };
+            text.0.clone_from(&reason);
+        }
+    }
+    for (pane, mut node) in world.query::<(&Pane, &mut Node)>().iter_mut(world) {
+        let visible = match pane {
+            Pane::Main => !reviewing,
+            Pane::Review => reviewing,
+            Pane::Tree => expanded,
+            Pane::Branch(slot) => page * TREE_PAGE + slot < rows,
+        };
+        node.display = if visible {
+            Display::Flex
+        } else {
+            Display::None
+        };
+    }
+    for (action, mut node, mut enabled) in world
+        .query::<(&Action, &mut Node, &mut UiButtonEnabled)>()
+        .iter_mut(world)
+    {
+        let Action::Manage(control) = action else {
+            continue;
+        };
+        use Control::*;
+        node.display = if matches!(control, Expand) && expanded
+            || matches!(control, Compact) && !expanded
+            || matches!(control, CancelAssign) && !assigning
+            || matches!(control, Assign) && assigning
+        {
+            Display::None
+        } else {
+            Display::Flex
+        };
+        enabled.0 = match control {
+            Earlier => page > 0,
+            Later => (page + 1) * TREE_PAGE < rows,
+            Branch(slot) => branches.get(*slot).copied().unwrap_or(false),
+            Inspect | Locate | Assign => has_selection,
+            Confirm => reviewing,
+            Create(HierarchyAction::CreateCorps) => corps.is_ok(),
+            Create(HierarchyAction::FormArmy) => army.is_ok(),
+            _ => true,
+        };
+    }
+}
+
+pub(super) fn row_color(
+    ui: &PersonnelUi,
+    sim: &SimulationResource,
+    source: Source,
+    theme: &OperationalUiTheme,
+    interaction: Interaction,
+) -> Color {
+    let parent = id_for(ui, source);
+    if let Some(ids) = transfer_sources(ui)
+        && let Some(owner) = sim.strategic_country()
+    {
+        let valid = target(sim.state(), owner, &ids, parent).is_ok();
+        return match (valid, interaction == Interaction::None) {
+            (true, true) => Color::srgb(0.11, 0.34, 0.25),
+            (true, false) => Color::srgb(0.14, 0.48, 0.33),
+            (false, true) => Color::srgb(0.29, 0.16, 0.17),
+            (false, false) => Color::srgb(0.45, 0.22, 0.2),
+        };
+    }
+    theme.button_color(
+        interaction,
+        true,
+        parent.is_some_and(|id| ui.marked.contains(&id)),
+    )
+}

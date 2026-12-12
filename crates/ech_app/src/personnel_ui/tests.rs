@@ -1,6 +1,8 @@
 use super::*;
 use bevy::{ecs::system::RunSystemOnce, ui::UiScale, window::PrimaryWindow};
 
+mod organisation;
+
 fn fixture() -> World {
     fixture_with(ech_sim::build_personnel_command_demo)
 }
@@ -518,6 +520,11 @@ fn independent_command_assignment_updates_count_and_displays_stale_admission_rea
         }
     };
     click(&mut world, |action| *action == Action::Parent(0));
+    assert!(world.resource::<CommandQueue>().is_empty());
+    update(&mut world);
+    click(&mut world, |action| {
+        *action == Action::Manage(manager::Control::Confirm)
+    });
     world
         .run_system_once(crate::clock::apply_queued_commands)
         .unwrap();

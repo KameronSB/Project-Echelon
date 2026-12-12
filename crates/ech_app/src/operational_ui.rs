@@ -162,6 +162,19 @@ impl FormationSelection {
         }
     }
 
+    /// Accept an already canonicalised, country-filtered command range.
+    pub(crate) fn replace_commands(&mut self, ids: &[FormationId], primary: Option<FormationId>) {
+        let selected: BTreeSet<_> = ids.iter().copied().collect();
+        let primary = primary
+            .filter(|id| selected.contains(id))
+            .or_else(|| selected.last().copied());
+        if self.selected != selected || self.primary != primary {
+            self.selected = selected;
+            self.primary = primary;
+            self.revision = self.revision.saturating_add(1);
+        }
+    }
+
     pub(crate) fn retain_existing(&mut self, oob: &OrderOfBattle) {
         let before = self.selected.len();
         self.selected.retain(|id| oob.formation(*id).is_some());

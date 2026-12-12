@@ -102,7 +102,7 @@ impl Notifications {
                     (
                         rows.len(),
                         format!(
-                            "Available to assign  {}\nBlocked  {}",
+                            "Potential superior HQ  {}\nNo eligible HQ  {}",
                             rows.len() - blocked,
                             blocked
                         ),

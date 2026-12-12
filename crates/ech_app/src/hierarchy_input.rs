@@ -154,31 +154,18 @@ pub(crate) fn preview_sources(
         }
     }
     let raw = selected.into_iter().collect::<Vec<_>>();
-    let subordinate_formations = oob.canonicalise_formation_selection(&raw, tick);
-    if action == HierarchyAction::CreateCorps && subordinate_formations.len() < 2 {
-        return Err("Ctrl-select at least two eligible independent command sources. An ancestor and its descendant count once.".into());
-    }
-    let parent_kind = if action == HierarchyAction::CreateCorps {
-        FormationKind::Army
-    } else {
-        FormationKind::Force
+    // The live simulation owns normalisation and compatibility, including
+    // scheduled overrides and existing delegated Army responsibility.
+    let subordinate_formations = match action {
+        HierarchyAction::CreateCorps => state.validate_corps_sources(issuing_faction, &raw).map_err(|reason| {
+            if matches!(reason,ech_sim::CorpsCreationRejection::TooFewFormations {..}) {
+                "Select at least two eligible lower commands. An ancestor and its descendant count once.".into()
+            } else {
+                corps_rejection(&reason)
+            }
+        })?,
+        HierarchyAction::FormArmy => state.validate_army_sources(issuing_faction, &raw).map_err(|reason|army_rejection(&reason))?,
     };
-    let administrative_parent = |id| {
-        oob.nearest_administrative_ancestor_of_kind(id, parent_kind)
-            .or_else(|| {
-                (action == HierarchyAction::CreateCorps)
-                    .then(|| oob.nearest_administrative_ancestor_of_kind(id, FormationKind::Force))
-                    .flatten()
-            })
-            .map(ech_sim::FormationRecord::id)
-    };
-    if let Some(&first) = subordinate_formations.first()
-        && subordinate_formations
-            .iter()
-            .any(|&id| administrative_parent(id) != administrative_parent(first))
-    {
-        return Err("Selected formations have incompatible administrative command roots. Select formations under one command root.".into());
-    }
     let command = match action {
         HierarchyAction::CreateCorps => GameCommand::CreateCorps {
             issuing_faction,

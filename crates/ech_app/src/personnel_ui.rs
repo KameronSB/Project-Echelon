@@ -21,6 +21,11 @@ use std::collections::BTreeSet;
 
 const PAGE_SIZE: usize = 4;
 mod assignment;
+mod manager;
+mod review;
+pub(crate) use manager::{formation_summary, spawn_organisation_entry, wide_organisation};
+pub(crate) use review::confirm_review;
+pub(crate) use review::{open_organisation, review_command};
 mod probe;
 pub(crate) mod strategic_probe;
 use assignment::{AssignmentFilter, AssignmentRosterStamp};
@@ -35,7 +40,7 @@ pub(crate) const OFFICER_PORTRAIT_ASSET: &str = ech_sim::OFFICER_PORTRAIT_PLACEH
 
 /// One retained image handle shared by visible command details across sessions.
 #[derive(Resource)]
-struct OfficerPortrait(Option<Handle<Image>>);
+pub(crate) struct OfficerPortrait(pub(crate) Option<Handle<Image>>);
 impl FromWorld for OfficerPortrait {
     fn from_world(world: &mut World) -> Self {
         // The pinned renderer has no PNG decoder. This ordinary shared Image
@@ -81,9 +86,19 @@ impl Plugin for PersonnelCommandUiPlugin {
                     .before(crate::hud::HudApplied)
                     .before(bevy::ui::UiSystems::Layout),
             )
-            .add_session_systems(Update, (interact, type_input).chain())
+            .add_session_systems(
+                Update,
+                (interact, manager::finish_gesture, type_input)
+                    .chain()
+                    .before(crate::hud::HudApplied),
+            )
             .add_session_systems(Update, assignment::scroll_with_keyboard)
-            .add_session_systems(PostUpdate, assignment::style_buttons.after(update))
+            .add_session_systems(
+                PostUpdate,
+                (assignment::style_buttons, manager::hint)
+                    .after(update)
+                    .before(bevy::ui::UiSystems::Layout),
+            )
             .add_session_systems(
                 PostUpdate,
                 update
@@ -96,6 +111,7 @@ impl Plugin for PersonnelCommandUiPlugin {
 
 #[derive(Component, Clone, Copy, Debug, Eq, PartialEq)]
 enum Action {
+    Manage(manager::Control),
     Convert(PersonnelCategory),
     Quantity(u64),
     Auto,
@@ -136,6 +152,7 @@ impl Action {
 struct Label(LabelKind);
 #[derive(Clone, Copy)]
 enum LabelKind {
+    Manage(manager::Caption),
     Summary,
     Feedback,
     Quantity,
@@ -145,7 +162,6 @@ enum LabelKind {
     Page,
     Echelon,
     Status,
-    Marked,
     Row(usize),
     ParentPage,
     Parent(usize),
@@ -162,9 +178,23 @@ struct CommandEntry;
 struct Row(usize);
 #[derive(Component)]
 struct ParentRow(usize);
+pub(crate) fn open_independent(world: &mut World) {
+    if let Some(mut ui) = world.get_resource_mut::<PersonnelUi>() {
+        ui.manager = default();
+        ui.searching = false;
+        ui.chosen = None;
+        ui.filter = default();
+        ui.page = 0;
+        ui.search.clear();
+        ui.feedback.clear();
+        ui.displayed = None;
+        manager::scroll_top(world);
+    }
+}
+
 type PersonnelPanelStamp = (
     FactionId,
-    [u64; 10],
+    [u64; 11],
     Option<UnitId>,
     Option<FormationId>,
     [bool; 4],
@@ -172,7 +202,8 @@ type PersonnelPanelStamp = (
 );
 
 #[derive(Resource, Default, Debug, Eq, PartialEq)]
-struct PersonnelUi {
+pub(crate) struct PersonnelUi {
+    manager: manager::Manager,
     no_country: bool,
     quantity: u64,
     search: String,
@@ -330,7 +361,9 @@ fn setup(
     browser_font: Option<Res<crate::oob_panel::BrowserFont>>,
 ) {
     let country_font = TextFont {
-        font: browser_font.map_or_else(default, |font| font.0.clone().into()),
+        font: browser_font
+            .as_ref()
+            .map_or_else(default, |font| font.0.clone().into()),
         font_size: FontSize::Px(14.),
         ..default()
     };
@@ -377,7 +410,8 @@ fn setup(
             controls(body,&theme,&[(Action::Switch(FactionId::SideA),"Sandbox: control A"),(Action::Switch(FactionId::SideB),"Sandbox: control B")]);
             controls(body,&theme,&[(Action::Back,"Back to organisation")]);
         });
-    assignment::setup(&mut commands, &theme);
+    assignment::setup(&mut commands, &theme, browser_font.map(|f| f.0.clone()));
+    manager::spawn_hint(&mut commands, &theme);
 }
 
 pub(crate) fn spawn_command_entry(parent: &mut ChildSpawnerCommands, theme: &OperationalUiTheme) {
@@ -555,6 +589,9 @@ fn escape_panel(world: &mut World) {
         world
             .resource_mut::<UiInputCapture>()
             .set_browser_keyboard(false);
+    } else if world.resource::<HudLayout>().visible(HudPanel::Assignment) && manager::cancel(world)
+    {
+        // Cancel just the innermost proposal.
     } else if world.resource::<HudLayout>().visible(HudPanel::Command) {
         world
             .resource_mut::<HudLayout>()
@@ -598,6 +635,7 @@ pub(crate) fn interact(world: &mut World) {
             .player_faction()
             .unwrap_or(FactionId::SideA);
         match action {
+            Action::Manage(control) => manager::handle(world, control),
             Action::Convert(category) => {
                 let quantity = world.resource::<PersonnelUi>().quantity.max(1);
                 queued(
@@ -657,12 +695,7 @@ pub(crate) fn interact(world: &mut World) {
                 ui.chosen = None;
             }
             Action::Mark(slot) => {
-                if let Some(id) = assignment::candidate(world.resource::<PersonnelUi>(), slot) {
-                    let mut ui = world.resource_mut::<PersonnelUi>();
-                    if !ui.marked.remove(&id) {
-                        ui.marked.insert(id);
-                    }
-                }
+                manager::click_row(world, manager::Source::Independent(slot), true, false)
             }
             Action::UseMarked => assignment::use_marked(world),
             Action::Previous => {
@@ -707,19 +740,7 @@ pub(crate) fn interact(world: &mut World) {
                     .chosen
                     .zip(ui.parents.get(ui.parent_page * PAGE_SIZE + slot).copied())
                 {
-                    let expected_membership_revision = ui
-                        .stamp
-                        .as_ref()
-                        .map_or(0, |stamp| stamp.membership_revision);
-                    queued(
-                        world,
-                        GameCommand::AssignFormation {
-                            issuing_faction: actor,
-                            formation,
-                            parent,
-                            expected_membership_revision,
-                        },
-                    );
+                    manager::transfer(world, &[formation], Some(parent));
                 }
             }
             Action::Keep => {
@@ -798,6 +819,7 @@ fn type_input(
             .filter(|event| event.state == ButtonState::Pressed)
         {
             ui.displayed = None;
+            ui.manager.page = 0;
             if event.key_code == KeyCode::Backspace {
                 ui.search.pop();
                 ui.page = 0;
@@ -923,6 +945,15 @@ fn command_feedback(result: &ech_sim::CommandResult) -> String {
             "Selected unit replacements {}.",
             if *enabled { "enabled" } else { "disabled" }
         ),
+        ech_sim::CommandResult::CommandAssignment(
+            ech_sim::CommandAssignmentResult::Transferred { formations, parent },
+        ) => match parent {
+            Some(id) => format!(
+                "Selected command group now reports to {id} ({} reassigned).",
+                formations.len()
+            ),
+            None => format!("{} commands are now independent.", formations.len()),
+        },
         ech_sim::CommandResult::CommandAssignment(ech_sim::CommandAssignmentResult::Assigned {
             formation,
             parent,
@@ -1032,6 +1063,7 @@ fn update(world: &mut World) {
     }
     if assignment_visible {
         assignment::refresh(world, owner, roots_revision, revisions.3);
+        manager::refresh(world, owner);
     }
     let inspector_stamp = (selected, revisions.2, revisions.3, 0);
     if (inspector_visible || command_visible)
@@ -1099,25 +1131,29 @@ fn update(world: &mut World) {
     let display_stamp = (
         actor,
         [
-            if personnel_visible { revisions.0 } else { 0 },
-            if command_visible || personnel_visible {
+            if personnel_visible || assignment_visible {
+                revisions.0
+            } else {
+                0
+            },
+            if command_visible || personnel_visible || assignment_visible {
                 revisions.1
             } else {
                 0
             },
             revisions.2,
             revisions.3,
-            if personnel_visible {
+            if personnel_visible || assignment_visible {
                 panel_state.supply_revision()
             } else {
                 0
             },
-            if personnel_visible {
+            if personnel_visible || assignment_visible {
                 panel_state.combat_revision()
             } else {
                 0
             },
-            if personnel_visible {
+            if personnel_visible || assignment_visible {
                 panel_state.unit_state_revision()
             } else {
                 0
@@ -1127,8 +1163,13 @@ fn update(world: &mut World) {
             } else {
                 0
             },
-            if command_visible {
+            if command_visible || assignment_visible {
                 panel_state.battle_group_revision()
+            } else {
+                0
+            },
+            if assignment_visible {
+                panel_state.front_line_revision()
             } else {
                 0
             },
@@ -1184,13 +1225,14 @@ fn update(world: &mut World) {
             )
         };
         match kind {
+            LabelKind::Manage(key)=>manager::describe(*key,ui,state,owner),
             LabelKind::Actor=>state.country(owner).map_or_else(||format!("Side {actor}"), |country| format!("{} · Side {actor}", country.name)),LabelKind::Summary=>summary.clone(),LabelKind::Feedback=>ui.feedback.clone(),
             LabelKind::Quantity=>format!("Conversion quantity: {}",ui.quantity.max(1)),LabelKind::Auto=>format!("Automatic conversion: {}",if state.country_automatic_conversion(owner){"ON - eligible delivery demand only"}else{"OFF"}),
             LabelKind::Replacement=>unit.map_or_else(||"Select a visible unit to inspect replacement status.".into(),|id| {
                 if state.unit_country(id) == Some(owner) { personnel_text(state,id) }
                 else { "Replacement details belong to another country.".into() }
             }),
-            LabelKind::Search | LabelKind::Page | LabelKind::Echelon | LabelKind::Status | LabelKind::Marked | LabelKind::Row(_) | LabelKind::ParentPage | LabelKind::Parent(_) =>
+            LabelKind::Search | LabelKind::Page | LabelKind::Echelon | LabelKind::Status | LabelKind::Row(_) | LabelKind::ParentPage | LabelKind::Parent(_) =>
                 assignment::label(*kind, state, owner, ui),
             LabelKind::Command=>command.clone(),LabelKind::Link=>selected.map_or_else(String::new,|id|{let organic=state.oob().administrative_parent(id).map(ech_sim::FormationRecord::id);format!("Reports to (operational): {}\nOrganic parent: {}\nCommands {} direct formations",ui.superior.map_or_else(||"Independent / top-level".into(),formation_name),organic.map_or_else(||"None".into(),formation_name),ui.children.len())}),
             LabelKind::Child(slot)=>ui.children.get(ui.children_page*PAGE_SIZE+slot).map_or_else(String::new,|id|format!("Commands: {}",formation_name(*id))),
@@ -1212,10 +1254,10 @@ fn update(world: &mut World) {
         ) && command_visible
             || matches!(
                 kind,
-                LabelKind::Search
+                LabelKind::Manage(_)
+                    | LabelKind::Search
                     | LabelKind::Echelon
                     | LabelKind::Status
-                    | LabelKind::Marked
                     | LabelKind::Page
                     | LabelKind::Row(_)
                     | LabelKind::ParentPage
@@ -1287,11 +1329,16 @@ fn update(world: &mut World) {
             Display::None
         };
     }
+    if assignment_visible {
+        manager::apply(world);
+    }
     for (action, mut enabled, mut node) in world
         .query::<(&Action, &mut UiButtonEnabled, &mut Node)>()
         .iter_mut(world)
     {
         enabled.0 = match action {
+            Action::Manage(manager::Control::Open) => true,
+            Action::Manage(_) => continue,
             Action::Convert(_) | Action::Auto => personnel_available,
             Action::Replacements => replacements_available,
             Action::Keep | Action::CancelParent => actions.choosing,
@@ -1304,7 +1351,7 @@ fn update(world: &mut World) {
             Action::UseMarked => actions.has_marks,
             Action::Choose(slot) => actions.assignable.get(*slot).copied().unwrap_or(false),
             Action::Locate(slot) => actions.locatable.get(*slot).copied().unwrap_or(false),
-            Action::Parent(slot) => *slot < parent_count,
+            Action::Parent(slot) => actions.destinations.get(*slot).copied().unwrap_or(false),
             Action::Superior => superior,
             Action::Child(slot) => *slot < child_count,
             Action::Inspect(slot) => *slot < row_count,

@@ -760,6 +760,7 @@ pub(crate) fn apply_queued_commands(
                 | ech_sim::GameCommand::SetAutomaticPersonnelConversion { .. }
                 | ech_sim::GameCommand::SetUnitReplacementsEnabled { .. }
                 | ech_sim::GameCommand::AssignFormation { .. }
+                | ech_sim::GameCommand::TransferFormations { .. }
                 | ech_sim::GameCommand::KeepFormationIndependent { .. }
         );
         let admission = simulation.apply_player_command(&command);

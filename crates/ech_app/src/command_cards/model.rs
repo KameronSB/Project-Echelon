@@ -1,0 +1,254 @@
+//! Disposable projection of the controlled country's current operational tree.
+use std::collections::{BTreeMap, BTreeSet};
+
+use ech_sim::{CountryId, FormationId, FormationKind, GameState, UnitId, UnitRole};
+
+use crate::combat::CombatVisibilityPolicy;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Structure {
+    country: Option<CountryId>,
+    visibility: CombatVisibilityPolicy,
+    oob: u64,
+    membership: u64,
+}
+
+impl Structure {
+    pub(super) fn current(
+        sim: &crate::simulation::SimulationResource,
+        visibility: CombatVisibilityPolicy,
+    ) -> Self {
+        Self {
+            country: sim.strategic_country(),
+            visibility,
+            oob: sim.state().oob_structure_revision(),
+            membership: sim.state().operational_membership_revision(),
+        }
+    }
+
+    pub(super) fn admits(self, state: &GameState, id: FormationId) -> bool {
+        self.country.is_some()
+            && state.oob().formation(id).is_some_and(|record| {
+                record.is_active()
+                    && self.visibility.permits(record.faction())
+                    && state.command_formation_country(id) == self.country
+            })
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Branch {
+    pub(super) parent: Option<FormationId>,
+    pub(super) children: Vec<FormationId>,
+    /// Physical leaves, including reserves and excluding HQs. Presence is
+    /// checked only for visible cards, so casualties need no tree rebuild.
+    battalions: BTreeSet<UnitId>,
+}
+
+#[derive(Default)]
+pub(super) struct Tree {
+    pub(super) roots: Vec<FormationId>,
+    pub(super) branches: BTreeMap<FormationId, Branch>,
+}
+
+impl Tree {
+    pub(super) fn build(state: &GameState, filter: Structure) -> Self {
+        let oob = state.oob();
+        let mut tree = Self::default();
+        let mut ordered = oob
+            .formations()
+            .filter(|f| filter.admits(state, f.id()))
+            .collect::<Vec<_>>();
+        ordered.sort_by_key(|f| (f.display_slot(), f.id()));
+        for record in &ordered {
+            tree.branches.insert(record.id(), Branch::default());
+        }
+        for record in &ordered {
+            let id = record.id();
+            if let Some(parent) = oob.effective_parent(id, state.clock().elapsed())
+                && let Some(branch) = tree.branches.get_mut(&parent.id())
+            {
+                branch.children.push(id);
+                if let Some(child) = tree.branches.get_mut(&id) {
+                    child.parent = Some(parent.id());
+                }
+            } else if matches!(
+                record.kind(),
+                FormationKind::ArmyGroup
+                    | FormationKind::Army
+                    | FormationKind::ArmyCorps
+                    | FormationKind::Force
+            ) {
+                tree.roots.push(id);
+            }
+        }
+        // The validated graph is a forest. Each unit has one leaf and a
+        // unique effective path, even when its organic parent differs.
+        for record in ordered {
+            let Some(unit) = record.unit().filter(|id| {
+                state
+                    .unit(*id)
+                    .is_some_and(|u| u.role() == UnitRole::Battalion)
+            }) else {
+                continue;
+            };
+            let mut next = Some(record.id());
+            while let Some(branch) = next.and_then(|id| tree.branches.get_mut(&id)) {
+                branch.battalions.insert(unit);
+                next = branch.parent;
+            }
+        }
+        tree
+    }
+
+    pub(super) fn path(&self, selected: FormationId) -> Vec<FormationId> {
+        let mut path = Vec::new();
+        let mut next = Some(selected);
+        while let Some(id) = next {
+            let Some(branch) = self.branches.get(&id) else {
+                break;
+            };
+            path.push(id);
+            next = branch.parent;
+        }
+        path.reverse();
+        path
+    }
+}
+
+pub(super) fn short_name(state: &GameState, id: FormationId) -> String {
+    state.oob().formation(id).map_or_else(
+        || id.to_string(),
+        |record| {
+            record
+                .technical_label()
+                .replace("Infantry Division", "Inf Div")
+                .replace("Independent", "Ind")
+                .replace("Army Corps", "Corps")
+                .replace("Regiment", "Regt")
+                .replace("Battalion", "Bn")
+        },
+    )
+}
+
+/// Retain the distinguishing ordinal/ID when a long label is abbreviated.
+pub(super) fn fit(label: &str, chars: usize) -> String {
+    let n = label.chars().count();
+    if n <= chars {
+        return label.to_owned();
+    }
+    let prefix: String = label.chars().take(chars.saturating_sub(6)).collect();
+    let suffix: String = label.chars().skip(n.saturating_sub(3)).collect();
+    format!("{prefix}...{suffix}")
+}
+
+/// Changes to another command's operations, appointment or staffing do not
+/// invalidate a visible card. Membership is tracked separately by Structure.
+#[derive(PartialEq)]
+pub(super) struct Facts {
+    commander: Option<ech_sim::OfficerId>,
+    personnel: Option<ech_sim::PersonnelSummary>,
+    supply: u64,
+    status: &'static str,
+}
+
+impl Facts {
+    pub(super) fn read(state: &GameState, id: FormationId) -> Self {
+        Self {
+            commander: state.commander_for_formation(id).map(|o| o.id),
+            personnel: state.formation_personnel_summary(id),
+            supply: state.supply_revision(),
+            status: operation_status(state, id),
+        }
+    }
+}
+
+impl Branch {
+    pub(super) fn affected(&self, changes: &crate::simulation::PresentationInvalidations) -> bool {
+        !self.battalions.is_disjoint(changes.changed_units())
+    }
+
+    pub(super) fn present(&self, state: &GameState) -> Vec<UnitId> {
+        self.battalions
+            .iter()
+            .copied()
+            .filter(|id| state.unit(*id).is_some_and(|u| u.is_on_map()))
+            .collect()
+    }
+
+    pub(super) fn text(&self, state: &GameState, id: FormationId, facts: &Facts) -> String {
+        let members = self.present(state);
+        let leader = state.commander_for_formation(id).map_or_else(
+            || {
+                if state.named_commanders_enabled() {
+                    "Commander vacant"
+                } else {
+                    "Unnamed command"
+                }
+            },
+            |officer| officer.name.as_str(),
+        );
+        let condition =
+            crate::personnel_ui::formation_summary(state, id, &members).replace("  ", " ");
+        let status = facts.status;
+        format!(
+            "{}\n{}\n{} sub  {} Bn  {status}\n{condition}",
+            fit(&short_name(state, id), 21),
+            fit(leader, 21),
+            self.children.len(),
+            members.len()
+        )
+    }
+}
+
+/// Use indexed, committed orders. A parent Army delegates execution, so its
+/// frontage does not imply an independently executing Army participant list.
+fn operation_status(state: &GameState, id: FormationId) -> &'static str {
+    if let Some(front) = state.front_line_order_for_formation(id) {
+        let source = front.id();
+        if state
+            .fallback_for_source(source)
+            .is_some_and(|plan| plan.phase.holds_responsibility())
+        {
+            return "Fallback";
+        }
+        if let Some(point) = state.objective_for_source(source) {
+            match point.phase {
+                ech_sim::FrontLineObjectivePhase::Capturing => return "Capture",
+                ech_sim::FrontLineObjectivePhase::Holding => return "Hold",
+                ech_sim::FrontLineObjectivePhase::Cleared => {}
+            }
+        }
+        if let Some(plan) = state.offensive_plan_for_source(source) {
+            return match plan.execution.phase {
+                ech_sim::OffensiveExecutionPhase::Active => "Offensive",
+                ech_sim::OffensiveExecutionPhase::Planned => "Planned",
+                ech_sim::OffensiveExecutionPhase::Paused => "Paused",
+                ech_sim::OffensiveExecutionPhase::Completed => "Complete",
+            };
+        }
+        if let Some(army) = state.army_delegation(source) {
+            return if army.fallback.is_empty() {
+                "Delegated"
+            } else {
+                "Fallback"
+            };
+        }
+        if state.defensive_operation(source).is_some() {
+            return "Defence";
+        }
+        return "Frontline";
+    }
+    if state.reserve_formation(id).is_some() {
+        return "Reserve";
+    }
+    if let Some(plan) = state.formation_relocation(id) {
+        return match plan.status {
+            ech_sim::RelocationStatus::Moving => "Relocating",
+            ech_sim::RelocationStatus::Stalled => "Stalled",
+            ech_sim::RelocationStatus::Completed => "In place",
+            ech_sim::RelocationStatus::Cancelled => "Cancelled",
+        };
+    }
+    "No front"
+}

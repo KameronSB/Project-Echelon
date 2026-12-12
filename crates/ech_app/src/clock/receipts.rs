@@ -249,6 +249,12 @@ fn subject(command: &C) -> String {
             format!("Reserve formation {formation}")
         }
         C::SetCorpsObjective { corps, .. } => format!("Objective for Corps {corps}"),
+        C::TransferFormations {
+            formations, parent, ..
+        } => match parent {
+            Some(id) => format!("Assign {} commands to {id}", formations.len()),
+            None => format!("Detach {} commands", formations.len()),
+        },
         C::AssignFormation {
             formation, parent, ..
         } => format!("Assign formation {formation} to {parent}"),

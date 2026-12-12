@@ -162,9 +162,10 @@ pub use scenario::{
     install_provisional_front_lines,
 };
 pub use state::{
-    CombatIndexInvariantError, DestinationIntentIndexInvariantError, GameState,
-    GroupAreaMoveConfig, MAX_UNITS_PER_HEX, MovementOrderIndexInvariantError, TickOutcome,
-    UnitEntryRejection, UnitEntryResult, UnitPlacementError,
+    CombatIndexInvariantError, CommandCreationFailure, CommandCreationNode, CommandCreationPreview,
+    DestinationIntentIndexInvariantError, GameState, GroupAreaMoveConfig, MAX_UNITS_PER_HEX,
+    MovementOrderIndexInvariantError, TickOutcome, UnitEntryRejection, UnitEntryResult,
+    UnitPlacementError,
 };
 pub use supply::{
     FormationSupplySummary, SupplyAccessReason, SupplyConfig, SupplySource, SupplySourceId,

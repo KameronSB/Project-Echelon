@@ -1367,6 +1367,10 @@ fn route(world: &mut World) {
         probe.assertions += 1;
         probe.checks.push_str(&format!("PASS real running clock before Form Army: start_tick={start}; current_tick={elapsed}; exact source HQs, Battalions, orders, UnitIds and OOB retained\n"));
     }
+    if phase == 31 && matches!(step, 5 | 9) {
+        assert!(world.resource::<CommandQueue>().is_empty());
+        crate::personnel_ui::confirm_review(world);
+    }
     if phase == 35 {
         verify(world);
         capture(world, &format!("step-{step:02}"));

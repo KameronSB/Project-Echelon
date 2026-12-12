@@ -16,17 +16,65 @@ Deployed shows actual staffing, establishment and vacancies. The Supply counter
 shows national points distributed between observed supply cycles. Both factory
 counters open the country panel, where production capacity is listed as inactive.
 
-Open **Independent Commands** to filter by echelon or assignment status, or
-search by name. Select opens the inspector and Locate frames the command on the
-map. Manage lists its eligible superiors. Mark several commands and use the
-marked selection to reach the ordinary Create Corps or Form Army controls.
-Closing the panel keeps unresolved commands on the strip. An explicit Keep
-independent decision records intentional autonomy. Use Tab and Shift+Tab to move
-between visible buttons, Enter or Space to activate, and Escape to leave a panel.
-
 Each country fields three independent Infantry Divisions of nine battalions, one independent four-battalion Brigade and one independent three-battalion Regiment. Each of these five formations has one physical HQ. The 34 battalions and five HQs per side use the existing Northern Italy deployment, territorial split and administrative roster. Both sides start fully staffed. Named officers occupy existing officer slots.
 
-Select independently commandable formations to create a Corps or an Army. Operational assignments and temporary battle groups draw on the same physical units. A newly created physical HQ draws staffing from its country's reserves through the ordinary replacement system.
+## Command organisation
+
+**Independent Commands** opens the controlled country's operational roots. The
+number counts each root once. An Army needs no higher command here. Use
+**Manage** and **Keep independent** to remove an intentional independent command
+from the alert. It remains available in the hierarchy.
+
+1. Click the body of a row to select it, Ctrl-click to toggle or Shift-click to
+   select a range. **Select all eligible** spans the filtered pages. **Inspect**
+   opens the normal inspector. Only **Locate** moves the camera.
+2. For an Army first, choose **Form Army**. Existing Corps keep their HQs and
+   children. The review lists which loose commands will report to each new
+   Corps. For a Corps first, select at least two eligible lower commands and
+   choose **Create Corps**. Operate it independently, combine it with other
+   commands later or attach it to an existing Army.
+3. Review proposed names, HQs, staffing and current reserves. **Confirm**
+   queues one command. **Cancel** discards it. An HQ starts vacant and draws
+   personnel through the replacement system. Named officers take their posts
+   as staffing permits. An assignment warning about missing superiors can
+   coexist with available creation actions.
+4. Select the commander card on the bottom shelf. **XXXX** denotes an Army
+   and **XXX** a Corps. Its immediate subordinates appear alongside it. Use the
+   breadcrumb buttons or **All** to return. **STR** and **ORG** show aggregate
+   current versus maximum battalion values. **!P** indicates personnel
+   vacancies. **!S** flags stock below capacity in the command's own HQ or
+   its effective battalions.
+
+**New Army** and **New Corps** open the same review for a valid selection.
+Otherwise they open the roster. These empty cards do not allocate HQs.
+
+### Change operational reporting lines
+
+Use **Show hierarchy** in the roster, or **Organise** in the OOB or shelf.
+Expand with **+** or search by name. The operational parent gives orders.
+The organic parent remains unchanged by a transfer.
+
+Drag one command or a compatible selection onto a superior. Green destinations
+accept the selection. Hover over a blocked destination to read its reason.
+Drop onto **Independent Commands** to remove an eligible operational override.
+An organic parent stays in place. A Corps raised inside an Army can switch
+Armies, but cannot become a root by removing its organic parent.
+
+For the same workflow with buttons, select the commands, choose **Assign to…**
+and pick a destination. Tab and Shift+Tab traverse visible buttons. Enter or
+Space activates one. Page Up and Page Down scroll the panel. Escape cancels
+the current gesture or review. The simulation checks the entire group again
+on admission. Resolve active frontage, reserve, relocation or temporary loan
+conflicts before retrying.
+
+### Give orders
+
+Choose **Draw front** on the selected command. Trace connected friendly
+boundary edges and confirm. **Orders** returns to the existing front. Use its
+contextual controls for defence, fallback, an offensive line or a supported
+**Hold** or **Capture and Hold** objective. The Army delegates its frontage to
+Corps. Select a Corps to see its sector and use the existing Coverage display
+to investigate gaps. Formation selection alone issues no movement orders.
 
 ## Starting resources
 

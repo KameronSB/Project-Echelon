@@ -1,20 +1,37 @@
-use crate::session::SessionAppExt;
-use crate::ui_button::{UiButton as Button, UiInteraction as Interaction};
-use bevy::{prelude::*, window::PrimaryWindow};
-use ech_sim::{FormationId, FormationKind};
+//! Bottom-centre commander shelf. Only retained UI entities and stable IDs
+//! live here. Selection, formation creation and frontline tools use the same
+//! adapters as the OOB, organisation window and contextual toolbar.
+mod model;
+#[cfg(test)]
+mod tests;
 
 use crate::{
+    combat::CombatVisibilityPolicy,
+    hierarchy_input::HierarchyAction,
+    hud::{HudLayout, HudPanel},
     operational_ui::{FormationSelection, InspectorState},
+    personnel_ui::OfficerPortrait,
+    selection::{MapSelection, SelectionContext},
+    session::SessionAppExt,
     simulation::SimulationResource,
+    ui_button::{UiButton as Button, UiInteraction as Interaction},
+    ui_theme::{OperationalUiTheme, UiButtonEnabled, UiPointerSurface, UiScaleContext},
 };
+use bevy::{prelude::*, window::PrimaryWindow};
+use ech_sim::FormationId;
+use model::{Structure, Tree};
 
-const TRACK_LEFT: f32 = 404.0;
-const TRACK_BOTTOM: f32 = crate::toolbar::selection_toolbar_top_from_bottom() + 8.0;
-const TRACK_PADDING: f32 = 6.0;
-const CARD_WIDTH: f32 = 184.0;
-const CARD_HEIGHT: f32 = 64.0;
-const CARD_GAP: f32 = 8.0;
-const TRACK_HEIGHT: f32 = CARD_HEIGHT + TRACK_PADDING * 2.0;
+const HEIGHT: f32 = 118.;
+const BAR_HEIGHT: f32 = 26.;
+const CARD_HEIGHT: f32 = 78.;
+const GAP: f32 = 4.;
+const CREATE_WIDTH: f32 = 76.;
+const CREATE_SPACE: f32 = 2. * (CREATE_WIDTH + GAP) + 8.;
+// Allow the 23-character compact condition line, shared portrait and
+// keyboard focus border to fit at the narrowest paginated slot.
+const CARD_SLOT: f32 = 232.;
+const MAX_CARDS: usize = 5;
+const MIN_WIDTH: f32 = 430.;
 
 pub(crate) struct CorpsCommandCardsPlugin;
 
@@ -22,18 +39,18 @@ impl Plugin for CorpsCommandCardsPlugin {
     fn build(&self, app: &mut App) {
         app.init_session_resource::<CorpsCommandCardCache>()
             .init_session_resource::<CorpsCommandCardPointerCapture>()
-            .add_session_systems(Startup, setup_command_card_track)
+            .add_session_systems(Startup, setup)
             .add_session_systems(
                 Update,
-                (
-                    rebuild_command_cards,
-                    handle_command_card_clicks,
-                    update_command_card_visuals,
-                    update_command_card_pointer_capture,
-                )
+                (capture_pointer, interact, sync_tree)
                     .chain()
+                    .after(crate::clock::AuthoritativeTick)
                     .before(crate::clock::GameplayCommandCollection::Toolbar)
                     .before(crate::hud::HudApplied),
+            )
+            .add_session_systems(
+                Update,
+                (render, update_cards).chain().after(crate::hud::HudApplied),
             );
     }
 }
@@ -41,577 +58,637 @@ impl Plugin for CorpsCommandCardsPlugin {
 #[derive(Clone, Copy, Debug, Default, Resource)]
 pub(crate) struct CorpsCommandCardPointerCapture {
     active: bool,
+    held: bool,
 }
 
 impl CorpsCommandCardPointerCapture {
     pub(crate) const fn blocks_map_pointer(&self) -> bool {
         self.active
     }
-}
 
-#[derive(Component)]
-struct CorpsCommandCardTrack;
-
-#[derive(Clone, Copy, Component, Debug, Eq, PartialEq)]
-struct CorpsCommandCard(FormationId);
-#[derive(Component, Clone, Copy)]
-enum CardPage {
-    Previous,
-    Next,
-}
-
-impl CorpsCommandCardCache {
-    pub(crate) fn count(&self) -> usize {
-        self.cards.len()
+    fn update(&mut self, over: bool, pressed: bool, held: bool) {
+        self.held |= over && pressed;
+        self.active = over || self.held;
+        self.held &= held;
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct CorpsCommandCardModel {
-    kind: FormationKind,
+#[derive(Component)]
+struct Shelf;
+
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
+    All,
+    Select(FormationId),
+    Orders(FormationId),
+    Open(Option<HierarchyAction>),
+    Previous,
+    Next,
+    Collapse,
+}
+
+#[derive(Component)]
+struct CardLabel {
     id: FormationId,
-    label: String,
-    direct_subordinates: usize,
+    facts: Option<model::Facts>,
+}
+
+#[derive(PartialEq)]
+struct Page {
+    width: f32,
+    focus: Option<FormationId>,
+    cards: Vec<FormationId>,
+    page: usize,
+    pages: usize,
+    orders: Option<bool>,
+    collapsed: bool,
 }
 
 #[derive(Default, Resource)]
 pub(crate) struct CorpsCommandCardCache {
-    oob_structure_revision: u64,
-    operational_revision: u64,
-    initialized: bool,
-    cards: Vec<CorpsCommandCardModel>,
-    selection_revision: u64,
+    tree: Tree,
+    structure: Option<Structure>,
+    selection_revision: Option<u64>,
+    focus: Option<FormationId>,
+    level: Vec<FormationId>,
     page: usize,
-    displayed_page: usize,
-    displayed_width: f32,
+    collapsed: bool,
+    pressed: Option<(Entity, FormationId, bool)>,
+    displayed: Option<Page>,
     #[cfg(test)]
-    rebuild_count: u64,
+    builds: usize,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct CardRect {
-    min: Vec2,
-    max: Vec2,
-}
+impl CorpsCommandCardCache {
+    pub(crate) fn desired_cards(&self) -> usize {
+        self.level.len()
+    }
 
-impl CardRect {
-    fn contains(self, point: Vec2) -> bool {
-        point.x >= self.min.x
-            && point.x <= self.max.x
-            && point.y >= self.min.y
-            && point.y <= self.max.y
+    pub(crate) fn collapsed(&self) -> bool {
+        self.collapsed
+    }
+
+    fn show(&mut self, id: Option<FormationId>, selected: &FormationSelection) {
+        self.page = 0;
+        self.focus = id.filter(|id| self.tree.branches.contains_key(id));
+        self.level.clear();
+        if let Some(id) = self.focus {
+            self.level.push(id);
+            if let Some(branch) = self.tree.branches.get(&id) {
+                self.level.extend_from_slice(&branch.children);
+            }
+        } else {
+            self.level.extend_from_slice(&self.tree.roots);
+            // A group selected through the OOB/notification remains visible
+            // even when it contains independent lower formations.
+            if selected.iter().len() > 1 {
+                for id in selected.iter() {
+                    if self.tree.branches.contains_key(&id) && !self.level.contains(&id) {
+                        self.level.push(id);
+                    }
+                }
+            }
+        }
+    }
+
+    fn refresh(
+        &mut self,
+        sim: &SimulationResource,
+        selection: &FormationSelection,
+        visibility: CombatVisibilityPolicy,
+    ) {
+        let structure = Structure::current(sim, visibility);
+        let new_tree = self.structure != Some(structure);
+        if new_tree {
+            self.structure = Some(structure);
+            self.tree = Tree::build(sim.state(), structure);
+            self.displayed = None;
+            self.pressed = None;
+            #[cfg(test)]
+            {
+                self.builds += 1;
+            }
+        }
+        if new_tree || self.selection_revision != Some(selection.revision()) {
+            self.selection_revision = Some(selection.revision());
+            let focus = selection.selected().filter(|_| selection.iter().len() == 1);
+            self.show(focus, selection);
+        }
+    }
+
+    fn visible_page(&mut self, width: f32, sim: &SimulationResource) -> Page {
+        let capacity = (((width - CREATE_SPACE) / CARD_SLOT).floor() as usize).clamp(1, MAX_CARDS);
+        let pages = self.level.len().div_ceil(capacity).max(1);
+        self.page = self.page.min(pages - 1);
+        let orders = self.focus.and_then(|id| {
+            let state = sim.state();
+            let line = state.front_line_order_for_formation(id).is_some();
+            (line
+                || state
+                    .oob()
+                    .formation(id)
+                    .is_some_and(crate::frontline::formation_is_eligible))
+            .then_some(line)
+        });
+        let collapsed = self.collapsed || width < MIN_WIDTH;
+        Page {
+            width,
+            focus: self.focus,
+            cards: if collapsed {
+                Vec::new()
+            } else {
+                self.level
+                    .iter()
+                    .skip(self.page * capacity)
+                    .take(capacity)
+                    .copied()
+                    .collect()
+            },
+            page: self.page,
+            pages,
+            orders,
+            collapsed,
+        }
     }
 }
 
-fn setup_command_card_track(mut commands: Commands, hud: Option<Res<crate::hud::HudLayout>>) {
-    let mut root = commands.spawn((
-        Name::new("Created command formations"),
-        CorpsCommandCardTrack,
+/// Shared drawing and hit rectangle. Keep the feedback strip and dock clear,
+/// including when the dock is closed or the UI scale changes mid-session.
+pub(crate) fn shelf_rect(
+    size: Vec2,
+    map_left: f32,
+    feedback_height: f32,
+    collapsed: bool,
+    desired_cards: usize,
+) -> Option<Rect> {
+    let available = size.x - map_left - 8.;
+    let bottom = size.y - feedback_height - 8.;
+    if available < 106. || bottom < 180. {
+        return None;
+    }
+    let (width, height) = if available < MIN_WIDTH {
+        (106., BAR_HEIGHT + 8.)
+    } else if collapsed {
+        (206., BAR_HEIGHT + 8.)
+    } else {
+        (
+            (CREATE_SPACE + desired_cards.min(MAX_CARDS) as f32 * CARD_SLOT)
+                .clamp(MIN_WIDTH, available),
+            HEIGHT,
+        )
+    };
+    let left = map_left + (available - width) * 0.5;
+    Some(Rect::new(left, bottom - height, left + width, bottom))
+}
+
+fn setup(mut commands: Commands, theme: Res<OperationalUiTheme>) {
+    commands.spawn((
+        Name::new("Commander shelf"),
+        Shelf,
+        HudPanel::CommandCards,
+        UiPointerSurface,
         GlobalZIndex(crate::ui_theme::PERSISTENT_PANEL_Z),
         Node {
+            display: Display::None,
             position_type: PositionType::Absolute,
-            left: px(TRACK_LEFT),
-            bottom: px(TRACK_BOTTOM),
-            height: px(TRACK_HEIGHT),
-            padding: UiRect::all(px(TRACK_PADDING)),
-            column_gap: px(CARD_GAP),
-            align_items: AlignItems::Center,
+            flex_direction: FlexDirection::Column,
+            padding: UiRect::all(px(4)),
+            row_gap: px(GAP),
+            overflow: Overflow::clip(),
             ..default()
         },
         Visibility::Hidden,
+        BackgroundColor(theme.panel_background),
     ));
-    if hud.is_some() {
-        root.insert((
-            crate::hud::HudPanel::CommandCards,
-            crate::ui_theme::UiPointerSurface,
-        ));
-    }
 }
 
-fn runtime_corps_cards(simulation: &SimulationResource) -> Vec<CorpsCommandCardModel> {
-    let state = simulation.state();
-    let tick = simulation.clock().elapsed();
-    state
-        .oob()
-        .formations()
-        .filter(|record| {
-            record.is_active()
-                && matches!(
-                    record.kind(),
-                    FormationKind::ArmyCorps | FormationKind::Army
-                )
-                && record.is_runtime_created()
-        })
-        .map(|record| CorpsCommandCardModel {
-            kind: record.kind(),
-            id: record.id(),
-            label: record.technical_label().to_owned(),
-            direct_subordinates: state
-                .oob()
-                .effective_children(record.id(), tick)
-                .into_iter()
-                .filter(|child| child.is_active())
-                .count(),
-        })
-        .collect()
-}
-
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
-fn rebuild_command_cards(
-    mut commands: Commands,
-    hud: Option<Res<crate::hud::HudLayout>>,
-    navigation: Query<(&Interaction, &CardPage), Changed<Interaction>>,
-    simulation: Res<SimulationResource>,
-    theme: Res<crate::ui_theme::OperationalUiTheme>,
-    mut cache: ResMut<CorpsCommandCardCache>,
-    mut track: Query<(Entity, &mut Node, &mut Visibility), With<CorpsCommandCardTrack>>,
-    cards: Query<Entity, Or<(With<CorpsCommandCard>, With<CardPage>)>>,
+fn capture_pointer(
+    hud: Res<HudLayout>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    ui_scale: Res<bevy::ui::UiScale>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    mut capture: ResMut<CorpsCommandCardPointerCapture>,
 ) {
-    for (interaction, action) in &navigation {
-        if *interaction == Interaction::Pressed {
-            match action {
-                CardPage::Previous => cache.page = cache.page.saturating_sub(1),
-                CardPage::Next => {
-                    cache.page = (cache.page + 1).min(cache.cards.len().saturating_sub(1) / 2)
-                }
-            }
-        }
-    }
-    let display_width = hud.as_ref().map_or(380., |h| h.dock_width());
-    let oob_structure_revision = simulation.state().oob_structure_revision();
-    let operational_revision = simulation.state().operational_membership_revision();
-    if cache.initialized
-        && cache.oob_structure_revision == oob_structure_revision
-        && cache.operational_revision == operational_revision
-        && cache.displayed_page == cache.page
-        && cache.displayed_width == display_width
-    {
-        return;
-    }
-    let Ok((track_entity, mut node, mut visibility)) = track.single_mut() else {
-        return;
-    };
-    for entity in &cards {
-        commands.entity(entity).despawn();
-    }
-    if !cache.initialized
-        || cache.oob_structure_revision != oob_structure_revision
-        || cache.operational_revision != operational_revision
-    {
-        cache.cards = runtime_corps_cards(&simulation);
-    }
-    cache.page = cache.page.min(cache.cards.len().saturating_sub(1) / 2);
-    cache.displayed_page = cache.page;
-    cache.displayed_width = display_width;
-    cache.oob_structure_revision = oob_structure_revision;
-    cache.operational_revision = operational_revision;
-    cache.initialized = true;
-    // Force selected-state refresh after deferred card entities are spawned.
-    cache.selection_revision = u64::MAX;
-    #[cfg(test)]
-    {
-        cache.rebuild_count = cache.rebuild_count.saturating_add(1);
-    }
-
-    let width = command_card_track_width(cache.cards.len());
-    node.width = px(width);
-    *visibility = if cache.cards.is_empty() {
-        Visibility::Hidden
-    } else {
-        Visibility::Visible
-    };
-    if hud.is_some() {
-        node.flex_wrap = FlexWrap::Wrap;
-        node.row_gap = px(4);
-        node.padding = UiRect::all(px(4));
-        node.overflow = Overflow::clip();
-    }
-    commands.entity(track_entity).with_children(|track| {
-        let (first, end) = if hud.is_some() {
-            (cache.page * 2, (cache.page * 2 + 2).min(cache.cards.len()))
-        } else {
-            (0, cache.cards.len())
-        };
-        for (index, model) in cache.cards[first..end].iter().enumerate() {
-            track
-                .spawn((
-                    Name::new(format!("{} command card", model.label)),
-                    CorpsCommandCard(model.id),
-                    crate::ui_theme::UiPointerSurface,
-                    Button,
-                    Node {
-                        position_type: if hud.is_some() {
-                            PositionType::Absolute
-                        } else {
-                            PositionType::Relative
-                        },
-                        left: if hud.is_some() {
-                            px(4. + index as f32 * ((display_width - 16.) / 2. + 8.))
-                        } else {
-                            Val::Auto
-                        },
-                        top: if hud.is_some() { px(4.) } else { Val::Auto },
-                        width: px(if hud.is_some() {
-                            (display_width - 16.) / 2.
-                        } else {
-                            CARD_WIDTH
-                        }),
-                        height: px(if hud.is_some() { 52. } else { CARD_HEIGHT }),
-                        flex_shrink: 0.,
-                        padding: UiRect::all(px(7.0)),
-                        align_items: AlignItems::Center,
-                        justify_content: JustifyContent::Center,
-                        ..default()
-                    },
-                    BackgroundColor(theme.button_normal),
-                ))
-                .with_child((
-                    Text::new(if hud.is_some() {
-                        let label: String = model.label.chars().take(14).collect();
-                        format!(
-                            "{}{}\n{} | {} commands",
-                            label,
-                            if model.label.chars().count() > 14 {
-                                "..."
-                            } else {
-                                ""
-                            },
-                            if model.kind == FormationKind::Army {
-                                "Army"
-                            } else {
-                                "Corps"
-                            },
-                            model.direct_subordinates
-                        )
-                    } else {
-                        command_card_text(model)
-                    }),
-                    TextFont {
-                        font_size: FontSize::Px(if hud.is_some() { 13. } else { theme.body_size }),
-                        ..default()
-                    },
-                    TextColor(Color::WHITE),
-                ));
-        }
-        if hud.is_some() && cache.cards.len() > 2 {
-            for (index, (label, action)) in [
-                ("Previous", CardPage::Previous),
-                ("More formations", CardPage::Next),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                track
-                    .spawn((
-                        Button,
-                        action,
-                        crate::ui_theme::UiButtonEnabled(true),
-                        crate::ui_theme::UiPointerSurface,
-                        Node {
-                            position_type: PositionType::Absolute,
-                            left: px(4. + index as f32 * ((display_width - 16.) / 2. + 8.)),
-                            top: px(60),
-                            width: px((display_width - 16.) / 2.),
-                            height: px(24),
-                            ..default()
-                        },
-                        BackgroundColor(theme.button_normal),
-                    ))
-                    .with_child((
-                        Text::new(label),
-                        TextFont {
-                            font_size: FontSize::Px(13.),
-                            ..default()
-                        },
-                        TextColor(theme.text),
-                    ));
-            }
-        }
+    let over = windows.single().ok().is_some_and(|window| {
+        let scale = UiScaleContext::from_window(window, ui_scale.0);
+        hud.rect(HudPanel::CommandCards).is_some_and(|rect| {
+            scale
+                .cursor_to_ui(window.cursor_position())
+                .is_some_and(|cursor| rect.contains(cursor))
+        })
     });
+    capture.update(
+        over,
+        mouse.get_just_pressed().next().is_some(),
+        mouse.get_pressed().next().is_some(),
+    );
 }
 
-fn command_card_text(model: &CorpsCommandCardModel) -> String {
-    format!(
-        "{}\n{} | {} commands",
-        model.label,
-        model.kind.technical_label().to_uppercase(),
-        model.direct_subordinates
+#[allow(clippy::too_many_arguments)]
+fn interact(
+    mut commands: Commands,
+    buttons: Query<(Entity, Ref<Interaction>, &Action)>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    sim: Res<SimulationResource>,
+    policy: Res<CombatVisibilityPolicy>,
+    mut cache: ResMut<CorpsCommandCardCache>,
+    mut selection: ResMut<MapSelection>,
+    mut inspector: ResMut<InspectorState>,
+    mut context: SelectionContext,
+    mut hud: ResMut<HudLayout>,
+) {
+    let current = Structure::current(&sim, *policy);
+    if !hud.visible(HudPanel::CommandCards)
+        || cache.structure != Some(current)
+        || keys.just_pressed(KeyCode::Escape)
+        || mouse.just_pressed(MouseButton::Right)
+    {
+        cache.pressed = None;
+        return;
+    }
+    let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
+    let mut clicked = None;
+    if mouse.just_released(MouseButton::Left) {
+        // A drag off a card, a repaged slot or a replaced session must
+        // never select a different formation on release.
+        if let Some((entity, id, toggle)) = cache.pressed.take()
+            && let Ok((_, interaction, action)) = buttons.get(entity)
+            && *interaction == Interaction::Hovered
+            && *action == Action::Select(id)
+        {
+            clicked = Some((*action, toggle));
+        }
+    } else if !mouse.pressed(MouseButton::Left) {
+        cache.pressed = None;
+    }
+    for (entity, interaction, action) in &buttons {
+        if interaction.is_changed() && *interaction == Interaction::Pressed {
+            if let Action::Select(id) = action
+                && mouse.just_pressed(MouseButton::Left)
+            {
+                cache.pressed = Some((entity, *id, ctrl));
+            } else {
+                clicked = Some((*action, ctrl));
+            }
+            break;
+        }
+    }
+    let Some((action, toggle)) = clicked else {
+        return;
+    };
+    match action {
+        Action::Collapse => cache.collapsed = !cache.collapsed,
+        Action::All => {
+            if let Some(selected) = context.formations.as_deref() {
+                cache.show(None, selected);
+            }
+        }
+        Action::Previous => cache.page = cache.page.saturating_sub(1),
+        Action::Next => cache.page = cache.page.saturating_add(1),
+        Action::Open(intent) => {
+            commands.queue(move |world: &mut World| {
+                crate::personnel_ui::open_organisation(world, intent)
+            });
+        }
+        Action::Select(id) => {
+            if current.admits(sim.state(), id)
+                && context.select_explicit_formation(
+                    id,
+                    &sim,
+                    *policy,
+                    &mut selection,
+                    &mut inspector,
+                    toggle,
+                )
+            {
+                hud.open_details(crate::hud::HudDetails::Selection);
+                cache.selection_revision = None;
+            }
+        }
+        Action::Orders(id) => {
+            if current.admits(sim.state(), id)
+                && context
+                    .formations
+                    .as_deref()
+                    .is_some_and(|f| f.selected() == Some(id) && f.iter().len() == 1)
+                && let (Some(front), Some(toolbar), Some(tool)) = (
+                    context.front_line.as_deref_mut(),
+                    context.toolbar.as_deref_mut(),
+                    context.map_tool.as_deref_mut(),
+                )
+                && crate::toolbar::activate_formation_front_line(
+                    sim.state(),
+                    id,
+                    front,
+                    toolbar,
+                    tool,
+                )
+            {
+                hud.open_details(crate::hud::HudDetails::Selection);
+            }
+        }
+    }
+}
+
+fn sync_tree(
+    sim: Res<SimulationResource>,
+    policy: Res<CombatVisibilityPolicy>,
+    selection: Res<FormationSelection>,
+    mut cache: ResMut<CorpsCommandCardCache>,
+) {
+    cache.refresh(&sim, &selection, *policy);
+}
+
+fn row(height: f32) -> Node {
+    Node {
+        width: percent(100.),
+        height: px(height),
+        flex_shrink: 0.,
+        column_gap: px(GAP),
+        align_items: AlignItems::Center,
+        justify_content: JustifyContent::Center,
+        ..default()
+    }
+}
+
+fn label(text: &str, size: f32, color: Color) -> impl Bundle {
+    (
+        Text::new(text),
+        TextLayout::no_wrap(),
+        TextFont {
+            font_size: FontSize::Px(size),
+            ..default()
+        },
+        TextColor(color),
     )
 }
 
-fn command_card_track_width(card_count: usize) -> f32 {
-    if card_count == 0 {
-        return 0.0;
-    }
-    TRACK_PADDING * 2.0
-        + card_count as f32 * CARD_WIDTH
-        + card_count.saturating_sub(1) as f32 * CARD_GAP
-}
-
-fn command_card_rect(index: usize, ui: crate::ui_theme::UiScaleContext) -> Option<CardRect> {
-    let logical_size = ui.logical_size();
-    let left = TRACK_LEFT + TRACK_PADDING + index as f32 * (CARD_WIDTH + CARD_GAP);
-    let top = logical_size.y - TRACK_BOTTOM - TRACK_PADDING - CARD_HEIGHT;
-    let min = ui.ui_to_screen(Vec2::new(left, top))?;
-    let max = ui.ui_to_screen(Vec2::new(left + CARD_WIDTH, top + CARD_HEIGHT))?;
-    Some(CardRect { min, max })
-}
-
-pub(crate) fn cursor_over_command_cards(
-    cursor: Option<Vec2>,
-    ui: crate::ui_theme::UiScaleContext,
-    card_count: usize,
-) -> bool {
-    cursor.is_some_and(|cursor| {
-        (0..card_count)
-            .any(|index| command_card_rect(index, ui).is_some_and(|rect| rect.contains(cursor)))
-    })
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Bevy injects each selection resource"
-)]
-fn handle_command_card_clicks(
-    interactions: Query<(&Interaction, &CorpsCommandCard), Changed<Interaction>>,
-    mut selection: ResMut<crate::selection::MapSelection>,
-    mut formations: ResMut<FormationSelection>,
-    mut inspector: ResMut<InspectorState>,
-    mut front_line: ResMut<crate::frontline::FrontLineToolState>,
-    mut combat: ResMut<crate::combat::CombatPanelState>,
-    mut toolbar: ResMut<crate::toolbar::ToolbarState>,
-    mut map_tool: ResMut<crate::toolbar::ActiveMapTool>,
+fn button(
+    parent: &mut ChildSpawnerCommands,
+    theme: &OperationalUiTheme,
+    action: Action,
+    text: &str,
+    width: f32,
+    height: f32,
 ) {
-    for (interaction, card) in &interactions {
-        if *interaction != Interaction::Pressed {
-            continue;
-        }
-        formations.select(card.0);
-        selection.clear_units();
-        selection.set_selected(None);
-        inspector.focus_formation();
-        front_line.cancel();
-        front_line.select_order(None);
-        combat.close();
-        toolbar.activate(crate::toolbar::ToolbarContext::FormationSelection);
-        *map_tool = crate::toolbar::ActiveMapTool::None;
-    }
+    parent
+        .spawn((
+            Name::new(format!("Commander shelf {text}")),
+            Button,
+            action,
+            UiButtonEnabled(true),
+            Node {
+                width: px(width),
+                height: px(height),
+                flex_shrink: 0.,
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                overflow: Overflow::clip(),
+                ..default()
+            },
+            BackgroundColor(theme.button_normal),
+        ))
+        .with_child((
+            Text::new(text),
+            TextLayout::no_wrap().with_justify(Justify::Center),
+            TextFont {
+                font_size: FontSize::Px(13.),
+                ..default()
+            },
+            TextColor(if matches!(action, Action::Open(Some(_))) {
+                theme.accent
+            } else {
+                theme.text
+            }),
+        ));
 }
 
-fn update_command_card_visuals(
-    formations: Res<FormationSelection>,
-    theme: Res<crate::ui_theme::OperationalUiTheme>,
-    mut cache: ResMut<CorpsCommandCardCache>,
-    mut cards: Query<(&CorpsCommandCard, Ref<Interaction>, &mut BackgroundColor)>,
+fn header(
+    bar: &mut ChildSpawnerCommands,
+    theme: &OperationalUiTheme,
+    state: &ech_sim::GameState,
+    tree: &Tree,
+    page: &Page,
 ) {
-    let selection_changed = cache.selection_revision != formations.revision();
-    let theme_changed = theme.is_changed();
-    cache.selection_revision = formations.revision();
-    for (card, interaction, mut background) in &mut cards {
-        if !selection_changed && !theme_changed && !interaction.is_changed() {
-            continue;
+    let control = |bar: &mut ChildSpawnerCommands, action, text: &str, width| {
+        button(bar, theme, action, text, width, BAR_HEIGHT);
+    };
+    if page.collapsed {
+        if page.width >= 196. {
+            control(bar, Action::Collapse, "Commands", 98.);
         }
-        background.0 = if formations.contains(card.0) {
-            theme.selection_highlight
-        } else {
-            match *interaction {
-                Interaction::None => theme.button_normal,
-                Interaction::Hovered => theme.button_hovered,
-                Interaction::Pressed => theme.button_pressed,
+        control(bar, Action::Open(None), "Organise", 88.);
+        return;
+    }
+    control(bar, Action::All, "All", 36.);
+    let pages = page.pages > 1;
+    let room = page.width
+        - 194.
+        - if pages { 108. } else { 0. }
+        - if page.orders.is_some() { 92. } else { 0. };
+    if let Some(id) = page.focus {
+        let path = tree.path(id);
+        let count = path.len().min((room / 87.).floor().max(1.) as usize);
+        let span = (room / count as f32).min(164.);
+        for &part in path.iter().skip(path.len() - count) {
+            let name = model::fit(
+                &model::short_name(state, part),
+                ((span - 22.) / 7.).max(8.) as usize,
+            );
+            control(bar, Action::Select(part), &format!("> {name}"), span - GAP);
+        }
+    } else {
+        bar.spawn(label("COMMANDS", 13., theme.accent));
+    }
+    bar.spawn(Node {
+        flex_grow: 1.,
+        ..default()
+    });
+    if pages {
+        control(bar, Action::Previous, "<", 28.);
+        bar.spawn(label(
+            &format!("{}/{}", page.page + 1, page.pages),
+            12.,
+            theme.text,
+        ));
+        control(bar, Action::Next, ">", 28.);
+    }
+    if let (Some(id), Some(existing)) = (page.focus, page.orders) {
+        control(
+            bar,
+            Action::Orders(id),
+            if existing { "Orders" } else { "Draw front" },
+            86.,
+        );
+    }
+    control(bar, Action::Open(None), "Organise", 76.);
+    control(bar, Action::Collapse, "Hide", 46.);
+}
+
+fn card(
+    body: &mut ChildSpawnerCommands,
+    state: &ech_sim::GameState,
+    theme: &OperationalUiTheme,
+    portrait: Option<&Handle<Image>>,
+    id: FormationId,
+    width: f32,
+) {
+    let Some(record) = state.oob().formation(id) else {
+        return;
+    };
+    let mark = crate::units::formation_echelon_marker(record.kind())
+        .unwrap_or(record.kind().technical_label());
+    body.spawn((
+        Name::new(format!("{} command card", record.technical_label())),
+        Button,
+        Action::Select(id),
+        UiButtonEnabled(true),
+        Node {
+            width: px(width),
+            height: px(CARD_HEIGHT),
+            flex_shrink: 0.,
+            padding: UiRect::all(px(4.)),
+            column_gap: px(6.),
+            align_items: AlignItems::Center,
+            overflow: Overflow::clip(),
+            ..default()
+        },
+        BackgroundColor(theme.button_normal),
+    ))
+    .with_children(|card| {
+        card.spawn(Node {
+            width: px(34.),
+            flex_shrink: 0.,
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            row_gap: px(2.),
+            ..default()
+        })
+        .with_children(|picture| {
+            let mut image = picture.spawn((
+                Name::new(crate::personnel_ui::OFFICER_PORTRAIT_ASSET),
+                Node {
+                    width: px(34.),
+                    height: px(44.),
+                    ..default()
+                },
+                BackgroundColor(Color::BLACK),
+            ));
+            if let Some(handle) = portrait {
+                image.insert(ImageNode::new(handle.clone()));
             }
-        };
-    }
-}
-
-fn update_command_card_pointer_capture(
-    hud: Option<Res<crate::hud::HudLayout>>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    ui_scale: Option<Res<bevy::ui::UiScale>>,
-    cache: Res<CorpsCommandCardCache>,
-    mut capture: ResMut<CorpsCommandCardPointerCapture>,
-) {
-    capture.active = windows.single().ok().is_some_and(|window| {
-        if let Some(hud) = &hud {
-            return hud
-                .rect(crate::hud::HudPanel::CommandCards)
-                .is_some_and(|r| {
-                    crate::ui_theme::UiScaleContext::from_window(
-                        window,
-                        ui_scale.as_deref().map_or(1., |s| s.0),
-                    )
-                    .cursor_to_ui(window.cursor_position())
-                    .is_some_and(|p| r.contains(p))
-                });
-        }
-        cursor_over_command_cards(
-            window.cursor_position(),
-            crate::ui_theme::UiScaleContext::from_window(
-                window,
-                ui_scale.as_deref().map_or(1.0, |scale| scale.0),
-            ),
-            cache.cards.len(),
-        )
+            picture.spawn(label(mark, 12., theme.accent));
+        });
+        card.spawn((CardLabel { id, facts: None }, label("", 12., theme.text)));
     });
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use ech_core::{SyntheticMapConfig, generate_synthetic_map};
-    use ech_sim::{
-        CommandResult, CorpsCreationRejection, CorpsCreationResult, FactionId, GameCommand,
+#[allow(clippy::too_many_arguments)]
+fn render(
+    mut commands: Commands,
+    hud: Res<HudLayout>,
+    theme: Res<OperationalUiTheme>,
+    sim: Res<SimulationResource>,
+    portrait: Option<Res<OfficerPortrait>>,
+    mut cache: ResMut<CorpsCommandCardCache>,
+    shelf: Query<Entity, With<Shelf>>,
+) {
+    let (Some(rect), Ok(root)) = (hud.rect(HudPanel::CommandCards), shelf.single()) else {
+        if cache.displayed.take().is_some() {
+            cache.pressed = None;
+            if let Ok(root) = shelf.single() {
+                commands.entity(root).despawn_children();
+            }
+        }
+        return;
     };
-
-    fn simulation_with_created_corps() -> (SimulationResource, FormationId) {
-        let mut state = ech_sim::build_provisional_scenario(
-            generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap(),
-        )
-        .unwrap();
-        let result = state.apply_command(&GameCommand::CreateCorps {
-            issuing_faction: FactionId::SideA,
-            subordinate_formations: vec![FormationId::new(110), FormationId::new(112)],
+    let page = cache.visible_page(rect.width(), &sim);
+    if cache.displayed.as_ref() == Some(&page) {
+        return;
+    }
+    cache.pressed = None;
+    commands
+        .entity(root)
+        .despawn_children()
+        .with_children(|track| {
+            track
+                .spawn(row(BAR_HEIGHT))
+                .with_children(|bar| header(bar, &theme, sim.state(), &cache.tree, &page));
+            if !page.collapsed {
+                track.spawn(row(CARD_HEIGHT)).with_children(|body| {
+                    for (action, name) in [
+                        (HierarchyAction::FormArmy, "XXXX\n+\nNew Army"),
+                        (HierarchyAction::CreateCorps, "XXX\n+\nNew Corps"),
+                    ] {
+                        button(
+                            body,
+                            &theme,
+                            Action::Open(Some(action)),
+                            name,
+                            CREATE_WIDTH,
+                            CARD_HEIGHT,
+                        );
+                    }
+                    if page.cards.is_empty() {
+                        body.spawn(label(
+                            "Choose independent formations\nto create a Corps or form an Army.",
+                            13.,
+                            theme.accent,
+                        ));
+                    } else {
+                        let width =
+                            ((page.width - CREATE_SPACE) / page.cards.len() as f32).min(274.) - GAP;
+                        for &id in &page.cards {
+                            card(
+                                body,
+                                sim.state(),
+                                &theme,
+                                portrait.as_deref().and_then(|p| p.0.as_ref()),
+                                id,
+                                width,
+                            );
+                        }
+                    }
+                });
+            }
         });
-        let CommandResult::CorpsCreation(CorpsCreationResult::Created { corps_id, .. }) = result
-        else {
-            panic!("valid prototype commands should create a Corps");
+    cache.displayed = Some(page);
+}
+
+fn update_cards(
+    cache: Res<CorpsCommandCardCache>,
+    sim: Res<SimulationResource>,
+    theme: Res<OperationalUiTheme>,
+    selection: Res<FormationSelection>,
+    changes: Option<Res<crate::simulation::PresentationInvalidations>>,
+    mut labels: Query<(&mut CardLabel, &mut Text)>,
+    mut buttons: Query<(&Action, Ref<Interaction>, &mut BackgroundColor)>,
+) {
+    for (mut card, mut text) in &mut labels {
+        let Some(branch) = cache.tree.branches.get(&card.id) else {
+            continue;
         };
-        (SimulationResource::new(state), corps_id)
-    }
-
-    #[test]
-    fn only_runtime_created_corps_receive_cards() {
-        let (simulation, corps_id) = simulation_with_created_corps();
-        let cards = runtime_corps_cards(&simulation);
-        assert_eq!(cards.len(), 1);
-        assert_eq!(cards[0].id, corps_id);
-        assert_eq!(cards[0].direct_subordinates, 2);
-        assert!(command_card_text(&cards[0]).contains("ARMY CORPS | 2 commands"));
-    }
-
-    #[test]
-    fn rejected_duplicate_corps_creation_does_not_add_an_empty_command_card() {
-        let (mut simulation, corps_id) = simulation_with_created_corps();
-        assert_eq!(
-            simulation.apply_command(&GameCommand::CreateCorps {
-                issuing_faction: FactionId::SideA,
-                subordinate_formations: vec![FormationId::new(112), FormationId::new(110)],
-            }),
-            CommandResult::CorpsCreation(CorpsCreationResult::Rejected(
-                CorpsCreationRejection::AlreadyDirectlyCommandedByRuntimeCorps {
-                    formation: FormationId::new(110),
-                    corps: corps_id,
-                }
-            ))
-        );
-
-        let cards = runtime_corps_cards(&simulation);
-        assert_eq!(cards.len(), 1);
-        assert_eq!(cards[0].id, corps_id);
-        assert_eq!(cards[0].direct_subordinates, 2);
-    }
-
-    #[test]
-    fn command_card_drawing_and_hit_bounds_clear_selection_toolbar() {
-        let mut app = App::new();
-        app.add_systems(Startup, setup_command_card_track);
-        app.update();
-        let node = app
-            .world_mut()
-            .query_filtered::<&Node, With<CorpsCommandCardTrack>>()
-            .single(app.world())
-            .unwrap();
-        assert_eq!(node.bottom, px(TRACK_BOTTOM));
-        for scale in [0.75, 1., 1.25, 2.] {
-            let ui = crate::ui_theme::UiScaleContext::new(Vec2::new(1920., 1080.) * scale, scale);
-            let card = command_card_rect(0, ui).unwrap();
-            let toolbar_top = ui
-                .ui_to_screen(Vec2::new(
-                    TRACK_LEFT,
-                    ui.logical_size().y - crate::toolbar::selection_toolbar_top_from_bottom(),
-                ))
-                .unwrap();
-            assert!(card.max.y < toolbar_top.y);
-            assert!(cursor_over_command_cards(
-                Some((card.min + card.max) * 0.5),
-                ui,
-                1
-            ));
-            assert!(!cursor_over_command_cards(Some(toolbar_top), ui, 1));
+        let affected = changes
+            .as_deref()
+            .map_or(sim.is_changed(), |c| branch.affected(c));
+        if !affected && !text.is_added() && !sim.is_changed() {
+            continue;
+        }
+        let facts = model::Facts::read(sim.state(), card.id);
+        if affected || card.facts.as_ref() != Some(&facts) {
+            text.set_if_neq(Text::new(branch.text(sim.state(), card.id, &facts)));
+            card.facts = Some(facts);
         }
     }
-
-    #[test]
-    fn card_hit_testing_uses_ui_scale_and_does_not_block_outside_cards() {
-        for (viewport, scale) in [
-            (Vec2::new(1280.0, 720.0), 0.75),
-            (Vec2::new(1920.0, 1080.0), 1.0),
-            (Vec2::new(3840.0, 2160.0), 2.0),
-        ] {
-            let ui = crate::ui_theme::UiScaleContext::new(viewport, scale);
-            let first = command_card_rect(0, ui).unwrap();
-            let center = (first.min + first.max) * 0.5;
-            assert!(cursor_over_command_cards(Some(center), ui, 1));
-            assert!(!cursor_over_command_cards(
-                Some(Vec2::new(first.max.x + scale, center.y)),
-                ui,
-                1,
-            ));
-            assert!(!cursor_over_command_cards(Some(center), ui, 0));
+    for (action, interaction, mut background) in &mut buttons {
+        if interaction.is_changed() || selection.is_changed() || theme.is_changed() {
+            let selected = matches!(action, Action::Select(id) if selection.contains(*id));
+            background.set_if_neq(BackgroundColor(theme.button_color(
+                *interaction,
+                true,
+                selected,
+            )));
         }
-    }
-
-    #[test]
-    fn card_track_width_covers_only_visible_cards() {
-        assert_eq!(command_card_track_width(0), 0.0);
-        assert_eq!(
-            command_card_track_width(2),
-            TRACK_PADDING * 2.0 + CARD_WIDTH * 2.0 + CARD_GAP
-        );
-    }
-
-    #[test]
-    fn pressing_a_card_selects_the_corps_and_restores_formation_commands() {
-        let (_, corps_id) = simulation_with_created_corps();
-        let mut app = App::new();
-        app.init_resource::<FormationSelection>()
-            .init_resource::<crate::selection::MapSelection>()
-            .init_resource::<InspectorState>()
-            .init_resource::<crate::frontline::FrontLineToolState>()
-            .init_resource::<crate::combat::CombatPanelState>()
-            .init_resource::<crate::toolbar::ToolbarState>()
-            .insert_resource(crate::toolbar::ActiveMapTool::Attack)
-            .add_systems(Update, handle_command_card_clicks);
-        app.world_mut()
-            .resource_mut::<crate::selection::MapSelection>()
-            .select_unit(ech_sim::UnitId::new(1090), ech_sim::FactionId::SideA, false);
-        app.world_mut()
-            .spawn((Interaction::Pressed, CorpsCommandCard(corps_id)));
-
-        app.update();
-
-        assert!(
-            app.world()
-                .resource::<crate::selection::MapSelection>()
-                .units()
-                .is_empty()
-        );
-        assert_eq!(
-            app.world().resource::<FormationSelection>().selected(),
-            Some(corps_id)
-        );
-        assert_eq!(
-            app.world().resource::<InspectorState>().focus(),
-            crate::operational_ui::InspectorFocus::Formation
-        );
-        assert_eq!(
-            app.world()
-                .resource::<crate::toolbar::ToolbarState>()
-                .context(),
-            crate::toolbar::ToolbarContext::FormationSelection
-        );
-        assert_eq!(
-            *app.world().resource::<crate::toolbar::ActiveMapTool>(),
-            crate::toolbar::ActiveMapTool::None
-        );
     }
 }

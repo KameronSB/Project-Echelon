@@ -1,12 +1,69 @@
 //! Structural transactions run only on explicit commands, never during planning.
+mod preview;
+pub use preview::{CommandCreationFailure, CommandCreationNode, CommandCreationPreview};
+
 use super::*;
 use crate::{ArmyFormationResult, CommandHierarchyRejection as Rejection};
 
 impl GameState {
+    /// Manual and automatically organised Corps share the runtime numbering
+    /// convention. Scenario records and older saves may already use an ordinal.
+    pub(super) fn next_command_name(&self, faction: FactionId, kind: FormationKind) -> String {
+        let mut ordinal = 1u64;
+        let mut occupied = BTreeSet::new();
+        for formation in self.oob.formations() {
+            if formation.faction() == faction
+                && formation.kind() == kind
+                && formation.is_runtime_created()
+            {
+                ordinal += 1;
+            }
+            occupied.insert(formation.technical_label());
+        }
+        let echelon = if kind == FormationKind::ArmyCorps {
+            "Corps"
+        } else {
+            kind.technical_label()
+        };
+        // The u32 formation ID space bounds the number of occupied ordinals.
+        loop {
+            let label = format!("{} {echelon} {ordinal}", faction.technical_label());
+            if !occupied.contains(label.as_str()) {
+                return label;
+            }
+            ordinal += 1;
+        }
+    }
+
     pub(super) fn is_army(&self, formation: FormationId) -> bool {
         self.oob
             .formation(formation)
             .is_some_and(|f| f.kind() == FormationKind::Army)
+    }
+
+    /// Creating a higher command cannot take a Corps away from an existing
+    /// Army's delegated contact, even when defence has been switched off.
+    pub(super) fn command_creation_conflict(&self, formation: FormationId) -> bool {
+        self.formation_has_operational_conflict(formation)
+            || self.command.armies.values().any(|delegation| {
+                self.oob
+                    .is_effective_ancestor_of(delegation.army, formation, self.clock.elapsed())
+            })
+    }
+
+    /// Both transactions reserve only the canonical sources. A descendant
+    /// retained inside a selected Corps keeps its own assignment history.
+    pub(super) fn future_command_source(&self, selected: &[FormationId]) -> Option<FormationId> {
+        self.oob
+            .definition()
+            .operational_assignments
+            .iter()
+            .filter(|a| {
+                a.effective_tick > self.clock.elapsed()
+                    && selected.binary_search(&a.assignee).is_ok()
+            })
+            .map(|a| a.assignee)
+            .min()
     }
 
     /// Read-only structural-command guard shared by command admission and UI
@@ -67,17 +124,26 @@ impl GameState {
         }
     }
 
-    fn form_army_transaction(
-        &mut self,
+    /// Validate Army candidates without allocating HQs or planning placement.
+    /// The full preview also checks the actor, identities and map capacity.
+    pub fn validate_army_sources(
+        &self,
         faction: FactionId,
         submitted: &[FormationId],
-    ) -> Result<(FormationId, Vec<FormationId>, Vec<FormationId>), Rejection> {
+    ) -> Result<Vec<FormationId>, Rejection> {
+        self.army_sources(faction, submitted)
+            .map(|(sources, _)| sources)
+    }
+
+    fn army_sources(
+        &self,
+        faction: FactionId,
+        submitted: &[FormationId],
+    ) -> Result<(Vec<FormationId>, Option<FormationId>), Rejection> {
         let selected = self
             .oob
             .canonicalise_formation_selection(submitted, self.clock.elapsed());
-        if selected.is_empty() {
-            return Err(Rejection::EmptySelection);
-        }
+        let first = selected.first().ok_or(Rejection::EmptySelection)?;
         for &id in submitted {
             let record = self
                 .oob
@@ -101,22 +167,34 @@ impl GameState {
             {
                 return Err(Rejection::IneligibleFormation(id));
             }
-            if self.formation_has_operational_conflict(id) {
+            if self.command_creation_conflict(id) {
                 return Err(Rejection::OperationalConflict(id));
             }
         }
         let force = self
             .oob
-            .nearest_administrative_ancestor_of_kind(selected[0], FormationKind::Force)
+            .nearest_administrative_ancestor_of_kind(*first, FormationKind::Force)
             .map(FormationRecord::id);
         if selected.iter().any(|id| {
             self.oob
                 .nearest_administrative_ancestor_of_kind(*id, FormationKind::Force)
                 .map(FormationRecord::id)
                 != force
-        }) {
+        }) || self.future_command_source(&selected).is_some()
+        {
             return Err(Rejection::InvalidHierarchy);
         }
+        self.command_headquarters_owner(faction, &selected)
+            .ok_or(Rejection::AmbiguousCountryOwner)?;
+        Ok((selected, force))
+    }
+
+    fn form_army_transaction(
+        &mut self,
+        faction: FactionId,
+        submitted: &[FormationId],
+    ) -> Result<(FormationId, Vec<FormationId>, Vec<FormationId>), Rejection> {
+        let (selected, force) = self.army_sources(faction, submitted)?;
         self.refresh_command_graph();
         self.refresh_operational_summaries();
         let mut corps = Vec::new();
@@ -255,12 +333,7 @@ impl GameState {
         let slot = (0..=u16::MAX)
             .find(|s| !occupied.contains(s))
             .ok_or(Rejection::IdentityExhausted)?;
-        let label = format!(
-            "{} {} {}",
-            faction.technical_label(),
-            kind.technical_label(),
-            id
-        );
+        let label = self.next_command_name(faction, kind);
         let headquarters = Unit::new_with_role(
             hq,
             faction,
@@ -295,13 +368,6 @@ impl GameState {
         }
         let now = self.clock.elapsed();
         let mut definition = self.oob.definition().clone();
-        if definition
-            .operational_assignments
-            .iter()
-            .any(|a| members.contains(&a.assignee) && a.effective_tick > now)
-        {
-            return Err(Rejection::InvalidHierarchy);
-        }
         definition.operational_assignments.retain_mut(|a| {
             if members.contains(&a.assignee)
                 && a.effective_tick <= now
