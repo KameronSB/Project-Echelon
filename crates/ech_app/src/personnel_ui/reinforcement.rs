@@ -132,10 +132,12 @@ pub(crate) fn card_assignment_hint(
         return Some(match rows.first() {
             Some(Destination {
                 id,
-                transfer: Ok(_),
+                transfer: Ok(command),
                 ..
             }) => {
-                let mode = if state.command_has_retained_orders(*id) {
+                let mode = if matches!(command, GameCommand::Reorganise { .. }) {
+                    " · review handoff"
+                } else if state.command_has_retained_orders(*id) {
                     " · membership only"
                 } else {
                     ""
@@ -152,13 +154,20 @@ pub(crate) fn card_assignment_hint(
             None => Err("No subordinate Corps. Create a Corps first.".into()),
         });
     }
-    Some(manager::target(state, owner, ids, Some(target)).map(|_| {
-        if state.command_has_retained_orders(target) {
-            "Assign command only · current orders unchanged".into()
-        } else {
-            "Review assignment".into()
-        }
-    }))
+    Some(
+        manager::target(state, owner, ids, Some(target)).map(|command| {
+            if let GameCommand::Reorganise { preview, .. } = command {
+                preview.waiting.map_or_else(
+                    || "Review handoff".into(),
+                    |reason| format!("Deferred · {reason}"),
+                )
+            } else if state.command_has_retained_orders(target) {
+                "Assign command only · current orders unchanged".into()
+            } else {
+                "Review assignment".into()
+            }
+        }),
+    )
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -174,19 +183,21 @@ pub(super) struct Chooser {
     ids: Vec<FormationId>,
     country: CountryId,
     membership: u64,
-    dependencies: [u64; 4],
+    dependencies: [u64; 6],
     rows: Vec<Destination>,
     create: Result<GameCommand, String>,
     page: usize,
 }
 
 impl Chooser {
-    fn dependencies(state: &GameState) -> [u64; 4] {
+    fn dependencies(state: &GameState) -> [u64; 6] {
         [
             state.independent_commands_revision(),
             state.front_line_revision(),
             state.manoeuvre_roster_revision(),
             state.battle_group_revision(),
+            state.handoff_revision(),
+            state.combat_revision(),
         ]
     }
 
@@ -260,12 +271,10 @@ pub(super) fn same_sources(ui: &PersonnelUi, marks: &BTreeSet<FormationId>) -> b
 }
 
 pub(crate) fn propose_card_assignment(world: &mut World, target: FormationId) -> bool {
-    if !world.contains_resource::<PersonnelUi>()
-        || !world.resource::<MapSelection>().units().is_empty()
-    {
+    if !world.contains_resource::<PersonnelUi>() {
         return false;
     }
-    let ids: Vec<_> = world.resource::<FormationSelection>().iter().collect();
+    let ids = handoff::sources(world);
     if ids.is_empty()
         || ids.contains(&target)
         || world
@@ -400,9 +409,14 @@ pub(super) fn describe(ui: &PersonnelUi, state: &GameState, field: Content) -> S
         Content::Corps(slot) => {
             let Some(row) = chooser.row(slot) else { return String::new(); };
             match &row.transfer {
-                Ok(_) => {
+                Ok(command) => {
                     let marker = if chooser.index(slot) == 0 { "Suggested  ·  " } else { "" };
-                    let impact = if state.command_has_retained_orders(row.id) { "Membership only · current orders unchanged" } else { "Review command assignment" };
+                    let impact = match command{
+                        GameCommand::Reorganise{preview,..} if preview.waiting.is_some() => "Review deferred handoff",
+                        GameCommand::Reorganise{..} => "Review handoff",
+                        _ if state.command_has_retained_orders(row.id) => "Membership only · current orders unchanged",
+                        _=>"Review command assignment",
+                    };
                     format!("{marker}{}\n{impact}",membership(state,row.id,&chooser.ids))
                 }
                 Err(reason) => format!("{}   ·   {} Bn\nUnavailable · {reason}",name(state,row.id),row.current),

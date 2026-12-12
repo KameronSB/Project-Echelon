@@ -49,6 +49,8 @@ pub(super) struct Branch {
 pub(super) struct Tree {
     pub(super) roots: Vec<FormationId>,
     pub(super) independent_corps: BTreeSet<FormationId>,
+    pub(super) attached_corps: Vec<FormationId>,
+    pub(super) battalion_hosts: Vec<FormationId>,
     pub(super) branches: BTreeMap<FormationId, Branch>,
 }
 
@@ -66,10 +68,19 @@ impl Tree {
         }
         for record in &ordered {
             let id = record.id();
+            if matches!(
+                record.kind(),
+                FormationKind::ArmyCorps | FormationKind::Regiment | FormationKind::AdHocGroup
+            ) {
+                tree.battalion_hosts.push(id);
+            }
             if let Some(parent) = oob.effective_parent(id, state.clock().elapsed())
                 && let Some(branch) = tree.branches.get_mut(&parent.id())
             {
                 branch.children.push(id);
+                if record.kind() == FormationKind::ArmyCorps {
+                    tree.attached_corps.push(id);
+                }
                 if let Some(child) = tree.branches.get_mut(&id) {
                     child.parent = Some(parent.id());
                 }
@@ -237,6 +248,12 @@ pub(super) struct CardView {
 /// Use indexed, committed orders. A parent Army delegates execution, so its
 /// frontage does not imply an independently executing Army participant list.
 pub(crate) fn operation_status(state: &GameState, id: FormationId) -> &'static str {
+    if state
+        .handoff_for(id)
+        .is_some_and(|r| matches!(r.status, ech_sim::HandoffStatus::Waiting(_)))
+    {
+        return "Handoff pending";
+    }
     if let Some(front) = state.front_line_order_for_formation(id) {
         let source = front.id();
         if state

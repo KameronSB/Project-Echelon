@@ -24,6 +24,7 @@ pub(super) enum Control {
     Clear,
     Create(HierarchyAction),
     Choose(reinforcement::Choice),
+    Duty(handoff::Duty),
     Assign,
     CancelAssign,
     Pick(Source),
@@ -89,7 +90,7 @@ pub(super) struct Manager {
     pub(super) page: usize,
     pub(super) tree: Vec<(FormationId, usize, bool)>,
     pub(super) stamp: Option<(CountryId, u64, u64, String)>,
-    pub(super) selection: Option<(u64, u64, u64)>,
+    pub(super) selection: Option<(u64, u64, u64, Option<UnitId>, bool)>,
     pub(super) battalions: usize,
     pub(super) destinations: BTreeMap<Option<FormationId>, Result<String, String>>,
 }
@@ -348,13 +349,14 @@ pub(super) fn setup(body: &mut ChildSpawnerCommands, theme: &OperationalUiTheme)
                 (M(Clear), "Clear selection"),
                 (M(Create(HierarchyAction::CreateCorps)), "Create Corps"),
                 (M(Create(HierarchyAction::FormArmy)), "Form Army"),
-                (M(Assign), "Assign to…"),
+                (M(Assign), "Transfer to…"),
                 (M(CancelAssign), "Cancel assignment"),
                 (M(Inspect), "Inspect"),
                 (M(Locate), "Locate"),
                 (Action::UseMarked, "Orders"),
             ],
         );
+        handoff::setup(main, theme);
         caption(main, Caption::Reason, theme);
         main.spawn(Node {
             column_gap: px(8.),
@@ -447,10 +449,13 @@ pub(super) fn refresh(world: &mut World, owner: CountryId) {
     let state = sim.state();
     let ui = world.resource::<PersonnelUi>();
     let selected = world.resource::<FormationSelection>();
+    let units = world.resource::<MapSelection>();
     let selection = (
         selected.revision(),
         state.operational_membership_revision(),
         state.manoeuvre_roster_revision(),
+        units.single_selected_unit(),
+        units.units().is_empty(),
     );
     let sync = ui.manager.selection != Some(selection);
     let stamp = (
@@ -463,10 +468,16 @@ pub(super) fn refresh(world: &mut World, owner: CountryId) {
     if !sync && !rebuild {
         return;
     }
-    let visible: Vec<_> = selected
+    let visible = handoff::sources(world);
+    // Never silently submit a national subset of a mixed selection.
+    let visible = if visible
         .iter()
-        .filter(|id| state.command_formation_country(*id) == Some(owner))
-        .collect();
+        .all(|&id| state.command_formation_country(id) == Some(owner))
+    {
+        visible
+    } else {
+        Vec::new()
+    };
     let marks: BTreeSet<_> = state
         .oob()
         .canonicalise_formation_selection(&visible, state.clock().elapsed())
@@ -642,9 +653,28 @@ pub(super) fn target(
     ids: &[FormationId],
     parent: Option<FormationId>,
 ) -> Result<GameCommand, String> {
+    let needs_handoff = ids.iter().any(|&id| {
+        state
+            .oob()
+            .formation(id)
+            .is_some_and(|f| f.kind() == FormationKind::BattalionFormation)
+            || (parent.is_none() && state.oob().administrative_parent(id).is_some())
+            || state.operation_participation(id) != ech_sim::HandoffDuties::default()
+            || state
+                .handoff_for(id)
+                .is_some_and(|r| matches!(r.status, ech_sim::HandoffStatus::Waiting(_)))
+    });
+    if !needs_handoff && let Ok(command) = state.preview_command_transfer(owner, ids, parent) {
+        return Ok(command);
+    }
+    let action = parent.map_or(
+        ech_sim::HandoffAction::Independent,
+        ech_sim::HandoffAction::ReportTo,
+    );
     state
-        .preview_command_transfer(owner, ids, parent)
-        .map_err(|r| reinforcement::assignment_reason(state, &r))
+        .preview_handoff(owner, ids, action)
+        .map(|p| p.command())
+        .map_err(|r| r.to_string())
 }
 
 fn destination_status(
@@ -903,11 +933,11 @@ pub(super) fn click_row(world: &mut World, source: Source, ctrl: bool, shift: bo
         .is_some_and(|record| record.kind() == FormationKind::BattalionFormation)
     {
         if !ctrl && !shift {
-            assignment::select_command(world, id);
+            select_battalion(world, id);
         }
         return;
     }
-    let mut ids = if ctrl {
+    let mut ids = if ctrl && world.resource::<MapSelection>().units().is_empty() {
         ui.marked.clone()
     } else {
         BTreeSet::new()
@@ -939,6 +969,19 @@ pub(super) fn click_row(world: &mut World, source: Source, ctrl: bool, shift: bo
         world.resource_mut::<PersonnelUi>().manager.anchor = Some(id);
     }
     select(world, &ids.into_iter().collect::<Vec<_>>(), Some(id));
+}
+
+fn select_battalion(world: &mut World, id: FormationId) {
+    assignment::select_command(world, id);
+    world
+        .resource_mut::<HudLayout>()
+        .open_details(HudDetails::Assignment);
+    let mut ui = world.resource_mut::<PersonnelUi>();
+    ui.manager.selection = None;
+    ui.manager.anchor = None;
+    ui.chosen = None;
+    ui.feedback.clear();
+    ui.displayed = None;
 }
 
 fn cursor(world: &mut World) -> Option<Vec2> {
@@ -1071,12 +1114,19 @@ fn clear_press(world: &mut World) {
 }
 
 pub(super) fn transfer(world: &mut World, ids: &[FormationId], parent: Option<FormationId>) {
-    if world
-        .resource::<FormationSelection>()
-        .iter()
-        .ne(ids.iter().copied())
-    {
-        select(world, ids, ids.first().copied());
+    if handoff::sources(world) != ids {
+        if let &[id] = ids
+            && world
+                .resource::<SimulationResource>()
+                .state()
+                .oob()
+                .formation(id)
+                .is_some_and(|r| r.kind() == FormationKind::BattalionFormation)
+        {
+            select_battalion(world, id);
+        } else {
+            select(world, ids, ids.first().copied());
+        }
     }
     if let Some(target) = parent
         && reinforcement::choose_if_army(world, ids, target)
@@ -1127,6 +1177,7 @@ pub(super) fn handle(world: &mut World, action: Control) {
     match action {
         Open => open_organisation(world, None),
         Choose(choice) => reinforcement::handle(world, choice),
+        Duty(duty) => handoff::handle(world, duty),
         Clear => {
             select(world, &[], None);
             let mut ui = world.resource_mut::<PersonnelUi>();
@@ -1168,7 +1219,11 @@ pub(super) fn handle(world: &mut World, action: Control) {
             select(world, &ids, ids.first().copied());
         }
         Inspect | Locate => {
-            if let Some(id) = world.resource::<FormationSelection>().selected() {
+            if let Some(id) = world
+                .resource::<FormationSelection>()
+                .selected()
+                .or_else(|| world.resource::<PersonnelUi>().marked.first().copied())
+            {
                 if action == Inspect {
                     assignment::select_command(world, id)
                 } else {
@@ -1232,6 +1287,7 @@ pub(super) fn apply(world: &mut World) {
             .is_some_and(|f| f.kind() == FormationKind::ArmyCorps)
     });
     let state = world.resource::<SimulationResource>().state();
+    let duties = handoff::options(world.resource::<SimulationResource>(), ui);
     let reinforcement = ui
         .marked
         .iter()
@@ -1246,6 +1302,8 @@ pub(super) fn apply(world: &mut World) {
         .err()
         .cloned()
         .unwrap_or_default()
+    } else if !duties.detail.is_empty() {
+        duties.detail
     } else if reinforcement {
         // The held-out formation can be inspected even though it cannot
         // immediately form another command under the retained operation.
@@ -1312,6 +1370,15 @@ pub(super) fn apply(world: &mut World) {
             continue;
         };
         use Control::*;
+        if let Duty(duty) = *control {
+            enabled.0 = duties.buttons.contains(&duty);
+            node.display = if enabled.0 {
+                Display::Flex
+            } else {
+                Display::None
+            };
+            continue;
+        }
         if let Choose(choice) = *control {
             let (show, active) = choices.for_choice(choice);
             node.display = if show { Display::Flex } else { Display::None };
@@ -1323,7 +1390,8 @@ pub(super) fn apply(world: &mut World) {
             || matches!(control, Expand) && expanded
             || matches!(control, Compact) && !expanded
             || matches!(control, CancelAssign) && !assigning
-            || matches!(control, Assign) && assigning
+            || matches!(control, Assign) && (assigning || duties.lock_transfer)
+            || matches!(control, Create(_)) && (duties.physical || duties.lock_transfer)
         {
             Display::None
         } else {
@@ -1333,7 +1401,8 @@ pub(super) fn apply(world: &mut World) {
             Earlier => page > 0,
             Later => (page + 1) * TREE_PAGE < rows,
             Branch(slot) => branches.get(*slot).copied().unwrap_or(false),
-            Inspect | Locate | Assign | Clear => has_selection,
+            Inspect | Locate | Clear => has_selection,
+            Assign => has_selection && !duties.lock_transfer,
             Confirm => reviewing,
             PreviousChange => review_page > 0,
             NextChange => (review_page + 1) * PAGE_SIZE < review_count,

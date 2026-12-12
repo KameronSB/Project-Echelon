@@ -74,7 +74,7 @@ impl SimulationResource {
     pub(crate) fn permits_command(&self, command: &GameCommand) -> bool {
         if self.routes_to_country(command) {
             return self
-                .player_country
+                .strategic_country()
                 .is_some_and(|country| self.state.command_belongs_to_country(country, command));
         }
         self.player_country.is_none()
@@ -91,7 +91,7 @@ impl SimulationResource {
             let rejection = ech_sim::CommandAuthorityRejection {
                 issuing_faction: self.player_faction().unwrap_or(FactionId::SideA),
             };
-            let country = self.player_country.ok_or(rejection)?;
+            let country = self.strategic_country().ok_or(rejection)?;
             return self
                 .state
                 .apply_country_command(country, command)
@@ -137,7 +137,10 @@ impl SimulationResource {
     }
 
     fn routes_to_country(&self, command: &GameCommand) -> bool {
-        self.state.uses_explicit_countries() && command.requires_country_authority()
+        matches!(
+            command,
+            GameCommand::Reorganise { .. } | GameCommand::CancelHandoff { .. }
+        ) || (self.state.uses_explicit_countries() && command.requires_country_authority())
     }
 
     /// Session-owned local actor; changing it never changes authoritative ownership.

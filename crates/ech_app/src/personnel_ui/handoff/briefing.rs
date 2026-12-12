@@ -1,0 +1,166 @@
+//! Compact consequences for the existing paged command review.
+use super::super::review::Briefing;
+use super::*;
+use ech_sim::{BattleGroupPreview, HandoffPreview};
+
+pub(in crate::personnel_ui) fn handoff_text(
+    state: &GameState,
+    country: CountryId,
+    preview: &HandoffPreview,
+) -> Result<Briefing, String> {
+    let fresh = state
+        .preview_handoff(country, &preview.formations, preview.action)
+        .map_err(|e| e.to_string())?;
+    if &fresh != preview {
+        return Err("Duties changed. Review the handoff again.".into());
+    }
+    let d = preview.duties;
+    let retained = counts(HandoffDuties {
+        manual: d.manual,
+        engaged: d.engaged,
+        ..Default::default()
+    });
+    let duties = counts(HandoffDuties {
+        manual: 0,
+        engaged: 0,
+        ..d
+    });
+    let mut scope = format!(
+        "{} selected  ·  {} Bn  ·  {}",
+        preview.formations.len(),
+        preview.battalions,
+        preview.waiting.map_or_else(
+            || "Immediate on acceptance".into(),
+            |reason| format!("Deferred · {reason}")
+        )
+    );
+    let mut lines = Vec::new();
+    for &id in &preview.formations {
+        let old = state
+            .oob()
+            .effective_parent(id, state.clock().elapsed())
+            .map_or("Independent", |r| r.technical_label());
+        let home = state
+            .oob()
+            .administrative_parent(id)
+            .map_or("No organic superior", |r| r.technical_label());
+        let to = match preview.action {
+            HandoffAction::Independent => "Independent",
+            HandoffAction::Organic => home,
+            HandoffAction::ReportTo(target) => name(state, target),
+            HandoffAction::Join(_) | HandoffAction::Withdraw(_) => old,
+        };
+        let change = if old == to {
+            format!("Stays under {old}")
+        } else {
+            format!("{old}  ›  {to}")
+        };
+        lines.push(format!(
+            "{}  ·  {} Bn\n{change}",
+            name(state, id),
+            reinforcement::size(state, id)
+        ));
+    }
+    let mut impact = match preview.action {
+        HandoffAction::Join(source) if state.army_delegation(source).is_some() => {
+            "Allocate a Corps sector. Active attack lanes and existing attackers stay in place.".into()
+        }
+        HandoffAction::Join(source) => {
+            let mut roles = vec!["frontage"];
+            if state.defensive_operation(source).is_some() {
+                roles.push("defence");
+            }
+            if let Some(plan)=state.offensive_plan_for_source(source) {
+                match plan.execution.phase {
+                    ech_sim::OffensiveExecutionPhase::Active => roles.push("active offensive"),
+                    ech_sim::OffensiveExecutionPhase::Paused => roles.push("paused offensive"),
+                    _=>()
+                }
+            }
+            format!("Join {} under the current Corps. Other participants keep their duties.", roles.join(" / "))
+        }
+        HandoffAction::Withdraw(source) if state.army_delegation(source).is_some() => {
+            "Return this sector to the remaining Corps. The Army front and reporting lines stay in place.".into()
+        }
+        HandoffAction::Withdraw(_) => {
+            "Withdraw from this operation. Reporting lines and other commands' orders stay in place.".into()
+        }
+        other => {
+            if let HandoffAction::ReportTo(target) = other {
+                scope.push('\n');
+                scope.push_str(&reinforcement::membership(state,target,&preview.formations));
+            }
+            if other==HandoffAction::Independent {
+                "Release the listed duties and operate independently.".into()
+            }else{
+                "Release the listed duties. Join the receiving command's operation separately.".into()
+            }
+        }
+    };
+    if preview.waiting.is_some() {
+        impact.push_str("\nCurrent duties continue while pending. Cancel from Organise.");
+    }
+    let staffing = if duties.is_empty() {
+        "No existing operational duty to release.".into()
+    } else if matches!(preview.action, HandoffAction::Join(_)) {
+        format!("Current duties · {duties}")
+    } else {
+        format!("Duties affected at handoff · {duties}")
+    };
+    if !retained.is_empty() {
+        impact.push_str(&format!("\nProtected · {retained}"));
+    }
+    impact.push_str("\nPositions, stocks, personnel and organic command stay unchanged.");
+    Ok(Briefing {
+        title: destination(state, preview.action),
+        scope,
+        lines,
+        staffing,
+        impact,
+    })
+}
+
+pub(in crate::personnel_ui) fn loan_text(
+    state: &GameState,
+    preview: &BattleGroupPreview,
+) -> Result<Briefing, String> {
+    let BattleGroupAction::Update {
+        add_units,
+        remove_units,
+        name: None,
+        ..
+    } = &preview.request.action
+    else {
+        return Err("Use the host's battle group controls.".into());
+    };
+    let [unit] = remove_units.as_slice() else {
+        return Err("Select one temporary attachment.".into());
+    };
+    if !add_units.is_empty() || !preview.required_handoffs.is_empty() {
+        return Err("Review the affected plans from the host's battle group controls.".into());
+    }
+    let fresh = state
+        .preview_battle_group(&preview.request)
+        .map_err(|e| e.to_string())?;
+    if &fresh != preview {
+        return Err("Battle group changed. Pause and review the return again.".into());
+    }
+    let formation = state
+        .oob()
+        .battalion_formation_for_unit(*unit)
+        .ok_or("This Battalion is unavailable.")?;
+    let group = state
+        .battle_group_for_host(preview.host)
+        .ok_or("This battle group has ended.")?;
+    let home = state
+        .oob()
+        .administrative_parent(formation.id())
+        .map_or("Independent", |r| r.technical_label());
+    Ok(Briefing{
+        title:"Release temporary attachment".into(),
+        scope:format!("1 Bn  ·  Immediate on acceptance  ·  {}",group.name),
+        lines:vec![format!("{}\n{}  ›  {home}",formation.technical_label(),name(state,preview.host))],
+        staffing:"End this loan and release its host duties. The effective reporting line resumes.".into(),
+        impact:"Other loans, organic records and physical positions stay in place. Pause while confirming the battle group update.".into(),
+    })
+}

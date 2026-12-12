@@ -217,7 +217,7 @@ impl Sheet {
                 result.row("Current orders", match join {
                     Ok(_) => "Outside this frontline. Joining assigns frontage only. Existing plan rosters stay fixed.",
                     Err(ech_sim::FrontLineRejection::ParticipationRequiresCorps) =>
-                        "No Army sector. A new Corps receives frontage on a new Army line.",
+                        "No Army sector. Use Organise to review joining the existing operation.",
                     Err(ech_sim::FrontLineRejection::ConflictingResponsibility) =>
                         "Outside this frontline. Finish conflicting duties or release reserve responsibility first.",
                     Err(_) => "Outside this frontline. No eligible manoeuvre group is available.",
@@ -240,6 +240,12 @@ impl Sheet {
                     );
                 }
             }
+        }
+        if account.is_some() && matches!(tab, Page::Operations | Page::Command) {
+            result.row(
+                "Participation",
+                crate::personnel_ui::operation_brief(state, id),
+            );
         }
         match tab {
             Page::Overview => {
@@ -376,10 +382,19 @@ impl Sheet {
                 );
                 result.row(
                     "Attached to",
-                    summary
-                        .operational_parent
-                        .as_deref()
-                        .unwrap_or("No override"),
+                    if summary.administrative_parent.is_some()
+                        && state
+                            .oob()
+                            .effective_parent(id, state.clock().elapsed())
+                            .is_none()
+                    {
+                        "Operationally independent"
+                    } else {
+                        summary
+                            .operational_parent
+                            .as_deref()
+                            .unwrap_or("No override")
+                    },
                 );
                 result.row(
                     "HQ host",
@@ -563,10 +578,25 @@ impl Sheet {
             "Organic parent",
             parent.map_or("Independent", ech_sim::FormationRecord::technical_label),
         );
-        self.row(
-            "Attached to",
-            unit_inspector::formation_label(state, assignment.map(|a| a.operational_parent)),
-        );
+        if let Some(leaf) = state.oob().battalion_formation_for_unit(unit) {
+            let superior = state
+                .oob()
+                .effective_parent(leaf.id(), state.clock().elapsed());
+            self.row(
+                "Reports to",
+                superior.map_or("Independent", ech_sim::FormationRecord::technical_label),
+            );
+            self.row(
+                "Participation",
+                crate::personnel_ui::operation_brief(state, leaf.id()),
+            );
+        }
+        if let Some(assignment) = assignment {
+            self.row(
+                "Attached to",
+                unit_inspector::formation_label(state, Some(assignment.operational_parent)),
+            );
+        }
         if duty.role == ech_sim::UnitDutyRole::Headquarters {
             let supported = duty
                 .headquarters_formations

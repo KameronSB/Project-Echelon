@@ -428,3 +428,138 @@ fn organisation_clear_and_ambiguous_physical_selection_never_propose_an_assignme
     assert!(reason.contains(reinforcement::name(state, army)));
     assert!(!reason.contains(&army.to_string()));
 }
+
+fn admit_review(world: &mut World) {
+    assert!(world.resource::<PersonnelUi>().manager.review.is_some());
+    assert!(world.resource::<CommandQueue>().is_empty());
+    press(world, Confirm);
+    assert!(!world.resource::<CommandQueue>().is_empty());
+    world
+        .run_system_once(crate::clock::apply_queued_commands)
+        .unwrap();
+    update(world);
+}
+
+#[test]
+fn organisation_detaches_an_organic_corps_and_reviews_return() {
+    let (mut world, army, corps) = army_fixture(4);
+    let source = corps[0];
+    let before = world.resource::<SimulationResource>().state().clone();
+    assert_eq!(
+        before.oob().administrative_parent(source).unwrap().id(),
+        army
+    );
+    world.resource_mut::<FormationSelection>().select(source);
+    show(&mut world, HudDetails::Assignment);
+    press(&mut world, Duty(handoff::Duty::Detach));
+    let review = &world
+        .resource::<PersonnelUi>()
+        .manager
+        .review
+        .as_ref()
+        .unwrap()
+        .description;
+    assert!(review.title.contains("independence"));
+    assert!(review.scope.contains("Immediate"));
+    assert!(review.lines[0].contains(reinforcement::name(&before, army)));
+    assert_eq!(world.resource::<SimulationResource>().state(), &before);
+    admit_review(&mut world);
+    let state = world.resource::<SimulationResource>().state();
+    assert!(
+        state
+            .oob()
+            .effective_parent(source, state.clock().elapsed())
+            .is_none()
+    );
+    assert_eq!(
+        state.oob().administrative_parent(source).unwrap().id(),
+        army
+    );
+    press(&mut world, Duty(handoff::Duty::Organic));
+    admit_review(&mut world);
+    let state = world.resource::<SimulationResource>().state();
+    assert_eq!(
+        state
+            .oob()
+            .effective_parent(source, state.clock().elapsed())
+            .unwrap()
+            .id(),
+        army
+    );
+    assert_eq!(state.units().len(), before.units().len());
+}
+
+#[test]
+fn organisation_single_battalion_card_and_organic_return_use_the_same_physical_unit() {
+    let (mut world, _, corps) = army_fixture(4);
+    let before = world.resource::<SimulationResource>().state().clone();
+    let units = before.effective_operational_manoeuvre_battalion_ids(FormationId::new(140));
+    let unit = units[0];
+    let leaf = before
+        .oob()
+        .battalion_formation_for_unit(unit)
+        .unwrap()
+        .id();
+    let home = before.oob().administrative_parent(leaf).unwrap().id();
+    let target = corps[0];
+    assignment::select_command(&mut world, leaf);
+    show(&mut world, HudDetails::Assignment);
+    assert!(world.resource::<FormationSelection>().is_empty());
+    assert_eq!(handoff::sources(&world), [leaf]);
+    assert!(propose_card_assignment(&mut world, target));
+    let proposal = &world
+        .resource::<PersonnelUi>()
+        .manager
+        .review
+        .as_ref()
+        .unwrap()
+        .description;
+    assert!(proposal.scope.contains("1 Bn"));
+    assert!(
+        proposal
+            .title
+            .contains(reinforcement::name(&before, target))
+    );
+    // Replacing a physical selection leaves the previous review unusable.
+    world
+        .resource_mut::<MapSelection>()
+        .select_unit(units[1], FactionId::SideA, false);
+    confirm_review(&mut world);
+    assert!(world.resource::<CommandQueue>().is_empty());
+    assert_eq!(world.resource::<SimulationResource>().state(), &before);
+    assignment::select_command(&mut world, leaf);
+    show(&mut world, HudDetails::Assignment);
+    assert!(propose_card_assignment(&mut world, target));
+    update(&mut world);
+    admit_review(&mut world);
+    let state = world.resource::<SimulationResource>().state();
+    assert_eq!(
+        state
+            .oob()
+            .effective_parent(leaf, state.clock().elapsed())
+            .unwrap()
+            .id(),
+        target
+    );
+    assert_eq!(state.oob().administrative_parent(leaf).unwrap().id(), home);
+    assert_eq!(
+        world.resource::<MapSelection>().single_selected_unit(),
+        Some(unit)
+    );
+    press(&mut world, Duty(handoff::Duty::Organic));
+    admit_review(&mut world);
+    let state = world.resource::<SimulationResource>().state();
+    assert_eq!(
+        state
+            .oob()
+            .effective_parent(leaf, state.clock().elapsed())
+            .unwrap()
+            .id(),
+        home
+    );
+    assert_eq!(state.units().len(), before.units().len());
+    assert_eq!(
+        state.unit(unit).unwrap().position(),
+        before.unit(unit).unwrap().position()
+    );
+}

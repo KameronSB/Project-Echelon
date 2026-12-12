@@ -21,6 +21,8 @@ const PAGE_SIZE: usize = 4;
 mod assignment;
 mod country;
 pub(crate) use country::country_summary;
+mod handoff;
+pub(crate) use handoff::{operation_brief, physical_formation};
 mod manager;
 mod reinforcement;
 mod review;
@@ -178,7 +180,7 @@ pub(crate) fn open_independent(world: &mut World) {
 
 type PersonnelPanelStamp = (
     FactionId,
-    [u64; 11],
+    [u64; 12],
     Option<UnitId>,
     Option<FormationId>,
     [bool; 4],
@@ -911,6 +913,24 @@ fn command_feedback(state: &ech_sim::GameState, result: &ech_sim::CommandResult)
             .map_or("Unavailable", |f| f.technical_label())
     };
     match result {
+        ech_sim::CommandResult::Handoff(result) => handoff::feedback(result),
+        ech_sim::CommandResult::BattleGroup(result) => match result {
+            ech_sim::BattleGroupCommandResult::Rejected(reason) => {
+                format!("Battle group update rejected · {reason}")
+            }
+            _ => "Battle group updated.".into(),
+        },
+        ech_sim::CommandResult::ReserveFormation(result) => match result {
+            ech_sim::ReserveFormationResult::Updated(id) => {
+                format!("Reserve updated · {}", name(*id))
+            }
+            ech_sim::ReserveFormationResult::Removed(id) => {
+                format!("Reserve released · {}", name(*id))
+            }
+            ech_sim::ReserveFormationResult::Rejected(_) => {
+                "Reserve order rejected. Review the command's current responsibilities.".into()
+            }
+        },
         ech_sim::CommandResult::Personnel(ech_sim::PersonnelCommandResult::Converted {
             category,
             quantity,
@@ -1158,6 +1178,11 @@ fn update(world: &mut World) {
             },
             if assignment_visible {
                 panel_state.front_line_revision()
+            } else {
+                0
+            },
+            if assignment_visible {
+                panel_state.handoff_revision()
             } else {
                 0
             },

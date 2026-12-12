@@ -273,6 +273,11 @@ fn subject(command: &C, state: &ech_sim::GameState) -> String {
             format!("Reserve · {}", name(*formation))
         }
         C::SetCorpsObjective { corps, .. } => format!("Objective for {}", name(*corps)),
+        C::Reorganise { preview, .. } => preview.formations.first().map_or_else(
+            || "Command handoff".into(),
+            |id| format!("Handoff · {}", name(*id)),
+        ),
+        C::CancelHandoff { .. } => "Cancel pending handoff".into(),
         C::TransferFormations {
             formations, parent, ..
         } => match parent {
@@ -347,7 +352,9 @@ fn rejection_reason(result: &R, state: &ech_sim::GameState) -> Option<String> {
         }
         R::FrontLineOrder(FrontLineCommandResult::Rejected(
             ech_sim::FrontLineRejection::ConflictingResponsibility,
-        )) => "Resolve the conflicting assignment before joining this frontline.".into(),
+        )) => {
+            "Open Organise to review this formation’s duties before changing participation.".into()
+        }
         R::FrontLineOrder(FrontLineCommandResult::Rejected(reason)) => format!("{reason:?}"),
         R::Fallback(FallbackCommandResult::Rejected(reason)) => {
             crate::defensive::fallback_reason_label(*reason).into()
@@ -362,6 +369,7 @@ fn rejection_reason(result: &R, state: &ech_sim::GameState) -> Option<String> {
         | R::ReserveFormation(ReserveFormationResult::Rejected(reason)) => format!("{reason:?}"),
         R::BattleGroup(BattleGroupCommandResult::Rejected(reason)) => reason.to_string(),
         R::Personnel(PersonnelCommandResult::Rejected(reason)) => reason.to_string(),
+        R::Handoff(ech_sim::HandoffResult::Rejected(reason)) => reason.to_string(),
         R::CommandAssignment(CommandAssignmentResult::Rejected(reason)) => {
             crate::personnel_ui::assignment_reason(state, reason)
         }
@@ -387,12 +395,18 @@ fn rejection_reason(result: &R, state: &ech_sim::GameState) -> Option<String> {
         | R::ReserveFormation(_)
         | R::BattleGroup(_)
         | R::Personnel(_)
+        | R::Handoff(_)
         | R::CommandAssignment(_) => return None,
     })
 }
 
 fn progress(result: &R, command: &C) -> &'static str {
     match result {
+        R::Handoff(ech_sim::HandoffResult::Pending(..)) => {
+            "Pending. Current duties continue until a safe handoff."
+        }
+        R::Handoff(ech_sim::HandoffResult::Completed(_)) => "Handoff completed.",
+        R::Handoff(ech_sim::HandoffResult::Cancelled(_)) => "Handoff cancelled.",
         R::FrontLineOrder(ech_sim::FrontLineCommandResult::ParticipationSet {
             participating: true,
             ..

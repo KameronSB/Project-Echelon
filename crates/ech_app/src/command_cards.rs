@@ -123,6 +123,7 @@ pub(crate) struct CorpsCommandCardCache {
     tree: Tree,
     structure: Option<Structure>,
     selection_revision: Option<u64>,
+    physical: Option<FormationId>,
     selected_count: usize,
     range_anchor: Option<FormationId>,
     focus: Option<FormationId>,
@@ -149,6 +150,11 @@ impl CorpsCommandCardCache {
         self.selected_count = selected.iter().len();
         self.focus = id.filter(|id| self.tree.branches.contains_key(id));
         self.level.clear();
+        if self.physical.is_some() {
+            self.selected_count = 1;
+            self.level.extend_from_slice(&self.tree.battalion_hosts);
+            return;
+        }
         if let Some(id) = self.focus {
             self.level.push(id);
             // Keep sibling Corps and Army destinations in reach while a
@@ -160,11 +166,25 @@ impl CorpsCommandCardCache {
             if let Some(branch) = self.tree.branches.get(&id) {
                 self.level.extend_from_slice(&branch.children);
             }
+            // Attached Corps can transfer to another Army directly.
+            if self.tree.attached_corps.contains(&id) {
+                self.level.extend_from_slice(&self.tree.roots);
+            }
         } else {
             self.level.extend_from_slice(&self.tree.roots);
             // A group selected through the OOB/notification remains visible
             // even when it contains independent lower formations.
             if !selected.is_empty() {
+                // An attached source can move directly to a sibling Corps.
+                // Independent arrivals use the Army chooser and keep their own card in reach.
+                if selected.iter().any(|id| {
+                    self.tree
+                        .branches
+                        .get(&id)
+                        .is_some_and(|b| b.parent.is_some())
+                }) {
+                    self.level.extend_from_slice(&self.tree.attached_corps);
+                }
                 for id in selected.iter() {
                     if self.tree.branches.contains_key(&id) && !self.level.contains(&id) {
                         self.level.push(id);
@@ -465,8 +485,16 @@ fn sync_tree(
     sim: Res<SimulationResource>,
     policy: Res<CombatVisibilityPolicy>,
     selection: Res<FormationSelection>,
+    units: Res<MapSelection>,
     mut cache: ResMut<CorpsCommandCardCache>,
 ) {
+    let physical = crate::personnel_ui::physical_formation(sim.state(), &selection, &units)
+        .filter(|&id| Structure::current(&sim, *policy).admits(sim.state(), id));
+    if cache.physical != physical {
+        cache.physical = physical;
+        cache.selection_revision = None;
+        cache.range_anchor = None;
+    }
     cache.refresh(&sim, &selection, *policy);
 }
 
@@ -569,7 +597,7 @@ fn header(
         }
     } else {
         let heading = if page.selected_count > 0 {
-            if room >= 280. && !tree.roots.is_empty() {
+            if room >= 280. && !page.cards.is_empty() {
                 format!(
                     "{} selected   ·   Right-click a + card to assign",
                     page.selected_count
@@ -839,7 +867,8 @@ fn update_cards(
     mut sources: Local<assignment::Sources>,
 ) {
     let dependencies_changed = sources.destinations_changed(&sim);
-    let refresh = sources.refresh(&selection, &units, roster.as_deref()) || dependencies_changed;
+    let refresh =
+        sources.refresh(&selection, &units, &sim, roster.as_deref()) || dependencies_changed;
     for mut card in &mut labels {
         let Some(branch) = cache.tree.branches.get(&card.id) else {
             continue;

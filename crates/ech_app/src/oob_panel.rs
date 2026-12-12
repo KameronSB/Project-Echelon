@@ -656,9 +656,9 @@ fn browser_input(
     });
     if mouse.just_pressed(MouseButton::Left) {
         state.pressed_formation = target.and_then(|key| {
-            let entry = cache.catalog.entries.get(&key)?;
+            cache.catalog.entries.get(&key)?;
             match key {
-                Key::Formation(id) if entry.unit.is_none() => Some(id),
+                Key::Formation(id) => Some(id),
                 _ => None,
             }
         });

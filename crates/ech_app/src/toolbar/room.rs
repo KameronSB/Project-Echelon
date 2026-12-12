@@ -767,7 +767,7 @@ fn rejection(reason: ech_sim::CommandHierarchyRejection) -> String {
     }
 }
 
-fn reserve_command(
+pub(crate) fn reserve_command(
     sim: &SimulationResource,
     owner: FormationId,
     candidate: FormationId,

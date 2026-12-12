@@ -273,7 +273,7 @@ pub(super) fn refresh(
             .binary_search_by_key(id, |row| row.0)
             .ok()
             .and_then(|index| candidates.get(index))
-            .is_some_and(|_| state.can_keep_independent(owner, *id))
+            .is_some_and(|(_, ready)| *ready || state.can_keep_independent(owner, *id))
     });
     let parents = chosen.map_or_else(Vec::new, |id| state.country_command_parents(owner, id));
 
@@ -534,10 +534,10 @@ pub(super) fn label(
             .get(ui.parent_page * PAGE_SIZE + slot)
             .zip(ui.chosen)
             .map_or_else(String::new, |(id, child)| {
-                match state.preview_command_transfer(owner, &manager::selected_ids(ui,child), Some(*id)) {
+                match manager::target(state,owner, &manager::selected_ids(ui,child), Some(*id)) {
                     Ok(_) if state.command_has_retained_orders(*id) => format!("Assign to {} · membership only",name(*id)),
                     Ok(_) => format!("Assign to {}", name(*id)),
-                    Err(why) => format!("{}  |  {}", name(*id), assignment_reason(state, &why)),
+                    Err(why) => format!("{}  |  {why}", name(*id)),
                 }
             }),
         _ => String::new(),
@@ -571,18 +571,19 @@ impl PageActions {
             parent_previous: ui.parent_page > 0,
             parent_next: (ui.parent_page + 1) * PAGE_SIZE < ui.parents.len(),
             has_echelons: !ui.echelons.is_empty() || ui.filter.echelon.is_some(),
-            has_marks: !ui.marked.is_empty(),
+            has_marks: !ui.marked.is_empty()
+                && ui.marked.iter().all(|&id| {
+                    state
+                        .oob()
+                        .formation(id)
+                        .is_some_and(|r| r.kind() != FormationKind::BattalionFormation)
+                }),
             assignable: [false; PAGE_SIZE],
             destinations: std::array::from_fn(|slot| {
                 ui.chosen
                     .zip(ui.parents.get(ui.parent_page * PAGE_SIZE + slot))
                     .is_some_and(|(id, parent)| {
-                        state
-                            .preview_command_transfer(
-                                owner,
-                                &manager::selected_ids(ui, id),
-                                Some(*parent),
-                            )
+                        manager::target(state, owner, &manager::selected_ids(ui, id), Some(*parent))
                             .is_ok()
                     })
             }),

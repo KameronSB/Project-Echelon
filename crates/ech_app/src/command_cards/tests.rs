@@ -22,6 +22,37 @@ fn fixture() -> (SimulationResource, FormationId, Vec<FormationId>) {
 }
 
 #[test]
+fn commander_shelf_offers_direct_attached_corps_and_battalion_hosts() {
+    let (sim, army, corps) = fixture();
+    let mut cache = CorpsCommandCardCache::default();
+    let mut selection = FormationSelection::default();
+    let before = sim.state().clone();
+    let division = FormationId::new(140);
+    selection.select(division);
+    cache.refresh(&sim, &selection, default());
+    assert!(cache.level.contains(&army));
+    assert!(corps.iter().all(|id| cache.level.contains(id)));
+    selection.clear();
+    let mut units = MapSelection::default();
+    let unit = before.effective_operational_manoeuvre_battalion_ids(division)[0];
+    units.select_unit(unit, FactionId::SideA, false);
+    cache.physical = crate::personnel_ui::physical_formation(&before, &selection, &units);
+    assert!(cache.physical.is_some());
+    cache.refresh(&sim, &selection, default());
+    assert!(!cache.level.contains(&army));
+    assert!(corps.iter().all(|id| cache.level.contains(id)));
+    assert!(
+        cache
+            .level
+            .iter()
+            .any(|&id| before.oob().formation(id).unwrap().kind()
+                == ech_sim::FormationKind::Regiment)
+    );
+    assert_eq!(cache.builds, 1);
+    assert_eq!(sim.state(), &before);
+}
+
+#[test]
 fn commander_shelf_shows_live_roots_and_effective_path_without_counting_hqs() {
     let (mut sim, army, corps) = fixture();
     let baseline = sim.state().clone();

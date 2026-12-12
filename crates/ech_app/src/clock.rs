@@ -771,6 +771,11 @@ pub(crate) fn apply_queued_commands(
                 | ech_sim::GameCommand::SetUnitReplacementsEnabled { .. }
                 | ech_sim::GameCommand::AssignFormation { .. }
                 | ech_sim::GameCommand::TransferFormations { .. }
+                | ech_sim::GameCommand::Reorganise { .. }
+                | ech_sim::GameCommand::CancelHandoff { .. }
+                | ech_sim::GameCommand::ApplyBattleGroup { .. }
+                | ech_sim::GameCommand::CommitReserveFormation { .. }
+                | ech_sim::GameCommand::SetReserveFormation { .. }
                 | ech_sim::GameCommand::KeepFormationIndependent { .. }
         );
         let admission = simulation.apply_player_command(&command);

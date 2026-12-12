@@ -51,6 +51,7 @@ pub(super) struct Drag {
     origin: Vec2,
     source: FormationId,
     selection: u64,
+    physical: Option<FormationId>,
     from_tree: bool,
     membership: u64,
 }
@@ -75,12 +76,12 @@ pub(super) fn route(
     capture: Res<CorpsCommandCardPointerCapture>,
     cards: Query<(&CardLabel, &Interaction)>,
 ) {
+    let physical = crate::personnel_ui::physical_formation(sim.state(), &selection, &units);
     if !hud.visible(HudPanel::CommandCards)
         || cache.structure != Some(Structure::current(&sim, *policy))
         || keys.pressed(KeyCode::Escape)
         || mouse.pressed(MouseButton::Middle)
-        || selection.is_empty()
-        || !units.units().is_empty()
+        || (physical.is_none() && (selection.is_empty() || !units.units().is_empty()))
     {
         *drag = None;
         return;
@@ -113,17 +114,21 @@ pub(super) fn route(
                 (*interaction == Interaction::Pressed).then_some(label.id)
             })
         });
-        *drag = id.filter(|id| selection.contains(*id)).map(|source| Drag {
-            origin: point,
-            selection: selection.revision(),
-            source,
-            from_tree: tree_row.is_some(),
-            membership: sim.state().operational_membership_revision(),
-        });
+        *drag = id
+            .filter(|id| selection.contains(*id) || physical == Some(*id))
+            .map(|source| Drag {
+                physical,
+                origin: point,
+                selection: selection.revision(),
+                source,
+                from_tree: tree_row.is_some(),
+                membership: sim.state().operational_membership_revision(),
+            });
     }
     if mouse.just_released(MouseButton::Left) {
         if let Some(press) = drag.take()
             && press.selection == selection.revision()
+            && press.physical == physical
             && press.membership == sim.state().operational_membership_revision()
             && (!press.from_tree || tree_row == Some(press.source))
             && capture.active
@@ -143,8 +148,7 @@ pub(super) fn route(
 }
 
 pub(super) fn propose(world: &mut World, target: FormationId) {
-    if world.resource::<MapSelection>().units().is_empty()
-        && !world.resource::<FormationSelection>().contains(target)
+    if !world.resource::<FormationSelection>().contains(target)
         && super::card_entity(world, target).is_some()
     {
         crate::personnel_ui::propose_card_assignment(world, target);
@@ -155,8 +159,8 @@ pub(super) fn propose(world: &mut World, target: FormationId) {
 /// and pointer motion. Dragged roster sources supersede ordinary selection.
 #[derive(Default)]
 pub(super) struct Sources {
-    dependencies: Option<(Option<ech_sim::CountryId>, [u64; 5])>,
-    revision: Option<u64>,
+    dependencies: Option<(Option<ech_sim::CountryId>, [u64; 8])>,
+    revision: Option<(u64, Option<FormationId>)>,
     dragging: bool,
     ids: Vec<FormationId>,
 }
@@ -172,6 +176,9 @@ impl Sources {
                 state.oob_structure_revision(),
                 state.manoeuvre_roster_revision(),
                 state.battle_group_revision(),
+                state.handoff_revision(),
+                state.front_line_revision(),
+                state.combat_revision(),
             ],
         );
         self.dependencies.replace(key) != Some(key)
@@ -181,6 +188,7 @@ impl Sources {
         &mut self,
         selection: &FormationSelection,
         units: &MapSelection,
+        sim: &SimulationResource,
         roster: Option<&crate::personnel_ui::PersonnelUi>,
     ) -> bool {
         if let Some(ids) = roster.and_then(crate::personnel_ui::dragging_formations) {
@@ -191,7 +199,9 @@ impl Sources {
             self.ids.clear();
             self.ids.extend_from_slice(ids);
         } else {
-            let revision = units.units().is_empty().then(|| selection.revision());
+            let physical = crate::personnel_ui::physical_formation(sim.state(), selection, units);
+            let revision = (physical.is_some() || units.units().is_empty())
+                .then(|| (selection.revision(), physical));
             if !self.dragging && self.revision == revision {
                 return false;
             }
@@ -199,7 +209,7 @@ impl Sources {
             self.revision = revision;
             self.ids.clear();
             if revision.is_some() {
-                self.ids.extend(selection.iter());
+                self.ids.extend(selection.iter().chain(physical));
             }
         }
         true
@@ -213,10 +223,10 @@ impl Sources {
         if self.ids.is_empty()
             || self.ids.contains(&target)
             || self.ids.iter().any(|&id| {
-                !sim.state()
-                    .oob()
-                    .formation(id)
-                    .is_some_and(crate::operational_ui::formation_is_command_candidate)
+                !sim.state().oob().formation(id).is_some_and(|record| {
+                    record.kind() == ech_sim::FormationKind::BattalionFormation
+                        || crate::operational_ui::formation_is_command_candidate(record)
+                })
             })
         {
             return None;

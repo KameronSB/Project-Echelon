@@ -172,6 +172,15 @@ fn propose(sim: &SimulationResource, command: GameCommand) -> Result<Review, Str
             creation = Some(preview);
             text
         }
+        GameCommand::Reorganise { preview, .. } => handoff::handoff_text(
+            state,
+            owner.ok_or("Select a country before reorganising.")?,
+            preview,
+        )?,
+        GameCommand::ApplyBattleGroup {
+            preview,
+            approved_handoffs,
+        } if approved_handoffs.is_empty() => handoff::loan_text(state, preview)?,
         GameCommand::TransferFormations {
             formations,
             parent,
@@ -199,8 +208,12 @@ fn propose(sim: &SimulationResource, command: GameCommand) -> Result<Review, Str
             }
             let retained = parent.is_some_and(|id| state.command_has_retained_orders(id));
             let mut scope = format!(
-                "{} selected   ·   Organic relationships stay in place",
-                formations.len()
+                "{} selected   ·   {} Bn   ·   Immediate on acceptance",
+                formations.len(),
+                formations
+                    .iter()
+                    .map(|&id| reinforcement::size(state, id))
+                    .sum::<usize>()
             );
             if let Some(parent) = *parent {
                 scope.push('\n');
@@ -271,13 +284,20 @@ pub(crate) fn confirm_review(world: &mut World) {
     let Some(old) = world.resource_mut::<PersonnelUi>().manager.review.take() else {
         return;
     };
-    if let GameCommand::TransferFormations { formations, .. } = &old.command
-        && (world
-            .resource::<FormationSelection>()
-            .iter()
-            .ne(formations.iter().copied())
-            || !world.resource::<MapSelection>().units().is_empty())
-    {
+    let same_selection = match &old.command {
+        GameCommand::TransferFormations { formations, .. } => {
+            *formations == handoff::sources(world)
+        }
+        GameCommand::Reorganise { preview, .. } => preview.formations == handoff::sources(world),
+        GameCommand::ApplyBattleGroup { preview, .. } => matches!(
+            &preview.request.action,
+            ech_sim::BattleGroupAction::Update{remove_units,..}
+            if world.resource::<FormationSelection>().is_empty()
+                && world.resource::<MapSelection>().single_selected_unit().as_ref().is_some_and(|unit|remove_units.as_slice()==[*unit])
+        ),
+        _ => true,
+    };
+    if !same_selection {
         let mut ui = world.resource_mut::<PersonnelUi>();
         ui.feedback = "Selection changed. Choose the destination again.".into();
         ui.displayed = None;
