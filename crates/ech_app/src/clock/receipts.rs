@@ -297,6 +297,15 @@ fn subject(command: &C, state: &ech_sim::GameState) -> String {
         C::ConvertPersonnel { .. } => "Personnel conversion".into(),
         C::SetAutomaticPersonnelConversion { .. } => "Automatic personnel conversion".into(),
         C::SetUnitReplacementsEnabled { unit_id, .. } => format!("Replacements for unit {unit_id}"),
+        C::SetCommanderPolicy { formation, .. } => {
+            format!("Command policy for formation {formation}")
+        }
+        C::ReviewCommanderDecision {
+            decision, approve, ..
+        } => format!(
+            "{} recommendation #{decision}",
+            if *approve { "Approve" } else { "Dismiss" }
+        ),
     }
 }
 
@@ -320,6 +329,8 @@ fn rejection_reason(result: &R, state: &ech_sim::GameState) -> Option<String> {
     use ech_sim::*;
     Some(match result {
         R::EncounterFinished => "mission has ended".into(),
+        R::Intelligence(IntelligenceResult::Rejected(reason)) => reason.to_string(),
+        R::Intelligence(_) => return None,
         R::UnknownUnit(_) => "unknown unit".into(),
         R::UnknownCombat(_) => "unknown combat".into(),
         R::UnitEngaged { combat_id, .. } => format!("engaged in combat {combat_id}"),

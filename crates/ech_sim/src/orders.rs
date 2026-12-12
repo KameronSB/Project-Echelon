@@ -249,6 +249,18 @@ pub enum GameCommand {
         issuing_faction: FactionId,
         id: u64,
     },
+    /// Local permission changes never implicitly authorise another command.
+    SetCommanderPolicy {
+        issuing_faction: FactionId,
+        formation: FormationId,
+        policy: crate::CommanderPolicy,
+    },
+    ReviewCommanderDecision {
+        issuing_faction: FactionId,
+        formation: FormationId,
+        decision: u64,
+        approve: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -386,6 +398,7 @@ pub enum CommandResult {
     Personnel(crate::PersonnelCommandResult),
     CommandAssignment(crate::CommandAssignmentResult),
     Handoff(crate::HandoffResult),
+    Intelligence(crate::IntelligenceResult),
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]

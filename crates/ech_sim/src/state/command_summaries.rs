@@ -157,6 +157,7 @@ impl GameState {
             }
             summary.revision = summary.revision.saturating_add(1);
             self.command.summaries.insert(id, summary);
+            self.wake_command_source_observers(id);
             if let Some(parent) = self.command.parents.get(&id).copied() {
                 pending.insert((
                     Reverse(self.command.depths.get(&parent).copied().unwrap_or(0)),

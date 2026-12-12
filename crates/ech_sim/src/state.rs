@@ -9,6 +9,7 @@ mod enemy_handling;
 mod fallback;
 mod frontline_objective;
 mod handoff;
+pub(crate) mod intelligence;
 mod objective_hold;
 mod offensive_breakthrough;
 mod offensive_execution;
@@ -565,6 +566,10 @@ pub struct GameState {
     #[serde(skip)]
     pub(crate) handoffs: crate::handoff::Handoffs,
     #[serde(skip)]
+    pub(crate) intelligence: intelligence::Intelligence,
+    #[serde(skip)]
+    intelligence_work: NonAuthoritative<intelligence::Counters>,
+    #[serde(skip)]
     pub(crate) countries: crate::countries::CountryRegistry,
     #[serde(skip)]
     pub(crate) personnel: crate::PersonnelState,
@@ -763,6 +768,8 @@ impl GameState {
         Self {
             countries: Default::default(),
             handoffs: Default::default(),
+            intelligence: Default::default(),
+            intelligence_work: Default::default(),
             command_personnel: Default::default(),
             personnel: Default::default(),
             logistics_commander: None,
@@ -1081,6 +1088,7 @@ impl GameState {
             }
         }
         self.refresh_personnel_command_indexes();
+        self.refresh_intelligence_hierarchy();
         Ok(())
     }
 
@@ -1171,6 +1179,9 @@ impl GameState {
         changed_units.dedup();
         self.note_command_unit_changes(&changed_units);
         self.refresh_operational_summaries();
+        if self.intelligence.enabled() {
+            self.process_commander_intelligence(&mut changed_units);
+        }
         self.resolve_encounter_objective();
         self.observe_frontline_objective_progress();
         self.publish_command_destinations();
@@ -1862,6 +1873,7 @@ impl GameState {
             ));
         }
         if let Some(result) = self.army_command(command) {
+            self.note_intelligence_command(command, &result);
             self.publish_command_destinations();
             return result;
         }
@@ -1870,6 +1882,7 @@ impl GameState {
         self.encounter_manual_result(&result);
         self.frontline_objective_manual_result(&result);
         self.frontline_objective_operation_result(command, &result);
+        self.note_intelligence_command(command, &result);
         self.publish_command_destinations();
         result
     }
@@ -1890,6 +1903,28 @@ impl GameState {
             ));
         }
         match command {
+            GameCommand::SetCommanderPolicy {
+                issuing_faction,
+                formation,
+                policy,
+            } => CommandResult::Intelligence(self.set_commander_policy(
+                actor,
+                *issuing_faction,
+                *formation,
+                *policy,
+            )),
+            GameCommand::ReviewCommanderDecision {
+                issuing_faction,
+                formation,
+                decision,
+                approve,
+            } => CommandResult::Intelligence(self.review_commander_decision(
+                actor,
+                *issuing_faction,
+                *formation,
+                *decision,
+                *approve,
+            )),
             GameCommand::Reorganise { preview, .. } => {
                 CommandResult::Handoff(self.admit_handoff(actor, preview))
             }

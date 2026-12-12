@@ -163,6 +163,7 @@ pub use scenario::{
     build_northern_italy_supply_scenario, build_provisional_scenario,
     install_provisional_front_lines,
 };
+pub use state::intelligence::*;
 pub use state::{
     CombatIndexInvariantError, CommandCreationFailure, CommandCreationNode, CommandCreationPreview,
     DestinationIntentIndexInvariantError, GameState, GroupAreaMoveConfig, MAX_UNITS_PER_HEX,

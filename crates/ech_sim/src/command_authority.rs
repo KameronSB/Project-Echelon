@@ -30,6 +30,8 @@ impl GameCommand {
                     | Self::TransferFormations { .. }
                     | Self::Reorganise { .. }
                     | Self::CancelHandoff { .. }
+                    | Self::SetCommanderPolicy { .. }
+                    | Self::ReviewCommanderDecision { .. }
                     | Self::KeepFormationIndependent { .. }
             )
     }
@@ -131,7 +133,17 @@ impl GameState {
                     && self.command_formation_country(*formation) == Some(actor)
                     && self.command_formation_country(*parent) == Some(actor);
             }
-            GameCommand::KeepFormationIndependent {
+            GameCommand::SetCommanderPolicy {
+                issuing_faction,
+                formation,
+                ..
+            }
+            | GameCommand::ReviewCommanderDecision {
+                issuing_faction,
+                formation,
+                ..
+            }
+            | GameCommand::KeepFormationIndependent {
                 issuing_faction,
                 formation,
                 ..
@@ -191,6 +203,22 @@ impl GameState {
                 issuing_faction, ..
             } => !self.countries.explicit && *issuing_faction == faction,
             GameCommand::Reorganise { .. } | GameCommand::CancelHandoff { .. } => false,
+            SetCommanderPolicy {
+                issuing_faction,
+                formation,
+                ..
+            }
+            | ReviewCommanderDecision {
+                issuing_faction,
+                formation,
+                ..
+            } => {
+                *issuing_faction == faction
+                    && self
+                        .oob()
+                        .formation(*formation)
+                        .is_some_and(|f| f.faction() == faction)
+            }
             GameCommand::AssignFormation {
                 issuing_faction, ..
             }

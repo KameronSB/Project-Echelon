@@ -27,6 +27,8 @@ pub const PERSONNEL_SAVE_FORMAT_VERSION: u32 = 6;
 pub const COUNTRY_SAVE_FORMAT_VERSION: u32 = 7;
 /// Explicit independence, participation generations and deferred handoffs.
 pub const HANDOFF_SAVE_FORMAT_VERSION: u32 = 8;
+/// Optional controller authority, evidence and pending work. v1–8 imply Manual.
+pub const INTELLIGENCE_SAVE_FORMAT_VERSION: u32 = 9;
 const MAGIC: &[u8; 8] = b"ECHSAVE1";
 const HEADER_BYTES: usize = 8 + 4 + 8 + 32;
 
@@ -163,6 +165,7 @@ impl FrozenSimulation {
                 &state.command_personnel,
                 &state.countries,
                 &state.handoffs,
+                &state.intelligence,
             ))
             .map_err(codec_error)?
             > MAX_SAVE_BYTES.saturating_sub(2048) as u64
@@ -342,6 +345,7 @@ impl FrozenSimulation {
                 .map_err(SaveError::InvalidState)?;
         }
         self.state.validate_persistence()?;
+        self.state.reset_intelligence_diagnostics();
         Ok(self.state)
     }
 
@@ -478,7 +482,21 @@ impl FrozenSimulation {
 
     /// Deterministic authority-only encoding suitable for continuation evidence.
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, SaveError> {
-        if !self.state.handoffs.is_pristine() {
+        if self.state.intelligence.present() {
+            codec()
+                .serialize(&(
+                    self,
+                    &self.river_binding,
+                    &self.supply_binding,
+                    &self.logistics_binding,
+                    &self.battle_group_binding,
+                    &self.personnel_binding,
+                    &self.country_binding,
+                    &self.state.handoffs,
+                    &self.state.intelligence,
+                ))
+                .map_err(codec_error)
+        } else if !self.state.handoffs.is_pristine() {
             self.handoff_bytes()
         } else if let Some(countries) = &self.country_binding {
             codec()
@@ -582,7 +600,27 @@ pub fn encode_save(
     if metadata.map_fingerprint != snapshot.map_fingerprint {
         return Err(SaveError::MapMismatch);
     }
-    let (version, payload) = if !snapshot.state.handoffs.is_pristine() {
+    let (version, payload) = if snapshot.state.intelligence.present() {
+        (
+            INTELLIGENCE_SAVE_FORMAT_VERSION,
+            codec()
+                .serialize(&(
+                    (
+                        metadata,
+                        snapshot,
+                        &snapshot.river_binding,
+                        &snapshot.supply_binding,
+                        &snapshot.logistics_binding,
+                        &snapshot.battle_group_binding,
+                        &snapshot.personnel_binding,
+                        &snapshot.country_binding,
+                        &snapshot.state.handoffs,
+                    ),
+                    &snapshot.state.intelligence,
+                ))
+                .map_err(codec_error)?,
+        )
+    } else if !snapshot.state.handoffs.is_pristine() {
         // Tuples have no length prefix in the fixed bincode schema.
         (
             HANDOFF_SAVE_FORMAT_VERSION,
@@ -715,6 +753,7 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
         PERSONNEL_SAVE_FORMAT_VERSION,
         COUNTRY_SAVE_FORMAT_VERSION,
         HANDOFF_SAVE_FORMAT_VERSION,
+        INTELLIGENCE_SAVE_FORMAT_VERSION,
     ]
     .contains(&version)
     {
@@ -732,9 +771,25 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
     if blake3::hash(payload).as_bytes().as_slice() != &bytes[20..HEADER_BYTES] {
         return Err(SaveError::IntegrityMismatch);
     }
-    let (metadata, snapshot, canonical) = if version == HANDOFF_SAVE_FORMAT_VERSION {
-        let decoded: HandoffSavePayload = codec().deserialize(payload).map_err(codec_error)?;
-        let canonical = codec().serialize(&decoded).map_err(codec_error)?;
+    let (metadata, snapshot, canonical) = if matches!(
+        version,
+        HANDOFF_SAVE_FORMAT_VERSION | INTELLIGENCE_SAVE_FORMAT_VERSION
+    ) {
+        let (decoded, intelligence, canonical) = if version == INTELLIGENCE_SAVE_FORMAT_VERSION {
+            let pair: (HandoffSavePayload, crate::state::intelligence::Intelligence) =
+                codec().deserialize(payload).map_err(codec_error)?;
+            let canonical = codec().serialize(&pair).map_err(codec_error)?;
+            if !pair.1.present() || (pair.0.6.is_some() && pair.0.7.is_some()) {
+                return Err(SaveError::InvalidState(
+                    "invalid intelligence envelope".into(),
+                ));
+            }
+            (pair.0, pair.1, canonical)
+        } else {
+            let decoded: HandoffSavePayload = codec().deserialize(payload).map_err(codec_error)?;
+            let canonical = codec().serialize(&decoded).map_err(codec_error)?;
+            (decoded, Default::default(), canonical)
+        };
         let (
             metadata,
             mut snapshot,
@@ -746,7 +801,9 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
             countries,
             handoffs,
         ) = decoded;
-        if handoffs.is_pristine() || (personnel.is_some() == countries.is_some()) {
+        if version == HANDOFF_SAVE_FORMAT_VERSION
+            && (handoffs.is_pristine() || (personnel.is_some() == countries.is_some()))
+        {
             return Err(SaveError::InvalidState("invalid handoff envelope".into()));
         }
         snapshot.river_binding = rivers;
@@ -756,6 +813,7 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
         snapshot.personnel_binding = personnel;
         snapshot.country_binding = countries;
         snapshot.state.handoffs = handoffs;
+        snapshot.state.intelligence = intelligence;
         (metadata, snapshot, canonical)
     } else if version == COUNTRY_SAVE_FORMAT_VERSION {
         let (metadata, mut snapshot, rivers, supply, logistics, groups, countries): CountrySavePayload =
