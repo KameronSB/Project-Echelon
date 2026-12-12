@@ -54,8 +54,10 @@ For a quick reinforcement, select the independent formation and right-click
 the Army card. Choose an eligible Corps or right-click a Corps directly.
 **Confirm** changes the reporting line. Inspect the reinforcement to see
 whether it has a frontage assignment. **Join frontline** is a separate
-decision and leaves active plan rosters intact. See the
-[reinforcement checklist](command-reinforcement-v3.md#manual-acceptance).
+decision and leaves active plan rosters intact. **Join operation** in
+**Organise** admits an eligible formation to existing defence and attack
+rosters. **Remove from operation** leaves it under its current superior.
+See the [handoff checklist](live-command-handoff-v1.md#manual-checklist).
 
 For detailed transfers, use **Show hierarchy** in the roster, or **Organise** in the OOB or shelf.
 Expand with **+** or search by name. The operational parent gives orders.
@@ -63,16 +65,18 @@ The organic parent remains unchanged by a transfer.
 
 Drag one command or a compatible selection onto a superior. Green destinations
 accept the selection. Hover over a blocked destination to read its reason.
-Drop onto **Independent Commands** to remove an eligible operational override.
-An organic parent stays in place. A Corps raised inside an Army can switch
-Armies, but cannot become a root by removing its organic parent.
+Drop onto **Independent Commands** or choose **Detach to independence**.
+A Corps raised inside an Army can operate alone, switch Armies or **Return
+to organic command**. Select a single Battalion to attach it to a Regiment
+or Corps. An existing temporary loan must first be released or expire.
 
-For the same workflow with buttons, select the commands, choose **Assign to…**
+For the same workflow with buttons, select the commands, choose **Transfer to…**
 and pick a destination. Tab and Shift+Tab traverse visible buttons. Enter or
 Space activates one. Page Up and Page Down scroll the panel. Escape cancels
 the current gesture or review. The simulation checks the entire group again
-on admission. Resolve active frontage, reserve, relocation or temporary loan
-conflicts before retrying.
+on admission. A pending request keeps current orders in force. Inspect it
+in **Organise**, wait for the stated condition to clear or use **Cancel
+pending handoff**. Choose **Release reserve** to release a designated reserve.
 
 ### Give orders
 

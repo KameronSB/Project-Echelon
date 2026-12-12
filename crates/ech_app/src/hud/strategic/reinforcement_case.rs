@@ -155,6 +155,85 @@ pub(super) fn assert_held_out(game: &GameState, side: FactionId, corps: Formatio
     }
 }
 
+/// Removed participants can remain in history. Check actual execution across
+/// both delegated Corps, keeping the Army master and every original roster.
+pub(super) fn verify_participation(
+    before: &GameState,
+    game: &GameState,
+    side: FactionId,
+    corps: FormationId,
+    participating: bool,
+) {
+    let army = unique(game, side, FormationKind::Army);
+    let division = roots(side)[4];
+    let line = game.front_line_order_for_formation(corps).unwrap();
+    let expected = usize::from(participating) * 9;
+    assert_eq!(battalions(game, army), 34);
+    assert_eq!(battalions(game, division), 9);
+    assert_eq!(
+        game.oob()
+            .effective_parent(division, game.clock().elapsed())
+            .unwrap()
+            .id(),
+        corps
+    );
+    assert_eq!(
+        line.participating_formations().contains(&division),
+        participating
+    );
+    let duties = game.operation_participation(division);
+    assert_eq!(duties.frontage, expected);
+    assert_eq!(duties.offensive, expected);
+    let original = before.operation_participation(army).offensive;
+    assert_eq!(
+        game.operation_participation(army).offensive,
+        original + expected
+    );
+    let members = game.effective_operational_manoeuvre_battalion_ids(division);
+    for old in before.offensive_plans() {
+        let current = game
+            .offensive_plan(old.id)
+            .expect("original operation retained");
+        assert_eq!(current.source, old.source);
+        assert_eq!(current.objective_cells, old.objective_cells);
+        assert_eq!(current.execution.phase, old.execution.phase);
+        let active = |p: &&ech_sim::OffensiveParticipant| {
+            p.status != ech_sim::OffensiveParticipantStatus::Removed
+        };
+        let roster = current
+            .execution
+            .participants
+            .iter()
+            .filter(active)
+            .map(|p| p.unit_id)
+            .collect::<Vec<_>>();
+        let additions = if current.source == line.id() {
+            expected
+        } else {
+            0
+        };
+        assert_eq!(
+            roster.len(),
+            old.execution.participants.iter().filter(active).count() + additions
+        );
+        for p in old.execution.participants.iter().filter(active) {
+            assert!(roster.contains(&p.unit_id));
+        }
+        for unit in &members {
+            assert_eq!(
+                roster.iter().filter(|id| *id == unit).count(),
+                usize::from(additions > 0)
+            );
+        }
+    }
+    eprintln!(
+        "Army command 34 Bn, active offensive {} Bn, 3rd Division frontage {} and offensive {} Bn",
+        original + expected,
+        duties.frontage,
+        duties.offensive
+    );
+}
+
 /// Check every admission effect at the same paused tick. A direct country
 /// command provides an independent oracle for leaked UI movement or orders.
 pub(super) fn verify(before: &GameState, after: &GameState, side: FactionId, corps: FormationId) {

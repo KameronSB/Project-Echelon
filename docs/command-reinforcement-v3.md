@@ -1,5 +1,10 @@
 # Project Echelon | Command Interaction and Reinforcement V3
 
+The [live handoff extension](live-command-handoff-v1.md) adds reviewed
+withdrawal, transfer, independent command and operation admission. The
+membership-only path below and its separate **Join frontline** action
+remain available. The current transfer button reads **Transfer to…**.
+
 In **Northern Italy — Free Play**, select an independent Division, right-click
 the Army card on the bottom shelf, choose a Corps and confirm. The Army keeps
 its frontline, delegated sectors, objective and active plan. The arriving
@@ -15,7 +20,7 @@ orders.
 | Work with the filtered roster | Use **Select all eligible** and **Clear selection**. An empty **New Army** or **New Corps** action opens the relevant roster. |
 | Inspect the map | A single click on a formation presence opens its local members. Double-click for the command or Ctrl-click to toggle the command. Individual HQ and battalion counters select physical units. Use the usual stack picker on overlaps. |
 | Propose an assignment | Right-click a card or drag a selected command from a list or the shelf onto it. A green **+** indicates an available destination. Hover over **×** for the reason. |
-| Use buttons or keys | Choose **Organise**, **Assign to…** and a row, or focus a destination card with Tab and press Shift+Enter. Use Tab or Shift+Tab to reach a choice and Enter or Space to activate it. Escape cancels. |
+| Use buttons or keys | Choose **Organise**, **Transfer to…** and a row, or focus a destination card with Tab and press Shift+Enter. Use Tab or Shift+Tab to reach a choice and Enter or Space to activate it. Escape cancels. |
 | Review the proposal | The chooser suggests the eligible Corps with the fewest effective battalions. A stable formation ID breaks ties. Pick any available Corps. **Confirm** submits the reviewed change. |
 | Check current duties | Select the incoming formation and open **Inspect**. **Join frontline** requests Corps frontage separately. Check the acceptance message and current orders. |
 

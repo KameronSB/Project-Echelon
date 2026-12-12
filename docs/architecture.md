@@ -94,8 +94,9 @@ A transfer carries the original membership revision and stable formation IDs.
 Admission validates all sources, destination capacity, operation and loan
 ownership and the resulting OOB before publishing a replacement. A same-tick
 override has no historical interval. Older overrides end on the previous
-inclusive tick. Returning to an organic parent removes the override. No new
-persistent field or save format is required.
+inclusive tick. Returning to an organic parent removes the override.
+An explicit independence period suppresses inheritance while leaving the
+administrative record and all physical identities intact.
 
 [Command Interaction and Reinforcement V3](command-reinforcement-v3.md) routes
 shelf gestures and the organisation window through the same national transfer
@@ -111,7 +112,18 @@ The transfer leaves accepted plan rosters, controllers and pending work in
 place. Defensive input comparisons consider retained participants only.
 **Join frontline** revalidates the direct relationship and duties and queues
 the existing participation command. A newly attached Corps receives no
-delegated sector. Other transfers still check both affected branches.
+delegated sector until explicitly admitted.
+
+[Live Command Reorganisation and Operational Handoff V1](live-command-handoff-v1.md)
+extends that boundary with a country-owned review and an atomic amendment.
+Immediate confirmation repeats the review. A deferred request retains the
+selected units, reporting lines, affected operational sources and intent.
+It rechecks these on fixed ticks, independently of rendering and input.
+Only a successful unpublished candidate replaces authority. The Corps keeps
+the actual defensive and offensive controllers. An Army sector change uses
+the existing contiguous partition and leaves the Army's authored line alone.
+Version eight saves the handoff history and independence periods. See the
+[save format notes](save-load-v1.md#command-handoff-extension).
 
 The OOB combines its existing organic child index with a private reverse
 index of possible non-organic assignments. Every candidate must still pass

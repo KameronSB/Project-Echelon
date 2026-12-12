@@ -1,5 +1,21 @@
 # Project Echelon Save/Load v1
 
+## Command handoff extension
+
+[Live Command Reorganisation V1](live-command-handoff-v1.md) selects format
+eight once a campaign has a handoff record or an explicit independence
+history. The payload retains the applicable environment bindings and
+the legacy personnel or explicit country binding. It adds half-open
+independence periods, the generation and sequence counters, and up to 64
+review records including up to 16 pending requests. Saved records include
+their actor, proposal, original duties, requested tick, next check, deadline
+and status. Load validates the history and rebuilds effective membership
+before restoring command indexes. It never runs a pending action on load.
+A game without the extension still writes its existing format. Earlier
+readers cannot load version eight.
+
+## Original format
+
 Save/Load v1 restores full host simulation authority from a versioned disk file.
 Imported scenarios require their external immutable assets; Original uses its
 versioned compiled synthetic recipe and map digest. This is not

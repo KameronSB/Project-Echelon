@@ -98,12 +98,20 @@ contextual inspector on the right. Smaller windows share one dock. Select an
 Army or Corps card to give orders above the shelf. **Panels** toggles the
 docks, **Menu** includes Save and Load, and **F3** opens diagnostics.
 
+**[Live Command Reorganisation and Operational Handoff V1](docs/live-command-handoff-v1.md)**
+adds reviewed transfers during operations, independent Corps and Battalions,
+and explicit changes to Corps and Army frontage. Use **Organise** to compare
+command strength with the numbers on frontage, in defence and in an attack.
+**Join operation** admits a reinforcement. **Remove from operation** leaves
+the reporting line intact. Combat, relocation or replacement coverage can
+defer a request. You can save, inspect and cancel it while waiting.
+
 **[Command Interaction and Reinforcement V3](docs/command-reinforcement-v3.md)**
 lets you reinforce an Army while its plan runs. Select a free Division in
 **Independent Commands**, right-click the Army card, choose a Corps and
 confirm. The Army gains the battalions and keeps its objective and sectors.
 Use **Inspect** on the Division for its actual duty and **Join frontline**
-where available. Existing execution rosters stay fixed.
+where available. Use **Join operation** to add it to an existing attack.
 
 **Save/Load v1** adds named **Save Game** and **Load Game** controls, including
 loading from the main menu after restarting the app. Loads validate full
@@ -428,7 +436,7 @@ Order of Battle controls:
 - Formation multi-selection is canonicalised deterministically: if both an ancestor and one of its administrative or current-effective operational descendants are selected, the ancestor is retained and the redundant descendant is removed. This prevents a Battalion roster from being represented twice.
 - With two or more compatible independent lower formations, choose `Create Corps` and review the proposed hierarchy before confirming. One transactional gameplay command carries sorted stable `FormationId` values, allocates a stable Corps identity and a dedicated stable Corps-HQ `UnitId`, and makes the selected formations direct operational children without changing their administrative parents or consuming any subordinate HQ/Battalion. Initial HQ placement first prefers a capacity-safe friendly traversable rear cell in the 4–8-microhex Corps band, then minimises summed distance to the selected subordinate HQs and uses coordinate order for the final tie. When no boundary/rear-band candidate exists, the same stable subordinate-centrality order supplies a friendly traversable capacity-safe fallback; only the absence of every legal cell rejects the command. A formation already reporting directly to a runtime-created Corps is rejected before identity, HQ, assignment, or card mutation.
 - **Independent Commands** opens the current country's roster. Select rows directly, use Ctrl or Shift to combine selections, or choose **Select all eligible**. **Form Army** keeps selected Corps and organises loose formations into new Corps. Neither creation action needs an existing frontline.
-- Choose **Organise** in the OOB or commander shelf to compare effective reporting lines and organic parents. Drag a formation to a superior, or choose **Assign to…** and select a destination. Review the change before confirming. See the [Free Play command guide](docs/northern-italy-free-play.md#command-organisation).
+- Choose **Organise** in the OOB or commander shelf to compare effective reporting lines and organic parents. Drag a formation to a superior, or choose **Transfer to…** and select a destination. Review the change before confirming. See the [Free Play command guide](docs/northern-italy-free-play.md#command-organisation).
 - The commander shelf shows higher commands and their current subordinates. Use the breadcrumb buttons to move up the hierarchy, **All** for the top level and **Hide** to collapse it. Selecting a command card opens formation orders. **Draw front** starts the map tool and **View front** focuses an existing line.
 - For a selected operationally capable Army, Corps, or Division, `Front Line` begins drawing when that formation has no order; when it already owns one, the same button focuses the committed line for inspection, editing, or deletion. Deselecting that line returns to the formation commands.
 - Use **Units** in the formation toolbar to select the formation's effective manoeuvre battalions.

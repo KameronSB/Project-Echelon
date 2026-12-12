@@ -16,6 +16,8 @@ use ech_sim::{FactionId, FormationId, FormationKind, GameState};
 
 #[path = "reinforcement_case.rs"]
 mod case;
+#[path = "reinforcement_probe/handoff.rs"]
+mod handoff;
 #[cfg(test)]
 #[path = "reinforcement_tests.rs"]
 mod tests;
@@ -25,6 +27,8 @@ struct Run {
     path: PathBuf,
     side: FactionId,
     corps_first: bool,
+    handoff: bool,
+    pending: bool,
     frame: u32,
     step: u8,
     waiting: u8,
@@ -64,6 +68,8 @@ pub(super) fn install(app: &mut App) {
         path,
         side,
         corps_first: std::env::var("ECH_REINFORCEMENT_CORPS_FIRST").as_deref() == Ok("1"),
+        handoff: std::env::var("ECH_HANDOFF_ROUTE").as_deref() == Ok("1"),
+        pending: std::env::var("ECH_HANDOFF_PENDING").as_deref() == Ok("1"),
         frame: 0,
         step: 0,
         waiting: 0,
@@ -532,6 +538,7 @@ fn route_step(world: &mut World, step: u8) -> bool {
             assert_selection(world, &[division]);
             capture_frame(world, "14-outside");
         }
+        44.. if run.handoff => return handoff::advance(world, step),
         44 => click_label(world, "Join frontline"),
         45 => {
             let state = game(world);
