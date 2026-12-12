@@ -44,7 +44,19 @@ impl GameState {
     /// Creating a higher command cannot take a Corps away from an existing
     /// Army's delegated contact, even when defence has been switched off.
     pub(super) fn command_creation_conflict(&self, formation: FormationId) -> bool {
-        self.formation_has_operational_conflict(formation)
+        (self.command_personnel.enabled
+            && (self.branch_handoff_pending(formation)
+                || self
+                    .oob
+                    .active_operational_assignment(formation, self.clock.elapsed())
+                    .is_some_and(|a| a.expiry_tick.is_some())
+                || self
+                    .effective_operational_manoeuvre_battalion_ids(formation)
+                    .iter()
+                    .any(|&u| {
+                        self.engagement_for_unit(u).is_some() || self.relocation_owner(u).is_some()
+                    })))
+            || self.formation_has_operational_conflict(formation)
             || self.command.armies.values().any(|delegation| {
                 self.oob
                     .is_effective_ancestor_of(delegation.army, formation, self.clock.elapsed())

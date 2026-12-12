@@ -618,8 +618,12 @@ impl GameState {
                     assignment_sequence: sequence,
                 });
             }
-            let oob = OrderOfBattle::new(definition, self.units.values())
-                .map_err(|_| BattleGroupRejection::InvalidHierarchy)?;
+            let oob = OrderOfBattle::with_independence(
+                definition,
+                self.units.values(),
+                &self.handoffs.independence,
+            )
+            .map_err(|_| BattleGroupRejection::InvalidHierarchy)?;
             for unit in additions {
                 self.release_battle_group_member_work(*unit);
             }
@@ -783,8 +787,12 @@ impl GameState {
                 }
             }
         }
-        let oob = OrderOfBattle::new(definition, self.units.values())
-            .map_err(|_| BattleGroupRejection::InvalidHierarchy)?;
+        let oob = OrderOfBattle::with_independence(
+            definition,
+            self.units.values(),
+            &self.handoffs.independence,
+        )
+        .map_err(|_| BattleGroupRejection::InvalidHierarchy)?;
         for unit in &changed {
             self.release_battle_group_member_work(*unit);
         }

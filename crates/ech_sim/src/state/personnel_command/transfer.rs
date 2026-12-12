@@ -102,21 +102,7 @@ impl GameState {
         // A group of individually eligible arrivals can still exceed the
         // destination's direct-child or temporary roster limit.
         if let Some(target) = parent {
-            let kind = self
-                .oob
-                .formation(target)
-                .ok_or(R::UnknownFormation(target))?
-                .kind();
-            let count = self
-                .command_personnel
-                .indexes
-                .child_counts
-                .get(&target)
-                .copied()
-                .unwrap_or(0);
-            if command_attachment_capacity(kind, self.oob.definition().policy)
-                .is_some_and(|limit| count.saturating_add(selected.len()) > limit)
-            {
+            if !self.command_has_capacity(target, selected.len()) {
                 return Err(R::CapacityReached);
             }
             for group in self.battle_groups.records.values().filter(|group| {
@@ -147,6 +133,14 @@ impl GameState {
             }
         }
         for &id in &selected {
+            if self.branch_handoff_pending(id)
+                || self
+                    .effective_operational_manoeuvre_battalion_ids(id)
+                    .iter()
+                    .any(|&unit| self.engagement_for_unit(unit).is_some())
+            {
+                return Err(R::OperationalConflict(id));
+            }
             self.validate_idle_branch(id)?;
         }
         if let Some(target) = parent {
@@ -311,6 +305,15 @@ impl GameState {
             Ok(ids) => ids,
             Err(error) => return CommandAssignmentResult::Rejected(error),
         };
+        self.publish_transfer(formations, parent)
+    }
+
+    /// Publish already reviewed, canonical reporting edges as one OOB generation.
+    pub(in crate::state) fn publish_transfer(
+        &mut self,
+        formations: Vec<FormationId>,
+        parent: Option<FormationId>,
+    ) -> CommandAssignmentResult {
         let membership_only = parent.is_some_and(|id| self.snapshot_destination(&formations, id));
         let now = self.clock.elapsed();
         let mut definition = self.oob.definition().clone();
@@ -357,11 +360,25 @@ impl GameState {
                 next_sequence = sequence.checked_add(1);
             }
         }
-        let Ok(oob) = OrderOfBattle::new(definition, self.units.values()) else {
+        let mut independence = self.handoffs.independence.clone();
+        for &id in &formations {
+            independence.set(
+                id,
+                now,
+                parent.is_none() && self.oob.administrative_parent(id).is_some(),
+            );
+        }
+        if !independence.within_budget() || definition.operational_assignments.len() > 65_536 {
+            return CommandAssignmentResult::Rejected(R::IdentityExhausted);
+        }
+        let Ok(oob) =
+            OrderOfBattle::with_independence(definition, self.units.values(), &independence)
+        else {
             return CommandAssignmentResult::Rejected(R::InvalidHierarchy);
         };
         // Publish one complete generation, without resetting the allocator on
         // same-tick detach or running unrelated movement and frontline solvers.
+        self.handoffs.independence = independence;
         self.oob = oob;
         self.next_operational_assignment_id = next_id;
         self.next_operational_assignment_sequence = next_sequence;

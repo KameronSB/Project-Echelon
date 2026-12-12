@@ -1,0 +1,456 @@
+use super::*;
+
+impl GameState {
+    /// The line of the immediate superior, including a delegated Corps sector.
+    pub fn operation_source_for(&self, id: FormationId) -> Option<FrontLineOrderId> {
+        let parent = self.oob.effective_parent(id, self.clock.elapsed())?;
+        let kind = self.oob.formation(id)?.kind();
+        match (parent.kind(), kind) {
+            (FormationKind::Army, FormationKind::ArmyCorps)
+            | (
+                FormationKind::ArmyCorps,
+                FormationKind::Division | FormationKind::Brigade | FormationKind::Regiment,
+            ) => self
+                .front_line_order_for_formation(parent.id())
+                .map(FrontLineOrder::id),
+            _ => None,
+        }
+    }
+
+    pub(super) fn admitted(&self, source: FrontLineOrderId, id: FormationId) -> bool {
+        self.army_delegation(source).map_or_else(
+            || {
+                self.front_line_order(source)
+                    .is_some_and(|l| l.participating_formations().contains(&id))
+            },
+            |d| d.children.contains_key(&id),
+        )
+    }
+
+    /// Whether an amendment would change this roster. Review also checks safety.
+    pub fn can_amend_operation(&self, id: FormationId, join: bool) -> bool {
+        let Some(source) = self.operation_source_for(id) else {
+            return false;
+        };
+        let listed = self.admitted(source, id);
+        if !join || !listed || self.army_delegation(source).is_some() {
+            return join != listed;
+        }
+        let units = self.effective_operational_manoeuvre_battalion_ids(id);
+        self.defensive_operation(source)
+            .is_some_and(|d| units.iter().any(|u| !d.participants.contains(u)))
+            || self.offensive_plan_for_source(source).is_some_and(|p| {
+                matches!(p.execution.phase, Phase::Active | Phase::Paused)
+                    && units.iter().any(|u| {
+                        !p.execution.participants.iter().any(|m| {
+                            m.unit_id == *u && m.status != OffensiveParticipantStatus::Removed
+                        })
+                    })
+            })
+    }
+
+    /// Distinct physical members in each role, including paused snapshots.
+    pub fn operation_participation(&self, id: FormationId) -> HandoffDuties {
+        self.handoff_duties(&self.effective_operational_manoeuvre_battalion_ids(id))
+    }
+
+    fn handoff_duties(&self, members: &[UnitId]) -> HandoffDuties {
+        let mut d = HandoffDuties::default();
+        for &u in members {
+            d.frontage += usize::from(self.front_line_assignment_by_unit.contains_key(&u));
+            d.offensive +=
+                usize::from(self.offensive_plans().any(|plan| {
+                    matches!(plan.execution.phase, Phase::Active | Phase::Paused)
+                        && plan.execution.participants.iter().any(|m| {
+                            m.unit_id == u && m.status != OffensiveParticipantStatus::Removed
+                        })
+                }));
+            d.defensive += usize::from(
+                self.defensive
+                    .records
+                    .values()
+                    .any(|r| r.participants.contains(&u)),
+            );
+            d.fallback += usize::from(
+                self.fallback_plans()
+                    .any(|p| self.fallback_holds_unit(p.source, u)),
+            );
+            d.reserve += usize::from(self.command.reserve_by_unit.contains_key(&u));
+            let relocating = self.relocation_owner(u).is_some();
+            d.relocation += usize::from(relocating);
+            d.manual += usize::from(!relocating && self.defensive_manual(u));
+            d.engaged += usize::from(self.engagement_for_unit(u).is_some());
+            d.loan += usize::from(
+                self.battle_groups()
+                    .any(|g| g.loans.iter().any(|l| l.unit_id == u)),
+            );
+        }
+        d
+    }
+
+    pub(super) fn handoff_target(
+        &self,
+        action: Action,
+        ids: &[FormationId],
+    ) -> Result<Option<FormationId>, Reject> {
+        match action {
+            Action::ReportTo(target) => Ok(Some(target)),
+            Action::Organic => {
+                let target = ids
+                    .first()
+                    .and_then(|&id| self.oob.administrative_parent(id))
+                    .ok_or(Reject::Selection)?
+                    .id();
+                if ids.iter().any(|&id| {
+                    self.oob.administrative_parent(id).map(FormationRecord::id) != Some(target)
+                }) {
+                    return Err(Reject::Geometry(
+                        "Select formations with the same organic superior.".into(),
+                    ));
+                }
+                Ok(Some(target))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Pure admission review. No movement, geometry solvers or allocator mutations.
+    pub fn preview_handoff(
+        &self,
+        country: CountryId,
+        ids: &[FormationId],
+        action: Action,
+    ) -> Result<HandoffPreview, Reject> {
+        self.review_handoff(country, ids, action, None)
+    }
+
+    pub(super) fn review_handoff(
+        &self,
+        country: CountryId,
+        ids: &[FormationId],
+        action: Action,
+        retry: Option<u64>,
+    ) -> Result<HandoffPreview, Reject> {
+        if !self.command_personnel.enabled {
+            return Err(Reject::Authority);
+        }
+        let faction = self.country(country).ok_or(Reject::Authority)?.faction;
+        if ids.is_empty() || ids.len() > MAX_SELECTED {
+            return Err(Reject::Selection);
+        }
+        let now = self.clock.elapsed();
+        let formations = self.oob.canonicalise_formation_selection(ids, now);
+        if formations.len() != ids.len() {
+            return Err(Reject::Selection);
+        }
+        let target = self.handoff_target(action, &formations)?;
+        let operation = matches!(action, Action::Join(_) | Action::Withdraw(_));
+        let below = |root, id| root == id || self.oob.is_effective_ancestor_of(root, id, now);
+        let overlaps = |a, b| below(a, b) || below(b, a);
+        let owns = |id| -> Result<&FormationRecord, Reject> {
+            let f = self
+                .oob
+                .formation(id)
+                .filter(|f| f.is_active())
+                .ok_or(Reject::Selection)?;
+            if f.faction() != faction || self.command_formation_country(id) != Some(country) {
+                return Err(Reject::Authority);
+            }
+            Ok(f)
+        };
+        let parent = target.map(owns).transpose()?;
+        if let Some(parent) = parent {
+            if formations.iter().any(|&id| {
+                id == parent.id()
+                    || self
+                        .oob
+                        .permanent_attachment_creates_cycle(id, parent.id(), now)
+            }) {
+                return Err(Reject::Cycle);
+            }
+            if !self.command_has_capacity(parent.id(), formations.len()) {
+                return Err(Reject::Capacity);
+            }
+            if self
+                .command
+                .reserves
+                .keys()
+                .any(|&group| below(group, parent.id()))
+            {
+                return Err(Reject::Reserve);
+            }
+            if self.battle_groups().any(|g| below(g.host, parent.id())) {
+                return Err(Reject::Temporary);
+            }
+        }
+        let mut members = Vec::new();
+        let mut parents = Vec::new();
+        let mut sources = BTreeSet::new();
+        let mut allowed = BTreeSet::new();
+        let mut released_sectors = BTreeSet::new();
+        let mut donors = BTreeMap::<FrontLineOrderId, BTreeSet<UnitId>>::new();
+        for &id in &formations {
+            let child = owns(id)?;
+            let old = self.oob.effective_parent(id, now).map(FormationRecord::id);
+            if let Some(old) = old {
+                owns(old)?;
+            }
+            parents.push(old);
+            if self.pending_handoffs().any(|r| {
+                Some(r.id) != retry
+                    && r.preview
+                        .formations
+                        .iter()
+                        .any(|&other| overlaps(id, other))
+            }) {
+                return Err(Reject::Pending);
+            }
+            if !matches!(
+                child.kind(),
+                FormationKind::ArmyCorps
+                    | FormationKind::Division
+                    | FormationKind::Brigade
+                    | FormationKind::Regiment
+                    | FormationKind::BattalionFormation
+            ) {
+                return Err(Reject::Echelon);
+            }
+            if child.kind() != FormationKind::BattalionFormation
+                && (!self.command_hq_live(id) || child.hq_unit().is_none())
+            {
+                return Err(Reject::SharedHeadquarters);
+            }
+            if self
+                .command_personnel
+                .indexes
+                .future_assignments
+                .contains(&id)
+                || self
+                    .oob
+                    .active_operational_assignment(id, now)
+                    .is_some_and(|a| a.expiry_tick.is_some())
+                || self
+                    .battle_groups()
+                    .any(|g| below(id, g.host) || g.loans.iter().any(|l| below(id, l.formation)))
+            {
+                return Err(Reject::Temporary);
+            }
+            if !operation {
+                if old == target {
+                    return Err(Reject::Selection);
+                }
+                if let Some(parent) = parent {
+                    let organic =
+                        self.oob.administrative_parent(id).map(FormationRecord::id) == target;
+                    if !legal_command_attachment(parent.kind(), child.kind()) && !organic {
+                        return Err(Reject::Echelon);
+                    }
+                    if !organic && !self.command_hq_live(parent.id()) {
+                        return Err(Reject::SharedHeadquarters);
+                    }
+                }
+            }
+            let units = self.effective_operational_manoeuvre_battalion_ids(id);
+            if units.is_empty() {
+                return Err(Reject::Selection);
+            }
+            if units.iter().any(|&u| self.unit_country(u) != Some(country)) {
+                return Err(Reject::Authority);
+            }
+            members.extend_from_slice(&units);
+            let source = self.operation_source_for(id);
+            if let Action::Join(line) | Action::Withdraw(line) = action
+                && (source != Some(line)
+                    || !self.can_amend_operation(id, matches!(action, Action::Join(_))))
+            {
+                return Err(Reject::Conflict);
+            }
+            let mut delegated = None;
+            if let Some(line) = source {
+                sources.insert(line);
+                if (operation || self.admitted(line, id))
+                    && self
+                        .command
+                        .army_by_child_source
+                        .get(&line)
+                        .and_then(|s| self.army_delegation(*s))
+                        .is_some_and(|d| d.overrides.contains_key(&old.unwrap_or(id)))
+                {
+                    return Err(Reject::Geometry(
+                        "Finish the local Corps attack before changing this Army sector.".into(),
+                    ));
+                }
+                if (operation || self.admitted(line, id))
+                    && self
+                        .objective_for_source(line)
+                        .is_some_and(|o| o.phase != crate::FrontLineObjectivePhase::Cleared)
+                {
+                    return Err(Reject::Geometry(
+                        "Clear the point objective on this front before changing its participants."
+                            .into(),
+                    ));
+                }
+                if self.admitted(line, id) {
+                    delegated = self
+                        .army_delegation(line)
+                        .and_then(|d| d.children.get(&id).copied());
+                    allowed.insert(delegated.unwrap_or(line));
+                    released_sectors.extend(delegated);
+                    if !matches!(action, Action::Join(_)) && delegated.is_none() {
+                        if self.front_line_order(line).is_none_or(|l| {
+                            l.participating_formations()
+                                .iter()
+                                .all(|f| formations.contains(f))
+                        }) {
+                            return Err(Reject::Geometry(
+                                "Admit a replacement before withdrawing the last formation.".into(),
+                            ));
+                        }
+                        donors.entry(line).or_default().extend(units);
+                    }
+                }
+            }
+            for line in self.front_line_orders() {
+                let owner = line.commanding_formation();
+                if below(id, owner) && Some(line.id()) != delegated {
+                    return Err(Reject::Conflict);
+                }
+                if below(owner, id) || target.is_some_and(|dest| below(owner, dest)) {
+                    sources.insert(line.id());
+                    // A dynamic owner must never silently gain or lose members.
+                    if self.army_delegation(line.id()).is_none()
+                        && (self
+                            .oob
+                            .formation(owner)
+                            .is_none_or(|f| f.kind() != FormationKind::ArmyCorps)
+                            || (below(owner, id)
+                                && old != Some(owner)
+                                && self.line_includes_branch(line, id))
+                            || target.is_some_and(|dest| {
+                                owner != dest
+                                    && below(owner, dest)
+                                    && self.line_includes_branch(line, dest)
+                            }))
+                    {
+                        return Err(Reject::Conflict);
+                    }
+                }
+            }
+        }
+        members.sort_unstable();
+        if members.windows(2).any(|v| v[0] == v[1]) {
+            return Err(Reject::Conflict);
+        }
+        let duties = self.handoff_duties(&members);
+        if duties.loan > 0 {
+            return Err(Reject::Temporary);
+        }
+        // Deleting a delegated sector releases just the automatic reserves created
+        // by that sector. Player designations continue to require explicit release.
+        if members
+            .iter()
+            .filter_map(|u| self.command.reserve_by_unit.get(u))
+            .any(|group| {
+                self.reserve_formation(*group)
+                    .and_then(|r| r.automatic_source)
+                    .is_none_or(|s| !released_sectors.contains(&s))
+            })
+        {
+            return Err(Reject::Reserve);
+        }
+        if duties.fallback > 0
+            || sources.iter().any(|&s| {
+                self.fallback_for_source(s)
+                    .is_some_and(|p| p.phase.holds_responsibility())
+            })
+        {
+            return Err(Reject::Fallback);
+        }
+        if members.iter().any(|u| {
+            self.front_line_assignment_by_unit
+                .get(u)
+                .is_some_and(|s| !allowed.contains(s))
+        }) || self.defensive.records.iter().any(|(s, r)| {
+            !allowed.contains(s) && members.iter().any(|u| r.participants.contains(u))
+        }) || self.offensive_plans().any(|plan| {
+            !allowed.contains(&plan.source)
+                && matches!(plan.execution.phase, Phase::Active | Phase::Paused)
+                && plan.execution.participants.iter().any(|m| {
+                    m.status != OffensiveParticipantStatus::Removed
+                        && members.binary_search(&m.unit_id).is_ok()
+                })
+        }) {
+            return Err(Reject::Conflict);
+        }
+        let waiting = if duties.engaged > 0 {
+            Some(HandoffWait::Combat)
+        } else if duties.relocation > 0
+            || self.relocation_plans().any(|p| {
+                let owner = p.preview.request.formation;
+                (formations.iter().any(|&id| overlaps(owner, id))
+                    || target.is_some_and(|dest| below(owner, dest)))
+                    && p.participants
+                        .iter()
+                        .any(|m| self.relocation_owner(m.unit_id) == Some(p.id))
+            })
+        {
+            Some(HandoffWait::Relocation)
+        } else if donors
+            .iter()
+            .any(|(&source, units)| !self.coverage_donors_are_safe(source, units))
+        {
+            Some(HandoffWait::Coverage)
+        } else {
+            None
+        };
+        let responsibilities = sources
+            .into_iter()
+            .filter_map(|source| {
+                let line = self.front_line_order(source)?;
+                let plan = self.offensive_plan_for_source(source);
+                Some(Responsibility {
+                    source,
+                    participation: line.participation_revision(),
+                    revision: line.revision(),
+                    plan: plan.map(|p| AttackIntent {
+                        id: p.id,
+                        objectives: p.objective_cells.clone(),
+                        phase: p.execution.phase,
+                        posture: p.execution.posture,
+                        reserve: p.execution.reserve_policy,
+                        exploitation: p.execution.exploitation_policy,
+                        handling: p.enemy_handling,
+                    }),
+                    defence: self.defensive_operation(source).map(|d| d.intent),
+                    sectors: self
+                        .army_delegation(source)
+                        .map(|d| d.children.iter().map(|(&c, &s)| (c, s)).collect())
+                        .unwrap_or_default(),
+                })
+            })
+            .collect();
+        Ok(HandoffPreview {
+            country,
+            faction,
+            formations,
+            action,
+            battalions: members.len(),
+            duties,
+            waiting,
+            membership: self.operational_membership_revision(),
+            generation: self.handoffs.generation,
+            responsibilities,
+            members,
+            parents,
+        })
+    }
+
+    fn line_includes_branch(&self, line: &FrontLineOrder, id: FormationId) -> bool {
+        line.participating_formations().iter().any(|&f| {
+            f == id
+                || self
+                    .oob
+                    .is_effective_ancestor_of(f, id, self.clock.elapsed())
+        })
+    }
+}

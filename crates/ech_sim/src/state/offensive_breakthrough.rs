@@ -769,7 +769,7 @@ impl GameState {
         })
     }
 
-    fn halt_exploitation_unit(
+    pub(super) fn halt_exploitation_unit(
         &mut self,
         plan: &OffensivePlan,
         execution: &mut OffensiveExecution,

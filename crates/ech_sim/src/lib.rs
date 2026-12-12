@@ -16,6 +16,8 @@ pub use cohesion::{
     PhysicalFrontagePosition, PhysicalFrontageReason,
 };
 mod combat;
+mod handoff;
+pub use handoff::*;
 mod commanders;
 pub use commanders::*;
 mod command_authority;

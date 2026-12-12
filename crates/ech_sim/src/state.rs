@@ -8,6 +8,7 @@ mod defensive;
 mod enemy_handling;
 mod fallback;
 mod frontline_objective;
+mod handoff;
 mod objective_hold;
 mod offensive_breakthrough;
 mod offensive_execution;
@@ -562,6 +563,8 @@ impl Error for UnitPlacementError {}
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct GameState {
     #[serde(skip)]
+    pub(crate) handoffs: crate::handoff::Handoffs,
+    #[serde(skip)]
     pub(crate) countries: crate::countries::CountryRegistry,
     #[serde(skip)]
     pub(crate) personnel: crate::PersonnelState,
@@ -759,6 +762,7 @@ impl GameState {
         let control = crate::control::neutral_control(&map);
         Self {
             countries: Default::default(),
+            handoffs: Default::default(),
             command_personnel: Default::default(),
             personnel: Default::default(),
             logistics_commander: None,
@@ -1043,7 +1047,11 @@ impl GameState {
         &mut self,
         definition: OrderOfBattleDefinition,
     ) -> Result<(), OobValidationError> {
-        let oob = OrderOfBattle::new(definition, self.units.values())?;
+        let oob = OrderOfBattle::with_independence(
+            definition,
+            self.units.values(),
+            &self.handoffs.independence,
+        )?;
         let structure_changed = self.oob.definition().formations != oob.definition().formations;
         let assignments_changed = self.oob.definition().operational_assignments
             != oob.definition().operational_assignments;
@@ -1158,6 +1166,7 @@ impl GameState {
         changed_units.extend(self.process_organisation_recovery());
         relocation_changes.extend(self.refresh_formation_relocations());
         changed_units.extend(relocation_changes);
+        changed_units.extend(self.process_handoffs());
         changed_units.sort_unstable();
         changed_units.dedup();
         self.note_command_unit_changes(&changed_units);
@@ -1881,6 +1890,12 @@ impl GameState {
             ));
         }
         match command {
+            GameCommand::Reorganise { preview, .. } => {
+                CommandResult::Handoff(self.admit_handoff(actor, preview))
+            }
+            GameCommand::CancelHandoff { id, .. } => {
+                CommandResult::Handoff(self.cancel_handoff(actor, *id))
+            }
             GameCommand::TransferFormations {
                 issuing_faction,
                 formations,
@@ -2225,6 +2240,32 @@ impl GameState {
                 *order_id,
                 edges,
             )),
+            // The legacy frontage toggle has no authority to release a live
+            // participant snapshot or to abandon an occupied national sector.
+            GameCommand::SetFrontLineParticipation {
+                formation,
+                order_id,
+                participating: false,
+                ..
+            } if self.command_personnel.enabled
+                && self
+                    .front_line_order(*order_id)
+                    .is_some_and(|l| l.participating_formations().contains(formation))
+                && (self.branch_handoff_pending(*formation)
+                    || self.defensive_operation(*order_id).is_some()
+                    || self.offensive_plan_for_source(*order_id).is_some()
+                    || self.objective_for_source(*order_id).is_some()
+                    || self.fallback_for_source(*order_id).is_some()
+                    || self.operation_participation(*formation).engaged > 0
+                    || self.withdrawal_needs_coverage(*order_id, *formation)
+                    || self
+                        .front_line_order(*order_id)
+                        .is_some_and(|l| l.participating_formations().len() == 1)) =>
+            {
+                CommandResult::FrontLineOrder(FrontLineCommandResult::Rejected(
+                    FrontLineRejection::ConflictingResponsibility,
+                ))
+            }
             GameCommand::SetFrontLineParticipation {
                 issuing_faction,
                 order_id,
@@ -2531,9 +2572,10 @@ impl GameState {
         if self.validate_unit_placement(&headquarters).is_err() {
             return CorpsCreationResult::Rejected(CorpsCreationRejection::NoHeadquartersPlacement);
         }
-        let Ok(oob) = OrderOfBattle::new(
+        let Ok(oob) = OrderOfBattle::with_independence(
             definition,
             self.units.values().chain(std::iter::once(&headquarters)),
+            &self.handoffs.independence,
         ) else {
             return CorpsCreationResult::Rejected(
                 CorpsCreationRejection::InvalidResultingOrderOfBattle,
@@ -2800,6 +2842,19 @@ impl GameState {
         faction: FactionId,
         id: FrontLineOrderId,
     ) -> FrontLineCommandResult {
+        let outcome = self.delete_front_line_order_only(faction, id);
+        if matches!(outcome, FrontLineCommandResult::Deleted { .. }) {
+            self.mark_all_front_lines_pending(FrontLineReconcileRequest::membership());
+            let _ = self.reconcile_pending_front_lines();
+        }
+        outcome
+    }
+
+    fn delete_front_line_order_only(
+        &mut self,
+        faction: FactionId,
+        id: FrontLineOrderId,
+    ) -> FrontLineCommandResult {
         let Some(order) = self.front_line_orders.get(&id) else {
             return FrontLineCommandResult::Rejected(FrontLineRejection::UnknownOrder);
         };
@@ -2837,8 +2892,6 @@ impl GameState {
         self.front_line_by_formation.remove(&formation);
         self.invalidate_command_destinations();
         self.front_line_revision = self.front_line_revision.saturating_add(1);
-        self.mark_all_front_lines_pending(FrontLineReconcileRequest::membership());
-        let _ = self.reconcile_pending_front_lines();
         FrontLineCommandResult::Deleted { order_id: id }
     }
 

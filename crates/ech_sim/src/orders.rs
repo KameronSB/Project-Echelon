@@ -241,6 +241,14 @@ pub enum GameCommand {
         parent: Option<FormationId>,
         expected_membership_revision: u64,
     },
+    Reorganise {
+        issuing_faction: FactionId,
+        preview: Box<crate::HandoffPreview>,
+    },
+    CancelHandoff {
+        issuing_faction: FactionId,
+        id: u64,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -377,6 +385,7 @@ pub enum CommandResult {
     BattleGroup(crate::BattleGroupCommandResult),
     Personnel(crate::PersonnelCommandResult),
     CommandAssignment(crate::CommandAssignmentResult),
+    Handoff(crate::HandoffResult),
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]

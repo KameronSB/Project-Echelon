@@ -1,4 +1,8 @@
 //! Army commands delegate to stable Corps scopes; no Army Battalion controller exists.
+mod restructure;
+#[cfg(test)]
+mod sector_tests;
+
 use super::*;
 use crate::{
     ArmyDelegation, CommandHierarchyRejection as Rejection,
@@ -474,7 +478,6 @@ impl GameState {
                 plan_id,
                 objective_cells,
             } => {
-                let ranges = self.army_delegated_ranges(d, objective_cells.len(), 2)?;
                 if !d.overrides.is_empty() {
                     return Err(Rejection::OperationalConflict(d.army));
                 }
@@ -482,17 +485,14 @@ impl GameState {
                 if matches!(result, OffensiveResult::Rejected(_)) {
                     return Err(Rejection::ChildOperationRejected);
                 }
-                for (child, range) in children.iter().zip(ranges) {
-                    if matches!(
-                        self.edit_offensive_plan(
-                            *issuing_faction,
-                            d.child_objectives[child],
-                            &objective_cells[range]
-                        ),
-                        OffensiveResult::Rejected(_)
-                    ) {
-                        return Err(Rejection::ChildOperationRejected);
-                    }
+                // A Corps admitted during execution holds frontage only. An explicit
+                // edit after cancellation may now allocate it a new objective.
+                let objectives = self.partition_planned_objective(d)?;
+                if objectives != d.child_objectives
+                    && let Some(record) = self.command.armies.get_mut(&d.source)
+                {
+                    record.child_objectives = objectives;
+                    record.revision = record.revision.saturating_add(1);
                 }
                 Ok(CommandResult::OffensivePlan(result))
             }
@@ -858,7 +858,7 @@ impl GameState {
                 }
             }
             if let Some(id) = d.offensive {
-                let reorganising = d.children.keys().all(|child| {
+                let reorganising = d.child_objectives.keys().all(|child| {
                     self.command.summaries.get(child).is_some_and(|s| {
                         matches!(
                             s.lifecycle,

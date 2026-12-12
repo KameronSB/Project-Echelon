@@ -168,7 +168,7 @@ mod tests {
         );
         let valid = encode_save(&metadata(&state), &snapshot).unwrap();
         let mut bytes = valid.clone();
-        let unsupported = crate::COUNTRY_SAVE_FORMAT_VERSION + 1;
+        let unsupported = crate::HANDOFF_SAVE_FORMAT_VERSION + 1;
         bytes[8..12].copy_from_slice(&unsupported.to_le_bytes());
         assert!(matches!(
             decode_save(&bytes),
@@ -477,8 +477,12 @@ impl GameState {
         definition: OrderOfBattleDefinition,
     ) -> Result<(), SaveError> {
         self.map = map;
-        self.oob = OrderOfBattle::new(definition, self.units.values())
-            .map_err(|e| invalid(e.to_string()))?;
+        self.oob = OrderOfBattle::with_independence(
+            definition,
+            self.units.values(),
+            &self.handoffs.independence,
+        )
+        .map_err(|e| invalid(e.to_string()))?;
         self.occupancy.clear();
         self.contact = ContactIndex::new();
         for unit in self
@@ -573,8 +577,13 @@ impl GameState {
                 "territorial control does not exactly cover immutable map",
             ));
         }
-        OrderOfBattle::new(self.oob.definition().clone(), self.units.values())
-            .map_err(|e| invalid(e.to_string()))?;
+        self.validate_handoffs().map_err(SaveError::InvalidState)?;
+        OrderOfBattle::with_independence(
+            self.oob.definition().clone(),
+            self.units.values(),
+            &self.handoffs.independence,
+        )
+        .map_err(|e| invalid(e.to_string()))?;
         let mut occupancy = BTreeMap::<MicroHexCoord, Vec<UnitId>>::new();
         let mut contact = ContactIndex::new();
         for (&id, unit) in &self.units {
@@ -1519,6 +1528,7 @@ impl GameState {
     pub(crate) fn freeze_persistence_state(&self) -> Self {
         Self {
             countries: Default::default(),
+            handoffs: self.handoffs.clone(),
             personnel: Default::default(),
             command_personnel: Default::default(),
             battle_groups: Default::default(),

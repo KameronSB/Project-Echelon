@@ -28,6 +28,8 @@ impl GameCommand {
                     | Self::FormArmy { .. }
                     | Self::AssignFormation { .. }
                     | Self::TransferFormations { .. }
+                    | Self::Reorganise { .. }
+                    | Self::CancelHandoff { .. }
                     | Self::KeepFormationIndependent { .. }
             )
     }
@@ -79,6 +81,34 @@ impl GameState {
                 };
         }
         match command {
+            GameCommand::Reorganise {
+                issuing_faction,
+                preview,
+            } => {
+                return country.faction == *issuing_faction
+                    && preview.country == actor
+                    && preview
+                        .formations
+                        .iter()
+                        .all(|&id| self.command_formation_country(id) == Some(actor))
+                    && match preview.action {
+                        crate::HandoffAction::ReportTo(parent) => {
+                            self.command_formation_country(parent) == Some(actor)
+                        }
+                        _ => true,
+                    };
+            }
+            GameCommand::CancelHandoff {
+                issuing_faction,
+                id,
+            } => {
+                return country.faction == *issuing_faction
+                    && self
+                        .handoffs
+                        .records
+                        .get(id)
+                        .is_some_and(|r| r.preview.country == actor);
+            }
             GameCommand::TransferFormations {
                 issuing_faction,
                 formations,
@@ -160,6 +190,7 @@ impl GameState {
             | GameCommand::SetUnitReplacementsEnabled {
                 issuing_faction, ..
             } => !self.countries.explicit && *issuing_faction == faction,
+            GameCommand::Reorganise { .. } | GameCommand::CancelHandoff { .. } => false,
             GameCommand::AssignFormation {
                 issuing_faction, ..
             }

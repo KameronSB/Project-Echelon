@@ -25,6 +25,8 @@ pub const BATTLE_GROUP_SAVE_FORMAT_VERSION: u32 = 5;
 pub const PERSONNEL_SAVE_FORMAT_VERSION: u32 = 6;
 /// Explicit national ownership and resources. Earlier envelopes retain their wire layouts.
 pub const COUNTRY_SAVE_FORMAT_VERSION: u32 = 7;
+/// Explicit independence, participation generations and deferred handoffs.
+pub const HANDOFF_SAVE_FORMAT_VERSION: u32 = 8;
 const MAGIC: &[u8; 8] = b"ECHSAVE1";
 const HEADER_BYTES: usize = 8 + 4 + 8 + 32;
 
@@ -104,6 +106,18 @@ struct CountrySaveBinding {
     personnel: Option<PersonnelSaveBinding<crate::PersonnelState>>,
 }
 
+type HandoffSavePayload = (
+    SaveMetadata,
+    FrozenSimulation,
+    Option<RiverSaveBinding>,
+    Option<crate::SupplyState>,
+    Option<crate::LogisticsCommanderState>,
+    Option<crate::BattleGroups>,
+    Option<PersonnelSaveBinding>,
+    Option<CountrySaveBinding>,
+    crate::handoff::Handoffs,
+);
+
 type CountrySavePayload = (
     SaveMetadata,
     FrozenSimulation,
@@ -148,6 +162,7 @@ impl FrozenSimulation {
                 &state.personnel,
                 &state.command_personnel,
                 &state.countries,
+                &state.handoffs,
             ))
             .map_err(codec_error)?
             > MAX_SAVE_BYTES.saturating_sub(2048) as u64
@@ -423,9 +438,32 @@ impl FrozenSimulation {
         {
             return Err(SaveError::InvalidState("OOB record budget exceeded".into()));
         }
-        crate::OrderOfBattle::new(self.oob.clone(), self.state.units())
-            .map_err(|e| SaveError::InvalidState(e.to_string()))?;
+        self.state
+            .handoffs
+            .validate_bounds(self.saved_tick())
+            .map_err(SaveError::InvalidState)?;
+        crate::OrderOfBattle::with_independence(
+            self.oob.clone(),
+            self.state.units(),
+            &self.state.handoffs.independence,
+        )
+        .map_err(|e| SaveError::InvalidState(e.to_string()))?;
         Ok(())
+    }
+
+    fn handoff_bytes(&self) -> Result<Vec<u8>, SaveError> {
+        codec()
+            .serialize(&(
+                self,
+                &self.river_binding,
+                &self.supply_binding,
+                &self.logistics_binding,
+                &self.battle_group_binding,
+                &self.personnel_binding,
+                &self.country_binding,
+                &self.state.handoffs,
+            ))
+            .map_err(codec_error)
     }
 
     #[must_use]
@@ -440,7 +478,9 @@ impl FrozenSimulation {
 
     /// Deterministic authority-only encoding suitable for continuation evidence.
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, SaveError> {
-        if let Some(countries) = &self.country_binding {
+        if !self.state.handoffs.is_pristine() {
+            self.handoff_bytes()
+        } else if let Some(countries) = &self.country_binding {
             codec()
                 .serialize(&(
                     self,
@@ -542,7 +582,25 @@ pub fn encode_save(
     if metadata.map_fingerprint != snapshot.map_fingerprint {
         return Err(SaveError::MapMismatch);
     }
-    let (version, payload) = if let Some(countries) = &snapshot.country_binding {
+    let (version, payload) = if !snapshot.state.handoffs.is_pristine() {
+        // Tuples have no length prefix in the fixed bincode schema.
+        (
+            HANDOFF_SAVE_FORMAT_VERSION,
+            codec()
+                .serialize(&(
+                    metadata,
+                    snapshot,
+                    &snapshot.river_binding,
+                    &snapshot.supply_binding,
+                    &snapshot.logistics_binding,
+                    &snapshot.battle_group_binding,
+                    &snapshot.personnel_binding,
+                    &snapshot.country_binding,
+                    &snapshot.state.handoffs,
+                ))
+                .map_err(codec_error)?,
+        )
+    } else if let Some(countries) = &snapshot.country_binding {
         (
             COUNTRY_SAVE_FORMAT_VERSION,
             codec()
@@ -656,6 +714,7 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
         BATTLE_GROUP_SAVE_FORMAT_VERSION,
         PERSONNEL_SAVE_FORMAT_VERSION,
         COUNTRY_SAVE_FORMAT_VERSION,
+        HANDOFF_SAVE_FORMAT_VERSION,
     ]
     .contains(&version)
     {
@@ -673,7 +732,32 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
     if blake3::hash(payload).as_bytes().as_slice() != &bytes[20..HEADER_BYTES] {
         return Err(SaveError::IntegrityMismatch);
     }
-    let (metadata, snapshot, canonical) = if version == COUNTRY_SAVE_FORMAT_VERSION {
+    let (metadata, snapshot, canonical) = if version == HANDOFF_SAVE_FORMAT_VERSION {
+        let decoded: HandoffSavePayload = codec().deserialize(payload).map_err(codec_error)?;
+        let canonical = codec().serialize(&decoded).map_err(codec_error)?;
+        let (
+            metadata,
+            mut snapshot,
+            rivers,
+            supply,
+            logistics,
+            groups,
+            personnel,
+            countries,
+            handoffs,
+        ) = decoded;
+        if handoffs.is_pristine() || (personnel.is_some() == countries.is_some()) {
+            return Err(SaveError::InvalidState("invalid handoff envelope".into()));
+        }
+        snapshot.river_binding = rivers;
+        snapshot.supply_binding = supply;
+        snapshot.logistics_binding = logistics;
+        snapshot.battle_group_binding = groups;
+        snapshot.personnel_binding = personnel;
+        snapshot.country_binding = countries;
+        snapshot.state.handoffs = handoffs;
+        (metadata, snapshot, canonical)
+    } else if version == COUNTRY_SAVE_FORMAT_VERSION {
         let (metadata, mut snapshot, rivers, supply, logistics, groups, countries): CountrySavePayload =
             codec().deserialize(payload).map_err(codec_error)?;
         let canonical = codec()

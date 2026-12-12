@@ -261,7 +261,10 @@ impl GameState {
             .oob
             .formations()
             .filter(|record| {
-                record.capabilities().is_independently_commandable()
+                (record.capabilities().is_independently_commandable()
+                    || self
+                        .oob
+                        .operationally_independent(record.id(), self.clock.elapsed()))
                     && record.is_active()
                     && !matches!(
                         record.kind(),
@@ -784,6 +787,67 @@ impl GameState {
             .contains(&formation)
     }
 
+    /// Reserve space for timed returns and scheduled arrivals. A loan which
+    /// currently hides an organic subordinate must not create a permanent slot.
+    pub(super) fn command_has_capacity(&self, parent: FormationId, arrivals: usize) -> bool {
+        let Some(kind) = self.oob.formation(parent).map(FormationRecord::kind) else {
+            return false;
+        };
+        let Some(limit) = command_attachment_capacity(kind, self.oob.definition().policy) else {
+            return true;
+        };
+        let current = self
+            .command_personnel
+            .indexes
+            .child_counts
+            .get(&parent)
+            .copied()
+            .unwrap_or_default();
+        let reserved = self
+            .battle_groups()
+            .flat_map(|g| &g.loans)
+            .filter(|loan| loan.source_parent == parent)
+            .count();
+        if current.saturating_add(arrivals).saturating_add(reserved) > limit {
+            return false;
+        }
+        let now = self.clock.elapsed();
+        let mut boundaries = BTreeSet::new();
+        for assignment in &self.oob.definition().operational_assignments {
+            if assignment.operational_parent == parent && assignment.effective_tick > now {
+                boundaries.insert(assignment.effective_tick);
+            }
+            if let Some(end) = assignment.expiry_tick.filter(|&t| t >= now)
+                && let Some(t) = end.value().checked_add(1)
+                && self
+                    .oob
+                    .administrative_parent(assignment.assignee)
+                    .is_some_and(|f| f.id() == parent)
+            {
+                boundaries.insert(SimTick::new(t));
+            }
+        }
+        boundaries.into_iter().all(|tick| {
+            let returning = self
+                .battle_groups()
+                .flat_map(|g| &g.loans)
+                .filter(|loan| {
+                    loan.source_parent == parent
+                        && self
+                            .oob
+                            .effective_parent(loan.formation, tick)
+                            .is_none_or(|f| f.id() != parent)
+                })
+                .count();
+            self.oob
+                .effective_children(parent, tick)
+                .len()
+                .saturating_add(arrivals)
+                .saturating_add(returning)
+                <= limit
+        })
+    }
+
     pub(super) fn command_hq_live(&self, formation: FormationId) -> bool {
         self.oob.formation(formation).is_some_and(|record| {
             record.is_active()
@@ -845,6 +909,16 @@ impl GameState {
         child: FormationId,
     ) -> Option<AssignmentRejection> {
         let record = self.oob.formation(child)?;
+        if record.kind() == FormationKind::BattalionFormation
+            && self
+                .oob
+                .operationally_independent(child, self.clock.elapsed())
+        {
+            return self
+                .country_command_parents(country, child)
+                .is_empty()
+                .then_some(AssignmentRejection::NoLegalSuperior);
+        }
         if record.hq_unit().is_none() || !self.command_hq_live(child) {
             return Some(AssignmentRejection::NotIndependentHeadquarters);
         }
@@ -921,8 +995,21 @@ impl GameState {
         let mut parents = self
             .command_parent_candidates(country, record.kind())
             .filter(|parent| {
-                self.validate_transfer(country, &[formation], Some(*parent))
+                if record.kind() == FormationKind::BattalionFormation
+                    && self
+                        .oob
+                        .operationally_independent(formation, self.clock.elapsed())
+                {
+                    self.preview_handoff(
+                        country,
+                        &[formation],
+                        crate::HandoffAction::ReportTo(*parent),
+                    )
                     .is_ok()
+                } else {
+                    self.validate_transfer(country, &[formation], Some(*parent))
+                        .is_ok()
+                }
             })
             .collect::<Vec<_>>();
         parents.sort_unstable();
@@ -1206,7 +1293,7 @@ impl GameState {
 
 /// Preserve Army delegation and the repository's existing skipped-echelon
 /// independent Corps attachments. No mandatory all-echelon chain is introduced.
-fn legal_command_attachment(parent: FormationKind, child: FormationKind) -> bool {
+pub(super) fn legal_command_attachment(parent: FormationKind, child: FormationKind) -> bool {
     use FormationKind as F;
     match parent {
         F::Force => matches!(
@@ -1233,7 +1320,10 @@ fn legal_command_attachment(parent: FormationKind, child: FormationKind) -> bool
     }
 }
 
-fn command_attachment_capacity(kind: FormationKind, policy: OobStructuralPolicy) -> Option<usize> {
+pub(super) fn command_attachment_capacity(
+    kind: FormationKind,
+    policy: OobStructuralPolicy,
+) -> Option<usize> {
     match kind {
         FormationKind::Regiment => Some(usize::from(policy.regiment_max_battalions)),
         FormationKind::Brigade => Some(usize::from(policy.brigade_max_regiments)),

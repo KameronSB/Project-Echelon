@@ -1,4 +1,6 @@
 //! Bounded formation execution through the existing destination/contact engine.
+mod amendment;
+
 use super::*;
 use crate::{
     OffensiveExecution, OffensiveExecutionAction as Action, OffensiveExecutionPhase as Phase,
@@ -123,6 +125,14 @@ impl GameState {
     }
 
     fn allocate_offensive_participants(&self, plan: &OffensivePlan) -> Vec<OffensiveParticipant> {
+        self.allocate_offensive_roster(plan, None)
+    }
+
+    fn allocate_offensive_roster(
+        &self,
+        plan: &OffensivePlan,
+        amendment: Option<&BTreeSet<UnitId>>,
+    ) -> Vec<OffensiveParticipant> {
         let Some(line) = self.front_line_order(plan.source) else {
             return Vec::new();
         };
@@ -135,6 +145,7 @@ impl GameState {
             .deployment()
             .unit_ids()
             .iter()
+            .filter(|id| amendment.is_none_or(|members| members.contains(id)))
             .filter_map(|id| {
                 let unit = self.unit(*id)?;
                 let assigned = line
@@ -640,6 +651,7 @@ impl GameState {
                 .execution
                 .participants
                 .iter()
+                .filter(|p| p.status != ParticipantStatus::Removed)
                 .map(|p| p.unit_id)
                 .collect::<Vec<_>>();
             let id = plan.id;

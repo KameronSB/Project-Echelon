@@ -509,6 +509,7 @@ pub struct OrderOfBattle {
     // Only non-organic destinations need additional candidates. Multiple
     // assignment intervals for one child share the same dense record.
     attached_children: BTreeMap<FormationId, BTreeSet<usize>>,
+    independence: crate::handoff::Independence,
     operational_boundary_ticks: Vec<SimTick>,
 }
 
@@ -528,8 +529,16 @@ impl Default for OrderOfBattle {
 
 impl OrderOfBattle {
     pub fn new<'a>(
+        definition: OrderOfBattleDefinition,
+        units: impl IntoIterator<Item = &'a Unit>,
+    ) -> Result<Self, OobValidationError> {
+        Self::with_independence(definition, units, &Default::default())
+    }
+
+    pub(crate) fn with_independence<'a>(
         mut definition: OrderOfBattleDefinition,
         units: impl IntoIterator<Item = &'a Unit>,
+        independence: &crate::handoff::Independence,
     ) -> Result<Self, OobValidationError> {
         definition.policy.validate()?;
         definition.formations.sort_by_key(FormationRecord::id);
@@ -654,12 +663,17 @@ impl OrderOfBattle {
             validate_display_slots(&definition.formations, &children, &roots)?;
         }
         validate_structure(&definition.formations, &children, definition.policy)?;
-        validate_assignments(&definition, &id_to_index, &parent_indices)?;
+        validate_assignments(&definition, &id_to_index, &parent_indices, independence)?;
         validate_command_nodes(&definition, &id_to_index, &parent_indices)?;
 
         let mut assignments_by_formation = vec![Vec::<usize>::new(); definition.formations.len()];
         let mut attached_children = BTreeMap::<FormationId, BTreeSet<usize>>::new();
-        let mut operational_boundary_ticks = Vec::new();
+        let mut operational_boundary_ticks = independence
+            .0
+            .values()
+            .flatten()
+            .flat_map(|(start, end)| std::iter::once(*start).chain(*end))
+            .collect::<Vec<_>>();
         for (assignment_index, assignment) in definition.operational_assignments.iter().enumerate()
         {
             let assignee = id_to_index[&assignment.assignee];
@@ -738,6 +752,7 @@ impl OrderOfBattle {
             assignment_offsets,
             assignment_indices,
             attached_children,
+            independence: independence.clone(),
             operational_boundary_ticks,
         })
     }
@@ -881,7 +896,15 @@ impl OrderOfBattle {
         if let Some(assignment) = self.active_operational_assignment(id, tick) {
             return self.formation(assignment.operational_parent);
         }
+        if self.independence.at(id, tick) {
+            return None;
+        }
         self.administrative_parent(id)
+    }
+
+    /// True only when an explicit independence decision suppresses inheritance.
+    pub fn operationally_independent(&self, id: FormationId, tick: SimTick) -> bool {
+        self.independence.at(id, tick) && self.active_operational_assignment(id, tick).is_none()
     }
 
     fn current_children(
@@ -1290,7 +1313,24 @@ fn validate_assignments(
     definition: &OrderOfBattleDefinition,
     ids: &BTreeMap<FormationId, usize>,
     administrative_parents: &[Option<usize>],
+    independence: &crate::handoff::Independence,
 ) -> Result<(), OobValidationError> {
+    for (&id, periods) in &independence.0 {
+        if !ids.contains_key(&id)
+            || periods.is_empty()
+            || periods
+                .iter()
+                .any(|(start, end)| end.is_some_and(|stop| stop <= *start))
+            || periods
+                .windows(2)
+                .any(|w| w[0].1.is_none_or(|end| end > w[1].0))
+        {
+            return Err(OobValidationError::InvalidOperationalAssignment(
+                0,
+                "invalid independence history",
+            ));
+        }
+    }
     let mut assignment_ids = BTreeSet::new();
     for assignment in &definition.operational_assignments {
         if !assignment_ids.insert(assignment.assignment_id) {
@@ -1390,10 +1430,22 @@ fn validate_assignments(
         })
         .flatten()
         .collect::<Vec<_>>();
+    boundaries.extend(
+        independence
+            .0
+            .values()
+            .flatten()
+            .flat_map(|(start, end)| std::iter::once(*start).chain(*end)),
+    );
     boundaries.sort_unstable();
     boundaries.dedup();
     for tick in boundaries {
         let mut parents = administrative_parents.to_vec();
+        for id in independence.0.keys() {
+            if independence.at(*id, tick) {
+                parents[ids[id]] = None;
+            }
+        }
         for assignment in &definition.operational_assignments {
             if assignment_is_active(assignment, tick) {
                 parents[ids[&assignment.assignee]] = Some(ids[&assignment.operational_parent]);
