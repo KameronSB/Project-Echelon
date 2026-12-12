@@ -506,6 +506,9 @@ pub struct OrderOfBattle {
     hq_supported_formation_indices: BTreeMap<UnitId, Vec<usize>>,
     assignment_offsets: Vec<usize>,
     assignment_indices: Vec<usize>,
+    // Only non-organic destinations need additional candidates. Multiple
+    // assignment intervals for one child share the same dense record.
+    attached_children: BTreeMap<FormationId, BTreeSet<usize>>,
     operational_boundary_ticks: Vec<SimTick>,
 }
 
@@ -655,11 +658,20 @@ impl OrderOfBattle {
         validate_command_nodes(&definition, &id_to_index, &parent_indices)?;
 
         let mut assignments_by_formation = vec![Vec::<usize>::new(); definition.formations.len()];
+        let mut attached_children = BTreeMap::<FormationId, BTreeSet<usize>>::new();
         let mut operational_boundary_ticks = Vec::new();
         for (assignment_index, assignment) in definition.operational_assignments.iter().enumerate()
         {
             let assignee = id_to_index[&assignment.assignee];
             assignments_by_formation[assignee].push(assignment_index);
+            if definition.formations[assignee].administrative_parent
+                != Some(assignment.operational_parent)
+            {
+                attached_children
+                    .entry(assignment.operational_parent)
+                    .or_default()
+                    .insert(assignee);
+            }
             operational_boundary_ticks.push(assignment.effective_tick);
             if let Some(expiry) = assignment.expiry_tick
                 && expiry.value() < u64::MAX
@@ -725,6 +737,7 @@ impl OrderOfBattle {
             hq_supported_formation_indices,
             assignment_offsets,
             assignment_indices,
+            attached_children,
             operational_boundary_ticks,
         })
     }
@@ -824,43 +837,23 @@ impl OrderOfBattle {
     /// Returns active battalion-unit descendants through the effective
     /// operational hierarchy at `tick`, in stable [`UnitId`] order.
     ///
-    /// Unlike [`Self::descendant_unit_ids`], this query honours active
-    /// operational assignments. It builds one deterministic transient child
-    /// index, so high-command and future ad hoc formations use the same
-    /// membership rule without repeated full-formation scans during traversal.
+    /// Traverse only the selected branch. The reverse index is a superset
+    /// across time, so each edge still checks the authoritative interval.
     #[must_use]
     pub fn effective_descendant_unit_ids(&self, id: FormationId, tick: SimTick) -> Vec<UnitId> {
-        let Some(&root) = self.id_to_index.get(&id) else {
+        let Some(root) = self.formation(id) else {
             return Vec::new();
         };
-        let mut children = vec![Vec::<usize>::new(); self.definition.formations.len()];
-        for (index, record) in self.definition.formations.iter().enumerate() {
-            let Some(parent) = self.effective_parent(record.id, tick) else {
-                continue;
-            };
-            let Some(&parent_index) = self.id_to_index.get(&parent.id) else {
-                continue;
-            };
-            children[parent_index].push(index);
-        }
-        for child_list in &mut children {
-            child_list.sort_by_key(|&index| {
-                let record = &self.definition.formations[index];
-                (record.display_slot, record.id)
-            });
-        }
-
         let mut result = Vec::new();
         let mut stack = vec![root];
-        while let Some(index) = stack.pop() {
-            let record = &self.definition.formations[index];
+        while let Some(record) = stack.pop() {
             if !record.active {
                 continue;
             }
             if let Some(unit) = record.unit {
                 result.push(unit);
             }
-            stack.extend(children[index].iter().rev().copied());
+            stack.extend(self.current_children(record.id, tick));
         }
         result.sort_unstable();
         result.dedup();
@@ -891,18 +884,27 @@ impl OrderOfBattle {
         self.administrative_parent(id)
     }
 
+    fn current_children(
+        &self,
+        id: FormationId,
+        tick: SimTick,
+    ) -> impl Iterator<Item = &FormationRecord> {
+        let attached = self
+            .attached_children
+            .get(&id)
+            .into_iter()
+            .flatten()
+            .filter_map(|&index| self.definition.formations.get(index));
+        self.children(id).chain(attached).filter(move |record| {
+            self.effective_parent(record.id, tick)
+                .is_some_and(|parent| parent.id == id)
+        })
+    }
+
     /// Returns effective children in deterministic display order.
     #[must_use]
     pub fn effective_children(&self, id: FormationId, tick: SimTick) -> Vec<&FormationRecord> {
-        let mut children = self
-            .definition
-            .formations
-            .iter()
-            .filter(|record| {
-                self.effective_parent(record.id, tick)
-                    .is_some_and(|parent| parent.id == id)
-            })
-            .collect::<Vec<_>>();
+        let mut children = self.current_children(id, tick).collect::<Vec<_>>();
         children.sort_by_key(|record| (record.display_slot, record.id));
         children
     }
@@ -2191,7 +2193,39 @@ mod tests {
                 expiry_tick: Some(SimTick::new(20)),
                 sequence: 7,
             });
+        definition
+            .operational_assignments
+            .push(OperationalAssignment {
+                assignment_id: 2,
+                assignee: FormationId::new(4),
+                operational_parent: FormationId::new(2),
+                effective_tick: SimTick::new(30),
+                expiry_tick: None,
+                sequence: 8,
+            });
         let oob = OrderOfBattle::new(definition, &units).unwrap();
+        // Compare indexed reads to the full parent scan on both sides of
+        // each boundary, including a second stint with the same superior.
+        for tick in [0, 9, 10, 20, 21, 29, 30, u64::MAX].map(SimTick::new) {
+            for parent in oob.formations() {
+                let mut expected = oob
+                    .formations()
+                    .filter(|f| oob.effective_parent(f.id(), tick) == Some(parent))
+                    .collect::<Vec<_>>();
+                expected.sort_by_key(|f| (f.display_slot(), f.id()));
+                assert_eq!(oob.effective_children(parent.id(), tick), expected);
+                let mut leaves = oob
+                    .formations()
+                    .filter(|f| {
+                        f.id() == parent.id()
+                            || oob.is_effective_ancestor_of(parent.id(), f.id(), tick)
+                    })
+                    .filter_map(FormationRecord::unit)
+                    .collect::<Vec<_>>();
+                leaves.sort_unstable();
+                assert_eq!(oob.effective_descendant_unit_ids(parent.id(), tick), leaves);
+            }
+        }
         assert_eq!(
             oob.administrative_parent(FormationId::new(4))
                 .map(FormationRecord::id),
