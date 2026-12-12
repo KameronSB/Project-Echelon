@@ -948,6 +948,61 @@ impl SelectionContext<'_> {
         true
     }
 
+    /// Resolve a list gesture against the same command identities used by the
+    /// map and shelf. Physical rows in an expanded branch never join the range.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn select_command_range(
+        &mut self,
+        primary: ech_sim::FormationId,
+        range: impl Iterator<Item = ech_sim::FormationId>,
+        simulation: &SimulationResource,
+        policy: CombatVisibilityPolicy,
+        selection: &mut MapSelection,
+        inspector: &mut crate::operational_ui::InspectorState,
+        additive: bool,
+    ) -> bool {
+        let state = simulation.state();
+        let oob = state.oob();
+        let Some(record) = oob.formation(primary).filter(|record| {
+            crate::operational_ui::formation_is_command_candidate(record)
+                && policy.permits(record.faction())
+        }) else {
+            return false;
+        };
+        let Some(formations) = self.formations.as_deref_mut() else {
+            return false;
+        };
+        let allowed = |id: &ech_sim::FormationId| {
+            oob.formation(*id).is_some_and(|candidate| {
+                candidate.faction() == record.faction()
+                    && crate::operational_ui::formation_is_command_candidate(candidate)
+            })
+        };
+        let mut ids: Vec<_> = range.filter(allowed).collect();
+        if !ids.contains(&primary) {
+            return false;
+        }
+        if additive {
+            if !formations.iter().all(|id| allowed(&id))
+                || selection
+                    .units()
+                    .faction()
+                    .is_some_and(|f| f != record.faction())
+            {
+                return false;
+            }
+            ids.extend(formations.iter());
+        } else {
+            selection.clear_units();
+            selection.set_selected(None);
+        }
+        let canonical = oob.canonicalise_formation_selection(&ids, state.clock().elapsed());
+        formations.replace_commands(&canonical, Some(primary));
+        inspector.focus_formation();
+        self.activate_hq_selection(false);
+        true
+    }
+
     /// Explicit formation actions replace the prior physical roster unless Ctrl
     /// requests a mixed hierarchy source selection. Admission remains canonical.
     pub(crate) fn select_explicit_formation(
@@ -969,17 +1024,27 @@ impl SelectionContext<'_> {
             return false;
         };
         if toggle {
-            if !formations.toggle_corps_candidate(
-                id,
-                simulation.state().oob(),
-                simulation.clock().elapsed(),
-            ) {
+            if selection
+                .units()
+                .faction()
+                .is_some_and(|f| f != record.faction())
+                || !formations.toggle_corps_candidate(
+                    id,
+                    simulation.state().oob(),
+                    simulation.clock().elapsed(),
+                )
+            {
                 return false;
             }
         } else {
             formations.select(id);
             selection.clear_units();
             selection.set_selected(None);
+        }
+        if formations.is_empty() {
+            inspector.focus_unit();
+            self.activate_unit_selection(!selection.units().is_empty());
+            return true;
         }
         let preserve = self.front_line.as_deref().is_some_and(|front| {
             crate::frontline::selected_front_line_accepts_formation(front, simulation.state(), id)

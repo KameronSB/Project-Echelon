@@ -175,14 +175,23 @@ fn reconcile_counters(
         let keys = &shared[&presence.anchor];
         let slot = keys.binary_search(&key).unwrap_or(0);
         let content = content(key, presence);
-        let summary = format!(
-            "{}\n{} local / {} effective BN\nClick: members; double-click: formation",
-            presence.label,
-            presence.units.len(),
-            presence
-                .total_battalions
-                .map_or_else(|| "?".into(), |n| n.to_string())
-        );
+        // The hover card displays at most three lines of 31 characters.
+        let summary = if key.formation.is_some() {
+            format!(
+                "{}\nClick for {} of {} BN here\n2× for command · Ctrl toggles",
+                presence.label,
+                presence.units.len(),
+                presence
+                    .total_battalions
+                    .map_or_else(|| "?".into(), |n| n.to_string())
+            )
+        } else {
+            format!(
+                "{}\nClick for {} local BN",
+                presence.label,
+                presence.units.len()
+            )
+        };
         if let Some(entry) = pool.entries.get_mut(&key) {
             entry.slot = slot;
             entry.count = keys.len();
@@ -430,51 +439,47 @@ fn project_counters(
             hover.summary.clone_from(&entry.summary);
         }
     }
-    let click = clicks
-        .observe_modified(
-            &view.mouse,
-            hovered.map(CounterClickTarget::local_formation),
-            cursor,
-            view.time.as_deref().map_or(0., Time::elapsed_secs_f64),
-            crate::selection::SelectionModifiers::from_keys(Some(&view.keyboard)),
-            !context.objective_drafting()
-                && window.focused
-                && view.motion.as_deref().is_none_or(|motion| !motion.moving)
-                && !crate::selection::selection_cancel_key(&view.keyboard)
-                && view
-                    .scroll
-                    .as_deref()
-                    .is_none_or(|scroll| scroll.delta == Vec2::ZERO)
-                && view
-                    .frontline_capture
-                    .as_deref()
-                    .is_none_or(|capture| !capture.blocks_map_pointer()),
-        )
-        .map(|gesture| gesture.click);
+    let click = clicks.observe_modified(
+        &view.mouse,
+        hovered.map(CounterClickTarget::local_formation),
+        cursor,
+        view.time.as_deref().map_or(0., Time::elapsed_secs_f64),
+        crate::selection::SelectionModifiers::from_keys(Some(&view.keyboard)),
+        !context.objective_drafting()
+            && window.focused
+            && view.motion.as_deref().is_none_or(|motion| !motion.moving)
+            && !crate::selection::selection_cancel_key(&view.keyboard)
+            && view
+                .scroll
+                .as_deref()
+                .is_none_or(|scroll| scroll.delta == Vec2::ZERO)
+            && view
+                .frontline_capture
+                .as_deref()
+                .is_none_or(|capture| !capture.blocks_map_pointer()),
+    );
     if let Some(key) = hovered {
         if click.is_some()
             && let Some(overlaps) = context.overlaps.as_deref_mut()
         {
             overlaps.request(LocalInspection::Formation(key));
         }
-        match click {
-            Some(CounterClick::Single) => {
+        if let Some(gesture) = click {
+            if (gesture.modifiers.control || gesture.click == CounterClick::Double)
+                && let Some(formation) = key.formation
+            {
+                context.select_explicit_formation(
+                    formation,
+                    &view.simulation,
+                    *view.policy,
+                    &mut view.selection,
+                    &mut inspector,
+                    gesture.modifiers.control,
+                );
+            } else {
                 context.activate_inspection();
                 inspector.focus_local_formation(key);
             }
-            Some(CounterClick::Double) => {
-                if let Some(formation) = key.formation {
-                    context.select_explicit_formation(
-                        formation,
-                        &view.simulation,
-                        *view.policy,
-                        &mut view.selection,
-                        &mut inspector,
-                        false,
-                    );
-                }
-            }
-            None => {}
         }
     }
     for (&key, entry) in &pool.entries {

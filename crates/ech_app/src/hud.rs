@@ -953,6 +953,9 @@ pub(crate) fn refresh_layout(world: &mut World) {
         .get_resource::<crate::simulation::SimulationResource>()
         .and_then(|s| s.state().playable_encounter())
         .is_some_and(|encounter| encounter.terminal());
+    let browsing_tree = world
+        .get_resource::<crate::oob_panel::OobPanelState>()
+        .is_some_and(crate::oob_panel::OobPanelState::browsing_tree);
     let (single_width, single_height, wrapped_height) = crate::toolbar::room_size(world);
     let mut hud = world.resource_mut::<HudLayout>();
     let opening = hud.selection_stamp.is_none() && reference_encounter;
@@ -971,6 +974,9 @@ pub(crate) fn refresh_layout(world: &mut World) {
     if hud.selection_stamp != Some(stamp) {
         hud.selection_stamp = Some(stamp);
         if !hud.draft
+            // A compact dock cannot show the tree and inspector together.
+            // Keep the tree for consecutive clicks until Inspect is requested.
+            && !(hud.narrow && browsing_tree && hud.visible(HudPanel::Oob))
             && (hud.details != HudDetails::Assignment || hud.browser_pane || !hud.dock_open)
             && !(hud.details == HudDetails::Operations
                 && formation.is_some()

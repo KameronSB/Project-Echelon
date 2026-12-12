@@ -48,6 +48,7 @@ pub(super) struct Branch {
 #[derive(Default)]
 pub(super) struct Tree {
     pub(super) roots: Vec<FormationId>,
+    pub(super) independent_corps: BTreeSet<FormationId>,
     pub(super) branches: BTreeMap<FormationId, Branch>,
 }
 
@@ -80,6 +81,9 @@ impl Tree {
                     | FormationKind::Force
             ) {
                 tree.roots.push(id);
+                if record.kind() == FormationKind::ArmyCorps {
+                    tree.independent_corps.insert(id);
+                }
             }
         }
         // The validated graph is a forest. Each unit has one leaf and a

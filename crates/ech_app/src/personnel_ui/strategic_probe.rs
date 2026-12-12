@@ -327,12 +327,22 @@ pub(crate) fn advance(world: &mut World) -> bool {
         }
         7 | 8 => {
             let slot = slot_for(world, if stage == 7 { first } else { second });
-            let action = if stage == 7 {
-                Action::Manage(manager::Control::Pick(manager::Source::Independent(slot)))
-            } else {
-                Action::Mark(slot)
-            };
-            press(world, HudPanel::Assignment, action)
+            if stage == 8 {
+                world
+                    .resource_mut::<ButtonInput<KeyCode>>()
+                    .press(KeyCode::ControlLeft);
+            }
+            let selected = press(
+                world,
+                HudPanel::Assignment,
+                Action::Manage(manager::Control::Pick(manager::Source::Independent(slot))),
+            );
+            if stage == 8 {
+                world
+                    .resource_mut::<ButtonInput<KeyCode>>()
+                    .release(KeyCode::ControlLeft);
+            }
+            selected
         }
         9 => press(world, HudPanel::Assignment, Action::UseMarked),
         10 => {

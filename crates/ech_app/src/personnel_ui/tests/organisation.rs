@@ -219,3 +219,212 @@ fn organisation_rechecks_scheduled_proposals_and_resets_on_actor_change() {
     reset_controlled_faction(&mut world);
     assert_eq!(world.resource::<PersonnelUi>(), &PersonnelUi::default());
 }
+
+fn army_fixture(count: usize) -> (World, FormationId, Vec<FormationId>) {
+    let mut world = national_fixture();
+    let simulation = world.resource::<SimulationResource>();
+    let sources = simulation
+        .state()
+        .independent_commands(simulation.controlled_country())
+        .iter()
+        .map(|row| row.formation)
+        .filter(|id| *id != FormationId::new(140))
+        .take(count)
+        .collect();
+    let ech_sim::CommandResult::ArmyFormation(ech_sim::ArmyFormationResult::Created {
+        army,
+        corps,
+        ..
+    }) = world
+        .resource_mut::<SimulationResource>()
+        .apply_player_command(&GameCommand::FormArmy {
+            issuing_faction: FactionId::SideA,
+            subordinate_formations: sources,
+        })
+        .unwrap()
+    else {
+        panic!("valid Army creation")
+    };
+    show(&mut world, HudDetails::Assignment);
+    (world, army, corps)
+}
+
+#[test]
+fn organisation_card_routes_army_to_smallest_corps_and_reviews_player_alternative() {
+    use reinforcement::Choice;
+    let (mut world, army, mut corps) = army_fixture(4);
+    let before = world.resource::<SimulationResource>().state().clone();
+    let source = FormationId::new(140);
+    assert_eq!(corps.len(), 2);
+    corps.sort_by_key(|&id| (reinforcement::size(&before, id), id));
+    assert_eq!(reinforcement::size(&before, army), 25);
+    assert!(independent_row_entity(&mut world, source).is_some());
+    press(&mut world, Pick(Independent(0)));
+    assert_eq!(
+        world.resource::<FormationSelection>().selected(),
+        Some(source)
+    );
+    assert!(propose_card_assignment(&mut world, army));
+    show(&mut world, HudDetails::Assignment);
+    assert!(!wide_organisation(&world));
+    let first = destination_row_entity(&mut world, corps[0]).unwrap();
+    assert_eq!(
+        world.get::<Action>(first),
+        Some(&Action::Manage(Choose(Choice::Corps(0))))
+    );
+    assert!(country_labels(&mut world).contains("25 to 34 Bn"));
+    assert_eq!(
+        world.resource::<FormationSelection>().selected(),
+        Some(source)
+    );
+    assert!(manager::cancel(&mut world));
+    assert!(destination_row_entity(&mut world, corps[0]).is_none());
+    assert_eq!(
+        world.resource::<FormationSelection>().selected(),
+        Some(source)
+    );
+    assert!(propose_card_assignment(&mut world, army));
+    show(&mut world, HudDetails::Assignment);
+    press(&mut world, Choose(Choice::Corps(1)));
+    let review = world
+        .resource::<PersonnelUi>()
+        .manager
+        .review
+        .as_ref()
+        .unwrap();
+    assert!(
+        review
+            .description
+            .title
+            .contains(reinforcement::name(&before, corps[1]))
+    );
+    assert!(review.description.scope.contains("25 to 34 Bn"));
+    assert!(world.resource::<CommandQueue>().is_empty());
+    assert_eq!(&before, world.resource::<SimulationResource>().state());
+    press(&mut world, Confirm);
+    world
+        .run_system_once(crate::clock::apply_queued_commands)
+        .unwrap();
+    update(&mut world);
+    let state = world.resource::<SimulationResource>().state();
+    assert_eq!(reinforcement::size(state, army), 34);
+    assert_eq!(
+        state
+            .oob()
+            .effective_parent(source, state.clock().elapsed())
+            .unwrap()
+            .id(),
+        corps[1]
+    );
+    assert_eq!(
+        world.resource::<FormationSelection>().selected(),
+        Some(source)
+    );
+    assert!(
+        world
+            .resource::<PersonnelUi>()
+            .feedback
+            .contains("now reports")
+    );
+}
+
+#[test]
+fn organisation_review_cannot_submit_previous_selection_after_switching_panels() {
+    let (mut world, army, corps) = army_fixture(4);
+    press(&mut world, Pick(Independent(0)));
+    assert!(propose_card_assignment(&mut world, corps[0]));
+    assert!(world.resource::<PersonnelUi>().manager.review.is_some());
+    show(&mut world, HudDetails::Selection);
+    world.resource_mut::<FormationSelection>().select(army);
+    show(&mut world, HudDetails::Assignment);
+    confirm_review(&mut world);
+    assert!(world.resource::<CommandQueue>().is_empty());
+    assert!(
+        world
+            .resource::<PersonnelUi>()
+            .feedback
+            .contains("Selection changed")
+    );
+}
+
+#[test]
+fn organisation_invalid_card_replaces_any_hidden_confirmation_or_chooser() {
+    let (mut world, army, corps) = army_fixture(4);
+    press(&mut world, Pick(Independent(0)));
+    let before = world.resource::<SimulationResource>().state().clone();
+    for target in [corps[0], army] {
+        assert!(propose_card_assignment(&mut world, target));
+        let manager = &world.resource::<PersonnelUi>().manager;
+        assert!(manager.review.is_some() || manager.chooser.is_some());
+        show(&mut world, HudDetails::Selection);
+        assert!(propose_card_assignment(&mut world, FormationId::new(110)));
+        let ui = world.resource::<PersonnelUi>();
+        assert!(ui.manager.review.is_none() && ui.manager.chooser.is_none());
+        assert!(!ui.feedback.is_empty());
+        confirm_review(&mut world);
+        assert!(world.resource::<CommandQueue>().is_empty());
+        assert_eq!(&before, world.resource::<SimulationResource>().state());
+    }
+}
+
+#[test]
+fn organisation_additional_corps_creation_is_separate_and_stale_chooser_cannot_transfer() {
+    let (mut world, army, corps) = army_fixture(3);
+    press(&mut world, All);
+    assert_eq!(world.resource::<FormationSelection>().iter().len(), 2);
+    assert!(propose_card_assignment(&mut world, army));
+    show(&mut world, HudDetails::Assignment);
+    press(&mut world, Choose(reinforcement::Choice::Create));
+    let review = world
+        .resource::<PersonnelUi>()
+        .manager
+        .review
+        .as_ref()
+        .unwrap();
+    assert!(review.description.title.contains("Corps"));
+    assert!(world.resource::<CommandQueue>().is_empty());
+    press(&mut world, Cancel);
+    assert!(propose_card_assignment(&mut world, army));
+    show(&mut world, HudDetails::Assignment);
+    let simulation = world.resource::<SimulationResource>();
+    let first = world
+        .resource::<FormationSelection>()
+        .iter()
+        .next()
+        .unwrap();
+    let transfer = simulation
+        .state()
+        .preview_command_transfer(simulation.controlled_country(), &[first], Some(corps[0]))
+        .unwrap();
+    world
+        .resource_mut::<SimulationResource>()
+        .apply_player_command(&transfer)
+        .unwrap();
+    press(&mut world, Choose(reinforcement::Choice::Corps(0)));
+    let ui = world.resource::<PersonnelUi>();
+    assert!(ui.manager.chooser.is_none() && ui.manager.review.is_none());
+    assert!(ui.feedback.contains("changed"));
+    assert!(world.resource::<CommandQueue>().is_empty());
+}
+
+#[test]
+fn organisation_clear_and_ambiguous_physical_selection_never_propose_an_assignment() {
+    let (mut world, army, _) = army_fixture(4);
+    press(&mut world, All);
+    press(&mut world, Clear);
+    assert!(world.resource::<FormationSelection>().is_empty());
+    assert!(!propose_card_assignment(&mut world, army));
+    press(&mut world, Pick(Independent(0)));
+    world
+        .resource_mut::<MapSelection>()
+        .select_unit(UnitId::new(1001), FactionId::SideA, false);
+    assert!(!propose_card_assignment(&mut world, army));
+    assert!(world.resource::<CommandQueue>().is_empty());
+    let state = world.resource::<SimulationResource>().state();
+    let reason = assignment_reason(
+        state,
+        &ech_sim::CommandAssignmentRejection::FrontLineConflict(army),
+    );
+    assert!(reason.contains(reinforcement::name(state, army)));
+    assert!(!reason.contains(&army.to_string()));
+}

@@ -133,12 +133,11 @@ impl FormationSelection {
         if !formation_is_command_candidate(candidate) {
             return false;
         }
-        let selected_faction = self.selected.iter().find_map(|selected| {
-            oob.formation(*selected)
-                .filter(|record| formation_is_command_candidate(record))
-                .map(ech_sim::FormationRecord::faction)
-        });
-        if selected_faction.is_some_and(|faction| faction != candidate.faction()) {
+        if self.selected.iter().any(|selected| {
+            oob.formation(*selected).is_none_or(|record| {
+                !formation_is_command_candidate(record) || record.faction() != candidate.faction()
+            })
+        }) {
             return false;
         }
 

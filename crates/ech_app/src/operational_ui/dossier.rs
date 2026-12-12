@@ -88,6 +88,7 @@ pub(super) struct Navigation {
     pub(super) subject: Option<Subject>,
     pub(super) page: Page,
     delegated_front: Option<ech_sim::FrontLineOrderId>,
+    join_front: Option<ech_sim::FrontLineOrderId>,
     actor: Option<ech_sim::CountryId>,
 }
 
@@ -169,6 +170,10 @@ pub(super) fn prepare(
         }
         _ => None,
     };
+    let join_front = match subject {
+        Some(Subject::Formation(id)) => simulation.state().reinforcement_front(id),
+        _ => None,
+    };
     let old = inspector.dossier;
     let actor = simulation.strategic_country();
     if old.subject != subject
@@ -180,6 +185,7 @@ pub(super) fn prepare(
             subject,
             actor,
             delegated_front,
+            join_front,
             page: if delegated_front.is_some() {
                 Page::Operations
             } else {
@@ -189,6 +195,8 @@ pub(super) fn prepare(
         if let Ok(mut scroll) = viewport.single_mut() {
             scroll.0.y = 0.;
         }
+    } else if old.join_front != join_front {
+        inspector.dossier.join_front = join_front;
     }
 }
 
@@ -199,6 +207,7 @@ pub(super) struct Front;
 pub(super) fn input(
     hud: Option<Res<HudLayout>>,
     simulation: Res<SimulationResource>,
+    mut queue: Option<ResMut<crate::simulation::CommandQueue>>,
     formations: Res<FormationSelection>,
     mut inspector: ResMut<InspectorState>,
     mut toolbar: Option<ResMut<ToolbarState>>,
@@ -245,6 +254,22 @@ pub(super) fn input(
             )
             && toolbar.context() == ToolbarContext::FormationSelection
         {
+            // A stale Join button can never turn into Draw or join a replacement
+            // sector. The current command boundary checks this same source again.
+            let state = simulation.state();
+            if state.reinforcement_front(id) != inspector.dossier.join_front {
+                continue;
+            }
+            if let Some(source) = inspector.dossier.join_front {
+                if let Some(queue) = queue.as_deref_mut()
+                    && let Some(owner) = state.oob().formation(id)
+                    && let Ok(command) = state.preview_front_line_join(owner.faction(), source, id)
+                    && simulation.permits_command(&command)
+                {
+                    queue.push(command);
+                }
+                continue;
+            }
             crate::toolbar::activate_formation_front_line(
                 simulation.state(),
                 id,

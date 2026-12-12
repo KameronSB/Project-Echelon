@@ -98,6 +98,13 @@ contextual inspector on the right. Smaller windows share one dock. Select an
 Army or Corps card to give orders above the shelf. **Panels** toggles the
 docks, **Menu** includes Save and Load, and **F3** opens diagnostics.
 
+**[Command Interaction and Reinforcement V3](docs/command-reinforcement-v3.md)**
+lets you reinforce an Army while its plan runs. Select a free Division in
+**Independent Commands**, right-click the Army card, choose a Corps and
+confirm. The Army gains the battalions and keeps its objective and sectors.
+Use **Inspect** on the Division for its actual duty and **Join frontline**
+where available. Existing execution rosters stay fixed.
+
 **Save/Load v1** adds named **Save Game** and **Load Game** controls, including
 loading from the main menu after restarting the app. Loads validate full
 simulation state and matching immutable assets, then restore paused at the saved

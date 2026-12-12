@@ -22,9 +22,15 @@ mod assignment;
 mod country;
 pub(crate) use country::country_summary;
 mod manager;
+mod reinforcement;
 mod review;
 pub(crate) use manager::{
-    CommandCondition, formation_summary, spawn_organisation_entry, wide_organisation,
+    CommandCondition, dragging_formations, formation_summary, spawn_organisation_entry,
+    wide_organisation,
+};
+pub(crate) use reinforcement::{
+    assignment_reason, card_assignment_hint, destination_row_entity, independent_row_entity,
+    propose_card_assignment,
 };
 pub(crate) use review::confirm_review;
 pub(crate) use review::{open_organisation, review_command};
@@ -99,7 +105,6 @@ enum Action {
     Next,
     Echelon,
     Status,
-    Mark(usize),
     UseMarked,
     Inspect(usize),
     Locate(usize),
@@ -250,7 +255,10 @@ fn label(parent: &mut ChildSpawnerCommands, kind: LabelKind, theme: &Operational
     let (size, weight, tint) = match kind {
         LabelKind::Actor
         | LabelKind::Ledger(country::Field::Raw)
-        | LabelKind::Manage(manager::Caption::ReviewTitle) => (theme.heading_size, 600, theme.text),
+        | LabelKind::Manage(
+            manager::Caption::ReviewTitle
+            | manager::Caption::Chooser(reinforcement::Content::Title),
+        ) => (theme.heading_size, 600, theme.text),
         LabelKind::Ledger(country::Field::Staffing(_))
         | LabelKind::Quantity
         | LabelKind::Manage(manager::Caption::Staffing | manager::Caption::Drop) => {
@@ -268,7 +276,9 @@ fn label(parent: &mut ChildSpawnerCommands, kind: LabelKind, theme: &Operational
         LabelKind::Row(_, assignment::Field::Leader) => (13., 440, theme.secondary),
         LabelKind::Row(_, assignment::Field::Availability) => (13., 540, theme.accent),
         LabelKind::Row(_, assignment::Field::Forces)
-        | LabelKind::Manage(manager::Caption::Entry(_)) => (13., 480, theme.text),
+        | LabelKind::Manage(manager::Caption::Entry(_) | manager::Caption::Chooser(_)) => {
+            (13., 480, theme.text)
+        }
         _ => (theme.body_size, 420, theme.text),
     };
     parent.spawn((
@@ -518,7 +528,7 @@ fn selected_formation(world: &World) -> Option<FormationId> {
             .is_some_and(|formation| policy.permits(formation.faction()))
     })
 }
-fn inspect(world: &mut World, id: FormationId) {
+pub(crate) fn inspect(world: &mut World, id: FormationId) {
     world.resource_mut::<FormationSelection>().select(id);
     let mut selection = world.resource_mut::<MapSelection>();
     selection.clear_units();
@@ -667,9 +677,6 @@ pub(crate) fn interact(world: &mut World) {
                 ui.page = 0;
                 ui.chosen = None;
             }
-            Action::Mark(slot) => {
-                manager::click_row(world, manager::Source::Independent(slot), true, false)
-            }
             Action::UseMarked => assignment::use_marked(world),
             Action::Previous => {
                 let mut ui = world.resource_mut::<PersonnelUi>();
@@ -693,6 +700,9 @@ pub(crate) fn interact(world: &mut World) {
             }
             Action::Choose(slot) => {
                 let id = assignment::candidate(world.resource::<PersonnelUi>(), slot);
+                if id.is_some_and(|id| !world.resource::<PersonnelUi>().marked.contains(&id)) {
+                    manager::click_row(world, manager::Source::Independent(slot), false, false);
+                }
                 let mut ui = world.resource_mut::<PersonnelUi>();
                 ui.chosen = id;
                 ui.parent_page = 0;
@@ -713,7 +723,8 @@ pub(crate) fn interact(world: &mut World) {
                     .chosen
                     .zip(ui.parents.get(ui.parent_page * PAGE_SIZE + slot).copied())
                 {
-                    manager::transfer(world, &[formation], Some(parent));
+                    let ids = manager::selected_ids(ui, formation);
+                    manager::transfer(world, &ids, Some(parent));
                 }
             }
             Action::Keep => {
@@ -927,11 +938,28 @@ fn command_feedback(state: &ech_sim::GameState, result: &ech_sim::CommandResult)
         ech_sim::CommandResult::CommandAssignment(
             ech_sim::CommandAssignmentResult::Transferred { formations, parent },
         ) => match parent {
-            Some(id) => format!(
-                "Selected command group now reports to {} ({} reassigned).",
-                name(*id),
-                formations.len()
-            ),
+            Some(id) => {
+                let subject = if let [source] = formations.as_slice() {
+                    name(*source)
+                } else {
+                    "Selected group"
+                };
+                let scope = if formations
+                    .iter()
+                    .any(|source| state.reinforcement_front(*source).is_some())
+                {
+                    " Outside current orders."
+                } else if state.command_has_retained_orders(*id) {
+                    " Command membership only. Existing orders are unchanged."
+                } else {
+                    ""
+                };
+                format!(
+                    "{subject} now reports to {} · {} Bn.{scope}",
+                    name(*id),
+                    reinforcement::size(state, *id)
+                )
+            }
             None => format!("{} commands are now independent.", formations.len()),
         },
         ech_sim::CommandResult::CommandAssignment(ech_sim::CommandAssignmentResult::Assigned {
@@ -1018,6 +1046,7 @@ fn update(world: &mut World) {
     if assignment_visible {
         assignment::refresh(world, owner, roots_revision, revisions.3);
         manager::refresh(world, owner);
+        reinforcement::refresh(world);
     }
     let inspector_stamp = (selected, revisions.2, revisions.3, 0);
     if (inspector_visible || command_visible)
@@ -1056,7 +1085,10 @@ fn update(world: &mut World) {
                 )) => format!("Command rejected: {reason}"),
                 Ok(ech_sim::CommandResult::CommandAssignment(
                     ech_sim::CommandAssignmentResult::Rejected(reason),
-                )) => format!("Assignment rejected: {reason}"),
+                )) => format!(
+                    "Assignment rejected · {}",
+                    assignment_reason(world.resource::<SimulationResource>().state(), reason)
+                ),
                 Ok(result) => {
                     command_feedback(world.resource::<SimulationResource>().state(), result)
                 }
@@ -1151,6 +1183,9 @@ fn update(world: &mut World) {
     if world.resource::<PersonnelUi>().displayed == Some(display_stamp) {
         return;
     }
+    if assignment_visible {
+        manager::refresh_destinations(world, owner);
+    }
     {
         let mut ui = world.resource_mut::<PersonnelUi>();
         ui.displayed = Some(display_stamp);
@@ -1178,7 +1213,7 @@ fn update(world: &mut World) {
                 .map_or_else(|| "Unavailable".into(), |f| f.technical_label().to_owned())
         };
         match kind {
-            LabelKind::Manage(key)=>manager::describe(*key,ui,state,owner),
+            LabelKind::Manage(key)=>manager::describe(*key,ui,state),
             LabelKind::Actor=>state.country(owner).map_or_else(||format!("Side {actor}"), |country| format!("{} · Side {actor}", country.name)),LabelKind::Ledger(field)=>summary.as_ref().map(|v|v.describe(*field)).unwrap_or_default(),LabelKind::Sandbox=>if sandbox {"Switching countries clears selections and queued orders.".into()}else{String::new()},LabelKind::Feedback=>ui.feedback.clone(),
             LabelKind::Quantity=>format!("Conversion quantity: {}",ui.quantity.max(1)),LabelKind::Auto=>format!("Automatic conversion: {}",if state.country_automatic_conversion(owner){"ON - eligible delivery demand only"}else{"OFF"}),
             LabelKind::Replacement=>unit.map_or_else(||"Select a visible unit to inspect replacement status.".into(),|id| {
@@ -1297,13 +1332,13 @@ fn update(world: &mut World) {
             Action::Manage(_) => continue,
             Action::Convert(_) | Action::Auto => personnel_available,
             Action::Replacements => replacements_available,
-            Action::Keep | Action::CancelParent => actions.choosing,
+            Action::Keep => actions.can_keep,
+            Action::CancelParent => actions.choosing,
             Action::Previous => actions.previous,
             Action::Next => actions.next,
             Action::ParentPrevious => actions.parent_previous,
             Action::ParentNext => actions.parent_next,
             Action::Echelon => actions.has_echelons,
-            Action::Mark(slot) => actions.can_group.get(*slot).copied().unwrap_or(false),
             Action::UseMarked => actions.has_marks,
             Action::Choose(slot) => actions.assignable.get(*slot).copied().unwrap_or(false),
             Action::Locate(slot) => actions.locatable.get(*slot).copied().unwrap_or(false),
@@ -1327,11 +1362,7 @@ fn update(world: &mut World) {
         }
         if matches!(
             action,
-            Action::Child(_)
-                | Action::Choose(_)
-                | Action::Mark(_)
-                | Action::Locate(_)
-                | Action::UseMarked
+            Action::Child(_) | Action::Choose(_) | Action::Locate(_) | Action::UseMarked
         ) {
             node.display = if enabled.0 {
                 Display::Flex

@@ -184,7 +184,7 @@ fn propose(sim: &SimulationResource, command: GameCommand) -> Result<Review, Str
             let owner = owner.ok_or("Choose a country before assigning commands.")?;
             state
                 .preview_command_transfer(owner, formations, *parent)
-                .map_err(|r| r.to_string())?;
+                .map_err(|r| assignment_reason(state, &r))?;
             let destination = parent.map_or("Independent", |p| name(state, p));
             let mut lines = Vec::new();
             for &id in formations {
@@ -197,23 +197,32 @@ fn propose(sim: &SimulationResource, command: GameCommand) -> Result<Review, Str
                     organic.map_or("unassigned", |r| r.technical_label())
                 ));
             }
-            let mut impact = String::from(
-                "Effective subordinates follow their command. Locations, ownership, HQs and manual orders stay unchanged. Active responsibilities must be released first.",
+            let retained = parent.is_some_and(|id| state.command_has_retained_orders(id));
+            let mut scope = format!(
+                "{} selected   ·   Organic relationships stay in place",
+                formations.len()
             );
-            if formations.iter().any(|id| {
-                state
+            if let Some(parent) = *parent {
+                scope.push('\n');
+                scope.push_str(&reinforcement::membership(state, parent, formations));
+                if let Some(army) = state
                     .oob()
-                    .formation(*id)
-                    .is_some_and(|f| f.kind() == FormationKind::ArmyCorps)
-            }) {
-                impact.push_str(" An Army needs a Corps to take frontage.");
+                    .effective_parent(parent, state.clock().elapsed())
+                    .filter(|r| r.kind() == FormationKind::Army)
+                {
+                    scope.push('\n');
+                    scope.push_str(&reinforcement::membership(state, army.id(), formations));
+                }
+            }
+            let mut impact = String::from(
+                "Locations, national ownership, HQs and manual orders stay unchanged.",
+            );
+            if retained {
+                impact.push_str("\nMembership only. Existing orders and participants stay in place. No sector or operational duty is added.");
             }
             Briefing {
                 title: format!("Operational assignment   ›   {destination}"),
-                scope: format!(
-                    "{} selected   ·   Organic relationships stay in place",
-                    formations.len()
-                ),
+                scope,
                 lines,
                 staffing: String::new(),
                 impact,
@@ -237,6 +246,7 @@ pub(crate) fn review_command(world: &mut World, command: GameCommand) {
     let proposal = propose(world.resource::<SimulationResource>(), command);
     let mut ui = world.resource_mut::<PersonnelUi>();
     ui.manager.assigning = false;
+    ui.manager.chooser = None;
     ui.manager.review_page = 0;
     ui.manager.press = None;
     ui.displayed = None;
@@ -261,6 +271,19 @@ pub(crate) fn confirm_review(world: &mut World) {
     let Some(old) = world.resource_mut::<PersonnelUi>().manager.review.take() else {
         return;
     };
+    if let GameCommand::TransferFormations { formations, .. } = &old.command
+        && (world
+            .resource::<FormationSelection>()
+            .iter()
+            .ne(formations.iter().copied())
+            || !world.resource::<MapSelection>().units().is_empty())
+    {
+        let mut ui = world.resource_mut::<PersonnelUi>();
+        ui.feedback = "Selection changed. Choose the destination again.".into();
+        ui.displayed = None;
+        manager::scroll_top(world);
+        return;
+    }
     let sim = world.resource::<SimulationResource>();
     let current = propose(sim, old.command.clone());
     world.resource_mut::<PersonnelUi>().displayed = None;

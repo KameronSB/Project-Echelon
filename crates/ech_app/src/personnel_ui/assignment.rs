@@ -1,5 +1,6 @@
 //! Bounded presentation of the controlled country's authoritative independent roots.
 use super::*;
+use crate::hierarchy_input::HierarchyAction;
 use crate::ui_theme::UiKeyboardSurface;
 
 #[derive(Clone, Copy)]
@@ -62,6 +63,7 @@ pub(super) struct AssignmentRosterStamp {
     filter: AssignmentFilter,
     search: String,
     chosen: Option<FormationId>,
+    intent: Option<HierarchyAction>,
 }
 
 pub(super) fn setup(
@@ -173,8 +175,7 @@ pub(super) fn setup_roots(body: &mut ChildSpawnerCommands, theme: &OperationalUi
                 &[
                     (Action::Inspect(slot), "Inspect"),
                     (Action::Locate(slot), "Locate"),
-                    (Action::Choose(slot), "Manage"),
-                    (Action::Mark(slot), "Mark"),
+                    (Action::Choose(slot), "Assign / keep"),
                 ],
             );
         });
@@ -208,6 +209,7 @@ pub(super) fn refresh(
             && old.revision == revision
             && old.membership_revision == membership_revision
             && old.search == ui.search
+            && old.intent == ui.manager.intent
             && old.filter == ui.filter
     });
     if let Some(stamp) = current_list {
@@ -248,6 +250,13 @@ pub(super) fn refresh(
         .iter()
         .filter_map(|root| {
             let record = state.oob().formation(root.formation)?;
+            if ui
+                .manager
+                .intent
+                .is_some_and(|intent| !manager::eligible(state, root.formation, intent))
+            {
+                return None;
+            }
             kinds.insert(record.kind());
             let matches_name = search.is_empty()
                 || record.technical_label().to_lowercase().contains(&search)
@@ -276,6 +285,7 @@ pub(super) fn refresh(
         filter: ui.filter,
         search: ui.search.clone(),
         chosen,
+        intent: ui.manager.intent,
     });
     ui.chosen = chosen;
     ui.manager.selection = None;
@@ -376,24 +386,41 @@ pub(super) fn use_marked(world: &mut World) {
         .open_details(HudDetails::Selection);
 }
 
-/// Structural candidates come from the indexed notification. The visible
-/// rows must also check live operation and temporary-assignment ownership.
-fn blocker(
+/// Command creation and transfer are separate opportunities. Only label an
+/// arrival as joining existing orders when that admission has really happened.
+fn availability(
     state: &ech_sim::GameState,
     owner: CountryId,
     row: &ech_sim::IndependentCommandRow,
-) -> Option<ech_sim::CommandAssignmentRejection> {
-    if let Some(reason) = row.blocked.clone() {
-        return Some(reason);
-    }
-    let mut last = ech_sim::CommandAssignmentRejection::NoLegalSuperior;
-    for parent in state.country_command_parents(owner, row.formation) {
-        match state.preview_command_transfer(owner, &[row.formation], Some(parent)) {
-            Ok(_) => return None,
-            Err(reason) => last = reason,
+) -> String {
+    let mut label = match row.blocked.as_ref() {
+        Some(ech_sim::CommandAssignmentRejection::NoLegalSuperior) => {
+            "No suitable superior".to_owned()
         }
-    }
-    Some(last)
+        Some(reason) => assignment_reason(state, reason),
+        None => {
+            let parents = state.country_command_parents(owner, row.formation);
+            if parents.is_empty() {
+                "No suitable superior".to_owned()
+            } else if parents
+                .iter()
+                .all(|&id| state.command_has_retained_orders(id))
+            {
+                "Available for assignment · membership only".to_owned()
+            } else {
+                "Available for assignment".to_owned()
+            }
+        }
+    };
+    let army = manager::eligible(state, row.formation, HierarchyAction::FormArmy);
+    let corps = manager::eligible(state, row.formation, HierarchyAction::CreateCorps);
+    label.push_str(match (army, corps) {
+        (true, true) => " · Army or Corps candidate",
+        (true, false) => " · Army candidate",
+        (false, true) => " · Corps candidate",
+        _ => "",
+    });
+    label
 }
 
 pub(super) fn label(
@@ -416,16 +443,22 @@ pub(super) fn label(
             .into(),
         LabelKind::Status => match ui.filter.status {
             AssignmentStatus::All => "Any status",
-            AssignmentStatus::Available => "Available",
-            AssignmentStatus::Blocked => "Blocked",
+            AssignmentStatus::Available => "Can join",
+            AssignmentStatus::Blocked => "Cannot join",
         }
         .into(),
         LabelKind::Search if ui.searching => format!("Search: {} | Enter to finish", ui.search),
         LabelKind::Search if !ui.search.is_empty() => format!("Search: {}", ui.search),
         LabelKind::Search => String::new(),
         LabelKind::Page if ui.candidates.is_empty() => "No matching independent commands.".into(),
+        LabelKind::Page if ui.manager.intent.is_some() => format!(
+            "Creation candidates  ·  {}  ·  Page {} / {}",
+            ui.candidates.len(),
+            ui.page + 1,
+            ui.candidates.len().div_ceil(PAGE_SIZE).max(1)
+        ),
         LabelKind::Page => format!(
-            "{} assignable   ·   {} blocked   ·   {} matches   ·   {}/{}",
+            "{} can join   ·   {} cannot join   ·   Filtered {}   ·   {}/{}",
             ui.ready,
             ui.blocked,
             ui.candidates.len(),
@@ -473,17 +506,15 @@ pub(super) fn label(
                     let summary = formation_summary(state, id, &units).summary();
                     format!("{children} direct  ·  {count}  ·  {summary}")
                 }
-                Field::Availability => manager::destination(ui, state, owner, Some(id))
-                    .unwrap_or_else(|| match blocker(state, owner, root) {
-                        None => "Available for assignment".into(),
-                        Some(ech_sim::CommandAssignmentRejection::NoLegalSuperior) => {
-                            "Blocked  ·  No eligible superior HQ".into()
-                        }
-                        Some(reason) => format!("Blocked  ·  {reason}"),
-                    }),
+                Field::Availability => manager::destination(ui, Some(id))
+                    .unwrap_or_else(|| availability(state, owner, root)),
             }
         }
         LabelKind::ParentPage => ui.chosen.map_or_else(String::new, |id| {
+            let count=manager::selected_ids(ui,id).len();
+            if count>1{
+                return format!("Assign {count} selected commands\nChoose a shared superior or close choices to adjust selection.");
+            }
             if ui.parents.is_empty() {
                 return format!(
                     "{}\nNo legal superior. You may explicitly keep this command independent.",
@@ -503,9 +534,10 @@ pub(super) fn label(
             .get(ui.parent_page * PAGE_SIZE + slot)
             .zip(ui.chosen)
             .map_or_else(String::new, |(id, child)| {
-                match state.preview_command_transfer(owner, &[child], Some(*id)) {
+                match state.preview_command_transfer(owner, &manager::selected_ids(ui,child), Some(*id)) {
+                    Ok(_) if state.command_has_retained_orders(*id) => format!("Assign to {} · membership only",name(*id)),
                     Ok(_) => format!("Assign to {}", name(*id)),
-                    Err(why) => format!("{}  |  {why}", name(*id)),
+                    Err(why) => format!("{}  |  {}", name(*id), assignment_reason(state, &why)),
                 }
             }),
         _ => String::new(),
@@ -517,6 +549,7 @@ pub(super) struct PageActions {
     pub(super) previous: bool,
     pub(super) next: bool,
     pub(super) choosing: bool,
+    pub(super) can_keep: bool,
     pub(super) parent_previous: bool,
     pub(super) parent_next: bool,
     pub(super) has_echelons: bool,
@@ -524,7 +557,6 @@ pub(super) struct PageActions {
     pub(super) assignable: [bool; PAGE_SIZE],
     pub(super) destinations: [bool; PAGE_SIZE],
     pub(super) locatable: [bool; PAGE_SIZE],
-    pub(super) can_group: [bool; PAGE_SIZE],
 }
 
 impl PageActions {
@@ -533,6 +565,9 @@ impl PageActions {
             previous: ui.page > 0,
             next: (ui.page + 1) * PAGE_SIZE < ui.candidates.len(),
             choosing: ui.chosen.is_some(),
+            can_keep: ui.chosen.is_some_and(|id| {
+                manager::selected_ids(ui, id).len() == 1 && state.can_keep_independent(owner, id)
+            }),
             parent_previous: ui.parent_page > 0,
             parent_next: (ui.parent_page + 1) * PAGE_SIZE < ui.parents.len(),
             has_echelons: !ui.echelons.is_empty() || ui.filter.echelon.is_some(),
@@ -543,12 +578,15 @@ impl PageActions {
                     .zip(ui.parents.get(ui.parent_page * PAGE_SIZE + slot))
                     .is_some_and(|(id, parent)| {
                         state
-                            .preview_command_transfer(owner, &[id], Some(*parent))
+                            .preview_command_transfer(
+                                owner,
+                                &manager::selected_ids(ui, id),
+                                Some(*parent),
+                            )
                             .is_ok()
                     })
             }),
             locatable: [false; PAGE_SIZE],
-            can_group: [false; PAGE_SIZE],
         };
         for slot in 0..PAGE_SIZE {
             let Some(id) = candidate(ui, slot) else {
@@ -561,10 +599,9 @@ impl PageActions {
                 continue;
             };
             actions.assignable[slot] =
-                state.can_keep_independent(owner, id) || blocker(state, owner, row).is_none();
+                state.can_keep_independent(owner, id) || row.blocked.is_none();
             actions.locatable[slot] =
                 row.battalions > 0 || own_physical_unit(state, record).is_some();
-            actions.can_group[slot] = crate::operational_ui::formation_is_command_candidate(record);
         }
         actions
     }
@@ -599,7 +636,6 @@ pub(super) fn scroll_with_keyboard(
 }
 
 pub(super) fn style_buttons(
-    simulation: Res<SimulationResource>,
     ui: Res<PersonnelUi>,
     theme: Res<OperationalUiTheme>,
     mut buttons: Query<(
@@ -614,7 +650,6 @@ pub(super) fn style_buttons(
             if let Action::Manage(manager::Control::Pick(source)) = *action {
                 color.set_if_neq(BackgroundColor(manager::row_color(
                     &ui,
-                    &simulation,
                     source,
                     &theme,
                     *interaction,
@@ -624,9 +659,6 @@ pub(super) fn style_buttons(
             let selected = match *action {
                 Action::Choose(slot) => ui.chosen.is_some() && candidate(&ui, slot) == ui.chosen,
                 Action::Quantity(quantity) => ui.quantity.max(1) == quantity,
-                Action::Mark(slot) => {
-                    candidate(&ui, slot).is_some_and(|id| ui.marked.contains(&id))
-                }
                 Action::Echelon => ui.filter.echelon.is_some(),
                 Action::Status => ui.filter.status != AssignmentStatus::All,
                 Action::Search => ui.searching,

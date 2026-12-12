@@ -4,6 +4,7 @@ use super::*;
 use crate::hierarchy_input::{self, HierarchyAction};
 use bevy::{ui::CalculatedClip, window::PrimaryWindow};
 use ech_sim::GameState;
+use std::collections::BTreeMap;
 
 const TREE_PAGE: usize = 8;
 
@@ -20,7 +21,9 @@ pub(super) enum Control {
     Expand,
     Compact,
     All,
+    Clear,
     Create(HierarchyAction),
+    Choose(reinforcement::Choice),
     Assign,
     CancelAssign,
     Pick(Source),
@@ -47,6 +50,7 @@ enum Pane {
 #[derive(Clone, Copy)]
 pub(super) enum Caption {
     Selection,
+    Chooser(reinforcement::Content),
     Reason,
     ReviewTitle,
     Scope,
@@ -77,6 +81,7 @@ pub(super) struct Manager {
     pub(super) intent: Option<HierarchyAction>,
     pub(super) press: Option<Press>,
     pub(super) review: Option<review::Review>,
+    pub(super) chooser: Option<reinforcement::Chooser>,
     pub(super) review_page: usize,
     pub(super) assigning: bool,
     pub(super) anchor: Option<FormationId>,
@@ -84,13 +89,15 @@ pub(super) struct Manager {
     pub(super) page: usize,
     pub(super) tree: Vec<(FormationId, usize, bool)>,
     pub(super) stamp: Option<(CountryId, u64, u64, String)>,
-    pub(super) selection: Option<u64>,
+    pub(super) selection: Option<(u64, u64, u64)>,
+    pub(super) battalions: usize,
+    pub(super) destinations: BTreeMap<Option<FormationId>, Result<String, String>>,
 }
 
 pub(crate) fn wide_organisation(world: &World) -> bool {
-    world
-        .get_resource::<PersonnelUi>()
-        .is_some_and(|ui| ui.manager.expanded || ui.manager.review.is_some())
+    world.get_resource::<PersonnelUi>().is_some_and(|ui| {
+        ui.manager.chooser.is_none() && (ui.manager.expanded || ui.manager.review.is_some())
+    })
 }
 
 pub(crate) fn spawn_organisation_entry(
@@ -208,6 +215,11 @@ pub(super) fn hint(world: &mut World) {
         return;
     };
     let hit = hit(world, point);
+    let card = if hit.is_none() {
+        crate::command_cards::card_at_point(world, point)
+    } else {
+        None
+    };
     let Ok(window) = world
         .query_filtered::<&Window, With<PrimaryWindow>>()
         .single(world)
@@ -226,17 +238,31 @@ pub(super) fn hint(world: &mut World) {
         return;
     };
     let Some(press) = dragging(ui) else { return };
-    let details = if let Some(source) = hit {
-        let parent = id_for(ui, source);
+    if let Some(id) = card
+        && !ui.manager.destinations.contains_key(&Some(id))
+    {
+        let result = destination_status(sim.state(), owner, &press.selected, Some(id));
+        world
+            .resource_mut::<PersonnelUi>()
+            .manager
+            .destinations
+            .insert(Some(id), result);
+    }
+    let ui = world.resource::<PersonnelUi>();
+    let sim = world.resource::<SimulationResource>();
+    let details = if hit.is_some() || card.is_some() {
+        let parent = card.or_else(|| hit.and_then(|s| id_for(ui, s)));
         let destination = parent
             .and_then(|id| sim.state().oob().formation(id))
             .map_or("Independent", |f| f.technical_label());
-        match target(sim.state(), owner, &press.selected, parent) {
-            Ok(_) => format!("Release to review  >  {destination}"),
-            Err(reason) => format!("Unavailable - {reason}"),
+        match ui.manager.destinations.get(&parent) {
+            Some(Ok(message)) => format!("{destination} · {message}"),
+            Some(Err(reason)) => format!("Unavailable · {reason}"),
+            None => "Move onto a destination".into(),
         }
     } else {
-        "Drag onto a command or Independent. Release outside to cancel.".into()
+        "Drop on a commander card, a hierarchy row or Independent. Release outside to cancel."
+            .into()
     };
     for (mut node, mut v, mut text) in world
         .query_filtered::<(&mut Node, &mut Visibility, &mut Text), With<DropHint>>()
@@ -249,7 +275,7 @@ pub(super) fn hint(world: &mut World) {
             pos.y + 18.
         });
         v.set_if_neq(Visibility::Visible);
-        text.0.clone_from(&details);
+        text.set_if_neq(Text::new(details.clone()));
     }
 }
 
@@ -299,6 +325,7 @@ pub(super) fn setup(body: &mut ChildSpawnerCommands, theme: &OperationalUiTheme)
         caption(review, Caption::Staffing, theme);
         caption(review, Caption::Impact, theme);
     });
+    reinforcement::setup(body, theme);
     body.spawn((Pane::Main, column())).with_children(|main| {
         crate::ui_theme::widgets::heading(main, "Command organisation", theme);
         controls(
@@ -318,6 +345,7 @@ pub(super) fn setup(body: &mut ChildSpawnerCommands, theme: &OperationalUiTheme)
             theme,
             &[
                 (M(All), "Select all eligible"),
+                (M(Clear), "Clear selection"),
                 (M(Create(HierarchyAction::CreateCorps)), "Create Corps"),
                 (M(Create(HierarchyAction::FormArmy)), "Form Army"),
                 (M(Assign), "Assign to…"),
@@ -419,7 +447,12 @@ pub(super) fn refresh(world: &mut World, owner: CountryId) {
     let state = sim.state();
     let ui = world.resource::<PersonnelUi>();
     let selected = world.resource::<FormationSelection>();
-    let sync = ui.manager.selection != Some(selected.revision());
+    let selection = (
+        selected.revision(),
+        state.operational_membership_revision(),
+        state.manoeuvre_roster_revision(),
+    );
+    let sync = ui.manager.selection != Some(selection);
     let stamp = (
         owner,
         state.oob_structure_revision(),
@@ -430,11 +463,16 @@ pub(super) fn refresh(world: &mut World, owner: CountryId) {
     if !sync && !rebuild {
         return;
     }
-    let selection = selected.revision();
-    let marks = selected
+    let visible: Vec<_> = selected
         .iter()
         .filter(|id| state.command_formation_country(*id) == Some(owner))
         .collect();
+    let marks: BTreeSet<_> = state
+        .oob()
+        .canonicalise_formation_selection(&visible, state.clock().elapsed())
+        .into_iter()
+        .collect();
+    let battalions = marks.iter().map(|id| reinforcement::size(state, *id)).sum();
     let mut tree = Vec::new();
     if rebuild {
         let now = state.clock().elapsed();
@@ -476,8 +514,13 @@ pub(super) fn refresh(world: &mut World, owner: CountryId) {
         if ui.marked != marks {
             ui.manager.assigning = false;
             ui.manager.anchor = None;
+            if ui.manager.chooser.is_some() && !reinforcement::same_sources(&ui, &marks) {
+                ui.manager.chooser = None;
+                ui.feedback = "Selection changed. Choose the destination again.".into();
+            }
         }
         ui.marked = marks;
+        ui.manager.battalions = battalions;
         ui.manager.selection = Some(selection);
     }
     if rebuild {
@@ -567,7 +610,7 @@ pub(crate) fn formation_summary(
     }
 }
 
-fn eligible(state: &GameState, id: FormationId, intent: HierarchyAction) -> bool {
+pub(super) fn eligible(state: &GameState, id: FormationId, intent: HierarchyAction) -> bool {
     let Some(f) = state.oob().formation(id) else {
         return false;
     };
@@ -593,7 +636,7 @@ pub(super) fn selection_command(
     hierarchy_input::resolve_sources(action, sim, &sources)
 }
 
-fn target(
+pub(super) fn target(
     state: &GameState,
     owner: CountryId,
     ids: &[FormationId],
@@ -601,11 +644,28 @@ fn target(
 ) -> Result<GameCommand, String> {
     state
         .preview_command_transfer(owner, ids, parent)
-        .map_err(|r| r.to_string())
+        .map_err(|r| reinforcement::assignment_reason(state, &r))
+}
+
+fn destination_status(
+    state: &GameState,
+    owner: CountryId,
+    ids: &[FormationId],
+    parent: Option<FormationId>,
+) -> Result<String, String> {
+    if let Some(id) = parent {
+        return card_assignment_hint(state, owner, ids, id)
+            .unwrap_or_else(|| Err("Select a different destination.".into()));
+    }
+    target(state, owner, ids, None).map(|_| "Review independence".into())
 }
 
 fn dragging(ui: &PersonnelUi) -> Option<&Press> {
     ui.manager.press.as_ref().filter(|p| p.dragging)
+}
+
+pub(crate) fn dragging_formations(ui: &PersonnelUi) -> Option<&[FormationId]> {
+    dragging(ui).map(|press| press.selected.as_slice())
 }
 
 fn transfer_sources(ui: &PersonnelUi) -> Option<Vec<FormationId>> {
@@ -618,28 +678,44 @@ fn transfer_sources(ui: &PersonnelUi) -> Option<Vec<FormationId>> {
     }
 }
 
-pub(super) fn destination(
-    ui: &PersonnelUi,
-    state: &GameState,
-    owner: CountryId,
-    parent: Option<FormationId>,
-) -> Option<String> {
+/// Build previews for the bounded page on a display revision. Pointer motion
+/// reads the published results. Actual drops revalidate the stable IDs.
+pub(super) fn refresh_destinations(world: &mut World, owner: CountryId) {
+    let ui = world.resource::<PersonnelUi>();
+    let Some(ids) = transfer_sources(ui) else {
+        if !ui.manager.destinations.is_empty() {
+            world
+                .resource_mut::<PersonnelUi>()
+                .manager
+                .destinations
+                .clear();
+        }
+        return;
+    };
+    let state = world.resource::<SimulationResource>().state();
+    let rows = (0..PAGE_SIZE)
+        .filter_map(|slot| assignment::candidate(ui, slot))
+        .chain((0..TREE_PAGE).filter_map(|slot| tree_entry(ui, slot).map(|entry| entry.0)));
+    let mut destinations = BTreeMap::new();
+    for parent in std::iter::once(None).chain(rows.map(Some)) {
+        destinations
+            .entry(parent)
+            .or_insert_with(|| destination_status(state, owner, &ids, parent));
+    }
+    world.resource_mut::<PersonnelUi>().manager.destinations = destinations;
+}
+
+pub(super) fn destination(ui: &PersonnelUi, parent: Option<FormationId>) -> Option<String> {
     if dragging(ui).is_some() {
         return None;
     }
-    let ids = transfer_sources(ui)?;
-    Some(match target(state, owner, &ids, parent) {
-        Ok(_) => "Valid destination".into(),
+    Some(match ui.manager.destinations.get(&parent)? {
+        Ok(message) => message.clone(),
         Err(reason) => format!("Unavailable · {reason}"),
     })
 }
 
-pub(super) fn describe(
-    key: Caption,
-    ui: &PersonnelUi,
-    state: &GameState,
-    owner: CountryId,
-) -> String {
+pub(super) fn describe(key: Caption, ui: &PersonnelUi, state: &GameState) -> String {
     let name = |id| {
         state
             .oob()
@@ -648,12 +724,13 @@ pub(super) fn describe(
     };
     match key {
         Caption::Reason => String::new(),
+        Caption::Chooser(field) => reinforcement::describe(ui, state, field),
         Caption::Selection => {
             if ui.manager.assigning
                 && let Some(ids) = transfer_sources(ui)
             {
                 return format!(
-                    "Moving {} · choose a green destination or Independent. Esc cancels.",
+                    "Assigning {} · choose a destination or Independent. Esc cancels.",
                     ids.len()
                 );
             }
@@ -666,8 +743,14 @@ pub(super) fn describe(
             } else {
                 "Ctrl toggles   ·   Shift selects a range"
             };
+            let battalions = ui.manager.battalions;
+            let hint = if !ui.marked.is_empty() && !ui.manager.expanded {
+                "\nRight-click a commander card or drag onto it."
+            } else {
+                ""
+            };
             format!(
-                "{focus}\n{} selected  |  !P staffing short  ·  !S low stock",
+                "{focus}\n{} selected  ·  {battalions} Bn{hint}",
                 ui.marked.len()
             )
         }
@@ -698,7 +781,7 @@ pub(super) fn describe(
             ui.manager.page + 1,
             ui.manager.tree.len().div_ceil(TREE_PAGE).max(1)
         ),
-        Caption::Drop => destination(ui, state, owner, None).map_or_else(
+        Caption::Drop => destination(ui, None).map_or_else(
             || "INDEPENDENT COMMANDS".into(),
             |s| format!("Independent    |    {s}"),
         ),
@@ -720,7 +803,7 @@ pub(super) fn describe(
                 return String::new();
             };
             let mark = crate::units::formation_echelon_marker(record.kind()).unwrap_or("Grp");
-            let details = destination(ui, state, owner, Some(id)).unwrap_or_else(|| {
+            let details = destination(ui, Some(id)).unwrap_or_else(|| {
                 let op = state.oob().effective_parent(id, state.clock().elapsed());
                 let organic = state.oob().administrative_parent(id);
                 match (op, organic) {
@@ -742,7 +825,9 @@ pub(super) fn describe(
                     ),
                 }
             });
-            let retained = if state.formation_kept_independent(id) {
+            let retained = if state.reinforcement_front(id).is_some() {
+                "  ·  Outside current orders"
+            } else if state.formation_kept_independent(id) {
                 "  ·  Kept independent"
             } else {
                 ""
@@ -758,7 +843,7 @@ pub(super) fn describe(
     }
 }
 
-fn selected_ids(ui: &PersonnelUi, id: FormationId) -> Vec<FormationId> {
+pub(super) fn selected_ids(ui: &PersonnelUi, id: FormationId) -> Vec<FormationId> {
     if ui.marked.contains(&id) {
         ui.marked.iter().copied().collect()
     } else {
@@ -780,7 +865,6 @@ fn select(world: &mut World, ids: &[FormationId], primary: Option<FormationId>) 
     }
     let mut selected = world.resource_mut::<FormationSelection>();
     selected.replace_commands(&canonical, primary);
-    let revision = selected.revision();
     let mut units = world.resource_mut::<MapSelection>();
     units.clear_units();
     units.set_selected(None);
@@ -794,7 +878,8 @@ fn select(world: &mut World, ids: &[FormationId], primary: Option<FormationId>) 
         });
     let mut ui = world.resource_mut::<PersonnelUi>();
     ui.marked = canonical.into_iter().collect();
-    ui.manager.selection = Some(revision);
+    ui.manager.chooser = None;
+    ui.manager.selection = None;
     ui.displayed = None;
     ui.feedback.clear();
     ui.chosen = None;
@@ -810,6 +895,18 @@ pub(super) fn click_row(world: &mut World, source: Source, ctrl: bool, shift: bo
         return;
     }
     let Some(id) = id else { return };
+    if world
+        .resource::<SimulationResource>()
+        .state()
+        .oob()
+        .formation(id)
+        .is_some_and(|record| record.kind() == FormationKind::BattalionFormation)
+    {
+        if !ctrl && !shift {
+            assignment::select_command(world, id);
+        }
+        return;
+    }
     let mut ids = if ctrl {
         ui.marked.clone()
     } else {
@@ -828,7 +925,13 @@ pub(super) fn click_row(world: &mut World, source: Source, ctrl: bool, shift: bo
         None
     };
     if let Some(range) = range {
-        ids.extend(range);
+        let state = world.resource::<SimulationResource>().state();
+        ids.extend(range.into_iter().filter(|&id| {
+            state
+                .oob()
+                .formation(id)
+                .is_some_and(|record| record.kind() != FormationKind::BattalionFormation)
+        }));
     } else {
         if !ids.insert(id) {
             ids.remove(&id);
@@ -943,6 +1046,13 @@ pub(super) fn finish_gesture(world: &mut World) {
     }
     let hovered = hit(world, point);
     clear_press(world);
+    if press.dragging
+        && hovered.is_none()
+        && let Some(card) = crate::command_cards::card_at_point(world, point)
+    {
+        transfer(world, &press.selected, Some(card));
+        return;
+    }
     let Some(source) = hovered else { return };
     if !press.dragging && source == press.source {
         click_row(world, source, press.ctrl, press.shift);
@@ -961,6 +1071,18 @@ fn clear_press(world: &mut World) {
 }
 
 pub(super) fn transfer(world: &mut World, ids: &[FormationId], parent: Option<FormationId>) {
+    if world
+        .resource::<FormationSelection>()
+        .iter()
+        .ne(ids.iter().copied())
+    {
+        select(world, ids, ids.first().copied());
+    }
+    if let Some(target) = parent
+        && reinforcement::choose_if_army(world, ids, target)
+    {
+        return;
+    }
     let sim = world.resource::<SimulationResource>();
     let Some(owner) = sim.strategic_country() else {
         return;
@@ -968,7 +1090,15 @@ pub(super) fn transfer(world: &mut World, ids: &[FormationId], parent: Option<Fo
     match target(sim.state(), owner, ids, parent) {
         Ok(command) => review_command(world, command),
         Err(reason) => {
+            // A collapsed dock can retain an unrelated proposal. Never show
+            // its Confirm button next to a new destination's rejection.
             let mut ui = world.resource_mut::<PersonnelUi>();
+            ui.manager.review = None;
+            ui.manager.chooser = None;
+            ui.manager.assigning = false;
+            ui.manager.press = None;
+            ui.chosen = None;
+            ui.searching = false;
             ui.feedback = reason;
             ui.displayed = None;
             scroll_top(world);
@@ -980,6 +1110,7 @@ pub(super) fn cancel(world: &mut World) -> bool {
     let mut ui = world.resource_mut::<PersonnelUi>();
     if ui.manager.press.take().is_none()
         && ui.manager.review.take().is_none()
+        && ui.manager.chooser.take().is_none()
         && !std::mem::take(&mut ui.manager.assigning)
         && ui.chosen.take().is_none()
     {
@@ -995,6 +1126,13 @@ pub(super) fn handle(world: &mut World, action: Control) {
     use Control::*;
     match action {
         Open => open_organisation(world, None),
+        Choose(choice) => reinforcement::handle(world, choice),
+        Clear => {
+            select(world, &[], None);
+            let mut ui = world.resource_mut::<PersonnelUi>();
+            ui.manager.anchor = None;
+            ui.manager.assigning = false;
+        }
         Confirm => confirm_review(world),
         PreviousChange | NextChange => {
             let mut ui = world.resource_mut::<PersonnelUi>();
@@ -1070,6 +1208,8 @@ pub(super) fn handle(world: &mut World, action: Control) {
 pub(super) fn apply(world: &mut World) {
     let ui = world.resource::<PersonnelUi>();
     let reviewing = ui.manager.review.is_some();
+    let choosing = ui.manager.chooser.is_some();
+    let choices = reinforcement::button_states(ui);
     let review_count = ui
         .manager
         .review
@@ -1091,7 +1231,12 @@ pub(super) fn apply(world: &mut World) {
             .formation(*id)
             .is_some_and(|f| f.kind() == FormationKind::ArmyCorps)
     });
-    let reason = if !has_selection || assigning || reviewing {
+    let state = world.resource::<SimulationResource>().state();
+    let reinforcement = ui
+        .marked
+        .iter()
+        .any(|&id| state.reinforcement_front(id).is_some());
+    let reason = if !has_selection || assigning || reviewing || choosing {
         String::new()
     } else if let Some(intent) = ui.manager.intent {
         match intent {
@@ -1101,8 +1246,12 @@ pub(super) fn apply(world: &mut World) {
         .err()
         .cloned()
         .unwrap_or_default()
+    } else if reinforcement {
+        // The held-out formation can be inspected even though it cannot
+        // immediately form another command under the retained operation.
+        "Inspect the assigned formation to review frontline participation.".into()
     } else if let Err(reason) = &army {
-        reason.clone()
+        format!("Form Army · {reason}")
     } else if let Err(reason) = &corps {
         if has_corps {
             "Form Army can retain existing Corps.".into()
@@ -1131,9 +1280,19 @@ pub(super) fn apply(world: &mut World) {
             text.0.clone_from(&reason);
         }
     }
+    for mut node in world
+        .query_filtered::<&mut Node, With<reinforcement::ChooserPane>>()
+        .iter_mut(world)
+    {
+        node.display = if choosing {
+            Display::Flex
+        } else {
+            Display::None
+        };
+    }
     for (pane, mut node) in world.query::<(&Pane, &mut Node)>().iter_mut(world) {
         let visible = match pane {
-            Pane::Main => !reviewing,
+            Pane::Main => !reviewing && !choosing,
             Pane::Review => reviewing,
             Pane::Change(slot) => review_page * PAGE_SIZE + slot < review_count,
             Pane::Tree => expanded,
@@ -1153,6 +1312,12 @@ pub(super) fn apply(world: &mut World) {
             continue;
         };
         use Control::*;
+        if let Choose(choice) = *control {
+            let (show, active) = choices.for_choice(choice);
+            node.display = if show { Display::Flex } else { Display::None };
+            enabled.0 = active;
+            continue;
+        }
         node.display = if matches!(control, PreviousChange | NextChange)
             && review_count <= PAGE_SIZE
             || matches!(control, Expand) && expanded
@@ -1168,7 +1333,7 @@ pub(super) fn apply(world: &mut World) {
             Earlier => page > 0,
             Later => (page + 1) * TREE_PAGE < rows,
             Branch(slot) => branches.get(*slot).copied().unwrap_or(false),
-            Inspect | Locate | Assign => has_selection,
+            Inspect | Locate | Assign | Clear => has_selection,
             Confirm => reviewing,
             PreviousChange => review_page > 0,
             NextChange => (review_page + 1) * PAGE_SIZE < review_count,
@@ -1181,17 +1346,13 @@ pub(super) fn apply(world: &mut World) {
 
 pub(super) fn row_color(
     ui: &PersonnelUi,
-    sim: &SimulationResource,
     source: Source,
     theme: &OperationalUiTheme,
     interaction: Interaction,
 ) -> Color {
     let parent = id_for(ui, source);
-    if let Some(ids) = transfer_sources(ui)
-        && let Some(owner) = sim.strategic_country()
-    {
-        let valid = target(sim.state(), owner, &ids, parent).is_ok();
-        return match (valid, interaction == Interaction::None) {
+    if let Some(preview) = ui.manager.destinations.get(&parent) {
+        return match (preview.is_ok(), interaction == Interaction::None) {
             (true, true) => theme.panel_background.mix(&theme.ready, 0.25),
             (true, false) => theme.panel_background.mix(&theme.ready, 0.4),
             (false, true) => theme.panel_background.mix(&theme.critical, 0.17),

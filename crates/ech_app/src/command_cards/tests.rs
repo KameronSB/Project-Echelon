@@ -320,6 +320,163 @@ fn shelf_collapse_hides_commands_and_creation_controls_without_changing_selectio
     );
 }
 
+fn partial_army() -> (SimulationResource, FormationId, FormationId) {
+    let mut state = SimulationResource::provisional().state().clone();
+    state
+        .enable_personnel(ech_sim::PersonnelConfig::v1(
+            [ech_sim::PersonnelPools::new(2000, 1000, 200, 100); 2],
+            ech_sim::SupplyOffReplacementPolicy::FriendlyTerritory,
+        ))
+        .unwrap();
+    state.enable_named_commanders(17).unwrap();
+    let mut sim = SimulationResource::for_player(state, FactionId::SideA);
+    let result = sim
+        .apply_player_command(&GameCommand::FormArmy {
+            issuing_faction: FactionId::SideA,
+            subordinate_formations: [110, 112, 115, 130].map(FormationId::new).to_vec(),
+        })
+        .unwrap();
+    let CommandResult::ArmyFormation(ArmyFormationResult::Created { army, corps, .. }) = result
+    else {
+        panic!("expected a partial Army, got {result:?}");
+    };
+    assert_eq!(corps.len(), 2);
+    assert_eq!(
+        sim.state()
+            .effective_operational_manoeuvre_battalion_ids(army)
+            .len(),
+        25
+    );
+    (sim, army, FormationId::new(140))
+}
+
+#[test]
+fn shelf_independent_division_keeps_army_on_first_page_even_with_a_single_slot() {
+    let (sim, army, division) = partial_army();
+    let mut selection = FormationSelection::default();
+    selection.select(division);
+    let mut cache = CorpsCommandCardCache::default();
+    cache.refresh(&sim, &selection, default());
+    assert_eq!(cache.visible_page(MIN_WIDTH).cards, [army]);
+    assert_eq!(cache.visible_page(1208.).cards, [army, division]);
+    assert_eq!(selection.selected(), Some(division));
+    assert_eq!(cache.builds, 1);
+}
+
+#[test]
+fn shelf_right_click_keyboard_and_selected_card_drop_only_open_a_proposal() {
+    #[derive(Clone, Copy)]
+    enum Gesture {
+        Right,
+        Keyboard,
+        Drop,
+        Clipped,
+    }
+    for gesture in [
+        Gesture::Right,
+        Gesture::Keyboard,
+        Gesture::Drop,
+        Gesture::Clipped,
+    ] {
+        let (sim, army, division) = partial_army();
+        let baseline = sim.state().clone();
+        let mut app = build_app(sim);
+        app.init_resource::<crate::personnel_ui::PersonnelUi>();
+        app.init_resource::<crate::simulation::CommandOutcome>();
+        let world = app.world_mut();
+        let primary = world
+            .query_filtered::<Entity, With<PrimaryWindow>>()
+            .single(world)
+            .unwrap();
+        let scale = if matches!(gesture, Gesture::Drop) {
+            world
+                .get_mut::<Window>(primary)
+                .unwrap()
+                .resolution
+                .set(1920., 1080.);
+            1.
+        } else {
+            1.25
+        };
+        world.resource_mut::<bevy::ui::UiScale>().0 = scale;
+        world.resource_mut::<FormationSelection>().select(division);
+        app.update();
+        let target = card_entity(app.world_mut(), army).expect("Army is visible");
+        let card = app.world().get::<CardLabel>(target).unwrap();
+        assert!(matches!(card.assignment, Some(Ok(_))));
+        let rect = app
+            .world()
+            .resource::<HudLayout>()
+            .rect(HudPanel::CommandCards)
+            .unwrap();
+        let point = (rect.center() + Vec2::Y * 12.) * scale;
+        let world = app.world_mut();
+        world.entity_mut(target).insert((
+            UiGlobalTransform::from_xy(point.x, point.y),
+            ComputedNode {
+                size: Vec2::new(135., 40.),
+                ..default()
+            },
+            InheritedVisibility::VISIBLE,
+            Visibility::Visible,
+        ));
+        if matches!(gesture, Gesture::Clipped) {
+            world
+                .entity_mut(target)
+                .insert(bevy::ui::CalculatedClip::FullyClipped);
+        }
+        let clipped = matches!(gesture, Gesture::Clipped);
+        assert_eq!(card_at_point(world, point), (!clipped).then_some(army));
+        if matches!(gesture, Gesture::Drop) {
+            let source = card_entity(world, division).unwrap();
+            world
+                .get_mut::<Window>(primary)
+                .unwrap()
+                .set_cursor_position(Some(point + Vec2::X * 130.));
+            *world.get_mut::<Interaction>(source).unwrap() = Interaction::Pressed;
+            world
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .press(MouseButton::Left);
+            app.update();
+            let world = app.world_mut();
+            *world.get_mut::<Interaction>(source).unwrap() = Interaction::None;
+            let mut mouse = world.resource_mut::<ButtonInput<MouseButton>>();
+            mouse.clear();
+            mouse.release(MouseButton::Left);
+        } else if matches!(gesture, Gesture::Keyboard) {
+            *world.get_mut::<Interaction>(target).unwrap() = Interaction::Pressed;
+            let mut keys = world.resource_mut::<ButtonInput<KeyCode>>();
+            keys.press(KeyCode::ShiftLeft);
+            keys.press(KeyCode::Enter);
+        } else {
+            world
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .press(MouseButton::Right);
+        }
+        app.world_mut()
+            .get_mut::<Window>(primary)
+            .unwrap()
+            .set_cursor_position(Some(point));
+        app.update();
+        let world = app.world();
+        assert_eq!(
+            world.resource::<HudLayout>().visible(HudPanel::Assignment),
+            !clipped
+        );
+        assert!(
+            world
+                .resource::<CorpsCommandCardPointerCapture>()
+                .blocks_map_pointer()
+        );
+        assert_eq!(
+            world.resource::<FormationSelection>().selected(),
+            Some(division)
+        );
+        assert!(world.resource::<CommandQueue>().is_empty());
+        assert_eq!(world.resource::<SimulationResource>().state(), &baseline);
+    }
+}
+
 #[test]
 fn shelf_meters_and_commander_are_derived_from_live_effective_members() {
     let (sim, army, _) = fixture();

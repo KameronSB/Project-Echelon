@@ -1466,6 +1466,10 @@ fn prohibited_side_has_no_catalog_facts_reveal_or_locate_and_keeps_authority() {
 
 fn pointer_to_unit(app: &mut App, id: UnitId) {
     let key = app.world().resource::<BrowserCache>().catalog.unit_keys[&id];
+    pointer_to_key(app, key);
+}
+
+fn pointer_to_key(app: &mut App, key: Key) {
     let entries = app
         .world()
         .resource::<BrowserCache>()
@@ -1533,6 +1537,99 @@ fn selected_ids(app: &App) -> Vec<UnitId> {
         .units()
         .iter()
         .collect()
+}
+
+#[test]
+fn oob_shift_range_uses_visible_command_rows_without_absorbing_physical_rows() {
+    let mut app = browser_app();
+    let before = app.world().resource::<SimulationResource>().state().clone();
+    let roots: Vec<_> = app
+        .world()
+        .resource::<BrowserCache>()
+        .rows
+        .iter()
+        .filter_map(|row| match row.key {
+            Key::Formation(id) => Some(id),
+            _ => None,
+        })
+        .take(3)
+        .collect();
+    assert_eq!(roots.len(), 3);
+    pointer_to_key(&mut app, Key::Formation(roots[0]));
+    pointer_frame(&mut app, true, false);
+    pointer_frame(&mut app, false, false);
+    pointer_to_key(&mut app, Key::Formation(roots[2]));
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::ShiftLeft);
+    let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+    mouse.clear();
+    mouse.press(MouseButton::Left);
+    app.update();
+    pointer_frame(&mut app, false, false);
+    let selected = app.world().resource::<FormationSelection>();
+    assert_eq!(
+        selected.iter().collect::<BTreeSet<_>>(),
+        roots.iter().copied().collect()
+    );
+    assert_eq!(selected.selected(), Some(roots[2]));
+    assert!(selected_ids(&app).is_empty());
+    // Keyboard range selection keeps its original anchor.
+    app.world_mut().resource_mut::<OobPanelState>().focused_row = Some(Key::Formation(roots[1]));
+    let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+    keys.press(KeyCode::ShiftLeft);
+    keys.press(KeyCode::Enter);
+    app.update();
+    let selected = app.world().resource::<FormationSelection>();
+    assert_eq!(
+        selected.iter().collect::<BTreeSet<_>>(),
+        roots[..2].iter().copied().collect()
+    );
+    assert_eq!(selected.selected(), Some(roots[1]));
+    assert!(selected_ids(&app).is_empty());
+    assert!(
+        app.world()
+            .resource::<crate::simulation::CommandQueue>()
+            .is_empty()
+    );
+    assert_eq!(
+        app.world().resource::<SimulationResource>().state(),
+        &before
+    );
+}
+
+#[test]
+fn narrow_oob_stays_open_for_subsequent_selections_until_inspect_is_requested() {
+    use crate::hud::{HudDetails, HudLayout, HudPanel, refresh_layout};
+    let mut app = browser_app();
+    app.init_resource::<HudLayout>();
+    let world = app.world_mut();
+    world
+        .query_filtered::<&mut Window, With<PrimaryWindow>>()
+        .single_mut(world)
+        .unwrap()
+        .resolution
+        .set(1280., 720.);
+    world.resource_mut::<HudLayout>().open_browser();
+    refresh_layout(world);
+    assert!(world.resource::<HudLayout>().narrow());
+    for id in [110, 112] {
+        let mut browser = app.world_mut().resource_mut::<OobPanelState>();
+        browser.focus = Focus::Tree;
+        browser.pending.push(Action::Select(
+            Key::Formation(FormationId::new(id)),
+            id == 112,
+        ));
+        app.update();
+        refresh_layout(app.world_mut());
+        assert!(app.world().resource::<HudLayout>().visible(HudPanel::Oob));
+    }
+    assert_eq!(app.world().resource::<FormationSelection>().iter().len(), 2);
+    app.world_mut()
+        .resource_mut::<HudLayout>()
+        .open_details(HudDetails::Selection);
+    refresh_layout(app.world_mut());
+    assert!(!app.world().resource::<HudLayout>().visible(HudPanel::Oob));
 }
 
 #[test]

@@ -70,7 +70,7 @@ pub(super) fn record(
 ) {
     let halt = matches!(command, C::ClearMovementPlan { .. });
     let mut receipt = Receipt {
-        subject: subject(command),
+        subject: subject(command, state),
         accepted: 0,
         rejected: 1,
         first_reason: None,
@@ -154,7 +154,7 @@ pub(super) fn record(
                 }
                 _ => {}
             }
-            receipt.first_reason = rejection_reason(result);
+            receipt.first_reason = rejection_reason(result, state);
             if receipt.first_reason.is_none() {
                 receipt.accepted = 1;
                 receipt.rejected = 0;
@@ -199,7 +199,13 @@ pub(super) fn record(
     }
 }
 
-fn subject(command: &C) -> String {
+fn subject(command: &C, state: &ech_sim::GameState) -> String {
+    let name = |id| {
+        state
+            .oob()
+            .formation(id)
+            .map_or("unavailable command", |record| record.technical_label())
+    };
     match command {
         C::IssueAdvanceTo { unit_id, .. } => format!("Advance unit {unit_id}"),
         C::ReplaceMovementPlan { unit_id, .. } | C::ReplaceLocalMovementPlan { unit_id, .. } => {
@@ -234,10 +240,19 @@ fn subject(command: &C) -> String {
         | C::CreateDefensiveFrontLineOrder {
             commanding_formation,
             ..
-        } => format!("Frontline for formation {commanding_formation}"),
+        } => format!("Frontline for {}", name(*commanding_formation)),
         C::ReplaceFrontLineGeometry { order_id, .. } => format!("Edit frontline {order_id}"),
-        C::SetFrontLineParticipation { order_id, .. } => {
-            format!("Participation on line {order_id}")
+        C::SetFrontLineParticipation {
+            formation,
+            participating,
+            ..
+        } => {
+            let action = if *participating {
+                "Join frontline"
+            } else {
+                "Leave frontline"
+            };
+            format!("{action} · {}", name(*formation))
         }
         C::DeleteFrontLineOrder { order_id, .. } => format!("Delete frontline {order_id}"),
         C::SetDefensiveIntent { source, .. } => format!("Defence on line {source}"),
@@ -255,20 +270,23 @@ fn subject(command: &C) -> String {
         C::FormArmy { .. } => "Form Army".into(),
         C::ReconsiderArmyResponsibility { .. } => "Review Army responsibility".into(),
         C::SetReserveFormation { formation, .. } | C::CommitReserveFormation { formation, .. } => {
-            format!("Reserve formation {formation}")
+            format!("Reserve · {}", name(*formation))
         }
-        C::SetCorpsObjective { corps, .. } => format!("Objective for Corps {corps}"),
+        C::SetCorpsObjective { corps, .. } => format!("Objective for {}", name(*corps)),
         C::TransferFormations {
             formations, parent, ..
         } => match parent {
-            Some(id) => format!("Assign {} commands to {id}", formations.len()),
+            Some(id) if formations.len() == 1 => {
+                format!("Assign {} to {}", name(formations[0]), name(*id))
+            }
+            Some(id) => format!("Assign {} commands to {}", formations.len(), name(*id)),
             None => format!("Detach {} commands", formations.len()),
         },
         C::AssignFormation {
             formation, parent, ..
-        } => format!("Assign formation {formation} to {parent}"),
+        } => format!("Assign {} to {}", name(*formation), name(*parent)),
         C::KeepFormationIndependent { formation, .. } => {
-            format!("Independence of formation {formation}")
+            format!("Independence of {}", name(*formation))
         }
         C::ApplyBattleGroup { .. } => "Battle group change".into(),
         C::ConvertPersonnel { .. } => "Personnel conversion".into(),
@@ -293,7 +311,7 @@ fn group_reason(reason: ech_sim::GroupUnitFailureReason) -> &'static str {
     }
 }
 
-fn rejection_reason(result: &R) -> Option<String> {
+fn rejection_reason(result: &R, state: &ech_sim::GameState) -> Option<String> {
     use ech_sim::*;
     Some(match result {
         R::EncounterFinished => "mission has ended".into(),
@@ -327,6 +345,9 @@ fn rejection_reason(result: &R) -> Option<String> {
         R::FrontLineObjective(FrontLineObjectiveCommandResult::Rejected(reason)) => {
             reason.to_string()
         }
+        R::FrontLineOrder(FrontLineCommandResult::Rejected(
+            ech_sim::FrontLineRejection::ConflictingResponsibility,
+        )) => "Resolve the conflicting assignment before joining this frontline.".into(),
         R::FrontLineOrder(FrontLineCommandResult::Rejected(reason)) => format!("{reason:?}"),
         R::Fallback(FallbackCommandResult::Rejected(reason)) => {
             crate::defensive::fallback_reason_label(*reason).into()
@@ -341,7 +362,9 @@ fn rejection_reason(result: &R) -> Option<String> {
         | R::ReserveFormation(ReserveFormationResult::Rejected(reason)) => format!("{reason:?}"),
         R::BattleGroup(BattleGroupCommandResult::Rejected(reason)) => reason.to_string(),
         R::Personnel(PersonnelCommandResult::Rejected(reason)) => reason.to_string(),
-        R::CommandAssignment(CommandAssignmentResult::Rejected(reason)) => reason.to_string(),
+        R::CommandAssignment(CommandAssignmentResult::Rejected(reason)) => {
+            crate::personnel_ui::assignment_reason(state, reason)
+        }
         R::NoMovementPlan(_)
         | R::ArmyResponsibility { .. }
         | R::CombatCancelled { .. }
@@ -370,6 +393,10 @@ fn rejection_reason(result: &R) -> Option<String> {
 
 fn progress(result: &R, command: &C) -> &'static str {
     match result {
+        R::FrontLineOrder(ech_sim::FrontLineCommandResult::ParticipationSet {
+            participating: true,
+            ..
+        }) => "Frontline assignment accepted. Existing plan rosters are unchanged.",
         R::DestinationIntentSet {
             immediate_contact: Some(_),
             ..

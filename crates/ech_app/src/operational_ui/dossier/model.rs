@@ -191,17 +191,55 @@ impl Sheet {
         }
         let line = state.front_line_order_for_formation(id);
         let status = order_status(state, id);
+        let outside = state.reinforcement_front(id);
+        let join =
+            outside.map(|source| state.preview_front_line_join(record.faction(), source, id));
         if front_action
             && !sim.encounter_finished()
             && matches!(tab, Page::Overview | Page::Operations)
         {
-            result.action = if line.is_some() {
+            result.action = if let Some(join) = &join {
+                join.is_ok().then_some("Join frontline")
+            } else if line.is_some() {
                 Some("Inspect frontline")
             } else if crate::frontline::formation_is_eligible(record) {
                 Some("Draw frontline")
             } else {
                 None
             };
+        }
+        if matches!(tab, Page::Overview | Page::Operations | Page::Command)
+            && let Some(parent) = state.oob().effective_parent(id, state.clock().elapsed())
+            && let Some(front) = state.front_line_order_for_formation(parent.id())
+        {
+            if let Some(join) = join {
+                result.row("Assigned to", parent.technical_label());
+                result.row("Current orders", match join {
+                    Ok(_) => "Outside this frontline. Joining assigns frontage only. Existing plan rosters stay fixed.",
+                    Err(ech_sim::FrontLineRejection::ParticipationRequiresCorps) =>
+                        "No Army sector. A new Corps receives frontage on a new Army line.",
+                    Err(ech_sim::FrontLineRejection::ConflictingResponsibility) =>
+                        "Outside this frontline. Finish conflicting duties or release reserve responsibility first.",
+                    Err(_) => "Outside this frontline. No eligible manoeuvre group is available.",
+                });
+            } else if front.participating_formations().contains(&id) {
+                result.row(
+                    "Frontline",
+                    format!("Assigned under {}", parent.technical_label()),
+                );
+                if let Some(plan) = state.offensive_plan_for_source(front.id()) {
+                    let count = plan
+                        .execution
+                        .participants
+                        .iter()
+                        .filter(|p| p.responsibility == id)
+                        .count();
+                    result.row(
+                        "Offensive",
+                        format!("{count} Bn in the current plan roster"),
+                    );
+                }
+            }
         }
         match tab {
             Page::Overview => {
@@ -699,6 +737,16 @@ fn order_status(state: &GameState, id: FormationId) -> String {
         return format!("Reserve  ·  {} committed", reserve.committed.len());
     }
     let Some(line) = state.front_line_order_for_formation(id) else {
+        if state.reinforcement_front(id).is_some() {
+            return "Outside superior's frontline".into();
+        }
+        if let Some(parent) = state.oob().effective_parent(id, state.clock().elapsed())
+            && state
+                .front_line_order_for_formation(parent.id())
+                .is_some_and(|line| line.participating_formations().contains(&id))
+        {
+            return "On Corps frontline".into();
+        }
         return "No owned frontline".into();
     };
     let key = line.id();

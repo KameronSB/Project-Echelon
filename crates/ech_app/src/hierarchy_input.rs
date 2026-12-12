@@ -63,21 +63,20 @@ pub(crate) fn preview_sources(
     let mut selected = sources.formations.iter().copied().collect::<BTreeSet<_>>();
     for &id in &sources.physical_units {
         let unit = state.unit(id).ok_or_else(|| {
-            format!("Selected unit {id} is unavailable. Select its current command formation.")
+            "A selected unit is unavailable. Select its current command formation.".to_owned()
         })?;
         if unit.role() != UnitRole::Headquarters {
-            return Err(format!(
-                "Selected unit {id} is a Battalion. Clear physical Battalion selection before creating a command formation."
-            ));
+            return Err("The selection includes a Battalion. Clear physical Battalion selection before creating a command formation.".into());
         }
         if !unit.is_on_map() || !state.occupants_at(unit.position()).contains(&id) {
-            return Err(format!(
-                "Selected HQ {id} is no longer on the map. Select an active formation or physical HQ."
-            ));
+            return Err(
+                "A selected HQ is no longer on the map. Select an active formation or physical HQ."
+                    .into(),
+            );
         }
         let formation = oob
             .hq_formation_for_unit(id)
-            .ok_or_else(|| format!("HQ {id} does not represent a formation."))?;
+            .ok_or_else(|| "A selected HQ does not represent a formation.".to_owned())?;
         selected.insert(formation.id());
     }
     if selected.is_empty() {
@@ -87,10 +86,11 @@ pub(crate) fn preview_sources(
     for &id in &selected {
         let record = oob
             .formation(id)
-            .ok_or_else(|| format!("Selected formation {id} is unavailable."))?;
+            .ok_or("A selected formation is unavailable.")?;
+        let name = record.technical_label();
         if !record.is_active() || !record.capabilities().is_independently_commandable() {
             return Err(format!(
-                "Formation {id} is not an active independently commandable formation. Select its command owner instead."
+                "{name} is not an active independently commandable formation. Select its command owner instead."
             ));
         }
         let kind_allowed = matches!(
@@ -103,8 +103,7 @@ pub(crate) fn preview_sources(
             && record.kind() == FormationKind::ArmyCorps;
         if !kind_allowed {
             return Err(format!(
-                "Formation {id} ({}) cannot be a source for {}. Clear incompatible selections{}.",
-                record.kind().technical_label(),
+                "{name} cannot be a source for {}. Clear incompatible selections{}.",
                 if action == HierarchyAction::CreateCorps {
                     "Create Corps"
                 } else {
@@ -125,7 +124,7 @@ pub(crate) fn preview_sources(
                 .is_empty()
         {
             return Err(format!(
-                "Formation {id} has no effective manoeuvre Battalions. Select an active command with manoeuvre units."
+                "{name} has no effective manoeuvre Battalions. Select an active command with manoeuvre units."
             ));
         }
         if faction.is_some_and(|f| f != record.faction()) {
@@ -141,7 +140,7 @@ pub(crate) fn preview_sources(
             })
         {
             return Err(format!(
-                "Formation {id} already belongs directly to a runtime Corps. Select that Corps for Form Army instead."
+                "{name} already belongs directly to a Corps. Select that Corps for Form Army instead."
             ));
         }
     }
@@ -187,19 +186,19 @@ pub(crate) fn preview_sources(
 /// Explanatory reads only: admission is decided by the shared authoritative
 /// predicate above, including responsibilities held by command relatives.
 fn operational_conflict_reason(state: &ech_sim::GameState, id: FormationId) -> String {
-    let name = state.oob().formation(id).map_or_else(
-        || id.to_string(),
-        |f| format!("{} [{id}]", f.technical_label()),
+    let name = state.oob().formation(id).map_or(
+        "The selected command",
+        ech_sim::FormationRecord::technical_label,
     );
     if let Some(line) = state.front_line_order_for_formation(id) {
         if state.defensive_operation(line.id()).is_some() {
             return format!(
-                "{name} owns a defensive front line. Select its line and use Defence: Enable / Disable before regrouping."
+                "{name} owns a defensive front line. Use Defence and Enable / Disable only to regroup this source."
             );
         }
         if state.offensive_plan_for_source(line.id()).is_some() {
             return format!(
-                "{name} owns an offensive objective. Use Delete Objective before regrouping; pausing or cancelling execution keeps the objective."
+                "{name} owns an offensive objective. Use Delete Objective only to regroup this source. To reinforce an Army, select the incoming formation first."
             );
         }
         if state
@@ -220,14 +219,15 @@ pub(crate) fn army_rejection(reason: &ech_sim::CommandHierarchyRejection) -> Str
     use ech_sim::CommandHierarchyRejection as R;
     match reason {
         R::EmptySelection => "Form Army rejected: select eligible formations or physical HQs first.".into(),
-        R::IneligibleFormation(id) => format!("Form Army rejected: formation {id} is not an active independent command with manoeuvre Battalions. Review all selected sources."),
+        R::IneligibleFormation(_) => "Select active independent commands with manoeuvre Battalions.".into(),
         R::WrongFaction => "Form Army rejected: select formations from your own faction.".into(),
         R::AmbiguousCountryOwner => "Select formations belonging to one country to fund the new Army headquarters.".into(),
         R::CountryAuthorityRequired => "Use the owning country's controls to form this Army.".into(),
-        R::OperationalConflict(id) => format!("Form Army rejected: formation {id} has an active operation or reserve responsibility. Resolve that responsibility first."),
+        R::OperationalConflict(_) => "A selected command has an active operation or reserve responsibility. Resolve that responsibility first.".into(),
         R::InvalidHierarchy => "Form Army rejected: selected formations cannot share this command hierarchy. Check their administrative command roots and existing attachments.".into(),
         R::NoHeadquartersPlacement => "Form Army rejected: no friendly traversable cell has room for the required physical HQs.".into(),
-        _ => format!("Form Army rejected: {reason:?}. Review the selected command sources."),
+        R::IdentityExhausted => "No more command identities are available.".into(),
+        _ => "Unable to form the Army. Check the selected commands and their current responsibilities.".into(),
     }
 }
 
@@ -239,10 +239,15 @@ pub(crate) fn corps_rejection(reason: &ech_sim::CorpsCreationRejection) -> Strin
         R::AmbiguousCountryOwner => "Select formations belonging to one country to fund the new Corps headquarters.".into(),
         R::CountryAuthorityRequired => "Use the owning country's controls to create this Corps.".into(),
         R::NoHeadquartersPlacement => "Create Corps rejected: no friendly traversable cell has room for its physical HQ.".into(),
-        R::OperationalConflict(id) => format!("Create Corps rejected: formation {id} has an active operation or reserve responsibility. Resolve that responsibility first."),
-        R::AlreadyDirectlyCommandedByRuntimeCorps {formation,corps} => format!("Create Corps rejected: {formation} already reports to Corps {corps}. Use Form Army with that Corps."),
+        R::OperationalConflict(_) => "A selected command has an active operation or reserve responsibility. Resolve that responsibility first.".into(),
+        R::AlreadyDirectlyCommandedByRuntimeCorps { .. } => "A selected command already reports to a Corps. Use Form Army with that Corps.".into(),
         R::NoCommonAdministrativeCommand => "Create Corps rejected: selected sources have different administrative command roots.".into(),
-        _ => format!("Create Corps rejected: {reason:?}. Review the selected command sources."),
+        R::UnknownFormation(_) | R::InactiveFormation(_) => "A selected command is unavailable. Reselect active formations.".into(),
+        R::FormationNotIndependentlyCommandable(_) | R::UnsupportedFormationKind { .. } => "Choose independent Divisions, Brigades or Regiments for the new Corps.".into(),
+        R::FutureOperationalAssignment(_) => "A scheduled assignment prevents the selected commands from regrouping.".into(),
+        R::MissingCommandHost => "The selection needs a valid command headquarters.".into(),
+        R::InvalidResultingOrderOfBattle => "These commands cannot report to the same Corps. Check their reporting lines.".into(),
+        _ => "No more command identities or positions are available.".into(),
     }
 }
 

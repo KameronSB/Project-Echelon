@@ -76,6 +76,7 @@ enum Focus {
 #[derive(Clone, Copy, Debug)]
 enum Action {
     Select(Key, bool),
+    Range(Key, bool),
     Locate,
     Reveal,
 }
@@ -93,6 +94,8 @@ pub(crate) struct OobPanelState {
     filter: Filter,
     focus: Focus,
     focused_row: Option<Key>,
+    range_anchor: Option<Key>,
+    pressed_formation: Option<ech_sim::FormationId>,
     pending: Vec<Action>,
     dirty: bool,
     last_selection: Option<Key>,
@@ -114,6 +117,8 @@ impl Default for OobPanelState {
             filter: Filter::All,
             focus: Focus::None,
             focused_row: None,
+            range_anchor: None,
+            pressed_formation: None,
             pending: Vec::new(),
             dirty: true,
             last_selection: None,
@@ -649,6 +654,24 @@ fn browser_input(
         let disclosure = point.x - l.left < 32.0 + indent(entry) && !entry.children.is_empty();
         (!disclosure).then_some(row.key)
     });
+    if mouse.just_pressed(MouseButton::Left) {
+        state.pressed_formation = target.and_then(|key| {
+            let entry = cache.catalog.entries.get(&key)?;
+            match key {
+                Key::Formation(id) if entry.unit.is_none() => Some(id),
+                _ => None,
+            }
+        });
+    }
+    if !shown
+        || !window.focused
+        || keys.pressed(KeyCode::Escape)
+        || scroll.delta != Vec2::ZERO
+        || mouse.pressed(MouseButton::Right)
+        || (!mouse.pressed(MouseButton::Left) && !mouse.just_released(MouseButton::Left))
+    {
+        state.pressed_formation = None;
+    }
     if let Some((key, modifiers)) = gesture.observe(
         &mouse,
         target,
@@ -659,7 +682,7 @@ fn browser_input(
             && !keys.pressed(KeyCode::Escape)
             && scroll.delta == Vec2::ZERO,
     ) {
-        state.pending.push(Action::Select(key, modifiers.control));
+        state.select_row(key, modifiers);
     }
     if over
         && scroll.delta.y != 0.0
@@ -781,6 +804,22 @@ fn indent(entry: &Entry) -> f32 {
     entry.depth.min(6) as f32 * 12.0
 }
 impl OobPanelState {
+    pub(crate) fn browsing_tree(&self) -> bool {
+        self.focus == Focus::Tree
+    }
+
+    pub(crate) fn pressed_formation(&self) -> Option<ech_sim::FormationId> {
+        self.pressed_formation
+    }
+
+    fn select_row(&mut self, key: Key, modifiers: crate::selection::SelectionModifiers) {
+        self.pending.push(if modifiers.shift {
+            Action::Range(key, modifiers.control)
+        } else {
+            Action::Select(key, modifiers.control)
+        });
+    }
+
     pub(crate) fn for_player(faction: FactionId) -> Self {
         Self {
             scope: Some(faction),
@@ -880,10 +919,10 @@ fn navigate_tree(
         }
     }
     if keys.just_pressed(KeyCode::Enter) {
-        state.pending.push(Action::Select(
+        state.select_row(
             key,
-            keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]),
-        ));
+            crate::selection::SelectionModifiers::from_keys(Some(keys)),
+        );
     }
     if keys.get_just_pressed().any(|k| {
         matches!(
@@ -930,6 +969,45 @@ impl Selection<'_> {
     }
     fn select(&mut self, entry: &Entry, toggle: bool, sim: &SimulationResource) {
         self.select_identity(entry.unit, entry.key, toggle, sim);
+    }
+
+    /// Build an inclusive visible command range on explicit Shift activation.
+    /// Command and physical rows share a list, but never share a range.
+    fn select_range(
+        &mut self,
+        anchor: Option<Key>,
+        end: Key,
+        additive: bool,
+        cache: &BrowserCache,
+        sim: &SimulationResource,
+    ) -> bool {
+        let Key::Formation(primary) = end else {
+            return false;
+        };
+        let Some(anchor) = anchor.filter(|key| matches!(key, Key::Formation(_))) else {
+            return false;
+        };
+        let find = |key| cache.rows.iter().position(|row| row.key == key);
+        let Some((i, j)) = find(anchor).zip(find(end)) else {
+            return false;
+        };
+        let ids = cache.rows[i.min(j)..=i.max(j)]
+            .iter()
+            .filter_map(|row| match row.key {
+                Key::Formation(id) if cache.catalog.entries.get(&row.key)?.unit.is_none() => {
+                    Some(id)
+                }
+                _ => None,
+            });
+        self.context.select_command_range(
+            primary,
+            ids,
+            sim,
+            self.policy.as_deref().copied().unwrap_or_default(),
+            &mut self.units,
+            &mut self.inspector,
+            additive,
+        )
     }
 
     fn select_identity(
@@ -1046,9 +1124,15 @@ fn update_browser(
     let mut reveal = false;
     for action in std::mem::take(&mut state.pending) {
         match action {
-            Action::Select(key, toggle) => {
+            Action::Select(key, toggle) | Action::Range(key, toggle) => {
+                if matches!(action, Action::Range(..))
+                    && selection.select_range(state.range_anchor, key, toggle, &cache, &sim)
+                {
+                    continue;
+                }
                 if let Some(entry) = cache.catalog.entries.get(&key) {
                     selection.select(entry, toggle, &sim);
+                    state.range_anchor = entry.unit.is_none().then_some(key);
                 }
             }
             Action::Locate => {
@@ -1739,7 +1823,7 @@ fn tooltip(
             ));
         }
         return Some(format!(
-            "{}\n{}   ·   {}\n{} effective battalions  ·  HQs excluded\nEngaged {}   Moving {}   Blocked {}   Routed {}   Defeated {}\nStationary {}   Protected {}\nReserves    {} uncommitted   {} committed\nOwners    {} direct   {} subordinate   {} other\nCtrl-click to add or remove   ·   + to expand",
+            "{}\n{}   ·   {}\n{} effective battalions  ·  HQs excluded\nEngaged {}   Moving {}   Blocked {}   Routed {}   Defeated {}\nStationary {}   Protected {}\nReserves    {} uncommitted   {} committed\nOwners    {} direct   {} subordinate   {} other\nCtrl toggles  ·  Shift selects range  ·  Drag selection to a card",
             full_name,
             s.condition(),
             if row.context {

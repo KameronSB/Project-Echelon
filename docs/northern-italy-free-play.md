@@ -22,7 +22,7 @@ Each country fields three independent Infantry Divisions of nine battalions, one
 
 **Independent Commands** opens the controlled country's operational roots. The
 number counts each root once. An Army needs no higher command here. Use
-**Manage** and **Keep independent** to remove an intentional independent command
+**Assign / keep** and **Keep independent** to remove an intentional independent command
 from the alert. It remains available in the hierarchy.
 
 1. Click the body of a row to select it, Ctrl-click to toggle or Shift-click to
@@ -50,7 +50,14 @@ Otherwise they open the roster. These empty cards do not allocate HQs.
 
 ### Change operational reporting lines
 
-Use **Show hierarchy** in the roster, or **Organise** in the OOB or shelf.
+For a quick reinforcement, select the independent formation and right-click
+the Army card. Choose an eligible Corps or right-click a Corps directly.
+**Confirm** changes the reporting line. Inspect the reinforcement to see
+whether it has a frontage assignment. **Join frontline** is a separate
+decision and leaves active plan rosters intact. See the
+[reinforcement checklist](command-reinforcement-v3.md#manual-acceptance).
+
+For detailed transfers, use **Show hierarchy** in the roster, or **Organise** in the OOB or shelf.
 Expand with **+** or search by name. The operational parent gives orders.
 The organic parent remains unchanged by a transfer.
 

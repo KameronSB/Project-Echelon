@@ -97,6 +97,35 @@ override has no historical interval. Older overrides end on the previous
 inclusive tick. Returning to an organic parent removes the override. No new
 persistent field or save format is required.
 
+[Command Interaction and Reinforcement V3](command-reinforcement-v3.md) routes
+shelf gestures and the organisation window through the same national transfer
+preview. The selection is a canonical set of effective roots. Physical counters
+and local presence lists retain their separate selection semantics. An Army
+card resolves lower commands to eligible direct Corps. The chooser orders
+valid options by effective battalion count, then stable formation ID.
+
+An uncommitted independent Division, Brigade or Regiment can join a Corps.
+An idle independent Corps can join an Army. These two arrivals preserve
+the destination's explicit Corps participation lists and Army delegation.
+The transfer leaves accepted plan rosters, controllers and pending work in
+place. Defensive input comparisons consider retained participants only.
+**Join frontline** revalidates the direct relationship and duties and queues
+the existing participation command. A newly attached Corps receives no
+delegated sector. Other transfers still check both affected branches.
+
+The OOB combines its existing organic child index with a private reverse
+index of possible non-organic assignments. Every candidate must still pass
+the effective-parent check at the requested tick. Repeated intervals for one
+child share an entry. Display order and stable unit order are unchanged.
+This bounds the work of updating visible assignment rows to their branches
+and possible attachments. Load reconstructs the index from the OOB definition.
+
+Independent command counts use the same admission checks as individual
+destinations. Command and tick boundaries publish dirty country rosters after
+responsibility changes. These indexes are disposable. Existing saves carry
+the reporting relationships, line participants, delegation and execution
+snapshots needed for continuation.
+
 Create Corps and Form Army have visible text buttons. Local browsing with retained
 selection shows a grouping-only toolbar, so inspection keeps explicit hierarchy
 actions available without turning local members into recipients. The adapter

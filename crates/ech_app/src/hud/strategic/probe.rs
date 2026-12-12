@@ -3,6 +3,8 @@ use super::*;
 use crate::{personnel_ui::strategic_probe as commands, save_load, session};
 use bevy::app::AppExit;
 use std::path::PathBuf;
+#[path = "reinforcement_probe.rs"]
+mod reinforcement;
 #[path = "room_probe.rs"]
 mod room;
 
@@ -18,6 +20,7 @@ struct Probe {
 
 pub(super) fn install(app: &mut App) {
     room::install(app);
+    reinforcement::install(app);
     let Some(path) = std::env::var_os("ECH_STRATEGIC_CAPTURE") else {
         return;
     };

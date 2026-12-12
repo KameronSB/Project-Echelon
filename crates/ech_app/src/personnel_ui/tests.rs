@@ -452,7 +452,7 @@ fn command_portrait_uses_the_shared_silhouette_without_image_files() {
 }
 
 #[test]
-fn independent_commands_filters_marks_and_selects_a_whole_formation_without_orders() {
+fn independent_commands_filters_and_selects_a_whole_formation_without_orders() {
     let mut world = fixture();
     let before = world.resource::<SimulationResource>().state().clone();
     show(&mut world, HudDetails::Assignment);
@@ -478,7 +478,9 @@ fn independent_commands_filters_marks_and_selects_a_whole_formation_without_orde
             && row.contains("Available for assignment"),
         "{row}"
     );
-    click(&mut world, |action| *action == Action::Mark(0));
+    click(&mut world, |action| {
+        *action == Action::Manage(manager::Control::Pick(manager::Source::Independent(0)))
+    });
     update(&mut world);
     click(&mut world, |action| *action == Action::UseMarked);
     assert_eq!(world.resource::<FormationSelection>().selected(), Some(id));

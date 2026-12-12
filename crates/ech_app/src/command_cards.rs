@@ -1,7 +1,9 @@
 //! Bottom-centre commander shelf. Only retained UI entities and stable IDs
 //! live here. Selection, formation creation and frontline tools use the same
 //! adapters as the OOB, organisation window and contextual toolbar.
+mod assignment;
 mod model;
+pub(crate) use assignment::{card_at_point, card_entity};
 #[cfg(test)]
 mod tests;
 
@@ -11,7 +13,7 @@ use crate::{
     hud::{HudLayout, HudPanel},
     operational_ui::{FormationSelection, InspectorState},
     personnel_ui::CommandCondition,
-    selection::{MapSelection, SelectionContext},
+    selection::{MapSelection, SelectionContext, SelectionModifiers},
     session::SessionAppExt,
     simulation::SimulationResource,
     ui_button::{UiButton as Button, UiInteraction as Interaction},
@@ -43,7 +45,7 @@ impl Plugin for CorpsCommandCardsPlugin {
             .add_session_systems(Startup, setup)
             .add_session_systems(
                 Update,
-                (capture_pointer, interact, sync_tree)
+                (capture_pointer, assignment::route, interact, sync_tree)
                     .chain()
                     .after(crate::clock::AuthoritativeTick)
                     .before(crate::clock::GameplayCommandCollection::Toolbar)
@@ -102,6 +104,7 @@ struct CardLabel {
     strength: (Entity, Entity),
     organisation: (Entity, Entity),
     selected: bool,
+    assignment: Option<Result<String, String>>,
 }
 
 #[derive(PartialEq)]
@@ -109,6 +112,7 @@ struct Page {
     width: f32,
     focus: Option<FormationId>,
     cards: Vec<FormationId>,
+    selected_count: usize,
     page: usize,
     pages: usize,
     collapsed: bool,
@@ -119,11 +123,13 @@ pub(crate) struct CorpsCommandCardCache {
     tree: Tree,
     structure: Option<Structure>,
     selection_revision: Option<u64>,
+    selected_count: usize,
+    range_anchor: Option<FormationId>,
     focus: Option<FormationId>,
     level: Vec<FormationId>,
     page: usize,
     collapsed: bool,
-    pressed: Option<(Entity, FormationId, bool)>,
+    pressed: Option<(Entity, FormationId, SelectionModifiers)>,
     displayed: Option<Page>,
     #[cfg(test)]
     builds: usize,
@@ -140,10 +146,17 @@ impl CorpsCommandCardCache {
 
     fn show(&mut self, id: Option<FormationId>, selected: &FormationSelection) {
         self.page = 0;
+        self.selected_count = selected.iter().len();
         self.focus = id.filter(|id| self.tree.branches.contains_key(id));
         self.level.clear();
         if let Some(id) = self.focus {
             self.level.push(id);
+            // Keep sibling Corps and Army destinations in reach while a
+            // source Corps is selected, without hiding its own children.
+            if self.tree.independent_corps.contains(&id) {
+                self.level
+                    .extend(self.tree.roots.iter().copied().filter(|root| *root != id));
+            }
             if let Some(branch) = self.tree.branches.get(&id) {
                 self.level.extend_from_slice(&branch.children);
             }
@@ -151,7 +164,7 @@ impl CorpsCommandCardCache {
             self.level.extend_from_slice(&self.tree.roots);
             // A group selected through the OOB/notification remains visible
             // even when it contains independent lower formations.
-            if selected.iter().len() > 1 {
+            if !selected.is_empty() {
                 for id in selected.iter() {
                     if self.tree.branches.contains_key(&id) && !self.level.contains(&id) {
                         self.level.push(id);
@@ -181,7 +194,15 @@ impl CorpsCommandCardCache {
         }
         if new_tree || self.selection_revision != Some(selection.revision()) {
             self.selection_revision = Some(selection.revision());
-            let focus = selection.selected().filter(|_| selection.iter().len() == 1);
+            // Lower commands are sources for the existing high commands.
+            // Focusing a lone Division here would hide the Army destination.
+            let focus = selection.selected().filter(|id| {
+                selection.iter().len() == 1
+                    && sim.state().oob().formation(*id).is_some_and(|record| {
+                        !crate::operational_ui::formation_is_corps_subordinate_candidate(record)
+                            && record.unit().is_none()
+                    })
+            });
             self.show(focus, selection);
         }
     }
@@ -194,6 +215,7 @@ impl CorpsCommandCardCache {
         Page {
             width,
             focus: self.focus,
+            selected_count: self.selected_count,
             cards: if collapsed {
                 Vec::new()
             } else {
@@ -346,7 +368,7 @@ fn interact(
         };
         return;
     }
-    let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
+    let modifiers = SelectionModifiers::from_keys(Some(&keys));
     let mut clicked = None;
     if mouse.just_released(MouseButton::Left) {
         // A drag off a card, a repaged slot or a replaced session must
@@ -366,14 +388,22 @@ fn interact(
             if let Action::Select(id) = action
                 && mouse.just_pressed(MouseButton::Left)
             {
-                cache.pressed = Some((entity, *id, ctrl));
+                cache.pressed = Some((entity, *id, modifiers));
             } else {
-                clicked = Some((*action, ctrl));
+                if let Action::Select(id) = *action
+                    && modifiers.shift
+                    && keys.just_pressed(KeyCode::Enter)
+                    && !mouse.pressed(MouseButton::Left)
+                {
+                    commands.queue(move |world: &mut World| assignment::propose(world, id));
+                    return;
+                }
+                clicked = Some((*action, modifiers));
             }
             break;
         }
     }
-    let Some((action, toggle)) = clicked else {
+    let Some((action, modifiers)) = clicked else {
         return;
     };
     match action {
@@ -391,16 +421,39 @@ fn interact(
             });
         }
         Action::Select(id) => {
-            if current.admits(sim.state(), id)
-                && context.select_explicit_formation(
+            if !current.admits(sim.state(), id) {
+                return;
+            }
+            let position = |key| cache.level.iter().position(|id| *id == key);
+            let range_selected = modifiers.shift
+                && cache
+                    .range_anchor
+                    .and_then(position)
+                    .zip(position(id))
+                    .is_some_and(|(a, b)| {
+                        context.select_command_range(
+                            id,
+                            cache.level[a.min(b)..=a.max(b)].iter().copied(),
+                            &sim,
+                            *policy,
+                            &mut selection,
+                            &mut inspector,
+                            modifiers.control,
+                        )
+                    });
+            if range_selected
+                || context.select_explicit_formation(
                     id,
                     &sim,
                     *policy,
                     &mut selection,
                     &mut inspector,
-                    toggle,
+                    modifiers.control,
                 )
             {
+                if !range_selected {
+                    cache.range_anchor = Some(id);
+                }
                 hud.open_details(crate::hud::HudDetails::Selection);
                 cache.selection_revision = None;
             }
@@ -515,15 +568,21 @@ fn header(
             control(bar, Action::Select(part), &format!("> {name}"), span - GAP);
         }
     } else {
-        bar.spawn(label(
-            if page.cards.is_empty() {
-                "NEW COMMAND"
+        let heading = if page.selected_count > 0 {
+            if room >= 280. && !tree.roots.is_empty() {
+                format!(
+                    "{} selected   ·   Right-click a + card to assign",
+                    page.selected_count
+                )
             } else {
-                "HIGH COMMAND"
-            },
-            13.,
-            theme.accent,
-        ));
+                format!("{} selected", page.selected_count)
+            }
+        } else if page.cards.is_empty() {
+            "NEW COMMAND".to_owned()
+        } else {
+            "HIGH COMMAND".to_owned()
+        };
+        bar.spawn(label(&heading, 13., theme.accent));
     }
     bar.spawn(Node {
         flex_grow: 1.,
@@ -649,6 +708,7 @@ fn card(
             organisation,
             title,
             selected: false,
+            assignment: None,
         });
     });
     if let Some(content) = content {
@@ -732,20 +792,19 @@ fn render(
     cache.displayed = Some(page);
 }
 
+type CardButton = (
+    Entity,
+    &'static Action,
+    Ref<'static, Interaction>,
+    &'static mut BackgroundColor,
+    Option<&'static mut BorderColor>,
+);
+
 #[derive(bevy::ecs::system::SystemParam)]
 struct CardWidgets<'w, 's> {
     texts: Query<'w, 's, &'static mut Text>,
     bars: Query<'w, 's, &'static mut Node>,
-    buttons: Query<
-        'w,
-        's,
-        (
-            &'static Action,
-            Ref<'static, Interaction>,
-            &'static mut BackgroundColor,
-            Option<&'static mut BorderColor>,
-        ),
-    >,
+    buttons: Query<'w, 's, CardButton>,
 }
 
 impl CardWidgets<'_, '_> {
@@ -766,6 +825,7 @@ impl CardWidgets<'_, '_> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn update_cards(
     cache: Res<CorpsCommandCardCache>,
     sim: Res<SimulationResource>,
@@ -774,14 +834,35 @@ fn update_cards(
     changes: Option<Res<crate::simulation::PresentationInvalidations>>,
     mut labels: Query<&mut CardLabel>,
     mut widgets: CardWidgets,
+    roster: Option<Res<crate::personnel_ui::PersonnelUi>>,
+    units: Res<MapSelection>,
+    mut sources: Local<assignment::Sources>,
 ) {
+    let dependencies_changed = sources.destinations_changed(&sim);
+    let refresh = sources.refresh(&selection, &units, roster.as_deref()) || dependencies_changed;
     for mut card in &mut labels {
         let Some(branch) = cache.tree.branches.get(&card.id) else {
             continue;
         };
         let selected = selection.contains(card.id);
-        if card.is_added() || card.selected != selected {
-            let prefix = if selected { "> " } else { "" };
+        let mut hint_changed = false;
+        if refresh || card.is_added() {
+            let hint = sources.hint(&sim, card.id);
+            if hint != card.assignment {
+                card.assignment = hint;
+                hint_changed = true;
+            }
+        }
+        if card.is_added() || card.selected != selected || hint_changed {
+            let prefix = if selected {
+                "> "
+            } else {
+                match &card.assignment {
+                    Some(Ok(_)) => "+ ",
+                    Some(Err(_)) => "× ",
+                    None => "",
+                }
+            };
             let name = branch.title(sim.state(), card.id);
             widgets.write(card.title, format!("{prefix}{name}"));
             card.selected = selected;
@@ -805,14 +886,22 @@ fn update_cards(
             card.facts = Some(facts);
         }
     }
-    for (action, interaction, mut background, border) in &mut widgets.buttons {
-        if interaction.is_changed() || selection.is_changed() || theme.is_changed() {
+    for (entity, action, interaction, mut background, border) in &mut widgets.buttons {
+        if refresh || interaction.is_changed() || selection.is_changed() || theme.is_changed() {
             let selected = matches!(action, Action::Select(id) if selection.contains(*id));
             if let Some(mut border) = border {
+                let hint = labels
+                    .get(entity)
+                    .ok()
+                    .and_then(|label| label.assignment.as_ref());
                 border.set_if_neq(BorderColor::all(if selected {
                     theme.accent
                 } else {
-                    theme.button_normal
+                    match hint {
+                        Some(Ok(_)) => theme.ready,
+                        Some(Err(_)) => theme.muted,
+                        None => theme.button_normal,
+                    }
                 }));
             }
             background.set_if_neq(BackgroundColor(theme.button_color(
@@ -830,16 +919,23 @@ fn show_card_tip(
     theme: Res<OperationalUiTheme>,
     time: Option<Res<Time>>,
     mut hover: Local<(Option<FormationId>, std::time::Duration)>,
-    cards: Query<(&CardLabel, &Interaction)>,
+    cards: Query<(Entity, &CardLabel, &Interaction)>,
+    focus: Option<Res<crate::ui_theme::UiInputCapture>>,
     mut tip: Query<(&mut Text, &mut Visibility, &mut Node), With<CardTip>>,
 ) {
     let Ok((mut text, mut visibility, mut node)) = tip.single_mut() else {
         return;
     };
     let shelf = hud.rect(HudPanel::CommandCards);
-    let card = cards
-        .iter()
-        .find_map(|(card, interaction)| (*interaction == Interaction::Hovered).then_some(card));
+    let card = focus
+        .as_deref()
+        .and_then(|focus| focus.focused_button())
+        .and_then(|entity| cards.get(entity).ok().map(|(_, card, _)| card))
+        .or_else(|| {
+            cards.iter().find_map(|(_, card, interaction)| {
+                (*interaction == Interaction::Hovered).then_some(card)
+            })
+        });
     let current = card.map(|c| c.id);
     if current != hover.0 {
         *hover = (current, default());
@@ -862,11 +958,17 @@ fn show_card_tip(
         message.push_str("\n!S   Unit supply stock below capacity");
     }
     message.push_str("\nCtrl-click to change the group selection.");
+    if let Some(hint) = card.and_then(|card| card.assignment.as_ref()) {
+        message = match hint {
+            Ok(summary) => format!("+  {summary}\nRight-click, drop or Shift+Enter to review."),
+            Err(reason) => format!("×  {reason}\nChoose another command or use Organise."),
+        };
+    }
     text.set_if_neq(Text::new(message));
     let top = hud
         .rect(HudPanel::Toolbar)
         .map_or(rect.min.y, |bar| bar.min.y.min(rect.min.y));
     node.left = px(rect.center().x - 195.);
-    node.top = px((top - 102.).max(0.));
+    node.top = px((top - 124.).max(0.));
     visibility.set_if_neq(Visibility::Visible);
 }

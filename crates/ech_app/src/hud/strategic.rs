@@ -59,7 +59,7 @@ const INDEPENDENT: NotificationDefinition = NotificationDefinition {
     kind: NotificationKind::IndependentCommands,
     priority: 1,
     title: "Independent Commands",
-    description: "Command roots awaiting an operational assignment.",
+    description: "Select commands to form an Army or Corps, or right-click a commander card to assign them.",
     destination: HudDetails::Assignment,
 };
 const DEFINITIONS: &[NotificationDefinition] = &[INDEPENDENT];
@@ -103,7 +103,7 @@ impl Notifications {
                     (
                         rows.len(),
                         format!(
-                            "Potential superior HQ  {}\nNo eligible HQ  {}",
+                            "Can join an existing command  {}\nNo eligible destination  {}\nCreation is checked separately.",
                             rows.len() - blocked,
                             blocked
                         ),
