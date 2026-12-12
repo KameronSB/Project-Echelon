@@ -72,7 +72,7 @@ fn frontline_authoring_vertex_closure_erases_the_loop_and_rejects_zero_length() 
     tool.preview = erased;
     tool.finish_boundary_stroke(&state, true);
     let mut queue = CommandQueue::default();
-    assert!(!tool.confirm(&mut queue));
+    assert!(tool.confirm_checked(&state, &mut queue).is_err());
     assert!(queue.is_empty());
     assert!(validate_front_line_edges(&state, FactionId::SideA, &[]).is_err());
     assert_eq!(state, baseline);
@@ -105,7 +105,7 @@ fn frontline_authoring_confirm_queues_canonical_edit_and_cancel_restores_committ
     tool.preview = canonical.clone();
     tool.finish_boundary_stroke(&state, true);
     let mut queue = CommandQueue::default();
-    assert!(tool.confirm(&mut queue));
+    tool.confirm_checked(&state, &mut queue).unwrap();
     assert_eq!(
         queue.drain(),
         vec![GameCommand::ReplaceFrontLineGeometry {

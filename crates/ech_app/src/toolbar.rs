@@ -7,7 +7,9 @@ use ech_sim::{CommandResult, FrontLineCommandResult, GameCommand, UnitRole};
 
 use crate::{
     combat::CombatPanelState,
-    frontline::{FrontLineToolState, formation_is_eligible},
+    frontline::{
+        DraftAction, FrontLineAuthoringMode as FrontMode, FrontLineToolState, formation_is_eligible,
+    },
     operational_ui::{FormationSelection, InspectorFocus, InspectorState, select_descendant_units},
     selection::MapSelection,
     simulation::{CommandOutcome, CommandQueue, PresentationInvalidations, SimulationResource},
@@ -159,7 +161,7 @@ struct ToolbarUiStamp {
     selected_front_line_participation_revision: Option<u64>,
     selected_front_line_deployment_revision: Option<u64>,
     selected_front_line_unit_revision: u64,
-    proposal_ready: bool,
+    draft_revision: u64,
     selected_front_line_projection_revision: Option<u64>,
     selected_front_line_effective_generation: Option<u64>,
     contextual_feedback_revision: u64,
@@ -326,6 +328,7 @@ pub(crate) enum ToolbarAction {
     DeselectFrontLine,
     AssignToFront,
     RemoveFromFront,
+    Draft(DraftAction),
     ConfirmFrontLine,
     CancelFrontLine,
     CloseCombat,
@@ -344,7 +347,7 @@ pub(crate) enum ToolbarAction {
     AutomaticPolicy,
 }
 
-const ACTIONS: [ToolbarAction; 52] = [
+const ACTIONS: [ToolbarAction; 60] = [
     ToolbarAction::Move,
     ToolbarAction::Attack,
     ToolbarAction::Halt,
@@ -394,6 +397,14 @@ const ACTIONS: [ToolbarAction; 52] = [
     ToolbarAction::DeselectFrontLine,
     ToolbarAction::AssignToFront,
     ToolbarAction::RemoveFromFront,
+    ToolbarAction::Draft(DraftAction::Mode(FrontMode::Automatic)),
+    ToolbarAction::Draft(DraftAction::Mode(FrontMode::Endpoints)),
+    ToolbarAction::Draft(DraftAction::Mode(FrontMode::Freehand)),
+    ToolbarAction::Draft(DraftAction::Start),
+    ToolbarAction::Draft(DraftAction::End),
+    ToolbarAction::Draft(DraftAction::Replace),
+    ToolbarAction::Draft(DraftAction::Undo),
+    ToolbarAction::Draft(DraftAction::Redo),
     ToolbarAction::ConfirmFrontLine,
     ToolbarAction::CancelFrontLine,
     ToolbarAction::CloseCombat,
@@ -542,6 +553,16 @@ impl ToolbarAction {
             Self::DeselectFrontLine => "< Deselect",
             Self::AssignToFront => "+ Assign to Front",
             Self::RemoveFromFront => "- Remove from Front",
+            Self::Draft(action) => match action {
+                DraftAction::Mode(FrontMode::Automatic) => "Automatic",
+                DraftAction::Mode(FrontMode::Endpoints) => "Endpoints",
+                DraftAction::Mode(FrontMode::Freehand) => "Freehand",
+                DraftAction::Start => "Start",
+                DraftAction::End => "End",
+                DraftAction::Replace => "Replace",
+                DraftAction::Undo => "Undo",
+                DraftAction::Redo => "Redo",
+            },
             Self::ConfirmFrontLine => "+ Confirm",
             Self::CancelFrontLine => "X Cancel",
             Self::CloseCombat => "Close battle",
@@ -627,7 +648,13 @@ impl ToolbarAction {
     }
 
     const fn button_width(self) -> f32 {
-        if self.enemy_handling_slot().is_some() {
+        if let Self::Draft(action) = self {
+            match action {
+                DraftAction::Mode(_) => 88.,
+                DraftAction::Replace => 74.,
+                _ => 56.,
+            }
+        } else if self.enemy_handling_slot().is_some() {
             132.0
         } else if matches!(self, Self::CreateCorps) {
             CREATE_CORPS_BUTTON_WIDTH
@@ -645,6 +672,8 @@ impl ToolbarAction {
     const fn shortcut(self) -> Option<&'static str> {
         match self {
             Self::Halt => Some("H"),
+            Self::Draft(DraftAction::Undo) => Some("Ctrl+Z"),
+            Self::Draft(DraftAction::Redo) => Some("Ctrl+Y or Ctrl+Shift+Z"),
             Self::ConfirmFrontLine | Self::ConfirmOffensive => Some("Enter"),
             Self::CancelFrontLine | Self::CancelOffensive | Self::CloseCombat => Some("Escape"),
             _ => None,
@@ -791,8 +820,32 @@ impl ToolbarAction {
             Self::RemoveFromFront => {
                 "Remove the selected formation from this Corps frontline without detaching it."
             }
-            Self::ConfirmFrontLine => "Submit the provisional boundary through the command queue.",
-            Self::CancelFrontLine => "Discard the client-local frontline preview.",
+            Self::Draft(action) => match action {
+                DraftAction::Mode(FrontMode::Automatic) => {
+                    "Click a boundary to preview a connected stretch of front."
+                }
+                DraftAction::Mode(FrontMode::Endpoints) => {
+                    "Click the start and end of a connected boundary to preview a route."
+                }
+                DraftAction::Mode(FrontMode::Freehand) => {
+                    "Drag along a boundary and release to preview the front."
+                }
+                DraftAction::Start => {
+                    "Move the start of the draft along the boundary to extend or shorten it."
+                }
+                DraftAction::End => {
+                    "Move the end of the draft along the boundary to extend or shorten it."
+                }
+                DraftAction::Replace => {
+                    "Draw a replacement for the whole draft. The current order stays in effect until confirmed."
+                }
+                DraftAction::Undo => "Undo the last draft change.",
+                DraftAction::Redo => "Restore the last change you undid.",
+            },
+            Self::ConfirmFrontLine => {
+                "Check the draft against the current boundary and submit the order."
+            }
+            Self::CancelFrontLine => "Discard this draft and leave existing orders unchanged.",
             Self::CloseCombat => "Close the selected combat presentation.",
             Self::Defence => {
                 "Inspect coverage, policy and withdrawal. F5 toggles defence. When enabled, F6 cycles posture, F7 cycles reserve policy and F8 toggles counterattacks."
@@ -1267,11 +1320,10 @@ fn action_state_for_button(
                 | ToolbarAction::DeleteFrontLine
                 | ToolbarAction::DeselectFrontLine
         ) | (
-            ToolbarContext::FrontLineDrawing,
-            ToolbarAction::ConfirmFrontLine | ToolbarAction::CancelFrontLine
-        ) | (
-            ToolbarContext::FrontLineEditing,
-            ToolbarAction::ConfirmFrontLine | ToolbarAction::CancelFrontLine
+            ToolbarContext::FrontLineDrawing | ToolbarContext::FrontLineEditing,
+            ToolbarAction::Draft(_)
+                | ToolbarAction::ConfirmFrontLine
+                | ToolbarAction::CancelFrontLine
         ) | (ToolbarContext::CombatSelection, ToolbarAction::CloseCombat)
     ) || matches!(
         (context, action, participation.as_ref()),
@@ -1362,8 +1414,18 @@ fn action_state_for_button(
                 None
             },
         ),
-        ToolbarAction::ConfirmFrontLine => (!front_line.proposal_ready())
-            .then(|| "Draw at least one valid contiguous boundary edge first.".to_owned()),
+        ToolbarAction::EditFrontLine if front_line.selected_order().is_some_and(|id| simulation.state().delegating_army_source(id).is_some()) =>
+            Some("This Corps holds an Army sector. Select the Army and edit its frontline.".to_owned()),
+        ToolbarAction::Draft(action) if !front_line.draft_action_enabled(action) => Some(
+            match action {
+                DraftAction::Undo => "No earlier draft to restore.",
+                DraftAction::Redo => "No changes to redo.",
+                DraftAction::Start | DraftAction::End => "Preview a front before adjusting its ends.",
+                DraftAction::Replace => "Preview a front before replacing it.",
+                DraftAction::Mode(_) => "Finish the current gesture first.",
+            }.to_owned(),
+        ),
+        ToolbarAction::ConfirmFrontLine => (!front_line.proposal_ready()).then(|| front_line.draft_hint()),
         _ => None,
     };
     (true, disabled.is_none(), disabled)
@@ -1542,7 +1604,7 @@ fn update_toolbar_nodes(
         ),
         Without<ToolbarRoot>,
     >,
-    mut instructions: Query<&mut Text, With<ToolbarInstruction>>,
+    mut instructions: Query<(&mut Text, &mut TextColor), With<ToolbarInstruction>>,
     offensive: Option<Res<crate::offensive::OffensiveTool>>,
     theme: Res<crate::ui_theme::OperationalUiTheme>,
     view: ToolbarView,
@@ -1613,7 +1675,7 @@ fn update_toolbar_nodes(
         selected_front_line_deployment_revision: selected_front_line_deployment
             .map(|(_, revision)| revision),
         selected_front_line_unit_revision: cache.selected_front_line_unit_revision,
-        proposal_ready: front_line.proposal_ready(),
+        draft_revision: front_line.revision(),
         selected_front_line_projection_revision: if toolbar.context
             == ToolbarContext::FrontLineSelection
         {
@@ -1780,6 +1842,10 @@ fn update_toolbar_nodes(
         }
         state.selected = shown
             && match action {
+                ToolbarAction::Draft(DraftAction::Mode(mode)) => {
+                    front_line.authoring_mode() == *mode
+                }
+                ToolbarAction::Draft(action) => front_line.draft_action_selected(*action),
                 ToolbarAction::FrontLine => formations.selected().is_some_and(|f| {
                     simulation
                         .state()
@@ -1847,13 +1913,27 @@ fn update_toolbar_nodes(
             theme.button_disabled
         };
     }
-    if let Ok(mut text) = instructions.single_mut() {
+    if let Ok((mut text, mut color)) = instructions.single_mut() {
+        let drafting = matches!(
+            toolbar.context,
+            ToolbarContext::FrontLineDrawing | ToolbarContext::FrontLineEditing
+        );
+        color.set_if_neq(TextColor(if drafting && front_line.proposal_ready() {
+            theme.ready
+        } else if drafting {
+            theme.accent
+        } else if hud.is_some() {
+            theme.text
+        } else {
+            Color::srgb(0.8, 0.86, 0.94)
+        }));
         if hud.is_some() {
             let scoped = match toolbar.context {
                 ToolbarContext::FrontLineDrawing | ToolbarContext::FrontLineEditing => {
                     let owner = front_line.draft_owner().and_then(|id| simulation.state().oob().formation(id))
                         .map_or("Formation", |record| record.technical_label());
-                    format!("Frontline draft | {owner}\nEnter confirms | Escape cancels")
+                    let verb = if front_line.is_editing() { "Edit" } else { "Draft" };
+                    format!("{verb} · {owner}  |  {}", front_line.draft_hint())
                 }
                 ToolbarContext::FrontLineSelection => selected_front_line_order.map_or_else(String::new, |order| {
                     let owner = simulation.state().oob().formation(order.commanding_formation()).map_or("Formation", |owner| owner.technical_label());
@@ -1911,11 +1991,9 @@ fn update_toolbar_nodes(
             ToolbarContext::FrontLineSelection => "FRONTLINE COMMANDS",
             ToolbarContext::OffensivePlan => "OFFENSIVE / ENEMY HANDLING",
             ToolbarContext::FrontLineObjective => "FRONTLINE OBJECTIVE",
-            ToolbarContext::FrontLineDrawing => {
-                "Draw along a valid territorial boundary. Release to finish. Enter confirms. Escape cancels."
-            }
-            ToolbarContext::FrontLineEditing => {
-                "Redraw the boundary; the first valid stroke replaces the reference preview. Enter confirms. Escape cancels without changing authority."
+            ToolbarContext::FrontLineDrawing | ToolbarContext::FrontLineEditing => {
+                text.set_if_neq(Text::new(front_line.draft_hint()));
+                return;
             }
             ToolbarContext::CombatSelection => "COMBAT PRESENTATION",
             ToolbarContext::Hidden => "",
@@ -2473,9 +2551,14 @@ fn handle_toolbar_buttons(
                     });
                 }
             }
+            ToolbarAction::Draft(action) => {
+                let _ = front_line.draft_action(*action);
+            }
             ToolbarAction::ConfirmFrontLine => {
-                let _ = front_line.confirm(&mut queue);
-                *input_mode = ActiveMapTool::None;
+                match front_line.confirm_checked(simulation.state(), &mut queue) {
+                    Ok(()) => *input_mode = ActiveMapTool::None,
+                    Err(reason) => feedback.set_front_line(reason),
+                }
             }
             ToolbarAction::CancelFrontLine => {
                 front_line.cancel();

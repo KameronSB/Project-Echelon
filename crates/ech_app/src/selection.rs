@@ -858,7 +858,14 @@ pub(crate) fn terrain_drafting(tool: Option<&crate::toolbar::ActiveMapTool>) -> 
     use crate::toolbar::ActiveMapTool::*;
     matches!(
         tool,
-        Some(ObjectivePick | OffensiveDraw | OffensiveEdit | FallbackDraw)
+        Some(
+            ObjectivePick
+                | OffensiveDraw
+                | OffensiveEdit
+                | FallbackDraw
+                | FrontLineDraw
+                | FrontLineEdit
+        )
     )
 }
 

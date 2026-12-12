@@ -1,4 +1,4 @@
-//! Selected command context, derived exclusively from committed Army responsibility.
+//! Selected command context, derived exclusively from committed responsibility.
 //! Geometry, palette, labels and selection are disposable client presentation.
 use super::*;
 use crate::operational_ui::FormationSelection;
@@ -107,7 +107,9 @@ pub(crate) fn coverage_is_current(state: &ech_sim::GameState, source: FrontLineO
 struct OverlayStamp {
     source: FrontLineOrderId,
     selected: FormationId,
-    delegation: u64,
+    delegation: Option<u64>,
+    staging: Vec<(FormationId, MicroHexCoord)>,
+    line_selected: bool,
     coverage: bool,
     gap_index: usize,
     sources: Vec<(FrontLineOrderId, [u64; 10])>,
@@ -122,13 +124,15 @@ pub(crate) struct ArmySectorOverlay {
     layers: BTreeMap<u64, ManagedMeshLayer>,
     materials: BTreeMap<(u64, bool), Handle<StandardMaterial>>,
     labels: Vec<Entity>,
-    label_specs: Vec<(String, Vec3, Color, Vec3)>,
+    label_specs: Vec<LabelSpec>,
     geometry: BTreeMap<u64, (GeneratedGeometry, bool)>,
     pub(crate) rebuilds: u64,
 }
 
 #[derive(Component)]
-pub(super) struct SectorLabel(Vec3, Vec3);
+pub(super) struct SectorLabel(Vec3, Vec3, f32);
+
+type LabelSpec = (String, Vec3, Color, Vec3);
 #[derive(Component)]
 pub(crate) struct SectorLegend;
 
@@ -219,12 +223,14 @@ pub(crate) fn source_stamp(state: &ech_sim::GameState, source: FrontLineOrderId)
 fn status_label(status: ArmyFrontageStatus) -> &'static str {
     match status {
         ArmyFrontageStatus::Complete => "Complete ordinary delegation",
-        ArmyFrontageStatus::ProjectionPending => "Projection pending - sector overlay incomplete",
-        ArmyFrontageStatus::Unresolved => "Responsibility unresolved - sector overlay incomplete",
-        ArmyFrontageStatus::MultiComponent => "Multiple components - sector overlay incomplete",
-        ArmyFrontageStatus::Fallback => "Fallback - relinquished frontage is not shown as owned",
+        ArmyFrontageStatus::ProjectionPending => {
+            "Projection pending · current Corps sectors unavailable"
+        }
+        ArmyFrontageStatus::Unresolved => "Front unresolved · inspect the Army and Corps orders",
+        ArmyFrontageStatus::MultiComponent => "Split frontage · Corps sectors unresolved",
+        ArmyFrontageStatus::Fallback => "Fallback · forward responsibility released",
         ArmyFrontageStatus::DelegationGap => {
-            "DelegationGap - responsibility requires reconsideration"
+            "Delegation gap or overlap · review Corps responsibility"
         }
     }
 }
@@ -248,19 +254,83 @@ fn sector_segments(
     parent_segments: &[FrontLineWorldEdge],
     audit: &ArmyFrontageAudit,
 ) -> Option<Vec<Vec<FrontLineWorldEdge>>> {
-    if parent_edges.len() != parent_segments.len() {
+    if parent_edges.len() != parent_segments.len()
+        || !matches!(
+            audit.status,
+            ArmyFrontageStatus::Complete | ArmyFrontageStatus::Fallback
+        )
+    {
         return None;
     }
-    let indexed = parent_edges
+    let mut indexed = parent_edges
         .iter()
         .copied()
         .zip(parent_segments.iter().copied())
         .collect::<BTreeMap<_, _>>();
-    audit
+    if indexed.len() != parent_edges.len() {
+        return None;
+    }
+    // A friendly hex can have several contact edges. Its presence in an audit
+    // alone does not prove complete, exclusive assignment of those edges.
+    let parts = audit
         .sectors
         .iter()
-        .map(|s| s.edges.iter().map(|e| indexed.get(e).copied()).collect())
-        .collect()
+        .map(|s| s.edges.iter().map(|e| indexed.remove(e)).collect())
+        .collect::<Option<Vec<_>>>()?;
+    (indexed.is_empty() || audit.status == ArmyFrontageStatus::Fallback).then_some(parts)
+}
+
+/// Read the published chain by component. A primary position shared with a
+/// pocket must never paint the pocket in the primary formation's colours.
+pub(super) fn subordinate_spans(
+    entry: &CachedEffectiveFrontLine,
+) -> Vec<(FormationId, Vec<FrontLineWorldEdge>)> {
+    if primary_segments(entry).is_none() {
+        return Vec::new();
+    }
+    let Some(EffectiveFrontLineResult::Resolved { edges, .. }) = &entry.presented_result else {
+        return Vec::new();
+    };
+    let world = entry.world_edges.as_deref().unwrap_or_default();
+    let mut by_position = BTreeMap::new();
+    let mut spans = Vec::new();
+    let primary = entry.topology.as_ref().and_then(|t| t.primary);
+    if let Some(partition) = &entry.partition {
+        for sector in partition.sectors() {
+            for position in partition.positions_for_sector(*sector).unwrap_or_default() {
+                by_position.insert((primary, *position), spans.len());
+            }
+            spans.push((sector.direct_subordinate(), Vec::new()));
+        }
+    }
+    if let Some(topology) = &entry.topology {
+        for sector in &topology.sectors {
+            for position in &sector.positions {
+                by_position.insert((Some(sector.component), *position), spans.len());
+            }
+            spans.push((sector.formation, Vec::new()));
+        }
+    }
+    let mut append = |component, edge: &FrontLineEdge, segment: &FrontLineWorldEdge| {
+        if let Some(index) = by_position.get(&(component, edge.friendly())) {
+            spans[*index].1.push(*segment);
+        }
+    };
+    if let Some(topology) = &entry.topology {
+        for ((component, edge), segment) in topology
+            .components
+            .iter()
+            .flat_map(|c| c.edges.iter().map(move |edge| (Some(c.id), edge)))
+            .zip(world)
+        {
+            append(component, edge, segment);
+        }
+    } else {
+        for (edge, segment) in edges.iter().zip(world) {
+            append(None, edge, segment);
+        }
+    }
+    spans
 }
 
 fn boundary_ticks(edges: &[FrontLineEdge], segments: &[FrontLineWorldEdge], data: &mut MeshData) {
@@ -296,6 +366,7 @@ pub(super) fn update(
     invalidations: Res<PresentationInvalidations>,
     toolbar: Res<crate::toolbar::ToolbarState>,
     panel: Res<crate::defensive::DefensivePanel>,
+    tool: Option<Res<FrontLineToolState>>,
     mut projections: ResMut<EffectiveFrontLineCache>,
     mut overlay: ResMut<ArmySectorOverlay>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -311,23 +382,48 @@ pub(super) fn update(
     } else {
         formations.selected()
     };
-    let context = selected_context(state, selected);
-    let stamp = context.and_then(|(source, selected)| {
-        let d = state.army_delegation(source)?;
+    let context = selected_context(state, selected).or_else(|| {
+        let selected = selected?;
+        let line = state.front_line_order_for_formation(selected)?;
+        (state.oob().formation(selected)?.kind() == FormationKind::ArmyCorps)
+            .then_some((line.id(), selected))
+    });
+    let stamp = context.map(|(source, selected)| {
+        let d = state.army_delegation(source);
         let mut sources = vec![(source, source_stamp(state, source))];
         sources.extend(
-            d.children
-                .values()
+            d.into_iter()
+                .flat_map(|d| d.children.values())
                 .map(|id| (*id, source_stamp(state, *id))),
         );
-        Some(OverlayStamp {
+        let staging = state
+            .oob()
+            .effective_children(selected, state.clock().elapsed())
+            .into_iter()
+            .map(ech_sim::FormationRecord::id)
+            .chain(std::iter::once(selected))
+            .filter_map(|id| {
+                let reserve = state.reserve_formation(id)?;
+                (id == selected || reserve.owner == selected).then_some((id, reserve.staging?))
+            })
+            .collect();
+        OverlayStamp {
             source,
             selected,
-            delegation: d.revision,
+            delegation: d.map(|d| d.revision),
+            staging,
+            line_selected: tool
+                .as_deref()
+                .and_then(FrontLineToolState::selected_order)
+                .is_some_and(|id| {
+                    state
+                        .front_line_order(id)
+                        .is_some_and(|order| order.commanding_formation() == selected)
+                }),
             coverage: panel.coverage_overlay_enabled(),
             gap_index: panel.coverage_gap_index(),
             sources,
-        })
+        }
     });
     let local_changed = overlay.watch.changed(state, &invalidations);
     if stamp == overlay.stamp && !local_changed {
@@ -363,39 +459,113 @@ pub(super) fn update(
         }
         return;
     };
-    let Some(audit) = state.army_frontage_audit(stamp.source) else {
-        return;
-    };
-    let mut text = format!(
-        "ARMY / CORPS RESPONSIBILITY\n{}\nDelegationGap {} | Overlap {}",
-        status_label(audit.status),
-        audit.delegation_gaps.len(),
-        audit.overlaps.len()
-    );
+    let audit = state.army_frontage_audit(stamp.source);
+    let mut text = audit.as_ref().map_or_else(String::new, |audit| {
+        format!(
+            "ARMY / CORPS RESPONSIBILITY\n{}\nDelegationGap {} | Overlap {}",
+            status_label(audit.status),
+            audit.delegation_gaps.len(),
+            audit.overlaps.len()
+        )
+    });
     let mut geometry = Vec::<(u64, GeneratedGeometry, Color, bool)>::new();
-    let mut labels = Vec::<(String, Vec3, Color, Vec3)>::new();
-    let complete = audit.status == ArmyFrontageStatus::Complete;
-    let shared = if complete || audit.status == ArmyFrontageStatus::Fallback {
+    let mut labels = Vec::<LabelSpec>::new();
+    let shared = audit.as_ref().and_then(|audit| {
         projections.result(state, audit.source);
-        projections
-            .entries
-            .get(&audit.source)
-            .filter(|c| c.stamp == c.presented_stamp)
-            .and_then(|c| {
-                let edges = c.topology.as_ref()?.components.first()?.edges.as_slice();
-                sector_segments(edges, c.world_edges.as_deref()?, &audit)
-            })
-    } else {
-        None
+        let entry = projections.entries.get(&audit.source)?;
+        if entry.stamp != entry.presented_stamp {
+            return None;
+        }
+        let edges = &entry.topology.as_ref()?.primary_component()?.edges;
+        sector_segments(edges, entry.world_edges.as_deref()?, audit)
+    });
+    let mut warning = match audit.as_ref().map(|audit| audit.status) {
+        Some(ArmyFrontageStatus::Complete | ArmyFrontageStatus::Fallback) if shared.is_none() => {
+            Some("Sector geometry incomplete · assignment accents withheld")
+        }
+        Some(ArmyFrontageStatus::Complete | ArmyFrontageStatus::Fallback) => None,
+        Some(status) => Some(status_label(status)),
+        None if stamp.delegation.is_some() => Some("Delegation incomplete · inspect Army orders"),
+        None => None,
     };
-    if complete && shared.is_none() {
-        text.push_str("\nGeometry incomplete - sectors withheld");
+    let army_selected = audit.as_ref().is_some_and(|a| a.army == stamp.selected);
+    let mut lower: [Vec<FrontLineWorldEdge>; 2] = std::array::from_fn(|_| Vec::new());
+    if warning.is_none() {
+        warning = command_labels(
+            state,
+            &mut projections,
+            stamp.selected,
+            &mut labels,
+            &mut lower,
+        );
     }
+    // Ordinary formation and HQ selection expose the same assignments. When
+    // the line itself is selected, the main renderer already draws these rails.
+    if !stamp.line_selected {
+        for (index, span) in lower
+            .iter()
+            .enumerate()
+            .filter(|(_, span)| !span.is_empty())
+        {
+            geometry.push((
+                u64::MAX - 4 - index as u64,
+                front_line_world_rail_geometry(
+                    span,
+                    CORPS_SECTOR_RAIL_WIDTH,
+                    CORPS_SECTOR_RAIL_CLEARANCE,
+                    false,
+                ),
+                LOWER_COLORS[index],
+                false,
+            ));
+        }
+    }
+    if let Some(message) = warning {
+        text.push_str(&format!("\n{message}"));
+    }
+    // Staging is an admitted reserve destination, never inferred from a route,
+    // the centre of a sector, or the physical position of a headquarters.
+    let mut staging = MeshData::default();
+    let reserve_color = Color::srgb(0.69, 0.82, 1.0);
+    for &(id, coord) in &stamp.staging {
+        if let Some(point) = crate::offensive::world_cell(state, coord) {
+            let centre = point + 0.1 * Vec3::Y;
+            let corners = [
+                Vec3::X + Vec3::Z,
+                Vec3::X - Vec3::Z,
+                -Vec3::X - Vec3::Z,
+                -Vec3::X + Vec3::Z,
+            ];
+            for (a, b) in corners.iter().zip(corners.iter().cycle().skip(1)) {
+                crate::offensive::ribbon(
+                    &mut staging,
+                    centre + *a * 0.52,
+                    centre + *b * 0.52,
+                    0.08,
+                );
+            }
+            labels.push((
+                format!("Stage · {}", formation_hover_label(state, id)),
+                centre,
+                reserve_color,
+                Vec3::Z,
+            ));
+        }
+    }
+    geometry.push((
+        u64::MAX - 3,
+        GeneratedGeometry::from_mesh_data(staging),
+        reserve_color,
+        false,
+    ));
+    let sectors = audit
+        .as_ref()
+        .map_or(&[][..], |audit| audit.sectors.as_slice());
     let mut gap_meshes: [MeshData; 3] = std::array::from_fn(|_| MeshData::default());
     let mut gap_details = Vec::new();
-    for (index, sector) in audit.sectors.iter().enumerate() {
+    for (index, sector) in sectors.iter().enumerate() {
         let selected = stamp.selected == sector.corps;
-        let dim = stamp.selected != audit.army && !selected;
+        let dim = !army_selected && !selected;
         let name = state
             .oob()
             .formation(sector.corps)
@@ -415,8 +585,15 @@ pub(super) fn update(
         {
             let mut data = match front_line_world_rail_geometry(
                 segments,
-                if dim { 0.04 } else { 0.10 },
-                0.202,
+                if dim {
+                    0.035
+                } else if selected {
+                    0.085
+                } else {
+                    0.115
+                },
+                // Lower assignment accents stay above this Corps rail.
+                if selected { 0.17 } else { 0.202 },
                 false,
             ) {
                 GeneratedGeometry::NonEmpty(data) => data,
@@ -429,17 +606,10 @@ pub(super) fn update(
                 sector_color(sector.corps, dim),
                 dim,
             ));
-            let anchor = rear_label_anchor(segments);
-            labels.push((
-                label,
-                anchor,
-                sector_color(sector.corps, false),
-                Vec3::new(
-                    segments[segments.len() / 2].friendly_direction.x,
-                    0.,
-                    segments[segments.len() / 2].friendly_direction.y,
-                ),
-            ));
+            if army_selected {
+                let (anchor, rear) = label_anchor(segments);
+                labels.push((label, anchor, sector_color(sector.corps, false), rear));
+            }
         }
         if let Some(phase) = sector.fallback_phase {
             text.push_str(&format!(" | {phase:?}"));
@@ -471,22 +641,14 @@ pub(super) fn update(
                         sector_color(sector.corps, dim),
                         dim,
                     ));
-                    labels.push((
-                        format!("XXX  {name} rear {phase:?}"),
-                        points[points.len() / 2] + Vec3::Y * 0.15,
-                        sector_color(sector.corps, false),
-                        sector
-                            .edges
-                            .first()
-                            .and_then(|edge| {
-                                Some(
-                                    crate::offensive::world_cell(state, edge.friendly())?
-                                        - crate::offensive::world_cell(state, edge.opposing())?,
-                                )
-                            })
-                            .unwrap_or(Vec3::ZERO)
-                            .normalize_or_zero(),
-                    ));
+                    if army_selected {
+                        labels.push((
+                            format!("Fallback · {name}"),
+                            points[points.len() / 2] + Vec3::Y * 0.15,
+                            sector_color(sector.corps, false),
+                            Vec3::Z,
+                        ));
+                    }
                 } else {
                     text.push_str(" | rear geometry incomplete");
                 }
@@ -511,7 +673,7 @@ pub(super) fn update(
                     ));
                 }
             }
-            let coverage = coverage_is_current(state, sector.source)
+            let coverage = (warning.is_none() && coverage_is_current(state, sector.source))
                 .then(|| state.frontage_coverage_observation(sector.source))
                 .flatten();
             if let Some(coverage) = &coverage {
@@ -520,7 +682,7 @@ pub(super) fn update(
                     coverage.closing_units.len()
                 ));
                 for window in &coverage.windows {
-                    let (layer, radius, filled) = match window.condition {
+                    let (layer, radius, crossed) = match window.condition {
                         Coverage::Covered => continue,
                         Coverage::Thin => (0, 0.30, false),
                         Coverage::Gap => (1, 0.48, false),
@@ -531,7 +693,7 @@ pub(super) fn update(
                             &mut gap_meshes[layer],
                             point + Vec3::Y * 0.12,
                             radius,
-                            filled,
+                            crossed,
                         );
                     }
                 }
@@ -576,7 +738,7 @@ pub(super) fn update(
                 gap_details[index]
             ));
         }
-        text.push_str("\nSmall hollow: Thin | Hollow: CoverageGap\nFilled: CriticalGap | ticks: Corps boundary");
+        text.push_str("\nSmall hollow: Thin | Hollow: CoverageGap\nCrossed: CriticalGap | ticks: Corps boundary");
     }
     for (i, data) in gap_meshes.into_iter().enumerate() {
         geometry.push((
@@ -655,11 +817,13 @@ pub(super) fn update(
         }
         overlay.label_specs = labels.clone();
         for (text, anchor, color, rear) in labels {
+            let width = label_width(&text);
             let entity = commands
                 .spawn((
-                    Name::new("Corps sector label"),
-                    SectorLabel(anchor, rear),
+                    Name::new("Command frontage label"),
+                    SectorLabel(anchor, rear, width),
                     Text::new(text),
+                    TextLayout::justify(Justify::Center),
                     TextFont {
                         font_size: FontSize::Px(12.),
                         ..default()
@@ -668,6 +832,7 @@ pub(super) fn update(
                     BackgroundColor(Color::srgba(0.02, 0.035, 0.045, 0.92)),
                     Node {
                         position_type: PositionType::Absolute,
+                        width: px(width),
                         padding: UiRect::axes(px(4.), px(2.)),
                         ..default()
                     },
@@ -679,25 +844,31 @@ pub(super) fn update(
         }
     }
     if let Ok((mut output, mut visible)) = legend.single_mut() {
-        **output = format!(
-            "Corps boundaries   /   {} sectors\n{} gaps   ·   {} critical   ·   {} overlaps\nHollow   Thin or open     Filled   Critical",
-            audit.sectors.len(),
-            audit.sectors.iter().map(|s| s.coverage_gaps).sum::<usize>(),
-            audit.sectors.iter().map(|s| s.critical_gaps).sum::<usize>(),
-            audit.overlaps.len()
-        );
-        *visible = if stamp.coverage {
+        let critical = sectors.iter().map(|s| s.critical_gaps).sum::<usize>();
+        let gaps = sectors.iter().map(|s| s.coverage_gaps).sum::<usize>();
+        let key = if let Some(message) = warning {
+            Some(message.to_owned())
+        } else if stamp.coverage && audit.is_some() {
+            Some(format!(
+                "{} Corps sectors   ·   {gaps} power gaps   ·   {critical} critical\nHollow   Thin or open   /   Crossed   Critical\nSector boundaries show assigned responsibility.",
+                sectors.len()
+            ))
+        } else {
+            None
+        };
+        *visible = if let Some(key) = key {
+            **output = key;
             Visibility::Visible
         } else {
             Visibility::Hidden
         };
     }
     overlay.legend = text;
-    overlay.audit = Some(audit);
+    overlay.audit = audit;
 }
 
-// Full observations live in the developer drawer. Only the compact key
-// accompanies defensive coverage, and only inside the usable map.
+// Full observations live in the developer drawer. The compact coverage key
+// and unresolved notices belong inside the usable map.
 pub(super) fn place_key(
     hud: Option<Res<crate::hud::HudLayout>>,
     windows: Query<&Window, With<PrimaryWindow>>,
@@ -729,38 +900,188 @@ pub(super) fn place_key(
     }
 }
 
-/// Centre of responsibility, displaced several hex widths to the friendly rear.
-fn rear_label_anchor(segments: &[FrontLineWorldEdge]) -> Vec3 {
-    let midpoint = segments[segments.len() / 2];
-    let (a, b) = midpoint.world_segment(0.25);
-    (a + b) * 0.5
-        + Vec3::new(
-            midpoint.friendly_direction.x,
-            0.,
-            midpoint.friendly_direction.y,
-        ) * 5.0
+/// Anchor labels to the middle join and use the local mean rear direction.
+/// A single diagonal on a zig-zag border can point towards the next sector.
+fn label_anchor(segments: &[FrontLineWorldEdge]) -> (Vec3, Vec3) {
+    let i = segments.len() / 2;
+    let middle = segments[i];
+    let (a, b) = middle.world_segment(0.2);
+    let mut anchor = (a + b) * 0.5;
+    if segments.len().is_multiple_of(2) {
+        let (c, d) = segments[i - 1].world_segment(0.2);
+        anchor = (anchor + (c + d) * 0.5) * 0.5;
+    }
+    let local = &segments[i.saturating_sub(2)..(i + 2).min(segments.len())];
+    let direction = local
+        .iter()
+        .map(|segment| segment.friendly_direction)
+        .sum::<Vec2>()
+        .try_normalize()
+        .unwrap_or(middle.friendly_direction);
+    (anchor, Vec3::new(direction.x, 0., direction.y))
+}
+
+/// Require a complete flattened generation before looking up the primary.
+fn primary_segments(entry: &CachedEffectiveFrontLine) -> Option<&[FrontLineWorldEdge]> {
+    let world = entry
+        .world_edges
+        .as_deref()
+        .filter(|edges| !edges.is_empty())?;
+    let Some(topology) = &entry.topology else {
+        let EffectiveFrontLineResult::Resolved { edges, .. } = entry.presented_result.as_ref()?
+        else {
+            return None;
+        };
+        return (world.len() == edges.len()).then_some(world);
+    };
+    let mut remaining = world;
+    let mut primary = None;
+    for component in &topology.components {
+        let (span, tail) = remaining.split_at_checked(component.edges.len())?;
+        if Some(component.id) == topology.primary {
+            primary = Some(span);
+        }
+        remaining = tail;
+    }
+    primary.filter(|span| !span.is_empty() && remaining.is_empty())
+}
+
+const LOWER_COLORS: [Color; 2] = [Color::srgb(0.5, 0.94, 0.94), Color::srgb(0.88, 0.72, 1.0)];
+
+/// Only the selected command gets operational detail. A retained historical
+/// chain can still be inspected while its replacement is pending.
+fn command_labels(
+    state: &ech_sim::GameState,
+    projections: &mut EffectiveFrontLineCache,
+    selected: FormationId,
+    labels: &mut Vec<LabelSpec>,
+    lower: &mut [Vec<FrontLineWorldEdge>; 2],
+) -> Option<&'static str> {
+    let record = state.oob().formation(selected)?;
+    let source = state.front_line_order_for_formation(selected)?.id();
+    if let Some(plan) = state.offensive_plan_for_source(source)
+        && let Some(point) = plan
+            .objective_cells
+            .get(plan.objective_cells.len() / 2)
+            .and_then(|cell| crate::offensive::world_cell(state, *cell))
+    {
+        labels.push((
+            "Objective".to_owned(),
+            point,
+            Color::srgb(0.98, 0.7, 1.0),
+            Vec3::NEG_Z,
+        ));
+    }
+    if let Some(plan) = state.fallback_for_source(source)
+        && (plan.phase == ech_sim::FallbackPhase::Planned || plan.phase.holds_responsibility())
+    {
+        if let Some(point) = plan
+            .cells
+            .get(plan.cells.len() / 2)
+            .and_then(|cell| crate::offensive::world_cell(state, *cell))
+        {
+            labels.push((
+                format!("Fallback · {}", record.technical_label()),
+                point,
+                Color::srgb(0.55, 1.0, 0.80),
+                Vec3::Z,
+            ));
+        }
+        if plan.phase.holds_responsibility() {
+            return None;
+        }
+    }
+    let effective = match projections.result(state, source) {
+        Some(result @ EffectiveFrontLineResult::Resolved { .. }) => result,
+        Some(EffectiveFrontLineResult::Unresolved { .. }) => {
+            return Some("Front unresolved · showing reference warning");
+        }
+        None => return Some("Projection pending · current assignments unavailable"),
+    };
+    let entry = projections.entries.get_mut(&source)?;
+    if entry.stamp != entry.presented_stamp {
+        return Some("Showing last complete frontage · assignments withheld");
+    }
+    let Some(primary) = primary_segments(entry) else {
+        return Some("Frontage geometry incomplete · assignments withheld");
+    };
+    let (anchor, rear) = label_anchor(primary);
+    let army = record.kind() == FormationKind::Army;
+    let mark = if army { "XXXX" } else { "XXX" };
+    labels.insert(
+        0,
+        (
+            format!("{mark}  {}", record.technical_label()),
+            anchor,
+            crate::ui_theme::BRASS,
+            -rear,
+        ),
+    );
+    if !army {
+        entry.partition = state
+            .front_line_subordinate_sector_partition_for_effective(source, &effective)
+            .and_then(Result::ok);
+        for (index, (id, span)) in subordinate_spans(entry).into_iter().enumerate() {
+            if span.is_empty()
+                || state
+                    .oob()
+                    .effective_parent(id, state.clock().elapsed())
+                    .is_none_or(|p| p.id() != selected)
+            {
+                continue;
+            }
+            let (anchor, rear) = label_anchor(&span);
+            let color = LOWER_COLORS[index % 2];
+            lower[index % 2].extend(span);
+            labels.push((sector_name(state, id), anchor, color, rear));
+        }
+    }
+    None
+}
+
+/// Keep adjacent short assignments legible. The full technical label stays
+/// available through frontline hover and the command inspector.
+fn sector_name(state: &ech_sim::GameState, id: FormationId) -> String {
+    formation_hover_label(state, id)
+        .replace("Infantry Division", "Inf Div")
+        .replace("Independent", "Ind")
+        .replace("Brigade", "Bde")
+        .replace("Regiment", "Regt")
+}
+
+fn label_width(text: &str) -> f32 {
+    (text.chars().count() as f32 * 7.0 + 14.).clamp(72., 220.)
 }
 
 #[derive(Default)]
 pub(super) struct LabelLayoutCache {
     stamp: Vec<i64>,
-    watch: CoverageWatch,
 }
 
-fn label_candidate(anchor: Vec2, size: Vec2, blocked: &[Rect], rear: Vec2) -> Option<Rect> {
+fn label_candidate(
+    anchor: Vec2,
+    size: Vec2,
+    blocked: &[Rect],
+    rear: Vec2,
+    width: f32,
+) -> Option<Rect> {
+    let rear = rear.try_normalize().unwrap_or(Vec2::Y);
     let tangent = Vec2::new(-rear.y, rear.x);
+    let offset = 22. + rear.x.abs() * width * 0.5 + rear.y.abs() * 10.;
     for (depth, side) in [
         (0., 0.),
-        (32., 0.),
-        (64., 0.),
-        (32., 80.),
-        (32., -80.),
-        (96., 80.),
-        (96., -80.),
-        (128., 0.),
+        (26., 0.),
+        (0., 44.),
+        (0., -44.),
+        (52., 0.),
+        (26., 44.),
+        (26., -44.),
+        (52., 44.),
+        (52., -44.),
+        (78., 0.),
     ] {
-        let centre = anchor + rear * depth + tangent * side;
-        let rect = Rect::from_center_size(centre, Vec2::new(104., 32.));
+        let centre = anchor + rear * (offset + depth) + tangent * side;
+        let rect = Rect::from_center_size(centre, Vec2::new(width + 4., 24.));
         if rect.min.x >= 8.
             && rect.min.y >= 80.
             && rect.max.x < size.x - 8.
@@ -789,16 +1110,15 @@ type LabelObstacleFilter = (
     )>,
 );
 
-/// Rebuild only for material camera/layout/context/local occupancy changes.
-/// Counter obstacles come from bounded coordinate lookups around selected labels.
+/// Use the actual projected face rectangles, including offsets in a stack.
+/// The published counter pool also covers formation and macro representations.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn position_labels(
     cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     scale: Option<Res<bevy::ui::UiScale>>,
-    simulation: Res<SimulationResource>,
     overlay: Res<ArmySectorOverlay>,
-    invalidations: Res<PresentationInvalidations>,
+    counters: Option<Res<crate::selection::CounterOverlapState>>,
     panels: Query<(&ComputedNode, &UiGlobalTransform, &Visibility), LabelObstacleFilter>,
     mut cache: Local<LabelLayoutCache>,
     mut labels: Query<(Entity, &SectorLabel, &mut Node, &mut Visibility), Without<SectorLegend>>,
@@ -836,17 +1156,26 @@ pub(super) fn position_labels(
         ]);
         blocked.push(rect);
     }
-    let state = simulation.state();
-    if cache.stamp == stamp && !cache.watch.changed(state, &invalidations) {
+    if overlay.labels.is_empty() {
+        return;
+    }
+    if let Some(counters) = counters {
+        for (_, rect) in counters.published() {
+            stamp.extend([
+                rect.min.x as i64,
+                rect.min.y as i64,
+                rect.max.x as i64,
+                rect.max.y as i64,
+            ]);
+            blocked.push(rect);
+        }
+    }
+    if cache.stamp == stamp {
         return;
     }
     cache.stamp = stamp;
-    cache.watch.coordinates.clear();
-    cache.watch.units.clear();
-    // Stable label order, independent of ECS archetype iteration.
-    let mut ids = labels.iter().map(|(id, _, _, _)| id).collect::<Vec<_>>();
-    ids.sort_by_key(|id| id.to_bits());
-    for id in ids {
+    // Keep the selected command first, even after Bevy recycles entity IDs.
+    for &id in &overlay.labels {
         let Ok((_, label, mut node, mut visible)) = labels.get_mut(id) else {
             continue;
         };
@@ -860,31 +1189,11 @@ pub(super) fn position_labels(
             *visible = Visibility::Hidden;
             continue;
         };
-        // Bound collision work to the local hex neighbourhood, never all units.
-        let coordinate =
-            crate::map_layout::world_xz_to_fractional_axial(Vec2::new(label.0.x, label.0.z))
-                .map(|p| MicroHexCoord::new(p.x.round() as i32, p.y.round() as i32));
-        let mut obstacles = blocked.clone();
-        if let Some(coordinate) = coordinate {
-            for dq in -3..=3 {
-                for dr in -3..=3 {
-                    let cell = MicroHexCoord::new(coordinate.q() + dq, coordinate.r() + dr);
-                    cache.watch.coordinates.insert(cell);
-                    cache.watch.units.extend(state.occupants_at(cell));
-                    if state.occupants_at(cell).is_empty() {
-                        continue;
-                    }
-                    if let Some(p) = crate::offensive::world_cell(state, cell).and_then(project) {
-                        obstacles.push(Rect::from_center_size(p, Vec2::new(40., 32.)));
-                    }
-                }
-            }
-        }
         let rear =
             project(label.0 + label.1).map_or(Vec2::ZERO, |p| (p - point).normalize_or_zero());
-        if let Some(rect) = label_candidate(point, ui.logical_size(), &obstacles, rear) {
-            node.left = px(rect.min.x);
-            node.top = px(rect.min.y);
+        if let Some(rect) = label_candidate(point, ui.logical_size(), &blocked, rear, label.2) {
+            node.left = px(rect.min.x + 2.);
+            node.top = px(rect.min.y + 2.);
             *visible = Visibility::Visible;
             blocked.push(rect);
         } else {
@@ -980,7 +1289,7 @@ mod tests {
         let before = state.clone();
         let topology = state.committed_frontage_topology(source).unwrap();
         let segments = front_line_world_chain(&state, &topology.components[0].edges).unwrap();
-        let anchor = rear_label_anchor(&segments);
+        let (anchor, rear) = label_anchor(&segments);
         let segment = segments[segments.len() / 2];
         let (a, b) = segment.world_segment(0.25);
         let delta = anchor - (a + b) * 0.5;
@@ -989,11 +1298,13 @@ mod tests {
             0.,
             segment.friendly_direction.y,
         );
-        assert!(delta.dot(friendly) >= 4.9);
+        assert!(delta.length() <= 0.6);
+        assert!(rear.dot(friendly) > 0.);
         let size = Vec2::new(1400., 900.);
         let point = Vec2::new(700., 400.);
-        let first = label_candidate(point, size, &[], Vec2::NEG_X).unwrap();
-        let second = label_candidate(point, size, &[first], Vec2::NEG_X).unwrap();
+        let first = label_candidate(point, size, &[], Vec2::NEG_X, 104.).unwrap();
+        assert!(first.max.x < point.x);
+        let second = label_candidate(point, size, &[first], Vec2::NEG_X, 104.).unwrap();
         assert_ne!(first, second);
         assert!(
             second.max.x <= first.min.x
@@ -1001,6 +1312,30 @@ mod tests {
                 || second.max.y <= first.min.y
         );
         assert_eq!(state, before);
+    }
+
+    #[test]
+    fn adjacent_division_and_brigade_fit_above_a_counter_on_the_free_play_front() {
+        let size = Vec2::new(1920., 1080.);
+        let counter = Rect::from_center_size(Vec2::new(991., 561.), Vec2::new(86., 38.));
+        let first = label_candidate(
+            Vec2::new(1022., 482.),
+            size,
+            &[counter],
+            Vec2::Y,
+            label_width("A 2nd Inf Div"),
+        )
+        .unwrap();
+        let second = label_candidate(
+            Vec2::new(960., 482.),
+            size,
+            &[counter, first],
+            Vec2::Y,
+            label_width("A Ind Bde"),
+        )
+        .unwrap();
+        assert!(second.max.x <= first.min.x);
+        assert!(first.max.y <= counter.min.y && second.max.y <= counter.min.y);
     }
 
     #[test]
@@ -1035,6 +1370,12 @@ mod tests {
         let parts = sector_segments(edges, &world, &audit).unwrap();
         assert_eq!(parts.iter().map(Vec::len).sum::<usize>(), edges.len());
         assert!(sector_segments(edges, &world[1..], &audit).is_none());
+        let mut incomplete = audit.clone();
+        let removed = incomplete.sectors[0].edges.pop().unwrap();
+        assert!(sector_segments(edges, &world, &incomplete).is_none());
+        let mut overlapping = audit.clone();
+        overlapping.sectors[1].edges.push(removed);
+        assert!(sector_segments(edges, &world, &overlapping).is_none());
         for (sector, segments) in audit.sectors.iter().zip(parts) {
             let mut ticks = MeshData::default();
             boundary_ticks(&sector.edges, &segments, &mut ticks);
@@ -1042,6 +1383,45 @@ mod tests {
         }
         assert_eq!(state, before);
     }
+    #[test]
+    fn corps_span_uses_only_edges_of_its_component_and_requires_complete_geometry() {
+        let (state, _, source) = fixture();
+        let mut projections = EffectiveFrontLineCache::default();
+        let child = *state
+            .army_delegation(source)
+            .unwrap()
+            .children
+            .values()
+            .next()
+            .unwrap();
+        projections.result(&state, child);
+        let mut entry = projections.entries[&child].clone();
+        let original = subordinate_spans(&entry);
+        assert!(!original.is_empty());
+        // Simulate a stale flattened generation entirely in the presentation
+        // copy. No primary slice or partial assignment may escape.
+        let mut truncated = entry.clone();
+        truncated.world_edges.as_mut().unwrap().pop();
+        assert!(primary_segments(&truncated).is_none());
+        assert!(subordinate_spans(&truncated).is_empty());
+        // Split two distinct edges at a common friendly cell. An unassigned
+        // secondary contact must not inherit the primary sector's owner.
+        let topology = entry.topology.as_mut().unwrap();
+        let main = &mut topology.components[0];
+        let at = main
+            .edges
+            .windows(2)
+            .position(|p| p[0].friendly() == p[1].friendly())
+            .unwrap()
+            + 1;
+        let mut other = main.clone();
+        other.id = ech_sim::FrontComponentId::new(999);
+        other.edges = main.edges.split_off(at);
+        topology.components.push(other);
+        let spans = subordinate_spans(&entry);
+        assert_eq!(spans.iter().map(|(_, span)| span.len()).sum::<usize>(), at);
+    }
+
     #[test]
     fn selected_overlay_is_idle_and_switches_corps_without_touching_authority() {
         let (state, army, _) = fixture();
@@ -1068,7 +1448,12 @@ mod tests {
         app.add_systems(Update, update);
         app.update();
         let labels = app.world().resource::<ArmySectorOverlay>().labels.clone();
-        assert_eq!(labels.len(), 2);
+        assert_eq!(labels.len(), 3);
+        assert!(
+            app.world().resource::<ArmySectorOverlay>().label_specs[0]
+                .0
+                .starts_with("XXXX  ")
+        );
         let meshes = app.world().resource::<Assets<Mesh>>().len();
         let rebuilds = app.world().resource::<ArmySectorOverlay>().rebuilds;
         for _ in 0..20 {
@@ -1086,6 +1471,28 @@ mod tests {
         app.update();
         let overlay = app.world().resource::<ArmySectorOverlay>();
         assert_eq!(overlay.audit.as_ref().unwrap().sectors.len(), 2);
+        let child = before.front_line_order_for_formation(corps).unwrap().id();
+        let effective = before.committed_effective_front_line_result(child).unwrap();
+        let partition = before
+            .front_line_subordinate_sector_partition_for_effective(child, effective)
+            .unwrap()
+            .unwrap();
+        let expected: Vec<_> = partition
+            .sectors()
+            .iter()
+            .filter(|s| s.frontage_end() > s.frontage_start())
+            .map(|s| sector_name(&before, s.direct_subordinate()))
+            .collect();
+        assert!(!expected.is_empty());
+        assert!(overlay.label_specs[0].0.starts_with("XXX  "));
+        let lower: Vec<_> = overlay
+            .label_specs
+            .iter()
+            .skip(1)
+            .map(|(name, ..)| name.clone())
+            .collect();
+        assert_eq!(lower, expected);
+        assert!(overlay.geometry.contains_key(&(u64::MAX - 4)));
         assert!(
             overlay
                 .geometry
@@ -1098,6 +1505,16 @@ mod tests {
                 .iter()
                 .any(|(id, (_, dim))| *id != u64::from(corps.value()) && *dim)
         );
+        let mut tool = FrontLineToolState::default();
+        tool.select_order(Some(child));
+        app.insert_resource(tool);
+        app.update();
+        let selected = app.world().resource::<ArmySectorOverlay>();
+        assert!(
+            !selected.geometry.contains_key(&(u64::MAX - 4)),
+            "the selected line already draws the assignment rail"
+        );
+        assert_eq!(selected.label_specs[1].0, expected[0]);
         app.world_mut().resource_mut::<FormationSelection>().clear();
         app.update();
         assert!(
@@ -1221,5 +1638,18 @@ mod tests {
             !legend.contains("Critical gap 1/"),
             "fallback is a source status, not a Critical window: {legend}"
         );
+        app.world_mut()
+            .resource_mut::<FormationSelection>()
+            .select(corps);
+        app.update();
+        let labels = &app.world().resource::<ArmySectorOverlay>().label_specs;
+        assert_eq!(
+            labels
+                .iter()
+                .filter(|(name, ..)| name.starts_with("Fallback"))
+                .count(),
+            1
+        );
+        assert!(labels.iter().all(|(name, ..)| !name.starts_with("XXX  ")));
     }
 }

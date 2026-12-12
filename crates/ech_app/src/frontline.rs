@@ -1,18 +1,23 @@
 use crate::session::SessionAppExt;
 #[cfg(test)]
 use crate::ui_button::{UiButton as Button, UiInteraction as Interaction};
+#[cfg(test)]
+use ech_sim::{HexDirection, TerritorialControl};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub(crate) mod army_sectors;
+mod authoring;
 pub(crate) mod contact_audit;
+mod snap;
+mod trace;
+pub(crate) use authoring::{DraftAction, DraftAdmission, FrontLineAuthoringMode, rejection_hint};
 
 use bevy::{ecs::system::SystemParam, prelude::*, window::PrimaryWindow};
 use ech_core::MicroHexCoord;
 use ech_sim::{
     BoundaryEndpoint, EffectiveFrontLineResult, EffectiveFrontLineUnresolvedReason, FactionId,
     FormationId, FormationKind, FrontLineCoverageLevel, FrontLineEdge, FrontLineOrderId,
-    FrontLineUnitDeployment, FrontLineUnitDeploymentStatus, GameCommand, HexDirection,
-    TerritorialControl,
+    FrontLineUnitDeployment, FrontLineUnitDeploymentStatus, GameCommand,
 };
 
 use crate::{
@@ -149,6 +154,7 @@ impl Plugin for FrontLinePresentationPlugin {
             .add_session_systems(
                 PostUpdate,
                 (
+                    trace::project,
                     army_sectors::update,
                     army_sectors::place_key,
                     army_sectors::position_labels,
@@ -198,7 +204,7 @@ pub(crate) struct FrontLineToolState {
     invalid_edge: Option<FrontLineEdge>,
     proposal_ready: bool,
     stroke_active: bool,
-    replace_reference_on_next_stroke: bool,
+    draft: authoring::Draft,
     selected_order: Option<FrontLineOrderId>,
     selected_component: Option<ech_sim::FrontComponentId>,
     revision: u64,
@@ -222,6 +228,17 @@ impl FrontLineToolState {
 
     pub(crate) const fn proposal_ready(&self) -> bool {
         self.proposal_ready
+    }
+
+    #[cfg(any(debug_assertions, test))]
+    pub(crate) fn probe_edges(&self) -> &[FrontLineEdge] {
+        &self.preview
+    }
+
+    #[cfg(any(debug_assertions, test))]
+    pub(crate) fn probe_start(&self, state: &ech_sim::GameState) -> Vec3 {
+        let segments = front_line_world_chain(state, &self.preview).unwrap();
+        snap::handles(&segments).unwrap()[0]
     }
 
     pub(crate) const fn draft_owner(&self) -> Option<FormationId> {
@@ -248,7 +265,7 @@ impl FrontLineToolState {
         self.invalid_edge = None;
         self.proposal_ready = false;
         self.stroke_active = false;
-        self.replace_reference_on_next_stroke = false;
+        self.draft = default();
         self.revision = self.revision.saturating_add(1);
     }
 
@@ -273,7 +290,7 @@ impl FrontLineToolState {
         self.invalid_edge = None;
         self.proposal_ready = false;
         self.stroke_active = false;
-        self.replace_reference_on_next_stroke = false;
+        self.draft = default();
         self.revision = self.revision.saturating_add(1);
         true
     }
@@ -288,28 +305,10 @@ impl FrontLineToolState {
         self.mode = ToolMode::Edit(order_id);
         self.commanding_formation = Some(order.commanding_formation());
         self.faction = Some(order.owning_faction());
-        self.preview = order.reference_edges().to_vec();
         self.invalid_edge = None;
-        self.proposal_ready = ech_sim::validate_front_line_edges(
-            state,
-            order.owning_faction(),
-            order.reference_edges(),
-        )
-        .is_ok();
         self.stroke_active = false;
-        self.replace_reference_on_next_stroke = true;
-        self.revision = self.revision.saturating_add(1);
+        self.seed_edit(state, order);
         true
-    }
-
-    fn prepare_boundary_stroke(&mut self) {
-        if self.replace_reference_on_next_stroke {
-            self.preview.clear();
-            self.invalid_edge = None;
-            self.proposal_ready = false;
-            self.replace_reference_on_next_stroke = false;
-            self.revision = self.revision.saturating_add(1);
-        }
     }
 
     /// Feed an already sampled connected stroke to the ordinary release
@@ -323,38 +322,6 @@ impl FrontLineToolState {
         self.begin_boundary_stroke();
         self.preview = edges;
         self.finish_boundary_stroke(state, true);
-    }
-
-    fn begin_boundary_stroke(&mut self) {
-        self.prepare_boundary_stroke();
-        self.stroke_active = true;
-        if self.proposal_ready {
-            self.proposal_ready = false;
-            self.revision = self.revision.saturating_add(1);
-        }
-    }
-
-    fn finish_boundary_stroke(&mut self, state: &ech_sim::GameState, final_sample_valid: bool) {
-        let ready = self.stroke_active
-            && final_sample_valid
-            && self.invalid_edge.is_none()
-            && self.faction.is_some_and(|faction| {
-                ech_sim::validate_front_line_edges(state, faction, &self.preview).is_ok()
-            });
-        let changed = self.stroke_active || self.proposal_ready != ready;
-        self.stroke_active = false;
-        self.proposal_ready = ready;
-        if changed {
-            self.revision = self.revision.saturating_add(1);
-        }
-    }
-
-    pub(crate) fn confirm(&mut self, queue: &mut CommandQueue) -> bool {
-        if !self.proposal_ready {
-            return false;
-        }
-        confirm_front_line(self, queue);
-        true
     }
 
     pub(crate) fn delete_selected(
@@ -465,6 +432,7 @@ struct FrontLineStrokeBoundaryCache {
     faction: Option<FactionId>,
     control_revision: u64,
     incident: BTreeMap<BoundaryEndpoint, Vec<FrontLineEdge>>,
+    bins: snap::BoundaryBins,
 }
 
 impl FrontLineStrokeBoundaryCache {
@@ -477,6 +445,7 @@ impl FrontLineStrokeBoundaryCache {
             self.faction = Some(faction);
             self.control_revision = state.control_revision();
             self.incident = boundary_incidence(state, faction);
+            self.bins = snap::BoundaryBins::build(state, faction);
         }
         &self.incident
     }
@@ -501,6 +470,7 @@ enum LayerKind {
     SelectedUnresolvedWarning,
     Preview,
     InvalidPreview,
+
     AuditLocal,
     AuditCommitted,
     AuditOmitted,
@@ -554,6 +524,7 @@ struct FrontLineRenderCache {
     /// Exact edge IDs submitted to the base ownership mesh, independent of staffing.
     rendered_edges: BTreeMap<FrontLineOrderId, Vec<FrontLineEdge>>,
     line_stamp: Option<LineRenderStamp>,
+    draft_segments: Vec<FrontLineWorldEdge>,
     marker_stamp: Option<MarkerRenderStamp>,
     coverage_levels: BTreeMap<FrontLineOrderId, Option<FrontLineCoverageLevel>>,
     coverage_order_by_unit: BTreeMap<ech_sim::UnitId, FrontLineOrderId>,
@@ -1000,6 +971,7 @@ fn update_front_line_hover(
     blockers: FrontLinePointerBlockers,
     simulation: Res<SimulationResource>,
     tool: Res<FrontLineToolState>,
+    formations: Option<Res<crate::operational_ui::FormationSelection>>,
     mut projections: ResMut<EffectiveFrontLineCache>,
     mut hover: ResMut<FrontLineHoverState>,
     mut tooltip: Query<(&mut Text, &mut Node, &mut Visibility), With<FrontLineHoverTooltip>>,
@@ -1025,13 +997,18 @@ fn update_front_line_hover(
     } else {
         cursor.and_then(|cursor| {
             let (camera, camera_transform) = cameras.single().ok()?;
-            let hit = front_line_hover_at_cursor(
+            let hit = ranked_front_line_hit(
                 simulation.state(),
                 &mut projections,
                 camera,
                 camera_transform,
                 cursor,
                 front_line_hit_tolerance(ui),
+                preferred_order(
+                    simulation.state(),
+                    &tool,
+                    formations.as_ref().and_then(|s| s.selected()),
+                ),
             )?;
             let responsible_formation = hit.edge.and_then(|edge| {
                 front_line_responsible_formation(
@@ -1173,6 +1150,9 @@ fn front_line_responsible_formation(
         return Some(sector.formation);
     }
     let effective = effective?;
+    if !matches!(&effective,EffectiveFrontLineResult::Resolved{edges,..} if edges.contains(&edge)) {
+        return None;
+    }
     let partition = state
         .front_line_subordinate_sector_partition_for_effective(order_id, &effective)?
         .ok()?;
@@ -1288,8 +1268,22 @@ fn handle_front_line_keyboard(
         *map_tool = crate::toolbar::ActiveMapTool::None;
         return;
     }
-    if keyboard.just_pressed(KeyCode::Enter) && tool.proposal_ready {
-        confirm_front_line(&mut tool, &mut queue);
+    if tool.blocks_map_orders() && control_pressed(&keyboard) {
+        let shifted = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
+        if keyboard.just_pressed(KeyCode::KeyY) || (shifted && keyboard.just_pressed(KeyCode::KeyZ))
+        {
+            tool.draft_action(DraftAction::Redo);
+        } else if keyboard.just_pressed(KeyCode::KeyZ) {
+            tool.draft_action(DraftAction::Undo);
+        }
+    }
+    if keyboard.just_pressed(KeyCode::Enter)
+        && tool.proposal_ready
+        && tool
+            .faction
+            .is_some_and(|side| simulation.can_command_faction(side))
+        && tool.confirm_checked(simulation.state(), &mut queue).is_ok()
+    {
         *map_tool = crate::toolbar::ActiveMapTool::None;
     }
 }
@@ -1345,7 +1339,6 @@ fn confirm_front_line(tool: &mut FrontLineToolState, queue: &mut CommandQueue) {
         ToolMode::Idle => return,
     };
     queue.push(command);
-    tool.cancel();
 }
 
 fn front_line_ui_context(
@@ -1581,17 +1574,18 @@ fn handle_front_line_map_input(
     let cursor = window.cursor_position();
     let ui = front_line_ui_context(window, ui_scale.as_deref());
     let hit_tolerance = front_line_hit_tolerance(ui);
-    // Active authoring retains first refusal over decorative counter faces.
-    // Dedicated access controls and panels block every mode through the common
-    // blocker; generic UI capture also blocks ordinary line selection.
-    if (matches!(tool.mode, ToolMode::Idle)
-        && blockers
-            .shared_ui
-            .as_deref()
-            .is_some_and(crate::ui_theme::UiInputCapture::blocks_map_pointer))
+    if tool.blocks_map_orders() {
+        tool.refresh_if_needed(simulation.state());
+    }
+    // Counter faces are transparent in terrain tools. Popups and panels still
+    // own their gestures even when the pointer leaves their rectangles.
+    if blockers
+        .shared_ui
+        .as_deref()
+        .is_some_and(crate::ui_theme::UiInputCapture::blocks_map_pointer)
         || front_line_pointer_is_blocked(cursor, &panel, &blockers, ui)
     {
-        if mouse.just_released(MouseButton::Left) && tool.stroke_active {
+        if !mouse.pressed(MouseButton::Left) && tool.stroke_active {
             tool.finish_boundary_stroke(simulation.state(), false);
         }
         return;
@@ -1599,17 +1593,18 @@ fn handle_front_line_map_input(
     if matches!(tool.mode, ToolMode::Idle) {
         if mouse.just_pressed(MouseButton::Left)
             && let (Some(cursor), Ok((camera, camera_transform))) = (cursor, cameras.single())
-            && let Some(order_id) = front_line_at_cursor(
+            && let Some(hit) = ranked_front_line_hit(
                 simulation.state(),
                 &mut projections,
                 camera,
                 camera_transform,
                 cursor,
                 hit_tolerance,
+                preferred_order(simulation.state(), &tool, context.formations.selected()),
             )
         {
             select_front_line_order(
-                order_id,
+                hit.order_id,
                 &mut tool,
                 simulation.state(),
                 FrontLineSelectionTargets {
@@ -1625,54 +1620,38 @@ fn handle_front_line_map_input(
         }
         return;
     }
-    if mouse.just_pressed(MouseButton::Left) {
+    let pressed = mouse.just_pressed(MouseButton::Left);
+    let released = mouse.just_released(MouseButton::Left);
+    if pressed {
         tool.begin_boundary_stroke();
     }
-    let sample_stroke = should_sample_boundary_stroke(
+    let mut valid = false;
+    if should_sample_boundary_stroke(
         tool.stroke_active,
         mouse.pressed(MouseButton::Left),
-        mouse.just_released(MouseButton::Left),
-    );
-    let mut final_sample_valid = false;
-    if sample_stroke
-        && let (Some(cursor), Some(coordinate), Some(faction)) =
-            (cursor, map_selection.hovered(), tool.faction)
-        && let Ok((camera, camera_transform)) = cameras.single()
-        && let Some(cursor_xz) = cursor_world_xz(
-            simulation.state(),
-            camera,
-            camera_transform,
-            cursor,
-            coordinate,
-        )
-        && let Some(edge) =
-            boundary_edge_near_point(simulation.state(), coordinate, faction, cursor_xz)
+        released,
+    ) && let (Some(cursor), Some(faction), Ok((camera, global))) =
+        (cursor, tool.faction, cameras.single())
+        && simulation.can_command_faction(faction)
     {
-        if tool.preview.last() == Some(&edge) {
-            if tool.invalid_edge.take().is_some() {
-                tool.revision = tool.revision.saturating_add(1);
-            }
-            final_sample_valid = true;
-        } else if let Some(candidate) = extend_front_line_stroke(
-            simulation.state(),
-            faction,
-            &tool.preview,
-            edge,
-            stroke_boundary.incident_edges(simulation.state(), faction),
-        ) {
-            tool.preview = candidate;
-            tool.invalid_edge = None;
-            tool.proposal_ready = false;
-            tool.revision = tool.revision.saturating_add(1);
-            final_sample_valid = true;
-        } else {
-            tool.invalid_edge = Some(edge);
-            tool.proposal_ready = false;
-            tool.revision = tool.revision.saturating_add(1);
+        let state = simulation.state();
+        stroke_boundary.incident_edges(state, faction);
+        let radius = (hit_tolerance * 1.5).clamp(12., 30.);
+        if pressed
+            && !tool.preview.is_empty()
+            && let Some(handle) =
+                snap::handle_at(state, &tool.preview, camera, global, cursor, hit_tolerance)
+        {
+            tool.grab_handle(handle, cursor);
+        }
+        if tool.handle_at_rest(cursor, hit_tolerance * 0.45) {
+            valid = true;
+        } else if let Some(edge) = stroke_boundary.bins.nearest(camera, global, cursor, radius) {
+            valid = tool.sample_edge(state, edge, &stroke_boundary.incident);
         }
     }
-    if mouse.just_released(MouseButton::Left) && tool.stroke_active {
-        tool.finish_boundary_stroke(simulation.state(), final_sample_valid);
+    if (released || !mouse.pressed(MouseButton::Left)) && tool.stroke_active {
+        tool.finish_boundary_stroke(simulation.state(), valid);
     }
 }
 
@@ -1719,6 +1698,7 @@ fn boundary_edge_at(
         .next()
 }
 
+#[cfg(test)]
 fn boundary_edges_at(
     state: &ech_sim::GameState,
     coordinate: MicroHexCoord,
@@ -1757,52 +1737,6 @@ fn boundary_edges_at(
     edges
 }
 
-fn cursor_world_xz(
-    state: &ech_sim::GameState,
-    camera: &Camera,
-    camera_transform: &GlobalTransform,
-    cursor: Vec2,
-    coordinate: MicroHexCoord,
-) -> Option<Vec2> {
-    let ray = camera.viewport_to_world(camera_transform, cursor).ok()?;
-    let direction = *ray.direction;
-    if direction.y.abs() <= f32::EPSILON {
-        return None;
-    }
-    let height = elevation_to_world_height(state.map().get(coordinate)?.elevation());
-    let distance = (height - ray.origin.y) / direction.y;
-    if !distance.is_finite() || distance < 0.0 {
-        return None;
-    }
-    let point = ray.origin + direction * distance;
-    Some(Vec2::new(point.x, point.z))
-}
-
-fn boundary_edge_near_point(
-    state: &ech_sim::GameState,
-    coordinate: MicroHexCoord,
-    faction: FactionId,
-    point: Vec2,
-) -> Option<FrontLineEdge> {
-    boundary_edges_at(state, coordinate, faction)
-        .into_iter()
-        .filter_map(|edge| {
-            let segment = front_line_world_edge(state, edge, 0.0)?;
-            Some((
-                point_segment_distance(point, segment.start, segment.end),
-                edge,
-            ))
-        })
-        .min_by(
-            |(first_distance, first_edge), (second_distance, second_edge)| {
-                first_distance
-                    .total_cmp(second_distance)
-                    .then_with(|| first_edge.cmp(second_edge))
-            },
-        )
-        .map(|(_, edge)| edge)
-}
-
 /// Interpolates pointer samples on the exact boundary-vertex graph, then erases
 /// revisited vertices before validating the provisional edge chain. Sampling an
 /// earlier edge directly retains the prefix through that edge.
@@ -1836,6 +1770,9 @@ fn extend_front_line_stroke(
     let mut predecessors = BTreeMap::<BoundaryEndpoint, BoundaryEndpoint>::new();
     let mut reached = None;
     while let Some(vertex) = queue.pop_front() {
+        if visited.len() > authoring::SEARCH_LIMIT {
+            return None;
+        }
         if target_endpoints.contains(&vertex) {
             reached = Some(vertex);
             break;
@@ -1874,8 +1811,7 @@ fn extend_front_line_stroke(
                 .find(|edge| other_boundary_endpoint(*edge, pair[0]) == Some(pair[1]))
         })
         .collect::<Option<Vec<_>>>()?;
-    // A complete loop can erase the entire provisional edge chain. Show that
-    // erasure immediately; finish/confirm still reject the insufficient line.
+    // An empty result signals closure. The live tool retains the prior chain.
     (candidate.is_empty() || ech_sim::validate_front_line_edges(state, faction, &candidate).is_ok())
         .then_some(candidate)
 }
@@ -2195,54 +2131,17 @@ fn update_front_line_rendering(
                                 entry.partition = partition;
                             }
                         }
-                        if let Some(partition) = projections
-                            .entries
-                            .get(&order.id())
-                            .and_then(|entry| entry.partition.as_ref())
-                        {
-                            for (sector_index, sector) in
-                                partition.sectors().iter().copied().enumerate()
+                        if let Some(entry) = projections.entries.get(&order.id()) {
+                            for (index, (_, span)) in army_sectors::subordinate_spans(entry)
+                                .into_iter()
+                                .enumerate()
                             {
-                                let positions = partition
-                                    .positions_for_sector(sector)
-                                    .unwrap_or_default()
-                                    .iter()
-                                    .copied()
-                                    .collect::<BTreeSet<_>>();
-                                let layer = if sector_index % 2 == 0 {
-                                    LayerKind::CorpsSectorEven
-                                } else {
-                                    LayerKind::CorpsSectorOdd
-                                };
-                                grouped.entry(layer).or_default().extend(
-                                    edges.iter().zip(&segments).filter_map(|(edge, segment)| {
-                                        positions.contains(&edge.friendly()).then_some(*segment)
-                                    }),
-                                );
-                            }
-                        }
-                        if let Some(topology) = projections
-                            .entries
-                            .get(&order.id())
-                            .and_then(|entry| entry.topology.as_ref())
-                        {
-                            for (index, sector) in topology.sectors.iter().enumerate() {
                                 let layer = if index % 2 == 0 {
                                     LayerKind::CorpsSectorEven
                                 } else {
                                     LayerKind::CorpsSectorOdd
                                 };
-                                if let Some(component) = topology.component(sector.component) {
-                                    grouped.entry(layer).or_default().extend(
-                                        edges.iter().zip(&segments).filter_map(
-                                            |(edge, segment)| {
-                                                (component.edges.contains(edge)
-                                                    && sector.positions.contains(&edge.friendly()))
-                                                .then_some(*segment)
-                                            },
-                                        ),
-                                    );
-                                }
+                                grouped.entry(layer).or_default().extend(span);
                             }
                         }
                         let selected_edges = tool
@@ -2283,18 +2182,16 @@ fn update_front_line_rendering(
                 }
             }
         }
-        grouped.insert(
-            LayerKind::Preview,
-            front_line_world_chain(simulation.state(), &tool.preview).unwrap_or_default(),
-        );
-        grouped.insert(
-            LayerKind::InvalidPreview,
-            front_line_world_chain(
-                simulation.state(),
-                &tool.invalid_edge.into_iter().collect::<Vec<_>>(),
-            )
-            .unwrap_or_default(),
-        );
+        let preview = front_line_world_chain(simulation.state(), &tool.preview).unwrap_or_default();
+        let mut invalid = front_line_world_chain(simulation.state(), tool.invalid_edge.as_slice())
+            .unwrap_or_default();
+        cache.draft_segments.clone_from(&preview);
+        if tool.preview_invalid() {
+            invalid.extend(preview);
+        } else {
+            grouped.insert(LayerKind::Preview, preview);
+        }
+        grouped.insert(LayerKind::InvalidPreview, invalid);
         for kind in [
             LayerKind::SideAOwnership,
             LayerKind::SideBOwnership,
@@ -2592,6 +2489,18 @@ struct FrontLineHoverHit {
     unresolved_reason: Option<EffectiveFrontLineUnresolvedReason>,
 }
 
+fn preferred_order(
+    state: &ech_sim::GameState,
+    tool: &FrontLineToolState,
+    formation: Option<FormationId>,
+) -> Option<FrontLineOrderId> {
+    formation
+        .and_then(|f| state.front_line_order_for_formation(f))
+        .map(|order| order.id())
+        .or(tool.selected_order())
+}
+
+#[cfg(test)]
 fn front_line_hover_at_cursor(
     state: &ech_sim::GameState,
     projections: &mut EffectiveFrontLineCache,
@@ -2599,6 +2508,26 @@ fn front_line_hover_at_cursor(
     camera_transform: &GlobalTransform,
     cursor: Vec2,
     threshold: f32,
+) -> Option<FrontLineHoverHit> {
+    ranked_front_line_hit(
+        state,
+        projections,
+        camera,
+        camera_transform,
+        cursor,
+        threshold,
+        None,
+    )
+}
+
+fn ranked_front_line_hit(
+    state: &ech_sim::GameState,
+    projections: &mut EffectiveFrontLineCache,
+    camera: &Camera,
+    camera_transform: &GlobalTransform,
+    cursor: Vec2,
+    threshold: f32,
+    preferred: Option<FrontLineOrderId>,
 ) -> Option<FrontLineHoverHit> {
     let mut candidates = Vec::new();
     for order in state.front_line_orders().filter(|order| order.is_active()) {
@@ -2647,24 +2576,32 @@ fn front_line_hover_at_cursor(
             ));
         }
     }
+    // Coincident Army and Corps rails share exact edges. Rank only within
+    // one screen pixel of the closest visible line, never across a real gap.
+    let nearest = candidates
+        .iter()
+        .map(|(d, _)| *d)
+        .filter(|d| d.is_finite())
+        .min_by(f32::total_cmp)?;
     candidates
         .into_iter()
-        .filter(|(distance, _)| distance.is_finite())
-        .fold(None, |nearest, candidate| match nearest {
-            None => Some(candidate),
-            Some(best)
-                if candidate.0 < best.0
-                    || (candidate.0 == best.0
-                        && (candidate.1.order_id, candidate.1.edge)
-                            < (best.1.order_id, best.1.edge)) =>
-            {
-                Some(candidate)
-            }
-            Some(best) => Some(best),
+        .filter(|(d, _)| *d <= nearest + 1.)
+        .min_by(|(da, a), (db, b)| {
+            let rank = |hit: &FrontLineHoverHit| {
+                (
+                    Some(hit.order_id) != preferred,
+                    state.delegating_army_source(hit.order_id).is_some(),
+                )
+            };
+            rank(a)
+                .cmp(&rank(b))
+                .then_with(|| da.total_cmp(db))
+                .then_with(|| (a.order_id, a.edge).cmp(&(b.order_id, b.edge)))
         })
         .map(|(_, hit)| hit)
 }
 
+#[cfg(test)]
 fn front_line_at_cursor(
     state: &ech_sim::GameState,
     projections: &mut EffectiveFrontLineCache,
@@ -2857,6 +2794,13 @@ fn front_line_corner_height(
         }
     }
     height
+}
+
+#[cfg(any(debug_assertions, test))]
+pub(crate) fn probe_midpoint(state: &ech_sim::GameState, edge: FrontLineEdge) -> Vec3 {
+    let segment = front_line_world_edge(state, edge, PREVIEW_CLEARANCE).unwrap();
+    let point = (segment.start + segment.end) * 0.5;
+    Vec3::new(point.x, segment.height, point.y)
 }
 
 fn front_line_world_edge(
@@ -3640,7 +3584,7 @@ mod tests {
     }
 
     #[test]
-    fn active_frontline_authoring_crosses_counter_faces_but_access_controls_block_it() {
+    fn active_frontline_authoring_crosses_counter_faces_but_popups_protect_the_draft() {
         use crate::{
             combat::CombatVisibilityPolicy,
             counter_access::{AccessAction, CounterAccess},
@@ -3708,6 +3652,11 @@ mod tests {
                         InheritedVisibility::VISIBLE,
                     ))
                     .id();
+                if !access_control {
+                    app.world_mut()
+                        .entity_mut(button)
+                        .insert(crate::units::CounterIdentityLabel(0));
+                }
                 for release in [false, true] {
                     let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
                     if release {
@@ -3722,41 +3671,21 @@ mod tests {
                         Interaction::Pressed
                     };
                     app.update();
-                    assert!(
+                    assert_eq!(
                         app.world()
                             .resource::<UiInputCapture>()
-                            .blocks_map_pointer()
-                    );
-                    assert_eq!(
-                        app.world().resource::<CounterAccess>().blocks_map_pointer(),
+                            .blocks_map_pointer(),
                         access_control
                     );
                     let tool = app.world().resource::<FrontLineToolState>();
                     if access_control {
-                        assert!(
-                            !tool.stroke_active,
-                            "access press never starts or samples a line stroke"
-                        );
-                        if release {
-                            assert!(tool.preview.is_empty());
-                            assert!(
-                                !tool.blocks_map_orders(),
-                                "completed access browse cancels authoring canonically"
-                            );
-                        } else {
-                            assert_eq!(
-                                tool.preview, initial_preview,
-                                "blocked Edit press preserves the existing reference preview"
-                            );
-                        }
+                        assert!(!tool.stroke_active);
+                        assert_eq!(tool.preview, initial_preview);
+                        assert!(tool.blocks_map_orders());
                     } else {
-                        assert_eq!(
-                            tool.preview,
-                            [edge],
-                            "occupied counter surface remains authorable (editing={editing})"
-                        );
+                        assert_eq!(tool.preview, [edge]);
                         assert_eq!(tool.stroke_active, !release);
-                        assert_eq!(tool.proposal_ready, release);
+                        assert_eq!(tool.proposal_ready, release && !editing);
                     }
                     assert!(app.world().resource::<CommandQueue>().is_empty());
                     assert_eq!(
@@ -3833,6 +3762,7 @@ mod tests {
         app.world_mut()
             .resource_mut::<FrontLineToolState>()
             .cancel();
+        app.insert_resource(crate::toolbar::ActiveMapTool::None);
         // A stale/active world capture must not veto a dedicated UI press.
         app.world_mut()
             .resource_mut::<FrontLinePointerCapture>()
@@ -5458,35 +5388,23 @@ mod tests {
     }
 
     #[test]
-    fn stroke_release_requires_a_valid_current_final_sample() {
-        let state = state();
+    fn stroke_release_rechecks_the_retained_chain_even_after_a_valid_sample() {
+        let mut state = state();
         let edge = state.territorial_boundary(FactionId::SideA).edges()[0];
-        let mut tool = FrontLineToolState {
-            faction: Some(FactionId::SideA),
-            preview: vec![edge],
-            stroke_active: true,
-            invalid_edge: Some(edge),
-            ..default()
-        };
-        tool.finish_boundary_stroke(&state, true);
-        assert!(!tool.proposal_ready());
-
-        tool.stroke_active = true;
-        tool.invalid_edge = None;
-        tool.finish_boundary_stroke(&state, false);
-        assert!(!tool.proposal_ready());
-
-        tool.stroke_active = true;
-        tool.finish_boundary_stroke(&state, true);
+        let mut tool = FrontLineToolState::default();
+        tool.activate_for_test(FormationId::new(110), FactionId::SideA);
+        tool.stage_frontline_stroke(&state, vec![edge]);
         assert!(tool.proposal_ready());
-
-        tool.replace_reference_on_next_stroke = true;
         tool.begin_boundary_stroke();
-        assert!(tool.stroke_active);
-        assert!(tool.preview.is_empty());
+        state
+            .set_control(
+                edge.opposing(),
+                TerritorialControl::Controlled(FactionId::SideA),
+            )
+            .unwrap();
+        tool.finish_boundary_stroke(&state, true);
         assert!(!tool.proposal_ready());
-        tool.finish_boundary_stroke(&state, false);
-        assert!(!tool.proposal_ready());
+        assert_eq!(tool.preview, [edge]);
     }
 
     #[test]
@@ -5580,11 +5498,12 @@ mod tests {
         assert!(tool.begin_edit(&state));
         assert_eq!(tool.preview, [edge]);
         assert!(!tool.proposal_ready());
-        tool.prepare_boundary_stroke();
-        assert!(tool.preview.is_empty());
+        tool.draft_action(DraftAction::Replace);
+        assert_eq!(tool.preview, [edge]);
         let replacement = state.territorial_boundary(FactionId::SideA).edges()[0];
         assert!(validate_front_line_edges(&state, FactionId::SideA, &[replacement]).is_ok());
-        tool.preview.push(replacement);
+        tool.stage_frontline_stroke(&state, vec![replacement]);
+        assert_eq!(tool.preview, [replacement]);
         tool.cancel();
         assert!(!tool.begin_create(&state, FormationId::new(10001)));
         assert!(!tool.begin_create(&state, FormationId::new(110)));
@@ -5715,5 +5634,7 @@ mod tests {
         }
     }
     include!("frontline_authoring_tests.rs");
+    include!("frontline/authoring_tests.rs");
+    include!("frontline/matrix_tests.rs");
     include!("frontline_integrity_tests.rs");
 }

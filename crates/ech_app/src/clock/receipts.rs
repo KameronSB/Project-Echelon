@@ -355,7 +355,9 @@ fn rejection_reason(result: &R, state: &ech_sim::GameState) -> Option<String> {
         )) => {
             "Open Organise to review this formation’s duties before changing participation.".into()
         }
-        R::FrontLineOrder(FrontLineCommandResult::Rejected(reason)) => format!("{reason:?}"),
+        R::FrontLineOrder(FrontLineCommandResult::Rejected(reason)) => {
+            crate::frontline::rejection_hint(*reason).into()
+        }
         R::Fallback(FallbackCommandResult::Rejected(reason)) => {
             crate::defensive::fallback_reason_label(*reason).into()
         }

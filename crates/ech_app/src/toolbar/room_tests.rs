@@ -36,9 +36,7 @@ fn room_click(app: &mut App, action: ToolbarAction) {
     app.update();
 }
 
-#[test]
-fn operational_room_initial_strip_fits_narrow_viewport_and_explains_missing_sources() {
-    let mut app = room_fixture(simulation(), FormationId::new(110));
+fn fitted_strip_count(app: &mut App) -> usize {
     let (minimum, single, wrapped) = room_size(app.world());
     assert!(single < wrapped);
     let mut width = 16.;
@@ -62,6 +60,13 @@ fn operational_room_initial_strip_fits_narrow_viewport_and_explains_missing_sour
     }
     width += (count - 1) as f32 * 3.;
     assert!(width <= minimum, "{width} > {minimum}");
+    count
+}
+
+#[test]
+fn operational_room_initial_strip_fits_narrow_viewport_and_explains_missing_sources() {
+    let mut app = room_fixture(simulation(), FormationId::new(110));
+    fitted_strip_count(&mut app);
     for action in [
         ToolbarAction::OffensiveLine,
         ToolbarAction::Defence,
@@ -92,6 +97,168 @@ fn operational_room_initial_strip_fits_narrow_viewport_and_explains_missing_sour
         ToolbarContext::FormationSelection
     );
     assert!(app.world().resource::<CommandQueue>().is_empty());
+}
+
+#[test]
+fn frontline_draft_strip_fits_and_switches_modes_without_issuing_orders() {
+    use ToolbarAction as A;
+    let sim = simulation();
+    let before = sim.state().clone();
+    let mut app = room_fixture(sim, FormationId::new(110));
+    room_click(&mut app, A::FrontLine);
+    assert_eq!(fitted_strip_count(&mut app), 10);
+    let modes = [
+        FrontMode::Freehand,
+        FrontMode::Automatic,
+        FrontMode::Endpoints,
+    ];
+    for mode in modes {
+        if mode != FrontMode::Freehand {
+            room_click(&mut app, A::Draft(DraftAction::Mode(mode)));
+        }
+        let draft = app.world().resource::<FrontLineToolState>();
+        assert_eq!(draft.authoring_mode(), mode);
+        let hint = draft.draft_hint();
+        let text = app
+            .world_mut()
+            .query_filtered::<&Text, With<ToolbarInstruction>>()
+            .single(app.world())
+            .unwrap();
+        assert!(!hint.is_empty() && text.contains(&hint));
+        for candidate in modes {
+            let button = icon_button(&mut app, A::Draft(DraftAction::Mode(candidate)));
+            let state = app.world().get::<ToolbarButtonState>(button).unwrap();
+            assert_eq!(state.selected, candidate == mode);
+        }
+        for action in [
+            A::ConfirmFrontLine,
+            A::Draft(DraftAction::Undo),
+            A::Draft(DraftAction::Redo),
+        ] {
+            let button = icon_button(&mut app, action);
+            let state = app.world().get::<ToolbarButtonState>(button).unwrap();
+            assert!(!state.enabled && state.disabled_reason.is_some());
+        }
+    }
+    room_click(&mut app, A::CancelFrontLine);
+    let button = icon_button(&mut app, A::Draft(DraftAction::Mode(FrontMode::Freehand)));
+    assert_eq!(
+        app.world().get::<Visibility>(button),
+        Some(&Visibility::Hidden)
+    );
+    assert_eq!(
+        app.world().resource::<SimulationResource>().state(),
+        &before
+    );
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+}
+
+#[test]
+fn frontline_edit_strip_changes_only_the_draft_until_confirm() {
+    use ToolbarAction as A;
+    let mut original = simulation().state().clone();
+    let [id, _] = install_provisional_front_lines(&mut original).unwrap();
+    let order = original.front_line_order(id).unwrap();
+    let mut replacement = order.reference_edges().to_vec();
+    replacement.pop();
+    let mut app = room_fixture(
+        SimulationResource::new(original.clone()),
+        order.commanding_formation(),
+    );
+    room_click(&mut app, A::FrontLine);
+    room_click(&mut app, A::EditFrontLine);
+    let confirm = icon_button(&mut app, A::ConfirmFrontLine);
+    assert!(
+        !app.world()
+            .get::<ToolbarButtonState>(confirm)
+            .unwrap()
+            .enabled
+    );
+    for action in [DraftAction::Start, DraftAction::End, DraftAction::Replace] {
+        room_click(&mut app, A::Draft(action));
+        let button = icon_button(&mut app, A::Draft(action));
+        assert!(
+            app.world()
+                .get::<ToolbarButtonState>(button)
+                .unwrap()
+                .selected
+        );
+    }
+    app.world_mut()
+        .resource_mut::<FrontLineToolState>()
+        .stage_frontline_stroke(&original, replacement.clone());
+    app.update();
+    room_click(&mut app, A::Draft(DraftAction::Undo));
+    assert!(
+        !app.world()
+            .get::<ToolbarButtonState>(confirm)
+            .unwrap()
+            .enabled
+    );
+    room_click(&mut app, A::Draft(DraftAction::Redo));
+    assert_eq!(
+        app.world().resource::<SimulationResource>().state(),
+        &original
+    );
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+    room_click(&mut app, A::ConfirmFrontLine);
+    let updated = app
+        .world()
+        .resource::<SimulationResource>()
+        .state()
+        .front_line_order(id)
+        .unwrap();
+    assert_eq!(updated.reference_edges(), replacement);
+    assert!(updated.revision() > order.revision());
+    assert_eq!(
+        app.world().resource::<ActiveMapTool>(),
+        &ActiveMapTool::None
+    );
+}
+
+#[test]
+fn frontline_toolbar_rechecks_a_stale_draft_and_retains_the_tool() {
+    use ToolbarAction as A;
+    let mut changed = simulation().state().clone();
+    let mut reference = changed.clone();
+    let [id, _] = install_provisional_front_lines(&mut reference).unwrap();
+    let order = reference.front_line_order(id).unwrap();
+    let mut app = room_fixture(
+        SimulationResource::new(changed.clone()),
+        order.commanding_formation(),
+    );
+    room_click(&mut app, A::FrontLine);
+    app.world_mut()
+        .resource_mut::<FrontLineToolState>()
+        .stage_frontline_stroke(&changed, order.reference_edges().to_vec());
+    app.update();
+    let previous = app.world().resource::<FrontLineToolState>().draft_hint();
+    let first = order.reference_edges().first().unwrap();
+    changed
+        .set_control(
+            first.opposing(),
+            ech_sim::TerritorialControl::Controlled(FactionId::SideA),
+        )
+        .unwrap();
+    app.insert_resource(SimulationResource::new(changed.clone()));
+    room_click(&mut app, A::ConfirmFrontLine);
+    let draft = app.world().resource::<FrontLineToolState>();
+    assert!(draft.blocks_map_orders());
+    assert_ne!(draft.draft_hint(), previous);
+    assert_eq!(
+        app.world().resource::<ActiveMapTool>(),
+        &ActiveMapTool::FrontLineDraw
+    );
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+    assert_eq!(
+        app.world().resource::<SimulationResource>().state(),
+        &changed
+    );
+    room_click(&mut app, A::CancelFrontLine);
+    assert_eq!(
+        app.world().resource::<SimulationResource>().state(),
+        &changed
+    );
 }
 
 #[test]
@@ -248,16 +415,29 @@ fn operational_room_free_play_army_plan_and_reserve_match_authoritative_commands
         2
     );
     assert!(reference.state() == app.world().resource::<SimulationResource>().state());
-    let edit = icon_button(&mut app, A::EditFrontLine);
-    let edit_state = app.world().get::<ToolbarButtonState>(edit).unwrap();
-    assert!(!edit_state.enabled);
-    assert!(
-        edit_state
-            .disabled_reason
-            .as_deref()
+    room_click(&mut app, A::EditFrontLine);
+    assert!(app.world().resource::<FrontLineToolState>().is_editing());
+    room_click(&mut app, A::CancelFrontLine);
+    assert!(reference.state() == app.world().resource::<SimulationResource>().state());
+    let mut sector = FrontLineToolState::default();
+    sector.select_order(
+        reference
+            .state()
+            .army_delegation(source)
             .unwrap()
-            .contains("Review sectors")
+            .children
+            .get(&child)
+            .copied(),
     );
+    let (shown, enabled, reason) = action_state(
+        A::EditFrontLine,
+        ToolbarContext::FrontLineSelection,
+        &reference,
+        &MapSelection::default(),
+        &FormationSelection::default(),
+        &sector,
+    );
+    assert!(shown && !enabled && reason.is_some_and(|r| r.contains("Army")));
     room_click(&mut app, A::OffensiveLine);
     let objective_cells = (-3..=0)
         .map(|r| MicroHexCoord::new(2, r))

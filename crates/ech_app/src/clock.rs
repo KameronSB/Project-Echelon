@@ -690,6 +690,7 @@ fn mark_attack_result_invalidations(
 /// so the human interface and future AI share the same deterministic path.
 pub(crate) fn apply_queued_commands(
     mut queue: ResMut<CommandQueue>,
+    mut draft: crate::frontline::DraftAdmission,
     mut simulation: ResMut<SimulationResource>,
     mut outcome: ResMut<CommandOutcome>,
     mut invalidations: Option<ResMut<PresentationInvalidations>>,
@@ -779,6 +780,7 @@ pub(crate) fn apply_queued_commands(
                 | ech_sim::GameCommand::KeepFormationIndependent { .. }
         );
         let admission = simulation.apply_player_command(&command);
+        draft.record(&command, admission.as_ref().ok());
         if feedback.is_some() {
             receipts::record(
                 &mut receipt,

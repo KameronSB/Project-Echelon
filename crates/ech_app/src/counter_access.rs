@@ -488,7 +488,10 @@ fn input(
             .then_some(*action)
         },
     );
-    access.pointer_blocked = action.is_some()
+    // Access markers on the map are transparent to a terrain tool. Actual
+    // popup surfaces continue to capture the whole gesture.
+    access.pointer_blocked = action
+        .is_some_and(|a| !context.terrain_drafting() || !matches!(a, AccessAction::Open(_)))
         || physical.is_some_and(|point| {
             surfaces.iter().any(|(computed, transform, node, visible)| {
                 node.display != Display::None

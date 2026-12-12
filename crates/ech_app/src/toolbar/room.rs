@@ -28,6 +28,10 @@ pub(crate) fn room_size(world: &World) -> (f32, f32, f32) {
     let minimum = match context {
         ToolbarContext::FormationSelection => 662.,
         ToolbarContext::FrontLineSelection => 765.,
+        // Keep the controls stationary when an explanation wraps to two lines.
+        ToolbarContext::FrontLineDrawing | ToolbarContext::FrontLineEditing => {
+            return (640., 92., 137.);
+        }
         ToolbarContext::OffensivePlan => 708.,
         _ => 640.,
     };
@@ -111,7 +115,8 @@ impl A {
             Self::EditFrontLine => "Edit front",
             Self::DeleteFrontLine => "Delete line",
             Self::DeselectFrontLine | Self::CloseOffensive => "Back",
-            Self::CancelFrontLine | Self::CancelOffensive => "Discard",
+            Self::CancelFrontLine => "Cancel",
+            Self::CancelOffensive => "Discard",
             Self::ConfirmFrontLine | Self::ConfirmOffensive => "Confirm",
             Self::AssignToFront => "Assign",
             Self::RemoveFromFront => "Remove",
@@ -157,6 +162,14 @@ impl A {
             Self::Fallback | Self::Reserves => 65.,
             Self::Relocate => 62.,
             Self::SelectCombatUnits => 48.,
+            Self::Draft(action) => match action {
+                DraftAction::Mode(_) => 72.,
+                DraftAction::Start | DraftAction::End => 40.,
+                DraftAction::Replace => 57.,
+                DraftAction::Undo | DraftAction::Redo => 44.,
+            },
+            Self::ConfirmFrontLine => 66.,
+            Self::CancelFrontLine => 58.,
             Self::DeleteOffensive
             | Self::SelectCommandedFormation
             | Self::CloseCombat
@@ -189,6 +202,14 @@ const STRIP: &[A] = &[
     A::RemoveFromFront,
     A::DeleteFrontLine,
     A::DeselectFrontLine,
+    A::Draft(DraftAction::Mode(FrontMode::Automatic)),
+    A::Draft(DraftAction::Mode(FrontMode::Endpoints)),
+    A::Draft(DraftAction::Mode(FrontMode::Freehand)),
+    A::Draft(DraftAction::Start),
+    A::Draft(DraftAction::End),
+    A::Draft(DraftAction::Replace),
+    A::Draft(DraftAction::Undo),
+    A::Draft(DraftAction::Redo),
     A::ConfirmFrontLine,
     A::CancelFrontLine,
     A::PlanSettings,
@@ -209,6 +230,8 @@ fn button(parent: &mut ChildSpawnerCommands, theme: &OperationalUiTheme, action:
     let separates = matches!(
         action,
         A::Reserves
+            | A::Draft(DraftAction::Start | DraftAction::Undo)
+            | A::ConfirmFrontLine
             | A::DeselectFrontLine
             | A::DeleteFrontLine
             | A::CreateCorps
@@ -638,15 +661,13 @@ pub(super) fn adjust(
                 crate::frontline_objective::player_source_for_context(sim, formations, front).err(),
             )
         }
-        A::EditFrontLine if *shown && line.is_some_and(|f|state.army_delegation(f.id()).is_some()) =>
-            Some(Some("An Army frontline cannot be redrawn in place. Use Defence and Review sectors to reconsider Corps responsibilities.".into())),
         A::EditOffensive if *shown && is_plan && plan.and_then(|p|state.army_delegation(p.source)).is_some_and(|d|!d.overrides.is_empty()) =>
             Some(Some("An active Corps objective overrides this Army order. Stop execution before redrawing it.".into())),
         A::PlanSettings if is_plan => Some(None),
         A::ParentPlan if is_plan && owner.and_then(|id| parent_plan(state, id)).is_some() => {
             Some(None)
         }
-        A::DeleteFrontLine | A::EditFrontLine | A::DeleteOffensive | A::EditOffensive
+        A::DeleteFrontLine | A::DeleteOffensive | A::EditOffensive
             if *shown
                 && owner.is_some_and(|id| {
                     delegated(state, id)
