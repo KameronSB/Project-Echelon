@@ -63,6 +63,11 @@ compatibility, the playtest route and verification status.
 The strategic strip shows the controlled country, available manpower, deployed
 personnel, national supply and factory capacity. Hover a counter or focus it
 with Tab for exact figures. Click it or press Enter to open the country panel.
+In new **Northern Italy Free Play** sessions, **Supply & industry** assigns
+military factories to national supply. Four factories start at 600 points each
+per game day. The [sustainability guide](docs/free-play-sustainability-v1.md)
+covers the two controls, shortages, older saves and a short playtest.
+
 **Independent Commands** opens a searchable list of operational roots with
 their actual battalion counts, legal superiors and reasons for blocked
 assignments. The personnel sandbox has 82 physical units and Free Play has 78.

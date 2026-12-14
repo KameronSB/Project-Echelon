@@ -1,5 +1,15 @@
 # Project Echelon Basic Supply and Isolation v1
 
+## Free Play national backing
+
+[Military supply output](free-play-sustainability-v1.md) credits the country
+before the hourly distribution on each fourth tick. Existing weighted paths,
+national source budgets, fair sharing, refill limits, local consumption and
+penalties still apply. A zero closing balance can accompany successful
+deliveries. Conversely a full national reserve cannot reach an isolated unit.
+UnitSupplyStatus.last_demand records the sampled request before consumption.
+The current demand rate can change between distributions.
+
 This milestone adds one abstract integer supply resource to a separately labelled
 Northern Italy V3 sandbox. Existing scenarios and their saves remain supply-off.
 Sources are scenario abstractions, not claims about historical infrastructure.

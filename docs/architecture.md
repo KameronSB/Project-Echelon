@@ -1,5 +1,13 @@
 # Architecture
 
+## Free Play sustainability
+
+[National production](free-play-sustainability-v1.md) runs in ech_sim before
+local distribution. Country-authorised allocation changes and fixed-point
+progress share the v10 save envelope with operational authority. The client
+reads ProductionReport for the controlled country and submits SetSupplyFactories.
+Commander policies do not allocate factories.
+
 The scenario catalogue presents Northern Italy Free Play and the Piacenza
 logistics encounter on the same V3 terrain. Free Play composes the existing
 deployment, river, country, personnel, commander and supply rules through

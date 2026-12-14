@@ -1,5 +1,21 @@
 # Project Echelon Save/Load v1
 
+## National production extension
+
+Fresh Northern Italy Free Play uses format 10. The original immutable country
+setup, V3 map, rivers and distribution policy still bind the session. The
+format selects the production rule and validates its per-factory rate. Its
+payload extends the handoff envelope with intelligence (including Manual)
+and a country-keyed production table. Allocation, last change tick, remainder,
+lifetime credits and the trailing day of observations survive restore. The
+decoder checks country coverage, capacity, history bounds, totals and the
+national balance. Restore never runs a production tick.
+
+Older games have no production table. They keep their original capacity-only
+economy and v1 through v9 selection rules, including v8 handoffs and v9
+commander recommendations. Loading an old Free Play save does not opt it in.
+Start a fresh session for [production](free-play-sustainability-v1.md).
+
 ## Command handoff extension
 
 [Live Command Reorganisation V1](live-command-handoff-v1.md) selects format

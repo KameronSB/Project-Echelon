@@ -19,8 +19,8 @@ to try Assisted approvals and Delegated execution.
 The [command room](operational-command-room-v2.md) counters follow the country selected in the Country panel.
 Hover or keyboard-focus Manpower to see raw manpower and each trained reserve.
 Deployed shows actual staffing, establishment and vacancies. The Supply counter
-shows national points distributed between observed supply cycles. Both factory
-counters open the country panel, where production capacity is listed as inactive.
+shows national stock and the trailing production and delivery totals. Both factory
+counters open the country panel. Military shows assigned factories over capacity.
 
 Each country fields three independent Infantry Divisions of nine battalions, one independent four-battalion Brigade and one independent three-battalion Regiment. Each of these five formations has one physical HQ. The 34 battalions and five HQs per side use the existing Northern Italy deployment, territorial split and administrative roster. Both sides start fully staffed. Named officers occupy existing officer slots.
 
@@ -107,22 +107,22 @@ Both countries use the same provisional endowment so you can compare the same ru
 | Civilian factories | 6 |
 | Military factories | 4 |
 
-Automatic personnel conversion starts off. The Civilian and Military counts record factory capacity. Production is unimplemented. Replacements spend the country's typed personnel, and each supply delivery spends its national stockpile. Edit these balances in the [Free Play country setup](../assets/scenarios/italy-free-play-v1.json). It binds Country A to side A and depot 1, and Country B to side B and depot 2. A rebuild picks up changes. Saves bind the country templates, opening setup bytes, supply policy and V3 environment.
+Automatic personnel conversion starts off. Civilian capacity stays idle. All four military factories initially make national supply. Click **Supply** and scroll to **Supply & industry** to use **Remove 1** or **Assign 1**. See [production and alerts](free-play-sustainability-v1.md). Replacements spend the country's typed personnel, and each supply delivery spends its national stockpile. Edit these balances in the [Free Play country setup](../assets/scenarios/italy-free-play-v1.json). It binds Country A to side A and depot 1, and Country B to side B and depot 2. A rebuild picks up changes. Saves bind the country templates, opening setup bytes, supply policy and V3 environment.
 
 ## Supply endurance in game time
 
 Each side has a depot with throughput of 288 supply points per hour and a weighted range of 40. The game checks supply every four 15-minute ticks. An idle, moving or engaged battalion requests 2, 4 or 8 points per hour respectively. An idle HQ uses 1 and an active HQ uses 2. Each physical unit consumes according to its own activity.
 
-| Activity sustained by one side | Points/hour | Points/day | Days covered by 32,000 national points |
-| --- | ---: | ---: | ---: |
-| 34 idle battalions, 5 idle HQs | 73 | 1,752 | 18.26 |
-| 34 moving battalions, 5 active HQs | 146 | 3,504 | 9.13 |
-| 10 idle, 12 moving, 12 engaged battalions, 3 idle and 2 active HQs | 171 | 4,104 | 7.80 |
-| 34 engaged battalions, 5 active HQs | 282 | 6,768 | 4.73 |
+| Activity sustained by one side | Points/hour | Points/day | Net per day with four factories | Days at that net draw |
+| --- | ---: | ---: | ---: | ---: |
+| 34 idle battalions, 5 idle HQs | 73 | 1,752 | +648 | Growing |
+| 34 moving battalions, 5 active HQs | 146 | 3,504 | -1,104 | 28.99 |
+| 10 idle, 12 moving, 12 engaged battalions, 3 idle and 2 active HQs | 171 | 4,104 | -1,704 | 18.78 |
+| 34 engaged battalions, 5 active HQs | 282 | 6,768 | -4,368 | 7.33 |
 
 These estimates assume a connected starting roster and an active depot. All demand cases fit the depot's hourly cap. Local stocks start at a further 4,280 per side, with 120 per battalion and 40 per HQ. Local stock can sustain an isolated unit until it runs out. Terrain and river crossings affect the supply range. A captured or contested depot stops distributing. Only actual deliveries debit the national balance.
 
-The V3 opening-roster test runs three game days with both sides idle. All 78 units stay in place, connected and fully supplied, and each national balance falls to 26,744. You can repeat the integration check against an installed V3 package with the following command.
+The V3 opening-roster test runs 30 game days with both sides idle. All 78 units stay in place, connected and fully supplied, and each national balance rises to 51,440 after 72,000 produced and 52,560 delivered. You can repeat the integration check against an installed V3 package with the following command.
 
 ```powershell
 cargo test -p ech_sim free_play --lib -- --include-ignored --nocapture

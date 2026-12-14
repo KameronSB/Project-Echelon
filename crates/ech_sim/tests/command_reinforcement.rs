@@ -707,3 +707,285 @@ fn free_play_v3_handoff_admit_and_release_delegated_corps() {
     );
     assert_continuation(state, &rivers);
 }
+
+/// Combined authority and conservation run using the ordinary opening roster.
+#[test]
+#[ignore = "requires checked-in Northern Italy V3 package"]
+fn sustainability_live_army() {
+    let (initial, rivers) = load_free_play_v3();
+    let (mut game, country, army, corps, division, source) = army_with_orders(initial);
+    let [first, second] = corps.as_slice() else {
+        panic!("two Army lanes")
+    };
+    let (first, second) = (*first, *second);
+    let line = game.army_delegation(source).unwrap().children[&first];
+    let issuing_faction = FactionId::SideA;
+    handoff(&mut game, country, division, HandoffAction::ReportTo(first));
+    assert_eq!(game.operation_participation(division).offensive, 0);
+    handoff(&mut game, country, division, HandoffAction::Join(line));
+    assert_eq!(game.operation_participation(division).offensive, 9);
+    let issue = |s: &mut GameState, command| s.apply_country_command(country, &command).unwrap();
+    for command in [
+        GameCommand::SetReserveFormation {
+            issuing_faction,
+            owner: first,
+            formation: division,
+            designated: true,
+        },
+        GameCommand::CommitReserveFormation {
+            issuing_faction,
+            owner: first,
+            formation: division,
+        },
+    ] {
+        assert_eq!(
+            issue(&mut game, command),
+            CommandResult::ReserveFormation(ReserveFormationResult::Updated(division))
+        );
+    }
+    assert_eq!(
+        game.preview_handoff(country, &[division], HandoffAction::Withdraw(line)),
+        Err(HandoffRejection::Reserve)
+    );
+    assert_eq!(
+        issue(
+            &mut game,
+            GameCommand::SetReserveFormation {
+                issuing_faction,
+                owner: first,
+                formation: division,
+                designated: false
+            }
+        ),
+        CommandResult::ReserveFormation(ReserveFormationResult::Removed(division))
+    );
+    handoff(&mut game, country, division, HandoffAction::Withdraw(line));
+    let hq = game.oob().formation(division).unwrap().hq_unit().unwrap();
+    let at = game.unit(hq).unwrap().position();
+    let relocation = (0..=2)
+        .flat_map(|r| at.checked_ring(r).unwrap())
+        .find_map(|hq_destination| {
+            game.preview_formation_relocation(RelocationRequest {
+                issuing_faction,
+                formation: division,
+                hq_destination,
+                facing: HexDirection::East,
+            })
+            .ok()
+            .filter(|p| p.participants.iter().any(|u| u.origin != u.destination))
+        })
+        .unwrap();
+    assert!(matches!(
+        issue(
+            &mut game,
+            GameCommand::RepositionFormation {
+                preview: Box::new(relocation)
+            }
+        ),
+        CommandResult::FormationRelocation(RelocationCommandResult::Accepted { .. })
+    ));
+    let request = game
+        .preview_handoff(country, &[division], HandoffAction::ReportTo(second))
+        .unwrap();
+    let CommandResult::Handoff(HandoffResult::Pending(ticket, HandoffWait::Relocation)) =
+        issue(&mut game, request.command())
+    else {
+        panic!("pending relocation")
+    };
+    for (formation, policy) in [
+        (first, CommanderPolicy::assisted()),
+        (
+            second,
+            CommanderPolicy {
+                mode: CommanderMode::Delegated,
+                permissions: CommanderPermissions {
+                    manage_operations: true,
+                    suspend: true,
+                    resume: true,
+                    commit_reserves: true,
+                    request_support: true,
+                },
+            },
+        ),
+    ] {
+        assert_eq!(
+            issue(
+                &mut game,
+                GameCommand::SetCommanderPolicy {
+                    issuing_faction,
+                    formation,
+                    policy
+                }
+            ),
+            CommandResult::Intelligence(IntelligenceResult::Configured)
+        );
+    }
+    let checkpoint = |game: &GameState| {
+        let frozen = FrozenSimulation::capture(game).unwrap();
+        let metadata = SaveMetadata {
+            name: "Sustainability".into(),
+            scenario: FREE_PLAY_SCENARIO_ID.into(),
+            map_fingerprint: frozen.map_fingerprint().into(),
+            content_fingerprint: free_play_content_fingerprint(),
+            player_faction: Some(issuing_faction),
+            objective_demo: None,
+        };
+        let bytes = encode_save(&metadata, &frozen).unwrap();
+        let start = std::time::Instant::now();
+        let restored = decode_save(&bytes)
+            .unwrap()
+            .1
+            .restore_with_supply_environment(
+                game.map().clone(),
+                rivers.clone(),
+                free_play_supply_config(),
+            )
+            .unwrap();
+        println!(
+            "tick={} bytes={} load_us={} pending={} intelligence={:?}",
+            game.clock().elapsed(),
+            bytes.len(),
+            start.elapsed().as_micros(),
+            game.pending_handoffs().count(),
+            game.intelligence_diagnostics()
+        );
+        assert!(game == &restored);
+        restored
+    };
+    assert_eq!(game.pending_handoffs().count(), 1);
+    let mut restored = checkpoint(&game);
+    let roster = |s: &GameState| {
+        s.units()
+            .map(|u| (u.id(), s.unit_country(u.id())))
+            .collect::<Vec<_>>()
+    };
+    let opening = roster(&game);
+    let officers = game
+        .command_personnel_state()
+        .officers()
+        .map(|o| (o.id, o.faction, o.name.clone()))
+        .collect::<Vec<_>>();
+    let formations = game
+        .oob()
+        .formations()
+        .map(FormationRecord::id)
+        .collect::<BTreeSet<_>>();
+    let mut timings = Vec::new();
+    let mut consumed = 0_u64;
+    let mut observed_demand = 0_u64;
+    let mut moved = 0;
+    let mut recommendations = 0;
+    let mut last_decision = None;
+    let mut positions = game.units().map(|u| u.position()).collect::<Vec<_>>();
+    let mut peak = 0;
+    let mut combat_ticks = 0;
+    let mut changes = 0;
+    let mut requests = 0;
+    for tick in 1..=2880 {
+        // Explicit player orders for the opposing side provide repeated contact.
+        if matches!(tick, 1 | 385 | 769 | 1153 | 1537 | 1921 | 2305 | 2689) {
+            let side = FactionId::SideB;
+            let b = game.unique_country_for_faction(side).unwrap();
+            let ids = game
+                .units()
+                .filter(|u| u.faction() == side && u.role() == UnitRole::Battalion && u.is_on_map())
+                .map(|u| u.id())
+                .collect();
+            let command = GameCommand::IssueGroupAreaAdvance {
+                unit_ids: ids,
+                target: MicroHexCoord::new(-3, -1),
+                append: false,
+            };
+            let result = game.apply_country_command(b, &command).unwrap();
+            assert_eq!(restored.apply_country_command(b, &command).unwrap(), result);
+            assert!(matches!(result, CommandResult::GroupAreaAdvance(_)));
+        }
+        let start = std::time::Instant::now();
+        let a = game.advance_one_tick_detailed();
+        if tick > 96 {
+            timings.push(start.elapsed().as_nanos());
+        }
+        for (previous, u) in positions.iter_mut().zip(game.units()) {
+            moved += usize::from(*previous != u.position());
+            *previous = u.position();
+            if tick % 4 == 0
+                && game.unit_country(u.id()) == Some(country)
+                && let Some(status) = game.unit_supply_status(u.id())
+            {
+                consumed += u64::from(status.last_consumed);
+                observed_demand += u64::from(status.last_demand);
+            }
+        }
+        if let Some(decision) = game.commander_decision(first)
+            && decision.can_dismiss()
+            && last_decision != Some(decision.id)
+        {
+            recommendations += 1;
+            last_decision = Some(decision.id);
+        }
+        assert_eq!(a, restored.advance_one_tick_detailed());
+        game.validate_combat_indexes().unwrap();
+        combat_ticks += usize::from(game.combats().len() > 0);
+        changes += a.changed_units().len();
+        requests = requests.max(game.intelligence_diagnostics().requests);
+        let p = game.production_report(country).unwrap();
+        peak = peak.max(p.recent.delivered);
+        let c = game.country(country).unwrap();
+        assert_eq!(
+            32000 + p.total_produced,
+            c.national_supply + c.delivered_supply()
+        );
+        if matches!(tick, 96 | 384 | 1440 | 2880) {
+            assert!(game == restored);
+            assert_eq!(opening, roster(&game));
+            assert_eq!(
+                formations,
+                game.oob().formations().map(FormationRecord::id).collect()
+            );
+            for (id, faction, name) in &officers {
+                let current = game.command_personnel_state().officer(*id).unwrap();
+                assert_eq!((current.faction, &current.name), (*faction, name));
+            }
+            println!(
+                "movement={moved} recommendations={recommendations} consumed={consumed} demand_samples={observed_demand} sources={:?}",
+                game.supply_sources_status().collect::<Vec<_>>()
+            );
+            // Checkpoint restore validates country, personnel and commander invariants.
+            println!(
+                "army={army:?} handoff={:?} combat_ticks={combat_ticks} changed={changes} losses={} pools={:?} delivered={} stock={} peak={peak} max_requests={requests} recent={:?}",
+                game.handoff(ticket).map(|r| &r.status),
+                game.country_personnel_losses(country),
+                game.country_personnel_pools(country),
+                c.delivered_supply(),
+                c.national_supply,
+                p.recent
+            );
+            restored = checkpoint(&game);
+        }
+    }
+    timings.sort_unstable();
+    println!(
+        "warm_ticks=96 median_ns={} p95_ns={} samples={}",
+        timings[timings.len() / 2],
+        timings[timings.len() * 95 / 100],
+        timings.len()
+    );
+    assert!(game.intelligence_diagnostics().submissions > 0 && requests > 0);
+    assert!(moved > 0 && consumed > 0 && recommendations > 0);
+    assert_eq!(
+        game.handoff(ticket).map(|r| &r.status),
+        Some(&HandoffStatus::Rejected(HandoffRejection::Expired))
+    );
+    assert!(observed_demand > consumed);
+    let closing_local: u64 = game
+        .units()
+        .filter(|u| game.unit_country(u.id()) == Some(country))
+        .map(|u| u64::from(game.unit_supply_status(u.id()).unwrap().stock))
+        .sum();
+    assert_eq!(
+        4280 + game.country(country).unwrap().delivered_supply(),
+        closing_local + consumed
+    );
+    assert!(peak > 2400 && combat_ticks > 0 && game.country_personnel_losses(country) > 0);
+    assert_eq!(game.pending_handoffs().count(), 0);
+}

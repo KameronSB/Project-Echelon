@@ -9,7 +9,7 @@ command card selects a formation. Issuing an order takes a separate action.
 
 | Region | What to do |
 | --- | --- |
-| Top strip | Hover or Tab to a national account for exact figures. Open a counter to review that country. The factory symbols show idle capacity. The supply overlay changes the map display only. |
+| Top strip | Hover or Tab to a national account for exact figures. Open a counter to review that country. In new Free Play sessions Military shows assigned factories over capacity. Click Supply or Military for [allocation controls](free-play-sustainability-v1.md). Civilian capacity stays idle. The supply overlay changes the map display only. |
 | Order of Battle | Search or filter the tree, expand a branch, select a row and use **Locate HQ**. Physical HQ rows have their own duty and position. Formation rows summarise effective membership. |
 | Inspector | Read the headline and bars first. **Operations** shows duties and delegated sectors. **Command** shows reporting lines. **Personnel** separates actual staffing, establishment and shortages. **Logistics** separates stock held, national balances, deliveries and connection. **Advanced** keeps detailed observations. |
 | Commander shelf | Use **All**, the breadcrumbs and page arrows to browse commands. Select an Army to see its Corps. **!P** means personnel below establishment and **!S** means stock below capacity. A vacancy remains visible until the command has an appointed officer. |

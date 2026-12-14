@@ -104,7 +104,7 @@ to connected demand, capped by each source's throughput and actual requests.
 The existing unit allocator then applies its demand weights, refill limits,
 capacity and retained rounding remainders. The country pays for points actually
 credited to unit stocks. Each country's remaining supply plus cumulative
-deliveries equals its opening supply. Unit consumption spends local stocks.
+deliveries equals its opening supply plus actual production. Unit consumption spends local stocks.
 Territorial capture can disable a source and leaves its national account intact.
 National-to-source transport is abstract.
 
@@ -119,10 +119,11 @@ personnel continuation. Loading restores current authority. The demo binds
 template/setup bytes, local supply policy and terrain content to the save
 and rejects a changed content fingerprint.
 
-**Factory capacity — production not implemented.** Counts are unsigned 32-bit
-capacity records. A future production system can consume inputs and credit
-actual output through the authoritative national account. Resource generation,
-recruitment growth, map-placed factories and world-map integration are deferred.
+**Factory capacity.** The national resources demo retains inactive capacity.
+New Northern Italy Free Play sessions enable [aggregate military supply
+production](free-play-sustainability-v1.md). The authenticated country owns
+the allocation and receives the output. No factory is a map unit. Civilian
+capacity remains inactive.
 
 ## Verification on Windows
 
