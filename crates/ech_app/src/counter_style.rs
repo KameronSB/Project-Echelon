@@ -212,8 +212,17 @@ fn presence_label(echelon: Option<&str>) -> &'static str {
         Some("XXX") => "CORPS",
         Some("XXXX") => "ARMY",
         Some("XXXXX") => "ARMY GP",
+        Some("Grp") => "GROUP",
+        Some("F") => "FORCE",
         _ => "LOCAL",
     }
+}
+
+/// Reserve a separate strip for the mark, above the physical icon or
+/// beside the formation caption. Other groups retain their text identity.
+fn grade_width(mark: Option<&str>) -> f32 {
+    mark.filter(|s| s.bytes().all(|b| matches!(b, b'I' | b'X')))
+        .map_or(0., |s| s.len() as f32 * 5.)
 }
 
 pub(crate) type Stroke = (f32, f32, f32, f32);
@@ -496,19 +505,6 @@ fn template(key: &TemplateKey) -> Image {
                 d * 1.25 + SYMBOL_TOP - 1.,
             )
         }));
-        if !key.operational
-            && !key.compact
-            && let Some(mark) = key.echelon
-        {
-            for (i, letter) in mark.chars().enumerate() {
-                let x = 12. + i as f32 * 5.;
-                if letter == 'I' {
-                    lines.push((x + 2., 0.7, x + 2., 5.7));
-                } else if letter == 'X' {
-                    lines.extend([(x + 0.5, 0.7, x + 4.5, 5.7), (x + 0.5, 5.7, x + 4.5, 0.7)]);
-                }
-            }
-        }
     }
     if key.operational && !key.browser && !key.overflow {
         for (_, top, _, bottom) in &mut lines {
@@ -524,6 +520,36 @@ fn template(key: &TemplateKey) -> Image {
             *bottom = *bottom * 0.68 - 1.;
         }
     }
+    // Compact HQ rows need their full height for the grade-specific HQ
+    // label. A geographical total or stack can never acquire an echelon.
+    let mark = key.echelon.filter(|mark| {
+        !key.browser
+            && !key.overflow
+            && key.symbol != CounterSymbol::ForceTotal
+            && (!key.compact || !headquarters && *mark == "II")
+    });
+    if let Some(mark) = mark {
+        let (left, top, bottom) = if key.compact {
+            (9., 0.7, 2.5)
+        } else if headquarters {
+            (12., 1.5, 5.5)
+        } else if key.operational {
+            (12., 2.5, 7.5)
+        } else {
+            (12., 0.7, 5.7)
+        };
+        for (i, letter) in mark.chars().enumerate() {
+            let x = left + i as f32 * 5.;
+            if letter == 'I' {
+                lines.push((x + 2., top, x + 2., bottom));
+            } else if letter == 'X' {
+                lines.extend([
+                    (x + 0.5, top, x + 4.5, bottom),
+                    (x + 0.5, bottom, x + 4.5, top),
+                ]);
+            }
+        }
+    }
     let size = UVec2::new(key.width - 2, key.height - 2);
     let mut image = glyph_image(size, &[]);
     let color = faction_color(key.faction).to_srgba().to_u8_array();
@@ -532,6 +558,7 @@ fn template(key: &TemplateKey) -> Image {
         // separate map entities. The primary native label names the actual HQ.
         let trim = if key.compact { 2. } else { 4. };
         let bottom = size.y as f32 - trim;
+        let tab_right = (15. + grade_width(mark)).max(23.);
         rectangle(
             &mut image,
             Vec2::new(0., trim),
@@ -547,13 +574,13 @@ fn template(key: &TemplateKey) -> Image {
         rectangle(
             &mut image,
             Vec2::new(9., 0.),
-            Vec2::new(23., trim + 2.),
+            Vec2::new(tab_right, trim + 2.),
             TRACK,
         );
         rectangle(
             &mut image,
             Vec2::new(10., 1.),
-            Vec2::new(22., trim + 3.),
+            Vec2::new(tab_right - 1., trim + 3.),
             color,
         );
         rectangle(
@@ -650,10 +677,11 @@ fn update_faces(
             font.font_size = FontSize::Px(metrics.font_size);
         }
         if let Ok(mut node) = nodes.get_mut(face.activity) {
+            let header_left = 15. + grade_width(content.echelon);
             node.left = px(if force_total {
                 COUNT_LEFT
             } else if operational && !overflow {
-                12.
+                header_left
             } else {
                 face.size.x - 13.
             });
@@ -669,7 +697,7 @@ fn update_faces(
             node.width = px(if force_total {
                 face.size.x - COUNT_LEFT - 2.
             } else if operational && !overflow {
-                face.size.x - 15.
+                face.size.x - header_left - 3.
             } else {
                 11.
             });
@@ -790,6 +818,40 @@ mod tests {
     fn pixel(image: &Image, x: usize, y: usize) -> &[u8] {
         let start = ((y * 4 + 2) * image.width() as usize + x * 4 + 2) * 4;
         &image.data.as_ref().unwrap()[start..start + 4]
+    }
+
+    #[test]
+    fn counter_grade_is_above_hq_text_and_beside_the_formation_caption() {
+        let grade = Some(crate::military::symbol(ech_sim::FormationKind::ArmyGroup));
+        let (mut app, root) = fixture(CounterContent {
+            symbol: CounterSymbol::Headquarters,
+            echelon: grade,
+            count: "ARMY GP HQ".into(),
+            ..default()
+        });
+        for index in 0..5 {
+            assert_eq!(pixel(face_image(&app, root), 14 + index * 5, 3), INK_BYTES);
+        }
+        let face = app.world().get::<CounterFace>(root).unwrap();
+        assert_eq!(app.world().get::<Node>(face.count).unwrap().top, px(6.));
+        app.world_mut()
+            .get_mut::<CounterFace>(root)
+            .unwrap()
+            .nominal_size = OPERATIONAL_SIZE;
+        *app.world_mut().get_mut::<CounterContent>(root).unwrap() = CounterContent {
+            symbol: CounterSymbol::Infantry,
+            echelon: grade,
+            count: "1/9".into(),
+            ..default()
+        };
+        app.update();
+        let face = app.world().get::<CounterFace>(root).unwrap();
+        assert_eq!(
+            app.world().get::<Node>(face.activity).unwrap().left,
+            px(40.)
+        );
+        assert_eq!(app.world().get::<Text>(face.count).unwrap().as_str(), "1/9");
+        assert_eq!(pixel(face_image(&app, root), 34, 4), INK_BYTES);
     }
 
     #[test]

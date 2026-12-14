@@ -178,7 +178,8 @@ impl Sheet {
         let mut result = Self {
             title: summary.label.clone(),
             heading: format!(
-                "{marker}   /   {} direct reports  ·  {} Bn",
+                "{marker}   /   #F{}   /   {} direct reports  ·  {} Bn",
+                id.value(),
                 summary.children.len(),
                 summary.effective_battalions
             ),
@@ -260,6 +261,9 @@ impl Sheet {
         }
         match tab {
             Page::Overview => {
+                if !result.rows.iter().any(|(label, _)| *label == "Assigned to") {
+                    result.relationship(state, id);
+                }
                 let hq = summary.hq.map_or_else(
                     || headquarters(state, summary, false),
                     |(id, _, _)| format!("HQ · {}", hq_duty(state, id)),
@@ -449,7 +453,11 @@ impl Sheet {
             .map_or("Country unavailable", |country| country.name.as_str());
         let mut result = Self {
             title: unit.technical_label().to_owned(),
-            heading: format!("{grade}   /   Side {}   ·   {country}", unit.faction()),
+            heading: format!(
+                "{grade}   /   #U{}   /   Side {}   ·   {country}",
+                id.value(),
+                unit.faction()
+            ),
             leader: if !unit.is_on_map() {
                 "Off map".into()
             } else {
@@ -520,6 +528,18 @@ impl Sheet {
             }
             Page::Overview => {
                 if let Some(duty) = state.unit_duty(id) {
+                    if let Some(leaf) = state.oob().battalion_formation_for_unit(id) {
+                        result.relationship(state, leaf.id());
+                    } else if let Some(owner) = state.oob().hq_formation_for_unit(id) {
+                        result.row(
+                            "Physical HQ for",
+                            format!(
+                                "{}  {}",
+                                crate::military::symbol(owner.kind()),
+                                owner.technical_label()
+                            ),
+                        );
+                    }
                     result.row("Current duty", duty.role.label());
                     result.row("Execution", duty.execution.label());
                     result.row("Situation", duty.reason);
@@ -539,6 +559,29 @@ impl Sheet {
             Page::Advanced | Page::Intelligence => {}
         }
         Some(result)
+    }
+
+    /// Command membership and operational duty are separate facts. In
+    /// particular an idle organic Battalion is still part of its Regiment.
+    fn relationship(&mut self, state: &GameState, id: FormationId) {
+        let oob = state.oob();
+        let reports = oob.effective_parent(id, state.clock().elapsed());
+        let label = |r: &ech_sim::FormationRecord| {
+            format!(
+                "{}  {}",
+                crate::military::symbol(r.kind()),
+                r.technical_label()
+            )
+        };
+        self.row(
+            "Reports to",
+            reports.map_or_else(|| "Independent".to_owned(), label),
+        );
+        if let Some(home) = oob.administrative_parent(id)
+            && reports.is_none_or(|r| r.id() != home.id())
+        {
+            self.row("Organic parent", label(home));
+        }
     }
 
     fn unit_orders(&mut self, state: &GameState, duty: &ech_sim::UnitDuty) {

@@ -64,6 +64,24 @@ fn dossier_physical_counts_match_authority_and_records_remain_private() {
     );
     let command = Sheet::unit(&sim, unit, Page::Command).unwrap();
     let battalion = state.oob().battalion_formation_for_unit(unit).unwrap();
+    let unit_sheet = Sheet::unit(&sim, unit, Page::Overview).unwrap();
+    let parent = state
+        .oob()
+        .effective_parent(battalion.id(), state.clock().elapsed())
+        .unwrap();
+    assert!(unit_sheet.heading.contains(&format!("#U{}", unit.value())));
+    assert!(overview.heading.contains(&format!("#F{}", id.value())));
+    assert!(
+        unit_sheet.rows.iter().any(
+            |(label, value)| *label == "Reports to" && value.contains(parent.technical_label())
+        )
+    );
+    assert!(
+        unit_sheet
+            .rows
+            .iter()
+            .any(|(label, value)| *label == "Current duty" && value == duty.role.label())
+    );
     assert!(
         command
             .rows

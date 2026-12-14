@@ -330,6 +330,9 @@ fn sandbox_actor_switch_clears_previous_assignment_search_and_all_personnel_ui_s
             .iter(&world)
             .any(|(label, text)| matches!(label.0, LabelKind::Command) && !text.0.is_empty())
     );
+    world.init_resource::<crate::command_tray::CommandTray>();
+    crate::command_tray::open(&mut world, None);
+    assert_eq!(crate::command_tray::probe_open(&world), Some(None));
     world.spawn((PersonnelTarget, Text::new("Previous Side A unit staffing")));
     let tooltip = world
         .spawn((
@@ -362,6 +365,7 @@ fn sandbox_actor_switch_clears_previous_assignment_search_and_all_personnel_ui_s
         });
     let before = world.resource::<SimulationResource>().state().clone();
     crate::session::switch_controlled_faction(&mut world, FactionId::SideB);
+    assert_eq!(crate::command_tray::probe_open(&world), None);
     assert_eq!(world.resource::<PersonnelUi>(), &PersonnelUi::default());
     assert!(
         world

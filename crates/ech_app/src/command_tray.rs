@@ -193,6 +193,16 @@ impl CommandTray {
                 r.kind()
             )
             .to_lowercase();
+            let key = if let Some(unit) = unit.and_then(|u| state.unit(u)) {
+                format!(
+                    "{key} #f{} #u{} {}",
+                    id.value(),
+                    unit.id().value(),
+                    unit.technical_label().to_lowercase()
+                )
+            } else {
+                format!("{key} #f{}", id.value())
+            };
             self.rows.push(Row {
                 id,
                 unit,
@@ -436,23 +446,16 @@ impl Select<'_> {
             let list = t.filtered[a.min(index)..=a.max(index)]
                 .iter()
                 .map(|i| &t.rows[*i]);
-            if unit.is_some() {
-                let mut first = !mods.control;
-                for u in list.filter_map(|r| r.unit) {
-                    self.selection.select_physical_unit(
-                        u,
-                        &self.sim,
-                        *self.policy,
-                        &mut self.units,
-                        &mut self.inspector,
-                        if first {
-                            UnitSelectionAction::Replace
-                        } else {
-                            UnitSelectionAction::Add
-                        },
-                    );
-                    first = false;
-                }
+            if let Some(primary) = unit {
+                self.selection.select_physical_range(
+                    primary,
+                    list.filter_map(|r| r.unit),
+                    &self.sim,
+                    *self.policy,
+                    &mut self.units,
+                    &mut self.inspector,
+                    mods.control,
+                );
             } else {
                 self.selection.select_command_range(
                     id,
@@ -520,23 +523,16 @@ impl Select<'_> {
                 false,
             );
         } else {
-            for (i, u) in t
-                .filtered
-                .iter()
-                .filter_map(|i| t.rows[*i].unit)
-                .enumerate()
-            {
-                self.selection.select_physical_unit(
-                    u,
+            let mut units = t.filtered.iter().filter_map(|i| t.rows[*i].unit).peekable();
+            if let Some(primary) = units.peek().copied() {
+                self.selection.select_physical_range(
+                    primary,
+                    units,
                     &self.sim,
                     *self.policy,
                     &mut self.units,
                     &mut self.inspector,
-                    if i == 0 {
-                        UnitSelectionAction::Replace
-                    } else {
-                        UnitSelectionAction::Add
-                    },
+                    false,
                 );
             }
         }
@@ -580,19 +576,6 @@ fn input(
     let Ok(window) = windows.single() else {
         return;
     };
-    #[cfg(debug_assertions)]
-    if (mouse.just_pressed(MouseButton::Left) || mouse.just_released(MouseButton::Left))
-        && std::env::var_os("ECH_INTERFACE_CAPTURE").is_some()
-    {
-        eprintln!(
-            "Roster focus={} cursor={:?} offset={} remembered={:?} release={}",
-            window.focused,
-            window.cursor_position(),
-            t.offset,
-            t.press,
-            mouse.just_released(MouseButton::Left)
-        );
-    }
     if !window.focused || save.is_some_and(|s| s.blocks_gameplay()) {
         t.press = None;
         t.focus = false;

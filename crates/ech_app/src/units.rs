@@ -6,7 +6,7 @@ use bevy::{
     render::render_resource::PrimitiveTopology, transform::TransformSystems,
 };
 use ech_core::MicroHexCoord;
-use ech_sim::{FactionId, FormationKind, GameState, Unit, UnitId, UnitRole};
+use ech_sim::{CombatProfileId, FactionId, FormationKind, GameState, Unit, UnitId, UnitRole};
 
 use crate::{
     map_layout::micro_hex_center_xz,
@@ -300,6 +300,18 @@ pub(crate) fn physical_hq_label(kind: Option<FormationKind>) -> &'static str {
         Some(FormationKind::Army) => "ARMY HQ",
         Some(FormationKind::ArmyGroup) => "ARMY GP HQ",
         _ => "HQ",
+    }
+}
+
+/// Only an actual HQ carries its represented command's grade. A battalion
+/// retains II even when it reports directly to a higher command.
+pub(crate) fn physical_grade(unit: &Unit, state: &GameState) -> &'static str {
+    match unit.role() {
+        UnitRole::Battalion => crate::military::symbol(FormationKind::BattalionFormation),
+        UnitRole::Headquarters => state
+            .oob()
+            .hq_formation_for_unit(unit.id())
+            .map_or("", |record| crate::military::symbol(record.kind())),
     }
 }
 
@@ -724,9 +736,9 @@ fn counter_symbols(unit: &Unit, state: &GameState) -> Option<(CounterRoleSymbol,
         UnitRole::Battalion => state.oob().battalion_formation_for_unit(unit.id()),
         UnitRole::Headquarters => state.oob().hq_formation_for_unit(unit.id()),
     }?;
-    let role = match unit.role() {
-        UnitRole::Battalion => CounterRoleSymbol::Infantry,
-        UnitRole::Headquarters => CounterRoleSymbol::Headquarters,
+    let role = match unit.combat_profile_id() {
+        CombatProfileId::InfantryBattalion => CounterRoleSymbol::Infantry,
+        CombatProfileId::Headquarters => CounterRoleSymbol::Headquarters,
     };
     Some((role, CounterEchelon::for_formation(formation.kind())?))
 }
@@ -1351,7 +1363,7 @@ pub(crate) fn unit_hierarchy_text(unit: &Unit, state: &GameState) -> String {
     for entry in chain.iter().rev() {
         output.push_str(&format!(
             "\n  {} {} [{}]",
-            formation_echelon_marker(entry.kind()).unwrap_or(""),
+            crate::military::symbol(entry.kind()),
             bounded_unit_label(entry.technical_label(), 36),
             entry.id()
         ));
@@ -1371,18 +1383,20 @@ pub(crate) fn unit_hierarchy_text(unit: &Unit, state: &GameState) -> String {
 }
 
 fn unit_hover_text(unit: &Unit, state: &GameState) -> String {
+    let grade = physical_grade(unit, state);
+    let identity = match unit.combat_profile_id() {
+        CombatProfileId::InfantryBattalion => format!("{} Infantry", crate::military::role(unit)),
+        CombatProfileId::Headquarters => physical_hq_label(
+            state
+                .oob()
+                .hq_formation_for_unit(unit.id())
+                .map(|f| f.kind()),
+        )
+        .to_owned(),
+    };
     format!(
-        "{}\n{} | {}\n{}STR {:.0}% | ORG {:.0}%",
+        "{}\n{grade} {identity} | {}\n{}STR {:.0}% | ORG {:.0}%",
         bounded_unit_label(unit.technical_label(), 31),
-        match unit.role() {
-            UnitRole::Battalion => "Infantry BN",
-            UnitRole::Headquarters => physical_hq_label(
-                state
-                    .oob()
-                    .hq_formation_for_unit(unit.id())
-                    .map(|f| f.kind())
-            ),
-        },
         unit_activity(unit, state),
         if unit.role() == UnitRole::Headquarters {
             "Own "
@@ -1431,6 +1445,10 @@ mod tests {
             assert!(text.contains("Own STR"));
             let formation = state.oob().hq_formation_for_unit(hq.id()).unwrap();
             assert!(text.contains(super::physical_hq_label(Some(formation.kind()))));
+            assert_eq!(
+                super::physical_grade(hq, state),
+                crate::military::symbol(formation.kind())
+            );
         }
     }
 
@@ -1460,6 +1478,7 @@ mod tests {
             .unwrap();
         let text = super::unit_hover_text(unit, &state);
         assert_eq!(text.lines().count(), 3);
+        assert!(text.contains("II [X] Infantry"));
         assert!(text.contains("ORG"));
         assert!(text.contains("STR"));
         assert!(!text.contains("Effective command:"));

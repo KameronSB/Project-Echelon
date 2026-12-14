@@ -335,14 +335,17 @@ impl MicroStackCache {
                 if key.headquarters.is_none() {
                     // A local multi-Battalion display aggregate is not a new
                     // formation. Only a singleton carries Battalion echelon.
-                    group.echelon = (group.units.len() == 1).then_some("II");
+                    group.echelon = (group.units.len() == 1).then(|| {
+                        crate::military::symbol(ech_sim::FormationKind::BattalionFormation)
+                    });
                 }
                 group.description = if key.headquarters.is_some() {
                     hq_formation.map_or_else(
                         || "\nPhysical HQ; represented formation unavailable".to_owned(),
                         |formation| {
                             format!(
-                                "\nPhysical HQ of {} [{}]",
+                                "\nPhysical HQ of {} {} [{}]",
+                                crate::military::symbol(formation.kind()),
                                 formation.technical_label(),
                                 formation.id()
                             )
@@ -462,7 +465,12 @@ impl MicroStackCache {
                 || "Unavailable group".to_owned(),
                 |group| {
                     if let Some(id) = key.headquarters {
-                        format!("{} {}", group.text, id.value())
+                        format!(
+                            "{} {} {}",
+                            group.echelon.unwrap_or(""),
+                            group.text,
+                            id.value()
+                        )
                     } else {
                         format!(
                             "{} BN {} {}",
@@ -535,7 +543,8 @@ fn cached_combat_description(
             .and_then(|id| oob.formation(id))
     {
         description.push_str(&format!(
-            "\nEffective parent: {} [{}]",
+            "\nEffective parent: {} {} [{}]",
+            crate::military::symbol(parent.kind()),
             super::bounded_unit_label(parent.technical_label(), 24),
             parent.id()
         ));

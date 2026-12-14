@@ -4,7 +4,7 @@
 
 - [x] A. Inspect the V2 room, capture the starting point, establish identity and input contracts.
 - [x] B. Group higher commands horizontally and open compact rosters above the shelf.
-- [ ] C. Browse the same force through four OOB views.
+- [x] C. Browse the same force through four OOB views.
 - [ ] D. Unify selection, assignment, operational feedback and keyboard access.
 - [ ] E. Exercise the native routes, compare performance and run regression checks.
 
@@ -33,3 +33,29 @@ Select an Army to see its Corps alongside it. Select a Corps for its direct repo
 4. Select that same Battalion again if needed. Use **Organise** → **Return to organic command** → **Confirm**. A temporary group loan uses **Release temporary attachment** instead.
 
 The inspector’s current duty and the command relationship are separate. A Battalion with no destination can still report to its Regiment.
+
+## Finding the right row
+
+| View | Rows | Use |
+| --- | --- | --- |
+| Hierarchy | Effective parent and children | Expand the small + beside a designation. **Reveal selected** shows a hidden selection and its superiors. |
+| Formations | Commands grouped by echelon | Filter to one echelon. Read the superior on the second line. |
+| Units | Each physical Battalion or HQ once | Pick an actual unit. An HQ shared by commands has just one physical owner. |
+| Independent | Roots with no effective superior | Includes deliberately independent commands. The national notification has a narrower meaning. |
+
+Use the **+** and **−** beside search to adjust the dock. Hover a row for its full name, reporting line and displayed identity. Search for a name, designation or an exact ID such as `#F110` or `#U1001`. The unit overview shows its current superior and, if different, its organic parent. A physical unit range never silently selects whole commands.
+
+| OOB keyboard focus | Action |
+| --- | --- |
+| O | Open or close the browser |
+| Tab, Ctrl+F | Switch between list and search, or enter search directly |
+| Ctrl+Tab | Cycle views |
+| Ctrl+E, Ctrl+T, Ctrl+S, Ctrl+L | Cycle echelon, unit type, status or relationship. Hold Shift to cycle backwards. |
+| Ctrl+Backspace | Clear the search while typing, or clear all filters in the list |
+| Up, Down, Home, End, Page Up, Page Down | Move list focus |
+| Left, Right | Collapse or expand a branch |
+| Enter, Shift+Space | Select one row or a range |
+| Space, double-click | Locate the unit or headquarters |
+| Escape | Release list or search focus |
+
+The browser retains the catalogue until identity, membership, group or visibility changes. It refreshes summaries for visible rows on demand. A status filter needs facts for the entire candidate list. Static name and identity filters reuse the catalogue. Switching tabs keeps separate scroll positions and follows a newly selected identity.

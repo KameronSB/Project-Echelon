@@ -3,7 +3,21 @@
 use super::*;
 use crate::command_tray;
 
-pub(super) fn advance(world: &mut World) {
+#[path = "interface_probe/browser.rs"]
+mod browser;
+#[path = "identity_probe.rs"]
+mod identity;
+
+pub(super) fn install(app: &mut App) {
+    if std::env::var("ECH_BROWSER_ROUTE").as_deref() == Ok("1")
+        && std::env::var("ECH_IDENTITY_ROUTE").as_deref() != Ok("1")
+    {
+        browser::install(app);
+    }
+    app.add_systems(Last, advance);
+}
+
+fn advance(world: &mut World) {
     if session::active_scenario(world) != Some(session::Scenario::ItalyFreePlay) {
         return;
     }
@@ -17,7 +31,12 @@ pub(super) fn advance(world: &mut World) {
     }
     run.waiting += 1;
     assert!(run.waiting <= 16, "interface capture blocked at {step}");
-    if route(world, step) {
+    let done = if step > 0 && world.contains_resource::<browser::BrowserRun>() {
+        browser::route(world, step)
+    } else {
+        route(world, step)
+    };
+    if done {
         eprintln!("Interface step {step} completed");
         let mut run = world.resource_mut::<Run>();
         run.step += 1;
@@ -131,6 +150,9 @@ fn assert_presentation_only(world: &World) {
 }
 
 fn route(world: &mut World, step: u8) -> bool {
+    if step >= 15 && std::env::var("ECH_IDENTITY_ROUTE").as_deref() == Ok("1") {
+        return identity::route(world, step);
+    }
     let side = FactionId::SideA;
     let roots = case::roots(side);
     let founders = &roots[..4];

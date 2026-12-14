@@ -107,7 +107,7 @@ pub(super) fn install(app: &mut App) {
             .before(crate::ui_theme::route_ui_input),
     );
     if std::env::var_os("ECH_INTERFACE_CAPTURE").is_some() {
-        app.add_systems(Last, interface::advance);
+        interface::install(app);
     } else {
         app.add_systems(Last, advance_route);
     }
