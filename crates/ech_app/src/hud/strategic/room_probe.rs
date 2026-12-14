@@ -17,8 +17,6 @@ struct RoomRun {
     frame: u32,
     step: u8,
     army: Option<FormationId>,
-    press: Option<Vec2>,
-    release: Option<Vec2>,
     snapshot: String,
     waiting: u32,
 }
@@ -35,36 +33,16 @@ pub(super) fn install(app: &mut App) {
         directory: directory.into(),
         ..default()
     })
+    .init_resource::<PointerClick>()
     .insert_resource(bevy::winit::WinitSettings::continuous())
     .add_systems(
         PreUpdate,
-        input
+        inject_click
             .after(bevy::input::InputSystems)
             .before(bevy::ui::UiSystems::Focus)
             .before(crate::ui_theme::route_ui_input),
     )
     .add_systems(Last, route);
-}
-
-fn input(
-    mut probe: ResMut<RoomRun>,
-    mut windows: Query<&mut Window>,
-    mut mouse: ResMut<ButtonInput<MouseButton>>,
-) {
-    let click = probe.press.take();
-    let release = probe.release.take();
-    probe.release = click;
-    for mut window in &mut windows {
-        window
-            .bypass_change_detection()
-            .set_physical_cursor_position(click.or(release).map(|p| p.as_dvec2()));
-    }
-    mouse.clear();
-    if click.is_some() {
-        mouse.press(MouseButton::Left);
-    } else if release.is_some() {
-        mouse.release(MouseButton::Left);
-    }
 }
 
 fn snap(world: &mut World, title: &str) {
@@ -73,15 +51,6 @@ fn snap(world: &mut World, title: &str) {
         .directory
         .join(format!("{title}.ppm"));
     crate::hud_probe::save_screenshot(world, path);
-}
-fn click(world: &mut World, button: Entity) {
-    assert!(crate::hud_probe::rendered_entity(world, button));
-    let point = world
-        .get::<UiGlobalTransform>(button)
-        .unwrap()
-        .affine()
-        .translation;
-    world.resource_mut::<RoomRun>().press = Some(point);
 }
 fn press(world: &mut World, action: A) -> bool {
     let id = world
@@ -183,10 +152,11 @@ fn route(world: &mut World) {
         }
         2 => {
             assert!(world.resource::<HudLayout>().visible(HudPanel::Personnel));
-            open(
-                world,
-                StrategicControl::Notification(NotificationKind::IndependentCommands),
-            );
+            click_independents(world);
+        }
+        3 if world.resource::<RoomRun>().waiting == 1 => {
+            manage_independents(world);
+            next = false;
         }
         3..=5 => {
             if step == 5 {

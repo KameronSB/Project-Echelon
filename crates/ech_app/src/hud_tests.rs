@@ -412,6 +412,45 @@ fn select_physical(world: &mut World) {
 }
 
 #[test]
+fn command_tray_clips_to_the_battlefield_at_every_supported_scale() {
+    for (width, height) in [
+        (1280., 720.),
+        (1920., 1080.),
+        (2560., 1440.),
+        (3440., 1440.),
+    ] {
+        for scale in [1., 1.25, 1.5, 2.] {
+            let mut world = fixture(width, height, scale);
+            world.init_resource::<crate::command_cards::CorpsCommandCardCache>();
+            world.init_resource::<crate::command_tray::CommandTray>();
+            select_physical(&mut world);
+            crate::command_tray::open(&mut world, None);
+            refresh_layout(&mut world);
+            let hud = world.resource::<HudLayout>();
+            let rect = hud
+                .rect(HudPanel::CommandTray)
+                .unwrap_or_else(|| panic!("Missing tray at {width}x{height} {scale}"));
+            let ui = UiScaleContext::new(Vec2::new(width, height), scale);
+            assert!(hud.contains_pointer(Some(rect.center() * scale), ui));
+            assert!(
+                rect.min.x >= 0.
+                    && rect.min.y >= 0.
+                    && rect.max.x <= width / scale
+                    && rect.max.y <= height / scale
+            );
+            for (panel, other) in &hud.rects {
+                if *panel != HudPanel::CommandTray {
+                    assert!(
+                        rect.intersect(*other).is_empty(),
+                        "Overlaps {panel:?} at {width}x{height} {scale}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn dual_dock_framing_tracks_resized_sides_and_both_footer_surfaces() {
     for (width, height, scale) in [(1920., 1080., 1.), (2560., 1440., 1.25)] {
         let mut world = fixture(width, height, scale);

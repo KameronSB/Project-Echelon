@@ -3,7 +3,7 @@
 ## Delivery checklist
 
 - [x] A. Inspect the V2 room, capture the starting point, establish identity and input contracts.
-- [ ] B. Group higher commands horizontally and open compact rosters above the shelf.
+- [x] B. Group higher commands horizontally and open compact rosters above the shelf.
 - [ ] C. Browse the same force through four OOB views.
 - [ ] D. Unify selection, assignment, operational feedback and keyboard access.
 - [ ] E. Exercise the native routes, compare performance and run regression checks.
@@ -18,3 +18,18 @@ The shelf and manager tracked different presses. A unit report showed current du
 - Keep map and unit selections physical. Only the proposal adapter resolves a single physical Battalion to its existing command record. Preserve country checks, command revision checks and the authoritative preview at confirmation.
 - Use one HUD rectangle per surface, clipped button geometry and one owner for a press through release. Search takes keyboard priority. A cancelled drag cannot issue an order.
 - Keep selection, expansion, filtering, highlights and display colours local. Inspect retained state without executing plans. The simulation owns personnel, command appointments, operational duties, admission and persistence.
+
+## Using the shelf
+
+Click **Independent** on the shelf or the national **Independent Commands** alert. The alert counts outstanding decisions. The roster includes higher roots, Battalions and commands deliberately kept independent. **Form a command** means the current roster has no suitable superior. Select eligible formations and use **+ New Army** or **+ New Corps** to review creation. The alert can disappear while the roster remains useful.
+
+Select an Army to see its Corps alongside it. Select a Corps for its direct reports. **Reports** also works on lower commands with children. A named “Independent” Brigade can be attached to a Corps. Read the reporting status beside its name. Use **All** on the shelf to go up, or **Close** on a roster to return to the order toolbar. At the shortest window size, close the roster and toggle **Panels** to expose the full shelf.
+
+### Detach and restore a single Battalion
+
+1. Select its **II** row. Check the inspector says one unit and zero formations.
+2. Click **Organise** above the Order of Battle. If choosing a destination, click **Cancel assignment** first.
+3. Click **Detach to independence**, check the single Battalion and click **Confirm**. A pending request leaves the old duties in place until it completes.
+4. Select that same Battalion again if needed. Use **Organise** → **Return to organic command** → **Confirm**. A temporary group loan uses **Release temporary attachment** instead.
+
+The inspector’s current duty and the command relationship are separate. A Battalion with no destination can still report to its Regiment.

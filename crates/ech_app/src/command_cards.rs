@@ -13,7 +13,7 @@ use crate::{
     hud::{HudLayout, HudPanel},
     operational_ui::{FormationSelection, InspectorState},
     personnel_ui::CommandCondition,
-    selection::{MapSelection, SelectionContext, SelectionModifiers},
+    selection::{MapSelection, SelectionContext, SelectionModifiers, UnitSelectionAction},
     session::SessionAppExt,
     simulation::SimulationResource,
     ui_button::{UiButton as Button, UiInteraction as Interaction},
@@ -21,7 +21,7 @@ use crate::{
     ui_theme::{OperationalUiTheme, UiButtonEnabled, UiPointerSurface, UiScaleContext},
 };
 use bevy::{prelude::*, window::PrimaryWindow};
-use ech_sim::FormationId;
+use ech_sim::{FormationId, FormationKind};
 pub(crate) use model::operation_status;
 use model::{Structure, Tree};
 
@@ -64,11 +64,26 @@ impl Plugin for CorpsCommandCardsPlugin {
 pub(crate) struct CorpsCommandCardPointerCapture {
     active: bool,
     held: bool,
+    control: Option<Action>,
 }
 
 impl CorpsCommandCardPointerCapture {
     pub(crate) const fn blocks_map_pointer(&self) -> bool {
         self.active
+    }
+
+    /// The pointer is over a rendered header control, including during a
+    /// drag whose press belongs to the OOB, a tray, or another shelf button.
+    pub(crate) fn independent_at_point(&self) -> bool {
+        self.control == Some(Action::Independent)
+    }
+
+    pub(crate) fn edge_scroll_direction(&self) -> Option<bool> {
+        match self.control {
+            Some(Action::Next) => Some(true),
+            Some(Action::Previous) => Some(false),
+            _ => None,
+        }
     }
 
     fn update(&mut self, over: bool, pressed: bool, held: bool) {
@@ -84,6 +99,8 @@ struct Shelf;
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
     All,
+    Independent,
+    Reports(FormationId),
     Select(FormationId),
     Open(Option<HierarchyAction>),
     Previous,
@@ -97,20 +114,26 @@ struct CardLabel {
     facts: Option<model::Facts>,
     condition: Option<CommandCondition>,
     title: Entity,
-    commander: Entity,
+    command: Option<CommandDetails>,
     count: Entity,
     status: Entity,
     warnings: Entity,
-    strength: (Entity, Entity),
-    organisation: (Entity, Entity),
     selected: bool,
     assignment: Option<Result<String, String>>,
+}
+
+struct CommandDetails {
+    commander: Entity,
+    policy: Entity,
+    strength: (Entity, Entity),
+    organisation: (Entity, Entity),
 }
 
 #[derive(PartialEq)]
 struct Page {
     width: f32,
     focus: Option<FormationId>,
+    reports: Option<FormationId>,
     cards: Vec<FormationId>,
     selected_count: usize,
     page: usize,
@@ -127,6 +150,7 @@ pub(crate) struct CorpsCommandCardCache {
     selected_count: usize,
     range_anchor: Option<FormationId>,
     focus: Option<FormationId>,
+    reports: Option<FormationId>,
     level: Vec<FormationId>,
     page: usize,
     collapsed: bool,
@@ -145,36 +169,75 @@ impl CorpsCommandCardCache {
         self.collapsed
     }
 
+    pub(crate) fn expand_shelf(&mut self) {
+        self.collapsed = false;
+    }
+
+    /// Open a high command without selecting it or altering the drag source.
+    pub(crate) fn expand_for_drag(&mut self, id: FormationId, selected: &FormationSelection) {
+        if self.tree.branches.get(&id).is_some_and(|b| b.high) {
+            self.show(Some(id), selected);
+        }
+    }
+
+    pub(crate) fn page_for_drag(&mut self, forward: bool) {
+        self.pressed = None;
+        self.page = if forward {
+            self.page.saturating_add(1)
+        } else {
+            self.page.saturating_sub(1)
+        };
+    }
+
     fn show(&mut self, id: Option<FormationId>, selected: &FormationSelection) {
         self.page = 0;
         self.selected_count = selected.iter().len();
+        self.reports = selected.selected().filter(|id| {
+            self.selected_count == 1
+                && self
+                    .tree
+                    .branches
+                    .get(id)
+                    .is_some_and(|b| !b.children.is_empty())
+        });
         self.focus = id.filter(|id| self.tree.branches.contains_key(id));
         self.level.clear();
-        if self.physical.is_some() {
+        if let Some(physical) = self.physical {
             self.selected_count = 1;
             self.level.extend_from_slice(&self.tree.battalion_hosts);
+            self.level.insert(1.min(self.level.len()), physical);
             return;
         }
         if let Some(id) = self.focus {
             self.level.push(id);
-            // Keep sibling Corps and Army destinations in reach while a
-            // source Corps is selected, without hiding its own children.
-            if self.tree.independent_corps.contains(&id) {
-                self.level
-                    .extend(self.tree.roots.iter().copied().filter(|root| *root != id));
-            }
+            // The shelf expands high commands sideways. The direct tray
+            // carries smaller formations, leaving room for superior targets.
             if let Some(branch) = self.tree.branches.get(&id) {
-                self.level.extend_from_slice(&branch.children);
+                self.level.extend(
+                    branch
+                        .children
+                        .iter()
+                        .copied()
+                        .filter(|child| self.tree.branches.get(child).is_some_and(|b| b.high)),
+                );
             }
-            // Attached Corps can transfer to another Army directly.
-            if self.tree.attached_corps.contains(&id) {
-                self.level.extend_from_slice(&self.tree.roots);
-            }
+            self.level
+                .extend(self.tree.roots.iter().copied().filter(|root| *root != id));
+            self.level
+                .extend(self.tree.attached_armies.iter().copied().filter(|army| {
+                    *army != id
+                        && self
+                            .tree
+                            .branches
+                            .get(army)
+                            .is_some_and(|b| b.parent != Some(id))
+                }));
         } else {
             self.level.extend_from_slice(&self.tree.roots);
             // A group selected through the OOB/notification remains visible
             // even when it contains independent lower formations.
             if !selected.is_empty() {
+                self.level.extend_from_slice(&self.tree.attached_armies);
                 // An attached source can move directly to a sibling Corps.
                 // Independent arrivals use the Army chooser and keep their own card in reach.
                 if selected.iter().any(|id| {
@@ -185,8 +248,13 @@ impl CorpsCommandCardCache {
                 }) {
                     self.level.extend_from_slice(&self.tree.attached_corps);
                 }
+                let mut seen = self
+                    .level
+                    .iter()
+                    .copied()
+                    .collect::<std::collections::BTreeSet<_>>();
                 for id in selected.iter() {
-                    if self.tree.branches.contains_key(&id) && !self.level.contains(&id) {
+                    if self.tree.branches.contains_key(&id) && seen.insert(id) {
                         self.level.push(id);
                     }
                 }
@@ -216,14 +284,13 @@ impl CorpsCommandCardCache {
             self.selection_revision = Some(selection.revision());
             // Lower commands are sources for the existing high commands.
             // Focusing a lone Division here would hide the Army destination.
-            let focus = selection.selected().filter(|id| {
-                selection.iter().len() == 1
-                    && sim.state().oob().formation(*id).is_some_and(|record| {
-                        !crate::operational_ui::formation_is_corps_subordinate_candidate(record)
-                            && record.unit().is_none()
-                    })
-            });
-            self.show(focus, selection);
+            if let Some(id) = selection.selected().filter(|id| {
+                selection.iter().len() == 1 && self.tree.branches.get(id).is_some_and(|b| b.high)
+            }) {
+                self.expand_for_drag(id, selection);
+            } else {
+                self.show(None, selection);
+            }
         }
     }
 
@@ -235,6 +302,7 @@ impl CorpsCommandCardCache {
         Page {
             width,
             focus: self.focus,
+            reports: self.reports,
             selected_count: self.selected_count,
             cards: if collapsed {
                 Vec::new()
@@ -324,20 +392,52 @@ fn setup(mut commands: Commands, theme: Res<OperationalUiTheme>) {
     ));
 }
 
+type HeaderControl = (
+    &'static Action,
+    &'static ComputedNode,
+    &'static UiGlobalTransform,
+    Option<&'static bevy::ui::CalculatedClip>,
+    &'static InheritedVisibility,
+    &'static Visibility,
+);
+
 fn capture_pointer(
     hud: Res<HudLayout>,
     windows: Query<&Window, With<PrimaryWindow>>,
     ui_scale: Res<bevy::ui::UiScale>,
     mouse: Res<ButtonInput<MouseButton>>,
     mut capture: ResMut<CorpsCommandCardPointerCapture>,
+    buttons: Query<HeaderControl, Without<CardLabel>>,
+    combat: Option<Res<crate::combat::CombatPanelState>>,
 ) {
+    capture.control = None;
     let over = windows.single().ok().is_some_and(|window| {
         let scale = UiScaleContext::from_window(window, ui_scale.0);
-        hud.rect(HudPanel::CommandCards).is_some_and(|rect| {
+        let inside = hud.rect(HudPanel::CommandCards).is_some_and(|rect| {
             scale
                 .cursor_to_ui(window.cursor_position())
                 .is_some_and(|cursor| rect.contains(cursor))
-        })
+        });
+        if inside
+            && window.focused
+            && let Some(point) = window.physical_cursor_position()
+            && !combat
+                .as_deref()
+                .is_some_and(|battle| battle.contains_pointer(window.cursor_position(), scale))
+        {
+            capture.control =
+                buttons
+                    .iter()
+                    .find_map(|(action, node, transform, clip, inherited, visible)| {
+                        (inherited.get()
+                            && *visible != Visibility::Hidden
+                            && crate::ui_theme::ui_node_contains_point(
+                                node, transform, clip, point,
+                            ))
+                        .then_some(*action)
+                    });
+        }
+        inside
     });
     capture.update(
         over,
@@ -380,12 +480,7 @@ fn interact(
             .as_ref()
             .is_some_and(|p| !p.collapsed && p.pages > 1)
     {
-        cache.pressed = None;
-        cache.page = if scroll.delta.y > 0. {
-            cache.page.saturating_sub(1)
-        } else {
-            cache.page.saturating_add(1)
-        };
+        cache.page_for_drag(scroll.delta.y < 0.);
         return;
     }
     let modifiers = SelectionModifiers::from_keys(Some(&keys));
@@ -427,14 +522,30 @@ fn interact(
         return;
     };
     match action {
-        Action::Collapse => cache.collapsed = !cache.collapsed,
+        Action::Collapse => {
+            cache.collapsed = !cache.collapsed;
+            if cache.collapsed {
+                commands.queue(crate::command_tray::close);
+            }
+        }
+        Action::Independent | Action::Reports(_) => {
+            let parent = if let Action::Reports(id) = action {
+                if !current.admits(sim.state(), id) {
+                    return;
+                }
+                Some(id)
+            } else {
+                None
+            };
+            commands.queue(move |world: &mut World| crate::command_tray::toggle(world, parent));
+        }
         Action::All => {
             if let Some(selected) = context.formations.as_deref() {
                 cache.show(None, selected);
             }
+            commands.queue(crate::command_tray::close_reports);
         }
-        Action::Previous => cache.page = cache.page.saturating_sub(1),
-        Action::Next => cache.page = cache.page.saturating_add(1),
+        Action::Previous | Action::Next => cache.page_for_drag(action == Action::Next),
         Action::Open(intent) => {
             commands.queue(move |world: &mut World| {
                 crate::personnel_ui::open_organisation(world, intent)
@@ -442,6 +553,29 @@ fn interact(
         }
         Action::Select(id) => {
             if !current.admits(sim.state(), id) {
+                return;
+            }
+            if let Some(unit) = sim
+                .state()
+                .oob()
+                .formation(id)
+                .and_then(|record| record.unit())
+            {
+                let action = if modifiers.control {
+                    UnitSelectionAction::Toggle
+                } else {
+                    UnitSelectionAction::Replace
+                };
+                if context.select_physical_unit(
+                    unit,
+                    &sim,
+                    *policy,
+                    &mut selection,
+                    &mut inspector,
+                    action,
+                ) {
+                    hud.open_details(crate::hud::HudDetails::Selection);
+                }
                 return;
             }
             let position = |key| cache.level.iter().position(|id| *id == key);
@@ -476,6 +610,20 @@ fn interact(
                 }
                 hud.open_details(crate::hud::HudDetails::Selection);
                 cache.selection_revision = None;
+                if !modifiers.control
+                    && !modifiers.shift
+                    && let Some(record) = sim.state().oob().formation(id)
+                {
+                    match record.kind() {
+                        FormationKind::ArmyCorps => commands.queue(move |world: &mut World| {
+                            crate::command_tray::open(world, Some(id))
+                        }),
+                        FormationKind::Army | FormationKind::ArmyGroup | FormationKind::Force => {
+                            commands.queue(crate::command_tray::close_reports);
+                        }
+                        _ => {}
+                    }
+                }
             }
         }
     }
@@ -579,23 +727,42 @@ fn header(
         control(bar, Action::Open(None), "Organise", 88.);
         return;
     }
+    control(bar, Action::Independent, "Independent", 104.);
+    if let Some(id) = page.reports {
+        control(bar, Action::Reports(id), "Reports", 68.);
+    }
     if page.focus.is_some() {
         control(bar, Action::All, "All", 36.);
     }
     let pages = page.pages > 1;
-    let room = page.width - 194. - if pages { 108. } else { 0. };
+    let page_name = format!("{}/{}", page.page + 1, page.pages);
+    let page_width = page_name.len() as f32 * 8.;
+    // Reserve the fixed buttons before allocating breadcrumb width. On a
+    // single-slot shelf the All button still returns directly to the roots.
+    let room = page.width
+        - 174.
+        - if page.reports.is_some() { 72. } else { 0. }
+        - if page.focus.is_some() { 40. } else { 0. }
+        - if pages { 68. + page_width } else { 0. };
     if let Some(id) = page.focus {
         let path = tree.path(id);
-        let count = path.len().min((room / 87.).floor().max(1.) as usize);
-        let span = (room / count as f32).min(164.);
-        for &part in path.iter().skip(path.len() - count) {
+        let count = path.len().min((room / 94.).floor() as usize);
+        let span = (room / count.max(1) as f32).min(164.);
+        // If only one link fits, prioritise the parent. The selected card
+        // already names the child, but users need a way back up the chain.
+        let end = if count == 1 && path.len() > 1 {
+            path.len() - 1
+        } else {
+            path.len()
+        };
+        for &part in path.iter().take(end).skip(end - count) {
             let name = model::fit(
                 &model::short_name(state, part),
                 ((span - 22.) / 7.).max(8.) as usize,
             );
             control(bar, Action::Select(part), &format!("> {name}"), span - GAP);
         }
-    } else {
+    } else if room >= 116. {
         let heading = if page.selected_count > 0 {
             if room >= 280. && !page.cards.is_empty() {
                 format!(
@@ -618,14 +785,11 @@ fn header(
     });
     if pages {
         control(bar, Action::Previous, "<", 28.);
-        bar.spawn(label(
-            &format!("{}/{}", page.page + 1, page.pages),
-            12.,
-            theme.text,
-        ));
+        if page_width < page.width - 358. {
+            bar.spawn(label(&page_name, 12., theme.text));
+        }
         control(bar, Action::Next, ">", 28.);
     }
-    control(bar, Action::Open(None), "Organise", 76.);
     control(bar, Action::Collapse, "Hide", 46.);
 }
 
@@ -657,14 +821,15 @@ fn gauge(
     color: Color,
     left: f32,
     width: f32,
+    top: f32,
 ) -> (Entity, Entity) {
-    let caption = card_text(parent, "", 12., theme.secondary, left, 60.);
+    let caption = card_text(parent, "", 12., theme.secondary, left, top);
     let mut bar = Entity::PLACEHOLDER;
     parent
         .spawn(Node {
             position_type: PositionType::Absolute,
             left: px(left),
-            top: px(81.),
+            top: px(top + 16.),
             width: px(width),
             ..default()
         })
@@ -672,17 +837,48 @@ fn gauge(
     (caption, bar)
 }
 
+/// Only the three higher-command grades use a portrait. On mixed pages a
+/// group may use spare space left by its smaller neighbouring cards.
+#[derive(Clone, Copy)]
+struct Face {
+    portrait: Option<f32>,
+    width: f32,
+    height: f32,
+}
+
+impl Face {
+    fn for_kind(kind: FormationKind) -> Self {
+        let (portrait, width, height) = match kind {
+            FormationKind::ArmyGroup => (Some(54.), 258., CARD_HEIGHT),
+            FormationKind::Army => (Some(40.), 258., 94.),
+            FormationKind::ArmyCorps => (Some(32.), 224., 88.),
+            _ => (None, 190., 60.),
+        };
+        Self {
+            portrait,
+            width,
+            height,
+        }
+    }
+}
+
 fn card(
     body: &mut ChildSpawnerCommands,
     state: &ech_sim::GameState,
     theme: &OperationalUiTheme,
     id: FormationId,
-    width: f32,
+    face: Face,
 ) {
     let Some(record) = state.oob().formation(id) else {
         return;
     };
-    let mark = crate::units::formation_echelon_marker(record.kind()).unwrap_or("Grp");
+    let Face {
+        portrait: size,
+        width,
+        height,
+    } = face;
+    let mark = crate::military::symbol(record.kind());
+    let accent = crate::military::accent(id);
     let mut holder = body.spawn((
         Name::new(format!("{} command card", record.technical_label())),
         Button,
@@ -690,7 +886,7 @@ fn card(
         UiButtonEnabled(true),
         Node {
             width: px(width),
-            height: px(CARD_HEIGHT),
+            height: px(height),
             flex_shrink: 0.,
             border: UiRect::all(px(2.)),
             overflow: Overflow::clip(),
@@ -701,39 +897,71 @@ fn card(
     ));
     let mut content = None;
     holder.with_children(|card| {
-        card.spawn(Node {
-            position_type: PositionType::Absolute,
-            left: px(6.),
-            top: px(6.),
-            width: px(48.),
-            flex_direction: FlexDirection::Column,
-            align_items: AlignItems::Center,
-            row_gap: px(1.),
-            ..default()
-        })
-        .with_children(|p| {
-            portrait(p, 40.);
-            p.spawn(label(mark, 13., theme.accent));
+        card.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                width: px(3.),
+                height: percent(100.),
+                ..default()
+            },
+            BackgroundColor(accent),
+        ));
+        let left = size.map_or(9., |size| size + 18.);
+        let spacing = (height - 88.).max(0.) * 0.25;
+        let command = size.map(|size| {
+            card.spawn(Node {
+                position_type: PositionType::Absolute,
+                left: px(9.),
+                top: px(6.),
+                width: px(size),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                row_gap: px(2.),
+                ..default()
+            })
+            .with_children(|p| {
+                portrait(p, size);
+                p.spawn(label(mark, 13., theme.accent));
+            });
+            let span = (width - left - 20.) * 0.5;
+            let top = height - 27.;
+            CommandDetails {
+                commander: card_text(card, "", 12.5, theme.secondary, left, 17. + spacing),
+                policy: card_text(card, "", 12., accent, width - 75., 32. + spacing * 2.),
+                strength: gauge(card, theme, theme.strength, left, span, top),
+                organisation: gauge(card, theme, theme.organisation, left + 9. + span, span, top),
+            }
         });
-        let commander = card_text(card, "", 13., theme.secondary, 62., 24.);
-        let count = card_text(card, "", 12., theme.text, 62., 43.);
-        let status = card_text(card, "", 12., theme.accent, width - 85., 43.);
-        let warnings = card_text(card, "", 12., theme.warning, 11., 73.);
-        let span = (width - 84.) * 0.5;
-        let strength = gauge(card, theme, theme.strength, 62., span);
-        let organisation = gauge(card, theme, theme.organisation, 72. + span, span);
+        if command.is_none() {
+            card_text(card, mark, 13., theme.accent, left, 2.);
+        }
+        let count_top = if command.is_some() {
+            32. + spacing * 2.
+        } else {
+            20.
+        };
+        let status_top = if command.is_some() {
+            46. + spacing * 3.
+        } else {
+            37.
+        };
+        let count = card_text(card, "", 12., theme.text, left, count_top);
+        let status = card_text(card, "", 12., theme.accent, left, status_top);
+        let warnings = card_text(card, "", 12., theme.warning, width - 49., status_top);
         // The button's last direct text child is also its accessibility label.
-        let title = card_text(card, "", 15., theme.text, 62., 2.);
+        let title = if command.is_some() {
+            card_text(card, "", 14., theme.text, left, 0.)
+        } else {
+            card_text(card, "", 13., theme.text, 38., 2.)
+        };
         content = Some(CardLabel {
             id,
             facts: None,
             condition: None,
-            commander,
+            command,
             count,
             status,
             warnings,
-            strength,
-            organisation,
             title,
             selected: false,
             assignment: None,
@@ -746,19 +974,20 @@ fn card(
 
 fn creations(parent: &mut ChildSpawnerCommands, theme: &OperationalUiTheme, compact: bool) {
     for (action, name) in [
-        (HierarchyAction::FormArmy, "+  New Army"),
-        (HierarchyAction::CreateCorps, "+  New Corps"),
+        (None, "Organise"),
+        (Some(HierarchyAction::FormArmy), "+  New Army"),
+        (Some(HierarchyAction::CreateCorps), "+  New Corps"),
     ] {
         button(
             parent,
             theme,
-            Action::Open(Some(action)),
+            Action::Open(action),
             name,
-            if compact { 190. } else { CREATE_WIDTH },
+            if compact { 126. } else { CREATE_WIDTH },
             if compact {
                 36.
             } else {
-                (CARD_HEIGHT - GAP) * 0.5
+                (CARD_HEIGHT - 2. * GAP) / 3.
             },
         );
     }
@@ -791,7 +1020,10 @@ fn render(
         .despawn_children()
         .with_children(|track| {
             track
-                .spawn(row(BAR_HEIGHT))
+                .spawn(Node {
+                    column_gap: px(4.),
+                    ..row(BAR_HEIGHT)
+                })
                 .with_children(|bar| header(bar, &theme, sim.state(), &cache.tree, &page));
             if page.collapsed {
                 return;
@@ -802,20 +1034,37 @@ fn render(
                     .with_children(|body| creations(body, &theme, true));
                 return;
             }
-            track.spawn(row(CARD_HEIGHT)).with_children(|body| {
-                body.spawn(Node {
-                    flex_direction: FlexDirection::Column,
-                    row_gap: px(GAP),
-                    flex_shrink: 0.,
-                    width: px(CREATE_WIDTH),
-                    ..default()
+            track
+                .spawn(Node {
+                    align_items: AlignItems::FlexEnd,
+                    ..row(CARD_HEIGHT)
                 })
-                .with_children(|p| creations(p, &theme, false));
-                let width = ((page.width - CREATE_SPACE) / page.cards.len() as f32).min(292.) - GAP;
-                for &id in &page.cards {
-                    card(body, sim.state(), &theme, id, width);
-                }
-            });
+                .with_children(|body| {
+                    body.spawn(Node {
+                        flex_direction: FlexDirection::Column,
+                        row_gap: px(GAP),
+                        flex_shrink: 0.,
+                        width: px(CREATE_WIDTH),
+                        ..default()
+                    })
+                    .with_children(|p| creations(p, &theme, false));
+                    let faces = page.cards.iter().filter_map(|&id| {
+                        let kind = sim.state().oob().formation(id)?.kind();
+                        Some((id, kind, Face::for_kind(kind)))
+                    });
+                    let mut spare = page.width - CREATE_SPACE;
+                    let mut groups = 0;
+                    for (_, kind, face) in faces.clone() {
+                        spare -= face.width + GAP;
+                        groups += usize::from(kind == FormationKind::ArmyGroup);
+                    }
+                    for (id, kind, mut face) in faces {
+                        if kind == FormationKind::ArmyGroup {
+                            face.width += (spare / groups.max(1) as f32).clamp(0., 64.);
+                        }
+                        card(body, sim.state(), &theme, id, face);
+                    }
+                });
         });
     cache.displayed = Some(page);
 }
@@ -865,6 +1114,8 @@ fn update_cards(
     roster: Option<Res<crate::personnel_ui::PersonnelUi>>,
     units: Res<MapSelection>,
     mut sources: Local<assignment::Sources>,
+    tray: Option<Res<crate::command_tray::CommandTray>>,
+    capture: Res<CorpsCommandCardPointerCapture>,
 ) {
     let dependencies_changed = sources.destinations_changed(&sim);
     let refresh =
@@ -873,7 +1124,7 @@ fn update_cards(
         let Some(branch) = cache.tree.branches.get(&card.id) else {
             continue;
         };
-        let selected = selection.contains(card.id);
+        let selected = selection.contains(card.id) || cache.physical == Some(card.id);
         let mut hint_changed = false;
         if refresh || card.is_added() {
             let hint = sources.hint(&sim, card.id);
@@ -892,7 +1143,10 @@ fn update_cards(
                     None => "",
                 }
             };
-            let name = branch.title(sim.state(), card.id);
+            let mut name = branch.title(sim.state(), card.id);
+            if card.command.is_none() {
+                name = model::fit(&name, 17);
+            }
             widgets.write(card.title, format!("{prefix}{name}"));
             card.selected = selected;
         }
@@ -905,19 +1159,36 @@ fn update_cards(
         let facts = model::Facts::read(sim.state(), card.id);
         if affected || card.facts.as_ref() != Some(&facts) {
             let view = branch.view(sim.state(), card.id, &facts);
-            widgets.write(card.commander, view.commander);
             widgets.write(card.count, view.count);
             widgets.write(card.status, view.status);
             widgets.write(card.warnings, view.condition.warnings());
-            widgets.gauge(card.strength, "STR", view.condition.strength);
-            widgets.gauge(card.organisation, "ORG", view.condition.organisation);
+            if let Some(command) = &card.command {
+                widgets.write(command.commander, view.commander);
+                widgets.write(command.policy, facts.policy);
+                widgets.gauge(command.strength, "STR", view.condition.strength);
+                widgets.gauge(command.organisation, "ORG", view.condition.organisation);
+            }
             card.condition = Some(view.condition);
             card.facts = Some(facts);
         }
     }
     for (entity, action, interaction, mut background, border) in &mut widgets.buttons {
-        if refresh || interaction.is_changed() || selection.is_changed() || theme.is_changed() {
-            let selected = matches!(action, Action::Select(id) if selection.contains(*id));
+        if refresh
+            || interaction.is_changed()
+            || selection.is_changed()
+            || theme.is_changed()
+            || matches!(
+                action,
+                Action::Independent | Action::Reports(_) | Action::Next | Action::Previous
+            )
+        {
+            let active = tray.as_deref().and_then(|tray| tray.active());
+            let selected = match action {
+                Action::Select(id) => selection.contains(*id) || cache.physical == Some(*id),
+                Action::Independent => active == Some(None),
+                Action::Reports(id) => active == Some(Some(*id)),
+                _ => false,
+            };
             if let Some(mut border) = border {
                 let hint = labels
                     .get(entity)
@@ -933,8 +1204,19 @@ fn update_cards(
                     }
                 }));
             }
+            let hovered = match action {
+                Action::Independent => capture.independent_at_point(),
+                Action::Next | Action::Previous => {
+                    capture.edge_scroll_direction() == Some(*action == Action::Next)
+                }
+                _ => false,
+            };
             background.set_if_neq(BackgroundColor(theme.button_color(
-                *interaction,
+                if hovered && *interaction == Interaction::None {
+                    Interaction::Hovered
+                } else {
+                    *interaction
+                },
                 true,
                 selected,
             )));
@@ -943,6 +1225,7 @@ fn update_cards(
 }
 
 /// The tooltip is passive and sits clear of the order controls and cards.
+#[allow(clippy::too_many_arguments)]
 fn show_card_tip(
     hud: Res<HudLayout>,
     theme: Res<OperationalUiTheme>,
@@ -951,6 +1234,7 @@ fn show_card_tip(
     cards: Query<(Entity, &CardLabel, &Interaction)>,
     focus: Option<Res<crate::ui_theme::UiInputCapture>>,
     mut tip: Query<(&mut Text, &mut Visibility, &mut Node), With<CardTip>>,
+    sim: Res<SimulationResource>,
 ) {
     let Ok((mut text, mut visibility, mut node)) = tip.single_mut() else {
         return;
@@ -979,7 +1263,7 @@ fn show_card_tip(
         visibility.set_if_neq(Visibility::Hidden);
         return;
     };
-    let mut message = String::from("Sub  Direct commands     Bn  On-map battalions");
+    let mut message = String::from("Sub  Direct reports     Bn  On-map battalions");
     if condition.staffing {
         message.push_str("\n!P   Personnel below establishment");
     }
@@ -993,11 +1277,36 @@ fn show_card_tip(
             Err(reason) => format!("×  {reason}\nChoose another command or use Organise."),
         };
     }
+    if let Some(id) = current
+        && let Some(record) = sim.state().oob().formation(id)
+    {
+        let mark = crate::military::symbol(record.kind());
+        let name = record.technical_label();
+        let officer = sim
+            .state()
+            .commander_for_formation(id)
+            .map_or_else(String::new, |officer| {
+                format!("\n{} {}", officer.rank.label(), officer.name)
+            });
+        let policy = crate::military::policy(sim.state(), id);
+        let review = if policy.ends_with('!') {
+            " · Review available"
+        } else {
+            ""
+        };
+        message = format!("{mark}  {name}  ·  {policy}{review}{officer}\n{message}");
+    }
     text.set_if_neq(Text::new(message));
     let top = hud
         .rect(HudPanel::Toolbar)
         .map_or(rect.min.y, |bar| bar.min.y.min(rect.min.y));
-    node.left = px(rect.center().x - 195.);
-    node.top = px((top - 124.).max(0.));
+    let mut left = rect.center().x - 195.;
+    if let Some(tray) = hud.rect(HudPanel::CommandTray)
+        && tray.max.x + 396. <= rect.max.x
+    {
+        left = tray.max.x + 6.;
+    }
+    node.left = px(left);
+    node.top = px((top - 170.).max(0.));
     visibility.set_if_neq(Visibility::Visible);
 }

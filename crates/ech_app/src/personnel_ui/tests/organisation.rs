@@ -490,6 +490,67 @@ fn organisation_detaches_an_organic_corps_and_reviews_return() {
 }
 
 #[test]
+fn organisation_detach_and_return_one_physical_battalion_via_organise() {
+    use crate::command_tray::{self, CommandTray};
+    let (mut world, _, _) = army_fixture(4);
+    world.init_resource::<CommandTray>();
+    let before = world.resource::<SimulationResource>().state().clone();
+    let units = before.effective_operational_manoeuvre_battalion_ids(FormationId::new(140));
+    let unit = *units.last().unwrap();
+    let leaf = before
+        .oob()
+        .battalion_formation_for_unit(unit)
+        .unwrap()
+        .id();
+    let home = before.oob().administrative_parent(leaf).unwrap().id();
+    command_tray::open(&mut world, None);
+    assert!(!command_tray::contains(&world, leaf));
+    command_tray::open(&mut world, Some(home));
+    assert!(command_tray::contains(&world, leaf));
+    world
+        .resource_mut::<MapSelection>()
+        .select_unit(unit, FactionId::SideA, false);
+    open_organisation(&mut world, None);
+    show(&mut world, HudDetails::Assignment);
+    assert_eq!(handoff::sources(&world), [leaf]);
+    assert!(
+        handoff::options(world.resource(), world.resource())
+            .buttons
+            .contains(&handoff::Duty::Detach)
+    );
+    press(&mut world, Duty(handoff::Duty::Detach));
+    assert_eq!(world.resource::<SimulationResource>().state(), &before);
+    admit_review(&mut world);
+    command_tray::open(&mut world, None);
+    assert!(command_tray::contains(&world, leaf));
+    let state = world.resource::<SimulationResource>().state();
+    assert_eq!(state.oob().administrative_parent(leaf).unwrap().id(), home);
+    assert_eq!(state.unit(unit), before.unit(unit));
+    for sibling in units.iter().copied().filter(|u| *u != unit) {
+        assert_eq!(state.unit(sibling), before.unit(sibling));
+    }
+    assert!(
+        handoff::options(world.resource(), world.resource())
+            .buttons
+            .contains(&handoff::Duty::Organic)
+    );
+    press(&mut world, Duty(handoff::Duty::Organic));
+    admit_review(&mut world);
+    command_tray::open(&mut world, None);
+    assert!(!command_tray::contains(&world, leaf));
+    let state = world.resource::<SimulationResource>().state();
+    assert_eq!(
+        state
+            .oob()
+            .effective_parent(leaf, state.clock().elapsed())
+            .unwrap()
+            .id(),
+        home
+    );
+    assert_eq!(state.unit(unit), before.unit(unit));
+}
+
+#[test]
 fn organisation_single_battalion_card_and_organic_return_use_the_same_physical_unit() {
     let (mut world, _, corps) = army_fixture(4);
     let before = world.resource::<SimulationResource>().state().clone();

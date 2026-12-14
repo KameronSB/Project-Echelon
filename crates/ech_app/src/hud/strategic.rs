@@ -662,7 +662,7 @@ fn display(
         }
         let selected = match key {
             StrategicControl::Notification(NotificationKind::IndependentCommands) => {
-                hud.visible(HudPanel::Assignment)
+                hud.visible(HudPanel::Assignment) || hud.visible(HudPanel::CommandTray)
             }
             _ => hud.visible(HudPanel::Personnel),
         };

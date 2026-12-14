@@ -140,6 +140,7 @@ pub(crate) fn usable_map(view: Rect, panel: impl Fn(HudPanel) -> Option<Rect>) -
     for footer in [
         HudPanel::Feedback,
         HudPanel::CommandCards,
+        HudPanel::CommandTray,
         HudPanel::Toolbar,
     ]
     .into_iter()

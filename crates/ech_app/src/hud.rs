@@ -25,6 +25,7 @@ pub(crate) enum HudPanel {
     Relocation,
     Objective,
     CommandCards,
+    CommandTray,
     TerrainLegend,
     TerrainDiagnostics,
     WorkDiagnostics,
@@ -956,6 +957,9 @@ pub(crate) fn refresh_layout(world: &mut World) {
     let browsing_tree = world
         .get_resource::<crate::oob_panel::OobPanelState>()
         .is_some_and(crate::oob_panel::OobPanelState::browsing_tree);
+    let tray = world
+        .get_resource::<crate::command_tray::CommandTray>()
+        .and_then(|t| t.active().map(|_| t.row_count()));
     let (single_width, single_height, wrapped_height) = crate::toolbar::room_size(world);
     let mut hud = world.resource_mut::<HudLayout>();
     let opening = hud.selection_stamp.is_none() && reference_encounter;
@@ -1025,13 +1029,20 @@ pub(crate) fn refresh_layout(world: &mut World) {
         && !warning_visible
     {
         0.
+    } else if !hud.dock_open && size.y - strip_height < 204. && shelf.is_some() {
+        // Keep the admission result visible. Reopening Panels also exposes
+        // the second line of detail on the shortest logical windows.
+        18.
     } else {
         36.
     };
     if feedback_height > 0. {
         hud.rects.insert(
             HudPanel::Feedback,
-            Rect::from_corners(Vec2::new(8., size.y - 36.), Vec2::new(size.x - 8., size.y)),
+            Rect::from_corners(
+                Vec2::new(8., size.y - feedback_height),
+                Vec2::new(size.x - 8., size.y),
+            ),
         );
     }
     if hud.menu_open {
@@ -1102,12 +1113,40 @@ pub(crate) fn refresh_layout(world: &mut World) {
             collapsed,
             desired,
         )
-        && rect.min.y > top + 96.
+        && rect.min.y > top + if hud.dock_open { 96. } else { 0. }
     {
         deck_top = rect.min.y - 5.;
         hud.rects.insert(HudPanel::CommandCards, rect);
     }
+    // A short or narrow window borrows the dock or the lower shelf while a roster
+    // is open. Keep all pointer hit tests on the exact displayed rectangles.
+    if let Some(rows) = tray.filter(|_| !hud.menu_open && !managing && !hud.draft) {
+        let borrow_dock = map_width < 394.;
+        let left = if borrow_dock { 8. } else { map_left };
+        let available = if borrow_dock { size.x - 16. } else { map_width };
+        if borrow_dock || deck_top - top < 103. {
+            hud.rects.remove(&HudPanel::CommandCards);
+            deck_top = bottom;
+        }
+        let height = (66. + 38. * rows.clamp(1, 10) as f32).min(deck_top - top);
+        let width = available.min(556.);
+        // Anchor to the window centre, independent of how many cards a
+        // Ctrl-click adds. Clamp to the currently available dock space.
+        let x = ((size.x - width) * 0.5)
+            .max(left)
+            .min(left + available - width);
+        if height >= 82. && width >= 300. {
+            hud.rects.insert(
+                HudPanel::CommandTray,
+                Rect::new(x, deck_top - height, x + width, deck_top),
+            );
+            if borrow_dock {
+                return;
+            }
+        }
+    }
     let bar = deck
+        && !hud.visible(HudPanel::CommandTray)
         && context != crate::toolbar::ToolbarContext::Hidden
         && (!show_details
             || matches!(
@@ -1121,7 +1160,7 @@ pub(crate) fn refresh_layout(world: &mut World) {
             ));
     let stack = map_width < 520.;
     let mut content_bottom = bottom;
-    if bar && (!stack || show_details || hud.draft) {
+    if bar && (!stack || show_details || hud.draft) && (deck_top - top >= 32. || stack) {
         let bar_width = if stack {
             size.x - 16.
         } else {
@@ -1316,6 +1355,7 @@ pub(crate) fn handle_actions(world: &mut World) {
     let playable = world
         .get_resource::<crate::simulation::SimulationResource>()
         .is_some_and(|s| s.state().playable_encounter().is_some());
+    let tray_available = world.contains_resource::<crate::command_tray::CommandTray>();
     let independent = actions
         .iter()
         .any(|action| matches!(action, HudAction::Details(HudDetails::Assignment)));
@@ -1373,6 +1413,12 @@ pub(crate) fn handle_actions(world: &mut World) {
                     hud.browser_pane = true;
                     hud.dock_open = true;
                 }
+                HudAction::Details(HudDetails::Assignment) if tray_available => {
+                    hud.menu_open = false;
+                    if hud.details == HudDetails::Assignment {
+                        hud.browser_pane = true;
+                    }
+                }
                 HudAction::Details(d) => {
                     hud.open_details(d);
                     hud.menu_open = false;
@@ -1399,7 +1445,9 @@ pub(crate) fn handle_actions(world: &mut World) {
         }
         (consume_escape, next_detail, toggle_supply, locate)
     };
-    if independent && world.resource::<HudLayout>().details() == HudDetails::Assignment {
+    if independent && tray_available && !world.resource::<HudLayout>().draft {
+        crate::command_tray::toggle(world, None);
+    } else if independent && world.resource::<HudLayout>().details() == HudDetails::Assignment {
         crate::personnel_ui::open_independent(world);
     }
     if locate {

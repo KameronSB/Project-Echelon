@@ -5,6 +5,7 @@ mod clock;
 mod combat;
 mod command_cards;
 mod command_lines;
+mod command_tray;
 mod control_presentation;
 mod counter_access;
 mod counter_style;
@@ -107,6 +108,7 @@ fn main() {
             command_lines::CommandLinesPlugin,
         ))
         .add_plugins(command_cards::CorpsCommandCardsPlugin)
+        .add_plugins(command_tray::CommandTrayPlugin)
         .add_plugins(relocation::RelocationPlugin)
         .add_plugins(battle_groups::BattleGroupsPlugin)
         .add_plugins(counter_style::CounterStylePlugin)

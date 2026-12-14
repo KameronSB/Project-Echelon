@@ -72,8 +72,9 @@ fn commander_shelf_shows_live_roots_and_effective_path_without_counting_hqs() {
     let corps = corps[0];
     selection.select(corps);
     cache.refresh(&sim, &selection, default());
-    assert_eq!(cache.level[0], corps);
-    let subordinate = cache.level[1];
+    assert_eq!(cache.level, [corps, army]);
+    assert_eq!(cache.reports, Some(corps));
+    let subordinate = cache.tree.branches[&corps].children[0];
     assert_eq!(cache.tree.path(subordinate), [army, corps, subordinate]);
     assert_eq!(
         sim.state()
@@ -96,6 +97,123 @@ fn commander_shelf_shows_live_roots_and_effective_path_without_counting_hqs() {
     assert!(!cache.tree.branches.contains_key(&army));
     assert!(cache.level.is_empty());
     assert_eq!(sim.state(), &baseline);
+}
+
+#[test]
+fn shelf_army_group_expands_horizontally_from_a_validated_command_container() {
+    let (sim, army, corps) = fixture();
+    let mut state = sim.state().clone();
+    let group = FormationId::new(90_000);
+    let mut definition = state.oob().definition().clone();
+    definition.formations.push(
+        ech_sim::FormationRecord::new(
+            group,
+            FormationKind::ArmyGroup,
+            FactionId::SideA,
+            "A Army Group",
+            None,
+            9_000,
+            None,
+            None,
+            true,
+        )
+        .with_capabilities(ech_sim::FormationCapabilities::COMMAND_CONTAINER)
+        .with_command_host(FormationId::new(110)),
+    );
+    definition
+        .operational_assignments
+        .push(ech_sim::OperationalAssignment {
+            assignment_id: 90_000,
+            assignee: army,
+            operational_parent: group,
+            effective_tick: ech_sim::SimTick::ZERO,
+            expiry_tick: None,
+            sequence: 90_000,
+        });
+    state.install_order_of_battle(definition).unwrap();
+    let mut app = build_app(SimulationResource::new(state.clone()));
+    let entity = card_entity(app.world_mut(), group).unwrap();
+    assert_eq!(
+        app.world().get::<Node>(entity).unwrap().height,
+        px(CARD_HEIGHT)
+    );
+    assert!(
+        app.world_mut()
+            .query::<&Text>()
+            .iter(app.world())
+            .any(|t| t.0 == "XXXXX")
+    );
+    gesture(&mut app, Action::Select(group), true);
+    let cache = app.world().resource::<CorpsCommandCardCache>();
+    assert_eq!(cache.level, [group, army]);
+    assert_eq!(cache.tree.path(corps[0]), [group, army, corps[0]]);
+    assert_eq!(cache.tree.branches[&group].present(&state).len(), 34);
+    let mut selection = FormationSelection::default();
+    let division = FormationId::new(140);
+    selection.select(division);
+    let mut cache = app.world_mut().resource_mut::<CorpsCommandCardCache>();
+    cache.show(None, &selection);
+    assert!(cache.level.contains(&army));
+    cache.expand_for_drag(army, &selection);
+    assert!(corps.iter().all(|id| cache.level.contains(id)));
+    assert_eq!(selection.selected(), Some(division));
+    assert_eq!(app.world().resource::<SimulationResource>().state(), &state);
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+}
+
+#[test]
+fn shelf_only_high_commands_have_scaled_portraits() {
+    for (kind, size) in [
+        (FormationKind::ArmyGroup, 54.),
+        (FormationKind::Army, 40.),
+        (FormationKind::ArmyCorps, 32.),
+    ] {
+        assert_eq!(Face::for_kind(kind).portrait, Some(size));
+    }
+    for kind in [
+        FormationKind::Division,
+        FormationKind::Brigade,
+        FormationKind::Regiment,
+        FormationKind::BattalionFormation,
+        FormationKind::AdHocGroup,
+        FormationKind::Force,
+    ] {
+        let face = Face::for_kind(kind);
+        assert_eq!(face.portrait, None);
+        assert!(face.height < Face::for_kind(FormationKind::ArmyCorps).height);
+    }
+    let (sim, army, division) = partial_army();
+    let mut app = build_app(sim);
+    app.world_mut()
+        .resource_mut::<FormationSelection>()
+        .select(division);
+    app.update();
+    let source = card_entity(app.world_mut(), division).unwrap();
+    let target = card_entity(app.world_mut(), army).unwrap();
+    assert!(
+        app.world()
+            .get::<CardLabel>(source)
+            .unwrap()
+            .command
+            .is_none()
+    );
+    let army_widgets = app
+        .world()
+        .get::<CardLabel>(target)
+        .unwrap()
+        .command
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        app.world().get::<Text>(army_widgets.policy).unwrap().0,
+        "Manual"
+    );
+    assert!(
+        app.world_mut()
+            .query::<&Action>()
+            .iter(app.world())
+            .any(|&a| a == Action::Reports(division))
+    );
 }
 
 #[test]
@@ -519,12 +637,13 @@ fn shelf_meters_and_commander_are_derived_from_live_effective_members() {
         app.world().get::<Text>(card.count).unwrap().0,
         "2 sub  ·  34 Bn"
     );
-    for (label, track) in [card.strength, card.organisation] {
+    let command = card.command.as_ref().unwrap();
+    for (label, track) in [command.strength, command.organisation] {
         assert!(app.world().get::<Text>(label).unwrap().contains("100%"));
         assert_eq!(app.world().get::<Node>(track).unwrap().width, percent(100.));
     }
     assert_eq!(
-        app.world().get::<Text>(card.commander).unwrap().0,
+        app.world().get::<Text>(command.commander).unwrap().0,
         "Unnamed command"
     );
     for _ in 0..4 {

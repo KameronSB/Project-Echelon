@@ -22,6 +22,8 @@ mod frontline;
 mod handoff;
 #[path = "reinforcement_probe/intelligence.rs"]
 mod intelligence;
+#[path = "interface_probe.rs"]
+mod interface;
 #[cfg(test)]
 #[path = "reinforcement_tests.rs"]
 mod tests;
@@ -58,7 +60,9 @@ struct Gesture {
 }
 
 pub(super) fn install(app: &mut App) {
-    let Some(path) = std::env::var_os("ECH_REINFORCEMENT_CAPTURE") else {
+    let Some(path) = std::env::var_os("ECH_REINFORCEMENT_CAPTURE")
+        .or_else(|| std::env::var_os("ECH_INTERFACE_CAPTURE"))
+    else {
         return;
     };
     assert!(
@@ -101,8 +105,12 @@ pub(super) fn install(app: &mut App) {
             .after(bevy::input::InputSystems)
             .before(bevy::ui::UiSystems::Focus)
             .before(crate::ui_theme::route_ui_input),
-    )
-    .add_systems(Last, advance_route);
+    );
+    if std::env::var_os("ECH_INTERFACE_CAPTURE").is_some() {
+        app.add_systems(Last, interface::advance);
+    } else {
+        app.add_systems(Last, advance_route);
+    }
 }
 
 fn inject(
@@ -151,6 +159,13 @@ fn inject(
         keys.release(KeyCode::ControlLeft);
     }
     for mut window in &mut windows {
+        // Model an active window during injected gestures. The Windows runner
+        // can leave a newly created window behind another foreground process.
+        // This modifies only Bevy input in opt-in capture sessions.
+        if point.is_some() && !window.focused {
+            eprintln!("Injecting WindowFocused for the native probe");
+            window.bypass_change_detection().focused = true;
+        }
         window
             .bypass_change_detection()
             .set_physical_cursor_position(point.map(|p| p.as_dvec2()));
@@ -176,6 +191,15 @@ fn centre(world: &mut World, entity: Entity) -> Vec2 {
 
 fn click(world: &mut World, entity: Entity, button: MouseButton, ctrl: bool) {
     let start = centre(world, entity);
+    click_at(world, start, button, ctrl);
+}
+
+fn click_tray(world: &mut World, logical: Vec2, ctrl: bool) {
+    let point = physical_point(world, logical);
+    click_at(world, point, MouseButton::Left, ctrl);
+}
+
+fn click_at(world: &mut World, start: Vec2, button: MouseButton, ctrl: bool) {
     world.resource_mut::<Run>().gesture = Some(Gesture {
         start,
         end: start,
@@ -234,6 +258,14 @@ fn reveal(world: &mut World, entity: Entity, panel: HudPanel) -> bool {
 }
 
 fn select_row(world: &mut World, id: FormationId, ctrl: bool) -> bool {
+    // The alert first opens the upward roster. Keep exercising the original
+    // Organisation workflow through its visible Manage control.
+    if crate::command_tray::probe_open(world) == Some(None) {
+        let point = crate::command_tray::probe_manage(world).expect("tray Manage button");
+        click_tray(world, point, false);
+        return false;
+    }
+    assert!(world.resource::<HudLayout>().visible(HudPanel::Assignment));
     let row = personnel_ui::independent_row_entity(world, id)
         .unwrap_or_else(|| panic!("missing independent {id:?}"));
     if !reveal(world, row, HudPanel::Assignment) {

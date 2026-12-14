@@ -18,6 +18,58 @@ struct Probe {
     digest: Option<String>,
 }
 
+#[derive(Resource, Default)]
+struct PointerClick {
+    press: Option<Vec2>,
+    release: Option<Vec2>,
+}
+
+fn inject_click(
+    mut click: ResMut<PointerClick>,
+    mut windows: Query<&mut Window>,
+    mut mouse: ResMut<ButtonInput<MouseButton>>,
+) {
+    let press = click.press.take();
+    let release = click.release.take();
+    click.release = press;
+    for mut window in &mut windows {
+        window
+            .bypass_change_detection()
+            .set_physical_cursor_position(press.or(release).map(|p| p.as_dvec2()));
+    }
+    mouse.clear();
+    if press.is_some() {
+        mouse.press(MouseButton::Left);
+    } else if release.is_some() {
+        mouse.release(MouseButton::Left);
+    }
+}
+
+fn physical_point(world: &mut World, logical: Vec2) -> Vec2 {
+    let window = world.query::<&Window>().single(world).unwrap();
+    logical * world.resource::<UiScale>().0 * window.scale_factor()
+}
+
+fn click(world: &mut World, button: Entity) {
+    assert!(crate::hud_probe::rendered_entity(world, button));
+    let point = world.get::<UiGlobalTransform>(button).unwrap().translation;
+    world.resource_mut::<PointerClick>().press = Some(point);
+}
+
+fn click_independents(world: &mut World) {
+    let notification = button(
+        world,
+        StrategicControl::Notification(NotificationKind::IndependentCommands),
+    );
+    click(world, notification);
+}
+
+fn manage_independents(world: &mut World) {
+    assert_eq!(crate::command_tray::probe_open(world), Some(None));
+    let point = crate::command_tray::probe_manage(world).expect("tray Manage button");
+    world.resource_mut::<PointerClick>().press = Some(physical_point(world, point));
+}
+
 pub(super) fn install(app: &mut App) {
     room::install(app);
     reinforcement::install(app);
@@ -44,10 +96,12 @@ pub(super) fn install(app: &mut App) {
         hover: None,
         digest: None,
     })
+    .init_resource::<PointerClick>()
     .insert_resource(bevy::winit::WinitSettings::continuous())
     .add_systems(
         PreUpdate,
-        commands::drag_input
+        (inject_click, commands::drag_input)
+            .chain()
             .after(bevy::input::InputSystems)
             .before(bevy::ui::UiSystems::Focus)
             .before(crate::ui_theme::route_ui_input),
@@ -186,11 +240,11 @@ fn advance(world: &mut World) {
         4 => {
             assert!(world.resource::<HudLayout>().visible(HudPanel::Personnel));
             capture(world, "04-personnel");
-            open(world, notification);
+            click_independents(world);
         }
         5 => {
-            assert!(world.resource::<HudLayout>().visible(HudPanel::Assignment));
             capture(world, "05-independent");
+            manage_independents(world);
         }
         6 if !commands::advance(world) => return,
         6 => {
@@ -226,9 +280,10 @@ fn advance(world: &mut World) {
                     .count,
                 5
             );
-            open(world, notification);
+            click_independents(world);
         }
         9 => {
+            assert_eq!(crate::command_tray::probe_open(world), Some(None));
             capture(world, "06-country-b");
             let baseline = digest(world);
             world.resource_mut::<Probe>().digest = Some(baseline);
