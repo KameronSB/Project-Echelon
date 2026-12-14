@@ -294,6 +294,7 @@ fn subject(command: &C, state: &ech_sim::GameState) -> String {
             format!("Independence of {}", name(*formation))
         }
         C::ApplyBattleGroup { .. } => "Battle group change".into(),
+        C::SetSupplyFactories { assigned, .. } => format!("Supply factories: {assigned}"),
         C::ConvertPersonnel { .. } => "Personnel conversion".into(),
         C::SetAutomaticPersonnelConversion { .. } => "Automatic personnel conversion".into(),
         C::SetUnitReplacementsEnabled { unit_id, .. } => format!("Replacements for unit {unit_id}"),
@@ -329,6 +330,14 @@ fn rejection_reason(result: &R, state: &ech_sim::GameState) -> Option<String> {
     use ech_sim::*;
     Some(match result {
         R::EncounterFinished => "mission has ended".into(),
+        R::SupplyFactories(AllocationResult::Applied(_)) => return None,
+        R::SupplyFactories(AllocationResult::CountryRequired) => {
+            "country authority required".into()
+        }
+        R::SupplyFactories(AllocationResult::Unavailable) => "production unavailable".into(),
+        R::SupplyFactories(AllocationResult::AboveCapacity) => {
+            "insufficient military factories".into()
+        }
         R::Intelligence(IntelligenceResult::Rejected(reason)) => reason.to_string(),
         R::Intelligence(_) => return None,
         R::UnknownUnit(_) => "unknown unit".into(),

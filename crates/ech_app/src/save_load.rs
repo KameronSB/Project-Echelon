@@ -2433,7 +2433,17 @@ mod tests {
         for _ in 0..5 {
             game.advance_one_tick();
         }
-        assert!(game.state().country(country).unwrap().national_supply < opening_supply);
+        let ledger = game.state().country(country).unwrap();
+        let output = game
+            .state()
+            .production_report(country)
+            .unwrap()
+            .total_produced;
+        assert!(output > 0 && ledger.delivered_supply() > 0);
+        assert_eq!(
+            ledger.national_supply + ledger.delivered_supply(),
+            opening_supply + output
+        );
         let assets = session::asset_directory(choice).unwrap();
         let mut metadata = SaveMetadata {
             name: "Free Play continuation".into(),

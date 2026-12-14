@@ -168,7 +168,7 @@ mod tests {
         );
         let valid = encode_save(&metadata(&state), &snapshot).unwrap();
         let mut bytes = valid.clone();
-        let unsupported = crate::INTELLIGENCE_SAVE_FORMAT_VERSION + 1;
+        let unsupported = crate::PRODUCTION_SAVE_FORMAT_VERSION + 1;
         bytes[8..12].copy_from_slice(&unsupported.to_le_bytes());
         assert!(matches!(
             decode_save(&bytes),
@@ -1530,6 +1530,7 @@ impl GameState {
         Self {
             countries: Default::default(),
             handoffs: self.handoffs.clone(),
+            production: self.production.clone(),
             intelligence: self.intelligence.clone(),
             intelligence_work: Default::default(),
             personnel: Default::default(),

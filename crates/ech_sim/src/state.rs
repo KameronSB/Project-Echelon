@@ -566,6 +566,8 @@ pub struct GameState {
     #[serde(skip)]
     pub(crate) handoffs: crate::handoff::Handoffs,
     #[serde(skip)]
+    pub(crate) production: crate::production::Production,
+    #[serde(skip)]
     pub(crate) intelligence: intelligence::Intelligence,
     #[serde(skip)]
     intelligence_work: NonAuthoritative<intelligence::Counters>,
@@ -768,6 +770,7 @@ impl GameState {
         Self {
             countries: Default::default(),
             handoffs: Default::default(),
+            production: Default::default(),
             intelligence: Default::default(),
             intelligence_work: Default::default(),
             command_personnel: Default::default(),
@@ -1137,6 +1140,7 @@ impl GameState {
                 changed_units: Vec::new(),
             };
         }
+        let previous_tick = self.clock.elapsed();
         self.clock.advance();
         let battle_group_changes = self.process_battle_groups();
         let commander_changes = self.process_encounter_commander();
@@ -1167,6 +1171,9 @@ impl GameState {
         }
         for unit_id in changed_units.iter().copied() {
             self.refresh_recovery_candidate(unit_id);
+        }
+        if self.clock.elapsed() != previous_tick {
+            self.produce_supply();
         }
         changed_units.extend(self.process_supply());
         changed_units.extend(self.process_personnel_replacements());
@@ -1903,6 +1910,9 @@ impl GameState {
             ));
         }
         match command {
+            GameCommand::SetSupplyFactories { assigned, .. } => {
+                CommandResult::SupplyFactories(self.allocate_supply(actor, *assigned))
+            }
             GameCommand::SetCommanderPolicy {
                 issuing_faction,
                 formation,

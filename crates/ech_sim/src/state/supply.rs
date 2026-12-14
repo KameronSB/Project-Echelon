@@ -134,6 +134,7 @@ impl GameState {
         };
         let (attack_basis_points, recovery_basis_points) = self.supply.modifiers(unit);
         Some(UnitSupplyStatus {
+            last_demand: stock.last_demand,
             stock: stock.stock,
             capacity: config.capacity(unit.role()),
             demand_per_cycle: self.supply_demand(unit),
@@ -507,7 +508,7 @@ impl GameState {
                     if budget == 0 {
                         continue;
                     }
-                    (budget, Some(country))
+                    (budget, Some((owner, country)))
                 } else {
                     (source.output_per_cycle, None)
                 };
@@ -524,11 +525,14 @@ impl GameState {
                         delivered += u64::from(credit);
                     }
                 }
-                if let Some(country) = funding {
+                if let Some((owner, country)) = funding {
                     // Budgets across all of this country's sources were capped
                     // together. Only stock actually credited is charged.
                     country.national_supply -= delivered;
                     country.delivered_supply += delivered;
+                    if let Some(industry) = self.production.get_mut(&owner) {
+                        industry.record_delivery(self.clock.elapsed().value(), delivered);
+                    }
                 }
                 self.supply.cache.work.delivered += delivered;
             }

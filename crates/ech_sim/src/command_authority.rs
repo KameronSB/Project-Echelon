@@ -39,7 +39,10 @@ impl GameCommand {
     /// Tactical side asserted by a resource command, for routing and validation.
     fn personnel_side(&self) -> Option<FactionId> {
         match self {
-            Self::ConvertPersonnel {
+            Self::SetSupplyFactories {
+                issuing_faction, ..
+            }
+            | Self::ConvertPersonnel {
                 issuing_faction, ..
             }
             | Self::SetAutomaticPersonnelConversion {
@@ -193,6 +196,7 @@ impl GameState {
         use GameCommand::*;
         let owns = |id| self.unit(id).is_some_and(|unit| unit.faction() == faction);
         match command {
+            GameCommand::SetSupplyFactories { .. } => false,
             GameCommand::ConvertPersonnel {
                 issuing_faction, ..
             }

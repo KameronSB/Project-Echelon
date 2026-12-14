@@ -25,6 +25,17 @@ pub fn build_northern_italy_free_play(
     map: MicroHexMap,
     crossings: RiverCrossings,
 ) -> Result<GameState, String> {
+    let mut state = build_legacy_free_play(map, crossings)?;
+    state.initialise_production(crate::FREE_PLAY_SUPPLY_RATE);
+    Ok(state)
+}
+
+/// Pre-production fixture for historical envelope and digest regressions.
+#[doc(hidden)]
+pub fn build_legacy_free_play(
+    map: MicroHexMap,
+    crossings: RiverCrossings,
+) -> Result<GameState, String> {
     if crossings.rules() != Some(RiverCrossingRules::v1()) {
         return Err("Northern Italy Free Play requires canonical V3 river crossing rules".into());
     }
@@ -92,7 +103,32 @@ mod tests {
             game.units()
                 .all(|u| game.unit_country(u.id()) == game.unique_country_for_faction(u.faction()))
         );
-        game.advance_ticks(3);
+        let allocate = |assigned| GameCommand::SetSupplyFactories {
+            issuing_faction: side,
+            assigned,
+        };
+        let other = game.unique_country_for_faction(FactionId::SideB).unwrap();
+        let original = game.clone();
+        assert!(game.apply_country_command(other, &allocate(1)).is_err());
+        assert_eq!(
+            game.apply_command(&allocate(1)),
+            CommandResult::SupplyFactories(AllocationResult::CountryRequired)
+        );
+        assert_eq!(
+            game.apply_country_command(country, &allocate(5)).unwrap(),
+            CommandResult::SupplyFactories(AllocationResult::AboveCapacity)
+        );
+        assert!(game == original);
+        for count in [1, 0, 0] {
+            assert_eq!(
+                game.apply_country_command(country, &allocate(count))
+                    .unwrap(),
+                CommandResult::SupplyFactories(AllocationResult::Applied(count))
+            );
+            game.advance_one_tick();
+        }
+        assert_eq!(game.production_report(country).unwrap().total_produced, 6);
+        assert_eq!(game.production_report(other).unwrap().total_produced, 75);
         let meta = SaveMetadata {
             name: "Free Play".into(),
             scenario: FREE_PLAY_SCENARIO_ID.into(),
@@ -104,13 +140,20 @@ mod tests {
         let bytes = encode_save(&meta, &FrozenSimulation::capture(&game).unwrap()).unwrap();
         assert_eq!(
             u32::from_le_bytes(bytes[8..12].try_into().unwrap()),
-            COUNTRY_SAVE_FORMAT_VERSION
+            PRODUCTION_SAVE_FORMAT_VERSION
         );
         let (saved_meta, snapshot) = decode_save(&bytes).unwrap();
         assert_eq!(saved_meta, meta);
         let mut restored = snapshot
             .restore_with_supply_environment(map, crossings, free_play_supply_config())
             .unwrap();
+        for state in [&mut game, &mut restored] {
+            assert_eq!(state.production_report(country).unwrap().unassigned(), 4);
+            state.apply_country_command(country, &allocate(3)).unwrap();
+            state.advance_one_tick();
+            // One quarter point from tick one plus 18.75 on tick four.
+            assert_eq!(state.production_report(country).unwrap().total_produced, 25);
+        }
         for _ in 0..9 {
             assert_eq!(
                 game.advance_one_tick_detailed(),
@@ -124,7 +167,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires the Northern Italy V3 package"]
-    fn free_play_v3_opening_roster_has_three_days_of_connected_peacetime_supply() {
+    fn free_play_v3_opening_roster_has_thirty_days_of_connected_peacetime_supply() {
         let directory = std::env::var_os("ECH_V3_ASSET_DIR").map_or_else(
             || {
                 std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -153,7 +196,21 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let positions = roster(&game);
-        game.advance_ticks(3 * 96);
+        let config = free_play_supply_config();
+        assert_eq!(config.cycle_ticks, 4);
+        let daily = |idle, moving, engaged, hq, active| {
+            24u32
+                * (idle * config.stationary_demand
+                    + moving * config.moving_demand
+                    + engaged * config.engaged_demand
+                    + hq * config.headquarters_demand
+                    + active * config.headquarters_active_demand)
+        };
+        assert_eq!(daily(34u32, 0u32, 0u32, 5u32, 0u32), 1752);
+        assert_eq!(daily(0, 34, 0, 0, 5), 3504);
+        assert_eq!(daily(10, 12, 12, 3, 2), 4104);
+        assert_eq!(daily(0, 0, 34, 0, 5), 6768);
+        game.advance_ticks(30 * 96);
         assert_eq!(roster(&game), positions);
         assert_eq!(game.supply_work_diagnostics().budget_limited_sources, 0);
         for (side, country) in [(FactionId::SideA, country_a), (FactionId::SideB, country_b)] {
@@ -178,8 +235,18 @@ mod tests {
                 demand += supply.demand_per_cycle;
             }
             assert_eq!((battalions, hqs, demand), (34, 5, 73));
+            let report = game.production_report(country).unwrap();
+            assert_eq!(report.total_produced, 72_000);
+            assert_eq!(
+                report.recent,
+                SupplyFlow {
+                    produced: 2400,
+                    delivered: 1752
+                }
+            );
+            assert_eq!(game.country(country).unwrap().delivered_supply(), 52_560);
             let national = game.country(country).unwrap();
-            assert_eq!(national.national_supply, 32000 - 3 * 24 * 73);
+            assert_eq!(national.national_supply, 32000 + 30 * (2400 - 24 * 73));
             assert_eq!(
                 (national.civilian_factories, national.military_factories),
                 (6, 4)

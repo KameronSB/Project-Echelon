@@ -5,7 +5,7 @@ use OffensiveExecutionPhase as Phase;
 use ech_sim::*;
 const SIDE: FactionId = FactionId::SideA;
 
-fn load_free_play_v3() -> (GameState, RiverCrossings) {
+fn load_free_play_v3(legacy: bool) -> (GameState, RiverCrossings) {
     let dir = std::env::var_os("ECH_V3_ASSET_DIR").map_or_else(
         || {
             std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -16,14 +16,19 @@ fn load_free_play_v3() -> (GameState, RiverCrossings) {
     let data = ech_core::imported_map::ImportedMap::load(&dir).unwrap();
     let rivers =
         RiverCrossings::from_imported(&data.rivers, &data.map, RiverCrossingRules::v1()).unwrap();
-    (
-        build_northern_italy_free_play(data.map, rivers.clone()).unwrap(),
-        rivers,
-    )
+    let build = if legacy {
+        build_legacy_free_play
+    } else {
+        build_northern_italy_free_play
+    };
+    (build(data.map, rivers.clone()).unwrap(), rivers)
 }
 
 fn demo() -> (GameState, RiverCrossings, IntelligenceDemo) {
-    let (mut game, rivers) = load_free_play_v3();
+    fixture(false)
+}
+fn fixture(legacy: bool) -> (GameState, RiverCrossings, IntelligenceDemo) {
+    let (mut game, rivers) = load_free_play_v3(legacy);
     let ids = prepare_intelligence_demo(&mut game).unwrap();
     (game, rivers, ids)
 }
@@ -110,7 +115,7 @@ fn round_trip(game: &GameState, rivers: &RiverCrossings, version: u32) -> GameSt
 #[test]
 #[ignore = "requires Northern Italy V3"]
 fn intelligence_manual_matches_pre_feature_digest_and_legacy_envelope() {
-    let (mut game, rivers, ids) = demo();
+    let (mut game, rivers, ids) = fixture(true);
     let base = game.clone();
     configure(&mut game, ids.assisted, CommanderPolicy::default());
     assert!(game == base);
@@ -194,7 +199,7 @@ fn intelligence_real_approval_delegation_reserve_and_continuation() {
             .committed
             .is_empty()
     );
-    let mut game = round_trip(&game, &rivers, INTELLIGENCE_SAVE_FORMAT_VERSION);
+    let mut game = round_trip(&game, &rivers, PRODUCTION_SAVE_FORMAT_VERSION);
     game.advance_ticks(4);
     let proposal = game.commander_decision(ids.corps).unwrap();
     assert_eq!(
@@ -214,7 +219,7 @@ fn intelligence_real_approval_delegation_reserve_and_continuation() {
         game.commander_requests(ids.corps).next().unwrap().status,
         RequestStatus::Resolved
     );
-    let mut restored = round_trip(&game, &rivers, INTELLIGENCE_SAVE_FORMAT_VERSION);
+    let mut restored = round_trip(&game, &rivers, PRODUCTION_SAVE_FORMAT_VERSION);
     for _ in 0..1200 {
         assert_eq!(
             game.advance_one_tick_detailed(),
@@ -232,7 +237,7 @@ fn intelligence_real_approval_delegation_reserve_and_continuation() {
         }
     }
     assert!(game == restored);
-    round_trip(&game, &rivers, INTELLIGENCE_SAVE_FORMAT_VERSION);
+    round_trip(&game, &rivers, PRODUCTION_SAVE_FORMAT_VERSION);
 }
 
 #[test]
@@ -430,6 +435,20 @@ fn intelligence_delegated_support_is_not_repeated_for_a_persistent_gap() {
 #[ignore = "requires Northern Italy V3"]
 fn intelligence_retains_observed_supply_depletion_without_spending_or_issuing_orders() {
     let (mut game, _, _) = demo();
+    for side in [FactionId::SideA, FactionId::SideB] {
+        let actor = game.unique_country_for_faction(side).unwrap();
+        assert_eq!(
+            game.apply_country_command(
+                actor,
+                &GameCommand::SetSupplyFactories {
+                    issuing_faction: side,
+                    assigned: 0
+                }
+            )
+            .unwrap(),
+            CommandResult::SupplyFactories(AllocationResult::Applied(0))
+        );
+    }
     let division = FormationId::new(130);
     configure(&mut game, division, CommanderPolicy::assisted());
     game.advance_ticks(8);
@@ -470,4 +489,60 @@ fn intelligence_retains_observed_supply_depletion_without_spending_or_issuing_or
         "{last:?}"
     );
     assert_eq!(game.intelligence_diagnostics().submissions, 0);
+}
+
+#[test]
+#[ignore = "requires Northern Italy V3"]
+fn intelligence_legacy_v9_preserves_inactive_factories() {
+    let (mut game, rivers, ids) = fixture(true);
+    configure(&mut game, ids.assisted, CommanderPolicy::assisted());
+    game.advance_ticks(8);
+    let mut restored = round_trip(&game, &rivers, INTELLIGENCE_SAVE_FORMAT_VERSION);
+    let owner = game.unique_country_for_faction(SIDE).unwrap();
+    assert!(restored.production_report(owner).is_none());
+    let start = restored.country(owner).unwrap().national_supply;
+    restored.advance_ticks(96);
+    game.advance_ticks(96);
+    assert!(restored == game);
+    assert!(restored.country(owner).unwrap().national_supply < start);
+}
+
+#[test]
+#[ignore = "requires Northern Italy V3"]
+fn legacy_v8_handoff_keeps_original_supply_rules() {
+    let (mut game, rivers) = load_free_play_v3(true);
+    let owner = game.unique_country_for_faction(SIDE).unwrap();
+    let CommandResult::ArmyFormation(ArmyFormationResult::Created { corps, .. }) = issue(
+        &mut game,
+        GameCommand::FormArmy {
+            issuing_faction: SIDE,
+            subordinate_formations: [130, 140].map(FormationId::new).to_vec(),
+        },
+    ) else {
+        panic!("legacy Army")
+    };
+    let division = FormationId::new(110);
+    let target = *corps.first().unwrap();
+    let order = game
+        .preview_handoff(owner, &[division], HandoffAction::ReportTo(target))
+        .unwrap()
+        .command();
+    let CommandResult::Handoff(HandoffResult::Completed(ticket)) = issue(&mut game, order) else {
+        panic!("legacy transfer")
+    };
+    let mut restored = round_trip(&game, &rivers, HANDOFF_SAVE_FORMAT_VERSION);
+    assert!(restored.production_report(owner).is_none());
+    assert_eq!(
+        restored.handoff(ticket).unwrap().status,
+        HandoffStatus::Completed
+    );
+    assert_eq!(restored.pending_handoffs().count(), 0);
+    game.advance_ticks(96);
+    restored.advance_ticks(96);
+    assert!(game == restored);
+    assert_eq!(
+        restored.country(owner).unwrap().national_supply
+            + restored.country(owner).unwrap().delivered_supply(),
+        32_000
+    );
 }

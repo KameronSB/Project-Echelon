@@ -24,6 +24,8 @@ mod command_authority;
 pub use command_authority::*;
 mod contact;
 mod control;
+mod production;
+pub use production::*;
 mod countries;
 pub use countries::*;
 mod defensive;

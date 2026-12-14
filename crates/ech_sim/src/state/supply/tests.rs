@@ -1227,3 +1227,51 @@ fn supply_off_has_no_timer_no_fields_no_supply_unit_iteration() {
     );
     assert!(state.unit_supply_status(UnitId::new(1)).is_none());
 }
+
+#[test]
+fn production_respects_isolation_and_credits_before_rationing() {
+    let a = CountryId::legacy(FactionId::SideA);
+    let mut state = country_supply_line(0, true);
+    state.initialise_production(crate::FREE_PLAY_SUPPLY_RATE);
+    state.advance_ticks(4);
+    let report = state.production_report(a).unwrap();
+    assert_eq!((report.total_produced, report.recent.delivered), (50, 4));
+    assert_eq!(state.country(a).unwrap().national_supply, 46);
+    for q in [-3, 0] {
+        state
+            .set_control(
+                coordinate(q, 0),
+                TerritorialControl::Controlled(FactionId::SideB),
+            )
+            .unwrap();
+    }
+    state.advance_ticks(96);
+    let isolated = state.unit_supply_status(UnitId::new(1)).unwrap();
+    assert_eq!((isolated.last_refill, isolated.stock), (0, 72));
+    assert_eq!(state.country(a).unwrap().national_supply, 1246);
+    assert_eq!(state.production_report(a).unwrap().recent.delivered, 0);
+    state.validate_countries().unwrap();
+
+    let mut scarce = country_supply_line(0, true);
+    scarce.initialise_production(24);
+    scarce.advance_ticks(4);
+    assert_eq!(scarce.country(a).unwrap().national_supply, 0);
+    assert_eq!(
+        scarce.production_report(a).unwrap().recent,
+        crate::SupplyFlow {
+            produced: 2,
+            delivered: 2
+        }
+    );
+}
+
+#[test]
+fn production_saturates_lifetime_funding_without_wrapping() {
+    let mut state = country_supply_line(u64::MAX - 1, true);
+    state.initialise_production(crate::FREE_PLAY_SUPPLY_RATE);
+    state.advance_ticks(8);
+    let a = CountryId::legacy(FactionId::SideA);
+    assert_eq!(state.production_report(a).unwrap().total_produced, 1);
+    assert_eq!(state.country(a).unwrap().national_supply, u64::MAX - 8);
+    state.validate_countries().unwrap();
+}

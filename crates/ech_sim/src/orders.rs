@@ -261,6 +261,11 @@ pub enum GameCommand {
         decision: u64,
         approve: bool,
     },
+    /// Set an absolute allocation for the authenticated country.
+    SetSupplyFactories {
+        issuing_faction: FactionId,
+        assigned: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -399,6 +404,7 @@ pub enum CommandResult {
     CommandAssignment(crate::CommandAssignmentResult),
     Handoff(crate::HandoffResult),
     Intelligence(crate::IntelligenceResult),
+    SupplyFactories(crate::AllocationResult),
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]

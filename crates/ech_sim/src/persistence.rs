@@ -29,6 +29,8 @@ pub const COUNTRY_SAVE_FORMAT_VERSION: u32 = 7;
 pub const HANDOFF_SAVE_FORMAT_VERSION: u32 = 8;
 /// Optional controller authority, evidence and pending work. v1–8 imply Manual.
 pub const INTELLIGENCE_SAVE_FORMAT_VERSION: u32 = 9;
+/// Optional national production, including all handoff and intelligence authority.
+pub const PRODUCTION_SAVE_FORMAT_VERSION: u32 = 10;
 const MAGIC: &[u8; 8] = b"ECHSAVE1";
 const HEADER_BYTES: usize = 8 + 4 + 8 + 32;
 
@@ -166,6 +168,7 @@ impl FrozenSimulation {
                 &state.countries,
                 &state.handoffs,
                 &state.intelligence,
+                &state.production,
             ))
             .map_err(codec_error)?
             > MAX_SAVE_BYTES.saturating_sub(2048) as u64
@@ -482,7 +485,15 @@ impl FrozenSimulation {
 
     /// Deterministic authority-only encoding suitable for continuation evidence.
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, SaveError> {
-        if self.state.intelligence.present() {
+        if !self.state.production.is_empty() {
+            codec()
+                .serialize(&(
+                    self.handoff_bytes()?,
+                    &self.state.intelligence,
+                    &self.state.production,
+                ))
+                .map_err(codec_error)
+        } else if self.state.intelligence.present() {
             codec()
                 .serialize(&(
                     self,
@@ -600,7 +611,28 @@ pub fn encode_save(
     if metadata.map_fingerprint != snapshot.map_fingerprint {
         return Err(SaveError::MapMismatch);
     }
-    let (version, payload) = if snapshot.state.intelligence.present() {
+    let (version, payload) = if !snapshot.state.production.is_empty() {
+        (
+            PRODUCTION_SAVE_FORMAT_VERSION,
+            codec()
+                .serialize(&(
+                    (
+                        metadata,
+                        snapshot,
+                        &snapshot.river_binding,
+                        &snapshot.supply_binding,
+                        &snapshot.logistics_binding,
+                        &snapshot.battle_group_binding,
+                        &snapshot.personnel_binding,
+                        &snapshot.country_binding,
+                        &snapshot.state.handoffs,
+                    ),
+                    &snapshot.state.intelligence,
+                    &snapshot.state.production,
+                ))
+                .map_err(codec_error)?,
+        )
+    } else if snapshot.state.intelligence.present() {
         (
             INTELLIGENCE_SAVE_FORMAT_VERSION,
             codec()
@@ -754,6 +786,7 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
         COUNTRY_SAVE_FORMAT_VERSION,
         HANDOFF_SAVE_FORMAT_VERSION,
         INTELLIGENCE_SAVE_FORMAT_VERSION,
+        PRODUCTION_SAVE_FORMAT_VERSION,
     ]
     .contains(&version)
     {
@@ -773,9 +806,30 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
     }
     let (metadata, snapshot, canonical) = if matches!(
         version,
-        HANDOFF_SAVE_FORMAT_VERSION | INTELLIGENCE_SAVE_FORMAT_VERSION
+        HANDOFF_SAVE_FORMAT_VERSION
+            | INTELLIGENCE_SAVE_FORMAT_VERSION
+            | PRODUCTION_SAVE_FORMAT_VERSION
     ) {
-        let (decoded, intelligence, canonical) = if version == INTELLIGENCE_SAVE_FORMAT_VERSION {
+        let mut production = crate::production::Production::default();
+        let (decoded, intelligence, canonical) = if version == PRODUCTION_SAVE_FORMAT_VERSION {
+            let payload: (
+                HandoffSavePayload,
+                crate::state::intelligence::Intelligence,
+                crate::production::Production,
+            ) = codec().deserialize(payload).map_err(codec_error)?;
+            if payload.2.is_empty()
+                || payload.0.6.is_some()
+                || payload.0.7.is_none()
+                || payload.0.3.is_none()
+            {
+                return Err(SaveError::InvalidState(
+                    "invalid production envelope".into(),
+                ));
+            }
+            let canonical = codec().serialize(&payload).map_err(codec_error)?;
+            production = payload.2;
+            (payload.0, payload.1, canonical)
+        } else if version == INTELLIGENCE_SAVE_FORMAT_VERSION {
             let pair: (HandoffSavePayload, crate::state::intelligence::Intelligence) =
                 codec().deserialize(payload).map_err(codec_error)?;
             let canonical = codec().serialize(&pair).map_err(codec_error)?;
@@ -813,6 +867,7 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
         snapshot.personnel_binding = personnel;
         snapshot.country_binding = countries;
         snapshot.state.handoffs = handoffs;
+        snapshot.state.production = production;
         snapshot.state.intelligence = intelligence;
         (metadata, snapshot, canonical)
     } else if version == COUNTRY_SAVE_FORMAT_VERSION {

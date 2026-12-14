@@ -156,14 +156,25 @@ impl CountryRegistry {
         {
             return Err("incompatible country registry and session features".into());
         }
+        if !state.production.is_empty()
+            && (!self.national_supply || !state.production.keys().eq(self.entries.keys()))
+        {
+            return Err("invalid production country set".into());
+        }
         for (id, country) in &self.entries {
+            let industry = state.production.get(id);
+            let funds = country
+                .initial_supply
+                .checked_add(industry.map_or(0, |p| p.produced));
             if id.value() == 0
                 || !valid_label(&country.name, 80)
                 || !valid_label(&country.short_label, 16)
+                || funds.is_none()
+                || industry.is_some_and(|p| !p.valid(country, state.clock().elapsed().value()))
                 || country
                     .national_supply
                     .checked_add(country.delivered_supply)
-                    != Some(country.initial_supply)
+                    != funds
                 || (!self.national_supply && country.delivered_supply != 0)
             {
                 return Err(format!(

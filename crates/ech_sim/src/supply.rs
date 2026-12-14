@@ -213,6 +213,8 @@ pub struct UnitSupplyStock {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct UnitSupplyStatus {
+    /// Demand sampled during the last distribution, before local stock limits.
+    pub last_demand: u32,
     pub stock: u32,
     pub capacity: u32,
     pub demand_per_cycle: u32,
