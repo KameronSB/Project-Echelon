@@ -142,6 +142,16 @@ pub(crate) fn outline(selected: bool, hovered: bool) -> Color {
     }
 }
 
+/// Explicit physical or local selection keeps its gold edge. Counters shown
+/// through a command use that command's stripe, with the same selection ticks.
+pub(crate) fn selection_outline(selection: Option<&Option<Color>>, hovered: bool) -> Color {
+    match selection {
+        Some(Some(_)) if hovered => Color::WHITE,
+        Some(Some(accent)) => *accent,
+        _ => outline(selection.is_some(), hovered),
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum CounterSymbol {
     Infantry,

@@ -1857,13 +1857,18 @@ fn update_text(world: &mut World) {
     }
 }
 fn scroll_panels(
+    group: Option<Res<crate::battle_groups::BattleGroupUi>>,
     scroll: Res<AccumulatedMouseScroll>,
     windows: Query<&Window, With<PrimaryWindow>>,
     scale: Res<UiScale>,
     hud: Res<HudLayout>,
     mut roots: Query<(&HudPanel, &ComputedNode, &mut ScrollPosition)>,
 ) {
-    if scroll.delta.y == 0. {
+    if scroll.delta.y == 0.
+        || group
+            .as_deref()
+            .is_some_and(crate::battle_groups::BattleGroupUi::blocks_simulation)
+    {
         return;
     }
     let Ok(window) = windows.single() else {

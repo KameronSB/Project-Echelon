@@ -300,8 +300,7 @@ fn formation_order_prioritises_higher_commands_and_units_follow_once_per_selecti
     assert_eq!(probe_scroll(app.world()), scroll);
 }
 
-#[path = "../../../ech_sim/examples/support/personnel_fixture.rs"]
-mod personnel_fixture;
+use crate::personnel_ui::personnel_fixture;
 
 /// Same retained browser and deterministic mutations on both sides of the redesign.
 /// No renderer, combat or wall-clock driven simulation. Capacities are allocation
@@ -407,6 +406,49 @@ fn oob_retained_scale_measurement() {
             assert_eq!(widgets.iter(app.world()).count(), pool);
         }
     }
+}
+
+#[test]
+fn depleted_battalion_stays_in_readiness_and_units_but_not_effective_command_counts() {
+    let mut state = SimulationResource::provisional().state().clone();
+    state
+        .enable_personnel(ech_sim::PersonnelConfig::v1(
+            [ech_sim::PersonnelPools::new(2000, 1000, 200, 100); 2],
+            ech_sim::SupplyOffReplacementPolicy::FriendlyTerritory,
+        ))
+        .unwrap();
+    let catalog = Catalog::build(&state, crate::combat::CombatVisibilityPolicy::default());
+    let division = Key::Formation(FormationId::new(110));
+    let unit = UnitId::new(1001);
+    let leaf = catalog.unit_keys[&unit];
+    let roster = state.manoeuvre_roster_revision();
+    let original = state.effective_operational_manoeuvre_battalion_ids(FormationId::new(110));
+    assert_eq!(original.len(), 9);
+    assert_eq!(
+        model::summarize(&state, &catalog, [division])[&division].battalions,
+        9
+    );
+    state
+        .set_initial_unit_personnel(unit, ech_sim::PersonnelCounts::new(0, 0, 0))
+        .unwrap();
+    assert!(state.manoeuvre_roster_revision() > roster);
+    let facts = model::summarize(&state, &catalog, [division, leaf]);
+    assert_eq!(facts[&division].battalions, 8);
+    assert_eq!(facts[&leaf].battalions, 0);
+    assert_eq!(
+        facts[&division].readiness,
+        crate::readiness::derive_readiness(&state, original)
+    );
+    assert!(facts[&division].personnel && facts[&leaf].personnel);
+    let rows = model::browse(
+        &catalog,
+        &facts,
+        &OobPanelState {
+            view: View::Units,
+            ..default()
+        },
+    );
+    assert_eq!(rows.iter().filter(|row| row.key == leaf).count(), 1);
 }
 
 #[test]

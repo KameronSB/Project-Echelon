@@ -3,12 +3,21 @@
 use super::*;
 use crate::command_tray;
 
+#[path = "assignment_probe.rs"]
+mod assignment;
 #[path = "interface_probe/browser.rs"]
 mod browser;
+#[path = "group_probe.rs"]
+mod groups;
 #[path = "identity_probe.rs"]
 mod identity;
+#[path = "loan_probe.rs"]
+mod loan;
 
 pub(super) fn install(app: &mut App) {
+    if std::env::var("ECH_GROUP_ROUTE").as_deref() == Ok("1") {
+        groups::install(app);
+    }
     if std::env::var("ECH_BROWSER_ROUTE").as_deref() == Ok("1")
         && std::env::var("ECH_IDENTITY_ROUTE").as_deref() != Ok("1")
     {
@@ -150,6 +159,15 @@ fn assert_presentation_only(world: &World) {
 }
 
 fn route(world: &mut World, step: u8) -> bool {
+    if step > 0 && std::env::var("ECH_LOAN_ROUTE").as_deref() == Ok("1") {
+        return loan::route(world, step);
+    }
+    if step > 0 && world.contains_resource::<groups::GroupRun>() {
+        return groups::route(world, step);
+    }
+    if step >= 15 && std::env::var("ECH_ASSIGNMENT_ROUTE").as_deref() == Ok("1") {
+        return assignment::route(world, step);
+    }
     if step >= 15 && std::env::var("ECH_IDENTITY_ROUTE").as_deref() == Ok("1") {
         return identity::route(world, step);
     }

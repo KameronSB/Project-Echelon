@@ -551,6 +551,52 @@ fn organisation_detach_and_return_one_physical_battalion_via_organise() {
 }
 
 #[test]
+fn organisation_inspector_handoff_pins_selection_and_rechecks_membership() {
+    let (mut world, _, _) = army_fixture(4);
+    let before = world.resource::<SimulationResource>().state().clone();
+    let units = before.effective_operational_manoeuvre_battalion_ids(FormationId::new(140));
+    let unit = units[8];
+    let leaf = before
+        .oob()
+        .battalion_formation_for_unit(unit)
+        .unwrap()
+        .id();
+    let expected = inspector_handoff(world.resource(), unit).unwrap();
+    assert_eq!(expected.label(), "Detach to independence");
+    let other = before
+        .oob()
+        .battalion_formation_for_unit(units[1])
+        .unwrap()
+        .id();
+    assignment::select_command(&mut world, other);
+    review_inspector_handoff(&mut world, expected);
+    assert!(world.resource::<PersonnelUi>().manager.review.is_none());
+    assignment::select_command(&mut world, leaf);
+    review_inspector_handoff(&mut world, expected);
+    assert_eq!(world.resource::<SimulationResource>().state(), &before);
+    assert!(world.resource::<CommandQueue>().is_empty());
+    show(&mut world, HudDetails::Assignment);
+    admit_review(&mut world);
+    review_inspector_handoff(&mut world, expected);
+    assert!(world.resource::<PersonnelUi>().manager.review.is_none());
+    let back = inspector_handoff(world.resource(), unit).unwrap();
+    assert_eq!(back.label(), "Return to organic command");
+    review_inspector_handoff(&mut world, back);
+    show(&mut world, HudDetails::Assignment);
+    admit_review(&mut world);
+    let state = world.resource::<SimulationResource>().state();
+    assert_eq!(
+        state
+            .oob()
+            .effective_parent(leaf, state.clock().elapsed())
+            .unwrap()
+            .id(),
+        before.oob().administrative_parent(leaf).unwrap().id()
+    );
+    assert_eq!(state.unit(unit), before.unit(unit));
+}
+
+#[test]
 fn organisation_single_battalion_card_and_organic_return_use_the_same_physical_unit() {
     let (mut world, _, corps) = army_fixture(4);
     let before = world.resource::<SimulationResource>().state().clone();

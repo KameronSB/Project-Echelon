@@ -1,6 +1,7 @@
 //! App-only hierarchy intent adapters. Every source is explicit and revalidated;
 //! accepted intents cross the ordinary authoritative GameCommand boundary.
 use std::collections::BTreeSet;
+pub(crate) mod gesture;
 
 use ech_sim::{FormationId, FormationKind, GameCommand, UnitId, UnitRole};
 

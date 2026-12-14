@@ -22,16 +22,17 @@ mod assignment;
 mod country;
 pub(crate) use country::country_summary;
 mod handoff;
+pub(crate) use handoff::{InspectorHandoff, inspector_handoff, review_inspector_handoff};
 pub(crate) use handoff::{operation_brief, physical_formation};
 mod manager;
 mod reinforcement;
 mod review;
 pub(crate) use manager::{
-    CommandCondition, dragging_formations, formation_summary, spawn_organisation_entry,
-    wide_organisation,
+    CommandCondition, assignment_pointer, dragging_formations, formation_summary, organisation_at,
+    scroll_organisation, spawn_organisation_entry, wide_organisation,
 };
 pub(crate) use reinforcement::{
-    assignment_reason, card_assignment_hint, destination_row_entity, independent_row_entity,
+    assignment_hint, assignment_reason, destination_row_entity, independent_row_entity,
     propose_card_assignment,
 };
 pub(crate) use review::confirm_review;
@@ -41,6 +42,9 @@ pub(crate) mod strategic_probe;
 use assignment::{AssignmentFilter, AssignmentRosterStamp};
 mod tooltips;
 pub(crate) use tooltips::PersonnelTarget;
+#[cfg(test)]
+#[path = "../../ech_sim/examples/support/personnel_fixture.rs"]
+pub(crate) mod personnel_fixture;
 #[cfg(test)]
 mod scale_measurements;
 #[cfg(test)]
@@ -191,6 +195,7 @@ type PersonnelPanelStamp = (
 #[derive(Resource, Default, Debug, Eq, PartialEq)]
 pub(crate) struct PersonnelUi {
     manager: manager::Manager,
+    gesture_notice: Option<u64>,
     no_country: bool,
     quantity: u64,
     search: String,
@@ -558,8 +563,19 @@ fn escape_panel(world: &mut World) {
     if !world
         .resource::<ButtonInput<KeyCode>>()
         .just_pressed(KeyCode::Escape)
-        || crate::session::menu_visible(world)
+        || crate::hierarchy_input::gesture::modal(world)
     {
+        return;
+    }
+    if world
+        .get_resource::<PersonnelUi>()
+        .is_some_and(|ui| ui.manager.press.is_some())
+    {
+        // Keep Escape held for the pointer owner to cancel, but prevent a
+        // simultaneous session menu activation or dismissal of the review.
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear_just_pressed(KeyCode::Escape);
         return;
     }
     let visible = world.get_resource::<HudLayout>().is_some_and(|hud| {
@@ -596,7 +612,9 @@ fn queued(world: &mut World, command: GameCommand) {
 }
 
 pub(crate) fn interact(world: &mut World) {
-    if crate::session::menu_visible(world) {
+    if crate::hierarchy_input::gesture::modal(world)
+        || dragging_formations(world.resource()).is_some()
+    {
         return;
     }
     let actions = world

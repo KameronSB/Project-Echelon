@@ -30,10 +30,13 @@ fn physical(world: &World, id: ech_sim::UnitId) {
 }
 
 pub(super) fn route(world: &mut World, step: u8) -> bool {
-    assert_presentation_only(world);
-    let army = case::army_with_two_corps(game(world), FactionId::SideA, None);
+    if step <= 30 {
+        assert_presentation_only(world);
+    }
+    let original = world.resource::<Run>().before.as_ref().unwrap();
+    let army = case::army_with_two_corps(original, FactionId::SideA, None);
     let division = case::roots(FactionId::SideA)[4];
-    let id = *game(world)
+    let id = *original
         .effective_operational_manoeuvre_battalion_ids(division)
         .last()
         .unwrap();
@@ -119,11 +122,62 @@ pub(super) fn route(world: &mut World, step: u8) -> bool {
             let point = browser::probe_unit_row_point(world, id).expect("same unit back in tree");
             click_tray(world, point, true);
         }
-        _ => {
+        28 => {
             assert!(world.resource::<MapSelection>().units().is_empty());
             assert!(world.resource::<FormationSelection>().is_empty());
+            let point = command_input::unit_point(world, id).expect("visible map battalion");
+            click_tray(world, point, false);
+        }
+        29 => {
+            physical(world, id);
+            click_label(world, "Detach to independence");
+        }
+        30 => {
+            physical(world, id);
+            assert!(world.resource::<HudLayout>().visible(HudPanel::Assignment));
+            capture_frame(world, "12-detach-review");
+            click_label(world, "Confirm");
+        }
+        31 => {
+            let before = world.resource::<Run>().before.as_ref().unwrap();
+            assert_eq!(case::battalions(game(world), division), 8);
+            physical(world, id);
+            let state = game(world);
+            let leaf = state.oob().battalion_formation_for_unit(id).unwrap().id();
+            assert!(
+                state
+                    .oob()
+                    .effective_parent(leaf, state.clock().elapsed())
+                    .is_none()
+            );
+            assert_eq!(state.unit(id), before.unit(id));
+            capture_frame(world, "13-independent-battalion");
+            click_label(world, "Return to organic command");
+        }
+        32 => {
+            capture_frame(world, "14-return-review");
+            click_label(world, "Confirm");
+        }
+        33 => {
+            physical(world, id);
+            let before = world.resource::<Run>().before.as_ref().unwrap();
+            let state = game(world);
+            let leaf = state.oob().battalion_formation_for_unit(id).unwrap().id();
+            assert_eq!(
+                state
+                    .oob()
+                    .effective_parent(leaf, state.clock().elapsed())
+                    .unwrap()
+                    .id(),
+                before.oob().administrative_parent(leaf).unwrap().id()
+            );
+            assert_eq!(state.unit(id), before.unit(id));
+            assert_eq!(case::battalions(game(world), division), 9);
+            capture_frame(world, "15-organic-battalion");
+        }
+        _ => {
             eprintln!(
-                "Project Echelon identity PASS. Shelf, hierarchy, flat formations, Independent, physical counter and raw units. Paused state unchanged."
+                "Project Echelon identity PASS. Shelf, hierarchy, flat formations, Independent, physical counter and raw units. Navigation preserved paused state. Battalion {id:?} detached and returned."
             );
             world.write_message(AppExit::Success);
         }

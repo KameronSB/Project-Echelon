@@ -368,8 +368,16 @@ pub(super) fn summarize(
                         .is_some_and(|u| u.role() == UnitRole::Battalion)
                 })
                 .collect::<Vec<_>>();
+            // A depleted or defeated Battalion remains inspectable and contributes
+            // to readiness evidence, even when it no longer represents manoeuvre
+            // strength. Use the simulation's roster for the displayed command count.
             let mut summary = Summary {
-                battalions: combat_ids.len(),
+                battalions: match key {
+                    Key::Formation(id) => state
+                        .effective_operational_manoeuvre_battalion_ids(id)
+                        .len(),
+                    Key::Unit(_) => combat_ids.len(),
+                },
                 readiness: derive_readiness(state, combat_ids.iter().copied()),
                 duty: entry.unit.and_then(|id| duties.get(&id)?.clone()),
                 supply: entry.members.iter().any(|id| {

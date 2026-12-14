@@ -26,13 +26,13 @@ pub(crate) fn room_size(world: &World) -> (f32, f32, f32) {
         return (0., 0., 0.);
     }
     let minimum = match context {
-        ToolbarContext::FormationSelection => 662.,
-        ToolbarContext::FrontLineSelection => 765.,
+        ToolbarContext::FormationSelection => 686.,
+        ToolbarContext::FrontLineSelection => 874.,
         // Keep the controls stationary when an explanation wraps to two lines.
         ToolbarContext::FrontLineDrawing | ToolbarContext::FrontLineEditing => {
             return (640., 92., 137.);
         }
-        ToolbarContext::OffensivePlan => 708.,
+        ToolbarContext::OffensivePlan => 797.,
         _ => 640.,
     };
     (minimum, 75., 118.)
@@ -108,7 +108,8 @@ impl A {
             Self::CommitReserveFormation => "Commit",
 
             Self::SelectCommandedFormation => "Formation",
-            Self::SelectCombatUnits => "Units",
+            Self::SelectCombatUnits => "Battalions",
+            Self::SelectParticipants => "Participants",
             Self::CreateBattleGroup => "Battle group",
             Self::EditOffensive => "Edit goal",
             Self::DeleteOffensive => "Delete goal",
@@ -118,8 +119,8 @@ impl A {
             Self::CancelFrontLine => "Cancel",
             Self::CancelOffensive => "Discard",
             Self::ConfirmFrontLine | Self::ConfirmOffensive => "Confirm",
-            Self::AssignToFront => "Assign",
-            Self::RemoveFromFront => "Remove",
+            Self::AssignToFront => "Join front",
+            Self::RemoveFromFront => "Leave front",
             Self::CancelExecution => "Stop",
             Self::NoReserve | Self::NoExploitation => "None",
             Self::AutoReserve => "Auto",
@@ -161,7 +162,8 @@ impl A {
             Self::AddObjective => 59.,
             Self::Fallback | Self::Reserves => 65.,
             Self::Relocate => 62.,
-            Self::SelectCombatUnits => 48.,
+            Self::SelectCombatUnits => 72.,
+            Self::SelectParticipants => 84.,
             Self::Draft(action) => match action {
                 DraftAction::Mode(_) => 72.,
                 DraftAction::Start | DraftAction::End => 40.,
@@ -196,6 +198,7 @@ const STRIP: &[A] = &[
     A::Relocate,
     A::Organise,
     A::SelectCombatUnits,
+    A::SelectParticipants,
     A::CreateCorps,
     A::FormArmy,
     A::AssignToFront,
@@ -634,6 +637,7 @@ pub(super) fn adjust(
     };
     let record = owner.and_then(|id| state.oob().formation(id));
     let available = match action {
+        A::SelectParticipants if is_plan || context == C::FrontLineSelection => Some(None),
         A::Defence | A::Fallback if is_command => Some(
             line.is_none()
                 .then(|| "Draw a frontline for this command first.".into()),
@@ -1013,6 +1017,137 @@ fn participant_counts(plans: &[&OffensivePlan]) -> String {
         "Snapshot   {count} Bn   ·   {waiting} in reserve cohort\n{advancing} advancing   ·   {satisfied} satisfied\n{blocked} stalled or failed   ·   {manual} manual"
     )
 }
+
+/// The Army source has no execution roster. Retain its current child plan
+/// identities, including any explicit Corps objective overrides.
+fn executing_plans<'a>(state: &'a GameState, plan: &'a OffensivePlan) -> Vec<&'a OffensivePlan> {
+    state.army_delegation(plan.source).map_or_else(
+        || vec![plan],
+        |delegation| {
+            delegation
+                .child_objectives
+                .iter()
+                .filter_map(|(id, child)| {
+                    state.offensive_plan(*delegation.overrides.get(id).unwrap_or(child))
+                })
+                .collect()
+        },
+    )
+}
+
+/// Read only the pinned operation. Later attachments are not automatically
+/// participants and a removed execution row is historical evidence.
+pub(super) fn operation_units(
+    sim: &SimulationResource,
+    context: ToolbarContext,
+    front: &FrontLineToolState,
+    tool: Option<&crate::offensive::OffensiveTool>,
+) -> Result<Vec<ech_sim::UnitId>, &'static str> {
+    let state = sim.state();
+    let mut ids = Vec::new();
+    let faction = match context {
+        ToolbarContext::FrontLineSelection => {
+            let source = front
+                .selected_order()
+                .and_then(|id| state.front_line_order(id))
+                .ok_or("Select an existing frontline.")?;
+            if let Some(delegation) = state.army_delegation(source.id()) {
+                for &child in delegation.children.values() {
+                    if let Some(order) = state.front_line_order(child) {
+                        ids.extend_from_slice(order.deployment().unit_ids());
+                    }
+                }
+            } else {
+                ids.extend_from_slice(source.deployment().unit_ids());
+            }
+            source.owning_faction()
+        }
+        ToolbarContext::OffensivePlan => {
+            let plan = tool
+                .filter(|t| !t.drawing)
+                .and_then(|t| t.selected)
+                .and_then(|id| state.offensive_plan(id))
+                .ok_or("Select an existing offensive plan.")?;
+            if plan.execution.phase == Phase::Planned {
+                return Err("Execute the plan to establish its participation roster.");
+            }
+            for active in executing_plans(state, plan) {
+                ids.extend(
+                    active
+                        .execution
+                        .participants
+                        .iter()
+                        .filter(|p| p.status != ech_sim::OffensiveParticipantStatus::Removed)
+                        .map(|p| p.unit_id),
+                );
+            }
+            plan.faction
+        }
+        _ => return Err("Select a frontline or offensive plan."),
+    };
+    if !sim.can_command_faction(faction) {
+        return Err("These participants belong to another country.");
+    }
+    ids.retain(|id| {
+        sim.unit(*id).is_some_and(|u| {
+            u.is_on_map() && u.faction() == faction && u.role() == UnitRole::Battalion
+        }) && (!state.uses_explicit_countries() || sim.can_inspect_unit_personnel(*id))
+    });
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.is_empty() {
+        Err("No on-map battalions are assigned to this operation.")
+    } else {
+        Ok(ids)
+    }
+}
+
+/// Reuse physical list selection, including its normal deselection of
+/// command IDs and drawing tools. This changes no participant or order.
+pub(super) fn select_battalions(world: &mut World, mut ids: Vec<ech_sim::UnitId>) {
+    use bevy::ecs::system::SystemState;
+    let mut inputs = SystemState::<(
+        crate::selection::SelectionContext,
+        Res<SimulationResource>,
+        Option<Res<crate::combat::CombatVisibilityPolicy>>,
+        ResMut<MapSelection>,
+        ResMut<InspectorState>,
+    )>::new(world);
+    let Ok((mut context, sim, policy, mut selection, mut inspector)) = inputs.get_mut(world) else {
+        return;
+    };
+    let policy = policy.as_deref().copied().unwrap_or_default();
+    ids.retain(|id| {
+        sim.unit(*id).is_some_and(|u| {
+            u.is_on_map()
+                && u.role() == UnitRole::Battalion
+                && sim.can_command_faction(u.faction())
+                && policy.permits(u.faction())
+        }) && (!sim.state().uses_explicit_countries() || sim.can_inspect_unit_personnel(*id))
+    });
+    if let Some(&primary) = ids.first()
+        && context.select_physical_range(
+            primary,
+            ids.into_iter(),
+            &sim,
+            policy,
+            &mut selection,
+            &mut inspector,
+            false,
+        )
+    {
+        if let Some(mut tool) = world.get_resource_mut::<crate::offensive::OffensiveTool>() {
+            tool.close();
+        }
+        if let Some(mut hud) = world.get_resource_mut::<HudLayout>() {
+            hud.open_details(HudDetails::Selection);
+        }
+    } else if let Some(mut feedback) =
+        world.get_resource_mut::<crate::selection::ContextualOrderFeedback>()
+    {
+        feedback.set("No visible battalions are available in this selection.");
+    }
+}
 fn block(state: &GameState, plan: &OffensivePlan) -> String {
     if let Some(reason) =
         plan.execution
@@ -1082,15 +1217,7 @@ fn plan_readout(
     if !plan.objective_cells.is_empty() {
         view.control = Some(held as f32 / plan.objective_cells.len() as f32);
     }
-    let plans = army.map_or_else(
-        || vec![plan],
-        |d| {
-            d.child_objectives
-                .iter()
-                .filter_map(|(id, p)| state.offensive_plan(*d.overrides.get(id).unwrap_or(p)))
-                .collect()
-        },
-    );
+    let plans = executing_plans(state, plan);
     let by = if let Some(d) = army {
         format!("Delegated to {} Corps", d.children.len())
     } else if let Some(scope) = plan.participant_scope.as_ref() {

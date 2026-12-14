@@ -12,6 +12,13 @@ pub(crate) fn card_entity(world: &mut World, target: FormationId) -> Option<Enti
 /// Resolve physical pixels against the actual clipped faces. Breadcrumbs are
 /// navigation links, never accidental drop targets.
 pub(crate) fn card_at_point(world: &mut World, point: Vec2) -> Option<FormationId> {
+    if let (Some(cards), Some(policy)) = (
+        world.get_resource::<CorpsCommandCardCache>(),
+        world.get_resource::<CombatVisibilityPolicy>(),
+    ) && cards.structure != Some(Structure::current(world.resource(), *policy))
+    {
+        return None;
+    }
     let rect = world
         .get_resource::<HudLayout>()?
         .rect(HudPanel::CommandCards)?;
@@ -46,111 +53,36 @@ pub(crate) fn card_at_point(world: &mut World, point: Vec2) -> Option<FormationI
         })
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct Drag {
-    origin: Vec2,
-    source: FormationId,
-    selection: u64,
-    physical: Option<FormationId>,
-    from_tree: bool,
-    membership: u64,
-}
-
-/// Ordinary presses still select on release. A drag may propose only the
-/// original selected group, onto a different card, at the original revision.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn route(
-    mut commands: Commands,
-    mut drag: Local<Option<Drag>>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    mouse: Res<ButtonInput<MouseButton>>,
-    keys: Res<ButtonInput<KeyCode>>,
-    scale: Res<bevy::ui::UiScale>,
-    sim: Res<SimulationResource>,
-    policy: Res<CombatVisibilityPolicy>,
-    selection: Res<FormationSelection>,
-    units: Res<MapSelection>,
-    hud: Res<HudLayout>,
-    browser: Option<Res<crate::oob_panel::OobPanelState>>,
-    cache: Res<CorpsCommandCardCache>,
-    capture: Res<CorpsCommandCardPointerCapture>,
-    cards: Query<(&CardLabel, &Interaction)>,
-) {
-    let physical = crate::personnel_ui::physical_formation(sim.state(), &selection, &units);
-    if !hud.visible(HudPanel::CommandCards)
-        || cache.structure != Some(Structure::current(&sim, *policy))
-        || keys.pressed(KeyCode::Escape)
-        || mouse.pressed(MouseButton::Middle)
-        || (physical.is_none() && (selection.is_empty() || !units.units().is_empty()))
-    {
-        *drag = None;
+/// Preserve ordinary release selection. A shelf press is supplied explicitly
+/// for the same retained-node interaction used by keyboard activation.
+pub(super) fn route(world: &mut World) {
+    if !world.contains_resource::<crate::personnel_ui::PersonnelUi>() {
         return;
     }
-    let Some(window) = windows.single().ok().filter(|window| window.focused) else {
-        *drag = None;
-        return;
-    };
-    let Some(point) = window.physical_cursor_position() else {
-        *drag = None;
-        return;
-    };
-    if mouse.just_pressed(MouseButton::Right) {
-        *drag = None;
-        if capture.active && !mouse.pressed(MouseButton::Left) {
-            commands.queue(move |world: &mut World| {
-                if let Some(target) = card_at_point(world, point) {
-                    propose(world, target);
-                }
-            });
-        }
-        return;
-    }
-    let tree_row = browser
-        .as_deref()
-        .and_then(|state| state.pressed_formation());
-    if mouse.just_pressed(MouseButton::Left) {
-        let id = tree_row.or_else(|| {
-            cards.iter().find_map(|(label, interaction)| {
-                (*interaction == Interaction::Pressed).then_some(label.id)
+    let mouse = world.resource::<ButtonInput<MouseButton>>();
+    let card = if mouse.just_pressed(MouseButton::Left)
+        && world
+            .resource::<HudLayout>()
+            .visible(HudPanel::CommandCards)
+        && world.resource::<CorpsCommandCardCache>().structure
+            == Some(Structure::current(
+                world.resource(),
+                *world.resource::<CombatVisibilityPolicy>(),
+            )) {
+        world
+            .query::<(&CardLabel, &Interaction)>()
+            .iter(world)
+            .find_map(|(card, interaction)| {
+                (*interaction == Interaction::Pressed).then_some(card.id)
             })
-        });
-        *drag = id
-            .filter(|id| selection.contains(*id) || physical == Some(*id))
-            .map(|source| Drag {
-                physical,
-                origin: point,
-                selection: selection.revision(),
-                source,
-                from_tree: tree_row.is_some(),
-                membership: sim.state().operational_membership_revision(),
-            });
-    }
-    if mouse.just_released(MouseButton::Left) {
-        if let Some(press) = drag.take()
-            && press.selection == selection.revision()
-            && press.physical == physical
-            && press.membership == sim.state().operational_membership_revision()
-            && (!press.from_tree || tree_row == Some(press.source))
-            && capture.active
-            && point.distance(press.origin) > 6. * window.scale_factor() * scale.0
-        {
-            commands.queue(move |world: &mut World| {
-                if let Some(target) = card_at_point(world, point)
-                    && target != press.source
-                {
-                    propose(world, target);
-                }
-            });
-        }
-    } else if !mouse.pressed(MouseButton::Left) {
-        *drag = None;
-    }
+    } else {
+        None
+    };
+    crate::personnel_ui::assignment_pointer(world, card);
 }
 
 pub(super) fn propose(world: &mut World, target: FormationId) {
-    if !world.resource::<FormationSelection>().contains(target)
-        && super::card_entity(world, target).is_some()
-    {
+    if super::card_entity(world, target).is_some() {
         crate::personnel_ui::propose_card_assignment(world, target);
     }
 }
@@ -158,15 +90,19 @@ pub(super) fn propose(world: &mut World, target: FormationId) {
 /// Only visible cards need hints. Reuse a stable source slice across hover
 /// and pointer motion. Dragged roster sources supersede ordinary selection.
 #[derive(Default)]
-pub(super) struct Sources {
+pub(crate) struct Sources {
     dependencies: Option<(Option<ech_sim::CountryId>, [u64; 8])>,
     revision: Option<(u64, Option<FormationId>)>,
     dragging: bool,
     ids: Vec<FormationId>,
+    visible: std::collections::BTreeMap<
+        FormationId,
+        Option<crate::hierarchy_input::gesture::Availability>,
+    >,
 }
 
 impl Sources {
-    pub(super) fn destinations_changed(&mut self, sim: &SimulationResource) -> bool {
+    fn destinations_changed(&mut self, sim: &SimulationResource) -> bool {
         let state = sim.state();
         let key = (
             sim.strategic_country(),
@@ -184,16 +120,20 @@ impl Sources {
         self.dependencies.replace(key) != Some(key)
     }
 
-    pub(super) fn refresh(
+    pub(crate) fn refresh(
         &mut self,
         selection: &FormationSelection,
         units: &MapSelection,
         sim: &SimulationResource,
         roster: Option<&crate::personnel_ui::PersonnelUi>,
     ) -> bool {
+        let changed = self.destinations_changed(sim);
+        if changed {
+            self.visible.clear();
+        }
         if let Some(ids) = roster.and_then(crate::personnel_ui::dragging_formations) {
             if self.dragging && ids == self.ids {
-                return false;
+                return changed;
             }
             self.dragging = true;
             self.ids.clear();
@@ -203,7 +143,7 @@ impl Sources {
             let revision = (physical.is_some() || units.units().is_empty())
                 .then(|| (selection.revision(), physical));
             if !self.dragging && self.revision == revision {
-                return false;
+                return changed;
             }
             self.dragging = false;
             self.revision = revision;
@@ -212,14 +152,38 @@ impl Sources {
                 self.ids.extend(selection.iter().chain(physical));
             }
         }
+        self.visible.clear();
         true
+    }
+
+    pub(crate) fn level(
+        &mut self,
+        sim: &SimulationResource,
+        id: FormationId,
+    ) -> Option<crate::hierarchy_input::gesture::Availability> {
+        if self.ids.is_empty() {
+            return None;
+        }
+        if let Some(level) = self.visible.get(&id) {
+            return *level;
+        }
+        let level = self
+            .hint(sim, id)
+            .as_ref()
+            .map(crate::hierarchy_input::gesture::Availability::of);
+        // Keep only a few pages of presentation results, even for large forces.
+        if self.visible.len() >= 48 {
+            self.visible.clear();
+        }
+        self.visible.insert(id, level);
+        level
     }
 
     pub(super) fn hint(
         &self,
         sim: &SimulationResource,
         target: FormationId,
-    ) -> Option<Result<String, String>> {
+    ) -> Option<crate::hierarchy_input::gesture::Hint> {
         if self.ids.is_empty()
             || self.ids.contains(&target)
             || self.ids.iter().any(|&id| {
@@ -231,7 +195,7 @@ impl Sources {
         {
             return None;
         }
-        crate::personnel_ui::card_assignment_hint(
+        crate::personnel_ui::assignment_hint(
             sim.state(),
             sim.strategic_country()?,
             &self.ids,

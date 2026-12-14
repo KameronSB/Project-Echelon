@@ -3,13 +3,31 @@
 //! adapters as the OOB, organisation window and contextual toolbar.
 mod assignment;
 mod model;
-pub(crate) use assignment::{card_at_point, card_entity};
+pub(crate) use assignment::{Sources as AssignmentSources, card_at_point, card_entity};
 #[cfg(test)]
 mod tests;
 
+#[test]
+fn shelf_double_locate_requires_two_unmodified_releases_without_an_intervening_drag() {
+    let mut cache = CorpsCommandCardCache::default();
+    let [a, b] = [110, 130].map(FormationId::new);
+    assert!(!cache.double_release(a, true, 0.));
+    assert!(!cache.double_release(b, true, 0.1));
+    assert!(!cache.double_release(b, false, 0.2));
+    assert!(!cache.double_release(b, true, 0.3));
+    cache.cancel_click();
+    assert!(!cache.double_release(b, true, 0.4));
+    assert!(!cache.double_release(b, true, 1.));
+    assert!(cache.double_release(b, true, 1.2));
+    assert!(!cache.double_release(b, true, 1.3));
+}
+
 use crate::{
     combat::CombatVisibilityPolicy,
-    hierarchy_input::HierarchyAction,
+    hierarchy_input::{
+        HierarchyAction,
+        gesture::{Availability, Hint},
+    },
     hud::{HudLayout, HudPanel},
     operational_ui::{FormationSelection, InspectorState},
     personnel_ui::CommandCondition,
@@ -119,7 +137,7 @@ struct CardLabel {
     status: Entity,
     warnings: Entity,
     selected: bool,
-    assignment: Option<Result<String, String>>,
+    assignment: Option<Hint>,
 }
 
 struct CommandDetails {
@@ -155,12 +173,29 @@ pub(crate) struct CorpsCommandCardCache {
     page: usize,
     collapsed: bool,
     pressed: Option<(Entity, FormationId, SelectionModifiers)>,
+    last_click: Option<(FormationId, f64)>,
     displayed: Option<Page>,
     #[cfg(test)]
     builds: usize,
 }
 
 impl CorpsCommandCardCache {
+    pub(crate) fn cancel_click(&mut self) {
+        self.pressed = None;
+        self.last_click = None;
+    }
+
+    fn double_release(&mut self, id: FormationId, unmodified: bool, now: f64) -> bool {
+        let previous = self.last_click.take();
+        if !unmodified {
+            return false;
+        }
+        if previous.is_some_and(|(first, at)| id == first && now - at < 0.38) {
+            return true;
+        }
+        self.last_click = Some((id, now));
+        false
+    }
     pub(crate) fn desired_cards(&self) -> usize {
         self.level.len()
     }
@@ -181,7 +216,7 @@ impl CorpsCommandCardCache {
     }
 
     pub(crate) fn page_for_drag(&mut self, forward: bool) {
-        self.pressed = None;
+        self.cancel_click();
         self.page = if forward {
             self.page.saturating_add(1)
         } else {
@@ -401,6 +436,7 @@ type HeaderControl = (
     &'static Visibility,
 );
 
+#[allow(clippy::too_many_arguments)]
 fn capture_pointer(
     hud: Res<HudLayout>,
     windows: Query<&Window, With<PrimaryWindow>>,
@@ -409,8 +445,13 @@ fn capture_pointer(
     mut capture: ResMut<CorpsCommandCardPointerCapture>,
     buttons: Query<HeaderControl, Without<CardLabel>>,
     combat: Option<Res<crate::combat::CombatPanelState>>,
+    groups: Option<Res<crate::battle_groups::BattleGroupUi>>,
 ) {
     capture.control = None;
+    if groups.is_some_and(|g| g.blocks_simulation()) {
+        *capture = default();
+        return;
+    }
     let over = windows.single().ok().is_some_and(|window| {
         let scale = UiScaleContext::from_window(window, ui_scale.0);
         let inside = hud.rect(HudPanel::CommandCards).is_some_and(|rect| {
@@ -461,14 +502,24 @@ fn interact(
     mut inspector: ResMut<InspectorState>,
     mut context: SelectionContext,
     mut hud: ResMut<HudLayout>,
+    groups: Option<Res<crate::battle_groups::BattleGroupUi>>,
+    time: Option<Res<Time>>,
+    mut camera: Option<ResMut<crate::camera::CameraFocusRequest>>,
 ) {
     let current = Structure::current(&sim, *policy);
+    if groups.is_some_and(|g| g.blocks_simulation()) {
+        cache.cancel_click();
+        return;
+    }
+    if mouse.pressed(MouseButton::Left) && !mouse.just_pressed(MouseButton::Left) {
+        return;
+    }
     if !hud.visible(HudPanel::CommandCards)
         || cache.structure != Some(current)
         || keys.just_pressed(KeyCode::Escape)
         || mouse.just_pressed(MouseButton::Right)
     {
-        cache.pressed = None;
+        cache.cancel_click();
         return;
     }
     if capture.active
@@ -485,6 +536,7 @@ fn interact(
     }
     let modifiers = SelectionModifiers::from_keys(Some(&keys));
     let mut clicked = None;
+    let mut locate = None;
     if mouse.just_released(MouseButton::Left) {
         // A drag off a card, a repaged slot or a replaced session must
         // never select a different formation on release.
@@ -493,7 +545,18 @@ fn interact(
             && *interaction == Interaction::Hovered
             && *action == Action::Select(id)
         {
+            if let Some(time) = time
+                && cache.double_release(
+                    id,
+                    toggle.unmodified() && modifiers.unmodified(),
+                    time.elapsed_secs_f64(),
+                )
+            {
+                locate = Some(id);
+            }
             clicked = Some((*action, toggle));
+        } else {
+            cache.last_click = None;
         }
     } else if !mouse.pressed(MouseButton::Left) {
         cache.pressed = None;
@@ -505,6 +568,7 @@ fn interact(
             {
                 cache.pressed = Some((entity, *id, modifiers));
             } else {
+                cache.last_click = None;
                 if let Action::Select(id) = *action
                     && modifiers.shift
                     && keys.just_pressed(KeyCode::Enter)
@@ -554,6 +618,18 @@ fn interact(
         Action::Select(id) => {
             if !current.admits(sim.state(), id) {
                 return;
+            }
+            if locate == Some(id)
+                && let Some(camera) = camera.as_deref_mut()
+                && let Some(unit) = sim
+                    .state()
+                    .oob()
+                    .formation(id)
+                    .and_then(|record| record.unit().or(record.hq_unit()))
+                    .and_then(|unit| sim.unit(unit))
+                    .filter(|unit| unit.is_on_map())
+            {
+                camera.0 = crate::units::unit_world_position(unit, sim.state());
             }
             if let Some(unit) = sim
                 .state()
@@ -766,7 +842,7 @@ fn header(
         let heading = if page.selected_count > 0 {
             if room >= 280. && !page.cards.is_empty() {
                 format!(
-                    "{} selected   ·   Right-click a + card to assign",
+                    "{} selected  ·  Right-click + assign, ~ review",
                     page.selected_count
                 )
             } else {
@@ -1117,9 +1193,7 @@ fn update_cards(
     tray: Option<Res<crate::command_tray::CommandTray>>,
     capture: Res<CorpsCommandCardPointerCapture>,
 ) {
-    let dependencies_changed = sources.destinations_changed(&sim);
-    let refresh =
-        sources.refresh(&selection, &units, &sim, roster.as_deref()) || dependencies_changed;
+    let refresh = sources.refresh(&selection, &units, &sim, roster.as_deref());
     for mut card in &mut labels {
         let Some(branch) = cache.tree.branches.get(&card.id) else {
             continue;
@@ -1137,11 +1211,9 @@ fn update_cards(
             let prefix = if selected {
                 "> "
             } else {
-                match &card.assignment {
-                    Some(Ok(_)) => "+ ",
-                    Some(Err(_)) => "× ",
-                    None => "",
-                }
+                card.assignment
+                    .as_ref()
+                    .map_or("", |hint| Availability::of(hint).mark())
             };
             let mut name = branch.title(sim.state(), card.id);
             if card.command.is_none() {
@@ -1197,11 +1269,9 @@ fn update_cards(
                 border.set_if_neq(BorderColor::all(if selected {
                     theme.accent
                 } else {
-                    match hint {
-                        Some(Ok(_)) => theme.ready,
-                        Some(Err(_)) => theme.muted,
-                        None => theme.button_normal,
-                    }
+                    hint.map_or(theme.button_normal, |hint| {
+                        Availability::of(hint).color(&theme)
+                    })
                 }));
             }
             let hovered = match action {
@@ -1235,10 +1305,20 @@ fn show_card_tip(
     focus: Option<Res<crate::ui_theme::UiInputCapture>>,
     mut tip: Query<(&mut Text, &mut Visibility, &mut Node), With<CardTip>>,
     sim: Res<SimulationResource>,
+    roster: Option<Res<crate::personnel_ui::PersonnelUi>>,
 ) {
     let Ok((mut text, mut visibility, mut node)) = tip.single_mut() else {
         return;
     };
+    if roster
+        .as_deref()
+        .and_then(crate::personnel_ui::dragging_formations)
+        .is_some()
+    {
+        *hover = default();
+        visibility.set_if_neq(Visibility::Hidden);
+        return;
+    }
     let shelf = hud.rect(HudPanel::CommandCards);
     let card = focus
         .as_deref()
@@ -1273,7 +1353,10 @@ fn show_card_tip(
     message.push_str("\nCtrl-click to change the group selection.");
     if let Some(hint) = card.and_then(|card| card.assignment.as_ref()) {
         message = match hint {
-            Ok(summary) => format!("+  {summary}\nRight-click, drop or Shift+Enter to review."),
+            Ok((summary, _)) => format!(
+                "{}{summary}\nRight-click, drop or Shift+Enter to review.",
+                Availability::of(hint).mark()
+            ),
             Err(reason) => format!("×  {reason}\nChoose another command or use Organise."),
         };
     }

@@ -183,3 +183,60 @@ pub(crate) fn probe_visible_units(world: &World) -> Vec<ech_sim::UnitId> {
         .filter_map(|row| cache.catalog.entries.get(&row.key)?.unit)
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hud::{HudAction, HudLayout, HudPanel};
+    use bevy::ecs::system::RunSystemOnce;
+
+    #[test]
+    fn oob_menu_overlap_releases_text_focus_and_preserves_overlay_input() {
+        let mut app = App::new();
+        app.init_resource::<OobPanelState>()
+            .init_resource::<BrowserCache>()
+            .init_resource::<HudLayout>()
+            .init_resource::<UiScale>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<AccumulatedMouseScroll>()
+            .init_resource::<crate::ui_theme::UiInputCapture>()
+            .init_resource::<crate::combat::CombatPanelState>()
+            .add_message::<KeyboardInput>();
+        let world = app.world_mut();
+        let mut window = Window::default();
+        window.resolution.set(640., 720.);
+        let id = world.spawn((window, PrimaryWindow)).id();
+        world.spawn((HudAction::Menu, Interaction::Pressed));
+        world.resource_mut::<HudLayout>().open_browser();
+        world.resource_mut::<HudLayout>().set_dock_width(420.);
+        crate::hud::handle_actions(world);
+        crate::hud::refresh_layout(world);
+        let hud = world.resource::<HudLayout>();
+        let oob = hud.rect(HudPanel::Oob).unwrap();
+        let menu = hud.rect(HudPanel::Menu).unwrap();
+        let point = (oob.min.max(menu.min) + oob.max.min(menu.max)) * 0.5;
+        assert!(oob.contains(point) && menu.contains(point));
+        world
+            .get_mut::<Window>(id)
+            .unwrap()
+            .set_cursor_position(Some(point));
+        let mut panel = world.resource_mut::<OobPanelState>();
+        panel.focus = Focus::Search;
+        panel.scroll = 3;
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Enter);
+        world.resource_mut::<AccumulatedMouseScroll>().delta.y = 1.;
+        world.run_system_once(browser_input).unwrap();
+        let panel = world.resource::<OobPanelState>();
+        assert_eq!(panel.focus, Focus::None);
+        assert_eq!(panel.scroll, 3);
+        assert!(panel.pending.is_empty());
+        assert!(
+            world
+                .resource::<ButtonInput<KeyCode>>()
+                .just_pressed(KeyCode::Enter)
+        );
+    }
+}

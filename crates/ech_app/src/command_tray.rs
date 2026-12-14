@@ -36,7 +36,7 @@ impl Plugin for CommandTrayPlugin {
 
 const POOL: usize = 10;
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct Stamp(CountryId, CombatVisibilityPolicy, u64, u64, u64);
+struct Stamp(CountryId, CombatVisibilityPolicy, u64, u64, u64, u64);
 struct Row {
     id: FormationId,
     unit: Option<UnitId>,
@@ -102,6 +102,7 @@ impl CommandTray {
             state.oob_structure_revision(),
             state.operational_membership_revision(),
             state.independent_commands_revision(),
+            state.manoeuvre_roster_revision(),
         );
         if self.stamp == Some(stamp) {
             return;
@@ -398,7 +399,15 @@ pub(crate) fn hit(world: &World, point: Vec2) -> Option<Option<FormationId>> {
 pub(crate) fn cancel_click(world: &mut World) {
     if let Some(mut tray) = world.get_resource_mut::<CommandTray>() {
         tray.press = None;
+        tray.last_click = None;
     }
+}
+pub(crate) fn pressed_row(world: &World) -> Option<FormationId> {
+    let tray = world.get_resource::<CommandTray>()?;
+    let (Part::Row(index), _, _) = tray.press? else {
+        return None;
+    };
+    Some(tray.row(tray.offset + index)?.id)
 }
 pub(crate) fn drag_scroll(world: &mut World, point: Vec2) {
     if let Some(l) = layout(world)
@@ -563,6 +572,7 @@ fn input(
     mut capture: ResMut<UiInputCapture>,
     time: Res<Time>,
     save: Option<Res<crate::save_load::SaveLoad>>,
+    group: Option<Res<crate::battle_groups::BattleGroupUi>>,
 ) {
     if t.view.is_none() {
         text.clear();
@@ -576,10 +586,23 @@ fn input(
     let Ok(window) = windows.single() else {
         return;
     };
-    if !window.focused || save.is_some_and(|s| s.blocks_gameplay()) {
+    let ui = UiScaleContext::from_window(window, scale.0);
+    let cursor = ui.cursor_to_ui(window.cursor_position());
+    if !window.focused
+        || save.is_some_and(|s| s.blocks_gameplay())
+        || group.is_some_and(|g| g.blocks_simulation())
+        || crate::hierarchy_input::gesture::over_menu(Some(&hud), cursor)
+        || select
+            .selection
+            .combat
+            .as_deref()
+            .is_some_and(|b| b.contains_pointer(window.cursor_position(), ui))
+    {
         t.press = None;
         t.focus = false;
         t.typing = false;
+        t.last_click = None;
+        t.hover = None;
         text.clear();
         return;
     }
@@ -587,8 +610,6 @@ fn input(
     if t.view.is_none() {
         return;
     }
-    let ui = UiScaleContext::from_window(window, scale.0);
-    let cursor = ui.cursor_to_ui(window.cursor_position());
     let l = Layout::new(area);
     let hover = cursor.and_then(|point| l.at(point));
     t.hover = hover;
@@ -610,7 +631,7 @@ fn input(
         t.press = None;
     }
     if let Some((p, origin, m)) = t.press {
-        if cursor.is_none_or(|x| x.distance_squared(origin) > 25.) {
+        if cursor.is_none_or(|x| x.distance_squared(origin) > 36.) {
             t.press = None;
         } else if mouse.just_released(MouseButton::Left) {
             t.press = None;
@@ -672,6 +693,7 @@ fn input(
         text.clear();
     }
     if keys.just_pressed(KeyCode::Escape)
+        && !mouse.pressed(MouseButton::Left)
         && t.view.is_some()
         && (t.focus || !capture.keyboard_focused())
     {
@@ -694,7 +716,15 @@ fn input(
                 consume = true;
             }
         }
-        if keys.just_pressed(KeyCode::Enter) && !mods.shift {
+        if keys.just_pressed(KeyCode::Enter) && mods.shift && !typing {
+            if let Some(row) = t.row(t.cursor.unwrap_or(t.offset)) {
+                let target = row.id;
+                commands.queue(move |world: &mut World| {
+                    personnel_ui::propose_card_assignment(world, target);
+                });
+            }
+            consume = true;
+        } else if keys.just_pressed(KeyCode::Enter) && !mods.shift {
             let index = t.cursor.unwrap_or(t.offset);
             select.row(&mut t, index, mods, time.elapsed_secs_f64());
             t.typing = false;
@@ -789,7 +819,7 @@ fn line(state: &GameState, row: &Row, width: f32, selected: bool) -> String {
     )
 }
 
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn paint(
     mut t: ResMut<CommandTray>,
     hud: Res<HudLayout>,
@@ -798,6 +828,8 @@ fn paint(
     theme: Res<OperationalUiTheme>,
     formations: Res<FormationSelection>,
     units: Res<MapSelection>,
+    roster: Option<Res<personnel_ui::PersonnelUi>>,
+    mut sources: Local<crate::command_cards::AssignmentSources>,
     mut parts: Query<(
         &Part,
         &mut Node,
@@ -817,6 +849,7 @@ fn paint(
     let l = Layout::new(area);
     t.scroll(0, l.n);
     let state = sim.state();
+    sources.refresh(&formations, &units, &sim, roster.as_deref());
     for (&part, mut node, mut text, mut color, mut bg, mut border) in &mut parts {
         let row = if let Part::Row(i) = part {
             t.row(t.offset + i)
@@ -849,6 +882,7 @@ fn paint(
         let focus = matches!(part,Part::Row(i) if t.focus&&t.cursor==Some(t.offset+i))
             || part == Part::Search && t.typing;
         let active = t.hover == Some(part) || focus;
+        let availability = row.and_then(|row| sources.level(&sim, row.id));
         let label = match part {
             Part::Title => {
                 let title = view.and_then(|id| state.oob().formation(id)).map_or_else(
@@ -877,7 +911,18 @@ fn paint(
             Part::Close => "Close".into(),
             Part::Row(_) => row.map_or_else(
                 || "No matching commands".into(),
-                |row| line(state, row, r.width(), selected),
+                |row| {
+                    let prefix = availability.map_or("", |a| a.mark());
+                    format!(
+                        "{prefix}{}",
+                        line(
+                            state,
+                            row,
+                            r.width() - if prefix.is_empty() { 0. } else { 14. },
+                            selected
+                        )
+                    )
+                },
             ),
         };
         if text.0 != label {
@@ -897,7 +942,10 @@ fn paint(
         let accent = if focus || selected {
             theme.focus
         } else {
-            row.map_or(surface, |row| crate::military::accent(row.id))
+            availability.map_or_else(
+                || row.map_or(surface, |row| crate::military::accent(row.id)),
+                |a| a.color(&theme),
+            )
         };
         let ink = if selected || part == Part::Title {
             theme.accent

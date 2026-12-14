@@ -5,7 +5,7 @@
 - [x] A. Inspect the V2 room, capture the starting point, establish identity and input contracts.
 - [x] B. Group higher commands horizontally and open compact rosters above the shelf.
 - [x] C. Browse the same force through four OOB views.
-- [ ] D. Unify selection, assignment, operational feedback and keyboard access.
+- [x] D. Unify selection, assignment, operational feedback and keyboard access.
 - [ ] E. Exercise the native routes, compare performance and run regression checks.
 
 ## Starting point and boundaries
@@ -28,9 +28,9 @@ Select an Army to see its Corps alongside it. Select a Corps for its direct repo
 ### Detach and restore a single Battalion
 
 1. Select its **II** row. Check the inspector says one unit and zero formations.
-2. Click **Organise** above the Order of Battle. If choosing a destination, click **Cancel assignment** first.
-3. Click **Detach to independence**, check the single Battalion and click **Confirm**. A pending request leaves the old duties in place until it completes.
-4. Select that same Battalion again if needed. Use **Organise** → **Return to organic command** → **Confirm**. A temporary group loan uses **Release temporary attachment** instead.
+2. In the right-hand **Overview**, look immediately below the tabs. Check **Reports to**, then click **Detach to independence**. The same action is in **Organise** above the Order of Battle. If choosing a destination, click **Cancel assignment** first.
+3. Check the review names just the one Battalion and click **Confirm**. A pending request leaves the old duties in place until it completes.
+4. The organisation panel stays open. Click **Return to organic command**, then **Confirm**. If you closed the panel, reselect that Battalion to find the same action in **Overview**. A temporary group loan uses **Release temporary attachment**.
 
 The inspector’s current duty and the command relationship are separate. A Battalion with no destination can still report to its Regiment.
 
@@ -59,3 +59,26 @@ Use the **+** and **−** beside search to adjust the dock. Hover a row for its 
 | Escape | Release list or search focus |
 
 The browser retains the catalogue until identity, membership, group or visibility changes. It refreshes summaries for visible rows on demand. A status filter needs facts for the entire candidate list. Static name and identity filters reuse the catalogue. Switching tabs keeps separate scroll positions and follows a newly selected identity.
+
+## Commands and shortcuts
+
+| Input | What happens |
+| --- | --- |
+| Left-click | Select the row or counter. A physical selection remains a unit selection. |
+| Ctrl+click, Shift+click | Toggle a selection, or select a range within a list. A physical range uses unit identities. |
+| Double-click an OOB row, roster row or shelf card | Centre the physical unit or locate the command HQ if present. Map stacks retain their existing picker. |
+| Right-click a destination, drag to it, or press Shift+Enter with it focused | Propose the selected sources to that command. The same review is available from **Organise** → **Transfer to…**. |
+| Hold a drag over a collapsed command or at a list edge | Expand or page after a short delay. Point to the desired row again if it moved. |
+| Drop onto **Independent** | Review detachment. Release in empty space or press Escape to cancel. |
+| Up, Down, Page Up, Page Down, Enter in the roster | Navigate and select. Ctrl+F focuses roster search. Escape leaves search or closes the roster. |
+| Tab, Shift+Tab, Enter or Space | Move focus between visible buttons and activate the focused button outside list or text navigation. |
+| Ctrl+0…9, Alt+0…9 | Store a selection in one of ten local slots or recall it. Store an empty selection to clear a slot. Country and session changes clear all slots. |
+| 1…5, Space outside focused UI | Set speed or pause and resume. |
+
+**Organise** provides **Select all eligible** and **Clear selection**. A + marks an available destination, ~ means an extra choice, handoff or separate operational admission, and × marks a rejection. Read the reason on the destination. Confirmation rechecks the actor, selection, membership and duties. A changed proposal needs a fresh review.
+
+To try this in Free Play, select the first two Divisions, the independent Brigade and the independent Regiment. Review **+ New Army**. You should get one Army with two Corps and 25 manoeuvre battalions. Select the remaining 3rd Infantry Division and right-click the Army. Its Corps chooser suggests the smallest eligible roster and breaks ties by stable identity. Choose either eligible Corps, check the before and after counts, then confirm. The Army should now have 34 battalions.
+
+Membership changes do not automatically add participants to a running operation. Use **Join frontline** when offered for a new reporting formation or **Organise** → **Join operation** for a supported handoff. **Remove from operation** changes duties while preserving the reporting line. The operations toolbar's **Participants** selects the units in the current plan. **Battalions** selects the command's effective manoeuvre units. Check the selection summary before issuing any order.
+
+Command accents are deterministic. The coloured edge links a command to its counters without changing country colours or terrain. Commander policy indicators refer to the command's current authority. Open **Commander intelligence** to see retained recommendations, their status and permitted actions. A vacancy is shown explicitly.

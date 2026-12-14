@@ -221,8 +221,12 @@ pub(super) fn prepare(
 #[derive(Component, Clone, Copy)]
 pub(super) struct Front;
 
+#[derive(Component, Default)]
+pub(super) struct HandoffButton(Option<crate::personnel_ui::InspectorHandoff>);
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn input(
+    mut commands: Commands,
     hud: Option<Res<HudLayout>>,
     simulation: Res<SimulationResource>,
     mut queue: Option<ResMut<crate::simulation::CommandQueue>>,
@@ -237,6 +241,7 @@ pub(super) fn input(
             &UiButtonEnabled,
             Option<&Page>,
             Has<Front>,
+            Option<&HandoffButton>,
             Option<&intelligence::Binding>,
         ),
         Changed<Interaction>,
@@ -255,7 +260,7 @@ pub(super) fn input(
     if inspector.dossier.actor != simulation.strategic_country() {
         return;
     }
-    for (interaction, enabled, page, primary, binding) in &buttons {
+    for (interaction, enabled, page, primary, handoff, binding) in &buttons {
         if *interaction != Interaction::Pressed || !enabled.0 {
             continue;
         }
@@ -282,6 +287,15 @@ pub(super) fn input(
                 scroll.0.y = 0.;
             }
         } else if primary
+            && let Subject::Unit(_) = subject
+            && let Some(expected) = handoff.and_then(|button| button.0)
+            && inspector.focus == InspectorFocus::Unit
+        {
+            commands.queue(move |world: &mut World| {
+                crate::personnel_ui::review_inspector_handoff(world, expected)
+            });
+        } else if primary
+            && handoff.is_none_or(|button| button.0.is_none())
             && let Subject::Formation(id) = subject
             && subject.owned(&simulation)
             && !simulation.encounter_finished()
@@ -517,6 +531,7 @@ pub(super) fn spawn(viewport: &mut ChildSpawnerCommands, theme: &OperationalUiTh
             intelligence::spawn(body, theme);
             body.spawn((
                 Element::Primary,
+                HandoffButton::default(),
                 Front,
                 Button,
                 UiButtonEnabled(false),
@@ -578,13 +593,15 @@ pub(super) fn spawn(viewport: &mut ChildSpawnerCommands, theme: &OperationalUiTh
 
 #[derive(Default)]
 pub(super) struct Retained {
-    stamp: Option<(Navigation, u64, bool, bool, Entity)>,
+    stamp: Option<(Navigation, u64, bool, bool, Option<UnitId>, Entity)>,
+    handoff: Option<crate::personnel_ui::InspectorHandoff>,
     sheet: Option<Sheet>,
     briefing: Option<intelligence::Briefing>,
 }
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(super) fn sync(
+    selection: Res<MapSelection>,
     hud: Option<Res<HudLayout>>,
     inspector: Res<InspectorState>,
     simulation: Res<SimulationResource>,
@@ -604,6 +621,7 @@ pub(super) fn sync(
         Option<&mut BackgroundColor>,
         Option<&mut BorderColor>,
         Option<&mut intelligence::Binding>,
+        Option<&mut HandoffButton>,
     )>,
 ) {
     if !hud
@@ -626,7 +644,17 @@ pub(super) fn sync(
             .as_deref()
             .is_some_and(|t| t.context() == ToolbarContext::FormationSelection);
     let single = formations.iter().len() == 1;
-    let next = (nav, cache.rebuild_count, front_action, single, entity);
+    let physical = selection
+        .single_selected_unit()
+        .filter(|_| formations.is_empty());
+    let next = (
+        nav,
+        cache.rebuild_count,
+        front_action,
+        single,
+        physical,
+        entity,
+    );
     let changed = retained.stamp != Some(next)
         || simulation.is_changed()
         || (nav.page == Page::Intelligence && outcome.as_ref().is_some_and(|o| o.is_changed()));
@@ -641,6 +669,15 @@ pub(super) fn sync(
             Some(Subject::Unit(unit)) => Sheet::unit(&simulation, unit, nav.page),
             None => None,
         };
+        retained.handoff = physical
+            .filter(|&id| {
+                nav.subject == Some(Subject::Unit(id))
+                    && matches!(nav.page, Page::Overview | Page::Command)
+            })
+            .and_then(|id| crate::personnel_ui::inspector_handoff(&simulation, id));
+        if let (Some(expected), Some(sheet)) = (retained.handoff, retained.sheet.as_mut()) {
+            sheet.action = Some(expected.label());
+        }
         retained.briefing = match (nav.subject, retained.sheet.as_mut()) {
             (Some(subject @ Subject::Formation(id)), Some(sheet))
                 if single
@@ -671,7 +708,8 @@ pub(super) fn sync(
     };
     let briefing = retained.briefing.as_ref();
     let eligible = changed && single && Page::Intelligence.available(subject, &simulation);
-    for (_, field, mut node, text, enabled, interaction, background, border, binding) in &mut fields
+    for (_, field, mut node, text, enabled, interaction, background, border, binding, handoff) in
+        &mut fields
     {
         let selected = match *field {
             Element::Tab(page) => page == nav.page,
@@ -691,6 +729,9 @@ pub(super) fn sync(
         }
         if !changed {
             continue;
+        }
+        if let Some(mut button) = handoff {
+            button.0 = retained.handoff;
         }
         let shown = match *field {
             Element::Tab(Page::Intelligence) => eligible,

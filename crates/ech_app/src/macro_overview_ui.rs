@@ -1,6 +1,6 @@
 //! One force total per occupied macro/faction at its canonical world anchor.
 //! Clicking changes inspector context; totals never become command groups.
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::{
     counter_style::{
@@ -206,7 +206,7 @@ impl CounterSelectionStamp {
 #[derive(Default)]
 struct MacroSelectedCounters {
     stamp: CounterSelectionStamp,
-    keys: BTreeSet<MacroKey>,
+    keys: BTreeMap<MacroKey, Option<Color>>,
 }
 
 fn reconcile_counters(
@@ -486,14 +486,14 @@ fn project_counters(
             .cache
             .summaries
             .iter()
-            .filter(|(key, summary)| {
-                selected_total(**key, &inspector, &view.selection, Some(summary))
-                    || view
-                        .highlight
-                        .as_deref()
-                        .is_some_and(|h| summary.units.iter().any(|id| h.units.contains(id)))
+            .filter_map(|(&key, summary)| {
+                let accent = if selected_total(key, &inspector, &view.selection, Some(summary)) {
+                    None
+                } else {
+                    Some(view.highlight.as_deref()?.accent_for(&summary.units)?)
+                };
+                Some((key, accent))
             })
-            .map(|(key, _)| *key)
             .collect();
     }
     let mut projected = Vec::new();
@@ -520,7 +520,7 @@ fn project_counters(
             let delta = crate::counter_access::keep_in_map(playable, point, stack).min - stack.min;
             region.min += delta;
             region.max += delta;
-            let selected = selected_cache.keys.contains(&key);
+            let selected = selected_cache.keys.contains_key(&key);
             projected.push((key, entry, point, region, selected, rank));
         }
     }
@@ -621,8 +621,8 @@ fn project_counters(
             anchor.set_if_neq(CounterAnchor(Some(*point - region.min)));
             let priority = rank + if *selected { pool.entries.len() } else { 0 };
             z.set_if_neq(ZIndex(i32::try_from(priority).unwrap_or(i32::MAX)));
-            border.set_if_neq(BorderColor::all(counter_style::outline(
-                *selected,
+            border.set_if_neq(BorderColor::all(counter_style::selection_outline(
+                selected_cache.keys.get(key),
                 hover.target.is_some_and(|target| target.key == *key),
             )));
         } else {

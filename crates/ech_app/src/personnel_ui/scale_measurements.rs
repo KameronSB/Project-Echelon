@@ -7,9 +7,6 @@ use ech_sim::{
 };
 use std::{path::PathBuf, time::Instant};
 
-#[path = "../../../ech_sim/examples/support/personnel_fixture.rs"]
-mod personnel_fixture;
-
 const CHANGED_UPDATES: usize = 20;
 const PAUSED_UPDATES: usize = 500;
 

@@ -200,8 +200,8 @@ fn propose(sim: &SimulationResource, command: GameCommand) -> Result<Review, Str
                 let old = state.oob().effective_parent(id, state.clock().elapsed());
                 let organic = state.oob().administrative_parent(id);
                 lines.push(format!(
-                    "{}    |    From {}\nOrganic parent stays {}",
-                    name(state, id),
+                    "{}  ·  From {}\nOrganic parent stays {}",
+                    reinforcement::marked_name(state, id),
                     old.map_or("Independent", |r| r.technical_label()),
                     organic.map_or("unassigned", |r| r.technical_label())
                 ));
@@ -227,11 +227,10 @@ fn propose(sim: &SimulationResource, command: GameCommand) -> Result<Review, Str
                     scope.push_str(&reinforcement::membership(state, army.id(), formations));
                 }
             }
-            let mut impact = String::from(
-                "Locations, national ownership, HQs and manual orders stay unchanged.",
-            );
+            let mut impact =
+                String::from("Locations, ownership, HQs and manual orders stay unchanged.");
             if retained {
-                impact.push_str("\nMembership only. Existing orders and participants stay in place. No sector or operational duty is added.");
+                impact.push_str("\nMembership only. Orders and participants stay in place. Use Join frontline or Join operation separately when available.");
             }
             Briefing {
                 title: format!("Operational assignment   ›   {destination}"),
@@ -376,5 +375,52 @@ pub(crate) fn open_organisation(world: &mut World, action: Option<HierarchyActio
             Ok(command) => review_command(world, command),
             Err(reason) => world.resource_mut::<PersonnelUi>().feedback = reason,
         }
+    }
+}
+
+/// The same read-only work as hovering the Independent drop target, then
+/// preparing its confirmation. Pointer travel and rendering are measured
+/// separately in native Free Play. The proposal must never apply the order.
+#[test]
+#[ignore = "opt-in command drag proposal measurement"]
+fn drag_preview_scale_measurement() {
+    use std::time::Instant;
+    for count in [1_000, 5_000, 10_000, 20_000] {
+        let mut state = personnel_fixture::fixture(count).unwrap();
+        state
+            .enable_personnel(ech_sim::PersonnelConfig::v1(
+                [ech_sim::PersonnelPools::new(100, 10, 10, 10); 2],
+                ech_sim::SupplyOffReplacementPolicy::FriendlyTerritory,
+            ))
+            .unwrap();
+        state.enable_named_commanders(17).unwrap();
+        let sim = SimulationResource::for_player(state, FactionId::SideA);
+        let before = sim.state().clone();
+        let owner = sim.strategic_country().unwrap();
+        let mut hover = Vec::new();
+        let mut drop_preview = Vec::new();
+        for i in 0..40 {
+            let id = FormationId::new(3 + 40 * (i % 10));
+            let start = Instant::now();
+            let offer = manager::target(sim.state(), owner, &[id], None).unwrap();
+            std::hint::black_box(offer);
+            hover.push(start.elapsed().as_nanos());
+            let start = Instant::now();
+            let command = manager::target(sim.state(), owner, &[id], None).unwrap();
+            let review = propose(&sim, command).unwrap();
+            drop_preview.push(start.elapsed().as_nanos());
+            assert_eq!(review.description.lines.len(), 1);
+            assert!(review.description.scope.contains("1 Bn"));
+        }
+        for (action, mut samples) in [("drag_offer", hover), ("drop_review", drop_preview)] {
+            samples.sort_unstable();
+            let n = samples.len();
+            println!(
+                "OOB units={count} action={action} n={n} median_ns={} p95_ns={}",
+                (samples[(n - 1) / 2] + samples[n / 2]) / 2,
+                samples[(95 * n).div_ceil(100) - 1]
+            );
+        }
+        assert!(sim.state() == &before);
     }
 }

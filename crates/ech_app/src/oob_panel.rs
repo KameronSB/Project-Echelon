@@ -562,12 +562,29 @@ fn browser_input(
     motion: Option<Res<crate::selection::CameraGestureMotion>>,
     mut hud: Option<ResMut<crate::hud::HudLayout>>,
     mut scroll_roots: Query<(&crate::hud::HudPanel, &mut ScrollPosition)>,
+    group: Option<Res<crate::battle_groups::BattleGroupUi>>,
 ) {
     let Ok(window) = windows.single() else {
         text.clear();
         return;
     };
     let ui = UiScaleContext::from_window(window, scale.0);
+    let cursor = ui.cursor_to_ui(window.cursor_position());
+    if !window.focused
+        || group.as_deref().is_some_and(|g| g.blocks_simulation())
+        || crate::hierarchy_input::gesture::over_menu(hud.as_deref(), cursor)
+    {
+        // Discard only the browser's local press and message cursor. The
+        // overlaid editor still receives the original keys, text and wheel.
+        gesture.cancel();
+        state.cancel_click();
+        state.focus = Focus::None;
+        state.details = None;
+        state.hover_start = None;
+        capture.set_browser_keyboard(false);
+        text.clear();
+        return;
+    }
     state.hud_scroll = scroll_roots
         .iter_mut()
         .find_map(|(panel, mut scroll)| {
@@ -592,7 +609,6 @@ fn browser_input(
     let shown = hud
         .as_deref()
         .map_or(state.visible, |hud| hud.visible(crate::hud::HudPanel::Oob));
-    let cursor = ui.cursor_to_ui(window.cursor_position());
     let over = shown
         && cursor.is_some_and(|p| l.contains(p))
         && !battle.contains_pointer(window.cursor_position(), ui);
@@ -739,13 +755,9 @@ fn browser_input(
         state.details = target;
     }
     if mouse.just_pressed(MouseButton::Left) {
-        state.pressed_formation = target.and_then(|key| {
-            cache.catalog.entries.get(&key)?;
-            match key {
-                Key::Formation(id) => Some(id),
-                _ => None,
-            }
-        });
+        state.pressed_formation = target
+            .and_then(|key| cache.catalog.entries.get(&key))
+            .and_then(command_identity);
     }
     if !shown
         || !window.focused
@@ -841,7 +853,7 @@ fn browser_input(
         }
         if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Tab) {
             state.focus = Focus::Tree;
-            state.focused_row = cache.rows.first().map(|r| r.key);
+            state.focused_row = cache.rows.get(state.scroll).map(|r| r.key);
         }
     } else {
         text.clear();
@@ -1078,13 +1090,17 @@ fn navigate_tree(
     if !move_focus && !keys.just_pressed(KeyCode::Enter) {
         return;
     }
-    let Some(mut index) = state
-        .focused_row
-        .and_then(|key| cache.rows.iter().position(|r| r.key == key))
-        .or((!cache.rows.is_empty()).then_some(0))
-    else {
+    if count == 0 || state.scroll >= cache.rows.len() {
         return;
-    };
+    }
+    // A wheel or page click can leave the old keyboard focus outside the
+    // viewport. Shift+Enter must never propose to that invisible destination.
+    let visible = &cache.rows[state.scroll..(state.scroll + count).min(cache.rows.len())];
+    let mut index = state.scroll
+        + state
+            .focused_row
+            .and_then(|key| visible.iter().position(|r| r.key == key))
+            .unwrap_or(0);
     if keys.just_pressed(KeyCode::PageDown) {
         index = (index + count.max(1)).min(cache.rows.len() - 1);
     }
@@ -1304,6 +1320,8 @@ fn update_browser(
     scroll_roots: Query<(&crate::hud::HudPanel, &ScrollPosition)>,
     mut widgets: Widgets,
     mut meters: Query<(&Meter, &mut Node), Without<Widget>>,
+    roster: Option<Res<crate::personnel_ui::PersonnelUi>>,
+    mut sources: Local<crate::command_cards::AssignmentSources>,
 ) {
     let Ok(window) = windows.single() else {
         return;
@@ -1511,6 +1529,14 @@ fn update_browser(
     let local = cursor
         .filter(|p| l.contains(*p))
         .map(|p| p - Vec2::new(l.left, l.top));
+    if roster
+        .as_deref()
+        .and_then(crate::personnel_ui::dragging_formations)
+        .is_some()
+    {
+        state.details = None;
+        state.hover_start = None;
+    }
     if widgets.is_empty() {
         cache.painted = None;
         return;
@@ -1543,7 +1569,18 @@ fn update_browser(
         screen: ui.logical_size(),
         shown,
     };
-    if cache.painted.as_ref() == Some(&paint) && !cache.settle_tooltip && !theme.is_changed() {
+    let proposals_changed = selection
+        .context
+        .formations
+        .as_deref()
+        .is_some_and(|selected| {
+            sources.refresh(selected, &selection.units, &sim, roster.as_deref())
+        });
+    if !proposals_changed
+        && cache.painted.as_ref() == Some(&paint)
+        && !cache.settle_tooltip
+        && !theme.is_changed()
+    {
         return;
     }
     cache.painted = Some(paint);
@@ -1646,6 +1683,11 @@ fn update_browser(
             let x = if tree { indent(entry) } else { 0. };
             let primary = selected == Some(row.key);
             let matching_selected = primary || marked.get(slot).copied().unwrap_or(false);
+            let availability = if !matching_selected && matches!(part, 0 | 3) {
+                command_identity(entry).and_then(|id| sources.level(&sim, id))
+            } else {
+                None
+            };
             let hovered = hovered_row.is_some_and(|r| r.key == row.key);
             let focused = state.focus == Focus::Tree && state.focused_row == Some(row.key);
             let badge_left = l.width - 127.0;
@@ -1716,6 +1758,8 @@ fn update_browser(
                         theme.focus
                     } else if matching_selected {
                         theme.accent
+                    } else if let Some(level) = availability {
+                        level.color(&theme)
                     } else if let Some(id) = command_identity(entry) {
                         crate::military::accent(id)
                     } else {
@@ -1750,6 +1794,8 @@ fn update_browser(
                     let mut name = entry.row_name();
                     if matching_selected {
                         name.insert_str(0, if primary { "> " } else { "+ " });
+                    } else if let Some(level) = availability {
+                        name.insert_str(0, level.mark());
                     }
                     label = elide(&name, ((width / 7.9) as usize).max(6));
                     if row.context || matching_selected {

@@ -556,6 +556,16 @@ fn handle_clock_keyboard(
     if keyboard.just_pressed(KeyCode::Equal) {
         control.increase_speed();
     }
+    // Number chords belong to local selection groups, even when that group
+    // is empty or a modal prevents recall. Bare 1–5 retain their usual speeds.
+    if keyboard.any_pressed([
+        KeyCode::ControlLeft,
+        KeyCode::ControlRight,
+        KeyCode::AltLeft,
+        KeyCode::AltRight,
+    ]) {
+        return;
+    }
     const DIGIT_SPEEDS: [(KeyCode, SpeedLevel); 5] = [
         (KeyCode::Digit1, SpeedLevel::One),
         (KeyCode::Digit2, SpeedLevel::Two),
@@ -2131,6 +2141,30 @@ mod tests {
         }
         app.update();
         assert!(app.world().resource::<ClockControl>().is_paused());
+    }
+
+    #[test]
+    fn selection_group_chords_never_alter_time_speed() {
+        let mut app = App::new();
+        app.init_resource::<ClockControl>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .add_systems(Update, super::handle_clock_keyboard);
+        for modifier in [
+            KeyCode::ControlLeft,
+            KeyCode::ControlRight,
+            KeyCode::AltLeft,
+            KeyCode::AltRight,
+        ] {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.reset_all();
+            keys.press(modifier);
+            keys.press(KeyCode::Digit5);
+            app.update();
+            assert_eq!(
+                app.world().resource::<ClockControl>().speed(),
+                SpeedLevel::One
+            );
+        }
     }
 
     #[test]

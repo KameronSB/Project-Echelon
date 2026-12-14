@@ -45,6 +45,8 @@ struct Run {
     waiting: u8,
     gesture: Option<Gesture>,
     escape: bool,
+    chord: Option<KeyCode>,
+    released_chord: Option<KeyCode>,
     retained: Option<FormationId>,
     before: Option<GameState>,
     destination: Option<FormationId>,
@@ -93,6 +95,8 @@ pub(super) fn install(app: &mut App) {
         waiting: 0,
         gesture: None,
         escape: false,
+        chord: None,
+        released_chord: None,
         retained: None,
         before: None,
         destination: None,
@@ -125,6 +129,17 @@ fn inject(
         keys.press(KeyCode::Escape);
     } else {
         keys.release(KeyCode::Escape);
+    }
+    if let Some(code) = run.released_chord.take() {
+        keys.release(code);
+        keys.release(KeyCode::ShiftLeft);
+    }
+    if let Some(code) = run.chord.take() {
+        if code == KeyCode::Enter {
+            keys.press(KeyCode::ShiftLeft);
+        }
+        keys.press(code);
+        run.released_chord = Some(code);
     }
     let mut point = run.hover;
     if let Some(mut gesture) = run.gesture.take() {

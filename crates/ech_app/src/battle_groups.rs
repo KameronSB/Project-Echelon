@@ -170,6 +170,12 @@ fn eligible_host(simulation: &SimulationResource, id: FormationId) -> bool {
 }
 
 impl BattleGroupUi {
+    /// Inspect the rendered review without validating again or changing draft state.
+    #[cfg(debug_assertions)]
+    pub(crate) fn probe_review(&self) -> (Option<FormationId>, Option<&BattleGroupPreview>, &str) {
+        (self.host, self.preview.as_ref(), &self.feedback)
+    }
+
     pub(crate) const fn blocks_simulation(&self) -> bool {
         self.open
     }

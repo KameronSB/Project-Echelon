@@ -47,6 +47,19 @@ pub(super) fn size(state: &GameState, id: FormationId) -> usize {
         .len()
 }
 
+pub(super) fn marked_name(state: &GameState, id: FormationId) -> String {
+    state.oob().formation(id).map_or_else(
+        || "Unavailable command".into(),
+        |record| {
+            format!(
+                "{}  {}",
+                crate::military::symbol(record.kind()),
+                record.technical_label()
+            )
+        },
+    )
+}
+
 pub(super) fn membership(state: &GameState, target: FormationId, ids: &[FormationId]) -> String {
     let before = size(state, target);
     let added = ids
@@ -61,7 +74,7 @@ pub(super) fn membership(state: &GameState, target: FormationId, ids: &[Formatio
         .sum::<usize>();
     format!(
         "{}   ·   {before} to {} Bn",
-        name(state, target),
+        marked_name(state, target),
         before + added
     )
 }
@@ -118,12 +131,13 @@ fn destinations(
     rows
 }
 
-pub(crate) fn card_assignment_hint(
+/// A conditional destination needs a Corps choice, handoff or separate admission.
+pub(crate) fn assignment_hint(
     state: &GameState,
     owner: CountryId,
     ids: &[FormationId],
     target: FormationId,
-) -> Option<Result<String, String>> {
+) -> Option<Result<(String, bool), String>> {
     if ids.is_empty() || ids == [target] {
         return None;
     }
@@ -142,9 +156,9 @@ pub(crate) fn card_assignment_hint(
                 } else {
                     ""
                 };
-                Ok(format!(
-                    "Choose Corps · suggested {}{mode}",
-                    name(state, *id)
+                Ok((
+                    format!("Choose Corps · suggested {}{mode}", name(state, *id)),
+                    true,
                 ))
             }
             Some(Destination {
@@ -157,14 +171,20 @@ pub(crate) fn card_assignment_hint(
     Some(
         manager::target(state, owner, ids, Some(target)).map(|command| {
             if let GameCommand::Reorganise { preview, .. } = command {
-                preview.waiting.map_or_else(
-                    || "Review handoff".into(),
-                    |reason| format!("Deferred · {reason}"),
+                (
+                    preview.waiting.map_or_else(
+                        || "Review handoff".into(),
+                        |reason| format!("Deferred · {reason}"),
+                    ),
+                    true,
                 )
             } else if state.command_has_retained_orders(target) {
-                "Assign command only · current orders unchanged".into()
+                (
+                    "Assign command only · current orders unchanged".into(),
+                    true,
+                )
             } else {
-                "Review assignment".into()
+                ("Review assignment".into(), false)
             }
         }),
     )
@@ -275,22 +295,7 @@ pub(crate) fn propose_card_assignment(world: &mut World, target: FormationId) ->
         return false;
     }
     let ids = handoff::sources(world);
-    if ids.is_empty()
-        || ids.contains(&target)
-        || world
-            .resource::<SimulationResource>()
-            .strategic_country()
-            .is_none()
-    {
-        return false;
-    }
-    world
-        .resource_mut::<HudLayout>()
-        .open_details(HudDetails::Assignment);
-    if world.resource::<HudLayout>().details() == HudDetails::Assignment {
-        manager::transfer(world, &ids, Some(target));
-    }
-    true
+    manager::propose(world, &ids, Some(target))
 }
 
 /// One entry for drag, keyboard, tree and right-click. The selected Army
@@ -398,11 +403,11 @@ pub(super) fn describe(ui: &PersonnelUi, state: &GameState, field: Content) -> S
         Content::Title => format!("Choose a Corps  ·  {}", name(state, chooser.army)),
         Content::Sources => {
             let sources = match chooser.ids.as_slice() {
-                [id] => name(state, *id).to_owned(),
+                [id] => marked_name(state, *id),
                 ids => format!("{} selected commands", ids.len()),
             };
             let scope = if chooser.rows.first().is_some_and(|row|row.transfer.is_ok()) {
-                format!("{}\nSuggested by smallest current roster", membership(state, chooser.army, &chooser.ids))
+                format!("{}\nSuggested Corps has the fewest battalions. Choose any eligible row to review.", membership(state, chooser.army, &chooser.ids))
             } else { "No eligible subordinate Corps".into() };
             format!("{sources}\n{scope}")
         }
@@ -419,7 +424,7 @@ pub(super) fn describe(ui: &PersonnelUi, state: &GameState, field: Content) -> S
                     };
                     format!("{marker}{}\n{impact}",membership(state,row.id,&chooser.ids))
                 }
-                Err(reason) => format!("{}   ·   {} Bn\nUnavailable · {reason}",name(state,row.id),row.current),
+                Err(reason) => format!("{}   ·   {} Bn\nUnavailable · {reason}",marked_name(state,row.id),row.current),
             }
         }
         Content::Guidance => match &chooser.create {

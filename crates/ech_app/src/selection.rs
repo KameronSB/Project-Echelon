@@ -1,5 +1,10 @@
 use crate::session::SessionAppExt;
 
+mod groups;
+#[cfg(debug_assertions)]
+pub(crate) use groups::GroupInput;
+pub(crate) use groups::SelectionGroups;
+
 use bevy::{
     ecs::system::SystemParam,
     prelude::*,
@@ -145,6 +150,7 @@ pub(crate) const fn map_tool_owns_attack(tool: crate::toolbar::ActiveMapTool) ->
 
 impl Plugin for MapSelectionPlugin {
     fn build(&self, app: &mut App) {
+        groups::install(app);
         app.init_session_resource::<MapSelection>()
             .init_session_resource::<DragSelection>()
             .init_session_resource::<StackTrayState>()

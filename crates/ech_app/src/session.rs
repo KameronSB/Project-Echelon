@@ -255,6 +255,7 @@ pub(crate) fn switch_controlled_faction(world: &mut World, faction: ech_sim::Fac
         browser.controlled_faction = faction;
     }
     world.insert_resource(crate::selection::MapSelection::default());
+    world.insert_resource(crate::selection::SelectionGroups::default());
     world.insert_resource(crate::operational_ui::FormationSelection::default());
     world.insert_resource(crate::operational_ui::InspectorState::default());
     world.insert_resource(crate::simulation::CommandQueue::default());
