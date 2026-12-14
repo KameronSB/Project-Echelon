@@ -832,7 +832,7 @@ pub(super) fn describe(key: Caption, ui: &PersonnelUi, state: &GameState) -> Str
             let Some(record) = state.oob().formation(id) else {
                 return String::new();
             };
-            let mark = crate::units::formation_echelon_marker(record.kind()).unwrap_or("Grp");
+            let mark = crate::military::symbol(record.kind());
             let details = destination(ui, Some(id)).unwrap_or_else(|| {
                 let op = state.oob().effective_parent(id, state.clock().elapsed());
                 let organic = state.oob().administrative_parent(id);

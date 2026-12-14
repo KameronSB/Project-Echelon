@@ -1398,7 +1398,7 @@ fn update_inspector(
                             "{} [{}] {}",
                             formation.technical_label(),
                             formation.id(),
-                            crate::units::formation_echelon_marker(formation.kind()).unwrap_or("")
+                            crate::military::symbol(formation.kind())
                         )
                     },
                 );
@@ -2602,7 +2602,7 @@ fn formation_summary_text(
     };
     format!(
         "FORMATION\n{} {}\n{action}\n{} unique battalions in effective command\nEngaged {} | moving {} | blocked {}\n{}\n\nCommand chain: {}\nAdministrative parent: {admin}\nOperational attachment: {attachment}\nHQ host: {host}\n{hq}\n\nOrganic {} | attached {} | detached {}\nPhysically idle {}\nRouted {routed} | defeated {defeated}\n{}\n{}\n\nCondition scope: surviving combat battalions in the full effective roster; physical HQs excluded.\nSTR = total current / maximum personnel.\nORG = individual ratios weighted by maximum personnel, not child averages.\n\nOrganic: {}\nAttached: {}\nDetached: {}\nDiagnostic formation ID: {}",
-        crate::units::formation_echelon_marker(summary.kind).unwrap_or(""),
+        crate::military::symbol(summary.kind),
         summary.label,
         summary.effective_battalions,
         summary.engaged_units,

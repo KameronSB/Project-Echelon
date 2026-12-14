@@ -159,7 +159,7 @@ impl Sheet {
         let account = sim
             .strategic_country()
             .filter(|owner| state.command_formation_country(id) == Some(*owner));
-        let marker = crate::units::formation_echelon_marker(record.kind()).unwrap_or("Group");
+        let marker = crate::military::symbol(record.kind());
         let leader = if !owned {
             "Outside your command".to_owned()
         } else if let Some(commander) = state.commander_for_formation(id) {
@@ -168,6 +168,11 @@ impl Sheet {
             "Commander vacant".to_owned()
         } else {
             "Commander unavailable".to_owned()
+        };
+        let leader = if account.is_some() {
+            format!("{leader}  /  {}", crate::military::policy(state, id))
+        } else {
+            leader
         };
         let supply = owned.then_some(summary.supply).flatten();
         let mut result = Self {
@@ -426,9 +431,17 @@ impl Sheet {
             .then(|| Stocks::read(state, std::iter::once(id)))
             .flatten();
         let grade = if unit.role() == ech_sim::UnitRole::Headquarters {
-            "Physical HQ"
+            let kind = state.oob().hq_formation_for_unit(id).map(|f| f.kind());
+            format!(
+                "Physical HQ  {}",
+                kind.map(crate::military::symbol).unwrap_or("")
+            )
         } else {
-            "Battalion"
+            format!(
+                "{} {} Battalion",
+                crate::military::symbol(ech_sim::FormationKind::BattalionFormation),
+                crate::military::role(unit)
+            )
         };
         let country = state
             .unit_country(id)

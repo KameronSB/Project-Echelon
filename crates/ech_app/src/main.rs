@@ -25,6 +25,7 @@ mod macro_overview_probe;
 mod macro_overview_ui;
 mod macro_units;
 mod map_layout;
+mod military;
 mod movement;
 mod offensive;
 mod oob_panel;

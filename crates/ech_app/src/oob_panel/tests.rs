@@ -1,6 +1,115 @@
 use super::*;
 use ech_sim::{FormationId, UnitId};
 
+#[path = "../../../ech_sim/examples/support/personnel_fixture.rs"]
+mod personnel_fixture;
+
+/// Same retained browser and deterministic mutations on both sides of the redesign.
+/// No renderer, combat or wall-clock driven simulation. Capacities are allocation
+/// indicators only, excluding tree nodes, string buffers and renderer allocations.
+#[test]
+#[ignore = "opt-in retained OOB scale measurement"]
+fn oob_retained_scale_measurement() {
+    use bevy::ecs::system::RunSystemOnce;
+    use std::time::Instant;
+
+    fn report(count: usize, action: &str, samples: &mut [u128]) {
+        samples.sort_unstable();
+        let n = samples.len();
+        println!(
+            "OOB units={count} action={action} n={n} median_ns={} p95_ns={}",
+            (samples[(n - 1) / 2] + samples[n / 2]) / 2,
+            samples[(95 * n).div_ceil(100) - 1]
+        );
+    }
+
+    for count in [1_000, 5_000, 10_000, 20_000] {
+        let state = personnel_fixture::fixture(count).unwrap();
+        let mut app = browser_app();
+        app.insert_resource(SimulationResource::for_player(state, FactionId::SideA))
+            .insert_resource(BrowserCache::default())
+            .insert_resource(OobPanelState::default())
+            .init_resource::<Assets<Font>>()
+            .init_resource::<BrowserFont>();
+        app.world_mut().run_system_once(setup).unwrap();
+        let start = Instant::now();
+        app.update();
+        let build_ns = start.elapsed().as_nanos();
+        let cache = app.world().resource::<BrowserCache>();
+        assert_eq!(cache.catalog.unit_keys.len(), count);
+        let expanded = cache.catalog.entries.keys().copied().collect();
+        app.world_mut().resource_mut::<OobPanelState>().expanded = expanded;
+        app.world_mut().resource_mut::<OobPanelState>().dirty = true;
+        app.update();
+        let mut widgets = app.world_mut().query::<(&Widget, &Visibility, &Node)>();
+        let pool = widgets.iter(app.world()).count();
+        let visible = widgets
+            .iter(app.world())
+            .filter(|(_, v, n)| **v != Visibility::Hidden && n.display != Display::None)
+            .count();
+        let cache = app.world().resource::<BrowserCache>();
+        println!(
+            "OOB units={count} build_ns={build_ns} entries={} rows={} row_capacity_bytes={} entities={} widgets={pool} visible_widgets={visible}",
+            cache.catalog.entries.len(),
+            cache.rows.len(),
+            cache.rows.capacity() * size_of::<VisibleRow>(),
+            app.world().entities().len(),
+        );
+        let before = app.world().resource::<SimulationResource>().state().clone();
+        for action in ["idle", "scroll", "select", "expand", "filter", "quiet_tick"] {
+            let cache = app.world().resource::<BrowserCache>();
+            let (trees, summaries) = (cache.structure_builds, cache.summary_builds);
+            let mut samples = Vec::new();
+            let mut ticks = Vec::new();
+            if action == "quiet_tick" {
+                assert!(app.world().resource::<SimulationResource>().state() == &before);
+            }
+            for i in 0..if action == "idle" { 100 } else { 20 } {
+                if action == "quiet_tick" {
+                    let start = Instant::now();
+                    app.world_mut()
+                        .resource_mut::<SimulationResource>()
+                        .advance_one_tick();
+                    ticks.push(start.elapsed().as_nanos());
+                }
+                let start = Instant::now();
+                if !matches!(action, "idle" | "quiet_tick") {
+                    let mut panel = app.world_mut().resource_mut::<OobPanelState>();
+                    let first = Key::Formation(FormationId::new(1));
+                    let other = Key::Formation(FormationId::new(41));
+                    let even = i % 2 == 0;
+                    match action {
+                        "scroll" => panel.scroll = if even { 10 } else { 0 },
+                        "select" => panel
+                            .pending
+                            .push(Action::Select(if even { first } else { other }, false)),
+                        "expand" => toggle_expansion(&mut panel, first),
+                        "filter" => {
+                            panel.search = if even { "Battalion 1" } else { "" }.into();
+                            panel.dirty = true;
+                        }
+                        _ => unreachable!(),
+                    }
+                }
+                app.update();
+                samples.push(start.elapsed().as_nanos());
+            }
+            report(count, action, &mut samples);
+            if !ticks.is_empty() {
+                report(count, "simulation_only", &mut ticks);
+            }
+            let cache = app.world().resource::<BrowserCache>();
+            println!(
+                "OOB units={count} action={action} tree_rebuilds={} summary_rebuilds={} row_capacity_bytes={}",
+                cache.structure_builds - trees,
+                cache.summary_builds - summaries,
+                cache.rows.capacity() * size_of::<VisibleRow>(),
+            );
+            assert_eq!(widgets.iter(app.world()).count(), pool);
+        }
+    }
+}
+
 #[test]
 fn real_tree_has_independent_roots_and_one_physical_hq() {
     let sim = SimulationResource::provisional();

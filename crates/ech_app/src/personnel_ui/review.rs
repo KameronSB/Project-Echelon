@@ -95,7 +95,7 @@ fn creation_text(
     let mut lines = Vec::new();
     for node in &preview.nodes {
         let status = if node.created { "New" } else { "Retained" };
-        let mark = crate::units::formation_echelon_marker(node.kind).unwrap_or("");
+        let mark = crate::military::symbol(node.kind);
         lines.push(format!(
             "{mark}    {}     ·     {status} HQ\nReports from    {}",
             node.name,

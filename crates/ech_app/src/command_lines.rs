@@ -114,6 +114,7 @@ fn update_command_lines(
     simulation: Res<SimulationResource>,
     invalidations: Res<PresentationInvalidations>,
     material: Res<CommandLineMaterial>,
+    mut materials: Option<ResMut<Assets<StandardMaterial>>>,
     mut cache: ResMut<CommandLineCache>,
     mut layer: ResMut<CommandLineLayer>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -133,6 +134,12 @@ fn update_command_lines(
         return;
     }
 
+    if let Some(id) = formation
+        && let Some(materials) = materials.as_mut()
+        && let Some(mut entry) = materials.get_mut(&material.0)
+    {
+        entry.base_color = crate::military::accent(id);
+    }
     let geometry = build_command_line_geometry(state, hq, &cache.target_units);
     update_command_line_layer(
         &mut commands,
