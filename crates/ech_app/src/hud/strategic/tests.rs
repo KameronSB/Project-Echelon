@@ -147,3 +147,34 @@ fn resource_keyboard_focus_shows_exact_value_and_activates_the_country_dock() {
     );
     assert_eq!(w.resource::<SimulationResource>().state(), &original);
 }
+
+#[test]
+fn industry_alerts_need_sustained_draw_and_clear_after_interruption() {
+    let mut p = ech_sim::ProductionReport {
+        capacity: 4,
+        assigned: 3,
+        daily_rate: 600,
+        total_produced: 1800,
+        recent: ech_sim::SupplyFlow {
+            produced: 1800,
+            delivered: 2000,
+        },
+        observed_ticks: 96,
+        stable_ticks: 96,
+        delivery_cycles: 24,
+    };
+    assert_eq!(IndustryAlert::new(p, 600).idle, 1);
+    assert!(IndustryAlert::new(p, 600).critical);
+    assert!(!IndustryAlert::new(p, 601).critical);
+    assert!(IndustryAlert::new(p, 0).empty);
+    assert!(!IndustryAlert::new(p, 0).critical);
+    p.delivery_cycles = 23;
+    assert!(p.endurance_days(1).is_none());
+    p.delivery_cycles = 24;
+    p.stable_ticks = 95;
+    assert!(p.endurance_days(1).is_none());
+    assert_eq!(
+        StrategicControl::Notification(NotificationKind::Industry).destination(),
+        HudDetails::Personnel
+    );
+}

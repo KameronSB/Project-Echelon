@@ -98,6 +98,7 @@ impl Plugin for PersonnelCommandUiPlugin {
 #[derive(Component, Clone, Copy, Debug, Eq, PartialEq)]
 enum Action {
     Manage(manager::Control),
+    SupplyFactory(bool),
     Convert(PersonnelCategory),
     Quantity(u64),
     Auto,
@@ -180,7 +181,7 @@ pub(crate) fn open_independent(world: &mut World) {
 
 type PersonnelPanelStamp = (
     FactionId,
-    [u64; 12],
+    [u64; 13],
     Option<UnitId>,
     Option<FormationId>,
     [bool; 4],
@@ -621,6 +622,25 @@ pub(crate) fn interact(world: &mut World) {
             .unwrap_or(FactionId::SideA);
         match action {
             Action::Manage(control) => manager::handle(world, control),
+            Action::SupplyFactory(add) => {
+                let session = world.resource::<SimulationResource>();
+                if let Some(report) = session
+                    .strategic_country()
+                    .and_then(|id| session.state().production_report(id))
+                {
+                    let assigned = if add {
+                        report.assigned.saturating_add(1)
+                    } else {
+                        report.assigned.saturating_sub(1)
+                    };
+                    world
+                        .resource_mut::<CommandQueue>()
+                        .push(GameCommand::SetSupplyFactories {
+                            issuing_faction: actor,
+                            assigned,
+                        });
+                }
+            }
             Action::Convert(category) => {
                 let quantity = world.resource::<PersonnelUi>().quantity.max(1);
                 queued(
@@ -1139,6 +1159,13 @@ fn update(world: &mut World) {
     let display_stamp = (
         actor,
         [
+            if personnel_visible {
+                panel_state
+                    .production_report(owner)
+                    .map_or(0, |r| u64::from(r.assigned) + 1)
+            } else {
+                0
+            },
             if personnel_visible || assignment_visible {
                 revisions.0
             } else {
@@ -1301,6 +1328,7 @@ fn update(world: &mut World) {
     } else {
         assignment::PageActions::default()
     };
+    let production = state.production_report(owner);
     if let Some(summary) = summary {
         country::render(world, &summary);
     }
@@ -1355,6 +1383,20 @@ fn update(world: &mut World) {
         enabled.0 = match action {
             Action::Manage(manager::Control::Open) => true,
             Action::Manage(_) => continue,
+            Action::SupplyFactory(add) => {
+                node.display = if production.is_some() {
+                    Display::Flex
+                } else {
+                    Display::None
+                };
+                production.is_some_and(|p| {
+                    if *add {
+                        p.unassigned() > 0
+                    } else {
+                        p.assigned > 0
+                    }
+                })
+            }
             Action::Convert(_) | Action::Auto => personnel_available,
             Action::Replacements => replacements_available,
             Action::Keep => actions.can_keep,

@@ -96,6 +96,7 @@ pub(crate) struct NationalToolbar {
     personnel: Option<PersonnelAccount>,
     distribution: Option<Distribution>,
     factories: Option<(u32, u32)>,
+    production: Option<ech_sim::ProductionReport>,
     counters: BTreeMap<ResourceKind, ResourceCounter>,
 }
 
@@ -154,18 +155,30 @@ impl NationalToolbar {
             }
         }
 
+        let production = state.production_report(owner);
+        let production_changed = self.production != production;
+        let allocation_changed =
+            self.production.map(|p| p.assigned) != production.map(|p| p.assigned);
+        self.production = production;
         if state.national_supply_enabled() {
             let current = Distribution {
                 cycle: state.supply_state().completed_cycles(),
                 delivered: country.delivered_supply(),
             };
-            if self.distribution != Some(current) {
+            if self.distribution != Some(current) || production_changed {
                 let recent = self
                     .distribution
                     .and_then(|previous| current.since(previous));
                 self.counters.insert(
                     ResourceKind::Supply,
-                    supply_counter(country.national_supply, current, recent),
+                    {
+                        let stock = country.national_supply;
+                        let mut counter = supply_counter(stock, current, recent);
+                        if let Some(p) = production {
+                            counter.tooltip = format!("National stockpile  {} supply points\n{}\nSince start   +{} produced   -{} delivered\n\nDeliveries refill connected units within depot limits. Isolated units consume local stocks.",exact(stock),flow_text(p,stock),exact(p.total_produced),exact(current.delivered));
+                        }
+                        counter
+                    },
                 );
                 self.distribution = Some(current);
                 changed = true;
@@ -177,20 +190,24 @@ impl NationalToolbar {
         }
 
         let capacities = (country.civilian_factories, country.military_factories);
-        if self.factories != Some(capacities) {
+        if self.factories != Some(capacities) || allocation_changed {
             let tooltip = format!(
                 "Factory capacity\nCivilian factories  {}\nMilitary factories  {}\n\nCapacity is inactive. Production and factory assignment are unavailable.",
                 exact(u64::from(capacities.0)),
                 exact(u64::from(capacities.1))
             );
+            let tooltip = production.map_or(tooltip, |p| format!("Military factories  {}\n{} assigned   {} unassigned\n{} supply per factory each day\nProjected daily supply  {}\nCivilian factories  {} inactive\n\nOpen Supply & industry to change allocation.",p.capacity,p.assigned,p.unassigned(),p.daily_rate,exact(p.daily_output()),capacities.0));
             self.counters.insert(
                 ResourceKind::Civilian,
                 ResourceCounter::quantity(u64::from(capacities.0), tooltip.clone()),
             );
-            self.counters.insert(
-                ResourceKind::Military,
-                ResourceCounter::quantity(u64::from(capacities.1), tooltip),
-            );
+            self.counters.insert(ResourceKind::Military, {
+                let mut counter = ResourceCounter::quantity(u64::from(capacities.1), tooltip);
+                if let Some(p) = production {
+                    counter.value = format!("{}/{}", p.assigned, p.capacity);
+                }
+                counter
+            });
             self.factories = Some(capacities);
             changed = true;
         }
@@ -264,6 +281,31 @@ fn supply_counter(
     let mut counter = ResourceCounter::quantity(stockpile, tooltip);
     counter.status = (stockpile == 0).then_some("Exhausted");
     counter
+}
+
+pub(crate) fn flow_text(p: ech_sim::ProductionReport, stock: u64) -> String {
+    let duration = if p.observed_ticks == 96 {
+        "Last 24 hours".to_string()
+    } else {
+        format!(
+            "First {} min",
+            p.observed_ticks * ech_sim::MINUTES_PER_SIMULATION_TICK
+        )
+    };
+    let outlook = if stock == 0 {
+        "National reserve empty".into()
+    } else {
+        p.endurance_days(stock).map_or_else(
+            || "Endurance unavailable".into(),
+            |days| format!("At this draw: {days:.1} days left"),
+        )
+    };
+    format!(
+        "{duration}   Net {:+}\nProduced {}   Delivered {}\n{outlook}",
+        p.recent.net(),
+        exact(p.recent.produced),
+        exact(p.recent.delivered)
+    )
 }
 
 fn exact(value: u64) -> String {

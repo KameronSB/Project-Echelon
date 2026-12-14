@@ -233,7 +233,7 @@ fn free_play_national_toolbar_shows_funded_opening_roster_and_actual_hourly_dist
             (ResourceKind::Deployed, "30.9K"),
             (ResourceKind::Supply, "32K"),
             (ResourceKind::Civilian, "6"),
-            (ResourceKind::Military, "4"),
+            (ResourceKind::Military, "4/4"),
         ] {
             assert_eq!(read(&toolbar, kind).value, value);
         }
@@ -250,7 +250,7 @@ fn free_play_national_toolbar_shows_funded_opening_roster_and_actual_hourly_dist
     assert!(
         read(&toolbar, ResourceKind::Supply)
             .tooltip
-            .contains("Distributed last supply cycle  73")
+            .contains("Produced 100   Delivered 73")
     );
 }
 

@@ -32,6 +32,8 @@ struct Run {
     side: FactionId,
     corps_first: bool,
     handoff: bool,
+    production: bool,
+    hover: Option<Vec2>,
     intelligence: bool,
     frontline: bool,
     miss_release: bool,
@@ -75,6 +77,8 @@ pub(super) fn install(app: &mut App) {
         path,
         side,
         frontline: std::env::var("ECH_FRONTLINE_ROUTE").as_deref() == Ok("1"),
+        production: std::env::var("ECH_PRODUCTION_ROUTE").as_deref() == Ok("1"),
+        hover: None,
         miss_release: false,
         corps_first: std::env::var("ECH_REINFORCEMENT_CORPS_FIRST").as_deref() == Ok("1"),
         handoff: std::env::var("ECH_HANDOFF_ROUTE").as_deref() == Ok("1"),
@@ -114,7 +118,7 @@ fn inject(
     } else {
         keys.release(KeyCode::Escape);
     }
-    let mut point = None;
+    let mut point = run.hover;
     if let Some(mut gesture) = run.gesture.take() {
         let drag = gesture.start != gesture.end;
         let finish = if drag { 4 } else { 1 };
@@ -349,6 +353,9 @@ fn route_step(world: &mut World, step: u8) -> bool {
     use ToolbarAction as A;
     let run = world.resource::<Run>();
     let side = run.side;
+    if run.production {
+        return production_route(world, step);
+    }
     if run.intelligence {
         return intelligence::advance(world, step);
     }
@@ -592,6 +599,84 @@ fn route_step(world: &mut World, step: u8) -> bool {
                 "Project Echelon reinforcement PASS {side:?}, Corps-first={corps_first}, identical reload {}. Framework pointer input, sampled map strokes and save handlers. No physical mouse acceptance.",
                 run.digest
             );
+            world.write_message(AppExit::Success);
+        }
+    }
+    true
+}
+
+fn production_route(world: &mut World, step: u8) -> bool {
+    let supply = StrategicControl::Resource(ResourceKind::Supply);
+    let owner = world
+        .resource::<SimulationResource>()
+        .strategic_country()
+        .unwrap();
+    let report = game(world).production_report(owner).unwrap();
+    match step {
+        0 => configure(world),
+        1 => {
+            let entity = button(world, supply);
+            let position = centre(world, entity);
+            world.resource_mut::<Run>().hover = Some(position);
+        }
+        2..=6 => {}
+        7 => {
+            inspect_tooltip(world, &["32,000", "Produced", "Delivered"]);
+            capture_frame(world, "01-supply");
+        }
+        8 => {
+            world.resource_mut::<Run>().hover = None;
+            let entity = button(world, supply);
+            click(world, entity, MouseButton::Left, false);
+        }
+        9 | 10 | 11 | 12 | 16 => {
+            let add = step == 16;
+            assert_eq!(report.assigned, 13_u32.saturating_sub(u32::from(step)));
+            let entity = commands::factory_button(world, add);
+            if !reveal(world, entity, HudPanel::Personnel) {
+                return false;
+            }
+            if step == 9 {
+                capture_frame(world, "02-production");
+            }
+            if step == 10 {
+                capture_frame(world, "03-unassigned");
+            }
+            click(world, entity, MouseButton::Left, false);
+        }
+        13 | 14 => {
+            assert_eq!(report.assigned, 0);
+            if step == 14 {
+                capture_frame(world, "04-critical");
+            }
+            let ticks = if step == 13 { 16 * 96 } else { 3 * 96 };
+            for _ in 0..ticks {
+                world
+                    .resource_mut::<SimulationResource>()
+                    .advance_one_tick();
+            }
+        }
+        15 => {
+            assert_eq!(game(world).country(owner).unwrap().national_supply, 0);
+            capture_frame(world, "05-exhausted");
+        }
+        17 => {
+            assert_eq!(report.assigned, 1);
+            for _ in 0..96 {
+                world
+                    .resource_mut::<SimulationResource>()
+                    .advance_one_tick();
+            }
+        }
+        18 => {
+            assert_eq!(
+                (report.recent.produced, report.recent.delivered),
+                (600, 600)
+            );
+            capture_frame(world, "06-limited-delivery");
+        }
+        19..=22 => {}
+        _ => {
             world.write_message(AppExit::Success);
         }
     }

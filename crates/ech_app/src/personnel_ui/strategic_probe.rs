@@ -518,3 +518,11 @@ pub(crate) fn advance(world: &mut World) -> bool {
     }
     false
 }
+
+pub(crate) fn factory_button(world: &mut World, add: bool) -> Entity {
+    world
+        .query::<(Entity, &Action)>()
+        .iter(world)
+        .find_map(|(e, a)| (*a == Action::SupplyFactory(add)).then_some(e))
+        .unwrap()
+}

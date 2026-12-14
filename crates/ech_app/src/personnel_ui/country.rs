@@ -81,6 +81,38 @@ pub(crate) fn country_summary(state: &ech_sim::GameState, owner: CountryId) -> L
         "Civilian {} · Military {}\nFactory capacity only. Production inactive.",
         country.civilian_factories, country.military_factories
     );
+    if let Some(p) = state.production_report(owner) {
+        let mut total = 0;
+        let mut active = 0;
+        let mut throughput = 0_u64;
+        let mut pending = false;
+        for source in state
+            .supply_sources_status()
+            .filter(|s| state.source_country(s.id) == Some(owner))
+        {
+            total += 1;
+            pending |= source.reason == ech_sim::SupplyAccessReason::Pending;
+            if source.active {
+                active += 1;
+                throughput += u64::from(source.output_per_cycle);
+            }
+        }
+        let depot = if pending {
+            "Depot access pending".into()
+        } else {
+            format!("Depots {active}/{total} active   Limit {throughput}/cycle")
+        };
+        view.factories = format!(
+            "Civilian {} idle   Military {} total\n{} assigned   {} unassigned\n{} per factory/day   {} planned/day\n{}\n{depot}",
+            country.civilian_factories,
+            p.capacity,
+            p.assigned,
+            p.unassigned(),
+            p.daily_rate,
+            p.daily_output(),
+            crate::strategic_resources::flow_text(p, reserve)
+        );
+    }
     view
 }
 
@@ -153,6 +185,14 @@ pub(super) fn setup(body: &mut ChildSpawnerCommands, theme: &OperationalUiTheme)
     heading(body, "Supply & industry", theme);
     label(body, LabelKind::Ledger(Field::Supply), theme);
     label(body, LabelKind::Ledger(Field::Factories), theme);
+    controls(
+        body,
+        theme,
+        &[
+            (Action::SupplyFactory(false), "Remove 1"),
+            (Action::SupplyFactory(true), "Assign 1"),
+        ],
+    );
     heading(body, "Train reserves", theme);
     text(
         body,

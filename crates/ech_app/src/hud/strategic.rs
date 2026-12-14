@@ -45,6 +45,7 @@ pub(super) fn install(app: &mut App) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum NotificationKind {
     IndependentCommands,
+    Industry,
 }
 
 struct NotificationDefinition {
@@ -62,7 +63,30 @@ const INDEPENDENT: NotificationDefinition = NotificationDefinition {
     description: "Select commands to form an Army or Corps, or right-click a commander card to assign them.",
     destination: HudDetails::Assignment,
 };
-const DEFINITIONS: &[NotificationDefinition] = &[INDEPENDENT];
+const INDUSTRY: NotificationDefinition = NotificationDefinition {
+    kind: NotificationKind::Industry,
+    priority: 0,
+    title: "Supply & industry",
+    description: "Open national accounts to manage military factories.",
+    destination: HudDetails::Personnel,
+};
+const DEFINITIONS: &[NotificationDefinition] = &[INDEPENDENT, INDUSTRY];
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct IndustryAlert {
+    empty: bool,
+    critical: bool,
+    idle: u32,
+}
+impl IndustryAlert {
+    fn new(report: ech_sim::ProductionReport, stock: u64) -> Self {
+        Self {
+            empty: stock == 0,
+            critical: stock > 0 && report.endurance_days(stock).is_some_and(|d| d <= 3.),
+            idle: report.unassigned(),
+        }
+    }
+}
 
 struct Notification {
     kind: NotificationKind,
@@ -75,6 +99,7 @@ struct Notification {
 #[derive(Default, Resource)]
 struct Notifications {
     stamp: Option<(CountryId, u64)>,
+    industry: IndustryAlert,
     visible: Vec<Notification>,
 }
 
@@ -84,9 +109,18 @@ impl Notifications {
         let stamp = simulation
             .strategic_country()
             .map(|country| (country, state.independent_commands_revision()));
-        if self.stamp == stamp {
+        let industry = stamp
+            .and_then(|(id, _)| {
+                Some(IndustryAlert::new(
+                    state.production_report(id)?,
+                    state.country(id)?.national_supply,
+                ))
+            })
+            .unwrap_or_default();
+        if self.stamp == stamp && industry == self.industry {
             return false;
         }
+        self.industry = industry;
         self.stamp = stamp;
         self.visible.clear();
         let Some((country, _)) = stamp else {
@@ -94,6 +128,35 @@ impl Notifications {
         };
         for def in DEFINITIONS {
             let (count, details) = match def.kind {
+                NotificationKind::Industry => {
+                    if industry == IndustryAlert::default() {
+                        continue;
+                    }
+                    let (label, reason) = if industry.empty {
+                        (
+                            "Reserve empty".into(),
+                            "National stock is exhausted. New output can still fund deliveries.",
+                        )
+                    } else if industry.critical {
+                        (
+                            "Supply critical".into(),
+                            "At most three days of national supply remain at the last day's net draw.",
+                        )
+                    } else {
+                        (
+                            format!("Military idle  {}", industry.idle),
+                            "Military factories are available for supply production.",
+                        )
+                    };
+                    self.visible.push(Notification {
+                        kind: def.kind,
+                        priority: def.priority,
+                        count: 1,
+                        label,
+                        tooltip: format!("{}\n{reason}\nUnassigned military factories  {}\n{}\nLocal shortages may also reflect isolation or depot limits.",def.title,industry.idle,def.description),
+                    });
+                    continue;
+                }
                 NotificationKind::IndependentCommands => {
                     let rows = state.independent_commands(country);
                     if rows.is_empty() {
@@ -141,6 +204,7 @@ impl StrategicControl {
         match self {
             Self::Resource(kind) => kind.destination(),
             Self::Notification(NotificationKind::IndependentCommands) => INDEPENDENT.destination,
+            Self::Notification(NotificationKind::Industry) => INDUSTRY.destination,
         }
     }
 
@@ -247,25 +311,40 @@ impl StripGeometry {
             self.place(role, x, y, w, 27.);
             x += w + 3.;
         }
+        // Stack both alerts in the existing wide slot, or share the map row.
+        let mut nx = width - if wide { 606. } else { 413. };
+        if nx < x {
+            y += 31.;
+            nx = 8.;
+        }
         for def in DEFINITIONS {
-            let w = 211.;
-            let mut nx = if wide {
-                width - 395. - w
+            let w = if wide || def.kind == NotificationKind::IndependentCommands {
+                211.
             } else {
-                width - 8. - w
+                190.
             };
-            if nx < x {
+            if nx + w > width - 5. {
                 y += 31.;
                 nx = 8.;
             }
             self.place(
                 TopControl::Strategic(StrategicControl::Notification(def.kind)),
                 nx,
-                if wide && y < 60. { 12. } else { y },
+                if wide {
+                    if def.kind == NotificationKind::Industry {
+                        36.
+                    } else {
+                        6.
+                    }
+                } else {
+                    y
+                },
                 w,
-                if wide { 45. } else { 27. },
+                27.,
             );
-            x = nx + w + 4.;
+            if !wide {
+                nx += w + 4.;
+            }
         }
     }
 }
@@ -334,7 +413,7 @@ pub(super) fn spawn_controls(
                             ResourceKind::Deployed => "DEPLOYED",
                             ResourceKind::Supply => "SUPPLY",
                             ResourceKind::Civilian => "CIV · IDLE",
-                            ResourceKind::Military => "MIL · IDLE",
+                            ResourceKind::Military => "MILITARY",
                         };
                         p.spawn((
                             Text::new(title),
@@ -582,7 +661,9 @@ fn display(
             enabled.0 = visible;
         }
         let selected = match key {
-            StrategicControl::Notification(_) => hud.visible(HudPanel::Assignment),
+            StrategicControl::Notification(NotificationKind::IndependentCommands) => {
+                hud.visible(HudPanel::Assignment)
+            }
             _ => hud.visible(HudPanel::Personnel),
         };
         let status = match key {
