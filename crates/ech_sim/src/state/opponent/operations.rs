@@ -1,0 +1,279 @@
+use super::*;
+use crate::{OffensivePosture, OffensiveReservePolicy, OpponentAction as A, OpponentPhase as P};
+
+impl Opponent {
+    pub(super) fn prepare(&mut self, game: &mut GameState, now: u64) -> Option<A> {
+        let issuing_faction = self.faction;
+        let source = self.source?;
+        if game
+            .army_frontage_audit(source)
+            .is_none_or(|a| a.status != crate::ArmyFrontageStatus::Complete)
+        {
+            self.assessment = Some(Reason::Topology);
+            self.next_review = now + RETRY;
+            return Some(A::Contain);
+        }
+        if self.phase == P::Select {
+            if self.threatened && !self.reinforced {
+                let before = self.submissions;
+                let result = self.support(game);
+                if self.submissions != before {
+                    self.next_review = now + REVIEW;
+                    return result;
+                }
+            }
+            let Some(objective_cells) =
+                observation::objective(game, issuing_faction, source, self.attempts)
+            else {
+                self.assessment = Some(Reason::UnsupportedObjective);
+                return None;
+            };
+            if objective_cells == self.objective {
+                return None;
+            }
+            let (action, command) = if let Some(plan_id) = self.plan {
+                if game.offensive_plan(plan_id)?.execution.phase != Phase::Completed {
+                    self.assessment = Some(Reason::Protected);
+                    return None;
+                }
+                (
+                    A::Revise,
+                    GameCommand::EditOffensivePlan {
+                        issuing_faction,
+                        plan_id,
+                        objective_cells,
+                    },
+                )
+            } else {
+                (
+                    A::Author,
+                    GameCommand::CreateOffensivePlan {
+                        issuing_faction,
+                        source,
+                        objective_cells,
+                    },
+                )
+            };
+            let CommandResult::OffensivePlan(PlanResult::Created(id) | PlanResult::Edited(id)) =
+                self.submit(game, action, command)?
+            else {
+                self.assessment = Some(Reason::UnsupportedObjective);
+                return None;
+            };
+            self.plan = Some(id);
+            self.objective
+                .clone_from(&game.offensive_plan(id)?.objective_cells);
+            self.phase = P::Prepare;
+            self.assessment = Some(Reason::Planned);
+            return Some(action);
+        }
+        let plan_id = self.plan?;
+        let plan = game.offensive_plan(plan_id)?;
+        if plan.execution.phase != Phase::Planned
+            || plan.source != source
+            || plan.objective_cells != self.objective
+        {
+            self.assessment = Some(Reason::Protected);
+            return None;
+        }
+        match self.phase {
+            P::Prepare => {
+                let CommandResult::OffensivePlan(PlanResult::PostureChanged(_)) = self.submit(
+                    game,
+                    A::Posture,
+                    GameCommand::SetOffensivePosture {
+                        issuing_faction,
+                        plan_id,
+                        posture: OffensivePosture::Aggressive,
+                    },
+                )?
+                else {
+                    return None;
+                };
+                self.phase = P::Allocate;
+                Some(A::Posture)
+            }
+            P::Allocate => {
+                let CommandResult::OffensivePlan(PlanResult::PolicyChanged(_)) = self.submit(
+                    game,
+                    A::Allocate,
+                    GameCommand::SetOffensiveReservePolicy {
+                        issuing_faction,
+                        plan_id,
+                        policy: OffensiveReservePolicy::Percent10,
+                    },
+                )?
+                else {
+                    return None;
+                };
+                self.phase = P::Execute;
+                Some(A::Allocate)
+            }
+            P::Execute => {
+                let army = game.operational_summary(self.army?)?;
+                if army.power == 0 || army.ready_power * 2 < army.power {
+                    self.next_review = now + RETRY;
+                    self.assessment = Some(Reason::Recovering);
+                    return Some(A::Rest);
+                }
+                self.execute(game, A::Launch, Execution::Execute)?;
+                self.phase = P::Monitor;
+                self.progress = None;
+                self.next_review = now + REVIEW;
+                Some(A::Launch)
+            }
+            _ => None,
+        }
+    }
+
+    fn execute(&mut self, game: &mut GameState, action: A, execution: Execution) -> Option<()> {
+        let command = GameCommand::SetOffensiveExecution {
+            issuing_faction: self.faction,
+            plan_id: self.plan?,
+            action: execution,
+        };
+        matches!(
+            self.submit(game, action, command)?,
+            CommandResult::OffensivePlan(PlanResult::ExecutionChanged(_))
+        )
+        .then_some(())
+    }
+
+    fn observe(&mut self, facts: &OperationalProgress, now: u64) {
+        let progress = (facts.held, facts.distance, facts.generation);
+        if self.progress != Some(progress)
+            || facts.engaged > 0
+            || facts.moving > 0
+            || facts.recovering > 0
+            || facts.pending > 0
+        {
+            self.quiet_since = now;
+        }
+        self.progress = Some(progress);
+        self.assessment = Some(
+            if facts.reason == Reason::Waiting && now.saturating_sub(self.quiet_since) >= 48 {
+                Reason::Stalled
+            } else {
+                facts.reason
+            },
+        );
+    }
+
+    pub(super) fn monitor(&mut self, game: &mut GameState, now: u64) -> Option<A> {
+        self.next_review = now + REVIEW;
+        let id = self.plan?;
+        let plan = game.offensive_plan(id)?;
+        let facts = game.operational_facts(id)?;
+        self.observe(&facts, now);
+        if plan.owner != self.army?
+            || plan.source != self.source?
+            || plan.objective_cells != self.objective
+            || game
+                .army_delegation(plan.source)
+                .is_none_or(|d| d.offensive != Some(id) || !d.overrides.is_empty())
+        {
+            self.assessment = Some(Reason::Protected);
+            return None;
+        }
+        if plan.execution.phase == Phase::Completed
+            && facts.held == facts.objectives
+            && facts.failed_contacts == 0
+            && facts.failed == 0
+            && facts.engaged == 0
+        {
+            // Give local defence a full recovery window before considering a
+            // new objective. Recheck actual control at the end of the window.
+            if self.phase != P::Recover {
+                self.phase = P::Recover;
+                self.recover_until = now + RETRY;
+                self.next_review = self.recover_until;
+                return Some(A::Rest);
+            }
+            if now >= self.recover_until
+                && facts.ready * 2 >= facts.participants
+                && facts.stock * 2 >= facts.capacity
+            {
+                self.phase = P::Select;
+                return self.prepare(game, now);
+            }
+            return Some(A::Rest);
+        }
+        if facts.engaged > 0 {
+            self.phase = P::Monitor;
+            return Some(A::Assess);
+        }
+        let depleted = facts.participants > 0
+            && (facts.ready * 3 < facts.participants
+                || (facts.capacity > 0 && facts.stock * 100 < facts.capacity * 30));
+        if self.suspended.is_some() {
+            let check = game.command_offensive(plan.owner, plan);
+            self.phase = P::Recover;
+            if plan.execution.phase != Phase::Paused
+                || !check.safe
+                || self.suspended.as_ref() != Some(&(check.revision, check.children))
+            {
+                self.assessment = Some(Reason::Protected);
+                return Some(A::Rest);
+            }
+            if now < self.recover_until
+                || facts.ready * 3 < facts.participants * 2
+                || facts.stock * 2 < facts.capacity
+            {
+                return Some(A::Rest);
+            }
+            self.execute(game, A::Resume, Execution::Resume)?;
+            self.suspended = None;
+            self.phase = P::Monitor;
+            return Some(A::Resume);
+        }
+        if depleted || facts.reason == Reason::Recovering {
+            self.phase = P::Recover;
+            // Local reorganisation has its own retained hysteresis. Only
+            // suspend a wholly safe active operation with no breach to reset.
+            if depleted
+                && facts.breaches == 0
+                && plan.execution.phase == Phase::Active
+                && game.command_offensive(plan.owner, plan).safe
+            {
+                self.execute(game, A::Suspend, Execution::Pause)?;
+                let paused = game.offensive_plan(id)?;
+                let check = game.command_offensive(paused.owner, paused);
+                self.suspended = Some((check.revision, check.children));
+                self.recover_until = now + 48;
+                return Some(A::Suspend);
+            }
+            return Some(A::Rest);
+        }
+        let blocked = matches!(
+            self.assessment,
+            Some(
+                Reason::FailedContacts
+                    | Reason::SplitFront
+                    | Reason::ExploitationLimit
+                    | Reason::Stalled
+                    | Reason::UnsupportedObjective
+                    | Reason::NoEligibleAttackers
+                    | Reason::StrongerDefence
+                    | Reason::Paused
+                    | Reason::Topology
+            )
+        );
+        if (blocked || self.threatened)
+            && !self.reinforced
+            && !matches!(facts.reason, Reason::Topology | Reason::SplitFront)
+        {
+            let submissions = self.submissions;
+            let result = self.support(game);
+            if self.submissions != submissions {
+                return result;
+            }
+        }
+        if blocked {
+            self.phase = P::Contain;
+            self.next_review = now + RETRY;
+            return Some(A::Contain);
+        }
+        self.phase = P::Monitor;
+        Some(A::Assess)
+    }
+}

@@ -11,7 +11,7 @@ pub(super) use history::DisplayHistory;
 
 /// Primary explanation for the current operation. A hold decision by one
 /// participant does not imply that an entire offensive has stalled.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ProgressReason {
     #[default]
     Planned,

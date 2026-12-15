@@ -18,6 +18,7 @@ mod offensive_reorganisation;
 mod offensive_reserves;
 mod offensive_safety;
 mod operational_diagnostics;
+pub(crate) mod opponent;
 mod persistence;
 mod personnel;
 mod personnel_command;
@@ -569,6 +570,8 @@ pub struct GameState {
     #[serde(skip)]
     pub(crate) production: crate::production::Production,
     #[serde(skip)]
+    pub(crate) opponent: Option<opponent::Opponent>,
+    #[serde(skip)]
     pub(crate) intelligence: intelligence::Intelligence,
     #[serde(skip)]
     intelligence_work: NonAuthoritative<intelligence::Counters>,
@@ -774,6 +777,7 @@ impl GameState {
             countries: Default::default(),
             handoffs: Default::default(),
             production: Default::default(),
+            opponent: None,
             intelligence: Default::default(),
             intelligence_work: Default::default(),
             command_personnel: Default::default(),
@@ -1193,6 +1197,7 @@ impl GameState {
         if self.intelligence.enabled() {
             self.process_commander_intelligence(&mut changed_units);
         }
+        self.process_opponent(&mut changed_units);
         self.resolve_encounter_objective();
         self.observe_frontline_objective_progress();
         self.sample_display_progress();

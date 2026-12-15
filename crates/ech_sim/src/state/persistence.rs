@@ -1531,6 +1531,7 @@ impl GameState {
             countries: Default::default(),
             handoffs: self.handoffs.clone(),
             production: self.production.clone(),
+            opponent: self.opponent.clone(),
             intelligence: self.intelligence.clone(),
             intelligence_work: Default::default(),
             personnel: Default::default(),

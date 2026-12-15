@@ -166,6 +166,7 @@ pub use scenario::{
     install_provisional_front_lines,
 };
 pub use state::intelligence::*;
+pub use state::opponent::*;
 pub use state::progress::{OperationalProgress, ProgressLane, ProgressReason};
 pub use state::{
     CombatIndexInvariantError, CommandCreationFailure, CommandCreationNode, CommandCreationPreview,
