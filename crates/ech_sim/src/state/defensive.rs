@@ -914,9 +914,18 @@ impl GameState {
         unit: UnitId,
         topology: &crate::EffectiveFrontageTopology,
     ) -> bool {
-        if !self.coverage_removal_safe(record.source, Some(record), &BTreeSet::from([unit])) {
-            return false;
-        }
+        let removed = BTreeSet::from([unit]);
+        self.coverage_removal_safe(record.source, Some(record), &removed)
+            && self.defensive_support_remains(record, unit, topology, &removed)
+    }
+
+    fn defensive_support_remains(
+        &self,
+        record: &DefensiveOperation,
+        unit: UnitId,
+        topology: &crate::EffectiveFrontageTopology,
+        removed: &BTreeSet<UnitId>,
+    ) -> bool {
         let Some(component) = topology.responsibilities.get(&unit) else {
             return false;
         };
@@ -926,7 +935,7 @@ impl GameState {
         if self.fallback_for_source(record.source).is_some_and(|p| {
             p.phase == crate::FallbackPhase::Complete && p.cells.contains(&position)
         }) && !self.occupants_at(position).iter().any(|id| {
-            *id != unit
+            !removed.contains(id)
                 && record.participants.contains(id)
                 && self.unit(*id).is_some_and(Unit::is_organised_combat_unit)
                 && !self.defensive_manual(*id)
@@ -938,7 +947,7 @@ impl GameState {
             .flat_map(|c| self.occupants_at(c).iter().copied())
             .filter(|id| {
                 record.participants.contains(id)
-                    && *id != unit
+                    && !removed.contains(id)
                     && !record.reserves.contains_key(id)
                     && self.defensive_available(record, *id)
                     && topology.responsibilities.get(id) == Some(component)
@@ -1587,7 +1596,9 @@ impl GameState {
         record: &mut DefensiveOperation,
         topology: &crate::EffectiveFrontageTopology,
     ) {
-        if !record.intent.counterattacks || self.offensive_plan_for_source(record.source).is_some()
+        if !record.intent.counterattacks
+            || record.next_response == u64::MAX
+            || self.offensive_plan_for_source(record.source).is_some()
         {
             return;
         }
@@ -1605,26 +1616,10 @@ impl GameState {
                 local_cells(threat.anchor, record.intent.posture.rules().response_radius)
                     .into_iter()
                     .flat_map(|cell| self.occupants_at(cell).iter().copied())
-                    .filter(|id| {
-                        record.participants.contains(id)
-                            && self.defensive_available(record, *id)
-                            && self.coverage_power_removal_safe(
-                                record.source,
-                                Some(record),
-                                &BTreeSet::from([*id]),
-                            )
-                    })
+                    .filter(|id| record.participants.contains(id))
                     .collect::<Vec<_>>();
             candidates.sort_unstable();
             candidates.dedup();
-            candidates.truncate(record.intent.posture.rules().candidate_limit);
-            if !self.coverage_power_removal_safe(
-                record.source,
-                Some(record),
-                &candidates.iter().copied().collect(),
-            ) {
-                continue;
-            }
             if self.try_defensive_counterattack(record, topology, &threat, &candidates, true) {
                 break;
             }
@@ -1655,6 +1650,9 @@ impl GameState {
                 Reverse(t.severity),
                 Reverse(t.kind == DefensiveThreatKind::Continuity),
                 Reverse(t.recent_losses),
+                // One response can consume the neighbourhood's budget. Prefer
+                // actual shortfalls before using coordinates to break ties.
+                Reverse(t.enemy_power.saturating_sub(t.friendly_power)),
                 t.anchor,
             )
         });
@@ -1738,7 +1736,6 @@ impl GameState {
                             })
                     }),
             );
-            candidates.truncate(record.intent.posture.rules().candidate_limit);
             if record.intent.counterattacks
                 && (threat.kind != DefensiveThreatKind::Continuity
                     || responses > 0
@@ -1754,7 +1751,10 @@ impl GameState {
                 responded_here.push(threat.anchor);
                 continue;
             }
-            for id in candidates {
+            for id in candidates
+                .into_iter()
+                .take(record.intent.posture.rules().candidate_limit)
+            {
                 if self.defensive_move(record, id, target) {
                     self.commit_reserve_unit(record.owner, id);
                     record.coverage_assignments.remove(&id);
@@ -1792,6 +1792,48 @@ impl GameState {
                 }
             }
         }
+    }
+
+    /// A stack may have several individually replaceable donors but still need
+    /// a holder. Check only the adjacent group actually considered for this
+    /// target, including its combined effect on each donor's local support.
+    fn counterattack_donors(
+        &self,
+        record: &DefensiveOperation,
+        topology: &crate::EffectiveFrontageTopology,
+        candidates: &[UnitId],
+        target: MicroHexCoord,
+    ) -> Vec<UnitId> {
+        let mut donors = BTreeSet::new();
+        let mut participants = Vec::new();
+        let mut remaining = record.intent.posture.rules().candidate_limit;
+        for &id in candidates {
+            if remaining == 0 {
+                break;
+            }
+            if topology.responsibilities.get(&id).copied() != topology.primary
+                || !self.defensive_available(record, id)
+                || !self.offensive_ready(id, record.intent.posture.offensive_posture())
+                || self
+                    .attack_eligibility_with_context(id, target, Some(record.faction), donors.len())
+                    .is_err()
+                || !donors.insert(id)
+            {
+                continue;
+            }
+            remaining -= 1;
+            if self.coverage_removal_safe(record.source, Some(record), &donors)
+                && donors.iter().all(|&donor| {
+                    record.reserves.contains_key(&donor)
+                        || self.defensive_support_remains(record, donor, topology, &donors)
+                })
+            {
+                participants.push(id);
+            } else {
+                donors.remove(&id);
+            }
+        }
+        participants
     }
 
     fn try_defensive_counterattack(
@@ -1871,16 +1913,11 @@ impl GameState {
             if shoulders < 2 {
                 continue;
             }
-            let participants = candidates
-                .iter()
-                .copied()
-                .filter(|id| {
-                    self.defensive_available(record, *id)
-                        && self
-                            .unit(*id)
-                            .is_some_and(|u| u.position().distance_to(target) == 1)
-                })
-                .collect::<Vec<_>>();
+            let participants = self.counterattack_donors(record, topology, candidates, target);
+            if participants.is_empty() {
+                record.counterattack_reason = DefensiveCounterattackReason::InsufficientOdds;
+                continue;
+            }
             let friendly = self.estimate_friendly_attack(&participants, target);
             let enemy = self.estimate_enemy_strength(record.faction, target);
             let threshold = record.intent.posture.rules().counterattack_ratio_percent;

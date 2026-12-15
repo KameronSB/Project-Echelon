@@ -1,6 +1,459 @@
 use super::*;
 use ech_sim::{FormationId, UnitId};
 
+// Keep control tests on the same pointer and release path as a native window.
+fn click_control(app: &mut App, widget: Widget) {
+    let state = app.world().resource::<OobPanelState>();
+    let layout = Layout::new(state, UiScaleContext::new(Vec2::new(1920., 1080.), 1.));
+    let (x, y, w, h) = control_rect(widget, layout);
+    let point = Vec2::new(layout.left + x + w / 2., layout.top + y + h / 2.);
+    let world = app.world_mut();
+    world
+        .query_filtered::<&mut Window, With<PrimaryWindow>>()
+        .single_mut(world)
+        .unwrap()
+        .set_cursor_position(Some(point));
+    pointer_frame(app, true, false);
+    pointer_frame(app, false, false);
+}
+
+#[test]
+fn four_views_share_stable_identities_and_retain_browsing_without_duplicate_hqs() {
+    let mut app = browser_app();
+    let original = app.world().resource::<SimulationResource>().state().clone();
+    let expected = original
+        .units()
+        .filter(|u| u.faction() == FactionId::SideA)
+        .map(|u| u.id())
+        .collect::<BTreeSet<_>>();
+    let roots = app.world().resource::<BrowserCache>().rows.clone();
+    click_control(&mut app, Widget::Tab(View::Independent));
+    assert_eq!(app.world().resource::<BrowserCache>().rows, roots);
+    click_control(&mut app, Widget::Tab(View::Units));
+    let ids = probe_visible_units(app.world());
+    assert_eq!(ids.len(), expected.len());
+    assert_eq!(ids.iter().copied().collect::<BTreeSet<_>>(), expected);
+    click_control(&mut app, Widget::Next);
+    let offset = probe_scroll(app.world());
+    assert!(offset > 0);
+    click_control(&mut app, Widget::Tab(View::Formations));
+    let cache = app.world().resource::<BrowserCache>();
+    assert!(
+        cache
+            .rows
+            .iter()
+            .all(|r| matches!(r.key, Key::Formation(_)))
+    );
+    assert_eq!(probe_scroll(app.world()), 0);
+    click_control(&mut app, Widget::Tab(View::Units));
+    assert_eq!(probe_scroll(app.world()), offset);
+    click_control(&mut app, Widget::Kind);
+    let battalions = probe_visible_units(app.world());
+    assert!(
+        battalions
+            .iter()
+            .all(|id| original.unit(*id).unwrap().role() == ech_sim::UnitRole::Battalion)
+    );
+    click_control(&mut app, Widget::Kind);
+    let hqs = probe_visible_units(app.world());
+    assert!(!hqs.is_empty());
+    assert_eq!(hqs.len() + battalions.len(), expected.len());
+    let cache = app.world().resource::<BrowserCache>();
+    for unit in hqs {
+        let entry = &cache.catalog.entries[&cache.catalog.unit_keys[&unit]];
+        assert_eq!(entry.symbol, "HQ");
+        assert_eq!(
+            command_identity(entry),
+            original
+                .oob()
+                .hq_formation_for_unit(unit)
+                .map(|owner| owner.id())
+        );
+    }
+    click_control(&mut app, Widget::All);
+    click_control(&mut app, Widget::Tab(View::Formations));
+    click_control(&mut app, Widget::Echelon);
+    let cache = app.world().resource::<BrowserCache>();
+    assert!(!cache.rows.is_empty());
+    assert!(
+        cache
+            .rows
+            .iter()
+            .all(|r| cache.catalog.entries[&r.key].kind == Some(ech_sim::FormationKind::Division))
+    );
+    click_control(&mut app, Widget::Link);
+    assert!(
+        app.world()
+            .resource::<BrowserCache>()
+            .rows
+            .iter()
+            .all(|r| roots.contains(r))
+    );
+    click_control(&mut app, Widget::Status);
+    assert_eq!(probe_view(app.world()), (1, 0));
+    click_control(&mut app, Widget::All);
+    assert!(probe_view(app.world()).1 > 0);
+    assert_eq!(app.world().resource::<BrowserCache>().structure_builds, 1);
+    assert!(app.world().resource::<SimulationResource>().state() == &original);
+}
+
+#[test]
+fn displayed_ids_use_exact_matches_and_reveal_restores_a_filtered_physical_selection() {
+    let mut app = browser_app();
+    let id = UnitId::new(1001);
+    let key = app.world().resource::<BrowserCache>().catalog.unit_keys[&id];
+    let mut entry = app.world().resource::<BrowserCache>().catalog.entries[&key].clone();
+    assert!(entry.row_name().starts_with("A-01 · "));
+    entry.unit_name = Some("A 3rd Division 9".into());
+    assert_eq!(entry.row_name(), "A 3rd Division 9");
+    assert_eq!(
+        duty_label(ech_sim::UnitDutyRole::Unassigned),
+        "No current duty"
+    );
+    let Key::Formation(leaf) = key else {
+        panic!("physical battalion formation");
+    };
+    click_control(&mut app, Widget::Tab(View::Units));
+    for search in [format!("#u{id}"), format!("#F{leaf}")] {
+        let mut panel = app.world_mut().resource_mut::<OobPanelState>();
+        panel.search = search;
+        panel.dirty = true;
+        app.update();
+        assert_eq!(probe_visible_units(app.world()), vec![id]);
+    }
+    pointer_to_unit(&mut app, id);
+    pointer_frame(&mut app, true, false);
+    pointer_frame(&mut app, false, false);
+    assert_eq!(selected_ids(&app), vec![id]);
+    click_control(&mut app, Widget::Tab(View::Independent));
+    assert!(app.world().resource::<OobPanelState>().selection_hidden);
+    click_control(&mut app, Widget::Notice);
+    assert_eq!(probe_view(app.world()).0, View::Hierarchy as usize);
+    let panel = app.world().resource::<OobPanelState>();
+    assert!(!panel.selection_hidden);
+    assert_eq!(panel.search, format!("#F{leaf}"));
+    assert_eq!(
+        command_identity(&app.world().resource::<BrowserCache>().catalog.entries[&key]),
+        Some(leaf)
+    );
+    assert_eq!(selected_ids(&app), vec![id]);
+    assert!(
+        app.world()
+            .resource::<crate::camera::CameraFocusRequest>()
+            .0
+            .is_none()
+    );
+}
+
+#[test]
+fn physical_shift_range_and_double_click_share_map_selection_without_selecting_commands() {
+    let mut app = browser_app();
+    app.init_resource::<Time>();
+    click_control(&mut app, Widget::Tab(View::Units));
+    let ids = probe_visible_units(app.world());
+    let start = ids[0];
+    let end = ids[3];
+    pointer_to_unit(&mut app, start);
+    pointer_frame(&mut app, true, false);
+    pointer_frame(&mut app, false, false);
+    pointer_to_unit(&mut app, end);
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::ShiftLeft);
+    let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+    mouse.clear();
+    mouse.press(MouseButton::Left);
+    app.update();
+    pointer_frame(&mut app, false, false);
+    assert_eq!(
+        selected_ids(&app).into_iter().collect::<BTreeSet<_>>(),
+        ids[..4].iter().copied().collect()
+    );
+    assert!(app.world().resource::<FormationSelection>().is_empty());
+    assert_eq!(
+        app.world().resource::<MapSelection>().selected_unit(),
+        Some(end)
+    );
+    assert!(
+        app.world()
+            .resource::<crate::camera::CameraFocusRequest>()
+            .0
+            .is_none()
+    );
+    pointer_to_unit(&mut app, UnitId::new(1001));
+    for _ in 0..2 {
+        pointer_frame(&mut app, true, false);
+        pointer_frame(&mut app, false, false);
+    }
+    assert!(
+        app.world()
+            .resource::<crate::camera::CameraFocusRequest>()
+            .0
+            .is_some()
+    );
+    assert!(
+        app.world()
+            .resource::<crate::simulation::CommandQueue>()
+            .is_empty()
+    );
+}
+
+#[test]
+fn all_view_controls_fit_each_supported_dock_without_overlap() {
+    let panel = OobPanelState::default();
+    for width in [320., 340., 380., 440.] {
+        let mut layout = Layout::new(&panel, UiScaleContext::new(Vec2::new(1920., 1080.), 1.));
+        layout.width = width;
+        let mut controls = View::ALL.map(Widget::Tab).to_vec();
+        controls.extend(FILTERS);
+        controls.extend([
+            Widget::Scope,
+            Widget::Search,
+            Widget::Narrow,
+            Widget::Widen,
+            Widget::Link,
+            Widget::Follow,
+            Widget::Notice,
+        ]);
+        for (i, control) in controls.iter().enumerate() {
+            let (x, y, w, h) = control_rect(*control, layout);
+            assert!(x >= 0. && x + w <= width && y >= 35. && y + h < LIST_TOP);
+            for other in &controls[..i] {
+                let (a, b, c, d) = control_rect(*other, layout);
+                assert!(x + w <= a || a + c <= x || y + h <= b || b + d <= y);
+            }
+        }
+    }
+}
+
+#[test]
+fn quiet_updates_only_refresh_visible_facts_until_a_dynamic_filter_is_requested() {
+    let mut app = browser_app();
+    click_control(&mut app, Widget::Tab(View::Units));
+    {
+        let mut panel = app.world_mut().resource_mut::<OobPanelState>();
+        panel.focus = Focus::Tree;
+        panel.focused_row = None;
+        panel.scroll = 13;
+    }
+    app.world_mut()
+        .resource_mut::<SimulationResource>()
+        .advance_one_tick();
+    app.update();
+    let cache = app.world().resource::<BrowserCache>();
+    let panel = app.world().resource::<OobPanelState>();
+    assert_eq!(panel.focused_row, None, "idle input must not navigate");
+    assert_eq!(panel.scroll, 13);
+    assert!(!cache.all_summaries);
+    assert!(cache.summaries.len() <= MAX_ROWS);
+    assert!(cache.summaries.len() < cache.catalog.unit_keys.len());
+    click_control(&mut app, Widget::Status);
+    assert!(app.world().resource::<BrowserCache>().all_summaries);
+}
+
+#[test]
+fn formation_order_prioritises_higher_commands_and_units_follow_once_per_selection() {
+    let mut app = browser_app();
+    click_control(&mut app, Widget::Tab(View::Formations));
+    let cache = app.world().resource::<BrowserCache>();
+    assert!(
+        cache
+            .rows
+            .iter()
+            .map(|row| cache.catalog.entries[&row.key].kind)
+            .is_sorted()
+    );
+    let last = cache
+        .catalog
+        .unit_keys
+        .keys()
+        .copied()
+        .filter(|id| {
+            app.world()
+                .resource::<SimulationResource>()
+                .unit(*id)
+                .is_some_and(|unit| unit.faction() == FactionId::SideA)
+        })
+        .max()
+        .unwrap();
+    app.world_mut()
+        .resource_mut::<MapSelection>()
+        .select_unit(last, FactionId::SideA, false);
+    app.update();
+    click_control(&mut app, Widget::Tab(View::Units));
+    let visible = Layout::new(
+        app.world().resource::<OobPanelState>(),
+        UiScaleContext::new(Vec2::new(1920., 1080.), 1.),
+    )
+    .rows;
+    assert!(
+        probe_visible_units(app.world())
+            .iter()
+            .skip(probe_scroll(app.world()))
+            .take(visible)
+            .any(|id| *id == last)
+    );
+    click_control(&mut app, Widget::Next);
+    let scroll = probe_scroll(app.world());
+    click_control(&mut app, Widget::Tab(View::Hierarchy));
+    click_control(&mut app, Widget::Tab(View::Units));
+    assert_eq!(probe_scroll(app.world()), scroll);
+}
+
+use crate::personnel_ui::personnel_fixture;
+
+/// Same retained browser and deterministic mutations on both sides of the redesign.
+/// No renderer, combat or wall-clock driven simulation. Capacities are allocation
+/// indicators only, excluding tree nodes, string buffers and renderer allocations.
+#[test]
+#[ignore = "opt-in retained OOB scale measurement"]
+fn oob_retained_scale_measurement() {
+    use bevy::ecs::system::RunSystemOnce;
+    use std::time::Instant;
+
+    fn report(count: usize, action: &str, samples: &mut [u128]) {
+        samples.sort_unstable();
+        let n = samples.len();
+        println!(
+            "OOB units={count} action={action} n={n} median_ns={} p95_ns={}",
+            (samples[(n - 1) / 2] + samples[n / 2]) / 2,
+            samples[(95 * n).div_ceil(100) - 1]
+        );
+    }
+
+    let mut retained_pool = None;
+    for count in [1_000, 5_000, 10_000, 20_000] {
+        let state = personnel_fixture::fixture(count).unwrap();
+        let mut app = browser_app();
+        app.insert_resource(SimulationResource::for_player(state, FactionId::SideA))
+            .insert_resource(BrowserCache::default())
+            .insert_resource(OobPanelState::default())
+            .init_resource::<Assets<Font>>()
+            .init_resource::<BrowserFont>();
+        app.world_mut().run_system_once(setup).unwrap();
+        let start = Instant::now();
+        app.update();
+        let build_ns = start.elapsed().as_nanos();
+        let cache = app.world().resource::<BrowserCache>();
+        assert_eq!(cache.catalog.unit_keys.len(), count);
+        let expanded = cache.catalog.entries.keys().copied().collect();
+        app.world_mut().resource_mut::<OobPanelState>().expanded = expanded;
+        app.world_mut().resource_mut::<OobPanelState>().dirty = true;
+        app.update();
+        let mut widgets = app.world_mut().query::<(&Widget, &Visibility, &Node)>();
+        let pool = widgets.iter(app.world()).count();
+        let counts = (pool, app.world().entities().len());
+        assert_eq!(*retained_pool.get_or_insert(counts), counts);
+        let visible = widgets
+            .iter(app.world())
+            .filter(|(_, v, n)| **v != Visibility::Hidden && n.display != Display::None)
+            .count();
+        let cache = app.world().resource::<BrowserCache>();
+        println!(
+            "OOB units={count} build_ns={build_ns} entries={} rows={} row_capacity_bytes={} entities={} widgets={pool} visible_widgets={visible}",
+            cache.catalog.entries.len(),
+            cache.rows.len(),
+            cache.rows.capacity() * size_of::<VisibleRow>(),
+            app.world().entities().len(),
+        );
+        let before = app.world().resource::<SimulationResource>().state().clone();
+        for action in ["idle", "scroll", "select", "expand", "filter", "quiet_tick"] {
+            let cache = app.world().resource::<BrowserCache>();
+            let (trees, summaries) = (cache.structure_builds, cache.summary_builds);
+            let mut samples = Vec::new();
+            let mut ticks = Vec::new();
+            if action == "quiet_tick" {
+                assert!(app.world().resource::<SimulationResource>().state() == &before);
+            }
+            for i in 0..if action == "idle" { 100 } else { 20 } {
+                if action == "quiet_tick" {
+                    let start = Instant::now();
+                    app.world_mut()
+                        .resource_mut::<SimulationResource>()
+                        .advance_one_tick();
+                    ticks.push(start.elapsed().as_nanos());
+                }
+                let start = Instant::now();
+                if !matches!(action, "idle" | "quiet_tick") {
+                    let mut panel = app.world_mut().resource_mut::<OobPanelState>();
+                    let first = Key::Formation(FormationId::new(1));
+                    let other = Key::Formation(FormationId::new(41));
+                    let even = i % 2 == 0;
+                    match action {
+                        "scroll" => panel.scroll = if even { 10 } else { 0 },
+                        "select" => panel
+                            .pending
+                            .push(Action::Select(if even { first } else { other }, false)),
+                        "expand" => toggle_expansion(&mut panel, first),
+                        "filter" => {
+                            panel.search = if even { "Battalion 1" } else { "" }.into();
+                            panel.dirty = true;
+                        }
+                        _ => unreachable!(),
+                    }
+                }
+                app.update();
+                samples.push(start.elapsed().as_nanos());
+            }
+            report(count, action, &mut samples);
+            if !ticks.is_empty() {
+                report(count, "simulation_only", &mut ticks);
+            }
+            let cache = app.world().resource::<BrowserCache>();
+            println!(
+                "OOB units={count} action={action} tree_rebuilds={} summary_rebuilds={} row_capacity_bytes={}",
+                cache.structure_builds - trees,
+                cache.summary_builds - summaries,
+                cache.rows.capacity() * size_of::<VisibleRow>(),
+            );
+            assert_eq!(widgets.iter(app.world()).count(), pool);
+        }
+    }
+}
+
+#[test]
+fn depleted_battalion_stays_in_readiness_and_units_but_not_effective_command_counts() {
+    let mut state = SimulationResource::provisional().state().clone();
+    state
+        .enable_personnel(ech_sim::PersonnelConfig::v1(
+            [ech_sim::PersonnelPools::new(2000, 1000, 200, 100); 2],
+            ech_sim::SupplyOffReplacementPolicy::FriendlyTerritory,
+        ))
+        .unwrap();
+    let catalog = Catalog::build(&state, crate::combat::CombatVisibilityPolicy::default());
+    let division = Key::Formation(FormationId::new(110));
+    let unit = UnitId::new(1001);
+    let leaf = catalog.unit_keys[&unit];
+    let roster = state.manoeuvre_roster_revision();
+    let original = state.effective_operational_manoeuvre_battalion_ids(FormationId::new(110));
+    assert_eq!(original.len(), 9);
+    assert_eq!(
+        model::summarize(&state, &catalog, [division])[&division].battalions,
+        9
+    );
+    state
+        .set_initial_unit_personnel(unit, ech_sim::PersonnelCounts::new(0, 0, 0))
+        .unwrap();
+    assert!(state.manoeuvre_roster_revision() > roster);
+    let facts = model::summarize(&state, &catalog, [division, leaf]);
+    assert_eq!(facts[&division].battalions, 8);
+    assert_eq!(facts[&leaf].battalions, 0);
+    assert_eq!(
+        facts[&division].readiness,
+        crate::readiness::derive_readiness(&state, original)
+    );
+    assert!(facts[&division].personnel && facts[&leaf].personnel);
+    let rows = model::browse(
+        &catalog,
+        &facts,
+        &OobPanelState {
+            view: View::Units,
+            ..default()
+        },
+    );
+    assert_eq!(rows.iter().filter(|row| row.key == leaf).count(), 1);
+}
+
 #[test]
 fn real_tree_has_independent_roots_and_one_physical_hq() {
     let sim = SimulationResource::provisional();
@@ -469,7 +922,7 @@ fn narrow_hud_rows_keep_full_condition_and_status_in_disjoint_boxes() {
                 assert_eq!(font.font_size, FontSize::Px(13.0));
                 assert_eq!(text_layout.linebreak, bevy::text::LineBreak::NoWrap);
                 assert_eq!(node.overflow, Overflow::clip());
-                assert_eq!(px_value(node.top), 42.0);
+                assert_eq!(px_value(node.top), CONDITION_TOP);
                 assert!(px_value(node.top) + px_value(node.height) < ROW_HEIGHT - 2.0);
                 assert_eq!(*visibility, Visibility::Inherited);
             }
@@ -1121,7 +1574,7 @@ fn visible_row_entities_are_reused_across_expansion_and_filter_changes() {
     let after = query.iter(app.world()).collect::<BTreeSet<_>>();
     assert_eq!(before, after);
     assert!(
-        before.len() <= 22 + MAX_ROWS * 10,
+        before.len() <= 27 + MAX_ROWS * 10,
         "only a bounded row pool, not a live tree per descendant"
     );
 }
@@ -1574,11 +2027,11 @@ fn oob_shift_range_uses_visible_command_rows_without_absorbing_physical_rows() {
     );
     assert_eq!(selected.selected(), Some(roots[2]));
     assert!(selected_ids(&app).is_empty());
-    // Keyboard range selection keeps its original anchor.
+    // Shift+Space extends the range. Shift+Enter is reserved for assignment.
     app.world_mut().resource_mut::<OobPanelState>().focused_row = Some(Key::Formation(roots[1]));
     let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
     keys.press(KeyCode::ShiftLeft);
-    keys.press(KeyCode::Enter);
+    keys.press(KeyCode::Space);
     app.update();
     let selected = app.world().resource::<FormationSelection>();
     assert_eq!(

@@ -22,6 +22,12 @@ mod frontline;
 mod handoff;
 #[path = "reinforcement_probe/intelligence.rs"]
 mod intelligence;
+#[path = "interface_probe.rs"]
+mod interface;
+#[path = "reinforcement_probe/milan.rs"]
+mod milan;
+#[path = "reinforcement_probe/opponent.rs"]
+mod opponent;
 #[cfg(test)]
 #[path = "reinforcement_tests.rs"]
 mod tests;
@@ -43,6 +49,8 @@ struct Run {
     waiting: u8,
     gesture: Option<Gesture>,
     escape: bool,
+    chord: Option<KeyCode>,
+    released_chord: Option<KeyCode>,
     retained: Option<FormationId>,
     before: Option<GameState>,
     destination: Option<FormationId>,
@@ -58,7 +66,9 @@ struct Gesture {
 }
 
 pub(super) fn install(app: &mut App) {
-    let Some(path) = std::env::var_os("ECH_REINFORCEMENT_CAPTURE") else {
+    let Some(path) = std::env::var_os("ECH_REINFORCEMENT_CAPTURE")
+        .or_else(|| std::env::var_os("ECH_INTERFACE_CAPTURE"))
+    else {
         return;
     };
     assert!(
@@ -89,6 +99,8 @@ pub(super) fn install(app: &mut App) {
         waiting: 0,
         gesture: None,
         escape: false,
+        chord: None,
+        released_chord: None,
         retained: None,
         before: None,
         destination: None,
@@ -101,8 +113,18 @@ pub(super) fn install(app: &mut App) {
             .after(bevy::input::InputSystems)
             .before(bevy::ui::UiSystems::Focus)
             .before(crate::ui_theme::route_ui_input),
-    )
-    .add_systems(Last, advance_route);
+    );
+    if std::env::var_os("ECH_INTERFACE_CAPTURE").is_some() {
+        interface::install(app);
+    } else {
+        if std::env::var("ECH_OPPONENT_ROUTE").as_deref() == Ok("1") {
+            opponent::install(app);
+        } else if std::env::var("ECH_MILAN_ROUTE").as_deref() == Ok("1") {
+            assert_eq!(side, FactionId::SideA);
+            milan::install(app);
+        }
+        app.add_systems(Last, advance_route);
+    }
 }
 
 fn inject(
@@ -117,6 +139,17 @@ fn inject(
         keys.press(KeyCode::Escape);
     } else {
         keys.release(KeyCode::Escape);
+    }
+    if let Some(code) = run.released_chord.take() {
+        keys.release(code);
+        keys.release(KeyCode::ShiftLeft);
+    }
+    if let Some(code) = run.chord.take() {
+        if code == KeyCode::Enter {
+            keys.press(KeyCode::ShiftLeft);
+        }
+        keys.press(code);
+        run.released_chord = Some(code);
     }
     let mut point = run.hover;
     if let Some(mut gesture) = run.gesture.take() {
@@ -151,6 +184,13 @@ fn inject(
         keys.release(KeyCode::ControlLeft);
     }
     for mut window in &mut windows {
+        // Model an active window during injected gestures. The Windows runner
+        // can leave a newly created window behind another foreground process.
+        // This modifies only Bevy input in opt-in capture sessions.
+        if point.is_some() && !window.focused {
+            eprintln!("Injecting WindowFocused for the native probe");
+            window.bypass_change_detection().focused = true;
+        }
         window
             .bypass_change_detection()
             .set_physical_cursor_position(point.map(|p| p.as_dvec2()));
@@ -176,6 +216,15 @@ fn centre(world: &mut World, entity: Entity) -> Vec2 {
 
 fn click(world: &mut World, entity: Entity, button: MouseButton, ctrl: bool) {
     let start = centre(world, entity);
+    click_at(world, start, button, ctrl);
+}
+
+fn click_tray(world: &mut World, logical: Vec2, ctrl: bool) {
+    let point = physical_point(world, logical);
+    click_at(world, point, MouseButton::Left, ctrl);
+}
+
+fn click_at(world: &mut World, start: Vec2, button: MouseButton, ctrl: bool) {
     world.resource_mut::<Run>().gesture = Some(Gesture {
         start,
         end: start,
@@ -234,6 +283,14 @@ fn reveal(world: &mut World, entity: Entity, panel: HudPanel) -> bool {
 }
 
 fn select_row(world: &mut World, id: FormationId, ctrl: bool) -> bool {
+    // The alert first opens the upward roster. Keep exercising the original
+    // Organisation workflow through its visible Manage control.
+    if crate::command_tray::probe_open(world) == Some(None) {
+        let point = crate::command_tray::probe_manage(world).expect("tray Manage button");
+        click_tray(world, point, false);
+        return false;
+    }
+    assert!(world.resource::<HudLayout>().visible(HudPanel::Assignment));
     let row = personnel_ui::independent_row_entity(world, id)
         .unwrap_or_else(|| panic!("missing independent {id:?}"));
     if !reveal(world, row, HudPanel::Assignment) {
@@ -291,9 +348,14 @@ fn configure(world: &mut World) {
 }
 
 fn stage_line(world: &mut World, side: FactionId) {
+    let edges = if world.contains_resource::<milan::Trace>() {
+        case::front_rows(side, -6..=1)
+    } else {
+        case::front(side)
+    };
     world.resource_scope(
         |world, mut tool: Mut<crate::frontline::FrontLineToolState>| {
-            tool.stage_frontline_stroke(game(world), case::front(side));
+            tool.stage_frontline_stroke(game(world), edges);
         },
     );
     focus_boundary(world);
@@ -351,6 +413,9 @@ fn advance_route(world: &mut World) {
 
 fn route_step(world: &mut World, step: u8) -> bool {
     use ToolbarAction as A;
+    if world.contains_resource::<opponent::Trace>() {
+        return opponent::advance(world, step);
+    }
     let run = world.resource::<Run>();
     let side = run.side;
     if run.production {
@@ -361,6 +426,9 @@ fn route_step(world: &mut World, step: u8) -> bool {
     }
     if run.frontline && step >= 16 {
         return frontline::advance(world, step);
+    }
+    if world.contains_resource::<milan::Trace>() && step >= 23 {
+        return milan::advance(world, step);
     }
     let corps_first = run.corps_first;
     let retained = run.retained;
@@ -443,7 +511,12 @@ fn route_step(world: &mut World, step: u8) -> bool {
             return action(world, A::OffensiveLine);
         }
         19 => world.resource_scope(|world, mut tool: Mut<crate::offensive::OffensiveTool>| {
-            tool.stage_offensive_stroke(game(world), &case::objective(side));
+            let cells = if world.contains_resource::<milan::Trace>() {
+                milan::objective()
+            } else {
+                case::objective(side)
+            };
+            tool.stage_offensive_stroke(game(world), &cells);
         }),
         20 => return action(world, A::ConfirmOffensive),
         21 => return action(world, A::AggressivePosture),

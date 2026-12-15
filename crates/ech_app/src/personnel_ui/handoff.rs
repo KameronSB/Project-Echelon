@@ -334,6 +334,91 @@ pub(super) fn options(sim: &SimulationResource, ui: &PersonnelUi) -> Options {
     result
 }
 
+/// Pin the identity shown on the button. Losing the selection or changing
+/// command relationships between display and press invalidates this shortcut.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct InspectorHandoff {
+    unit: UnitId,
+    id: FormationId,
+    owner: CountryId,
+    membership: u64,
+    duty: Duty,
+}
+
+impl InspectorHandoff {
+    pub(crate) fn label(self) -> &'static str {
+        match self.duty {
+            Duty::ReleaseLoan => "Release temporary attachment",
+            Duty::Organic => "Return to organic command",
+            _ => "Detach to independence",
+        }
+    }
+}
+
+pub(crate) fn inspector_handoff(
+    sim: &SimulationResource,
+    unit: UnitId,
+) -> Option<InspectorHandoff> {
+    let owner = sim.strategic_country()?;
+    let state = sim.state();
+    let record = state.oob().battalion_formation_for_unit(unit)?;
+    let id = record.id();
+    if !state.personnel_state().enabled()
+        || sim.encounter_finished()
+        || !sim.can_command_faction(record.faction())
+        || state.command_formation_country(id) != Some(owner)
+        || pending(state, id).is_some()
+    {
+        return None;
+    }
+    let superior = state.oob().effective_parent(id, state.clock().elapsed());
+    let duty = if loan(state, id).is_some() {
+        Duty::ReleaseLoan
+    } else if state
+        .oob()
+        .administrative_parent(id)
+        .is_some_and(|home| Some(home.id()) != superior.map(|p| p.id()))
+    {
+        Duty::Organic
+    } else {
+        superior?;
+        Duty::Detach
+    };
+    Some(InspectorHandoff {
+        unit,
+        id,
+        owner,
+        membership: state.operational_membership_revision(),
+        duty,
+    })
+}
+
+pub(crate) fn review_inspector_handoff(world: &mut World, expected: InspectorHandoff) {
+    let sim = world.resource::<SimulationResource>();
+    if !world.contains_resource::<PersonnelUi>() || sim.strategic_country() != Some(expected.owner)
+    {
+        return;
+    }
+    let proposal = if sources(world) == [expected.id]
+        && inspector_handoff(sim, expected.unit) == Some(expected)
+    {
+        prepare(sim, &[expected.id], expected.duty).and_then(|cmd| {
+            sim.permits_command(&cmd)
+                .then_some(cmd)
+                .ok_or_else(|| "This command is outside your authority.".into())
+        })
+    } else {
+        Err("Selection or duties changed. Check the battalion again.".into())
+    };
+    open_organisation(world, None);
+    if world.resource::<HudLayout>().details() == HudDetails::Assignment {
+        match proposal {
+            Ok(command) => review_command(world, command),
+            Err(reason) => world.resource_mut::<PersonnelUi>().feedback = reason,
+        }
+    }
+}
+
 fn prepare(
     sim: &SimulationResource,
     ids: &[FormationId],

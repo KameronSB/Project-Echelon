@@ -329,6 +329,48 @@ fn organisation_card_routes_army_to_smallest_corps_and_reviews_player_alternativ
 }
 
 #[test]
+fn organisation_creation_review_requires_the_current_sources() {
+    for action in [FormArmy, CreateCorps] {
+        let mut world = national_fixture();
+        open_organisation(&mut world, Some(action));
+        show(&mut world, HudDetails::Assignment);
+        press(&mut world, All);
+        press(&mut world, Create(action));
+        assert!(world.resource::<PersonnelUi>().manager.review.is_some());
+        show(&mut world, HudDetails::Selection);
+        world.resource_mut::<FormationSelection>().clear();
+        show(&mut world, HudDetails::Assignment);
+        confirm_review(&mut world);
+        assert!(world.resource::<CommandQueue>().is_empty());
+        assert!(
+            world
+                .resource::<PersonnelUi>()
+                .feedback
+                .contains("Selection changed")
+        );
+    }
+}
+
+#[test]
+fn organisation_additional_corps_review_cannot_reuse_old_sources() {
+    let (mut world, army, _) = army_fixture(3);
+    press(&mut world, All);
+    assert!(propose_card_assignment(&mut world, army));
+    show(&mut world, HudDetails::Assignment);
+    press(&mut world, Choose(reinforcement::Choice::Create));
+    assert!(world.resource::<PersonnelUi>().manager.review.is_some());
+    world.resource_mut::<FormationSelection>().select(army);
+    confirm_review(&mut world);
+    assert!(world.resource::<CommandQueue>().is_empty());
+    assert!(
+        world
+            .resource::<PersonnelUi>()
+            .feedback
+            .contains("Selection changed")
+    );
+}
+
+#[test]
 fn organisation_review_cannot_submit_previous_selection_after_switching_panels() {
     let (mut world, army, corps) = army_fixture(4);
     press(&mut world, Pick(Independent(0)));
@@ -487,6 +529,113 @@ fn organisation_detaches_an_organic_corps_and_reviews_return() {
         army
     );
     assert_eq!(state.units().len(), before.units().len());
+}
+
+#[test]
+fn organisation_detach_and_return_one_physical_battalion_via_organise() {
+    use crate::command_tray::{self, CommandTray};
+    let (mut world, _, _) = army_fixture(4);
+    world.init_resource::<CommandTray>();
+    let before = world.resource::<SimulationResource>().state().clone();
+    let units = before.effective_operational_manoeuvre_battalion_ids(FormationId::new(140));
+    let unit = *units.last().unwrap();
+    let leaf = before
+        .oob()
+        .battalion_formation_for_unit(unit)
+        .unwrap()
+        .id();
+    let home = before.oob().administrative_parent(leaf).unwrap().id();
+    command_tray::open(&mut world, None);
+    assert!(!command_tray::contains(&world, leaf));
+    command_tray::open(&mut world, Some(home));
+    assert!(command_tray::contains(&world, leaf));
+    world
+        .resource_mut::<MapSelection>()
+        .select_unit(unit, FactionId::SideA, false);
+    open_organisation(&mut world, None);
+    show(&mut world, HudDetails::Assignment);
+    assert_eq!(handoff::sources(&world), [leaf]);
+    assert!(
+        handoff::options(world.resource(), world.resource())
+            .buttons
+            .contains(&handoff::Duty::Detach)
+    );
+    press(&mut world, Duty(handoff::Duty::Detach));
+    assert_eq!(world.resource::<SimulationResource>().state(), &before);
+    admit_review(&mut world);
+    command_tray::open(&mut world, None);
+    assert!(command_tray::contains(&world, leaf));
+    let state = world.resource::<SimulationResource>().state();
+    assert_eq!(state.oob().administrative_parent(leaf).unwrap().id(), home);
+    assert_eq!(state.unit(unit), before.unit(unit));
+    for sibling in units.iter().copied().filter(|u| *u != unit) {
+        assert_eq!(state.unit(sibling), before.unit(sibling));
+    }
+    assert!(
+        handoff::options(world.resource(), world.resource())
+            .buttons
+            .contains(&handoff::Duty::Organic)
+    );
+    press(&mut world, Duty(handoff::Duty::Organic));
+    admit_review(&mut world);
+    command_tray::open(&mut world, None);
+    assert!(!command_tray::contains(&world, leaf));
+    let state = world.resource::<SimulationResource>().state();
+    assert_eq!(
+        state
+            .oob()
+            .effective_parent(leaf, state.clock().elapsed())
+            .unwrap()
+            .id(),
+        home
+    );
+    assert_eq!(state.unit(unit), before.unit(unit));
+}
+
+#[test]
+fn organisation_inspector_handoff_pins_selection_and_rechecks_membership() {
+    let (mut world, _, _) = army_fixture(4);
+    let before = world.resource::<SimulationResource>().state().clone();
+    let units = before.effective_operational_manoeuvre_battalion_ids(FormationId::new(140));
+    let unit = units[8];
+    let leaf = before
+        .oob()
+        .battalion_formation_for_unit(unit)
+        .unwrap()
+        .id();
+    let expected = inspector_handoff(world.resource(), unit).unwrap();
+    assert_eq!(expected.label(), "Detach to independence");
+    let other = before
+        .oob()
+        .battalion_formation_for_unit(units[1])
+        .unwrap()
+        .id();
+    assignment::select_command(&mut world, other);
+    review_inspector_handoff(&mut world, expected);
+    assert!(world.resource::<PersonnelUi>().manager.review.is_none());
+    assignment::select_command(&mut world, leaf);
+    review_inspector_handoff(&mut world, expected);
+    assert_eq!(world.resource::<SimulationResource>().state(), &before);
+    assert!(world.resource::<CommandQueue>().is_empty());
+    show(&mut world, HudDetails::Assignment);
+    admit_review(&mut world);
+    review_inspector_handoff(&mut world, expected);
+    assert!(world.resource::<PersonnelUi>().manager.review.is_none());
+    let back = inspector_handoff(world.resource(), unit).unwrap();
+    assert_eq!(back.label(), "Return to organic command");
+    review_inspector_handoff(&mut world, back);
+    show(&mut world, HudDetails::Assignment);
+    admit_review(&mut world);
+    let state = world.resource::<SimulationResource>().state();
+    assert_eq!(
+        state
+            .oob()
+            .effective_parent(leaf, state.clock().elapsed())
+            .unwrap()
+            .id(),
+        before.oob().administrative_parent(leaf).unwrap().id()
+    );
+    assert_eq!(state.unit(unit), before.unit(unit));
 }
 
 #[test]

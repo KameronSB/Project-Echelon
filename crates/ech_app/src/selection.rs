@@ -1,5 +1,10 @@
 use crate::session::SessionAppExt;
 
+mod groups;
+#[cfg(debug_assertions)]
+pub(crate) use groups::GroupInput;
+pub(crate) use groups::SelectionGroups;
+
 use bevy::{
     ecs::system::SystemParam,
     prelude::*,
@@ -145,6 +150,7 @@ pub(crate) const fn map_tool_owns_attack(tool: crate::toolbar::ActiveMapTool) ->
 
 impl Plugin for MapSelectionPlugin {
     fn build(&self, app: &mut App) {
+        groups::install(app);
         app.init_session_resource::<MapSelection>()
             .init_session_resource::<DragSelection>()
             .init_session_resource::<StackTrayState>()
@@ -960,6 +966,62 @@ impl SelectionContext<'_> {
             !selection.units.is_empty(),
             action == UnitSelectionAction::Replace,
         );
+        true
+    }
+
+    /// Shift selection preserves the actual endpoint, regardless of the
+    /// stable sort order. A physical HQ never expands into its command.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn select_physical_range(
+        &mut self,
+        primary: UnitId,
+        ids: impl Iterator<Item = UnitId>,
+        simulation: &SimulationResource,
+        policy: CombatVisibilityPolicy,
+        selection: &mut MapSelection,
+        inspector: &mut crate::operational_ui::InspectorState,
+        additive: bool,
+    ) -> bool {
+        let Some(unit) = simulation
+            .unit(primary)
+            .filter(|u| policy.permits(u.faction()))
+        else {
+            return false;
+        };
+        let side = unit.faction();
+        if additive
+            && (selection.units.faction().is_some_and(|f| f != side)
+                || self.formations.as_deref().is_some_and(|f| {
+                    f.iter().any(|id| {
+                        simulation
+                            .state()
+                            .oob()
+                            .formation(id)
+                            .is_none_or(|r| r.faction() != side)
+                    })
+                }))
+        {
+            return false;
+        }
+        let mut range: Vec<_> = ids
+            .filter(|&id| simulation.unit(id).is_some_and(|u| u.faction() == side))
+            .collect();
+        if !range.contains(&primary) {
+            return false;
+        }
+        if additive {
+            range.extend(selection.units.iter());
+        }
+        range.sort_unstable();
+        range.dedup();
+        selection.units = UnitSelection {
+            selected: range,
+            primary: Some(primary),
+            faction: Some(side),
+        };
+        selection.selected = unit.is_on_map().then(|| unit.position());
+        inspector.focus_unit();
+        self.activate_unit_context(true, !additive);
         true
     }
 
@@ -3245,6 +3307,71 @@ mod tests {
         assert_eq!(
             clicks.observe(&mouse, Some(hq), Some(Vec2::ZERO), 1.32),
             None
+        );
+    }
+
+    #[test]
+    fn physical_range_keeps_its_endpoint_deduplicates_and_never_promotes_hqs() {
+        fn select(
+            sim: Res<SimulationResource>,
+            mut selection: ResMut<MapSelection>,
+            mut inspector: ResMut<crate::operational_ui::InspectorState>,
+            mut context: SelectionContext,
+        ) {
+            let [a, b, c] = [1090, 1190, 1490].map(UnitId::new);
+            let policy = CombatVisibilityPolicy::default();
+            assert!(context.select_physical_range(
+                a,
+                [b, a, b].into_iter(),
+                &sim,
+                policy,
+                &mut selection,
+                &mut inspector,
+                false
+            ));
+            assert_eq!(selection.units().primary(), Some(a));
+            assert_eq!(selection.units().iter().collect::<Vec<_>>(), [a, b]);
+            assert!(!context.select_physical_range(
+                c,
+                [b, a].into_iter(),
+                &sim,
+                policy,
+                &mut selection,
+                &mut inspector,
+                false
+            ));
+            assert_eq!(selection.units().primary(), Some(a));
+            assert!(context.select_physical_range(
+                c,
+                [c, b].into_iter(),
+                &sim,
+                policy,
+                &mut selection,
+                &mut inspector,
+                true
+            ));
+            assert_eq!(selection.units().iter().collect::<Vec<_>>(), [a, b, c]);
+            assert_eq!(selection.units().primary(), Some(c));
+        }
+        let mut app = App::new();
+        let sim = SimulationResource::provisional();
+        let before = sim.state().clone();
+        app.insert_resource(sim)
+            .init_resource::<MapSelection>()
+            .init_resource::<crate::operational_ui::InspectorState>()
+            .init_resource::<crate::operational_ui::FormationSelection>()
+            .init_resource::<CommandQueue>()
+            .add_systems(Update, select);
+        app.update();
+        assert!(
+            app.world()
+                .resource::<crate::operational_ui::FormationSelection>()
+                .is_empty()
+        );
+        assert!(app.world().resource::<CommandQueue>().is_empty());
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
         );
     }
 

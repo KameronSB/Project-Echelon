@@ -16,7 +16,7 @@ use crate::{
 };
 
 #[path = "command_input_probe.rs"]
-mod command_input;
+pub(crate) mod command_input;
 #[path = "force_presentation_probe.rs"]
 mod force_presentation;
 #[path = "inspector_macro_probe.rs"]

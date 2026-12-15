@@ -114,14 +114,31 @@ fn update_command_lines(
     simulation: Res<SimulationResource>,
     invalidations: Res<PresentationInvalidations>,
     material: Res<CommandLineMaterial>,
+    mut materials: Option<ResMut<Assets<StandardMaterial>>>,
     mut cache: ResMut<CommandLineCache>,
     mut layer: ResMut<CommandLineLayer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut layer_query: Query<&mut Visibility, With<CommandLineOverlay>>,
+    overview: Option<Res<crate::overview::Overview>>,
+    visibility: Option<Res<crate::combat::CombatVisibilityPolicy>>,
 ) {
     let state = simulation.state();
-    let (hq, formation) =
+    let (mut hq, mut formation) =
         command_line_subject(state, &selection, &formation_selection, inspector.focus());
+    // Geographic totals already highlight their local members. Physical
+    // reporting links there imply endpoints the map no longer displays.
+    if overview.as_deref().is_some_and(|v| v.enabled)
+        || formation
+            .and_then(|id| state.oob().formation(id))
+            .is_some_and(|record| {
+                !simulation.can_command_faction(record.faction())
+                    || visibility
+                        .as_deref()
+                        .is_some_and(|policy| !policy.permits(record.faction()))
+            })
+    {
+        (hq, formation) = (None, None);
+    }
     if !refresh_command_line_cache(
         state,
         simulation.oob_version(),
@@ -133,6 +150,12 @@ fn update_command_lines(
         return;
     }
 
+    if let Some(id) = formation
+        && let Some(materials) = materials.as_mut()
+        && let Some(mut entry) = materials.get_mut(&material.0)
+    {
+        entry.base_color = crate::military::accent(id);
+    }
     let geometry = build_command_line_geometry(state, hq, &cache.target_units);
     update_command_line_layer(
         &mut commands,
@@ -288,29 +311,7 @@ fn reporting_battalion_ids(
     command: FormationId,
     tick: SimTick,
 ) -> Vec<UnitId> {
-    oob.formations()
-        .filter(|record| record.kind() == FormationKind::BattalionFormation)
-        .filter(|record| reports_through(oob, record.id(), command, tick))
-        .filter_map(|record| record.unit())
-        .collect()
-}
-
-fn reports_through(
-    oob: &OrderOfBattle,
-    mut formation: FormationId,
-    command: FormationId,
-    tick: SimTick,
-) -> bool {
-    for _ in 0..=oob.formations().len() {
-        if formation == command {
-            return true;
-        }
-        let Some(parent) = oob.effective_parent(formation, tick) else {
-            return false;
-        };
-        formation = parent.id();
-    }
-    false
+    oob.effective_descendant_unit_ids(command, tick)
 }
 
 fn build_command_line_geometry(

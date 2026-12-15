@@ -51,6 +51,11 @@ for a distinct play experience. Keep specialised test setups and historical
 scenarios in Developer / Legacy with their original IDs, CLI aliases, map
 bindings and save compatibility.
 
+[Autonomous Opponent V1](docs/autonomous-opponent-operational-ai-v1.md)
+is an explicit new-game choice for Free Play. Preserve the default manual
+sandbox, paused takeover, versioned exclusive country control and existing
+scenario opponents. The scope exclusions below still apply to new work.
+
 Build the first technical vertical slice only.
 
 The first vertical slice includes:
@@ -135,6 +140,15 @@ ech_mapgen -> ech_core
 ## Engineering rules
 
 - Keep authoritative game logic independent from Bevy ECS.
+- Keep national planning in `ech_sim` behind an explicit host grant. Use
+  bounded fixed-tick reviews, own-side observations and the faction-aware
+  local estimator. Submit through normal validated country commands.
+  Never infer authority from UI selection or a subordinate policy. Persist
+  every future-affecting decision and deadline. Older saves stay manual at
+  country level. Keep display history out of command decisions.
+- Keep commander shelf selection, expansion and child paging independent,
+  keyed by stable IDs. Preserve parent access, assignment gestures and
+  session reset behaviour when changing the shelf.
 - Keep commander policies local to a stable command. Manual is the default, Assisted requires explicit approval, and Delegated needs the relevant permissions. Preserve the country actor, current operational authority, player overrides and the original execution systems. Store future-affecting observations, review schedules, requests and suspension ownership in simulation saves. Inspectors and diagnostics must only read retained evidence.
 - Keep macro overview aggregation, view policy, selection and tint settings in `ech_app`; never merge simulation units, create formations/HQs, or alter movement or command authority to implement zoom levels.
 - Derive imported macro membership from the current loaded cells and actual map footprint, including partial parents. Cache faction-separated counts on occupancy, OOB structure, effective membership, assignment time boundaries, map and visibility changes; camera motion must only project cached summaries, never rescan the world per badge.

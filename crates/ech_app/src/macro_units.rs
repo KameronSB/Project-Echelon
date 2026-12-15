@@ -441,15 +441,7 @@ fn aggregate_local_formations(
     for ((faction, formation), cells) in groups {
         let total = formation.and_then(|id| totals.get(&(faction, id)).copied());
         let record = formation.and_then(|id| state.oob().formation(id));
-        let echelon = record.and_then(|f| match f.kind() {
-            FormationKind::Regiment => Some("III"),
-            FormationKind::Brigade => Some("X"),
-            FormationKind::Division => Some("XX"),
-            FormationKind::ArmyCorps => Some("XXX"),
-            FormationKind::Army => Some("XXXX"),
-            FormationKind::BattalionFormation => Some("II"),
-            _ => None,
-        });
+        let echelon = record.map(|formation| crate::military::symbol(formation.kind()));
         for component_cells in bounded_local_presences(&cells) {
             let Some(anchor) = occupied_anchor(&component_cells) else {
                 continue;
@@ -1537,6 +1529,7 @@ mod tests {
             .1;
         assert_eq!(parent.units, vec![direct]);
         assert_eq!(parent.total_battalions, Some(4));
+        assert_eq!(parent.echelon, Some("Grp"));
         let child = cache
             .local_formations
             .iter()
@@ -1544,6 +1537,7 @@ mod tests {
             .map(|(_, p)| p)
             .collect::<Vec<_>>();
         assert!(child.iter().all(|p| p.total_battalions == Some(3)));
+        assert!(child.iter().all(|p| p.echelon == Some("III")));
         assert_eq!(
             child
                 .iter()

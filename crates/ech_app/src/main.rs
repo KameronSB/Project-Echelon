@@ -5,6 +5,7 @@ mod clock;
 mod combat;
 mod command_cards;
 mod command_lines;
+mod command_tray;
 mod control_presentation;
 mod counter_access;
 mod counter_style;
@@ -25,6 +26,7 @@ mod macro_overview_probe;
 mod macro_overview_ui;
 mod macro_units;
 mod map_layout;
+mod military;
 mod movement;
 mod offensive;
 mod oob_panel;
@@ -106,6 +108,7 @@ fn main() {
             command_lines::CommandLinesPlugin,
         ))
         .add_plugins(command_cards::CorpsCommandCardsPlugin)
+        .add_plugins(command_tray::CommandTrayPlugin)
         .add_plugins(relocation::RelocationPlugin)
         .add_plugins(battle_groups::BattleGroupsPlugin)
         .add_plugins(counter_style::CounterStylePlugin)

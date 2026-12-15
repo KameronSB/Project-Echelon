@@ -89,7 +89,7 @@ impl DefensivePanel {
         self.stroke = false;
         *map_tool = ActiveMapTool::None;
     }
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, test))]
     pub(crate) fn enable_coverage_probe(&mut self) {
         self.coverage_overlay = true;
     }

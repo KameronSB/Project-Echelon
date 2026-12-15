@@ -154,6 +154,58 @@ fn frontline_draft_strip_fits_and_switches_modes_without_issuing_orders() {
 }
 
 #[test]
+fn operational_room_frontline_participants_select_deployment_without_membership_or_orders() {
+    use ToolbarAction as A;
+    let mut state = simulation().state().clone();
+    let [id, _] = install_provisional_front_lines(&mut state).unwrap();
+    let order = state.front_line_order(id).unwrap();
+    let owner = order.commanding_formation();
+    let expected = order.deployment().unit_ids().to_vec();
+    assert!(!expected.is_empty());
+    let mut app = room_fixture(SimulationResource::new(state.clone()), owner);
+    room_click(&mut app, A::FrontLine);
+    fitted_strip_count(&mut app);
+    let mut observed = SimulationResource::for_player(state.clone(), FactionId::SideB);
+    let selected = app.world().resource::<FrontLineToolState>();
+    assert!(
+        room::operation_units(
+            &observed,
+            ToolbarContext::FrontLineSelection,
+            selected,
+            None
+        )
+        .is_err()
+    );
+    observed.set_player_faction(FactionId::SideA);
+    assert_eq!(
+        room::operation_units(
+            &observed,
+            ToolbarContext::FrontLineSelection,
+            selected,
+            None
+        )
+        .unwrap(),
+        expected
+    );
+    room_click(&mut app, A::SelectParticipants);
+    assert_eq!(
+        app.world()
+            .resource::<MapSelection>()
+            .units()
+            .iter()
+            .collect::<Vec<_>>(),
+        expected
+    );
+    assert!(app.world().resource::<FormationSelection>().is_empty());
+    assert_eq!(
+        app.world().resource::<ToolbarState>().context(),
+        ToolbarContext::UnitSelection
+    );
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+    assert_eq!(app.world().resource::<SimulationResource>().state(), &state);
+}
+
+#[test]
 fn frontline_edit_strip_changes_only_the_draft_until_confirm() {
     use ToolbarAction as A;
     let mut original = simulation().state().clone();
@@ -459,6 +511,15 @@ fn operational_room_free_play_army_plan_and_reserve_match_authoritative_commands
         panic!("Army objective");
     };
     assert!(reference.state() == app.world().resource::<SimulationResource>().state());
+    let planned = reference.state().operational_progress(plan_id).unwrap();
+    assert_eq!(planned.reason, ech_sim::ProgressReason::Planned);
+    let caption = app
+        .world_mut()
+        .query_filtered::<&Text, With<ToolbarInstruction>>()
+        .single(app.world())
+        .unwrap();
+    assert!(caption.contains(planned.reason.guidance()), "{caption:?}");
+    assert!(!caption.contains("Bn in execution"));
     for (action, command) in [
         (
             A::CautiousPosture,
@@ -528,14 +589,44 @@ fn operational_room_free_play_army_plan_and_reserve_match_authoritative_commands
             reference.state() == app.world().resource::<SimulationResource>().state(),
             "outcome of {action:?} must match identical direct commands"
         );
+        if matches!(action, A::ExecuteOffensive | A::PauseOffensive) {
+            let report = reference.state().operational_progress(plan_id).unwrap();
+            assert!(report.participants > 0);
+            let count = format!("{} Bn admitted", report.participants);
+            assert!(
+                app.world_mut()
+                    .query::<&Text>()
+                    .iter(app.world())
+                    .any(|text| text.contains(&count) && text.contains(report.reason.guidance()))
+            );
+        }
     }
     let d = reference.state().army_delegation(source).unwrap();
     assert_eq!(d.child_objectives.len(), 2);
+    let mut expected = std::collections::BTreeSet::new();
     for &plan in d.child_objectives.values() {
         let execution = &reference.state().offensive_plan(plan).unwrap().execution;
         assert_eq!(execution.phase, ech_sim::OffensiveExecutionPhase::Paused);
         assert!(!execution.participants.is_empty());
+        expected.extend(
+            execution
+                .participants
+                .iter()
+                .filter(|p| p.status != ech_sim::OffensiveParticipantStatus::Removed)
+                .map(|p| p.unit_id),
+        );
     }
+    assert_eq!(
+        room::operation_units(
+            &reference,
+            ToolbarContext::OffensivePlan,
+            app.world().resource::<FrontLineToolState>(),
+            app.world()
+                .get_resource::<crate::offensive::OffensiveTool>(),
+        )
+        .unwrap(),
+        expected.into_iter().collect::<Vec<_>>()
+    );
     let before = reference.state().clone();
     room_click(&mut app, A::InspectCorps);
     assert_eq!(

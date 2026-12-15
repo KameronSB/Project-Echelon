@@ -32,6 +32,7 @@ struct WorkReadout {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct DiagnosticStamp {
     tick: u64,
+    opponent: Option<(ech_sim::CountryId, u64)>,
     camera_pitch: Option<i32>,
     offensive: Option<ech_sim::OffensivePlanId>,
     formation: Option<ech_sim::FormationId>,
@@ -110,6 +111,7 @@ fn update(
         let totals = state.work_diagnostics();
         let key = DiagnosticStamp {
             tick,
+            opponent: state.opponent().map(|p| (p.country, p.reviews)),
             camera_pitch: cameras
                 .single()
                 .ok()
@@ -160,6 +162,9 @@ fn update(
             .completed
             .unwrap_or((elapsed, totals.since(baseline)));
         let mut value = String::new();
+        if let Some(policy) = state.opponent() {
+            value.push_str(&crate::hud::opponent_trace(policy));
+        }
         if let Some(pitch) = key.camera_pitch {
             value.push_str(&format!("Camera pitch: {pitch} deg (R/F)\n\n"));
         }

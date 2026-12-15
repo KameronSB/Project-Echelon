@@ -1,5 +1,7 @@
 # Project Echelon: OOB Command Browser V1
 
+See [the V3 command guide](command-interface-oob-v3.md) for the current four views, keyboard shortcuts and battalion controls. This document records the original single-tree browser.
+
 Implemented on `feat/oob-command-browser-v1`, preserving the uncommitted First Playable Battle baseline. No reset, merge, commit, simulation-mechanic change or dependency upgrade was performed.
 
 ## Checkout audit and reuse

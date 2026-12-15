@@ -239,6 +239,8 @@ pub(super) fn setup(body: &mut ChildSpawnerCommands, theme: &OperationalUiTheme)
         &[
             (Action::Switch(FactionId::SideA), "Control A"),
             (Action::Switch(FactionId::SideB), "Control B"),
+            (Action::TakeOver(FactionId::SideA), "Take over A"),
+            (Action::TakeOver(FactionId::SideB), "Take over B"),
         ],
     );
     label(body, LabelKind::Sandbox, theme);

@@ -1,4 +1,137 @@
 // Included with the existing 25-participant Corps and V2 command fixtures.
+fn v2_rear_participant_fixture() -> (GameState, OffensivePlanId) {
+    let (mut state, id) = v2_fixture(4);
+    let rear = MicroHexCoord::new(-1, 0);
+    state
+        .enter_unit_coordinate(
+            BATTALION_A,
+            state.unit(BATTALION_A).unwrap().position(),
+            rear,
+            UnitEntryCause::OrdinaryMovement,
+        )
+        .unwrap();
+    (state, id)
+}
+
+#[test]
+fn released_stationary_reserve_proposes_its_first_approach_and_preserves_manual_orders() {
+    let (mut state, id) = v2_rear_participant_fixture();
+    let rear = MicroHexCoord::new(-1, 0);
+    reserve_policy_command(&mut state, id, crate::OffensiveReservePolicy::Percent30);
+    execution_command(&mut state, id, ExecutionAction::Execute);
+    // Three face the strong defence. The fourth remains in a legal rear
+    // position inside its original lane with no proposed next step.
+    state.advance_ticks(24);
+    let before = &state.offensive_plan(id).unwrap().execution;
+    assert_eq!(before.reserves.selected.len(), 1);
+    let reserve = *before.reserves.selected.first().unwrap();
+    assert_eq!(state.unit(reserve).unwrap().position(), rear);
+    let forward = before
+        .participants
+        .iter()
+        .find(|p| p.unit_id != reserve)
+        .unwrap()
+        .unit_id;
+    assert_eq!(
+        state.unit(forward).unwrap().position(),
+        MicroHexCoord::new(0, 0)
+    );
+    assert!(!state.has_active_destination_intent(reserve));
+    // A manual queue reduces eligible strength from four to three, hence the
+    // 30% reserve target from one to zero. No positions have changed yet.
+    state.apply_command(&GameCommand::ReplaceMovementPlan {
+        unit_id: forward,
+        destination: rear,
+    });
+    let manual = state.order(forward).unwrap().clone();
+    let work = state.work_diagnostics();
+    state.process_offensive_executions();
+    let after = &state.offensive_plan(id).unwrap().execution;
+    assert!(after.reserves.selected.is_empty());
+    assert_eq!(state.order(forward), Some(&manual));
+    let released = after
+        .participants
+        .iter()
+        .find(|p| p.unit_id == reserve)
+        .unwrap();
+    assert_eq!(released.decision.role, LocalRole::Attack, "{released:?}");
+    assert_eq!(released.decision.target, Some(MicroHexCoord::new(0, 0)));
+    assert!(state.has_active_destination_intent(reserve));
+    let changed = state.work_diagnostics().since(work);
+    assert_eq!(changed.offensive_intent_writes, 1);
+    assert_eq!(changed.offensive_route_proposals_reused, 2);
+    assert_eq!(changed.offensive_path_requests, 2);
+    // The new movement changes physical coverage. Reconcile that one
+    // follow-up for the two remaining idle units before testing quiet wakes.
+    state.process_offensive_executions();
+    let reconciled = state.work_diagnostics();
+    assert_eq!(reconciled.since(work).offensive_path_requests, 4);
+    assert_eq!(reconciled.since(work).offensive_intent_writes, 1);
+    for _ in 0..5 {
+        state.wake_offensive_source(state.offensive_plan(id).unwrap().source);
+        state.process_offensive_executions();
+    }
+    let settled = state.work_diagnostics().since(reconciled);
+    assert_eq!(settled.offensive_path_requests, 0);
+    assert_eq!(settled.offensive_intent_writes, 0);
+    assert_eq!(state.validate_combat_indexes(), Ok(()));
+}
+
+#[test]
+fn ready_rear_participant_reconsiders_approach_after_peers_recover() {
+    let (mut state, id) = v2_rear_participant_fixture();
+    for unit in [BATTALION_B, UnitId::new(4), UnitId::new(5)] {
+        state
+            .units
+            .get_mut(&unit)
+            .unwrap()
+            .apply_combat_losses(70, 0);
+        state.refresh_recovery_candidate(unit);
+    }
+    execution_command(&mut state, id, ExecutionAction::Execute);
+    // Peer recovery crosses the readiness threshold after the minimum dwell.
+    // The rear unit's own readiness and lane stay constant throughout.
+    advance_execution_ticks(&mut state, 20);
+    let operation = &state.offensive_plan(id).unwrap().execution;
+    assert_eq!(
+        operation.reorganisation.lifecycle,
+        crate::OffensiveLifecycle::Reorganising
+    );
+    assert!(
+        operation
+            .participants
+            .iter()
+            .all(|p| p.decision.reason == LocalReason::InsufficientOrganisation)
+    );
+    let before = state.work_diagnostics();
+    for _ in 0..80 {
+        state.advance_one_tick();
+        if state.has_active_destination_intent(BATTALION_A) {
+            break;
+        }
+    }
+    let operation = &state.offensive_plan(id).unwrap().execution;
+    let released = operation
+        .participants
+        .iter()
+        .find(|p| p.unit_id == BATTALION_A)
+        .unwrap();
+    assert_eq!(
+        released.decision.target,
+        Some(MicroHexCoord::new(0, 0)),
+        "{released:?}"
+    );
+    assert_eq!(released.status, OffensiveParticipantStatus::Advancing);
+    assert_eq!(
+        state
+            .work_diagnostics()
+            .since(before)
+            .offensive_intent_writes,
+        1
+    );
+    assert_eq!(state.validate_combat_indexes(), Ok(()));
+}
+
 #[test]
 fn selected_offensive_reserves_receive_rear_staging_orders() {
     let (mut state, id) = sustained_v2_fixture(Posture::Balanced);

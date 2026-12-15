@@ -52,7 +52,7 @@ pub(crate) const SCENARIOS: &[ScenarioDefinition] = &[
         name: "Free Play",
         group: ScenarioGroup::NorthernItaly,
         map_rules: "Map V3 · river crossings, personnel and national supply · free play v1",
-        purpose: "Recommended. Choose a country, manage its reserves and command its formations. Play at your own pace with manual control of both sides.",
+        purpose: "Recommended. Choose a country, manage its reserves and command its formations against the AI or another player.",
         player: Some(FactionId::SideA),
     },
     ScenarioDefinition {
@@ -290,6 +290,7 @@ pub(crate) struct ScenarioBrowser {
     pub(crate) selected: Option<Scenario>,
     pub(crate) show_details: bool,
     pub(crate) controlled_faction: FactionId,
+    pub(crate) computer_opponent: bool,
 }
 impl Default for ScenarioBrowser {
     fn default() -> Self {
@@ -298,6 +299,7 @@ impl Default for ScenarioBrowser {
             selected: Some(Scenario::ItalyFreePlay),
             show_details: false,
             controlled_faction: FactionId::SideA,
+            computer_opponent: false,
         }
     }
 }
@@ -390,6 +392,19 @@ pub(crate) fn browser_menu(
                     format!("Play as Country {country}{state}"),
                     Action::ChooseFaction(faction),
                 ));
+            }
+        }
+        if definition.scenario == Scenario::ItalyFreePlay {
+            for (enabled, label) in [
+                (false, "Human vs human · Manual sandbox"),
+                (true, "Human vs AI"),
+            ] {
+                let suffix = if browser.computer_opponent == enabled {
+                    "  ·  Selected"
+                } else {
+                    ""
+                };
+                buttons.push((format!("{label}{suffix}"), Action::ChooseOpponent(enabled)));
             }
         }
         buttons.push(("Start Game".into(), Action::Start(definition.scenario)));

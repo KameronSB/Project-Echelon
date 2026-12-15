@@ -26,13 +26,13 @@ pub(crate) fn room_size(world: &World) -> (f32, f32, f32) {
         return (0., 0., 0.);
     }
     let minimum = match context {
-        ToolbarContext::FormationSelection => 662.,
-        ToolbarContext::FrontLineSelection => 765.,
+        ToolbarContext::FormationSelection => 686.,
+        ToolbarContext::FrontLineSelection => 874.,
         // Keep the controls stationary when an explanation wraps to two lines.
         ToolbarContext::FrontLineDrawing | ToolbarContext::FrontLineEditing => {
             return (640., 92., 137.);
         }
-        ToolbarContext::OffensivePlan => 708.,
+        ToolbarContext::OffensivePlan => 797.,
         _ => 640.,
     };
     (minimum, 75., 118.)
@@ -108,7 +108,8 @@ impl A {
             Self::CommitReserveFormation => "Commit",
 
             Self::SelectCommandedFormation => "Formation",
-            Self::SelectCombatUnits => "Units",
+            Self::SelectCombatUnits => "Battalions",
+            Self::SelectParticipants => "Participants",
             Self::CreateBattleGroup => "Battle group",
             Self::EditOffensive => "Edit goal",
             Self::DeleteOffensive => "Delete goal",
@@ -118,8 +119,8 @@ impl A {
             Self::CancelFrontLine => "Cancel",
             Self::CancelOffensive => "Discard",
             Self::ConfirmFrontLine | Self::ConfirmOffensive => "Confirm",
-            Self::AssignToFront => "Assign",
-            Self::RemoveFromFront => "Remove",
+            Self::AssignToFront => "Join front",
+            Self::RemoveFromFront => "Leave front",
             Self::CancelExecution => "Stop",
             Self::NoReserve | Self::NoExploitation => "None",
             Self::AutoReserve => "Auto",
@@ -161,7 +162,8 @@ impl A {
             Self::AddObjective => 59.,
             Self::Fallback | Self::Reserves => 65.,
             Self::Relocate => 62.,
-            Self::SelectCombatUnits => 48.,
+            Self::SelectCombatUnits => 72.,
+            Self::SelectParticipants => 84.,
             Self::Draft(action) => match action {
                 DraftAction::Mode(_) => 72.,
                 DraftAction::Start | DraftAction::End => 40.,
@@ -196,6 +198,7 @@ const STRIP: &[A] = &[
     A::Relocate,
     A::Organise,
     A::SelectCombatUnits,
+    A::SelectParticipants,
     A::CreateCorps,
     A::FormArmy,
     A::AssignToFront,
@@ -634,6 +637,7 @@ pub(super) fn adjust(
     };
     let record = owner.and_then(|id| state.oob().formation(id));
     let available = match action {
+        A::SelectParticipants if is_plan || context == C::FrontLineSelection => Some(None),
         A::Defence | A::Fallback if is_command => Some(
             line.is_none()
                 .then(|| "Draw a frontline for this command first.".into()),
@@ -991,27 +995,119 @@ pub(crate) fn phase_label(plan: &OffensivePlan) -> &'static str {
         },
     }
 }
-fn participant_counts(plans: &[&OffensivePlan]) -> String {
-    use ech_sim::OffensiveParticipantStatus as P;
-    let mut totals = [0_usize; 5];
-    for p in plans.iter().flat_map(|p| &p.execution.participants) {
-        totals[0] += 1;
-        match p.status {
-            P::Advancing => totals[1] += 1,
-            P::Satisfied => totals[2] += 1,
-            P::Stalled | P::Failed => totals[3] += 1,
-            P::ManualOverride => totals[4] += 1,
-            _ => {}
+
+/// Read only the pinned operation. Later attachments are not automatically
+/// participants and a removed execution row is historical evidence.
+pub(super) fn operation_units(
+    sim: &SimulationResource,
+    context: ToolbarContext,
+    front: &FrontLineToolState,
+    tool: Option<&crate::offensive::OffensiveTool>,
+) -> Result<Vec<ech_sim::UnitId>, &'static str> {
+    let state = sim.state();
+    let mut ids = Vec::new();
+    let faction = match context {
+        ToolbarContext::FrontLineSelection => {
+            let source = front
+                .selected_order()
+                .and_then(|id| state.front_line_order(id))
+                .ok_or("Select an existing frontline.")?;
+            if let Some(delegation) = state.army_delegation(source.id()) {
+                for &child in delegation.children.values() {
+                    if let Some(order) = state.front_line_order(child) {
+                        ids.extend_from_slice(order.deployment().unit_ids());
+                    }
+                }
+            } else {
+                ids.extend_from_slice(source.deployment().unit_ids());
+            }
+            source.owning_faction()
         }
+        ToolbarContext::OffensivePlan => {
+            let plan = tool
+                .filter(|t| !t.drawing)
+                .and_then(|t| t.selected)
+                .and_then(|id| state.offensive_plan(id))
+                .ok_or("Select an existing offensive plan.")?;
+            if plan.execution.phase == Phase::Planned {
+                return Err("Execute the plan to establish its participation roster.");
+            }
+            for active in state.execution_plans(plan) {
+                ids.extend(
+                    active
+                        .execution
+                        .participants
+                        .iter()
+                        .filter(|p| p.status != ech_sim::OffensiveParticipantStatus::Removed)
+                        .map(|p| p.unit_id),
+                );
+            }
+            plan.faction
+        }
+        _ => return Err("Select a frontline or offensive plan."),
+    };
+    if !sim.can_command_faction(faction) {
+        return Err("These participants belong to another country.");
     }
-    let waiting = plans
-        .iter()
-        .map(|p| p.execution.reserves.selected.len())
-        .sum::<usize>();
-    let [count, advancing, satisfied, blocked, manual] = totals;
-    format!(
-        "Snapshot   {count} Bn   ·   {waiting} in reserve cohort\n{advancing} advancing   ·   {satisfied} satisfied\n{blocked} stalled or failed   ·   {manual} manual"
-    )
+    ids.retain(|id| {
+        sim.unit(*id).is_some_and(|u| {
+            u.is_on_map() && u.faction() == faction && u.role() == UnitRole::Battalion
+        }) && (!state.uses_explicit_countries() || sim.can_inspect_unit_personnel(*id))
+    });
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.is_empty() {
+        Err("No on-map battalions are assigned to this operation.")
+    } else {
+        Ok(ids)
+    }
+}
+
+/// Reuse physical list selection, including its normal deselection of
+/// command IDs and drawing tools. This changes no participant or order.
+pub(super) fn select_battalions(world: &mut World, mut ids: Vec<ech_sim::UnitId>) {
+    use bevy::ecs::system::SystemState;
+    let mut inputs = SystemState::<(
+        crate::selection::SelectionContext,
+        Res<SimulationResource>,
+        Option<Res<crate::combat::CombatVisibilityPolicy>>,
+        ResMut<MapSelection>,
+        ResMut<InspectorState>,
+    )>::new(world);
+    let Ok((mut context, sim, policy, mut selection, mut inspector)) = inputs.get_mut(world) else {
+        return;
+    };
+    let policy = policy.as_deref().copied().unwrap_or_default();
+    ids.retain(|id| {
+        sim.unit(*id).is_some_and(|u| {
+            u.is_on_map()
+                && u.role() == UnitRole::Battalion
+                && sim.can_command_faction(u.faction())
+                && policy.permits(u.faction())
+        }) && (!sim.state().uses_explicit_countries() || sim.can_inspect_unit_personnel(*id))
+    });
+    if let Some(&primary) = ids.first()
+        && context.select_physical_range(
+            primary,
+            ids.into_iter(),
+            &sim,
+            policy,
+            &mut selection,
+            &mut inspector,
+            false,
+        )
+    {
+        if let Some(mut tool) = world.get_resource_mut::<crate::offensive::OffensiveTool>() {
+            tool.close();
+        }
+        if let Some(mut hud) = world.get_resource_mut::<HudLayout>() {
+            hud.open_details(HudDetails::Selection);
+        }
+    } else if let Some(mut feedback) =
+        world.get_resource_mut::<crate::selection::ContextualOrderFeedback>()
+    {
+        feedback.set("No visible battalions are available in this selection.");
+    }
 }
 fn block(state: &GameState, plan: &OffensivePlan) -> String {
     if let Some(reason) =
@@ -1071,26 +1167,19 @@ fn plan_readout(
     };
     view.settings = true;
     view.roles = army.is_none();
-    view.subject = format!("{}    /    {}", view.subject, phase_label(plan));
-    let held = plan
-        .objective_cells
-        .iter()
-        .filter(|&&cell| {
-            state.control_at(cell) == Some(ech_sim::TerritorialControl::Controlled(plan.faction))
-        })
-        .count();
-    if !plan.objective_cells.is_empty() {
-        view.control = Some(held as f32 / plan.objective_cells.len() as f32);
-    }
-    let plans = army.map_or_else(
-        || vec![plan],
-        |d| {
-            d.child_objectives
-                .iter()
-                .filter_map(|(id, p)| state.offensive_plan(*d.overrides.get(id).unwrap_or(p)))
-                .collect()
-        },
+    view.subject = format!(
+        "{}    /    {}",
+        view.subject,
+        crate::offensive::plan_phase(state, plan)
     );
+    let Some(progress) = state.operational_progress(plan.id) else {
+        view.status = "Offensive assessment unavailable.".to_owned();
+        return view;
+    };
+    let held = progress.held;
+    if progress.objectives > 0 {
+        view.control = Some(held as f32 / progress.objectives as f32);
+    }
     let by = if let Some(d) = army {
         format!("Delegated to {} Corps", d.children.len())
     } else if let Some(scope) = plan.participant_scope.as_ref() {
@@ -1111,19 +1200,17 @@ fn plan_readout(
     view.scope = format!(
         "{by}\nFront   {} authored edges\nObjective{target}\n{held} / {} target hexes controlled",
         source.edges().len(),
-        plan.objective_cells.len()
+        progress.objectives
     );
-    view.progress = if plan.execution.phase == Phase::Planned {
-        "Execute takes a snapshot of eligible participants. Manual orders keep priority.".into()
-    } else {
-        participant_counts(&plans)
-    };
+    view.progress = crate::offensive::progress_text(state, plan, &progress);
     view.status = tool
         .error()
         .map(str::to_owned)
         .unwrap_or_else(|| block(state, plan));
     if view.status.is_empty()
-        && let Some((child, reason)) = plans.iter().find_map(|p| {
+        && army.is_some()
+        && progress.reason != ech_sim::ProgressReason::SplitFront
+        && let Some((child, reason)) = state.execution_plans(plan).into_iter().find_map(|p| {
             let reason = block(state, p);
             (!reason.is_empty()).then_some((p, reason))
         })
@@ -1275,7 +1362,11 @@ fn reserve_readout(
             .and_then(|line| state.army_delegation(line.id()))
             .is_some_and(|d| d.child_objectives.contains_key(&id))
     {
-        view.alert = "Commit also requests execution of this Corps’ delegated objective.".into();
+        view.alert = if plan.is_some_and(|p| p.execution.phase == Phase::Active) {
+            "Commit releases the Corps and requests execution of its deferred objective."
+        } else {
+            "Commit releases the Corps. Only an active Army offensive can start its deferred objective."
+        }.into();
     }
     for a in [A::ToggleReserveFormation, A::CommitReserveFormation] {
         let result = reserve_command(sim, owner, id, a);
@@ -1385,14 +1476,10 @@ fn readout(room: &mut Room, world: &World, owner: FormationId) -> Option<Readout
                     phase_label(child),
                     child.objective_cells.len()
                 );
-                view.availability = participant_counts(&[child]);
-                view.alert = block(state, child);
-                if let Some(r) = state.reserve_formation(id)
-                    && r.committed.len() < r.participants.len()
-                {
-                    view.alert =
-                        "Army reserve. Commit the Corps to release it for execution.".into();
+                if let Some(progress) = state.operational_progress(child.id) {
+                    view.availability = crate::offensive::progress_text(state, child, &progress);
                 }
+                view.alert = block(state, child);
             }
             view.commands.push((
                 A::InspectCorps,

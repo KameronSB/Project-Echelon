@@ -20,6 +20,147 @@ use crate::{
 mod roles;
 pub(crate) use roles::RoleFilter;
 
+/// An active Army order can still have every Corps suspended.
+pub(crate) fn plan_phase(state: &GameState, plan: &OffensivePlan) -> &'static str {
+    if plan.execution.phase == ech_sim::OffensiveExecutionPhase::Active
+        && state.army_delegation(plan.source).is_some()
+    {
+        "Army order active"
+    } else {
+        crate::toolbar::phase_label(plan)
+    }
+}
+
+/// Keep the command room, the dossier and the active tool on the same
+/// retained roster. A frontage assignment alone does not start an attack.
+pub(crate) fn progress_evidence(
+    plan: &OffensivePlan,
+    progress: &ech_sim::OperationalProgress,
+) -> String {
+    let mut text = String::new();
+    if progress.delegated > 0 {
+        text.push_str(&format!(
+            "{} / {} Corps executing\n",
+            progress.active_lanes, progress.delegated
+        ));
+    }
+    if plan.execution.phase == ech_sim::OffensiveExecutionPhase::Planned
+        && progress.participants == 0
+    {
+        text.push_str(&format!(
+            "{} Bn on the frontline roster  ·  {} assigned",
+            progress.authorised, progress.assigned
+        ));
+    } else {
+        text.push_str(&format!(
+            "{} Bn admitted  ·  {} ready  ·  {} manual\n{} moving  ·  {} engaged  ·  {} blocked\nReserve   {} designated  ·  {} waiting  ·  {} exploiting",
+            progress.participants, progress.ready, progress.manual,
+            progress.moving, progress.engaged, progress.blocked,
+            progress.reserves, progress.waiting, progress.committed,
+        ));
+    }
+    use ech_sim::ProgressReason as Reason;
+    let detail = match progress.reason {
+        Reason::StrongerDefence => format!("{} held by defence estimates", progress.stronger),
+        Reason::Supply => format!(
+            "{} low supply  ·  stock {} / {}  ·  {} disconnected",
+            progress.low_supply, progress.stock, progress.capacity, progress.unconnected
+        ),
+        Reason::Recovering => format!("{} recovering", progress.recovering),
+        Reason::Protected => format!("{} protected duties", progress.protected),
+        Reason::SplitFront => format!("Secondary fronts   {}", progress.secondary.len()),
+        Reason::Topology => format!("{} pending projections", progress.pending),
+        Reason::FailedContacts => format!("{} failed contacts", progress.failed_contacts),
+        Reason::ExploitationLimit => format!("{} reached the depth limit", progress.depth_limited),
+        Reason::UnsupportedObjective | Reason::Waiting => format!(
+            "{} routes  ·  {} without an approach  ·  {} capacity blocks",
+            progress.routes, progress.no_approach, progress.capacity_blocks
+        ),
+        Reason::Stalled => format!(
+            "{} ticks without progress  ·  {} observations",
+            progress.quiet_ticks, progress.observations
+        ),
+        _ => return text,
+    };
+    text.push('\n');
+    text.push_str(&detail);
+    text
+}
+
+/// Developer detail for one execution lane. Distances are geometric and
+/// deliveries are the last observed supply result, never a prediction.
+fn progress_detail(p: &ech_sim::OperationalProgress) -> String {
+    let distance = p
+        .distance
+        .map_or_else(|| "unknown".into(), |n| n.to_string());
+    format!(
+        "Front generation {:?}  ·  primary {:?}\nSecondary {:?}\nFront roster {}  ·  assigned {}\nNearest unheld target   {distance} hexes\nRoutes {}  ·  queued waypoints {}\nCapacity blocks {}  ·  no approach {}\nStock {} / {}  ·  disconnected {}  ·  pending {}\nBreaches {}  ·  depth limited {}\nQuiet for {} ticks over {} samples",
+        p.generation,
+        p.primary,
+        p.secondary,
+        p.authorised,
+        p.assigned,
+        p.routes,
+        p.queued,
+        p.capacity_blocks,
+        p.no_approach,
+        p.stock,
+        p.capacity,
+        p.unconnected,
+        p.access_pending,
+        p.breaches,
+        p.depth_limited,
+        p.quiet_ticks,
+        p.observations,
+    )
+}
+
+pub(crate) fn progress_text(
+    state: &GameState,
+    plan: &OffensivePlan,
+    progress: &ech_sim::OperationalProgress,
+) -> String {
+    format!(
+        "{}\n{}\n{}",
+        progress.reason.label(),
+        progress_evidence(plan, progress),
+        progress_guidance(state, plan, progress),
+    )
+}
+
+/// A deferred Corps may have a valid objective but still be held back.
+/// Point the player to its Army before suggesting an execution action.
+pub(crate) fn progress_guidance(
+    state: &GameState,
+    plan: &OffensivePlan,
+    progress: &ech_sim::OperationalProgress,
+) -> &'static str {
+    use ech_sim::OffensiveExecutionPhase as Phase;
+    if progress.reason == ech_sim::ProgressReason::SplitFront {
+        return if plan.execution.phase == Phase::Active {
+            "Corps suspended. Pause the Army plan. Resume once the frontline is a single open line."
+        } else {
+            "Corps suspended. Resume the Army plan once the frontline is a single open line."
+        };
+    }
+    if plan.execution.phase == Phase::Planned
+        && let Some(reserve) = state.reserve_formation(plan.owner)
+        && reserve.committed.len() < reserve.participants.len()
+        && let Some(source) = state.front_line_order_for_formation(reserve.owner)
+        && let Some(army) = state.army_delegation(source.id())
+        && army.child_objectives.contains_key(&plan.owner)
+        && let Some(parent) = army.offensive.and_then(|id| state.offensive_plan(id))
+    {
+        return match parent.execution.phase {
+            Phase::Active => "Army reserve. Use Commit at Army level to release this Corps.",
+            Phase::Paused => "Army reserve. Review the paused Army plan before committing.",
+            Phase::Planned => "Army reserve. Use Execute on the Army plan to begin the offensive.",
+            Phase::Completed => "Army reserve. The Army objective is complete.",
+        };
+    }
+    progress.reason.guidance()
+}
+
 #[cfg(test)]
 pub(crate) fn install_toolbar_test(app: &mut App) {
     app.init_resource::<PreviewCache>().add_systems(
@@ -440,44 +581,47 @@ impl PreviewCache {
                     }
                 });
             }
-            use ech_sim::OffensiveParticipantStatus as Participant;
-            let count = |status| {
-                plan.execution
-                    .participants
-                    .iter()
-                    .filter(|p| p.status == status)
-                    .count()
+            let Some(progress) = state.operational_progress(plan.id) else {
+                continue;
             };
-            let role_count = |role| {
-                plan.execution
-                    .participants
-                    .iter()
-                    .filter(|p| p.decision.role == role)
-                    .count()
-            };
-            let waiting = plan
-                .execution
-                .participants
-                .iter()
-                .filter(|p| {
-                    plan.execution.reserves.selected.contains(&p.unit_id)
-                        && p.decision.role == ech_sim::OffensiveLocalRole::Reserve
-                        && !plan.execution.breakthroughs.is_committed(p.unit_id)
-                })
-                .count();
-            let committed = plan
-                .execution
-                .breakthroughs
-                .commitments
-                .values()
-                .filter(|c| {
-                    matches!(
-                        c.state,
-                        ech_sim::OffensiveExploitationState::Committed
-                            | ech_sim::OffensiveExploitationState::Exploiting
-                    )
-                })
-                .count();
+            let assessment = progress_text(state, plan, &progress);
+            // An Army has no local tasks, reserves or deployment of its
+            // own. Show the effective Corps reports, including overrides.
+            if state.army_delegation(plan.source).is_some() {
+                cached.inspector = format!(
+                    "ARMY OFFENSIVE #{} | {}{suspension}\n{owner} | source {}\n{assessment}\nObjectives held {} / {}\nHold {} / Attack {} / Support {}\nReserve cohort {} · committed {}\nFailed contacts {}\n{status}\nOpen Details for each Corps report.",
+                    plan.id,
+                    plan_phase(state, plan),
+                    plan.source,
+                    progress.held,
+                    progress.objectives,
+                    progress.holding,
+                    progress.attack,
+                    progress.support,
+                    progress.reserves,
+                    progress.committed,
+                    progress.failed_contacts,
+                );
+                cached.details = state
+                    .execution_plans(plan)
+                    .into_iter()
+                    .filter_map(|lane| {
+                        let evidence = state.operational_progress(lane.id)?;
+                        let name = state.oob().formation(lane.owner)?.technical_label();
+                        Some(format!(
+                            "{name} | plan {} | source {}\n{}\n{}",
+                            lane.id,
+                            lane.source,
+                            progress_text(state, lane, &evidence),
+                            progress_detail(&evidence)
+                        ))
+                    })
+                    .collect();
+                cached.diagnostics_current = true;
+                continue;
+            }
+            let waiting = progress.waiting;
+            let committed = progress.committed;
             let local_tasks = state.offensive_enemy_handling_summary(plan.id);
             let task_summary = local_tasks.map_or_else(String::new, |summary| {
                 format!(
@@ -512,18 +656,19 @@ impl PreviewCache {
                     ech_sim::OffensivePosture::Aggressive => "Aggressive",
                 },
                 revision = plan.execution.planner_revision,
-                participants = plan.execution.participants.len(),
-                hold = role_count(ech_sim::OffensiveLocalRole::Hold),
-                attack = role_count(ech_sim::OffensiveLocalRole::Attack),
-                support = role_count(ech_sim::OffensiveLocalRole::Support),
+                participants = progress.participants,
+                hold = progress.holding,
+                attack = progress.attack,
+                support = progress.support,
                 reserve = reserve_policy_label(plan.execution.reserve_policy),
-                cohort = plan.execution.reserves.selected.len(),
+                cohort = progress.reserves,
                 target = plan.execution.reserves.target,
                 exploitation = exploitation_policy_label(plan.execution.exploitation_policy),
-                failed = plan.execution.failed_contacts.len(),
-                manual = count(Participant::ManualOverride),
+                failed = progress.failed_contacts,
+                manual = progress.manual,
             );
             let mut details = operational_detail_pages(&plan.execution);
+            details.push(format!("{assessment}\n{}", progress_detail(&progress)));
             details.push(format!("OPERATIONAL RESERVE\nReserve waiting: {waiting}\nReserve committed/exploiting: {committed}{}", breakthrough_counts_text(&plan.execution)));
             for task in plan.execution.local_tasks.active.values() {
                 let ids = task
@@ -1029,6 +1174,13 @@ fn maintain_objectives(
     let diagnostics = hud
         .as_deref()
         .is_none_or(|hud| hud.visible(crate::hud::HudPanel::OwnershipDiagnostics));
+    if simulation.is_changed() {
+        // Changes to a delegated Corps, queued movement, supply or a
+        // progress observation do not require new objective geometry.
+        for cached in cache.plans.values_mut() {
+            cached.diagnostics_current = false;
+        }
+    }
     if hud.is_none() {
         cache.refresh(state);
     } else {

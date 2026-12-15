@@ -1,9 +1,17 @@
 # Northern Italy — Free Play
 
-Free Play starts paused. Choose Country A or Country B in the theatre browser. The Country panel also lets you switch control during play. Each side waits for your orders. You choose the frontlines, objectives and timing. For a timed game against an opponent, choose Defence of Piacenza.
+Free Play starts paused. Choose Country A or Country B in the theatre browser.
+The default **Human vs human** sandbox lets you switch sides in **Country**.
+Choose **Human vs AI** for an opponent that organises, defends and attacks
+once the clock runs. Open **AI** to follow its decisions. Pause and select
+**Country → Take over** to end computer control permanently in this session.
+Both modes have no deadline. For a timed encounter choose Defence of Piacenza.
+[Opponent controls and operational progress](autonomous-opponent-operational-ai-v1.md)
 
 Direct launch uses `cargo run -p ech_app -- --scenario=free-play`. Append
-`--faction=b` to start as Country B. The selected country appears in the HUD
+`--faction=b` to start as Country B. Set `$env:ECH_FREE_PLAY_OPPONENT='1'`
+before a direct launch to enable the opponent for a new game. A loaded save
+keeps its own control mode. The selected country appears in the HUD
 and its formations open in the Order of Battle. The browser's **Scenario
 details** control shows the map, rules and saved scenario ID.
 [V3 installation and source credits](northern-italy-v3-package.md)
@@ -26,18 +34,24 @@ Each country fields three independent Infantry Divisions of nine battalions, one
 
 ## Command organisation
 
-**Independent Commands** opens the controlled country's operational roots. The
-number counts each root once. An Army needs no higher command here. Use
-**Assign / keep** and **Keep independent** to remove an intentional independent command
-from the alert. It remains available in the hierarchy.
+Open **Independent** on the shelf or click the **Independent Commands** alert.
+The roster includes all commands without an effective superior. The alert
+counts open decisions. Choose **Organise** to see **Assign / keep** and **Keep
+independent**. Acknowledged commands remain visible in the hierarchy and roster.
+
+For a single Battalion, select its **II** row. In **Overview** check **Reports
+to**, then choose **Detach to independence** and confirm the review.
+**Return to organic command** restores its reporting line. **No current duty**
+concerns operations only. See the [screenshots and shortcuts](command-interface-oob-v3.md).
 
 1. Click the body of a row to select it, Ctrl-click to toggle or Shift-click to
-   select a range. **Select all eligible** spans the filtered pages. **Inspect**
-   opens the normal inspector. Only **Locate** moves the camera.
-2. For an Army first, choose **Form Army**. Existing Corps keep their HQs and
+   select a range. The roster has **All** and **Clear**. Double-click a row to
+   centre the map. **Organise** opens the manager for **Select all eligible**,
+   **Inspect** and **Locate**.
+2. For an Army first, choose **+ New Army** on the shelf. Existing Corps keep their HQs and
    children. The review lists which loose commands will report to each new
    Corps. For a Corps first, select at least two eligible lower commands and
-   choose **Create Corps**. Operate it independently, combine it with other
+   choose **+ New Corps**. Operate it independently, combine it with other
    commands later or attach it to an existing Army.
 3. Review proposed names, HQs, staffing and current reserves. **Confirm**
    queues one command. **Cancel** discards it. An HQ starts vacant and draws
@@ -45,14 +59,16 @@ from the alert. It remains available in the hierarchy.
    as staffing permits. An assignment warning about missing superiors can
    coexist with available creation actions.
 4. Select the commander card on the bottom shelf. **XXXX** denotes an Army
-   and **XXX** a Corps. Its immediate subordinates appear alongside it. Use the
+   and **XXX** a Corps. Army selection shows the Corps alongside it. Select a
+   Corps to see a vertical roster of direct subordinates. Use the
    breadcrumb buttons or **All** to return. **STR** and **ORG** show aggregate
    current versus maximum battalion values. **!P** indicates personnel
    vacancies. **!S** flags stock below capacity in the command's own HQ or
    its effective battalions.
 
 **New Army** and **New Corps** open the same review for a valid selection.
-Otherwise they open the roster. These empty cards do not allocate HQs.
+If the selection is incompatible, the organisation panel explains why.
+Only a confirmed creation can allocate HQs.
 
 ### Change operational reporting lines
 
@@ -65,13 +81,14 @@ decision and leaves active plan rosters intact. **Join operation** in
 rosters. **Remove from operation** leaves it under its current superior.
 See the [handoff checklist](live-command-handoff-v1.md#manual-checklist).
 
-For detailed transfers, use **Show hierarchy** in the roster, or **Organise** in the OOB or shelf.
+For detailed transfers, choose **Organise** in the roster, OOB or shelf.
+Use **Show hierarchy** in the manager if the tree is collapsed.
 Expand with **+** or search by name. The operational parent gives orders.
 The organic parent remains unchanged by a transfer.
 
 Drag one command or a compatible selection onto a superior. Green destinations
 accept the selection. Hover over a blocked destination to read its reason.
-Drop onto **Independent Commands** or choose **Detach to independence**.
+Drop onto **Independent** or choose **Detach to independence**.
 A Corps raised inside an Army can operate alone, switch Armies or **Return
 to organic command**. Select a single Battalion to attach it to a Regiment
 or Corps. An existing temporary loan must first be released or expire.

@@ -5,6 +5,11 @@ the scenario browser, then choose **Start Game**. **Developer / Legacy** keeps
 the specialised fixtures, including the V2 scenarios. The first click on a
 command card selects a formation. Issuing an order takes a separate action.
 
+For current controls, see [Command interface and Order of Battle V3](command-interface-oob-v3.md).
+The V3 shelf groups Army Groups, Armies and Corps horizontally. The **Independent**
+and **Reports** lists open above it. A single Battalion has a handoff shortcut on
+its **Overview** tab. The following sections describe the original room.
+
 ## Finding a command
 
 | Region | What to do |

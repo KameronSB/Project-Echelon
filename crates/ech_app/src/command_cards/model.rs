@@ -40,6 +40,7 @@ impl Structure {
 pub(super) struct Branch {
     pub(super) parent: Option<FormationId>,
     pub(super) children: Vec<FormationId>,
+    pub(super) high: bool,
     /// Physical leaves, including reserves and excluding HQs. Presence is
     /// checked only for visible cards, so casualties need no tree rebuild.
     battalions: BTreeSet<UnitId>,
@@ -48,13 +49,73 @@ pub(super) struct Branch {
 #[derive(Default)]
 pub(super) struct Tree {
     pub(super) roots: Vec<FormationId>,
-    pub(super) independent_corps: BTreeSet<FormationId>,
+    pub(super) attached_armies: Vec<FormationId>,
     pub(super) attached_corps: Vec<FormationId>,
     pub(super) battalion_hosts: Vec<FormationId>,
     pub(super) branches: BTreeMap<FormationId, Branch>,
 }
 
 impl Tree {
+    pub(super) fn high_parent(&self, id: FormationId) -> Option<FormationId> {
+        self.branches
+            .get(&id)?
+            .parent
+            .filter(|parent| self.branches.get(parent).is_some_and(|b| b.high))
+    }
+
+    pub(super) fn expandable(&self, id: FormationId) -> bool {
+        self.branches.get(&id).is_some_and(|branch| {
+            branch.high
+                && branch
+                    .children
+                    .iter()
+                    .any(|child| self.branches.get(child).is_some_and(|b| b.high))
+        })
+    }
+
+    /// Build only the visible high-command sequence. Bring the active
+    /// ancestors to the front, retaining display order between siblings.
+    pub(super) fn shelf(
+        &self,
+        focus: Option<FormationId>,
+        expansion: &BTreeMap<FormationId, bool>,
+        level: &mut Vec<FormationId>,
+    ) -> usize {
+        let mut path = focus.map(|id| self.path(id)).unwrap_or_default();
+        path.retain(|id| self.branches.get(id).is_some_and(|b| b.high));
+        let mut pending = Vec::new();
+        let push = |stack: &mut Vec<_>, siblings: &[FormationId], first: Option<&FormationId>| {
+            stack.extend(
+                siblings
+                    .iter()
+                    .rev()
+                    .filter(|&id| Some(id) != first)
+                    .copied(),
+            );
+            if let Some(id) = first.filter(|id| siblings.contains(id)) {
+                stack.push(*id);
+            }
+        };
+        push(&mut pending, &self.roots, path.first());
+        let mut depth = 0;
+        while let Some(id) = pending.pop() {
+            let Some(branch) = self.branches.get(&id).filter(|b| b.high) else {
+                continue;
+            };
+            let preferred = if path.get(depth) == Some(&id) {
+                depth += 1;
+                path.get(depth)
+            } else {
+                None
+            };
+            level.push(id);
+            if expansion.get(&id) == Some(&true) {
+                push(&mut pending, &branch.children, preferred);
+            }
+        }
+        depth
+    }
+
     pub(super) fn build(state: &GameState, filter: Structure) -> Self {
         let oob = state.oob();
         let mut tree = Self::default();
@@ -64,7 +125,19 @@ impl Tree {
             .collect::<Vec<_>>();
         ordered.sort_by_key(|f| (f.display_slot(), f.id()));
         for record in &ordered {
-            tree.branches.insert(record.id(), Branch::default());
+            tree.branches.insert(
+                record.id(),
+                Branch {
+                    high: matches!(
+                        record.kind(),
+                        FormationKind::Force
+                            | FormationKind::ArmyGroup
+                            | FormationKind::Army
+                            | FormationKind::ArmyCorps
+                    ),
+                    ..Branch::default()
+                },
+            );
         }
         for record in &ordered {
             let id = record.id();
@@ -80,6 +153,8 @@ impl Tree {
                 branch.children.push(id);
                 if record.kind() == FormationKind::ArmyCorps {
                     tree.attached_corps.push(id);
+                } else if record.kind() == FormationKind::Army {
+                    tree.attached_armies.push(id);
                 }
                 if let Some(child) = tree.branches.get_mut(&id) {
                     child.parent = Some(parent.id());
@@ -92,11 +167,12 @@ impl Tree {
                     | FormationKind::Force
             ) {
                 tree.roots.push(id);
-                if record.kind() == FormationKind::ArmyCorps {
-                    tree.independent_corps.insert(id);
-                }
             }
         }
+        // Show the largest hosts first. Regiments and temporary hosts remain
+        // available as compact entries when a physical battalion is selected.
+        tree.battalion_hosts
+            .sort_by_key(|id| !tree.branches.get(id).is_some_and(|branch| branch.high));
         // The validated graph is a forest. Each unit has one leaf and a
         // unique effective path, even when its organic parent differs.
         for record in ordered {
@@ -166,6 +242,7 @@ pub(super) struct Facts {
     supply: u64,
     hq_off_map: bool,
     status: &'static str,
+    pub(super) policy: &'static str,
 }
 
 impl Facts {
@@ -180,6 +257,7 @@ impl Facts {
                 .and_then(|f| f.hq_unit())
                 .is_some_and(|hq| state.unit(hq).is_none_or(|u| !u.is_on_map())),
             status: operation_status(state, id),
+            policy: crate::military::policy(state, id),
         }
     }
 }
@@ -216,12 +294,12 @@ impl Branch {
         let leader = state.commander_for_formation(id).map_or_else(
             || {
                 if state.named_commanders_enabled() {
-                    "Commander vacant"
+                    "Commander vacant".into()
                 } else {
-                    "Unnamed command"
+                    "Unnamed command".into()
                 }
             },
-            |officer| officer.name.as_str(),
+            |officer| format!("{} {}", short_rank(officer.rank), officer.name),
         );
         let condition = crate::personnel_ui::formation_summary(state, id, &members);
         let status = if facts.hq_off_map {
@@ -230,11 +308,27 @@ impl Branch {
             facts.status
         };
         CardView {
-            commander: fit(leader, 22),
+            commander: fit(&leader, 22),
             count: format!("{} sub  ·  {} Bn", self.children.len(), members.len()),
             status,
             condition,
         }
+    }
+}
+
+fn short_rank(rank: ech_sim::OfficerRank) -> &'static str {
+    use ech_sim::OfficerRank::*;
+    match rank {
+        Captain => "Capt",
+        Major => "Maj",
+        LieutenantColonel => "Lt Col",
+        Colonel => "Col",
+        Brigadier => "Brig",
+        BrigadierGeneral => "Brig Gen",
+        MajorGeneral => "Maj Gen",
+        LieutenantGeneral => "Lt Gen",
+        General => "Gen",
+        FieldMarshal => "FM",
     }
 }
 

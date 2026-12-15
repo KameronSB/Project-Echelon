@@ -1050,10 +1050,7 @@ fn build_visible_combat_detail_view(
             organisation: present.map(|unit| unit.organisation().value()),
             maximum_strength: present.map(|unit| unit.maximum_strength().value()),
             maximum_organisation: present.map(|unit| unit.maximum_organisation().value()),
-            type_symbol: unit.map_or("?", |unit| match unit.combat_profile_id() {
-                ech_sim::CombatProfileId::InfantryBattalion => "[X]",
-                ech_sim::CombatProfileId::Headquarters => "HQ",
-            }),
+            type_symbol: unit.map_or("?", crate::military::role),
             label: unit.map_or_else(
                 || "Unavailable unit".to_owned(),
                 |unit| unit.technical_label().to_owned(),

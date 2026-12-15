@@ -159,7 +159,7 @@ impl Sheet {
         let account = sim
             .strategic_country()
             .filter(|owner| state.command_formation_country(id) == Some(*owner));
-        let marker = crate::units::formation_echelon_marker(record.kind()).unwrap_or("Group");
+        let marker = crate::military::symbol(record.kind());
         let leader = if !owned {
             "Outside your command".to_owned()
         } else if let Some(commander) = state.commander_for_formation(id) {
@@ -169,11 +169,17 @@ impl Sheet {
         } else {
             "Commander unavailable".to_owned()
         };
+        let leader = if account.is_some() {
+            format!("{leader}  /  {}", crate::military::policy(state, id))
+        } else {
+            leader
+        };
         let supply = owned.then_some(summary.supply).flatten();
         let mut result = Self {
             title: summary.label.clone(),
             heading: format!(
-                "{marker}   /   {} direct reports  ·  {} Bn",
+                "{marker}   /   #F{}   /   {} direct reports  ·  {} Bn",
+                id.value(),
                 summary.children.len(),
                 summary.effective_battalions
             ),
@@ -234,15 +240,32 @@ impl Sheet {
                     format!("Assigned under {}", parent.technical_label()),
                 );
                 if let Some(plan) = state.offensive_plan_for_source(front.id()) {
-                    let count = plan
-                        .execution
-                        .participants
-                        .iter()
-                        .filter(|p| p.responsibility == id)
-                        .count();
+                    let count = state
+                        .execution_plans(plan)
+                        .into_iter()
+                        .map(|lane| {
+                            lane.execution
+                                .participants
+                                .iter()
+                                .filter(|p| {
+                                    p.status != ech_sim::OffensiveParticipantStatus::Removed
+                                        && state
+                                            .unit(p.unit_id)
+                                            .is_some_and(ech_sim::Unit::is_on_map)
+                                        && (lane.owner == id || p.responsibility == id)
+                                })
+                                .count()
+                        })
+                        .sum::<usize>();
                     result.row(
                         "Offensive",
-                        format!("{count} Bn in the current plan roster"),
+                        if count == 0
+                            && plan.execution.phase == ech_sim::OffensiveExecutionPhase::Planned
+                        {
+                            "Planned. Awaiting execution.".to_owned()
+                        } else {
+                            format!("{count} Bn in the current plan roster")
+                        },
                     );
                 }
             }
@@ -255,6 +278,9 @@ impl Sheet {
         }
         match tab {
             Page::Overview => {
+                if !result.rows.iter().any(|(label, _)| *label == "Assigned to") {
+                    result.relationship(state, id);
+                }
                 let hq = summary.hq.map_or_else(
                     || headquarters(state, summary, false),
                     |(id, _, _)| format!("HQ · {}", hq_duty(state, id)),
@@ -305,6 +331,21 @@ impl Sheet {
             Page::Operations => {
                 result.row("Orders", status);
                 if let Some(line) = line {
+                    if let Some(plan) = state.offensive_plan_for_source(line.id())
+                        && let Some(progress) = state.operational_progress(plan.id)
+                    {
+                        result.brief = format!(
+                            "{}  ·  {} / {} targets held\n{}",
+                            progress.reason.label(),
+                            progress.held,
+                            progress.objectives,
+                            crate::offensive::progress_guidance(state, plan, &progress)
+                        );
+                        result.row(
+                            "Execution",
+                            crate::offensive::progress_evidence(plan, &progress),
+                        );
+                    }
                     result.rows.extend(delegated_rows(state, line.id()));
                     if let Some(point) = state.objective_for_source(line.id()) {
                         result.row(
@@ -426,9 +467,17 @@ impl Sheet {
             .then(|| Stocks::read(state, std::iter::once(id)))
             .flatten();
         let grade = if unit.role() == ech_sim::UnitRole::Headquarters {
-            "Physical HQ"
+            let kind = state.oob().hq_formation_for_unit(id).map(|f| f.kind());
+            format!(
+                "Physical HQ  {}",
+                kind.map(crate::military::symbol).unwrap_or("")
+            )
         } else {
-            "Battalion"
+            format!(
+                "{} {} Battalion",
+                crate::military::symbol(ech_sim::FormationKind::BattalionFormation),
+                crate::military::role(unit)
+            )
         };
         let country = state
             .unit_country(id)
@@ -436,7 +485,11 @@ impl Sheet {
             .map_or("Country unavailable", |country| country.name.as_str());
         let mut result = Self {
             title: unit.technical_label().to_owned(),
-            heading: format!("{grade}   /   Side {}   ·   {country}", unit.faction()),
+            heading: format!(
+                "{grade}   /   #U{}   /   Side {}   ·   {country}",
+                id.value(),
+                unit.faction()
+            ),
             leader: if !unit.is_on_map() {
                 "Off map".into()
             } else {
@@ -507,6 +560,18 @@ impl Sheet {
             }
             Page::Overview => {
                 if let Some(duty) = state.unit_duty(id) {
+                    if let Some(leaf) = state.oob().battalion_formation_for_unit(id) {
+                        result.relationship(state, leaf.id());
+                    } else if let Some(owner) = state.oob().hq_formation_for_unit(id) {
+                        result.row(
+                            "Physical HQ for",
+                            format!(
+                                "{}  {}",
+                                crate::military::symbol(owner.kind()),
+                                owner.technical_label()
+                            ),
+                        );
+                    }
                     result.row("Current duty", duty.role.label());
                     result.row("Execution", duty.execution.label());
                     result.row("Situation", duty.reason);
@@ -526,6 +591,29 @@ impl Sheet {
             Page::Advanced | Page::Intelligence => {}
         }
         Some(result)
+    }
+
+    /// Command membership and operational duty are separate facts. In
+    /// particular an idle organic Battalion is still part of its Regiment.
+    fn relationship(&mut self, state: &GameState, id: FormationId) {
+        let oob = state.oob();
+        let reports = oob.effective_parent(id, state.clock().elapsed());
+        let label = |r: &ech_sim::FormationRecord| {
+            format!(
+                "{}  {}",
+                crate::military::symbol(r.kind()),
+                r.technical_label()
+            )
+        };
+        self.row(
+            "Reports to",
+            reports.map_or_else(|| "Independent".to_owned(), label),
+        );
+        if let Some(home) = oob.administrative_parent(id)
+            && reports.is_none_or(|r| r.id() != home.id())
+        {
+            self.row("Organic parent", label(home));
+        }
     }
 
     fn unit_orders(&mut self, state: &GameState, duty: &ech_sim::UnitDuty) {
@@ -800,7 +888,10 @@ fn order_status(state: &GameState, id: FormationId) -> String {
         }
     }
     if let Some(plan) = state.offensive_plan_for_source(key) {
-        return format!("Offensive  ·  {}", crate::toolbar::phase_label(plan));
+        return format!(
+            "Offensive  ·  {}",
+            crate::offensive::plan_phase(state, plan)
+        );
     }
     if let Some(delegation) = state.army_delegation(key) {
         return format!("Delegated to {} Corps", delegation.children.len());

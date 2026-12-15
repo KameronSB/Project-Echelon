@@ -168,7 +168,7 @@ mod tests {
         );
         let valid = encode_save(&metadata(&state), &snapshot).unwrap();
         let mut bytes = valid.clone();
-        let unsupported = crate::PRODUCTION_SAVE_FORMAT_VERSION + 1;
+        let unsupported = crate::OPPONENT_SAVE_FORMAT_VERSION + 1;
         bytes[8..12].copy_from_slice(&unsupported.to_le_bytes());
         assert!(matches!(
             decode_save(&bytes),
@@ -549,6 +549,7 @@ impl GameState {
     pub(crate) fn validate_persistence(&self) -> Result<(), SaveError> {
         self.validate_countries().map_err(invalid)?;
         self.validate_intelligence().map_err(invalid)?;
+        self.validate_opponent().map_err(invalid)?;
         self.validate_persistence_bounds()?;
         self.validate_personnel().map_err(invalid)?;
         self.validate_named_commanders().map_err(invalid)?;
@@ -1531,6 +1532,7 @@ impl GameState {
             countries: Default::default(),
             handoffs: self.handoffs.clone(),
             production: self.production.clone(),
+            opponent: self.opponent.clone(),
             intelligence: self.intelligence.clone(),
             intelligence_work: Default::default(),
             personnel: Default::default(),
@@ -1546,6 +1548,7 @@ impl GameState {
             defensive: self.defensive.clone(),
             fallback: self.fallback.clone(),
             offensive: self.offensive.clone(),
+            progress: Default::default(),
             map: Default::default(),
             river_crossings: Default::default(),
             supply: Default::default(),

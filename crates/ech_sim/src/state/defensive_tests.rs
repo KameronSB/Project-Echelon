@@ -642,6 +642,12 @@ fn defensive_recent_losses_survive_migration_and_deescalate_after_quiet_time() {
 }
 
 fn defensive_shoulder_fixture(strength: u16) -> (GameState, FrontLineOrderId) {
+    let (mut state, source) = defensive_shoulder_setup();
+    breach_shoulder(&mut state, strength);
+    (state, source)
+}
+
+fn defensive_shoulder_setup() -> (GameState, FrontLineOrderId) {
     let (mut state, source) = defensive_fixture();
     // Physical coverage now keeps one primary per cell. Supply actual test-only
     // surplus for this optional counterattack, instead of borrowing a sole holder.
@@ -704,6 +710,10 @@ fn defensive_shoulder_fixture(strength: u16) -> (GameState, FrontLineOrderId) {
                 .unwrap();
         }
     }
+    (state, source)
+}
+
+fn breach_shoulder(state: &mut GameState, strength: u16) {
     let enemy = UnitId::new(99);
     state
         .insert_unit(Unit::new(
@@ -731,7 +741,84 @@ fn defensive_shoulder_fixture(strength: u16) -> (GameState, FrontLineOrderId) {
             UnitEntryCause::OrdinaryMovement,
         )
         .unwrap();
-    (state, source)
+}
+
+#[test]
+fn defensive_same_severity_reinforces_local_power_deficit_first() {
+    let (mut state, source) = defensive_shoulder_fixture(10);
+    state.set_defensive_intent(
+        FactionId::SideA,
+        source,
+        Some(crate::DefensiveIntent {
+            counterattacks: false,
+            ..Default::default()
+        }),
+    );
+    let exposed = MicroHexCoord::new(0, 1);
+    for id in 900..903 {
+        state
+            .insert_unit(Unit::new(
+                UnitId::new(id),
+                FactionId::SideB,
+                "Local pressure",
+                MicroHexCoord::new(1, 1),
+                MovementProfile::ProvisionalGround,
+            ))
+            .unwrap();
+    }
+    state.advance_one_tick();
+    let record = state.defensive_operation(source).unwrap();
+    let threatened = &record.threats[&exposed];
+    let supported = &record.threats[&MicroHexCoord::new(-1, 0)];
+    assert_eq!(threatened.severity, supported.severity);
+    assert_eq!(threatened.recent_losses, supported.recent_losses);
+    assert!(threatened.enemy_power > threatened.friendly_power);
+    assert!(supported.enemy_power < supported.friendly_power);
+    let response = record.responses.values().next().unwrap();
+    assert_eq!(response.target, exposed, "{response:?}");
+}
+
+#[test]
+fn defensive_counterattack_preserves_a_shared_stack_holder() {
+    let (mut state, source) = defensive_shoulder_setup();
+    let shoulder = MicroHexCoord::new(0, -1);
+    let pair = BTreeSet::from([UnitId::new(2), UnitId::new(700)]);
+    state
+        .enter_unit_coordinate(
+            UnitId::new(700),
+            MicroHexCoord::new(-1, 0),
+            shoulder,
+            UnitEntryCause::OrdinaryMovement,
+        )
+        .unwrap();
+    // Take an explicit new defensive snapshot to admit the extra Battalion.
+    state.set_defensive_intent(FactionId::SideA, source, None);
+    state.set_defensive_intent(
+        FactionId::SideA,
+        source,
+        Some(crate::DefensiveIntent {
+            reserve_policy: crate::OffensiveReservePolicy::None,
+            ..Default::default()
+        }),
+    );
+    state.process_defensive_operations();
+    breach_shoulder(&mut state, 10);
+    state.reconcile_pending_front_lines();
+    let record = state.defensive_operation(source).unwrap();
+    let topo = state.committed_frontage_topology(source).unwrap();
+    for &id in &pair {
+        assert!(state.defensive_available(record, id));
+        assert!(state.defensive_safe_donor(record, id, topo));
+    }
+    assert!(!state.coverage_removal_safe(source, Some(record), &pair));
+    state.advance_one_tick();
+    let record = state.defensive_operation(source).unwrap();
+    let attack = record
+        .responses
+        .values()
+        .find(|response| response.kind == crate::DefensiveResponseKind::Counterattack)
+        .unwrap_or_else(|| panic!("no attack: {record:?}"));
+    assert_eq!(pair.intersection(&attack.units).count(), 1, "{attack:?}");
 }
 
 #[test]

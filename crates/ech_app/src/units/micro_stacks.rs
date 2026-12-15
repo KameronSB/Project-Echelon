@@ -335,14 +335,17 @@ impl MicroStackCache {
                 if key.headquarters.is_none() {
                     // A local multi-Battalion display aggregate is not a new
                     // formation. Only a singleton carries Battalion echelon.
-                    group.echelon = (group.units.len() == 1).then_some("II");
+                    group.echelon = (group.units.len() == 1).then(|| {
+                        crate::military::symbol(ech_sim::FormationKind::BattalionFormation)
+                    });
                 }
                 group.description = if key.headquarters.is_some() {
                     hq_formation.map_or_else(
                         || "\nPhysical HQ; represented formation unavailable".to_owned(),
                         |formation| {
                             format!(
-                                "\nPhysical HQ of {} [{}]",
+                                "\nPhysical HQ of {} {} [{}]",
+                                crate::military::symbol(formation.kind()),
                                 formation.technical_label(),
                                 formation.id()
                             )
@@ -462,7 +465,12 @@ impl MicroStackCache {
                 || "Unavailable group".to_owned(),
                 |group| {
                     if let Some(id) = key.headquarters {
-                        format!("{} {}", group.text, id.value())
+                        format!(
+                            "{} {} {}",
+                            group.echelon.unwrap_or(""),
+                            group.text,
+                            id.value()
+                        )
                     } else {
                         format!(
                             "{} BN {} {}",
@@ -535,7 +543,8 @@ fn cached_combat_description(
             .and_then(|id| oob.formation(id))
     {
         description.push_str(&format!(
-            "\nEffective parent: {} [{}]",
+            "\nEffective parent: {} {} [{}]",
+            crate::military::symbol(parent.kind()),
             super::bounded_unit_label(parent.technical_label(), 24),
             parent.id()
         ));
@@ -692,8 +701,8 @@ pub(crate) struct PublishedMicroCounter {
 
 #[derive(Default)]
 struct SelectionAppearance {
-    stamp: Option<(u64, Vec<UnitId>, u64)>,
-    selected: BTreeSet<StackFilter>,
+    stamp: Option<(u64, crate::selection::UnitSelection, u64)>,
+    selected: BTreeMap<StackFilter, Option<Color>>,
 }
 
 impl SelectionAppearance {
@@ -703,25 +712,35 @@ impl SelectionAppearance {
         selection: &MapSelection,
         highlight: Option<&super::FormationHighlight>,
     ) {
-        let stamp = (
-            cache.content_generation,
-            selection.units().iter().collect::<Vec<_>>(),
-            highlight.map_or(0, |h| h.rebuilds),
-        );
-        if self.stamp.as_ref() == Some(&stamp) {
+        let revision = highlight.map_or(0, |h| h.rebuilds);
+        if self
+            .stamp
+            .as_ref()
+            .is_some_and(|(generation, selected, seen)| {
+                *generation == cache.content_generation
+                    && selected == selection.units()
+                    && *seen == revision
+            })
+        {
             return;
         }
         self.selected = cache
             .entries
             .iter()
-            .filter(|entry| {
-                entry.selected(selection)
-                    || highlight
-                        .is_some_and(|h| entry.members.iter().any(|id| h.units.contains(id)))
+            .filter_map(|entry| {
+                let accent = if entry.selected(selection) {
+                    None
+                } else {
+                    Some(highlight?.accent_for(&entry.members)?)
+                };
+                Some((entry.filter, accent))
             })
-            .map(|entry| entry.filter)
             .collect();
-        self.stamp = Some(stamp);
+        self.stamp = Some((
+            cache.content_generation,
+            selection.units().clone(),
+            revision,
+        ));
     }
 }
 
@@ -1439,7 +1458,8 @@ fn project_counters(
         if node.display != Display::Flex {
             node.display = Display::Flex;
         }
-        let selected = appearance.selected.contains(&entry.filter);
+        let accent = appearance.selected.get(&entry.filter);
+        let selected = accent.is_some();
         if !content.same_summary(&entry.content) {
             *content = entry.content.clone();
             content.selected = selected;
@@ -1453,8 +1473,8 @@ fn project_counters(
             node.top = px(rect.min.y);
         }
         let over = hovered == Some(slot.0);
-        border.set_if_neq(BorderColor::all(crate::counter_style::outline(
-            selected, over,
+        border.set_if_neq(BorderColor::all(crate::counter_style::selection_outline(
+            accent, over,
         )));
         visibility.set_if_neq(Visibility::Visible);
         if over {

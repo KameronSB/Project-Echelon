@@ -100,7 +100,7 @@ impl GameState {
         }
     }
 
-    pub(super) fn observe_owned_reserve(
+    pub(in crate::state) fn observe_owned_reserve(
         &self,
         side: FactionId,
         owner: FormationId,
@@ -155,7 +155,7 @@ impl GameState {
         })
     }
 
-    pub(super) fn command_offensive(
+    pub(in crate::state) fn command_offensive(
         &self,
         formation: FormationId,
         plan: &OffensivePlan,

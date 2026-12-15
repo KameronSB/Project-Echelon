@@ -18,10 +18,12 @@ mod offensive_reorganisation;
 mod offensive_reserves;
 mod offensive_safety;
 mod operational_diagnostics;
+pub(crate) mod opponent;
 mod persistence;
 mod personnel;
 mod personnel_command;
 mod physical_frontage;
+pub(crate) mod progress;
 mod relocation;
 mod reserve_formations;
 mod supply;
@@ -568,6 +570,8 @@ pub struct GameState {
     #[serde(skip)]
     pub(crate) production: crate::production::Production,
     #[serde(skip)]
+    pub(crate) opponent: Option<opponent::Opponent>,
+    #[serde(skip)]
     pub(crate) intelligence: intelligence::Intelligence,
     #[serde(skip)]
     intelligence_work: NonAuthoritative<intelligence::Counters>,
@@ -595,6 +599,8 @@ pub struct GameState {
     defensive: crate::defensive::DefensiveOperations,
     fallback: crate::fallback::FallbackPlans,
     pub(crate) offensive: crate::offensive::OffensivePlans,
+    #[serde(skip)]
+    progress: NonAuthoritative<progress::DisplayHistory>,
     #[serde(skip)]
     map: MicroHexMap,
     #[serde(skip)]
@@ -771,6 +777,7 @@ impl GameState {
             countries: Default::default(),
             handoffs: Default::default(),
             production: Default::default(),
+            opponent: None,
             intelligence: Default::default(),
             intelligence_work: Default::default(),
             command_personnel: Default::default(),
@@ -820,6 +827,7 @@ impl GameState {
             front_line_dependency_coordinates: BTreeMap::new(),
             front_line_projection_revisions: BTreeMap::new(),
             offensive: crate::offensive::OffensivePlans::default(),
+            progress: Default::default(),
             reintegration: crate::cohesion::OperationalReintegration::default(),
             defensive: crate::defensive::DefensiveOperations::default(),
             fallback: crate::fallback::FallbackPlans::default(),
@@ -1189,8 +1197,10 @@ impl GameState {
         if self.intelligence.enabled() {
             self.process_commander_intelligence(&mut changed_units);
         }
+        self.process_opponent(&mut changed_units);
         self.resolve_encounter_objective();
         self.observe_frontline_objective_progress();
+        self.sample_display_progress();
         self.publish_command_destinations();
         TickOutcome { changed_units }
     }
@@ -1836,6 +1846,15 @@ impl GameState {
     /// mutate presentation state. Issuing a movement order does not move the
     /// unit immediately; movement executes through [`Self::advance_one_tick`].
     pub fn apply_command(&mut self, command: &GameCommand) -> CommandResult {
+        // The legacy unbound entry point may never act for the scheduled
+        // opponent or partly admit a mixed selection from both countries.
+        if let Some(ai) = self.opponent()
+            && !self.command_belongs_to_faction(ai.faction.opposite(), command)
+        {
+            return CommandResult::HierarchyRejected(
+                crate::CommandHierarchyRejection::CountryAuthorityRequired,
+            );
+        }
         self.apply_command_for_actor(None, command)
     }
 
@@ -9898,6 +9917,7 @@ mod order_tests {
 
 #[cfg(test)]
 mod elastic_front_line_state_tests {
+    include!("state/progress/tests.rs");
     include!("state/objective_hold_tests.rs");
     include!("state/frontline_objective_tests.rs");
     include!("state/formation_reserve_tests.rs");

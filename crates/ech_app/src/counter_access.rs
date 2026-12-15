@@ -180,6 +180,7 @@ fn setup(mut commands: Commands) {
                             width: percent(100.),
                             align_items: AlignItems::Center,
                             padding: UiRect::horizontal(px(5.)),
+                            overflow: Overflow::clip(),
                             ..default()
                         },
                         BackgroundColor(Color::srgb(0.12, 0.18, 0.22)),
@@ -418,8 +419,9 @@ fn group_label(key: LocalInspection, micro: &MicroStackCache, macros: &MacroUnit
             || "Unavailable presence".into(),
             |p| {
                 format!(
-                    "{} @ {},{} ({} local)",
-                    p.label,
+                    "{} {}\n@ {},{} ({} local)",
+                    p.echelon.unwrap_or(""),
+                    crate::units::bounded_unit_label(&p.label, 24),
                     p.anchor.q(),
                     p.anchor.r(),
                     p.units.len()
@@ -428,6 +430,25 @@ fn group_label(key: LocalInspection, micro: &MicroStackCache, macros: &MacroUnit
         ),
         LocalInspection::Macro(key) => format!("{:?} macro {}", key.faction, key.macro_id),
     }
+}
+
+/// The first line identifies the physical unit. The second keeps its stable
+/// ID and location readable even if two long designations abbreviate alike.
+fn member_label(state: &ech_sim::GameState, unit: &ech_sim::Unit) -> String {
+    let grade = crate::units::physical_grade(unit, state);
+    let role = crate::military::role(unit);
+    let name = state
+        .oob()
+        .hq_formation_for_unit(unit.id())
+        .map_or_else(|| unit.technical_label(), |f| f.technical_label());
+    let position = unit.position();
+    format!(
+        "{grade} {role}  {}\n#U{}  @ {},{}",
+        crate::units::bounded_unit_label(name, 21),
+        unit.id().value(),
+        position.q(),
+        position.r()
+    )
 }
 
 fn inspect(inspector: &mut InspectorState, key: LocalInspection) {
@@ -834,22 +855,9 @@ fn project(world: &mut World) {
                 {
                     return None;
                 }
-                let label = simulation
-                    .state()
-                    .oob()
-                    .hq_formation_for_unit(id)
-                    .map_or_else(
-                        || crate::units::bounded_unit_label(unit.technical_label(), 26),
-                        |f| {
-                            format!(
-                                "HQ   {}",
-                                crate::units::bounded_unit_label(f.technical_label(), 22)
-                            )
-                        },
-                    );
                 Some((
                     AccessAction::Unit(id),
-                    format!("{label} @ {},{}", unit.position().q(), unit.position().r()),
+                    member_label(simulation.state(), unit),
                 ))
             })
             .collect::<Vec<_>>()
@@ -991,6 +999,28 @@ mod tests {
     use crate::{macro_units::LocalFormationKey, units::micro_stacks::StackFilter};
     use ech_core::MicroHexCoord;
     use ech_sim::{FactionId, FormationId};
+
+    #[test]
+    fn stack_access_identifies_each_physical_member_by_grade_profile_and_unit() {
+        let simulation = SimulationResource::provisional();
+        let state = simulation.state();
+        let before = state.clone();
+        let mut hqs = 0;
+        for unit in state.units().filter(|unit| unit.is_on_map()) {
+            let text = member_label(state, unit);
+            assert_eq!(text.lines().count(), 2);
+            assert!(text.contains(&format!("#U{} ", unit.id().value())));
+            if let Some(formation) = state.oob().hq_formation_for_unit(unit.id()) {
+                hqs += 1;
+                let grade = crate::military::symbol(formation.kind());
+                assert!(text.starts_with(&format!("{grade} HQ")));
+            } else {
+                assert!(text.starts_with("II [X]"));
+            }
+        }
+        assert!(hqs > 0);
+        assert_eq!(state, &before);
+    }
 
     #[test]
     fn bounded_slots_keep_dense_hq_and_formation_rows_above_the_deck() {

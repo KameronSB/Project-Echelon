@@ -287,6 +287,7 @@ impl GameState {
 
     /// Release exactly this controller's orders and attacking combat participation.
     pub(crate) fn release_offensive_execution(&mut self, id: OffensivePlanId) {
+        self.progress.forget(id);
         self.offensive.active.remove(&id);
         self.offensive.pending_lifecycle.remove(&id);
         let units = self
@@ -301,6 +302,7 @@ impl GameState {
     }
 
     pub(super) fn release_offensive_participant(&mut self, id: OffensivePlanId, unit_id: UnitId) {
+        self.progress.forget(id);
         if self.offensive.controllers.get(&unit_id) == Some(&id) {
             self.offensive.controllers.remove(&unit_id);
         }
@@ -389,16 +391,14 @@ impl GameState {
         let Some(plan) = self.offensive_plan(id) else {
             return Vec::new();
         };
-        let mut units = plan
-            .execution
-            .participants
-            .iter()
-            .map(|p| p.unit_id)
-            .collect::<BTreeSet<_>>();
-        if plan.execution.phase == Phase::Planned
-            && let Some(source) = self.front_line_order(plan.source)
-        {
-            units.extend(source.deployment().unit_ids().iter().copied());
+        let mut units = BTreeSet::new();
+        for lane in self.execution_plans(plan) {
+            units.extend(lane.execution.participants.iter().map(|p| p.unit_id));
+            if lane.execution.phase == Phase::Planned
+                && let Some(source) = self.front_line_order(lane.source)
+            {
+                units.extend(source.deployment().unit_ids().iter().copied());
+            }
         }
         let combats = units
             .iter()

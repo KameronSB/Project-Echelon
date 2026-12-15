@@ -575,7 +575,11 @@ fn side_rows(view: &CombatDetailView, side: ParticipantSide) -> Vec<BattleRow> {
                 previous = Some(group);
             }
             rows.push(BattleRow {
-                label: participant.label.clone(),
+                label: format!(
+                    "{}  {}",
+                    crate::military::symbol(ech_sim::FormationKind::BattalionFormation),
+                    participant.label
+                ),
                 activity: participant.river_label.as_ref().map_or_else(
                     || participant_activity(view, participant).to_owned(),
                     |river| format!("{} | {river}", participant_activity(view, participant)),

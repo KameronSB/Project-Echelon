@@ -1,10 +1,27 @@
 # Architecture
 
+## Optional Free Play opponent
+
+[Autonomous Opponent V1](autonomous-opponent-operational-ai-v1.md) adds one
+host-owned country grant at fresh Free Play setup. The simulation runs its
+due review after handoffs, summary refresh and commander intelligence.
+National orders cross the country admission boundary. The Army delegates
+execution to the existing Corps plans. No formation inherits a permission
+from the country controller. The app renders retained decisions and can
+request an explicit paused takeover that retires the grant.
+
+V11 carries the grant and policy record only for an active opponent. Manual
+games and games after takeover keep V10. Older saves load with no national
+controller. The progress inspector combines current child execution with a
+disposable observation window. National reviews maintain their own saved
+progress markers and never consult the display window.
+[Replay, scheduling and performance evidence](autonomous-opponent-operational-ai-v1-verification.md)
+
 ## Free Play sustainability
 
 [National production](free-play-sustainability-v1.md) runs in ech_sim before
 local distribution. Country-authorised allocation changes and fixed-point
-progress share the v10 save envelope with operational authority. The client
+progress share the operational save envelope from v10 onward. The client
 reads ProductionReport for the controlled country and submits SetSupplyFactories.
 Commander policies do not allocate factories.
 
@@ -12,8 +29,9 @@ The scenario catalogue presents Northern Italy Free Play and the Piacenza
 logistics encounter on the same V3 terrain. Free Play composes the existing
 deployment, river, country, personnel, commander and supply rules through
 `ech_sim`. Its new versioned identity keeps legacy save bindings and starting
-rosters separate. Selecting a country is client-local and authorises that
-country's commands. [Free Play setup](northern-italy-free-play.md)
+rosters separate. The manual sandbox supports local country switching.
+With a national opponent, the host validates the actor against its grant.
+[Free Play setup](northern-italy-free-play.md)
 
 [Operational Command Intelligence V1](operational-command-intelligence-v1.md)
 adds a formation-level decision stage after fixed-tick handoffs and summary
@@ -95,6 +113,22 @@ destination/facing draft, contextual feedback and proposed-area mesh. Existing
 physical-unit gestures and Corps/Army workflows retain their meanings.
 
 [Command-input compatibility and compact counter access](command-input-compatibility-v1.md) supplies the current modifier contract and shared-hex layout. Completed gestures retain stable targets and modifiers; physical HQ selection stays separate from formation selection. Explicit Corps/Army actions resolve selected HQs through an app-only intent adapter and the existing authoritative commands. Compact faction/hex blocks and an anchored access list reuse cached membership; screen overlaps remain distinct local presences. The available history contains no Ctrl-right attachment command; that gesture is guarded from issuing terrain orders pending recovery of its contract.
+
+[Command interface and Order of Battle V3](command-interface-oob-v3.md)
+keeps the formation catalogue, physical-unit lookup and visible row pool in
+the application. The four views share stable identities and effective relationships.
+The presentation refreshes visible summaries after a change. A dynamic filter
+can require reevaluating every candidate. Readiness retains depleted units
+while the manoeuvre count follows the simulation's eligibility rules.
+
+The horizontal shelf and vertically paged rosters share the HUD layout,
+military markings, command accents and selection context. Physical counters
+keep their UnitId. A proposal maps a single selected Battalion to its existing
+command record. Drag state captures the actor, source IDs, revisions and window
+geometry. Dropping, right-clicking and keyboard activation all use the
+organisation manager's transfer review. A selected Battalion's report can
+open the same handoff review. Only confirmed commands enter the existing
+queue. UI state and ten selection groups remain local to the session.
 
 [Command Organisation and Operational Command UX V1](northern-italy-free-play.md#command-organisation)
 uses the controlled country's indexed independent roots, the effective OOB and

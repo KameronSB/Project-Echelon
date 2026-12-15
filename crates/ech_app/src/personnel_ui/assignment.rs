@@ -479,7 +479,7 @@ pub(super) fn label(
                 Field::Name => {
                     let marker = if ui.marked.contains(&id) { "> " } else { "" };
                     let mark =
-                        crate::units::formation_echelon_marker(record.kind()).unwrap_or("Grp");
+                        crate::military::symbol(record.kind());
                     format!("{marker}{mark}    {}", name(id))
                 }
                 Field::Leader => state.commander_for_formation(id).map_or_else(

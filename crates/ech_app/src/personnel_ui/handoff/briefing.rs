@@ -57,7 +57,7 @@ pub(in crate::personnel_ui) fn handoff_text(
         };
         lines.push(format!(
             "{}  ·  {} Bn\n{change}",
-            name(state, id),
+            reinforcement::marked_name(state, id),
             reinforcement::size(state, id)
         ));
     }
@@ -90,18 +90,23 @@ pub(in crate::personnel_ui) fn handoff_text(
                 scope.push('\n');
                 scope.push_str(&reinforcement::membership(state,target,&preview.formations));
             }
+            let mut summary = if duties.is_empty() { String::new() } else { String::from("Release the listed duties. ") };
             if other==HandoffAction::Independent {
-                "Release the listed duties and operate independently.".into()
+                summary.push_str("Operate independently.");
+                if preview.formations.iter().all(|&id|state.oob().administrative_parent(id).is_some()){
+                    summary.push_str(" Use Return to organic command to rejoin.");
+                }
             }else{
-                "Release the listed duties. Join the receiving command's operation separately.".into()
+                summary.push_str("Join the receiving command's operation separately.");
             }
+            summary
         }
     };
     if preview.waiting.is_some() {
         impact.push_str("\nCurrent duties continue while pending. Cancel from Organise.");
     }
     let staffing = if duties.is_empty() {
-        "No existing operational duty to release.".into()
+        String::new()
     } else if matches!(preview.action, HandoffAction::Join(_)) {
         format!("Current duties · {duties}")
     } else {
@@ -159,7 +164,7 @@ pub(in crate::personnel_ui) fn loan_text(
     Ok(Briefing{
         title:"Release temporary attachment".into(),
         scope:format!("1 Bn  ·  Immediate on acceptance  ·  {}",group.name),
-        lines:vec![format!("{}\n{}  ›  {home}",formation.technical_label(),name(state,preview.host))],
+        lines:vec![format!("II  {}\n{}  ›  {home}",formation.technical_label(),name(state,preview.host))],
         staffing:"End this loan and release its host duties. The effective reporting line resumes.".into(),
         impact:"Other loans, organic records and physical positions stay in place. Pause while confirming the battle group update.".into(),
     })

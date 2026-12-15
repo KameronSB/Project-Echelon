@@ -1180,6 +1180,12 @@ fn update_inspector(
         hud,
         policy,
     } = tools;
+    // Child duties, movement, supply and the progress window can change
+    // while the Army plan and its geometry stay untouched. Invalidate
+    // before the hidden-dock return so reopening cannot revive an old read.
+    if simulation.is_changed() {
+        offensive_text.stamp = None;
+    }
     if hud
         .as_deref()
         .is_some_and(|hud| !hud.visible(crate::hud::HudPanel::Inspector))
@@ -1398,7 +1404,7 @@ fn update_inspector(
                             "{} [{}] {}",
                             formation.technical_label(),
                             formation.id(),
-                            crate::units::formation_echelon_marker(formation.kind()).unwrap_or("")
+                            crate::military::symbol(formation.kind())
                         )
                     },
                 );
@@ -1557,42 +1563,21 @@ fn player_offensive_text(
         "Unavailable formation",
         ech_sim::FormationRecord::technical_label,
     );
-    let phase = match plan.execution.phase {
-        ech_sim::OffensiveExecutionPhase::Planned => "Planned",
-        ech_sim::OffensiveExecutionPhase::Paused => "Paused",
-        ech_sim::OffensiveExecutionPhase::Completed => "Completed",
-        ech_sim::OffensiveExecutionPhase::Active => match plan.execution.reorganisation.lifecycle {
-            ech_sim::OffensiveLifecycle::Executing => "Executing",
-            ech_sim::OffensiveLifecycle::Culminated => "Culminated",
-            ech_sim::OffensiveLifecycle::Reorganising => "Reorganising",
-            ech_sim::OffensiveLifecycle::Ready => "Ready",
-        },
+    let Some(progress) = state.operational_progress(plan.id) else {
+        return "Offensive assessment unavailable.".into();
     };
-    let roles = |role| {
-        plan.execution
-            .participants
-            .iter()
-            .filter(|p| p.decision.role == role)
-            .count()
-    };
-    let manual = plan
-        .execution
-        .participants
-        .iter()
-        .filter(|p| p.status == ech_sim::OffensiveParticipantStatus::ManualOverride)
-        .count();
     let mut text = format!(
-        "OFFENSIVE | {phase}\n{owner}\nMain objective: {} fixed cells\nPosture: {:?}\nEnemy handling: {}\nParticipants: {} | Hold {} / Attack {} / Support {}\nReserve: {} | {} waiting\nFailed contacts: {} | Manual priority: {manual}\nManual orders retain priority.",
-        plan.objective_cells.len(),
+        "OFFENSIVE | {}\n{owner}\n{}\nObjective   {} / {} hexes held\nPosture   {:?}\nEnemy handling   {}\nHold {} / Attack {} / Support {}\nReserve policy   {}",
+        crate::offensive::plan_phase(state, plan),
+        crate::offensive::progress_text(state, plan, &progress),
+        progress.held,
+        progress.objectives,
         plan.execution.posture,
         crate::offensive::enemy_handling_label(plan.enemy_handling),
-        plan.execution.participants.len(),
-        roles(ech_sim::OffensiveLocalRole::Hold),
-        roles(ech_sim::OffensiveLocalRole::Attack),
-        roles(ech_sim::OffensiveLocalRole::Support),
+        progress.holding,
+        progress.attack,
+        progress.support,
         crate::offensive::reserve_policy_label(plan.execution.reserve_policy),
-        roles(ech_sim::OffensiveLocalRole::Reserve),
-        plan.execution.failed_contacts.len()
     );
     if let Some(reason) = plan.execution.suspended {
         text.push_str(&format!(
@@ -2602,7 +2587,7 @@ fn formation_summary_text(
     };
     format!(
         "FORMATION\n{} {}\n{action}\n{} unique battalions in effective command\nEngaged {} | moving {} | blocked {}\n{}\n\nCommand chain: {}\nAdministrative parent: {admin}\nOperational attachment: {attachment}\nHQ host: {host}\n{hq}\n\nOrganic {} | attached {} | detached {}\nPhysically idle {}\nRouted {routed} | defeated {defeated}\n{}\n{}\n\nCondition scope: surviving combat battalions in the full effective roster; physical HQs excluded.\nSTR = total current / maximum personnel.\nORG = individual ratios weighted by maximum personnel, not child averages.\n\nOrganic: {}\nAttached: {}\nDetached: {}\nDiagnostic formation ID: {}",
-        crate::units::formation_echelon_marker(summary.kind).unwrap_or(""),
+        crate::military::symbol(summary.kind),
         summary.label,
         summary.effective_battalions,
         summary.engaged_units,

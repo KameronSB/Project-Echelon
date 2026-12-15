@@ -6,7 +6,7 @@ use bevy::{
     render::render_resource::PrimitiveTopology, transform::TransformSystems,
 };
 use ech_core::MicroHexCoord;
-use ech_sim::{FactionId, FormationKind, GameState, Unit, UnitId, UnitRole};
+use ech_sim::{CombatProfileId, FactionId, FormationKind, GameState, Unit, UnitId, UnitRole};
 
 use crate::{
     map_layout::micro_hex_center_xz,
@@ -151,42 +151,80 @@ struct UnitMarkerSyncCache {
 /// selected UnitId command roster, hierarchy or operational membership.
 #[derive(Default, Resource)]
 pub(crate) struct FormationHighlight {
-    stamp: Option<(Vec<ech_sim::FormationId>, u64, u64, u64, u64)>,
+    stamp: Option<(u64, u64, u64, u64)>,
+    occupancy: u64,
+    owners: BTreeMap<UnitId, ech_sim::FormationId>,
     pub(crate) units: BTreeSet<UnitId>,
     pub(crate) rebuilds: u64,
 }
 
 impl FormationHighlight {
+    /// Called only while rebuilding selected counter keys, never per projected
+    /// badge on camera motion. A direct subordinate HQ uses its own accent.
+    pub(crate) fn accent_for<'a>(
+        &self,
+        members: impl IntoIterator<Item = &'a UnitId>,
+    ) -> Option<Color> {
+        members
+            .into_iter()
+            .find_map(|id| self.owners.get(id))
+            .map(|&id| crate::military::accent(id))
+    }
+
     fn refresh(&mut self, state: &GameState, selected: &crate::operational_ui::FormationSelection) {
-        let ids = selected.iter().collect::<Vec<_>>();
+        let oob = state.oob();
+        let tick = state.clock().elapsed();
         let stamp = (
-            ids,
+            selected.revision(),
             state.oob_structure_revision(),
             state.operational_membership_revision(),
-            state.oob().operational_revision_at(state.clock().elapsed()),
-            state.occupancy_revision(),
+            oob.operational_revision_at(tick),
         );
-        if self.stamp.as_ref() == Some(&stamp) {
+        let changed = self.stamp != Some(stamp);
+        if !changed && self.occupancy == state.occupancy_revision() {
             return;
         }
-        self.units = stamp
-            .0
-            .iter()
-            .flat_map(|id| {
-                state
-                    .oob()
-                    .effective_descendant_unit_ids(*id, state.clock().elapsed())
-            })
-            .chain(stamp.0.iter().filter_map(|id| {
-                state
-                    .oob()
-                    .command_node_formation(*id)
+        if changed {
+            self.stamp = Some(stamp);
+            self.owners.clear();
+            for id in selected.iter() {
+                self.owners.extend(
+                    oob.effective_descendant_unit_ids(id, tick)
+                        .into_iter()
+                        .map(|unit| (unit, id)),
+                );
+                for child in oob.effective_children(id, tick) {
+                    if child.is_active()
+                        && let Some(hq) = child.hq_unit()
+                    {
+                        self.owners.insert(hq, child.id());
+                    }
+                }
+                if let Some(hq) = oob
+                    .command_node_formation(id)
                     .and_then(ech_sim::FormationRecord::hq_unit)
-            }))
-            .filter(|id| state.unit(*id).is_some_and(|unit| unit.is_on_map()))
-            .collect();
-        self.stamp = Some(stamp);
-        self.rebuilds = self.rebuilds.wrapping_add(1);
+                {
+                    self.owners.insert(hq, id);
+                }
+            }
+        }
+        self.occupancy = state.occupancy_revision();
+        // Occupancy can change without a reporting change. Do not rebuild
+        // the hierarchy or invalidate colours on ordinary movement.
+        let mut updated = changed;
+        if changed {
+            self.units.clear();
+        }
+        for &id in self.owners.keys() {
+            if state.unit(id).is_some_and(|unit| unit.is_on_map()) {
+                updated |= self.units.insert(id);
+            } else {
+                updated |= self.units.remove(&id);
+            }
+        }
+        if updated {
+            self.rebuilds = self.rebuilds.wrapping_add(1);
+        }
     }
 }
 
@@ -300,6 +338,18 @@ pub(crate) fn physical_hq_label(kind: Option<FormationKind>) -> &'static str {
         Some(FormationKind::Army) => "ARMY HQ",
         Some(FormationKind::ArmyGroup) => "ARMY GP HQ",
         _ => "HQ",
+    }
+}
+
+/// Only an actual HQ carries its represented command's grade. A battalion
+/// retains II even when it reports directly to a higher command.
+pub(crate) fn physical_grade(unit: &Unit, state: &GameState) -> &'static str {
+    match unit.role() {
+        UnitRole::Battalion => crate::military::symbol(FormationKind::BattalionFormation),
+        UnitRole::Headquarters => state
+            .oob()
+            .hq_formation_for_unit(unit.id())
+            .map_or("", |record| crate::military::symbol(record.kind())),
     }
 }
 
@@ -724,9 +774,9 @@ fn counter_symbols(unit: &Unit, state: &GameState) -> Option<(CounterRoleSymbol,
         UnitRole::Battalion => state.oob().battalion_formation_for_unit(unit.id()),
         UnitRole::Headquarters => state.oob().hq_formation_for_unit(unit.id()),
     }?;
-    let role = match unit.role() {
-        UnitRole::Battalion => CounterRoleSymbol::Infantry,
-        UnitRole::Headquarters => CounterRoleSymbol::Headquarters,
+    let role = match unit.combat_profile_id() {
+        CombatProfileId::InfantryBattalion => CounterRoleSymbol::Infantry,
+        CombatProfileId::Headquarters => CounterRoleSymbol::Headquarters,
     };
     Some((role, CounterEchelon::for_formation(formation.kind())?))
 }
@@ -1351,7 +1401,7 @@ pub(crate) fn unit_hierarchy_text(unit: &Unit, state: &GameState) -> String {
     for entry in chain.iter().rev() {
         output.push_str(&format!(
             "\n  {} {} [{}]",
-            formation_echelon_marker(entry.kind()).unwrap_or(""),
+            crate::military::symbol(entry.kind()),
             bounded_unit_label(entry.technical_label(), 36),
             entry.id()
         ));
@@ -1371,18 +1421,20 @@ pub(crate) fn unit_hierarchy_text(unit: &Unit, state: &GameState) -> String {
 }
 
 fn unit_hover_text(unit: &Unit, state: &GameState) -> String {
+    let grade = physical_grade(unit, state);
+    let identity = match unit.combat_profile_id() {
+        CombatProfileId::InfantryBattalion => format!("{} Infantry", crate::military::role(unit)),
+        CombatProfileId::Headquarters => physical_hq_label(
+            state
+                .oob()
+                .hq_formation_for_unit(unit.id())
+                .map(|f| f.kind()),
+        )
+        .to_owned(),
+    };
     format!(
-        "{}\n{} | {}\n{}STR {:.0}% | ORG {:.0}%",
+        "{}\n{grade} {identity} | {}\n{}STR {:.0}% | ORG {:.0}%",
         bounded_unit_label(unit.technical_label(), 31),
-        match unit.role() {
-            UnitRole::Battalion => "Infantry BN",
-            UnitRole::Headquarters => physical_hq_label(
-                state
-                    .oob()
-                    .hq_formation_for_unit(unit.id())
-                    .map(|f| f.kind())
-            ),
-        },
         unit_activity(unit, state),
         if unit.role() == UnitRole::Headquarters {
             "Own "
@@ -1431,6 +1483,10 @@ mod tests {
             assert!(text.contains("Own STR"));
             let formation = state.oob().hq_formation_for_unit(hq.id()).unwrap();
             assert!(text.contains(super::physical_hq_label(Some(formation.kind()))));
+            assert_eq!(
+                super::physical_grade(hq, state),
+                crate::military::symbol(formation.kind())
+            );
         }
     }
 
@@ -1460,6 +1516,7 @@ mod tests {
             .unwrap();
         let text = super::unit_hover_text(unit, &state);
         assert_eq!(text.lines().count(), 3);
+        assert!(text.contains("II [X] Infantry"));
         assert!(text.contains("ORG"));
         assert!(text.contains("STR"));
         assert!(!text.contains("Effective command:"));
@@ -2548,6 +2605,35 @@ mod tests {
             .unwrap();
         assert_eq!(selected_marker_material, selected_material);
     }
+    #[test]
+    fn corps_highlight_matches_commander_colour_and_distinguishes_reporting_hqs() {
+        let mut state = SimulationResource::provisional().state().clone();
+        let corps = crate::simulation::create_test_corps(&mut state, FactionId::SideA);
+        let mut selection = crate::operational_ui::FormationSelection::default();
+        selection.select(corps);
+        let before = state.clone();
+        let mut highlight = super::FormationHighlight::default();
+        highlight.refresh(&state, &selection);
+        for child in state
+            .oob()
+            .effective_children(corps, state.clock().elapsed())
+        {
+            let hq = child.hq_unit().unwrap();
+            assert!(highlight.units.contains(&hq));
+            assert_eq!(
+                highlight.accent_for([&hq]),
+                Some(crate::military::accent(child.id()))
+            );
+        }
+        assert_eq!(
+            highlight.accent_for([&UnitId::new(1001)]),
+            Some(crate::military::accent(corps))
+        );
+        assert_eq!(highlight.accent_for([&UnitId::new(2001)]), None);
+        assert_eq!(selection.selected(), Some(corps));
+        assert_eq!(state, before);
+    }
+
     #[test]
     fn formation_highlight_caches_effective_members_without_changing_selection_or_authority() {
         let simulation = SimulationResource::provisional();

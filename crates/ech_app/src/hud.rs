@@ -10,6 +10,8 @@ use std::{
     path::PathBuf,
     sync::{Mutex, mpsc},
 };
+mod opponent;
+pub(crate) use opponent::{opponent_status, opponent_trace};
 mod strategic;
 use strategic::{StrategicControl, StripGeometry};
 
@@ -25,6 +27,7 @@ pub(crate) enum HudPanel {
     Relocation,
     Objective,
     CommandCards,
+    CommandTray,
     TerrainLegend,
     TerrainDiagnostics,
     WorkDiagnostics,
@@ -366,16 +369,18 @@ impl HudFeedbackCache {
                 })
                 .map_or("", |(_, source)| source.as_str())
         };
-        // One em per character is conservative for these English player messages.
-        // Separate clipped, no-wrap rows keep either message from displacing the other.
-        let budget = ((width - 16.).max(0.) / FEEDBACK_FONT_SIZE)
-            .floor()
-            .min(FEEDBACK_LINE_CHARS as f32) as usize;
+        let budget = feedback_budget(width);
         [
             feedback_line(notification, budget),
             feedback_line(status, budget),
         ]
     }
+}
+
+// Reserve two thirds of an em per character for the proportional HUD font.
+// Both rows also have an independent no-wrap clip for unusually wide glyphs.
+fn feedback_budget(width: f32) -> usize {
+    (((width - 16.).max(0.) * 1.5 / FEEDBACK_FONT_SIZE).floor() as usize).min(FEEDBACK_LINE_CHARS)
 }
 
 fn feedback_line(message: &str, budget: usize) -> String {
@@ -412,6 +417,7 @@ fn feedback_line(message: &str, budget: usize) -> String {
 struct HudTextCache {
     ownership: Option<OwnershipStamp>,
     mission: Option<MissionStamp>,
+    opponent: Option<(ech_sim::CountryId, u64, u64)>,
 }
 /// Per-session key for the visible mission text. The immutable map, named target
 /// and rules are bound when the session installs and reset together in setup.
@@ -956,6 +962,9 @@ pub(crate) fn refresh_layout(world: &mut World) {
     let browsing_tree = world
         .get_resource::<crate::oob_panel::OobPanelState>()
         .is_some_and(crate::oob_panel::OobPanelState::browsing_tree);
+    let tray = world
+        .get_resource::<crate::command_tray::CommandTray>()
+        .and_then(|t| t.active().map(|_| t.row_count()));
     let (single_width, single_height, wrapped_height) = crate::toolbar::room_size(world);
     let mut hud = world.resource_mut::<HudLayout>();
     let opening = hud.selection_stamp.is_none() && reference_encounter;
@@ -1025,13 +1034,20 @@ pub(crate) fn refresh_layout(world: &mut World) {
         && !warning_visible
     {
         0.
+    } else if !hud.dock_open && size.y - strip_height < 204. && shelf.is_some() {
+        // Keep the admission result visible. Reopening Panels also exposes
+        // the second line of detail on the shortest logical windows.
+        18.
     } else {
         36.
     };
     if feedback_height > 0. {
         hud.rects.insert(
             HudPanel::Feedback,
-            Rect::from_corners(Vec2::new(8., size.y - 36.), Vec2::new(size.x - 8., size.y)),
+            Rect::from_corners(
+                Vec2::new(8., size.y - feedback_height),
+                Vec2::new(size.x - 8., size.y),
+            ),
         );
     }
     if hud.menu_open {
@@ -1102,12 +1118,40 @@ pub(crate) fn refresh_layout(world: &mut World) {
             collapsed,
             desired,
         )
-        && rect.min.y > top + 96.
+        && rect.min.y > top + if hud.dock_open { 96. } else { 0. }
     {
         deck_top = rect.min.y - 5.;
         hud.rects.insert(HudPanel::CommandCards, rect);
     }
+    // A short or narrow window borrows the dock or the lower shelf while a roster
+    // is open. Keep all pointer hit tests on the exact displayed rectangles.
+    if let Some(rows) = tray.filter(|_| !hud.menu_open && !managing && !hud.draft) {
+        let borrow_dock = map_width < 394.;
+        let left = if borrow_dock { 8. } else { map_left };
+        let available = if borrow_dock { size.x - 16. } else { map_width };
+        if borrow_dock || deck_top - top < 103. {
+            hud.rects.remove(&HudPanel::CommandCards);
+            deck_top = bottom;
+        }
+        let height = (66. + 38. * rows.clamp(1, 10) as f32).min(deck_top - top);
+        let width = available.min(556.);
+        // Anchor to the window centre, independent of how many cards a
+        // Ctrl-click adds. Clamp to the currently available dock space.
+        let x = ((size.x - width) * 0.5)
+            .max(left)
+            .min(left + available - width);
+        if height >= 82. && width >= 300. {
+            hud.rects.insert(
+                HudPanel::CommandTray,
+                Rect::new(x, deck_top - height, x + width, deck_top),
+            );
+            if borrow_dock {
+                return;
+            }
+        }
+    }
     let bar = deck
+        && !hud.visible(HudPanel::CommandTray)
         && context != crate::toolbar::ToolbarContext::Hidden
         && (!show_details
             || matches!(
@@ -1121,7 +1165,7 @@ pub(crate) fn refresh_layout(world: &mut World) {
             ));
     let stack = map_width < 520.;
     let mut content_bottom = bottom;
-    if bar && (!stack || show_details || hud.draft) {
+    if bar && (!stack || show_details || hud.draft) && (deck_top - top >= 32. || stack) {
         let bar_width = if stack {
             size.x - 16.
         } else {
@@ -1316,6 +1360,10 @@ pub(crate) fn handle_actions(world: &mut World) {
     let playable = world
         .get_resource::<crate::simulation::SimulationResource>()
         .is_some_and(|s| s.state().playable_encounter().is_some());
+    let opponent = world
+        .get_resource::<crate::simulation::SimulationResource>()
+        .is_some_and(|s| s.state().opponent().is_some());
+    let tray_available = world.contains_resource::<crate::command_tray::CommandTray>();
     let independent = actions
         .iter()
         .any(|action| matches!(action, HudAction::Details(HudDetails::Assignment)));
@@ -1373,12 +1421,18 @@ pub(crate) fn handle_actions(world: &mut World) {
                     hud.browser_pane = true;
                     hud.dock_open = true;
                 }
+                HudAction::Details(HudDetails::Assignment) if tray_available => {
+                    hud.menu_open = false;
+                    if hud.details == HudDetails::Assignment {
+                        hud.browser_pane = true;
+                    }
+                }
                 HudAction::Details(d) => {
                     hud.open_details(d);
                     hud.menu_open = false;
                 }
                 HudAction::Mission if playable && hud.draft => hud.mission_peek = !hud.mission_peek,
-                HudAction::Mission if playable => hud.open_details(HudDetails::Mission),
+                HudAction::Mission if playable || opponent => hud.open_details(HudDetails::Mission),
                 HudAction::Mission => hud.open_details(HudDetails::Objective),
                 HudAction::LocateObjective => locate = playable && hud.visible(HudPanel::Encounter),
                 HudAction::Menu => hud.menu_open = !hud.menu_open,
@@ -1399,7 +1453,9 @@ pub(crate) fn handle_actions(world: &mut World) {
         }
         (consume_escape, next_detail, toggle_supply, locate)
     };
-    if independent && world.resource::<HudLayout>().details() == HudDetails::Assignment {
+    if independent && tray_available && !world.resource::<HudLayout>().draft {
+        crate::command_tray::toggle(world, None);
+    } else if independent && world.resource::<HudLayout>().details() == HudDetails::Assignment {
         crate::personnel_ui::open_independent(world);
     }
     if locate {
@@ -1566,10 +1622,9 @@ fn update_text(world: &mut World) {
             .map_or("", |w| w.message.as_str());
         let mut lines = cache.lines(sources, warning, width);
         if cache.latest == Some(4) && warning.is_empty() {
-            let budget = ((width - 16.).max(0.) / FEEDBACK_FONT_SIZE).floor() as usize;
             lines[1] = feedback_line(
                 receipt.map_or("", |f| f.receipt_detail()),
-                budget.min(FEEDBACK_LINE_CHARS),
+                feedback_budget(width),
             );
         }
         lines
@@ -1611,8 +1666,13 @@ fn update_text(world: &mut World) {
         control: sim.state().control_at(e.rules.objective),
         combat: sim.state().active_combat_at(e.rules.objective),
     });
+    let installed = world.get_resource::<crate::simulation::SimulationResource>();
+    let opponent = installed.and_then(|s| s.state().opponent());
+    let opponent_stamp = installed
+        .filter(|_| encounter)
+        .and_then(|s| opponent.map(|p| (p.country, p.reviews, s.clock().elapsed().value())));
     let status_label = playable.map_or_else(
-        || "Objectives / status".to_owned(),
+        || opponent.map_or_else(|| "Objectives / status".to_owned(), opponent::caption),
         |(s, e)| match e.outcome {
             Some(ech_sim::EncounterOutcome::AttackerVictory { .. }) => "Mission | DEFEAT".into(),
             Some(ech_sim::EncounterOutcome::DefenderVictory { .. }) => "Mission | VICTORY".into(),
@@ -1646,8 +1706,11 @@ fn update_text(world: &mut World) {
             text.0.clone_from(&status_label);
         }
     }
+    let cache = world.resource::<HudTextCache>();
     if encounter
-        && (mission_stamp.is_none() || world.resource::<HudTextCache>().mission != mission_stamp)
+        && ((mission_stamp.is_none() && opponent_stamp.is_none())
+            || cache.mission != mission_stamp
+            || cache.opponent != opponent_stamp)
     {
         let label = crate::session::hud_objective_status(world);
         for mut text in world
@@ -1658,7 +1721,9 @@ fn update_text(world: &mut World) {
                 text.0.clone_from(&label);
             }
         }
-        world.resource_mut::<HudTextCache>().mission = mission_stamp;
+        let mut cache = world.resource_mut::<HudTextCache>();
+        cache.mission = mission_stamp;
+        cache.opponent = opponent_stamp;
     }
     if terrain {
         let coordinate = world
@@ -1809,13 +1874,18 @@ fn update_text(world: &mut World) {
     }
 }
 fn scroll_panels(
+    group: Option<Res<crate::battle_groups::BattleGroupUi>>,
     scroll: Res<AccumulatedMouseScroll>,
     windows: Query<&Window, With<PrimaryWindow>>,
     scale: Res<UiScale>,
     hud: Res<HudLayout>,
     mut roots: Query<(&HudPanel, &ComputedNode, &mut ScrollPosition)>,
 ) {
-    if scroll.delta.y == 0. {
+    if scroll.delta.y == 0.
+        || group
+            .as_deref()
+            .is_some_and(crate::battle_groups::BattleGroupUi::blocks_simulation)
+    {
         return;
     }
     let Ok(window) = windows.single() else {

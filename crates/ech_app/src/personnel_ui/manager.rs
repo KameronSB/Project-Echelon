@@ -1,7 +1,10 @@
 //! Stable command selections and a paged view of the effective hierarchy.
 //! Only explicit review actions prepare commands. Rows never change authority.
 use super::*;
-use crate::hierarchy_input::{self, HierarchyAction};
+use crate::hierarchy_input::{
+    self, HierarchyAction,
+    gesture::{self, Drag, Outcome},
+};
 use bevy::{ui::CalculatedClip, window::PrimaryWindow};
 use ech_sim::GameState;
 use std::collections::BTreeMap;
@@ -66,14 +69,10 @@ pub(super) enum Caption {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Press {
-    origin: IVec2,
-    id: FormationId,
-    source: Source,
+    drag: Drag,
+    source: Option<Source>,
     ctrl: bool,
     shift: bool,
-    revision: u64,
-    dragging: bool,
-    selected: Vec<FormationId>,
 }
 
 #[derive(Debug, Default, Eq, PartialEq)]
@@ -92,7 +91,8 @@ pub(super) struct Manager {
     pub(super) stamp: Option<(CountryId, u64, u64, String)>,
     pub(super) selection: Option<(u64, u64, u64, Option<UnitId>, bool)>,
     pub(super) battalions: usize,
-    pub(super) destinations: BTreeMap<Option<FormationId>, Result<String, String>>,
+    pub(super) destinations: BTreeMap<Option<FormationId>, gesture::Hint>,
+    pub(super) hover_revisions: [u64; 5],
 }
 
 pub(crate) fn wide_organisation(world: &World) -> bool {
@@ -189,7 +189,7 @@ pub(super) fn spawn_hint(commands: &mut Commands, theme: &OperationalUiTheme) {
         },
         TextColor(theme.text),
         BackgroundColor(theme.tooltip_background),
-        GlobalZIndex(55),
+        GlobalZIndex(1101),
         Visibility::Hidden,
         bevy::ui::FocusPolicy::Pass,
         Node {
@@ -203,8 +203,7 @@ pub(super) fn spawn_hint(commands: &mut Commands, theme: &OperationalUiTheme) {
 
 /// Render the reason without moving the row under the pointer.
 pub(super) fn hint(world: &mut World) {
-    let display = dragging(world.resource()).is_some()
-        && world.resource::<HudLayout>().visible(HudPanel::Assignment);
+    let display = dragging(world.resource()).is_some();
     let point = if display { cursor(world) } else { None };
     let Some(point) = point else {
         for mut v in world
@@ -215,12 +214,7 @@ pub(super) fn hint(world: &mut World) {
         }
         return;
     };
-    let hit = hit(world, point);
-    let card = if hit.is_none() {
-        crate::command_cards::card_at_point(world, point)
-    } else {
-        None
-    };
+    let hit = gesture::hit(world, point);
     let Ok(window) = world
         .query_filtered::<&Window, With<PrimaryWindow>>()
         .single(world)
@@ -239,25 +233,44 @@ pub(super) fn hint(world: &mut World) {
         return;
     };
     let Some(press) = dragging(ui) else { return };
-    if let Some(id) = card
-        && !ui.manager.destinations.contains_key(&Some(id))
+    let state = sim.state();
+    let revisions = [
+        state.independent_commands_revision(),
+        state.battle_group_revision(),
+        state.handoff_revision(),
+        state.front_line_revision(),
+        state.combat_revision(),
+    ];
+    let external = !world.resource::<HudLayout>().visible(HudPanel::Assignment);
+    let stale = external && revisions != ui.manager.hover_revisions;
+    if let Some(parent) = hit.map(|h| h.parent)
+        && (stale || !ui.manager.destinations.contains_key(&parent))
     {
-        let result = destination_status(sim.state(), owner, &press.selected, Some(id));
-        world
-            .resource_mut::<PersonnelUi>()
-            .manager
-            .destinations
-            .insert(Some(id), result);
+        let result = destination_status(sim.state(), owner, &press.selected, parent);
+        let mut ui = world.resource_mut::<PersonnelUi>();
+        // The open manager owns its page of previews. Outside the manager,
+        // retain only the hovered result, including any new combat blocker.
+        if external {
+            ui.manager.destinations.clear();
+            ui.manager.hover_revisions = revisions;
+        }
+        ui.manager.destinations.insert(parent, result);
     }
     let ui = world.resource::<PersonnelUi>();
     let sim = world.resource::<SimulationResource>();
-    let details = if hit.is_some() || card.is_some() {
-        let parent = card.or_else(|| hit.and_then(|s| id_for(ui, s)));
+    let Some(drag) = dragging(ui) else {
+        return;
+    };
+    let details = if let Some(target) = hit {
+        let parent = target.parent;
         let destination = parent
             .and_then(|id| sim.state().oob().formation(id))
             .map_or("Independent", |f| f.technical_label());
         match ui.manager.destinations.get(&parent) {
-            Some(Ok(message)) => format!("{destination} · {message}"),
+            Some(Ok((message, conditional))) => format!(
+                "{} {destination} · {message}",
+                if *conditional { "~" } else { "+" }
+            ),
             Some(Err(reason)) => format!("Unavailable · {reason}"),
             None => "Move onto a destination".into(),
         }
@@ -265,13 +278,18 @@ pub(super) fn hint(world: &mut World) {
         "Drop on a commander card, a hierarchy row or Independent. Release outside to cancel."
             .into()
     };
+    let details = format!(
+        "Commands {} · Battalions {}\n{details}",
+        drag.selected.len(),
+        drag.battalions
+    );
     for (mut node, mut v, mut text) in world
         .query_filtered::<(&mut Node, &mut Visibility, &mut Text), With<DropHint>>()
         .iter_mut(world)
     {
         node.left = px((pos.x + 14.).min(max.x - 318.).max(0.));
-        node.top = px(if pos.y > max.y - 100. {
-            pos.y - 90.
+        node.top = px(if pos.y > max.y - 132. {
+            (pos.y - 125.).max(0.)
         } else {
             pos.y + 18.
         });
@@ -682,16 +700,27 @@ fn destination_status(
     owner: CountryId,
     ids: &[FormationId],
     parent: Option<FormationId>,
-) -> Result<String, String> {
+) -> gesture::Hint {
     if let Some(id) = parent {
-        return card_assignment_hint(state, owner, ids, id)
+        return assignment_hint(state, owner, ids, id)
             .unwrap_or_else(|| Err("Select a different destination.".into()));
     }
-    target(state, owner, ids, None).map(|_| "Review independence".into())
+    target(state, owner, ids, None).map(|command| {
+        if let GameCommand::Reorganise { preview, .. } = command
+            && let Some(waiting) = preview.waiting
+        {
+            return (format!("Deferred · {waiting}"), true);
+        }
+        ("Review independence".into(), false)
+    })
 }
 
-fn dragging(ui: &PersonnelUi) -> Option<&Press> {
-    ui.manager.press.as_ref().filter(|p| p.dragging)
+fn dragging(ui: &PersonnelUi) -> Option<&Drag> {
+    ui.manager
+        .press
+        .as_ref()
+        .map(|p| &p.drag)
+        .filter(|d| d.active)
 }
 
 pub(crate) fn dragging_formations(ui: &PersonnelUi) -> Option<&[FormationId]> {
@@ -740,7 +769,7 @@ pub(super) fn destination(ui: &PersonnelUi, parent: Option<FormationId>) -> Opti
         return None;
     }
     Some(match ui.manager.destinations.get(&parent)? {
-        Ok(message) => message.clone(),
+        Ok((message, _)) => message.clone(),
         Err(reason) => format!("Unavailable · {reason}"),
     })
 }
@@ -832,7 +861,7 @@ pub(super) fn describe(key: Caption, ui: &PersonnelUi, state: &GameState) -> Str
             let Some(record) = state.oob().formation(id) else {
                 return String::new();
             };
-            let mark = crate::units::formation_echelon_marker(record.kind()).unwrap_or("Grp");
+            let mark = crate::military::symbol(record.kind());
             let details = destination(ui, Some(id)).unwrap_or_else(|| {
                 let op = state.oob().effective_parent(id, state.clock().elapsed());
                 let organic = state.oob().administrative_parent(id);
@@ -1003,23 +1032,19 @@ fn begin(world: &mut World, source: Source) {
         click_row(world, source, ctrl, shift);
         return;
     }
-    let Some(origin) = cursor(world) else { return };
     let ui = world.resource::<PersonnelUi>();
-    let Some(id) = id_for(ui, source) else { return };
-    let revision = world
-        .resource::<SimulationResource>()
-        .state()
-        .operational_membership_revision();
-    let selected = selected_ids(ui, id);
+    let Some(id) = id_for(ui, source) else {
+        return;
+    };
+    let ids = selected_ids(ui, id);
+    let Some(drag) = Drag::begin(world, id, ids) else {
+        return;
+    };
     world.resource_mut::<PersonnelUi>().manager.press = Some(Press {
-        origin: origin.as_ivec2(),
-        id,
-        source,
+        drag,
+        source: Some(source),
         ctrl,
         shift,
-        revision,
-        selected,
-        dragging: false,
     });
 }
 
@@ -1045,72 +1070,247 @@ fn hit(world: &mut World, point: Vec2) -> Option<Source> {
         })
 }
 
-/// Pointer capture is owned by UiPointerSurface through release outside.
-/// Recheck both the logical press identity and membership before preparing a drop.
-pub(super) fn finish_gesture(world: &mut World) {
-    let Some(mut press) = world.resource::<PersonnelUi>().manager.press.clone() else {
+pub(crate) fn organisation_at(world: &mut World, point: Vec2) -> Option<Option<FormationId>> {
+    let source = hit(world, point)?;
+    let parent = id_for(world.resource(), source);
+    (parent.is_some() || source == Source::Detach).then_some(parent)
+}
+
+pub(crate) fn scroll_organisation(world: &mut World, point: Vec2) {
+    let Some(source) = hit(world, point) else {
         return;
     };
-    let active = world.resource::<HudLayout>().visible(HudPanel::Assignment)
-        && !crate::session::menu_visible(world)
-        && world
-            .resource::<SimulationResource>()
-            .state()
-            .operational_membership_revision()
-            == press.revision
-        && id_for(world.resource(), press.source) == Some(press.id);
-    let Some(point) = cursor(world).filter(|_| active) else {
-        clear_press(world);
-        return;
-    };
+    let mut ui = world.resource_mut::<PersonnelUi>();
+    match source {
+        Source::Tree(slot) => {
+            let Some((id, _, children)) = tree_entry(&ui, slot) else {
+                return;
+            };
+            if children && ui.manager.branches.insert(id) {
+                ui.manager.stamp = None;
+            } else if slot == 0 {
+                ui.manager.page = ui.manager.page.saturating_sub(1);
+            } else if slot + 1 == TREE_PAGE
+                && (ui.manager.page + 1) * TREE_PAGE < ui.manager.tree.len()
+            {
+                ui.manager.page += 1;
+            } else {
+                return;
+            }
+        }
+        Source::Independent(0) => ui.page = ui.page.saturating_sub(1),
+        Source::Independent(slot)
+            if slot + 1 == PAGE_SIZE && (ui.page + 1) * PAGE_SIZE < ui.candidates.len() =>
+        {
+            ui.page += 1
+        }
+        _ => return,
+    }
+    ui.displayed = None;
+}
+
+/// External rows use exactly the same drag state as the retained organisation
+/// panel. Keep the ordinary control's click until the drag threshold is met.
+pub(crate) fn assignment_pointer(world: &mut World, card: Option<FormationId>) {
     let mouse = world.resource::<ButtonInput<MouseButton>>();
-    if mouse.just_pressed(MouseButton::Right)
-        || (!mouse.pressed(MouseButton::Left) && !mouse.just_released(MouseButton::Left))
-    {
-        clear_press(world);
+    let right = mouse.just_pressed(MouseButton::Right);
+    let left = mouse.just_pressed(MouseButton::Left);
+    let ui = world.resource::<PersonnelUi>();
+    if let Some(press) = &ui.manager.press {
+        if press.source.is_none() {
+            finish(world);
+        }
         return;
     }
-    let dpi = world
+    if !(left || right)
+        || mouse.pressed(MouseButton::Middle)
+        || (right && mouse.pressed(MouseButton::Left))
+        || world
+            .resource::<ButtonInput<KeyCode>>()
+            .pressed(KeyCode::Escape)
+        || gesture::modal(world)
+    {
+        return;
+    }
+    let Some(point) = world
         .query_filtered::<&Window, With<PrimaryWindow>>()
         .single(world)
-        .map_or(1., |w| w.scale_factor());
-    let scale = world
-        .get_resource::<bevy::ui::UiScale>()
-        .map_or(dpi, |scale| dpi * scale.0);
-    let mouse = world.resource::<ButtonInput<MouseButton>>();
-    press.dragging |= point.distance_squared(press.origin.as_vec2()) > (6. * scale).powi(2);
-    if !mouse.just_released(MouseButton::Left) {
-        if press.dragging && dragging(world.resource()).is_none() {
-            let mut ui = world.resource_mut::<PersonnelUi>();
-            ui.manager.press = Some(press);
-            ui.displayed = None;
+        .ok()
+        .filter(|w| w.focused)
+        .and_then(Window::physical_cursor_position)
+    else {
+        return;
+    };
+    let target = gesture::hit(world, point);
+    if right {
+        if let Some(target) = target {
+            let ids = handoff::sources(world);
+            propose(world, &ids, target.parent);
         }
         return;
     }
-    let hovered = hit(world, point);
-    clear_press(world);
-    if press.dragging
-        && hovered.is_none()
-        && let Some(card) = crate::command_cards::card_at_point(world, point)
+    let source = match target {
+        Some(gesture::Target {
+            panel: HudPanel::Assignment,
+            ..
+        }) => return,
+        Some(gesture::Target {
+            panel: HudPanel::CommandTray,
+            ..
+        }) => crate::command_tray::pressed_row(world),
+        Some(gesture::Target {
+            panel: HudPanel::Oob,
+            parent,
+        }) => parent.filter(|id| {
+            world
+                .resource::<crate::oob_panel::OobPanelState>()
+                .pressed_formation()
+                == Some(*id)
+        }),
+        _ => card,
+    };
+    let Some(id) = source else {
+        return;
+    };
+    let selected = world.resource::<FormationSelection>();
+    let units = world.resource::<MapSelection>();
+    let state = world.resource::<SimulationResource>().state();
+    let selected_physical = state
+        .oob()
+        .formation(id)
+        .and_then(|r| r.unit().or(r.hq_unit()))
+        .is_some_and(|u| units.units().contains(u));
+    let ids = if selected.contains(id)
+        || selected_physical && (!selected.is_empty() || units.units().len() > 1)
     {
-        transfer(world, &press.selected, Some(card));
-        return;
-    }
-    let Some(source) = hovered else { return };
-    if !press.dragging && source == press.source {
-        click_row(world, source, press.ctrl, press.shift);
-    } else if press.dragging && source != press.source {
-        let parent = id_for(world.resource(), source);
-        if parent.is_some() || source == Source::Detach {
-            transfer(world, &press.selected, parent);
-        }
+        handoff::sources(world)
+    } else {
+        vec![id]
+    };
+    if let Some(drag) = Drag::begin(world, id, ids) {
+        world.resource_mut::<PersonnelUi>().manager.press = Some(Press {
+            drag,
+            source: None,
+            ctrl: false,
+            shift: false,
+        });
+        finish(world);
     }
 }
 
-fn clear_press(world: &mut World) {
+fn notify(world: &mut World, reason: &str) {
+    if let Some(mut feedback) =
+        world.get_resource_mut::<crate::selection::ContextualOrderFeedback>()
+    {
+        feedback.set(reason);
+        let revision = feedback.revision();
+        world.resource_mut::<PersonnelUi>().gesture_notice = Some(revision);
+    }
+}
+
+fn clear_notice(world: &mut World) {
+    let revision = world.resource_mut::<PersonnelUi>().gesture_notice.take();
+    if let Some(mut feedback) =
+        world.get_resource_mut::<crate::selection::ContextualOrderFeedback>()
+        && revision == Some(feedback.revision())
+    {
+        feedback.set("");
+    }
+}
+
+pub(super) fn propose(world: &mut World, ids: &[FormationId], parent: Option<FormationId>) -> bool {
+    if gesture::modal(world) {
+        return false;
+    }
+    if ids.is_empty() {
+        notify(
+            world,
+            "Select a command or one physical battalion to transfer.",
+        );
+        return false;
+    }
+    if parent.is_some_and(|id| ids.contains(&id)) {
+        notify(world, "Choose a destination outside the selected commands.");
+        return false;
+    }
+    let sim = world.resource::<SimulationResource>();
+    let Some(owner) = sim.strategic_country() else {
+        return false;
+    };
+    if ids
+        .iter()
+        .any(|&id| sim.state().command_formation_country(id) != Some(owner))
+    {
+        notify(
+            world,
+            "Only commands belonging to your country can be transferred.",
+        );
+        return false;
+    }
+    world
+        .resource_mut::<HudLayout>()
+        .open_details(HudDetails::Assignment);
+    if world.resource::<HudLayout>().details() == HudDetails::Assignment {
+        crate::command_tray::close(world);
+        transfer(world, ids, parent);
+        let manager = &world.resource::<PersonnelUi>().manager;
+        if manager.review.is_some() || manager.chooser.is_some() {
+            clear_notice(world);
+        }
+        return true;
+    }
+    false
+}
+
+pub(super) fn finish_gesture(world: &mut World) {
+    if world
+        .resource::<PersonnelUi>()
+        .manager
+        .press
+        .as_ref()
+        .is_some_and(|p| p.source.is_some())
+    {
+        finish(world);
+    }
+}
+
+fn finish(world: &mut World) {
+    let Some(mut press) = world.resource_mut::<PersonnelUi>().manager.press.take() else {
+        return;
+    };
+    let was_dragging = press.drag.active;
+    if let Some(source) = press.source
+        && (!world.resource::<HudLayout>().visible(HudPanel::Assignment)
+            || (!was_dragging && id_for(world.resource(), source) != Some(press.drag.source)))
+    {
+        world.resource_mut::<PersonnelUi>().displayed = None;
+        return;
+    }
+    let outcome = press.drag.update(world);
     let mut ui = world.resource_mut::<PersonnelUi>();
-    ui.manager.press = None;
-    ui.displayed = None;
+    if was_dragging != press.drag.active || outcome != Outcome::Held {
+        ui.manager.destinations.clear();
+        ui.displayed = None;
+    }
+    match outcome {
+        Outcome::Held => ui.manager.press = Some(press),
+        Outcome::Click => {
+            if let Some(source) = press.source
+                && let Some(point) = cursor(world)
+                && hit(world, point) == Some(source)
+            {
+                click_row(world, source, press.ctrl, press.shift);
+            }
+        }
+        Outcome::Cancel(reason) => {
+            if press.drag.active {
+                notify(world, reason);
+            }
+        }
+        Outcome::Review(parent) => {
+            propose(world, &press.drag.selected, parent);
+        }
+    }
 }
 
 pub(super) fn transfer(world: &mut World, ids: &[FormationId], parent: Option<FormationId>) {
@@ -1421,16 +1621,46 @@ pub(super) fn row_color(
 ) -> Color {
     let parent = id_for(ui, source);
     if let Some(preview) = ui.manager.destinations.get(&parent) {
-        return match (preview.is_ok(), interaction == Interaction::None) {
-            (true, true) => theme.panel_background.mix(&theme.ready, 0.25),
-            (true, false) => theme.panel_background.mix(&theme.ready, 0.4),
-            (false, true) => theme.panel_background.mix(&theme.critical, 0.17),
-            (false, false) => theme.panel_background.mix(&theme.critical, 0.28),
+        let level = gesture::Availability::of(preview);
+        let amount = if interaction == Interaction::None {
+            0.20
+        } else {
+            0.35
         };
+        return theme.panel_background.mix(&level.color(theme), amount);
     }
     theme.button_color(
         interaction,
         true,
         parent.is_some_and(|id| ui.marked.contains(&id)),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::selection::ContextualOrderFeedback;
+
+    #[test]
+    fn gesture_cleanup_only_clears_its_own_notice() {
+        let mut world = World::new();
+        world.init_resource::<PersonnelUi>();
+        world.init_resource::<ContextualOrderFeedback>();
+        notify(&mut world, "Transfer cancelled.");
+        clear_notice(&mut world);
+        assert!(
+            world
+                .resource::<ContextualOrderFeedback>()
+                .message()
+                .is_empty()
+        );
+        notify(&mut world, "Transfer cancelled.");
+        world
+            .resource_mut::<ContextualOrderFeedback>()
+            .set_receipt("Accepted".into(), "Unrelated order".into());
+        clear_notice(&mut world);
+        let receipt = world.resource::<ContextualOrderFeedback>();
+        assert_eq!(receipt.message(), "Accepted");
+        assert_eq!(receipt.receipt_detail(), "Unrelated order");
+    }
 }

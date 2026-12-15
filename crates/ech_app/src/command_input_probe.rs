@@ -275,7 +275,7 @@ fn gesture(probe: &Probe) -> Option<Gesture> {
     })
 }
 
-fn focus_unit(world: &mut World, id: UnitId) {
+pub(crate) fn focus_unit(world: &mut World, id: UnitId) {
     let state = world.resource::<SimulationResource>().state();
     let unit = state.unit(id).expect("native pointer target");
     let coordinate = unit.position();
@@ -360,7 +360,7 @@ fn prepare_hierarchy_button(world: &mut World, action: ToolbarAction) -> bool {
     false
 }
 
-fn unit_point(world: &mut World, id: UnitId) -> Option<Vec2> {
+pub(crate) fn unit_point(world: &mut World, id: UnitId) -> Option<Vec2> {
     let counters = world.resource::<MicroCounterDiagnostics>().counters.clone();
     let target = counters
         .iter()
@@ -930,7 +930,7 @@ fn caption(world: &mut World, label: String) {
     }
 }
 
-fn zoom(world: &mut World, scale: f32) {
+pub(crate) fn zoom(world: &mut World, scale: f32) {
     for mut projection in world
         .query_filtered::<&mut Projection, With<Camera3d>>()
         .iter_mut(world)

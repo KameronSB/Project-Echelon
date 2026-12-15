@@ -136,6 +136,10 @@ fn intelligence_demo_enabled() -> bool {
     std::env::var("ECH_COMMANDER_DEMO").as_deref() == Ok("1")
 }
 
+fn free_play_opponent_requested() -> bool {
+    std::env::var("ECH_FREE_PLAY_OPPONENT").as_deref() == Ok("1")
+}
+
 pub(crate) fn hud_objective_status(world: &World) -> String {
     let Some(simulation) = world.get_resource::<SimulationResource>() else {
         return String::new();
@@ -147,6 +151,7 @@ pub(crate) fn hud_objective_status(world: &World) -> String {
             world.get_resource::<crate::clock::ClockControl>().is_none_or(|clock| clock.is_paused()),
         ),
         Some(Scenario::ItalyObjectives) => objective_demo_status(simulation),
+        Some(Scenario::ItalyFreePlay) if simulation.state().opponent().is_some() => crate::hud::opponent_status(simulation.state()),
         Some(Scenario::ItalyFreePlay) if intelligence_demo_enabled() => "COMMANDER INTELLIGENCE DEMO   ·   Free Play\nSelect 1st Infantry Division and open Intelligence. Choose Assisted, then advance one tick. The independent Regiment can request its Corps reserve.".into(),
         Some(Scenario::ItalyFreePlay) => "Free Play has no victory deadline. Open Country to manage your reserves or switch sides. Select a formation to give orders.".into(),
         Some(choice @ Scenario::ItalyV3Defence(_)) => encounter_status(choice, false),
@@ -175,6 +180,7 @@ pub(crate) enum Action {
     Save,
     Load,
     ChooseFaction(ech_sim::FactionId),
+    ChooseOpponent(bool),
 }
 #[derive(Resource, Default)]
 pub(crate) struct ImportedTerrain(pub(crate) Option<ImportedMap>);
@@ -241,25 +247,37 @@ pub(crate) fn install_control_switch_test_session(world: &mut World) {
     world.init_resource::<ScenarioBrowser>();
 }
 
-/// Explicit local sandbox control preserves the simulation and removes stale frontend intent.
+/// A local switch cannot revoke the opponent's grant. Only the explicit
+/// handover below can admit the AI side as a new player.
 pub(crate) fn switch_controlled_faction(world: &mut World, faction: ech_sim::FactionId) {
-    if !sandbox_control_allowed(world) {
+    if !sandbox_control_allowed(world)
+        || world
+            .resource::<SimulationResource>()
+            .state()
+            .opponent()
+            .is_some()
+    {
         return;
     }
     world
         .resource_mut::<SimulationResource>()
         .set_player_faction(faction);
     crate::personnel_ui::reset_controlled_faction(world);
+    crate::command_tray::close(world);
+    world.insert_resource(crate::command_cards::CorpsCommandCardCache::default());
+    world.insert_resource(crate::command_cards::CorpsCommandCardPointerCapture::default());
     if let Some(mut browser) = world.get_resource_mut::<ScenarioBrowser>() {
         browser.controlled_faction = faction;
     }
     world.insert_resource(crate::selection::MapSelection::default());
+    world.insert_resource(crate::selection::SelectionGroups::default());
     world.insert_resource(crate::operational_ui::FormationSelection::default());
     world.insert_resource(crate::operational_ui::InspectorState::default());
     world.insert_resource(crate::simulation::CommandQueue::default());
     world.insert_resource(crate::simulation::CommandOutcome::default());
     crate::hud::clear_controlled_faction_feedback(world);
     world.insert_resource(crate::toolbar::ToolbarState::default());
+    world.insert_resource(crate::toolbar::ActiveMapTool::None);
     world.insert_resource(crate::frontline::FrontLineToolState::default());
     world.insert_resource(crate::offensive::OffensiveTool::default());
     world.insert_resource(crate::defensive::DefensivePanel::default());
@@ -272,6 +290,27 @@ pub(crate) fn switch_controlled_faction(world: &mut World, faction: ech_sim::Fac
         input.reset_session();
     }
     world.resource_mut::<Session>().dirty = true;
+}
+
+/// Recheck the paused host and current grant on the actual interaction.
+/// A failed handover leaves the current session and queued commands intact.
+pub(crate) fn take_over_opponent(
+    world: &mut World,
+    target: ech_sim::FactionId,
+) -> Result<(), String> {
+    if active_scenario(world) != Some(Scenario::ItalyFreePlay)
+        || menu_visible(world)
+        || !world
+            .get_resource::<crate::clock::ClockControl>()
+            .is_some_and(|clock| clock.is_paused())
+    {
+        return Err("Pause Free Play before taking control.".into());
+    }
+    world
+        .resource_mut::<SimulationResource>()
+        .take_over_opponent(target)?;
+    switch_controlled_faction(world, target);
+    Ok(())
 }
 
 pub(crate) fn menu_visible(world: &World) -> bool {
@@ -368,6 +407,14 @@ impl Plugin for SessionPlugin {
                 .map_or(Phase::Menu, |choice| Phase::Loading(choice, 0))
         };
         let mut browser = ScenarioBrowser::default();
+        // Explicit CLI defaults apply only to a fresh Free Play launch.
+        // Restored games install their saved actor and controller together.
+        if matches!(phase, Phase::Loading(Scenario::ItalyFreePlay, _)) {
+            browser.computer_opponent = free_play_opponent_requested();
+            if std::env::var("ECH_FREE_PLAY_SIDE").is_ok_and(|s| s.eq_ignore_ascii_case("B")) {
+                browser.controlled_faction = ech_sim::FactionId::SideB;
+            }
+        }
         if let Some(faction) = std::env::args().find_map(|arg| {
             match arg
                 .strip_prefix("--faction=")?
@@ -1098,16 +1145,18 @@ fn finish_load(
     choice: Scenario,
     result: Result<(SimulationResource, Option<ImportedMap>), String>,
 ) {
+    let result = result.and_then(|(mut simulation, import)| {
+        let browser = world.get_resource::<ScenarioBrowser>();
+        let player = browser.map_or(ech_sim::FactionId::SideA, |b| b.controlled_faction);
+        if choice == Scenario::ItalyFreePlay && browser.is_some_and(|b| b.computer_opponent) {
+            simulation.enable_free_play_opponent(player)?;
+        } else if scenario_allows_sandbox_control(choice) {
+            simulation.set_player_faction(player);
+        }
+        Ok((simulation, import))
+    });
     match result {
-        Ok((mut simulation, import)) => {
-            let selected_faction = world
-                .get_resource::<ScenarioBrowser>()
-                .map_or(ech_sim::FactionId::SideA, |browser| {
-                    browser.controlled_faction
-                });
-            if scenario_allows_sandbox_control(choice) {
-                simulation.set_player_faction(selected_faction);
-            }
+        Ok((simulation, import)) => {
             install_scenario_resources(world, choice, simulation, import);
             crate::save_load::cache_identity(world, choice);
             eprintln!("Project Echelon loaded scenario: {choice:?}");
@@ -1354,6 +1403,13 @@ pub(crate) fn interact(world: &mut World) {
                     .is_some_and(scenario_allows_sandbox_control)
                 {
                     browser.controlled_faction = faction;
+                    world.resource_mut::<Session>().dirty = true;
+                }
+            }
+            (Phase::Browsing, Action::ChooseOpponent(enabled)) => {
+                let mut browser = world.resource_mut::<ScenarioBrowser>();
+                if browser.selected == Some(Scenario::ItalyFreePlay) {
+                    browser.computer_opponent = enabled;
                     world.resource_mut::<Session>().dirty = true;
                 }
             }
@@ -1758,6 +1814,7 @@ fn rebuild_ui(world: &mut World) {
     enum BrowserRow {
         Scenarios,
         Countries,
+        Opponent,
         Launch,
         Options,
     }
@@ -1827,6 +1884,7 @@ fn rebuild_ui(world: &mut World) {
             let group = match action {
                 Action::SelectScenario(_) => BrowserRow::Scenarios,
                 Action::ChooseFaction(_) => BrowserRow::Countries,
+                Action::ChooseOpponent(_) => BrowserRow::Opponent,
                 Action::Start(_) | Action::Back => BrowserRow::Launch,
                 _ => BrowserRow::Options,
             };
@@ -1848,6 +1906,7 @@ fn rebuild_ui(world: &mut World) {
                     if let Some(title) = match group {
                         BrowserRow::Scenarios => Some("CHOOSE A SCENARIO"),
                         BrowserRow::Countries => Some("COMMAND COUNTRY"),
+                        BrowserRow::Opponent => Some("OPPONENT"),
                         _ => None,
                     } {
                         let label = world
@@ -1925,6 +1984,7 @@ fn native_probe(world: &mut World) {
         290 | 350 => Some(Action::Overview),
         510 => Some(Action::Start(Scenario::Original)),
         600 => Some(Action::ChooseFaction(ech_sim::FactionId::SideB)),
+        603 if free_play_opponent_requested() => Some(Action::ChooseOpponent(true)),
         610 => {
             let entry = world
                 .resource::<ScenarioCatalogue>()
@@ -1963,7 +2023,7 @@ fn native_probe(world: &mut World) {
             .iter(world)
             .find_map(|(e, a)| (*a == action).then_some(e))
             .expect("native probe button exists");
-        if matches!(frame, 600 | 610 | 625) {
+        if matches!(frame, 600 | 603 | 610 | 625) {
             assert!(
                 crate::hud_probe::rendered_entity(world, button),
                 "Free Play control must be visible and enabled at frame {frame}"
@@ -2088,6 +2148,10 @@ fn native_probe(world: &mut World) {
         );
         let sim = world.resource::<SimulationResource>();
         assert_eq!(sim.player_faction(), Some(ech_sim::FactionId::SideB));
+        assert_eq!(
+            sim.state().opponent().map(|ai| ai.faction),
+            free_play_opponent_requested().then_some(ech_sim::FactionId::SideA)
+        );
         assert_eq!(sim.clock().elapsed(), ech_sim::SimTick::ZERO);
         assert!(world.resource::<crate::clock::ClockControl>().is_paused());
         assert!(sim.state().river_crossings().enabled());
@@ -2099,11 +2163,18 @@ fn native_probe(world: &mut World) {
         );
         assert!(sim.state().playable_encounter().is_none());
         assert!(sim.state().logistics_commander().is_none());
+        // V3 renders a faction selector and separate hierarchy rows.
+        let mut labels = world.query::<&Text>();
+        assert!(labels.iter(world).any(|text| text.as_str() == "B  ›"));
         assert!(
-            world
-                .query::<&Text>()
+            labels
                 .iter(world)
-                .any(|text| text.as_str() == "Side B | command tree")
+                .any(|text| text.starts_with("B 1st Infantry"))
+        );
+        assert!(
+            !labels
+                .iter(world)
+                .any(|text| text.starts_with("A 1st Infantry"))
         );
         eprintln!("Project Echelon scenario probe: Free Play opened paused as Country B");
     }
@@ -2169,6 +2240,7 @@ fn button_surfaces(
     for (action, interaction, enabled, mut color) in &mut buttons {
         let selected = match action {
             Action::ChooseFaction(faction) => browser.controlled_faction == *faction,
+            Action::ChooseOpponent(enabled) => browser.computer_opponent == *enabled,
             Action::SelectScenario(choice) => browser.selected == Some(*choice),
             _ => false,
         };

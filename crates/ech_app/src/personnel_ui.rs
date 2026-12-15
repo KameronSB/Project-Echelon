@@ -22,16 +22,17 @@ mod assignment;
 mod country;
 pub(crate) use country::country_summary;
 mod handoff;
+pub(crate) use handoff::{InspectorHandoff, inspector_handoff, review_inspector_handoff};
 pub(crate) use handoff::{operation_brief, physical_formation};
 mod manager;
 mod reinforcement;
 mod review;
 pub(crate) use manager::{
-    CommandCondition, dragging_formations, formation_summary, spawn_organisation_entry,
-    wide_organisation,
+    CommandCondition, assignment_pointer, dragging_formations, formation_summary, organisation_at,
+    scroll_organisation, spawn_organisation_entry, wide_organisation,
 };
 pub(crate) use reinforcement::{
-    assignment_reason, card_assignment_hint, destination_row_entity, independent_row_entity,
+    assignment_hint, assignment_reason, destination_row_entity, independent_row_entity,
     propose_card_assignment,
 };
 pub(crate) use review::confirm_review;
@@ -41,6 +42,9 @@ pub(crate) mod strategic_probe;
 use assignment::{AssignmentFilter, AssignmentRosterStamp};
 mod tooltips;
 pub(crate) use tooltips::PersonnelTarget;
+#[cfg(test)]
+#[path = "../../ech_sim/examples/support/personnel_fixture.rs"]
+pub(crate) mod personnel_fixture;
 #[cfg(test)]
 mod scale_measurements;
 #[cfg(test)]
@@ -76,6 +80,7 @@ impl Plugin for PersonnelCommandUiPlugin {
                 Update,
                 (interact, manager::finish_gesture, type_input)
                     .chain()
+                    .after(crate::clock::AuthoritativeTick)
                     .before(crate::hud::HudApplied),
             )
             .add_session_systems(Update, assignment::scroll_with_keyboard)
@@ -124,8 +129,17 @@ enum Action {
     ChildrenPrevious,
     ChildrenNext,
     Switch(FactionId),
+    TakeOver(FactionId),
     OpenCommand,
     BackInspector,
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn opponent_takeover_button(world: &mut World, faction: FactionId) -> Option<Entity> {
+    world
+        .query::<(Entity, &Action)>()
+        .iter(world)
+        .find_map(|(entity, action)| (*action == Action::TakeOver(faction)).then_some(entity))
 }
 
 impl Action {
@@ -181,16 +195,18 @@ pub(crate) fn open_independent(world: &mut World) {
 
 type PersonnelPanelStamp = (
     FactionId,
+    Option<(FactionId, bool)>,
     [u64; 13],
     Option<UnitId>,
     Option<FormationId>,
-    [bool; 4],
+    [bool; 5],
     (i64, u8, u8),
 );
 
 #[derive(Resource, Default, Debug, Eq, PartialEq)]
 pub(crate) struct PersonnelUi {
     manager: manager::Manager,
+    gesture_notice: Option<u64>,
     no_country: bool,
     quantity: u64,
     search: String,
@@ -558,8 +574,19 @@ fn escape_panel(world: &mut World) {
     if !world
         .resource::<ButtonInput<KeyCode>>()
         .just_pressed(KeyCode::Escape)
-        || crate::session::menu_visible(world)
+        || crate::hierarchy_input::gesture::modal(world)
     {
+        return;
+    }
+    if world
+        .get_resource::<PersonnelUi>()
+        .is_some_and(|ui| ui.manager.press.is_some())
+    {
+        // Keep Escape held for the pointer owner to cancel, but prevent a
+        // simultaneous session menu activation or dismissal of the review.
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear_just_pressed(KeyCode::Escape);
         return;
     }
     let visible = world.get_resource::<HudLayout>().is_some_and(|hud| {
@@ -596,7 +623,9 @@ fn queued(world: &mut World, command: GameCommand) {
 }
 
 pub(crate) fn interact(world: &mut World) {
-    if crate::session::menu_visible(world) {
+    if crate::hierarchy_input::gesture::modal(world)
+        || dragging_formations(world.resource()).is_some()
+    {
         return;
     }
     let actions = world
@@ -799,6 +828,21 @@ pub(crate) fn interact(world: &mut World) {
                 if crate::session::sandbox_control_allowed(world) {
                     crate::session::switch_controlled_faction(world, faction);
                 }
+            }
+            Action::TakeOver(faction) => {
+                if !world.resource::<HudLayout>().visible(HudPanel::Personnel) {
+                    continue;
+                }
+                let result = crate::session::take_over_opponent(world, faction);
+                let mut ui = world.resource_mut::<PersonnelUi>();
+                ui.feedback = match result {
+                    Ok(()) => {
+                        format!("You control Country {faction}. Both countries are now manual.")
+                    }
+                    Err(reason) => reason,
+                };
+                // No other press from the previous actor can follow a transfer.
+                return;
             }
             Action::OpenCommand => world
                 .resource_mut::<HudLayout>()
@@ -1156,8 +1200,19 @@ fn update(world: &mut World) {
                 .is_some_and(|unit| policy.permits(unit.faction()))
         });
     let panel_state = world.resource::<SimulationResource>().state();
+    let short_review = world
+        .resource::<HudLayout>()
+        .rect(HudPanel::Assignment)
+        .is_some_and(|r| r.height() < 300.);
+    let opponent = panel_state.opponent().map(|ai| {
+        let paused = world
+            .get_resource::<crate::clock::ClockControl>()
+            .is_some_and(|clock| clock.is_paused());
+        (ai.faction, paused)
+    });
     let display_stamp = (
         actor,
+        opponent,
         [
             if personnel_visible {
                 panel_state
@@ -1226,6 +1281,7 @@ fn update(world: &mut World) {
             assignment_visible,
             inspector_visible,
             command_visible,
+            short_review,
         ],
         {
             let calendar = world.resource::<SimulationResource>().clock().calendar();
@@ -1265,8 +1321,23 @@ fn update(world: &mut World) {
                 .map_or_else(|| "Unavailable".into(), |f| f.technical_label().to_owned())
         };
         match kind {
-            LabelKind::Manage(key)=>manager::describe(*key,ui,state),
-            LabelKind::Actor=>state.country(owner).map_or_else(||format!("Side {actor}"), |country| format!("{} · Side {actor}", country.name)),LabelKind::Ledger(field)=>summary.as_ref().map(|v|v.describe(*field)).unwrap_or_default(),LabelKind::Sandbox=>if sandbox {"Switching countries clears selections and queued orders.".into()}else{String::new()},LabelKind::Feedback=>ui.feedback.clone(),
+            LabelKind::Manage(key) => {
+                let mut label = manager::describe(*key,ui,state);
+                if short_review && matches!(key,manager::Caption::ReviewTitle) && !label.is_empty(){
+                    label.push_str("  ·  Scroll for details");
+                }
+                label
+            },
+            LabelKind::Actor=>state.country(owner).map_or_else(||format!("Side {actor}"), |country| format!("{} · Side {actor}", country.name)),LabelKind::Ledger(field)=>summary.as_ref().map(|v|v.describe(*field)).unwrap_or_default(),
+            LabelKind::Sandbox => match opponent {
+                Some((side, paused)) => {
+                    let hint = if paused { "Takeover is available." } else { "Pause to take over." };
+                    format!("AI controls Country {side}. {hint} Taking over ends AI control for this game. Existing orders continue. Both sides become manual.")
+                }
+                None if sandbox => "Switching countries clears selections and queued orders.".into(),
+                None => String::new(),
+            },
+            LabelKind::Feedback=>ui.feedback.clone(),
             LabelKind::Quantity=>format!("Conversion quantity: {}",ui.quantity.max(1)),LabelKind::Auto=>format!("Automatic conversion: {}",if state.country_automatic_conversion(owner){"ON - eligible delivery demand only"}else{"OFF"}),
             LabelKind::Replacement=>unit.map_or_else(||"Select a visible unit to inspect replacement status.".into(),|id| {
                 if state.unit_country(id) == Some(owner) { personnel_text(state,id) }
@@ -1413,7 +1484,8 @@ fn update(world: &mut World) {
             Action::Superior => superior,
             Action::Child(slot) => *slot < child_count,
             Action::Inspect(slot) => *slot < row_count,
-            Action::Switch(_) => sandbox,
+            Action::Switch(_) => sandbox && opponent.is_none(),
+            Action::TakeOver(side) => sandbox && opponent == Some((*side, true)),
             Action::OpenCommand => selected.is_some(),
             _ => true,
         };
@@ -1437,12 +1509,22 @@ fn update(world: &mut World) {
                 Display::None
             };
         }
-        if matches!(action, Action::Switch(_)) {
-            node.display = if sandbox {
-                Display::Flex
-            } else {
-                Display::None
-            };
+        match action {
+            Action::Switch(_) => {
+                node.display = if enabled.0 {
+                    Display::Flex
+                } else {
+                    Display::None
+                };
+            }
+            Action::TakeOver(side) => {
+                node.display = if sandbox && opponent.is_some_and(|(ai, _)| ai == *side) {
+                    Display::Flex
+                } else {
+                    Display::None
+                };
+            }
+            _ => {}
         }
     }
 }

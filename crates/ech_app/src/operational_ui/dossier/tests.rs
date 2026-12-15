@@ -20,6 +20,89 @@ fn demo() -> SimulationResource {
 }
 
 #[test]
+fn operations_reports_corps_execution_under_an_empty_army_parent_without_solving() {
+    use ech_sim::{OffensiveExecutionAction as Action, OffensiveExecutionPhase as Phase};
+    let mut state = SimulationResource::provisional().state().clone();
+    let issuing_faction = FactionId::SideA;
+    let CommandResult::ArmyFormation(ech_sim::ArmyFormationResult::Created { army, .. }) = state
+        .apply_command(&GameCommand::FormArmy {
+            issuing_faction,
+            subordinate_formations: [110, 130, 140, 115, 112].map(FormationId::new).to_vec(),
+        })
+    else {
+        panic!("army fixture");
+    };
+    let edges = crate::frontline::army_sectors::verification_frontage(&state);
+    let CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::Created {
+        order_id: source,
+        ..
+    }) = state.apply_command(&GameCommand::CreateDefensiveFrontLineOrder {
+        issuing_faction,
+        commanding_formation: army,
+        edges,
+    })
+    else {
+        panic!("army frontage");
+    };
+    let result = state.apply_command(&GameCommand::CreateOffensivePlan {
+        issuing_faction,
+        source,
+        objective_cells: (-3..=3)
+            .map(|r| ech_core::MicroHexCoord::new(2, r))
+            .collect(),
+    });
+    let CommandResult::OffensivePlan(ech_sim::OffensivePlanCommandResult::Created(plan_id)) =
+        result
+    else {
+        panic!("{result:?}");
+    };
+    let mut sim = SimulationResource::for_player(state, issuing_faction);
+    for (action, phase) in [
+        (None, Phase::Planned),
+        (Some(Action::Execute), Phase::Active),
+        (Some(Action::Pause), Phase::Paused),
+        (Some(Action::Resume), Phase::Active),
+    ] {
+        if let Some(action) = action {
+            sim.apply_player_command(&GameCommand::SetOffensiveExecution {
+                issuing_faction,
+                plan_id,
+                action,
+            })
+            .unwrap();
+        }
+        let state = sim.state();
+        let before = state.clone();
+        let work = state.work_diagnostics();
+        let plan = state.offensive_plan(plan_id).unwrap();
+        assert_eq!(plan.execution.phase, phase);
+        assert!(plan.execution.participants.is_empty());
+        let report = state.operational_progress(plan_id).unwrap();
+        let summary = build_formation_summary(&sim, army, sim.clock().elapsed()).unwrap();
+        let sheet = Sheet::formation(&sim, &summary, Page::Operations, true).unwrap();
+        assert!(sheet.brief.contains(report.reason.label()));
+        assert!(sheet.rows.len() <= ROWS);
+        let (_, text) = sheet.rows.iter().find(|(k, _)| *k == "Execution").unwrap();
+        assert!(text.contains("Corps executing"));
+        if phase == Phase::Planned {
+            assert!(sheet.brief.contains("Execute"));
+            assert!(text.contains("frontline roster") && !text.contains("Bn admitted"));
+        } else {
+            assert!(report.participants > 0);
+            assert!(text.contains(&format!("{} Bn admitted", report.participants)));
+            assert!(text.contains(&format!("{} designated", report.reserves)));
+            assert!(text.contains(&format!("{} waiting", report.waiting)));
+            assert!(text.contains(&format!("{} exploiting", report.committed)));
+        }
+        let observer = SimulationResource::for_player(before.clone(), FactionId::SideB);
+        let hidden = Sheet::formation(&observer, &summary, Page::Operations, true).unwrap();
+        assert!(!hidden.rows.iter().any(|(name, _)| *name == "Execution"));
+        assert_eq!(state, &before);
+        assert_eq!(state.work_diagnostics(), work);
+    }
+}
+
+#[test]
 fn dossier_physical_counts_match_authority_and_records_remain_private() {
     let mut sim = demo();
     for _ in 0..4 {
@@ -64,6 +147,24 @@ fn dossier_physical_counts_match_authority_and_records_remain_private() {
     );
     let command = Sheet::unit(&sim, unit, Page::Command).unwrap();
     let battalion = state.oob().battalion_formation_for_unit(unit).unwrap();
+    let unit_sheet = Sheet::unit(&sim, unit, Page::Overview).unwrap();
+    let parent = state
+        .oob()
+        .effective_parent(battalion.id(), state.clock().elapsed())
+        .unwrap();
+    assert!(unit_sheet.heading.contains(&format!("#U{}", unit.value())));
+    assert!(overview.heading.contains(&format!("#F{}", id.value())));
+    assert!(
+        unit_sheet.rows.iter().any(
+            |(label, value)| *label == "Reports to" && value.contains(parent.technical_label())
+        )
+    );
+    assert!(
+        unit_sheet
+            .rows
+            .iter()
+            .any(|(label, value)| *label == "Current duty" && value == duty.role.label())
+    );
     assert!(
         command
             .rows

@@ -883,21 +883,87 @@ fn command_v13_army_reserve_requires_explicit_commitment_and_keeps_corps_authori
     else {
         panic!("{result:?}");
     };
-    state.apply_command(&GameCommand::SetOffensiveExecution {
-        issuing_faction: FactionId::SideA,
-        plan_id: parent,
-        action: crate::OffensiveExecutionAction::Execute,
-    });
+    use crate::{OffensiveExecutionAction as Action, OffensiveExecutionPhase as Execution};
+    let execute = |s: &mut GameState, action| {
+        assert_eq!(
+            s.apply_command(&GameCommand::SetOffensiveExecution {
+                issuing_faction: FactionId::SideA,
+                plan_id: parent,
+                action,
+            }),
+            CommandResult::OffensivePlan(crate::OffensivePlanCommandResult::ExecutionChanged(
+                parent
+            ))
+        );
+    };
     let child = state.army_delegation(source).unwrap().child_objectives[&corps];
+    let release = GameCommand::CommitReserveFormation {
+        issuing_faction: FactionId::SideA,
+        owner: army,
+        formation: corps,
+    };
+    for paused in [false, true] {
+        let mut deferred = state.clone();
+        if paused {
+            execute(&mut deferred, Action::Execute);
+            execute(&mut deferred, Action::Pause);
+        }
+        let phase = deferred.offensive_plan(parent).unwrap().execution.phase;
+        assert_eq!(
+            deferred.apply_command(&release),
+            CommandResult::ReserveFormation(crate::ReserveFormationResult::Updated(corps))
+        );
+        assert_eq!(
+            deferred.offensive_plan(parent).unwrap().execution.phase,
+            phase
+        );
+        assert_eq!(
+            deferred.offensive_plan(child).unwrap().execution.phase,
+            Execution::Planned,
+            "parent {phase:?}"
+        );
+        assert!(
+            units
+                .iter()
+                .all(|u| !deferred.offensive.controllers.contains_key(u))
+        );
+        execute(
+            &mut deferred,
+            if paused {
+                Action::Resume
+            } else {
+                Action::Execute
+            },
+        );
+        assert_eq!(
+            deferred.offensive_plan(child).unwrap().execution.phase,
+            Execution::Active
+        );
+        deferred.validate_combat_indexes().unwrap();
+    }
+    execute(&mut state, Action::Execute);
+    // Mimic a deferred plan whose pinned primary no longer exists. Admission
+    // must fail as a whole, preserving the physical staging and command duty.
+    let mut blocked = state.clone();
+    blocked
+        .offensive
+        .records
+        .get_mut(&child)
+        .unwrap()
+        .source_component = Some(crate::FrontComponentId::new(u64::MAX));
+    let before = blocked.clone();
+    assert_eq!(
+        blocked.apply_command(&release),
+        CommandResult::ReserveFormation(crate::ReserveFormationResult::Rejected(
+            crate::CommandHierarchyRejection::ChildOperationRejected
+        ))
+    );
+    assert_eq!(blocked, before);
     assert_eq!(
         state.offensive_plan(child).unwrap().execution.phase,
         crate::OffensiveExecutionPhase::Planned
     );
-    state.apply_command(&GameCommand::CommitReserveFormation {
-        issuing_faction: FactionId::SideA,
-        owner: army,
-        formation: corps,
-    });
+    state.apply_command(&release);
     assert_eq!(
         state.offensive_plan(child).unwrap().execution.phase,
         crate::OffensiveExecutionPhase::Active,

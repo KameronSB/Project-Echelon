@@ -96,7 +96,7 @@ struct FormationCounterPool {
 #[derive(Default)]
 struct FormationSelectedCounters {
     stamp: crate::macro_overview_ui::CounterSelectionStamp,
-    keys: BTreeSet<LocalFormationKey>,
+    keys: BTreeMap<LocalFormationKey, Option<Color>>,
 }
 
 fn content(key: LocalFormationKey, presence: &LocalFormationPresence) -> CounterContent {
@@ -337,24 +337,28 @@ fn project_counters(
             .cache
             .local_formations
             .iter()
-            .filter(|(key, presence)| {
-                (inspector.focus() == InspectorFocus::Local
-                    && inspector.local_inspection() == Some(LocalInspection::Formation(**key)))
-                    || presence.units.iter().any(|id| {
-                        view.selection.units().contains(*id)
-                            || view
-                                .highlight
-                                .as_deref()
-                                .is_some_and(|h| h.units.contains(id))
-                    })
-                    || key.formation.is_some_and(|id| {
-                        context
-                            .formations
-                            .as_deref()
-                            .is_some_and(|f| f.contains(id))
-                    })
+            .filter_map(|(&key, presence)| {
+                let local = inspector.focus() == InspectorFocus::Local
+                    && inspector.local_inspection() == Some(LocalInspection::Formation(key));
+                let accent = if local
+                    || presence
+                        .units
+                        .iter()
+                        .any(|id| view.selection.units().contains(*id))
+                {
+                    None
+                } else if let Some(id) = key.formation.filter(|id| {
+                    context
+                        .formations
+                        .as_deref()
+                        .is_some_and(|f| f.contains(*id))
+                }) {
+                    Some(crate::military::accent(id))
+                } else {
+                    Some(view.highlight.as_deref()?.accent_for(&presence.units)?)
+                };
+                Some((key, accent))
             })
-            .map(|(key, _)| *key)
             .collect();
     }
     let active = view.overview.level == RepresentationLevel::Formations;
@@ -384,7 +388,7 @@ fn project_counters(
                 }
                 continue;
             };
-            let selected = selected_cache.keys.contains(&key);
+            let selected = selected_cache.keys.contains_key(&key);
             let nominal = counter_rect(point, entry.slot, entry.count);
             let centre = crate::units::local_counter_point(
                 camera,
@@ -507,8 +511,8 @@ fn project_counters(
             anchor.set_if_neq(CounterAnchor(Some(*point - rect.min)));
             let priority = rank + if *selected { pool.entries.len() } else { 0 };
             z.set_if_neq(ZIndex(i32::try_from(priority).unwrap_or(i32::MAX)));
-            border.set_if_neq(BorderColor::all(counter_style::outline(
-                *selected,
+            border.set_if_neq(BorderColor::all(counter_style::selection_outline(
+                selected_cache.keys.get(&key),
                 hovered == Some(key),
             )));
             if diagnostics.enabled

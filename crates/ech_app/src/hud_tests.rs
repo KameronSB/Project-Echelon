@@ -173,7 +173,7 @@ fn hud_feedback_keeps_new_commands_ahead_of_long_retained_status_and_warning() {
             .rect(HudPanel::Feedback)
             .unwrap()
             .width();
-        let budget = ((feedback_width - 16.) / FEEDBACK_FONT_SIZE).floor() as usize;
+        let budget = feedback_budget(feedback_width);
         let rows = |world: &mut World| {
             let mut lines = [String::new(), String::new()];
             for (row, text, node, layout) in world
@@ -260,6 +260,14 @@ fn hud_feedback_keeps_new_commands_ahead_of_long_retained_status_and_warning() {
             "session setup clears client-local notifications"
         );
     }
+}
+
+#[test]
+fn compact_feedback_keeps_the_complete_army_creation_receipt() {
+    let message = "Accepted | A Army 1 formed with 2 Corps (2 new)";
+    assert_eq!(feedback_line(message, feedback_budget(624.)), message);
+    assert!(feedback_budget(3440.) <= FEEDBACK_LINE_CHARS);
+    assert_eq!(feedback_budget(0.), 0);
 }
 
 #[test]
@@ -409,6 +417,45 @@ fn select_physical(world: &mut World) {
     world
         .resource_mut::<ToolbarState>()
         .activate(ToolbarContext::UnitSelection);
+}
+
+#[test]
+fn command_tray_clips_to_the_battlefield_at_every_supported_scale() {
+    for (width, height) in [
+        (1280., 720.),
+        (1920., 1080.),
+        (2560., 1440.),
+        (3440., 1440.),
+    ] {
+        for scale in [1., 1.25, 1.5, 2.] {
+            let mut world = fixture(width, height, scale);
+            world.init_resource::<crate::command_cards::CorpsCommandCardCache>();
+            world.init_resource::<crate::command_tray::CommandTray>();
+            select_physical(&mut world);
+            crate::command_tray::open(&mut world, None);
+            refresh_layout(&mut world);
+            let hud = world.resource::<HudLayout>();
+            let rect = hud
+                .rect(HudPanel::CommandTray)
+                .unwrap_or_else(|| panic!("Missing tray at {width}x{height} {scale}"));
+            let ui = UiScaleContext::new(Vec2::new(width, height), scale);
+            assert!(hud.contains_pointer(Some(rect.center() * scale), ui));
+            assert!(
+                rect.min.x >= 0.
+                    && rect.min.y >= 0.
+                    && rect.max.x <= width / scale
+                    && rect.max.y <= height / scale
+            );
+            for (panel, other) in &hud.rects {
+                if *panel != HudPanel::CommandTray {
+                    assert!(
+                        rect.intersect(*other).is_empty(),
+                        "Overlaps {panel:?} at {width}x{height} {scale}"
+                    );
+                }
+            }
+        }
+    }
 }
 
 #[test]

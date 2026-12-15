@@ -99,6 +99,7 @@ fn legacy_objective_encounter_shows_briefing_and_observes_only_authoritative_tim
 #[test]
 fn sandbox_control_switch_clears_local_intent_preserves_state_and_scopes_commands() {
     let mut app = fixture(Scenario::Original, SimulationResource::provisional());
+    app.insert_resource(crate::toolbar::ActiveMapTool::Move);
     app.world_mut()
         .resource_mut::<crate::selection::MapSelection>()
         .select_unit(UnitId::new(1001), FactionId::SideA, false);
@@ -112,6 +113,10 @@ fn sandbox_control_switch_clears_local_intent_preserves_state_and_scopes_command
         });
     let before = app.world().resource::<SimulationResource>().state().clone();
     switch_controlled_faction(app.world_mut(), FactionId::SideB);
+    assert_eq!(
+        *app.world().resource::<crate::toolbar::ActiveMapTool>(),
+        crate::toolbar::ActiveMapTool::None
+    );
     assert_eq!(
         app.world().resource::<SimulationResource>().state(),
         &before
@@ -281,6 +286,8 @@ fn scenario_browser_group_visibility_and_start_admission_use_cached_metadata() {
     assert!(primary.contains(&Scenario::ItalyV3Logistics));
     assert!(shown.contains(&Action::Start(Scenario::ItalyFreePlay)));
     assert!(shown.contains(&Action::ChooseFaction(FactionId::SideB)));
+    assert!(shown.contains(&Action::ChooseOpponent(true)));
+    assert!(shown.contains(&Action::ChooseOpponent(false)));
     assert!(!shown.contains(&Action::Load));
     let has_text = |app: &mut App, needle: &str| {
         app.world_mut()
@@ -289,6 +296,18 @@ fn scenario_browser_group_visibility_and_start_admission_use_cached_metadata() {
             .any(|text| text.0.contains(needle))
     };
     assert!(has_text(&mut app, "Recommended"));
+    assert!(has_text(&mut app, "Manual sandbox  ·  Selected"));
+    click(&mut app, Action::ChooseOpponent(true));
+    assert!(has_text(&mut app, "Human vs AI  ·  Selected"));
+    assert!(
+        app.world()
+            .resource::<SimulationResource>()
+            .state()
+            .opponent()
+            .is_none()
+    );
+    click(&mut app, Action::ChooseOpponent(false));
+    assert!(!app.world().resource::<ScenarioBrowser>().computer_opponent);
     assert!(!has_text(&mut app, Scenario::ItalyFreePlay.slug()));
     click(&mut app, Action::ToggleDetails);
     assert!(has_text(&mut app, Scenario::ItalyFreePlay.slug()));
@@ -296,8 +315,10 @@ fn scenario_browser_group_visibility_and_start_admission_use_cached_metadata() {
     assert!(has_text(&mut app, "Play as Country B  ·  Selected"));
     click(&mut app, Action::SelectScenario(Scenario::ItalyV3Logistics));
     assert!(!actions(&mut app).contains(&Action::ChooseFaction(FactionId::SideB)));
+    assert!(!actions(&mut app).contains(&Action::ChooseOpponent(true)));
     click(&mut app, Action::Group(ScenarioGroup::DeveloperLegacy));
     let legacy = actions(&mut app);
+    assert!(!legacy.contains(&Action::ChooseOpponent(true)));
     for entry in crate::scenario_catalogue::SCENARIOS {
         assert_eq!(
             legacy.contains(&Action::SelectScenario(entry.scenario)),
@@ -331,6 +352,102 @@ fn scenario_browser_group_visibility_and_start_admission_use_cached_metadata() {
             .query::<&Text>()
             .iter(app.world())
             .any(|text| text.0.contains("candidate-rivers.json"))
+    );
+}
+
+#[test]
+#[ignore = "requires unchanged external Northern Italy V3 package"]
+fn free_play_opponent_browser_is_opt_in_and_takeover_is_an_explicit_paused_transfer() {
+    use crate::clock::{ClockButtonAction, ClockControl, apply_clock_button};
+    let mut app = fixture(Scenario::Original, SimulationResource::provisional());
+    let human = FactionId::SideB;
+    let other = human.opposite();
+    click(&mut app, Action::Scenarios);
+    click(&mut app, Action::ChooseFaction(human));
+    click(&mut app, Action::ChooseOpponent(true));
+    click(&mut app, Action::Start(Scenario::ItalyFreePlay));
+    click(&mut app, Action::Discard);
+    for _ in 0..3 {
+        transition(app.world_mut());
+    }
+    let world = app.world_mut();
+    assert_eq!(active_scenario(world), Some(Scenario::ItalyFreePlay));
+    assert!(world.resource::<ClockControl>().is_paused());
+    let sim = world.resource::<SimulationResource>();
+    assert_eq!(sim.player_faction(), Some(human));
+    assert_eq!(sim.state().opponent().unwrap().faction, other);
+    assert_eq!(
+        hud_objective_status(world),
+        crate::hud::opponent_status(sim.state())
+    );
+    for _ in 0..12 {
+        world
+            .resource_mut::<SimulationResource>()
+            .advance_one_tick();
+    }
+    world
+        .resource_mut::<crate::simulation::CommandQueue>()
+        .push(GameCommand::ClearMovementPlan {
+            unit_id: UnitId::new(2001),
+        });
+    let mut expected = world.resource::<SimulationResource>().state().clone();
+    world.insert_resource(crate::toolbar::ActiveMapTool::Move);
+    switch_controlled_faction(world, other);
+    assert_eq!(
+        world.resource::<SimulationResource>().player_faction(),
+        Some(human)
+    );
+    assert!(take_over_opponent(world, human).is_err());
+    apply_clock_button(
+        &mut world.resource_mut::<ClockControl>(),
+        ClockButtonAction::PauseToggle,
+    );
+    assert!(take_over_opponent(world, other).is_err());
+    assert_eq!(world.resource::<SimulationResource>().state(), &expected);
+    assert_eq!(
+        *world.resource::<crate::toolbar::ActiveMapTool>(),
+        crate::toolbar::ActiveMapTool::Move
+    );
+    assert!(
+        !world
+            .resource::<crate::simulation::CommandQueue>()
+            .is_empty()
+    );
+    apply_clock_button(
+        &mut world.resource_mut::<ClockControl>(),
+        ClockButtonAction::PauseToggle,
+    );
+    expected
+        .take_over_opponent(ech_sim::CountryId::legacy(human), other)
+        .unwrap();
+    take_over_opponent(world, other).unwrap();
+    assert_eq!(
+        *world.resource::<crate::toolbar::ActiveMapTool>(),
+        crate::toolbar::ActiveMapTool::None
+    );
+    assert!(
+        world
+            .resource::<crate::simulation::CommandQueue>()
+            .is_empty()
+    );
+    assert_eq!(
+        world.resource::<SimulationResource>().player_faction(),
+        Some(other)
+    );
+    assert_eq!(world.resource::<SimulationResource>().state(), &expected);
+    assert!(world.resource::<ClockControl>().is_paused());
+    assert!(take_over_opponent(world, other).is_err());
+    switch_controlled_faction(world, human);
+    assert_eq!(
+        world.resource::<SimulationResource>().player_faction(),
+        Some(human)
+    );
+    assert!(
+        world
+            .resource::<SimulationResource>()
+            .state()
+            .opponent()
+            .is_none()
     );
 }
 
