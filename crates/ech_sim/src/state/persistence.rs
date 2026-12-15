@@ -1546,6 +1546,7 @@ impl GameState {
             defensive: self.defensive.clone(),
             fallback: self.fallback.clone(),
             offensive: self.offensive.clone(),
+            progress: Default::default(),
             map: Default::default(),
             river_crossings: Default::default(),
             supply: Default::default(),

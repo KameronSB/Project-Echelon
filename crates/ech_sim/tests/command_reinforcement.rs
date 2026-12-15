@@ -139,6 +139,302 @@ fn load_free_play_v3() -> (GameState, RiverCrossings) {
     )
 }
 
+/// Mirror the opt-in native route. Global cell 9654050 is the V3 Milan
+/// anchor at (10, -3). Neither side receives a scripted movement order.
+#[test]
+#[ignore = "requires the installed Northern Italy V3 package"]
+fn free_play_milan_progress() {
+    use OffensiveExecutionAction::{Execute, Pause, Resume};
+    use OffensivePlanCommandResult as Result;
+    let (mut game, _) = load_free_play_v3();
+    let issuing_faction = FactionId::SideA;
+    let actor = game.unique_country_for_faction(issuing_faction).unwrap();
+    let issue =
+        |state: &mut GameState, command| state.apply_country_command(actor, &command).unwrap();
+    let CommandResult::ArmyFormation(ArmyFormationResult::Created { army, corps, .. }) = issue(
+        &mut game,
+        GameCommand::FormArmy {
+            issuing_faction,
+            subordinate_formations: [110, 112, 115, 130].map(FormationId::new).to_vec(),
+        },
+    ) else {
+        panic!("Army creation")
+    };
+    assert_eq!(corps.len(), 2);
+    let edges = (-6..=1)
+        .flat_map(|r| {
+            let home = MicroHexCoord::new(0, r);
+            [
+                FrontLineEdge::new(home, MicroHexCoord::new(1, r - 1), HexDirection::NorthEast),
+                FrontLineEdge::new(home, MicroHexCoord::new(1, r), HexDirection::East),
+            ]
+        })
+        .collect();
+    let result = issue(
+        &mut game,
+        GameCommand::CreateDefensiveFrontLineOrder {
+            issuing_faction,
+            commanding_formation: army,
+            edges,
+        },
+    );
+    let CommandResult::FrontLineOrder(FrontLineCommandResult::Created {
+        order_id: source, ..
+    }) = result
+    else {
+        panic!("{result:?}")
+    };
+    let result = issue(
+        &mut game,
+        GameCommand::CreateOffensivePlan {
+            issuing_faction,
+            source,
+            objective_cells: (-6..=-3).map(|r| MicroHexCoord::new(10, r)).collect(),
+        },
+    );
+    let CommandResult::OffensivePlan(Result::Created(plan_id)) = result else {
+        panic!("{result:?}")
+    };
+    assert_eq!(
+        issue(
+            &mut game,
+            GameCommand::SetOffensivePosture {
+                issuing_faction,
+                plan_id,
+                posture: OffensivePosture::Aggressive
+            }
+        ),
+        CommandResult::OffensivePlan(Result::PostureChanged(plan_id))
+    );
+    assert_eq!(
+        issue(
+            &mut game,
+            GameCommand::SetOffensiveReservePolicy {
+                issuing_faction,
+                plan_id,
+                policy: OffensiveReservePolicy::Percent10
+            }
+        ),
+        CommandResult::OffensivePlan(Result::PolicyChanged(plan_id))
+    );
+    let action = |game: &mut GameState, action| {
+        assert_eq!(
+            issue(
+                game,
+                GameCommand::SetOffensiveExecution {
+                    issuing_faction,
+                    plan_id,
+                    action
+                }
+            ),
+            CommandResult::OffensivePlan(Result::ExecutionChanged(plan_id))
+        );
+    };
+    let lanes = game
+        .army_delegation(source)
+        .unwrap()
+        .child_objectives
+        .clone();
+    assert_eq!(lanes.len(), 2);
+    assert_eq!(
+        game.offensive_plan(plan_id).unwrap().execution.phase,
+        OffensiveExecutionPhase::Planned
+    );
+    let planned = game.operational_progress(plan_id).unwrap();
+    assert_eq!(planned.reason, ProgressReason::Planned);
+    assert_eq!(planned.participants, 0);
+    action(&mut game, Execute);
+    let mut roster = BTreeSet::new();
+    for (child, &plan) in &lanes {
+        let p = game.offensive_plan(plan).unwrap();
+        assert_eq!(p.owner, *child);
+        assert_eq!(p.execution.phase, OffensiveExecutionPhase::Active);
+        assert!(!p.execution.participants.is_empty());
+        for u in &p.execution.participants {
+            assert!(roster.insert(u.unit_id));
+        }
+        println!(
+            "Corps {child:?} source {:?}, plan {plan} with {} admitted",
+            p.source,
+            p.execution.participants.len()
+        );
+    }
+    assert!(
+        game.offensive_plan(plan_id)
+            .unwrap()
+            .execution
+            .participants
+            .is_empty()
+    );
+    assert_eq!(roster.len(), 25);
+    let admitted = game.operational_progress(plan_id).unwrap();
+    assert_eq!((admitted.participants, admitted.active_lanes), (25, 2));
+    assert!(
+        roster.is_subset(
+            &game
+                .offensive_execution_affected_units(plan_id)
+                .into_iter()
+                .collect()
+        )
+    );
+    let mut positions = roster
+        .iter()
+        .map(|&id| game.unit(id).unwrap().position())
+        .collect::<Vec<_>>();
+    let mut steps = 0;
+    let mut control = game.control_revision();
+    let mut captures = 0;
+    let mut battles = 0;
+    let mut reprojections = 0;
+    let generations = |game: &GameState| {
+        lanes
+            .values()
+            .map(|&id| {
+                game.front_line_effective_generation(game.offensive_plan(id).unwrap().source)
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut previous = generations(&game);
+    for tick in 1..=384 {
+        game.advance_one_tick();
+        for (&id, at) in roster.iter().zip(&mut positions) {
+            let next = game.unit(id).unwrap().position();
+            steps += usize::from(*at != next);
+            *at = next;
+        }
+        if tick == 4 {
+            action(&mut game, Pause);
+            assert_eq!(
+                game.operational_progress(plan_id).unwrap().reason,
+                ProgressReason::Paused
+            );
+            assert!(
+                lanes
+                    .values()
+                    .all(|&id| game.offensive_plan(id).unwrap().execution.phase
+                        == OffensiveExecutionPhase::Paused)
+            );
+            action(&mut game, Resume);
+        }
+        let new_contact = game.combats().len() > battles;
+        let gained = game.control_revision() != control;
+        let next = generations(&game);
+        reprojections += usize::from(previous != next);
+        previous = next;
+        captures += usize::from(gained);
+        battles = game.combats().len();
+        control = game.control_revision();
+        if matches!(tick, 1 | 4 | 32 | 64 | 96 | 102 | 103 | 192 | 384) || gained || new_contact {
+            let work = game.work_diagnostics();
+            let report = game.operational_progress(plan_id).unwrap();
+            assert_eq!(game.work_diagnostics(), work);
+            println!("  progress={report:?}");
+            if new_contact {
+                assert_eq!(report.reason, ProgressReason::Combat);
+            }
+            let orders = roster
+                .iter()
+                .filter(|&&id| game.order(id).is_some_and(|o| o.status().is_active()))
+                .count();
+            println!(
+                "tick={tick} steps={steps} orders={orders} battles={battles} control_changes={captures} reprojections={reprojections}"
+            );
+            println!(
+                "  Army phase {:?} audit {:?} topology {:?}",
+                game.offensive_plan(plan_id).unwrap().execution.phase,
+                game.army_frontage_audit(source).map(|a| a.status),
+                game.committed_frontage_topology(source).map(|t| (
+                    t.generation,
+                    t.primary,
+                    t.components
+                        .iter()
+                        .map(|c| (c.id, c.edges.len(), c.kind))
+                        .collect::<Vec<_>>(),
+                    t.unresolved
+                ))
+            );
+            for &id in lanes.values() {
+                let p = game.offensive_plan(id).unwrap();
+                let topo = game.committed_frontage_topology(p.source);
+                let parts = topo.map(|t| {
+                    (
+                        t.generation,
+                        t.primary,
+                        t.components
+                            .iter()
+                            .map(|c| (c.id, c.edges.len()))
+                            .collect::<Vec<_>>(),
+                    )
+                });
+                println!(
+                    "  plan={id} phase={:?} source={:?} status={:?} committed={parts:?} suspended={:?} failed={:?} recovery={:?}",
+                    p.execution.phase,
+                    p.source_component,
+                    game.offensive_plan_status(id),
+                    p.execution.suspended,
+                    p.execution.failed_contacts,
+                    p.execution.reorganisation
+                );
+            }
+        }
+    }
+    for combat in game.combats() {
+        println!(
+            "contact {} at {:?} ended {:?}, advances {:?}",
+            combat.started_at(),
+            combat.target(),
+            combat.completion_reason(),
+            combat.advanced_attackers()
+        );
+    }
+    game.validate_combat_indexes().unwrap();
+    game.validate_movement_order_index().unwrap();
+    assert!(steps > 0 && battles > 0 && captures > 0 && reprojections > 0);
+    assert!(game.combats().any(|c| !c.advanced_attackers().is_empty()));
+    let halted = game.operational_progress(plan_id).unwrap();
+    assert_eq!(halted.reason, ProgressReason::SplitFront);
+    assert_eq!(halted.primary, Some(FrontComponentId::new(1)));
+    assert_eq!(halted.secondary.len(), 1);
+    assert_eq!(halted.active_lanes, 0);
+    assert_eq!(halted.failed_contacts, 0);
+    assert!(
+        halted
+            .lanes
+            .iter()
+            .all(|p| p.phase == OffensiveExecutionPhase::Paused && p.block.is_some())
+    );
+
+    // Keep the same Army and its suspended lanes. Let the player turn off
+    // production and recover using the ordinary national ledger.
+    for (assigned, ticks) in [(0, 2208), (4, 864)] {
+        assert_eq!(
+            issue(
+                &mut game,
+                GameCommand::SetSupplyFactories {
+                    issuing_faction,
+                    assigned
+                }
+            ),
+            CommandResult::SupplyFactories(AllocationResult::Applied(assigned))
+        );
+        game.advance_ticks(ticks);
+        let report = game.operational_progress(plan_id).unwrap();
+        println!(
+            "factories={assigned} tick={} stock={}/{} low={} disconnected={}",
+            game.clock().elapsed(),
+            report.stock,
+            report.capacity,
+            report.low_supply,
+            report.unconnected
+        );
+        if assigned == 0 {
+            assert!(report.low_supply > 0);
+        } else {
+            assert!(report.stock * 2 > report.capacity);
+        }
+    }
+}
+
 #[test]
 #[ignore = "requires checked-in Northern Italy V3 package"]
 fn free_play_v3_army_edit_preserves_active_attack_and_exact_corps_duties() {

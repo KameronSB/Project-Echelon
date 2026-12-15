@@ -22,6 +22,7 @@ mod persistence;
 mod personnel;
 mod personnel_command;
 mod physical_frontage;
+pub(crate) mod progress;
 mod relocation;
 mod reserve_formations;
 mod supply;
@@ -596,6 +597,8 @@ pub struct GameState {
     fallback: crate::fallback::FallbackPlans,
     pub(crate) offensive: crate::offensive::OffensivePlans,
     #[serde(skip)]
+    progress: NonAuthoritative<progress::DisplayHistory>,
+    #[serde(skip)]
     map: MicroHexMap,
     #[serde(skip)]
     pub(crate) river_crossings: crate::RiverCrossings,
@@ -820,6 +823,7 @@ impl GameState {
             front_line_dependency_coordinates: BTreeMap::new(),
             front_line_projection_revisions: BTreeMap::new(),
             offensive: crate::offensive::OffensivePlans::default(),
+            progress: Default::default(),
             reintegration: crate::cohesion::OperationalReintegration::default(),
             defensive: crate::defensive::DefensiveOperations::default(),
             fallback: crate::fallback::FallbackPlans::default(),
@@ -1191,6 +1195,7 @@ impl GameState {
         }
         self.resolve_encounter_objective();
         self.observe_frontline_objective_progress();
+        self.sample_display_progress();
         self.publish_command_destinations();
         TickOutcome { changed_units }
     }
@@ -9898,6 +9903,7 @@ mod order_tests {
 
 #[cfg(test)]
 mod elastic_front_line_state_tests {
+    include!("state/progress/tests.rs");
     include!("state/objective_hold_tests.rs");
     include!("state/frontline_objective_tests.rs");
     include!("state/formation_reserve_tests.rs");
