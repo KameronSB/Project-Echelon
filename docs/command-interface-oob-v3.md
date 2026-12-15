@@ -1,5 +1,9 @@
 # Project Echelon command interface and Order of Battle V3
 
+[Commander shelf V3.1](autonomous-opponent-operational-ai-v1.md#commander-shelf-v31)
+updates selection, expansion and paging. The V3 acceptance record below
+describes the earlier focus behaviour.
+
 ## Delivery checklist
 
 - [x] A. Inspect the V2 room, capture the starting point, establish identity and input contracts.

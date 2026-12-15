@@ -7,7 +7,9 @@ cargo run -p ech_app --locked
 ```
 
 For a first game, open **Scenarios**, select **Free Play** in Northern Italy,
-choose Country A or Country B, then press **Start Game**. Both theatre scenarios
+choose Country A or Country B and select **Human vs AI** to face the other
+country. Choose **Human vs human** for the default manual sandbox. Press
+**Start Game**, then **Resume**. Both theatre scenarios
 require the validated Northern Italy V3 runtime files. A fresh clone needs a
 local installation. [V3 package setup](docs/northern-italy-v3-package.md)
 
@@ -34,10 +36,19 @@ These candidates are provisional and are not used in package names, stable APIs,
 ## Current status
 
 **Northern Italy — Free Play** starts paused. Both countries have finite
-personnel reserves, supply and independent formations. Give either side its
-orders through the Country panel. Play at your own pace without a scripted
-opponent or victory deadline. Direct launch uses `--scenario=free-play` and
-accepts `--faction=b`. [Starting forces and balances](docs/northern-italy-free-play.md)
+personnel reserves, supply and independent formations. In **Human vs AI**,
+use **AI** to inspect the opponent's last decision and next review.
+Pausing and choosing **Country → Take over** ends AI control for this game.
+The manual sandbox allows local country switching. Neither mode has a deadline.
+Direct launch uses `--scenario=free-play` and accepts `--faction=b`.
+Set `$env:ECH_FREE_PLAY_OPPONENT='1'` in PowerShell for a fresh AI game.
+[Starting forces and balances](docs/northern-italy-free-play.md)
+
+Select an Army and use **Show Corps** to switch between its Corps while
+keeping the parent in view. **Inspect → Operations** shows who actually
+joined an offensive, what they are doing and why they may have stopped.
+[Controls and Milan walkthrough](docs/autonomous-opponent-operational-ai-v1.md)
+· [Isolated builds, native captures and test results](docs/autonomous-opponent-operational-ai-v1-verification.md)
 
 **Northern Italy — Defence of Piacenza** puts you in command of the defender
 against the existing supply-aware opponent. Open the mission briefing for the

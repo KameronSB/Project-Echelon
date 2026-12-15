@@ -1,10 +1,27 @@
 # Architecture
 
+## Optional Free Play opponent
+
+[Autonomous Opponent V1](autonomous-opponent-operational-ai-v1.md) adds one
+host-owned country grant at fresh Free Play setup. The simulation runs its
+due review after handoffs, summary refresh and commander intelligence.
+National orders cross the country admission boundary. The Army delegates
+execution to the existing Corps plans. No formation inherits a permission
+from the country controller. The app renders retained decisions and can
+request an explicit paused takeover that retires the grant.
+
+V11 carries the grant and policy record only for an active opponent. Manual
+games and games after takeover keep V10. Older saves load with no national
+controller. The progress inspector combines current child execution with a
+disposable observation window. National reviews maintain their own saved
+progress markers and never consult the display window.
+[Replay, scheduling and performance evidence](autonomous-opponent-operational-ai-v1-verification.md)
+
 ## Free Play sustainability
 
 [National production](free-play-sustainability-v1.md) runs in ech_sim before
 local distribution. Country-authorised allocation changes and fixed-point
-progress share the v10 save envelope with operational authority. The client
+progress share the operational save envelope from v10 onward. The client
 reads ProductionReport for the controlled country and submits SetSupplyFactories.
 Commander policies do not allocate factories.
 
@@ -12,8 +29,9 @@ The scenario catalogue presents Northern Italy Free Play and the Piacenza
 logistics encounter on the same V3 terrain. Free Play composes the existing
 deployment, river, country, personnel, commander and supply rules through
 `ech_sim`. Its new versioned identity keeps legacy save bindings and starting
-rosters separate. Selecting a country is client-local and authorises that
-country's commands. [Free Play setup](northern-italy-free-play.md)
+rosters separate. The manual sandbox supports local country switching.
+With a national opponent, the host validates the actor against its grant.
+[Free Play setup](northern-italy-free-play.md)
 
 [Operational Command Intelligence V1](operational-command-intelligence-v1.md)
 adds a formation-level decision stage after fixed-tick handoffs and summary

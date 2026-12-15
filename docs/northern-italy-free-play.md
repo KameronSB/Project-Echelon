@@ -1,9 +1,17 @@
 # Northern Italy — Free Play
 
-Free Play starts paused. Choose Country A or Country B in the theatre browser. The Country panel also lets you switch control during play. Each side waits for your orders. You choose the frontlines, objectives and timing. For a timed game against an opponent, choose Defence of Piacenza.
+Free Play starts paused. Choose Country A or Country B in the theatre browser.
+The default **Human vs human** sandbox lets you switch sides in **Country**.
+Choose **Human vs AI** for an opponent that organises, defends and attacks
+once the clock runs. Open **AI** to follow its decisions. Pause and select
+**Country → Take over** to end computer control permanently in this session.
+Both modes have no deadline. For a timed encounter choose Defence of Piacenza.
+[Opponent controls and operational progress](autonomous-opponent-operational-ai-v1.md)
 
 Direct launch uses `cargo run -p ech_app -- --scenario=free-play`. Append
-`--faction=b` to start as Country B. The selected country appears in the HUD
+`--faction=b` to start as Country B. Set `$env:ECH_FREE_PLAY_OPPONENT='1'`
+before a direct launch to enable the opponent for a new game. A loaded save
+keeps its own control mode. The selected country appears in the HUD
 and its formations open in the Order of Battle. The browser's **Scenario
 details** control shows the map, rules and saved scenario ID.
 [V3 installation and source credits](northern-italy-v3-package.md)
