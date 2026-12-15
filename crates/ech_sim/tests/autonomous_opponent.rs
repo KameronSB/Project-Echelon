@@ -4,8 +4,12 @@ use ech_sim::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
+#[path = "autonomous_opponent/continuation.rs"]
+mod continuation;
 #[path = "autonomous_opponent/evidence.rs"]
 mod evidence;
+#[path = "autonomous_opponent/handoff.rs"]
+mod handoff;
 
 const DAY: u64 = 96;
 const SIDES: [FactionId; 2] = [FactionId::SideA, FactionId::SideB];
@@ -57,11 +61,14 @@ fn versus_ai(human: FactionId) -> GameState {
 #[ignore = "requires the installed Northern Italy V3 package"]
 fn manual_free_play() {
     let mut state = free_play();
+    let mut twin = continuation::checkpoint(&state, FactionId::SideA);
     let opening = state
         .units()
         .map(|u| (u.id(), u.position()))
         .collect::<Vec<_>>();
     state.advance_ticks(4 * DAY);
+    twin.advance_ticks(4 * DAY);
+    assert!(state == twin && twin.opponent().is_none());
     assert!(state.opponent().is_none());
     assert_eq!(state.front_line_orders().len(), 0);
     assert_eq!(state.offensive_plans().len(), 0);
@@ -80,11 +87,18 @@ fn both_openings() {
     // No orders from the player. Every opposing attack must originate in AI play.
     for human in SIDES {
         let mut state = versus_ai(human);
-        let mut twin = state.clone();
+        let mut twin = continuation::checkpoint(&state, human);
         let mut evidence = evidence::Evidence::new(&state);
-        for _ in 0..4 * DAY {
+        for tick in 1..=4 * DAY {
             let outcome = evidence.tick(&mut state);
-            assert_eq!(outcome, twin.advance_one_tick_detailed());
+            assert!(
+                outcome == twin.advance_one_tick_detailed(),
+                "diverged at {tick}"
+            );
+            if continuation::opening_checkpoint(&state, human, tick) {
+                assert!(state == twin, "opening diverged at {tick}");
+                twin = continuation::checkpoint(&twin, human);
+            }
         }
         assert!(state == twin);
         let ai = state.opponent().unwrap();
@@ -131,6 +145,7 @@ fn both_openings() {
                 .all(|f| state.commander_policy(f.id()).mode == CommanderMode::Manual)
         );
         evidence.finish(&state, true);
+        continuation::takeover(twin, human);
     }
 }
 
@@ -186,6 +201,7 @@ fn thirty_days() {
     let human = state.unique_country_for_faction(FactionId::SideA).unwrap();
     let mut evidence = evidence::Evidence::new(&state);
     let plan_id = player_army(&mut state, human);
+    let mut twin = continuation::checkpoint(&state, FactionId::SideA);
     let mut assigned = 0;
     for tick in 0..30 * DAY {
         if tick == 24 {
@@ -194,8 +210,10 @@ fn thirty_days() {
                 plan_id,
                 action: OffensiveExecutionAction::Execute,
             };
+            let admitted = state.apply_country_command(human, &order).unwrap();
+            assert!(admitted == twin.apply_country_command(human, &order).unwrap());
             assert_eq!(
-                state.apply_country_command(human, &order).unwrap(),
+                admitted,
                 CommandResult::OffensivePlan(OffensivePlanCommandResult::ExecutionChanged(plan_id))
             );
             assert!(state.operational_progress(plan_id).unwrap().participants > 0);
@@ -207,9 +225,9 @@ fn thirty_days() {
                 target: MicroHexCoord::new(4, 0),
                 append: false,
             };
-            let CommandResult::GroupAreaAdvance(result) =
-                state.apply_country_command(human, &order).unwrap()
-            else {
+            let admitted = state.apply_country_command(human, &order).unwrap();
+            assert!(admitted == twin.apply_country_command(human, &order).unwrap());
+            let CommandResult::GroupAreaAdvance(result) = admitted else {
                 panic!("player reinforcement order")
             };
             assigned += result.assigned.len();
@@ -219,9 +237,19 @@ fn thirty_days() {
                 result.unassigned.len()
             );
         }
-        evidence.tick(&mut state);
+        let outcome = evidence.tick(&mut state);
+        let elapsed = tick + 1;
+        assert!(
+            outcome == twin.advance_one_tick_detailed(),
+            "diverged at {elapsed}"
+        );
+        if matches!(elapsed, 96 | 384 | 1440 | 2880) {
+            assert!(state == twin, "opposing operations diverged at {elapsed}");
+            twin = continuation::checkpoint(&twin, FactionId::SideA);
+        }
     }
     assert!(assigned > 0);
     assert_eq!(state.clock().elapsed().value(), 30 * DAY);
+    assert!(state == twin);
     evidence.finish(&state, false);
 }

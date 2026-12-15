@@ -13,6 +13,7 @@ mod operations;
 mod organisation;
 #[cfg(test)]
 mod tests;
+mod validation;
 
 const VERSION: u16 = 1;
 const TRACE_LIMIT: usize = 24;
@@ -71,6 +72,7 @@ pub struct Opponent {
     pub threatened: bool,
     pub history: Vec<OpponentDecision>,
     pub last_command: Option<OpponentDecision>,
+    pub last_review: u64,
     pub next_review: u64,
     pub reviews: u64,
     pub submissions: u64,
@@ -121,6 +123,7 @@ impl GameState {
             threatened: false,
             history: Vec::new(),
             last_command: None,
+            last_review: 0,
             next_review: 1,
             reviews: 0,
             submissions: 0,
@@ -164,6 +167,19 @@ impl GameState {
 
     pub(super) fn process_opponent(&mut self, changed: &mut Vec<UnitId>) {
         let now = self.clock.elapsed().value();
+        // A changed committed generation on this Army's own line can shorten
+        // containment backoff. Poll only the source ID at normal review slots.
+        // A missing/pending generation cannot wake an attack.
+        if let Some(p) = self.opponent.as_ref()
+            && p.phase == OpponentPhase::Contain
+            && now < p.next_review
+            && now.saturating_sub(p.last_review).is_multiple_of(REVIEW)
+            && let Some(front) = p.source.and_then(|id| self.committed_frontage_topology(id))
+            && p.progress.and_then(|(_, _, generation)| generation) != Some(front.generation)
+            && let Some(opponent) = self.opponent.as_mut()
+        {
+            opponent.next_review = now;
+        }
         // Keep the live grant installed during transactional command clones.
         let Some(mut policy) = self
             .opponent
@@ -174,6 +190,7 @@ impl GameState {
             return;
         };
         policy.reviews += 1;
+        policy.last_review = now;
         policy.next_review = now.saturating_add(1);
         let before = policy.submissions;
         let action = policy.review(self, now);

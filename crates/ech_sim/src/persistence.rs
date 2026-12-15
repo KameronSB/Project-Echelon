@@ -31,6 +31,8 @@ pub const HANDOFF_SAVE_FORMAT_VERSION: u32 = 8;
 pub const INTELLIGENCE_SAVE_FORMAT_VERSION: u32 = 9;
 /// Optional national production, including all handoff and intelligence authority.
 pub const PRODUCTION_SAVE_FORMAT_VERSION: u32 = 10;
+/// Free Play with an explicit national controller. Manual games still use V10.
+pub const OPPONENT_SAVE_FORMAT_VERSION: u32 = 11;
 const MAGIC: &[u8; 8] = b"ECHSAVE1";
 const HEADER_BYTES: usize = 8 + 4 + 8 + 32;
 
@@ -57,6 +59,19 @@ pub struct SaveMetadata {
 }
 
 impl SaveMetadata {
+    fn validate_player(&self, snapshot: &FrozenSimulation) -> Result<(), SaveError> {
+        if let Some(policy) = snapshot.state.opponent()
+            && (self.scenario != crate::FREE_PLAY_SCENARIO_ID
+                || self.player_faction != Some(policy.faction.opposite())
+                || self.objective_demo.is_some())
+        {
+            return Err(SaveError::InvalidState(
+                "invalid opponent scenario or player".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<(), SaveError> {
         if self.name.trim().is_empty()
             || self.name.len() > 80
@@ -132,6 +147,12 @@ type CountrySavePayload = (
     CountrySaveBinding,
 );
 
+type ProductionSavePayload = (
+    HandoffSavePayload,
+    crate::state::intelligence::Intelligence,
+    crate::production::Production,
+);
+
 type PersonnelSavePayload = (
     SaveMetadata,
     FrozenSimulation,
@@ -169,6 +190,7 @@ impl FrozenSimulation {
                 &state.handoffs,
                 &state.intelligence,
                 &state.production,
+                &state.opponent,
             ))
             .map_err(codec_error)?
             > MAX_SAVE_BYTES.saturating_sub(2048) as u64
@@ -355,6 +377,22 @@ impl FrozenSimulation {
     /// Validates map-independent bounds and structural relationships. Restore
     /// additionally validates immutable-map presence, occupancy and ownership.
     pub fn validate(&self) -> Result<(), SaveError> {
+        if let Some(opponent) = self.state.opponent() {
+            opponent
+                .validate_bounds(self.saved_tick())
+                .map_err(SaveError::InvalidState)?;
+            if self.state.production.len() != 2
+                || !self.state.production.contains_key(&opponent.country)
+                || self.country_binding.is_none()
+                || self.river_binding.is_none()
+                || self.supply_binding.is_none()
+                || self.state.playable_encounter().is_some()
+            {
+                return Err(SaveError::InvalidState(
+                    "incomplete opponent environment".into(),
+                ));
+            }
+        }
         if let Some(binding) = &self.country_binding {
             binding
                 .registry
@@ -485,7 +523,16 @@ impl FrozenSimulation {
 
     /// Deterministic authority-only encoding suitable for continuation evidence.
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, SaveError> {
-        if !self.state.production.is_empty() {
+        if let Some(opponent) = self.state.opponent() {
+            codec()
+                .serialize(&(
+                    self.handoff_bytes()?,
+                    &self.state.intelligence,
+                    &self.state.production,
+                    opponent,
+                ))
+                .map_err(codec_error)
+        } else if !self.state.production.is_empty() {
             codec()
                 .serialize(&(
                     self.handoff_bytes()?,
@@ -608,30 +655,39 @@ pub fn encode_save(
 ) -> Result<Vec<u8>, SaveError> {
     metadata.validate()?;
     snapshot.validate()?;
+    metadata.validate_player(snapshot)?;
     if metadata.map_fingerprint != snapshot.map_fingerprint {
         return Err(SaveError::MapMismatch);
     }
     let (version, payload) = if !snapshot.state.production.is_empty() {
-        (
-            PRODUCTION_SAVE_FORMAT_VERSION,
-            codec()
-                .serialize(&(
-                    (
-                        metadata,
-                        snapshot,
-                        &snapshot.river_binding,
-                        &snapshot.supply_binding,
-                        &snapshot.logistics_binding,
-                        &snapshot.battle_group_binding,
-                        &snapshot.personnel_binding,
-                        &snapshot.country_binding,
-                        &snapshot.state.handoffs,
-                    ),
-                    &snapshot.state.intelligence,
-                    &snapshot.state.production,
-                ))
-                .map_err(codec_error)?,
-        )
+        let production = (
+            (
+                metadata,
+                snapshot,
+                &snapshot.river_binding,
+                &snapshot.supply_binding,
+                &snapshot.logistics_binding,
+                &snapshot.battle_group_binding,
+                &snapshot.personnel_binding,
+                &snapshot.country_binding,
+                &snapshot.state.handoffs,
+            ),
+            &snapshot.state.intelligence,
+            &snapshot.state.production,
+        );
+        if let Some(policy) = snapshot.state.opponent() {
+            (
+                OPPONENT_SAVE_FORMAT_VERSION,
+                codec()
+                    .serialize(&(production, policy))
+                    .map_err(codec_error)?,
+            )
+        } else {
+            (
+                PRODUCTION_SAVE_FORMAT_VERSION,
+                codec().serialize(&production).map_err(codec_error)?,
+            )
+        }
     } else if snapshot.state.intelligence.present() {
         (
             INTELLIGENCE_SAVE_FORMAT_VERSION,
@@ -787,6 +843,7 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
         HANDOFF_SAVE_FORMAT_VERSION,
         INTELLIGENCE_SAVE_FORMAT_VERSION,
         PRODUCTION_SAVE_FORMAT_VERSION,
+        OPPONENT_SAVE_FORMAT_VERSION,
     ]
     .contains(&version)
     {
@@ -809,14 +866,26 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
         HANDOFF_SAVE_FORMAT_VERSION
             | INTELLIGENCE_SAVE_FORMAT_VERSION
             | PRODUCTION_SAVE_FORMAT_VERSION
+            | OPPONENT_SAVE_FORMAT_VERSION
     ) {
         let mut production = crate::production::Production::default();
-        let (decoded, intelligence, canonical) = if version == PRODUCTION_SAVE_FORMAT_VERSION {
-            let payload: (
-                HandoffSavePayload,
-                crate::state::intelligence::Intelligence,
-                crate::production::Production,
-            ) = codec().deserialize(payload).map_err(codec_error)?;
+        let mut opponent = None;
+        let (decoded, intelligence, canonical) = if matches!(
+            version,
+            PRODUCTION_SAVE_FORMAT_VERSION | OPPONENT_SAVE_FORMAT_VERSION
+        ) {
+            let (payload, canonical) = if version == OPPONENT_SAVE_FORMAT_VERSION {
+                let pair: (ProductionSavePayload, crate::Opponent) =
+                    codec().deserialize(payload).map_err(codec_error)?;
+                let canonical = codec().serialize(&pair).map_err(codec_error)?;
+                opponent = Some(pair.1);
+                (pair.0, canonical)
+            } else {
+                let production: ProductionSavePayload =
+                    codec().deserialize(payload).map_err(codec_error)?;
+                let canonical = codec().serialize(&production).map_err(codec_error)?;
+                (production, canonical)
+            };
             if payload.2.is_empty()
                 || payload.0.6.is_some()
                 || payload.0.7.is_none()
@@ -826,7 +895,6 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
                     "invalid production envelope".into(),
                 ));
             }
-            let canonical = codec().serialize(&payload).map_err(codec_error)?;
             production = payload.2;
             (payload.0, payload.1, canonical)
         } else if version == INTELLIGENCE_SAVE_FORMAT_VERSION {
@@ -868,6 +936,7 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
         snapshot.country_binding = countries;
         snapshot.state.handoffs = handoffs;
         snapshot.state.production = production;
+        snapshot.state.opponent = opponent;
         snapshot.state.intelligence = intelligence;
         (metadata, snapshot, canonical)
     } else if version == COUNTRY_SAVE_FORMAT_VERSION {
@@ -961,6 +1030,7 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
     };
     metadata.validate()?;
     snapshot.validate()?;
+    metadata.validate_player(&snapshot)?;
     if metadata.map_fingerprint != snapshot.map_fingerprint {
         return Err(SaveError::MapMismatch);
     }

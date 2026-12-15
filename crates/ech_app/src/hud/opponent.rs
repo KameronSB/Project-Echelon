@@ -33,7 +33,7 @@ pub(crate) fn opponent_status(game: &GameState) -> String {
         let _ = write!(
             text,
             "\nREVIEW   ·   t{}\n{}   /   {}\n",
-            latest.tick, latest.action, assessment
+            p.last_review, latest.action, assessment
         );
         if p.threatened {
             text.push_str("Pressure on the defensive line\n");

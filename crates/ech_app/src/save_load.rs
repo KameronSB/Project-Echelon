@@ -2437,8 +2437,11 @@ mod tests {
             assert_eq!(loaded.state(), game.state());
         }
         metadata.player_faction = Some(human.opposite());
-        save_files::write_save(&path, &metadata, &snapshot, true).unwrap();
-        assert!(load_candidate(&path).is_err());
+        assert!(save_files::write_save(&path, &metadata, &snapshot, true).is_err());
+        assert_eq!(
+            load_candidate(&path).unwrap().simulation.player_faction(),
+            Some(human)
+        );
     }
 
     #[test]
