@@ -520,7 +520,10 @@ fn topology_normal_manoeuvre_closes_contains_and_clears_hostile_pocket() {
     twin.advance_ticks(100);
     assert_eq!(state, twin);
     let roles = state.frontage_responsibilities(id);
-    let pocket = roles.iter().find(|r| r.kind == crate::FrontageRole::HostilePocket).unwrap();
+    let pocket = roles
+        .iter()
+        .find(|r| r.kind == crate::FrontageRole::HostilePocket)
+        .unwrap();
     assert!(pocket.assigned > 0);
     let retired = pocket.component;
     let settled = state.work_diagnostics();
@@ -571,8 +574,20 @@ fn topology_normal_manoeuvre_closes_contains_and_clears_hostile_pocket() {
         "Topology command scenario work: {:?}",
         state.work_diagnostics()
     );
-    assert!(state.frontage_responsibilities(id).iter().all(|r| r.component != retired));
-    assert!(!state.committed_frontage_topology(id).unwrap().responsibilities.values().any(|&id| id == retired));
+    assert!(
+        state
+            .frontage_responsibilities(id)
+            .iter()
+            .all(|r| r.component != retired)
+    );
+    assert!(
+        !state
+            .committed_frontage_topology(id)
+            .unwrap()
+            .responsibilities
+            .values()
+            .any(|&id| id == retired)
+    );
 }
 
 #[test]

@@ -469,8 +469,18 @@ fn army_partition_closed_secondary_preserves_primary_and_rejects_implicit_releas
             let contacts = state.secondary_frontage_contact_cells(source);
             assert!(!contacts.is_empty());
             for sector in &audit.sectors {
-                assert_eq!(state.secondary_frontage_contact_cells(sector.source), contacts);
-                assert_eq!(state.committed_frontage_topology(sector.source).unwrap().components.len(), 1);
+                assert_eq!(
+                    state.secondary_frontage_contact_cells(sector.source),
+                    contacts
+                );
+                assert_eq!(
+                    state
+                        .committed_frontage_topology(sector.source)
+                        .unwrap()
+                        .components
+                        .len(),
+                    1
+                );
             }
             let before = state.clone();
             assert_eq!(

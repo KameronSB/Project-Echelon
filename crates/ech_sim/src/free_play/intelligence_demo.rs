@@ -86,7 +86,7 @@ pub fn prepare_intelligence_demo(game: &mut GameState) -> Result<IntelligenceDem
     })
 }
 
-fn issue(
+pub(super) fn issue(
     game: &mut GameState,
     country: CountryId,
     command: GameCommand,
@@ -95,7 +95,7 @@ fn issue(
         .map_err(|error| format!("demonstration country authority: {error:?}"))
 }
 
-fn defend(
+pub(super) fn defend(
     game: &mut GameState,
     country: CountryId,
     owner: FormationId,
