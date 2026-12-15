@@ -42,6 +42,7 @@ use bevy::{prelude::*, window::PrimaryWindow};
 use ech_sim::{FormationId, FormationKind};
 pub(crate) use model::operation_status;
 use model::{Structure, Tree};
+use std::collections::{BTreeMap, BTreeSet};
 
 const BAR_HEIGHT: f32 = 28.;
 const CARD_HEIGHT: f32 = 98.;
@@ -119,6 +120,7 @@ enum Action {
     All,
     Independent,
     Reports(FormationId),
+    ToggleChildren(FormationId),
     Select(FormationId),
     Open(Option<HierarchyAction>),
     Previous,
@@ -151,6 +153,7 @@ struct CommandDetails {
 struct Page {
     width: f32,
     focus: Option<FormationId>,
+    toggle: Option<(FormationId, bool)>,
     reports: Option<FormationId>,
     cards: Vec<FormationId>,
     selected_count: usize,
@@ -168,6 +171,11 @@ pub(crate) struct CorpsCommandCardCache {
     selected_count: usize,
     range_anchor: Option<FormationId>,
     focus: Option<FormationId>,
+    /// An explicit collapse survives reselecting the same parent. A newly
+    /// visited Army or Army Group opens on its first selection.
+    expansion: BTreeMap<FormationId, bool>,
+    pinned: usize,
+    reveal: Option<FormationId>,
     reports: Option<FormationId>,
     level: Vec<FormationId>,
     page: usize,
@@ -210,13 +218,23 @@ impl CorpsCommandCardCache {
 
     /// Open a high command without selecting it or altering the drag source.
     pub(crate) fn expand_for_drag(&mut self, id: FormationId, selected: &FormationSelection) {
-        if self.tree.branches.get(&id).is_some_and(|b| b.high) {
-            self.show(Some(id), selected);
+        if self.tree.expandable(id) && self.physical.is_none() {
+            self.set_expansion(id, true, selected);
         }
+    }
+
+    fn set_expansion(&mut self, id: FormationId, open: bool, selected: &FormationSelection) {
+        self.cancel_click();
+        self.range_anchor = None;
+        self.page = 0;
+        self.reveal = None;
+        self.expansion.insert(id, open);
+        self.show(Some(id), selected);
     }
 
     pub(crate) fn page_for_drag(&mut self, forward: bool) {
         self.cancel_click();
+        self.reveal = None;
         self.page = if forward {
             self.page.saturating_add(1)
         } else {
@@ -225,7 +243,9 @@ impl CorpsCommandCardCache {
     }
 
     fn show(&mut self, id: Option<FormationId>, selected: &FormationSelection) {
-        self.page = 0;
+        if self.focus != id || id.is_none() {
+            self.page = 0;
+        }
         self.selected_count = selected.iter().len();
         self.reports = selected.selected().filter(|id| {
             self.selected_count == 1
@@ -237,6 +257,7 @@ impl CorpsCommandCardCache {
         });
         self.focus = id.filter(|id| self.tree.branches.contains_key(id));
         self.level.clear();
+        self.pinned = 0;
         if let Some(physical) = self.physical {
             self.selected_count = 1;
             self.level.extend_from_slice(&self.tree.battalion_hosts);
@@ -244,54 +265,43 @@ impl CorpsCommandCardCache {
             return;
         }
         if let Some(id) = self.focus {
-            self.level.push(id);
-            // The shelf expands high commands sideways. The direct tray
-            // carries smaller formations, leaving room for superior targets.
-            if let Some(branch) = self.tree.branches.get(&id) {
-                self.level.extend(
-                    branch
-                        .children
+            // Selections from the OOB and direct-report tray may name a
+            // command whose ancestors have never been visible on the shelf.
+            let mut next = self.tree.high_parent(id);
+            while let Some(parent) = next {
+                self.expansion.insert(parent, true);
+                next = self.tree.high_parent(parent);
+            }
+        }
+        self.pinned = self
+            .tree
+            .shelf(self.focus, &self.expansion, &mut self.level);
+        if self.focus.is_none() && !selected.is_empty() {
+            // Lower commands must still reach all eligible destination
+            // Armies. Attached sources can also transfer to sibling Corps.
+            let attached = selected.iter().any(|id| {
+                self.tree
+                    .branches
+                    .get(&id)
+                    .is_some_and(|b| b.parent.is_some())
+            });
+            let mut seen = self.level.iter().copied().collect::<BTreeSet<_>>();
+            for id in self
+                .tree
+                .attached_armies
+                .iter()
+                .copied()
+                .chain(
+                    self.tree
+                        .attached_corps
                         .iter()
                         .copied()
-                        .filter(|child| self.tree.branches.get(child).is_some_and(|b| b.high)),
-                );
-            }
-            self.level
-                .extend(self.tree.roots.iter().copied().filter(|root| *root != id));
-            self.level
-                .extend(self.tree.attached_armies.iter().copied().filter(|army| {
-                    *army != id
-                        && self
-                            .tree
-                            .branches
-                            .get(army)
-                            .is_some_and(|b| b.parent != Some(id))
-                }));
-        } else {
-            self.level.extend_from_slice(&self.tree.roots);
-            // A group selected through the OOB/notification remains visible
-            // even when it contains independent lower formations.
-            if !selected.is_empty() {
-                self.level.extend_from_slice(&self.tree.attached_armies);
-                // An attached source can move directly to a sibling Corps.
-                // Independent arrivals use the Army chooser and keep their own card in reach.
-                if selected.iter().any(|id| {
-                    self.tree
-                        .branches
-                        .get(&id)
-                        .is_some_and(|b| b.parent.is_some())
-                }) {
-                    self.level.extend_from_slice(&self.tree.attached_corps);
-                }
-                let mut seen = self
-                    .level
-                    .iter()
-                    .copied()
-                    .collect::<std::collections::BTreeSet<_>>();
-                for id in selected.iter() {
-                    if self.tree.branches.contains_key(&id) && seen.insert(id) {
-                        self.level.push(id);
-                    }
+                        .filter(|_| attached),
+                )
+                .chain(selected.iter())
+            {
+                if self.tree.branches.contains_key(&id) && seen.insert(id) {
+                    self.level.push(id);
                 }
             }
         }
@@ -308,8 +318,10 @@ impl CorpsCommandCardCache {
         if new_tree {
             self.structure = Some(structure);
             self.tree = Tree::build(sim.state(), structure);
+            self.expansion.retain(|&id, _| self.tree.expandable(id));
             self.displayed = None;
-            self.pressed = None;
+            self.cancel_click();
+            self.range_anchor = None;
             #[cfg(test)]
             {
                 self.builds += 1;
@@ -317,38 +329,72 @@ impl CorpsCommandCardCache {
         }
         if new_tree || self.selection_revision != Some(selection.revision()) {
             self.selection_revision = Some(selection.revision());
-            // Lower commands are sources for the existing high commands.
-            // Focusing a lone Division here would hide the Army destination.
-            if let Some(id) = selection.selected().filter(|id| {
+            self.reveal = selection.selected().filter(|id| {
                 selection.iter().len() == 1 && self.tree.branches.get(id).is_some_and(|b| b.high)
-            }) {
-                self.expand_for_drag(id, selection);
-            } else {
-                self.show(None, selection);
-            }
+            });
+            let focus = self.reveal.map(|id| {
+                if self.tree.expandable(id) {
+                    self.expansion.entry(id).or_insert(true);
+                    id
+                } else if let Some(parent) = self.tree.high_parent(id) {
+                    self.expansion.entry(parent).or_insert(true);
+                    parent
+                } else {
+                    id
+                }
+            });
+            self.show(focus, selection);
         }
     }
 
     fn visible_page(&mut self, width: f32) -> Page {
         let capacity = (((width - CREATE_SPACE) / CARD_SLOT).floor() as usize).clamp(1, MAX_CARDS);
-        let pages = self.level.len().div_ceil(capacity).max(1);
-        self.page = self.page.min(pages - 1);
+        // Keep the closest parents on every subsequent page. One-slot
+        // layouts retain the immediate parent as a labelled header link.
+        let pinned = self.pinned.min(capacity - 1);
+        let stride = capacity - pinned;
+        let pages = 1 + self.level.len().saturating_sub(capacity).div_ceil(stride);
         let collapsed = self.collapsed || width < MIN_WIDTH;
+        if !collapsed
+            && let Some(id) = self.reveal.take()
+            && let Some(index) = self.level.iter().position(|&card| card == id)
+        {
+            self.page = (index + 1).saturating_sub(capacity).div_ceil(stride);
+        }
+        self.page = self.page.min(pages - 1);
+        let mut cards = Vec::new();
+        if !collapsed {
+            if self.page == 0 {
+                cards.extend(self.level.iter().take(capacity).copied());
+            } else {
+                cards.extend(
+                    self.level
+                        .iter()
+                        .skip(self.pinned - pinned)
+                        .take(pinned)
+                        .copied(),
+                );
+                cards.extend(
+                    self.level
+                        .iter()
+                        .skip(pinned + self.page * stride)
+                        .take(stride)
+                        .copied(),
+                );
+            }
+        }
+        let toggle = self
+            .focus
+            .or_else(|| cards.first().copied())
+            .filter(|&id| self.tree.expandable(id))
+            .map(|id| (id, self.expansion.get(&id) == Some(&true)));
         Page {
             width,
             focus: self.focus,
+            toggle,
             reports: self.reports,
             selected_count: self.selected_count,
-            cards: if collapsed {
-                Vec::new()
-            } else {
-                self.level
-                    .iter()
-                    .skip(self.page * capacity)
-                    .take(capacity)
-                    .copied()
-                    .collect()
-            },
+            cards,
             page: self.page,
             pages,
             collapsed,
@@ -605,9 +651,24 @@ fn interact(
         }
         Action::All => {
             if let Some(selected) = context.formations.as_deref() {
+                cache.expansion.clear();
+                cache.reveal = None;
+                cache.range_anchor = None;
                 cache.show(None, selected);
             }
             commands.queue(crate::command_tray::close_reports);
+        }
+        Action::ToggleChildren(id) => {
+            if let Some(selected) = context.formations.as_deref()
+                && current.admits(sim.state(), id)
+                && cache.tree.expandable(id)
+            {
+                let open = cache.expansion.get(&id) != Some(&true);
+                cache.set_expansion(id, open, selected);
+                if !open {
+                    commands.queue(crate::command_tray::close_reports);
+                }
+            }
         }
         Action::Previous | Action::Next => cache.page_for_drag(action == Action::Next),
         Action::Open(intent) => {
@@ -804,23 +865,43 @@ fn header(
         return;
     }
     control(bar, Action::Independent, "Independent", 104.);
-    if let Some(id) = page.reports {
-        control(bar, Action::Reports(id), "Reports", 68.);
-    }
-    if page.focus.is_some() {
-        control(bar, Action::All, "All", 36.);
-    }
     let pages = page.pages > 1;
     let page_name = format!("{}/{}", page.page + 1, page.pages);
     let page_width = page_name.len() as f32 * 8.;
-    // Reserve the fixed buttons before allocating breadcrumb width. On a
-    // single-slot shelf the All button still returns directly to the roots.
-    let room = page.width
-        - 174.
-        - if page.reports.is_some() { 72. } else { 0. }
-        - if page.focus.is_some() { 40. } else { 0. }
-        - if pages { 68. + page_width } else { 0. };
-    if let Some(id) = page.focus {
+    // Include the outer padding, the spacer and every four-pixel gap.
+    // The parent link and its toggle outrank duplicate shortcuts.
+    let mut room = page.width - 168. - if pages { 64. } else { 0. };
+    let toggle_width = 92.;
+    if page.toggle.is_some() {
+        room -= toggle_width + 4.;
+    }
+    let minimum = if page.toggle.is_some() { 74. } else { 0. };
+    let reports = page.reports.filter(|_| room >= minimum + 72.);
+    if reports.is_some() {
+        room -= 72.;
+    }
+    let all = page.focus.is_some() && room >= minimum + 40.;
+    if all {
+        room -= 40.;
+    }
+    let numbered = pages && room >= minimum + page_width + 4.;
+    if numbered {
+        room -= page_width + 4.;
+    }
+    if let Some((id, expanded)) = page.toggle {
+        let label = match (state.oob().formation(id).map(|f| f.kind()), expanded) {
+            (Some(FormationKind::ArmyGroup), true) => "Hide Armies",
+            (Some(FormationKind::ArmyGroup), false) => "Show Armies",
+            (Some(FormationKind::Army), true) => "Hide Corps",
+            (Some(FormationKind::Army), false) => "Show Corps",
+            (_, true) => "Hide levels",
+            (_, false) => "Show levels",
+        };
+        let span = room.min(155.);
+        let name = model::fit(&model::short_name(state, id), ((span - 10.) / 7.) as usize);
+        control(bar, Action::Select(id), &name, span - 4.);
+        control(bar, Action::ToggleChildren(id), label, toggle_width);
+    } else if let Some(id) = page.focus {
         let path = tree.path(id);
         let count = path.len().min((room / 94.).floor() as usize);
         let span = (room / count.max(1) as f32).min(164.);
@@ -855,13 +936,19 @@ fn header(
         };
         bar.spawn(label(&heading, 13., theme.accent));
     }
+    if let Some(id) = reports {
+        control(bar, Action::Reports(id), "Reports", 68.);
+    }
+    if all {
+        control(bar, Action::All, "All", 36.);
+    }
     bar.spawn(Node {
         flex_grow: 1.,
         ..default()
     });
     if pages {
         control(bar, Action::Previous, "<", 28.);
-        if page_width < page.width - 358. {
+        if numbered {
             bar.spawn(label(&page_name, 12., theme.text));
         }
         control(bar, Action::Next, ">", 28.);

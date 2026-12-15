@@ -56,6 +56,66 @@ pub(super) struct Tree {
 }
 
 impl Tree {
+    pub(super) fn high_parent(&self, id: FormationId) -> Option<FormationId> {
+        self.branches
+            .get(&id)?
+            .parent
+            .filter(|parent| self.branches.get(parent).is_some_and(|b| b.high))
+    }
+
+    pub(super) fn expandable(&self, id: FormationId) -> bool {
+        self.branches.get(&id).is_some_and(|branch| {
+            branch.high
+                && branch
+                    .children
+                    .iter()
+                    .any(|child| self.branches.get(child).is_some_and(|b| b.high))
+        })
+    }
+
+    /// Build only the visible high-command sequence. Bring the active
+    /// ancestors to the front, retaining display order between siblings.
+    pub(super) fn shelf(
+        &self,
+        focus: Option<FormationId>,
+        expansion: &BTreeMap<FormationId, bool>,
+        level: &mut Vec<FormationId>,
+    ) -> usize {
+        let mut path = focus.map(|id| self.path(id)).unwrap_or_default();
+        path.retain(|id| self.branches.get(id).is_some_and(|b| b.high));
+        let mut pending = Vec::new();
+        let push = |stack: &mut Vec<_>, siblings: &[FormationId], first: Option<&FormationId>| {
+            stack.extend(
+                siblings
+                    .iter()
+                    .rev()
+                    .filter(|&id| Some(id) != first)
+                    .copied(),
+            );
+            if let Some(id) = first.filter(|id| siblings.contains(id)) {
+                stack.push(*id);
+            }
+        };
+        push(&mut pending, &self.roots, path.first());
+        let mut depth = 0;
+        while let Some(id) = pending.pop() {
+            let Some(branch) = self.branches.get(&id).filter(|b| b.high) else {
+                continue;
+            };
+            let preferred = if path.get(depth) == Some(&id) {
+                depth += 1;
+                path.get(depth)
+            } else {
+                None
+            };
+            level.push(id);
+            if expansion.get(&id) == Some(&true) {
+                push(&mut pending, &branch.children, preferred);
+            }
+        }
+        depth
+    }
+
     pub(super) fn build(state: &GameState, filter: Structure) -> Self {
         let oob = state.oob();
         let mut tree = Self::default();

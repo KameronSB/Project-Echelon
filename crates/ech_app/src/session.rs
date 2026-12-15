@@ -251,6 +251,8 @@ pub(crate) fn switch_controlled_faction(world: &mut World, faction: ech_sim::Fac
         .set_player_faction(faction);
     crate::personnel_ui::reset_controlled_faction(world);
     crate::command_tray::close(world);
+    world.insert_resource(crate::command_cards::CorpsCommandCardCache::default());
+    world.insert_resource(crate::command_cards::CorpsCommandCardPointerCapture::default());
     if let Some(mut browser) = world.get_resource_mut::<ScenarioBrowser>() {
         browser.controlled_faction = faction;
     }

@@ -159,6 +159,9 @@ fn assert_presentation_only(world: &World) {
 }
 
 fn route(world: &mut World, step: u8) -> bool {
+    if step >= 15 && std::env::var("ECH_SHELF_ROUTE").as_deref() == Ok("1") {
+        return sibling_route(world, step);
+    }
     if step > 0 && std::env::var("ECH_LOAN_ROUTE").as_deref() == Ok("1") {
         return loan::route(world, step);
     }
@@ -262,6 +265,65 @@ fn route(world: &mut World, step: u8) -> bool {
             assert_presentation_only(world);
             eprintln!(
                 "Project Echelon interface PASS. Five roots, 25 Bn Army, two Corps and direct reports. Instrumented framework pointer input."
+            );
+            world.write_message(AppExit::Success);
+        }
+    }
+    true
+}
+
+/// Exercise actual card faces at full width. A breadcrumb must never satisfy
+/// the parent check, nor should a presentation gesture issue a command.
+fn sibling_route(world: &mut World, step: u8) -> bool {
+    assert_presentation_only(world);
+    let army = case::army_with_two_corps(game(world), FactionId::SideA, None);
+    let corps = children(world, army);
+    let parent = command_cards::card_entity(world, army).expect("pinned Army face");
+    assert!(rendered_entity(world, parent));
+    let parent_point = centre(world, parent);
+    assert_eq!(
+        command_cards::card_at_point(world, parent_point),
+        Some(army)
+    );
+    if step == 17 {
+        assert_selection(world, &corps[1..]);
+        assert!(
+            corps
+                .iter()
+                .all(|&id| command_cards::card_entity(world, id).is_none())
+        );
+        let show = named_control(world, "Commander shelf Show Corps").expect("expand Army");
+        click(world, show, MouseButton::Left, false);
+        return true;
+    }
+    let hide = named_control(world, "Commander shelf Hide Corps").expect("expanded Army");
+    let mut x = parent_point.x;
+    for &id in &corps {
+        let entity = command_cards::card_entity(world, id).expect("Corps face");
+        let point = centre(world, entity);
+        assert!(point.x > x && rendered_entity(world, entity));
+        assert_eq!(command_cards::card_at_point(world, point), Some(id));
+        x = point.x;
+    }
+    match step {
+        15 => {
+            assert_selection(world, &corps[..1]);
+            return select_card(world, &corps[1..], "07-first-corps");
+        }
+        16 => {
+            assert_selection(world, &corps[1..]);
+            assert_eq!(command_tray::probe_open(world), Some(Some(corps[1])));
+            capture_frame(world, "08-second-corps");
+            click(world, hide, MouseButton::Left, false);
+        }
+        18 => {
+            assert_selection(world, &corps[1..]);
+            return select_card(world, &corps[..1], "09-reopened");
+        }
+        _ => {
+            assert_selection(world, &corps[..1]);
+            eprintln!(
+                "Project Echelon shelf PASS. Army pinned through sibling selection and collapse."
             );
             world.write_message(AppExit::Success);
         }

@@ -67,13 +67,19 @@ fn commander_shelf_shows_live_roots_and_effective_path_without_counting_hqs() {
     assert_eq!(cache.builds, 1);
     assert_eq!(cache.visible_page(681.).cards, [army, corps[0]]);
     cache.page = 1;
-    assert_eq!(cache.visible_page(681.).cards, [corps[1]]);
+    assert_eq!(cache.visible_page(681.).cards, [army, corps[1]]);
     assert_eq!(cache.visible_page(1208.).cards.len(), 3);
+    let expanded = cache.expansion.clone();
+    for &child in &corps {
+        selection.select(child);
+        cache.refresh(&sim, &selection, default());
+        assert_eq!(cache.level, [army, corps[0], corps[1]]);
+        assert_eq!(cache.expansion, expanded);
+        assert_eq!(cache.visible_page(681.).cards, [army, child]);
+        assert_eq!(cache.reports, Some(child));
+        assert_eq!(cache.builds, 1);
+    }
     let corps = corps[0];
-    selection.select(corps);
-    cache.refresh(&sim, &selection, default());
-    assert_eq!(cache.level, [corps, army]);
-    assert_eq!(cache.reports, Some(corps));
     let subordinate = cache.tree.branches[&corps].children[0];
     assert_eq!(cache.tree.path(subordinate), [army, corps, subordinate]);
     assert_eq!(
@@ -92,6 +98,7 @@ fn commander_shelf_shows_live_roots_and_effective_path_without_counting_hqs() {
         CombatVisibilityPolicy::for_factions(false, true),
     );
     assert!(cache.level.is_empty());
+    assert!(cache.expansion.is_empty());
     sim.set_player_faction(FactionId::SideB);
     cache.refresh(&sim, &selection, default());
     assert!(!cache.tree.branches.contains_key(&army));
@@ -148,6 +155,11 @@ fn shelf_army_group_expands_horizontally_from_a_validated_command_container() {
     assert_eq!(cache.level, [group, army]);
     assert_eq!(cache.tree.path(corps[0]), [group, army, corps[0]]);
     assert_eq!(cache.tree.branches[&group].present(&state).len(), 34);
+    gesture(&mut app, Action::Select(army), true);
+    let cache = app.world().resource::<CorpsCommandCardCache>();
+    assert_eq!(cache.level, [group, army, corps[0], corps[1]]);
+    assert_eq!(cache.expansion.get(&group), Some(&true));
+    assert!(card_entity(app.world_mut(), group).is_some());
     let mut selection = FormationSelection::default();
     let division = FormationId::new(140);
     selection.select(division);
@@ -337,6 +349,91 @@ fn gesture(app: &mut App, target: Action, release_over: bool) {
         Interaction::None
     };
     app.update();
+}
+
+fn press_toggle(app: &mut App, parent: FormationId, expected: &str) {
+    let button = button_entity(app, Action::ToggleChildren(parent));
+    assert_eq!(app.world().get::<Name>(button).unwrap().as_str(), expected);
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .reset_all();
+    *app.world_mut().get_mut::<Interaction>(button).unwrap() = Interaction::Pressed;
+    app.update();
+}
+
+#[test]
+fn shelf_expansion_is_independent_of_corps_selection_and_never_submits_orders() {
+    let (sim, army, corps) = fixture();
+    let baseline = sim.state().clone();
+    let mut app = build_app(sim);
+    app.world_mut()
+        .query::<&mut Window>()
+        .single_mut(app.world_mut())
+        .unwrap()
+        .resolution
+        .set(1920., 1080.);
+    app.update();
+    press_toggle(&mut app, army, "Commander shelf Show Corps");
+    assert!(app.world().resource::<FormationSelection>().is_empty());
+    let expanded = app
+        .world()
+        .resource::<CorpsCommandCardCache>()
+        .expansion
+        .clone();
+    for &id in &corps {
+        gesture(&mut app, Action::Select(id), true);
+        let cache = app.world().resource::<CorpsCommandCardCache>();
+        assert_eq!(cache.expansion, expanded);
+        assert_eq!(
+            cache.displayed.as_ref().unwrap().cards,
+            [army, corps[0], corps[1]]
+        );
+        assert_eq!(
+            app.world().resource::<FormationSelection>().selected(),
+            Some(id)
+        );
+        assert_eq!(
+            app.world().resource::<ToolbarState>().context(),
+            ToolbarContext::FormationSelection
+        );
+        assert_eq!(cache.reports, Some(id));
+        assert!(card_entity(app.world_mut(), army).is_some());
+    }
+    press_toggle(&mut app, army, "Commander shelf Hide Corps");
+    assert_eq!(
+        app.world().resource::<FormationSelection>().selected(),
+        Some(corps[1])
+    );
+    assert!(card_entity(app.world_mut(), army).is_some());
+    assert!(card_entity(app.world_mut(), corps[1]).is_none());
+    press_toggle(&mut app, army, "Commander shelf Show Corps");
+    assert!(card_entity(app.world_mut(), corps[1]).is_some());
+    assert_eq!(
+        app.world().resource::<SimulationResource>().state(),
+        &baseline
+    );
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+}
+
+#[test]
+fn shelf_single_card_pages_keep_the_army_reference_and_cancel_pending_presses() {
+    let (sim, army, corps) = fixture();
+    let mut cache = CorpsCommandCardCache::default();
+    let mut selection = FormationSelection::default();
+    selection.select(army);
+    cache.refresh(&sim, &selection, default());
+    assert_eq!(cache.visible_page(MIN_WIDTH).cards, [army]);
+    for child in corps {
+        cache.pressed = Some((Entity::PLACEHOLDER, army, SelectionModifiers::default()));
+        cache.page_for_drag(true);
+        assert!(cache.pressed.is_none());
+        let page = cache.visible_page(MIN_WIDTH);
+        assert_eq!(page.toggle, Some((army, true)));
+        assert_eq!(page.cards, [child]);
+        selection.select(child);
+        cache.refresh(&sim, &selection, default());
+        assert_eq!(cache.visible_page(MIN_WIDTH).cards, [child]);
+    }
 }
 
 #[test]

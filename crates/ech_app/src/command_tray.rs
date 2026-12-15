@@ -801,6 +801,33 @@ fn fit(s: &str, len: usize) -> String {
             .collect::<String>()
     )
 }
+
+/// A short window can lend the entire shelf to this tray. Preserve the
+/// reporting line even while its parent portrait is covered.
+fn reports_title(state: &GameState, view: Option<FormationId>, limit: usize) -> String {
+    let Some(record) = view.and_then(|id| state.oob().formation(id)) else {
+        return fit("Independent Commands", limit);
+    };
+    let name = record.technical_label();
+    if matches!(
+        record.kind(),
+        FormationKind::ArmyCorps | FormationKind::Army
+    ) && let Some(parent) = state
+        .oob()
+        .effective_parent(record.id(), state.clock().elapsed())
+    {
+        let parent = parent.technical_label();
+        let available = limit.saturating_sub(3);
+        let half = available / 2;
+        let path = format!("{} > {}", fit(parent, half), fit(name, available - half));
+        if path.chars().count() + 10 <= limit {
+            return format!("Reports · {path}");
+        }
+        return path;
+    }
+    fit(&format!("Reports · {name}"), limit)
+}
+
 fn line(state: &GameState, row: &Row, width: f32, selected: bool) -> String {
     let duty = crate::command_cards::operation_status(state, row.id);
     let name = fit(&row.name, ((width - 235.) / 7.4).clamp(10., 38.) as usize);
@@ -887,20 +914,16 @@ fn paint(
         let availability = row.and_then(|row| sources.level(&sim, row.id));
         let label = match part {
             Part::Title => {
-                let title = view.and_then(|id| state.oob().formation(id)).map_or_else(
-                    || "Independent Commands".into(),
-                    |r| format!("Reports · {}", r.technical_label()),
-                );
                 let n = t.filtered.len();
                 let suffix = if n > l.n {
                     format!("{}–{}/{n}", t.offset + 1, (t.offset + l.n).min(n))
                 } else {
                     n.to_string()
                 };
-                format!(
-                    "{}   {suffix}",
-                    fit(&title, ((r.width() - 68.) / 8.) as usize)
-                )
+                let limit = ((r.width() - 33.) / 8.) as usize;
+                let title =
+                    reports_title(state, view, limit.saturating_sub(suffix.chars().count()));
+                format!("{title}   {suffix}")
             }
             Part::Search if t.typing => format!("{}|", t.search),
             Part::Search if t.search.is_empty() => "Search roster…".into(),
