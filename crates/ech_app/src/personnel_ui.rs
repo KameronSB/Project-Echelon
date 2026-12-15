@@ -188,7 +188,7 @@ type PersonnelPanelStamp = (
     [u64; 13],
     Option<UnitId>,
     Option<FormationId>,
-    [bool; 4],
+    [bool; 5],
     (i64, u8, u8),
 );
 
@@ -1174,6 +1174,10 @@ fn update(world: &mut World) {
                 .is_some_and(|unit| policy.permits(unit.faction()))
         });
     let panel_state = world.resource::<SimulationResource>().state();
+    let short_review = world
+        .resource::<HudLayout>()
+        .rect(HudPanel::Assignment)
+        .is_some_and(|r| r.height() < 300.);
     let display_stamp = (
         actor,
         [
@@ -1244,6 +1248,7 @@ fn update(world: &mut World) {
             assignment_visible,
             inspector_visible,
             command_visible,
+            short_review,
         ],
         {
             let calendar = world.resource::<SimulationResource>().clock().calendar();
@@ -1283,7 +1288,13 @@ fn update(world: &mut World) {
                 .map_or_else(|| "Unavailable".into(), |f| f.technical_label().to_owned())
         };
         match kind {
-            LabelKind::Manage(key)=>manager::describe(*key,ui,state),
+            LabelKind::Manage(key) => {
+                let mut label = manager::describe(*key,ui,state);
+                if short_review && matches!(key,manager::Caption::ReviewTitle) && !label.is_empty(){
+                    label.push_str("  ·  Scroll for details");
+                }
+                label
+            },
             LabelKind::Actor=>state.country(owner).map_or_else(||format!("Side {actor}"), |country| format!("{} · Side {actor}", country.name)),LabelKind::Ledger(field)=>summary.as_ref().map(|v|v.describe(*field)).unwrap_or_default(),LabelKind::Sandbox=>if sandbox {"Switching countries clears selections and queued orders.".into()}else{String::new()},LabelKind::Feedback=>ui.feedback.clone(),
             LabelKind::Quantity=>format!("Conversion quantity: {}",ui.quantity.max(1)),LabelKind::Auto=>format!("Automatic conversion: {}",if state.country_automatic_conversion(owner){"ON - eligible delivery demand only"}else{"OFF"}),
             LabelKind::Replacement=>unit.map_or_else(||"Select a visible unit to inspect replacement status.".into(),|id| {

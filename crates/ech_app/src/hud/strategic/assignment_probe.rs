@@ -59,6 +59,9 @@ fn assert_parent(world: &World, id: FormationId, expected: Option<FormationId>) 
 }
 
 pub(super) fn route(world: &mut World, step: u8) -> bool {
+    if step >= 44 && std::env::var("ECH_SECOND_ARMY_ROUTE").as_deref() == Ok("1") {
+        return second_army(world, step);
+    }
     let side = FactionId::SideA;
     let army = case::unique(game(world), side, FormationKind::Army);
     let division = case::roots(side)[4];
@@ -212,6 +215,75 @@ pub(super) fn route(world: &mut World, step: u8) -> bool {
                 "Project Echelon assignment PASS. Right-click, Escape, missed drop, tray to Army, OOB to Army row and portrait, Shift+Enter, stale review, manual Corps, Corps transfer, detach and rejoin."
             );
             world.write_message(AppExit::Success);
+        }
+    }
+    true
+}
+
+/// In a fresh run, use the detached Division to create a second valid Army.
+/// Moving a different Division must update both rosters only on confirmation.
+fn second_army(world: &mut World, step: u8) -> bool {
+    let side = FactionId::SideA;
+    let [source, _, _, _, founder] = case::roots(side);
+    let first = case::unique(
+        world.resource::<Run>().before.as_ref().unwrap(),
+        side,
+        FormationKind::Army,
+    );
+    match step {
+        44 => return tray_row(world, founder, Some(false)),
+        45 => {
+            assert_selection(world, &[founder]);
+            click_label(world, "+  New Army");
+        }
+        46 => click_label(world, "Confirm"),
+        47 => {
+            if !return_to_tree(world) {
+                return false;
+            }
+            tab(world, 1);
+        }
+        _ => {
+            let state = game(world);
+            let second = state
+                .oob()
+                .formations()
+                .find(|f| f.faction() == side && f.kind() == FormationKind::Army && f.id() != first)
+                .expect("second Army")
+                .id();
+            let [target] = children(world, second)[..] else {
+                panic!("expected a single new Corps")
+            };
+            let counts = [first, second].map(|army| case::battalions(state, army));
+            if step <= 51 {
+                assert_eq!(counts, [25, 9]);
+            }
+            match step {
+                48 => {
+                    let point = row(world, source);
+                    click_at(world, point, MouseButton::Left, false);
+                }
+                49 => {
+                    assert_selection(world, &[source]);
+                    let point = row(world, second);
+                    click_at(world, point, MouseButton::Right, false);
+                }
+                50 => return choose(world, target, "50-second-army"),
+                51 => {
+                    capture_frame(world, "51-army-transfer-review");
+                    click_label(world, "Confirm");
+                }
+                52 => {
+                    assert_parent(world, source, Some(target));
+                    assert_parent(world, founder, Some(target));
+                    assert_eq!(counts, [16, 18]);
+                    capture_frame(world, "52-army-transfer");
+                }
+                _ => {
+                    eprintln!("Project Echelon Army transfer PASS. Rosters 25/9 to 16/18.");
+                    world.write_message(AppExit::Success);
+                }
+            }
         }
     }
     true

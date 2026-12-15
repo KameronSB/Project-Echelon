@@ -226,6 +226,29 @@ fn pending(world: &mut World, step: u8, division: FormationId, side: FactionId) 
         68 => return confirm(world, "32-deferred-review"),
         69 => {
             verify_request(world, division, waiting);
+            assert_selection(world, &[division]);
+            if world.resource::<Run>().waiting == 1 {
+                let hash = digest(world);
+                world.resource_mut::<Run>().digest = hash;
+                let entry =
+                    crate::hud_probe::rendered_button_geometry(world, "INDEPENDENT COMMANDS")
+                        .expect("independence target");
+                let point = world.get::<UiGlobalTransform>(entry).unwrap().translation;
+                assert_eq!(personnel_ui::organisation_at(world, point), Some(None));
+                click_at(world, point, MouseButton::Right, false);
+                return false;
+            }
+            assert_eq!(world.resource::<Run>().digest, digest(world));
+            assert!(world.resource::<CommandQueue>().is_empty());
+            let reason = ech_sim::HandoffRejection::Pending.to_string();
+            assert!(
+                world
+                    .query::<(&Text, &InheritedVisibility)>()
+                    .iter(world)
+                    .any(|(text, visible)| visible.get() && text.contains(&reason)),
+                "missing visible blocker: {reason}"
+            );
+            eprintln!("Repeated handoff rejected without changing state: {reason}");
             capture_frame(world, "33-pending");
         }
         70 => {

@@ -1960,7 +1960,12 @@ fn update_browser(
             }
             match widget {
                 Widget::Title => {
-                    label = "Order of Battle".into();
+                    label = if l.viewport_height < LIST_TOP + ROW_HEIGHT {
+                        "OOB  ·  Scroll"
+                    } else {
+                        "Order of Battle"
+                    }
+                    .into();
                     node.border = UiRect::left(px(3.));
                     node.padding = UiRect::left(px(6.));
                     *border = BorderColor::all(theme.accent);

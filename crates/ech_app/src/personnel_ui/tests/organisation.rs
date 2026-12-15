@@ -329,6 +329,48 @@ fn organisation_card_routes_army_to_smallest_corps_and_reviews_player_alternativ
 }
 
 #[test]
+fn organisation_creation_review_requires_the_current_sources() {
+    for action in [FormArmy, CreateCorps] {
+        let mut world = national_fixture();
+        open_organisation(&mut world, Some(action));
+        show(&mut world, HudDetails::Assignment);
+        press(&mut world, All);
+        press(&mut world, Create(action));
+        assert!(world.resource::<PersonnelUi>().manager.review.is_some());
+        show(&mut world, HudDetails::Selection);
+        world.resource_mut::<FormationSelection>().clear();
+        show(&mut world, HudDetails::Assignment);
+        confirm_review(&mut world);
+        assert!(world.resource::<CommandQueue>().is_empty());
+        assert!(
+            world
+                .resource::<PersonnelUi>()
+                .feedback
+                .contains("Selection changed")
+        );
+    }
+}
+
+#[test]
+fn organisation_additional_corps_review_cannot_reuse_old_sources() {
+    let (mut world, army, _) = army_fixture(3);
+    press(&mut world, All);
+    assert!(propose_card_assignment(&mut world, army));
+    show(&mut world, HudDetails::Assignment);
+    press(&mut world, Choose(reinforcement::Choice::Create));
+    assert!(world.resource::<PersonnelUi>().manager.review.is_some());
+    world.resource_mut::<FormationSelection>().select(army);
+    confirm_review(&mut world);
+    assert!(world.resource::<CommandQueue>().is_empty());
+    assert!(
+        world
+            .resource::<PersonnelUi>()
+            .feedback
+            .contains("Selection changed")
+    );
+}
+
+#[test]
 fn organisation_review_cannot_submit_previous_selection_after_switching_panels() {
     let (mut world, army, corps) = army_fixture(4);
     press(&mut world, Pick(Independent(0)));

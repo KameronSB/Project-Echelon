@@ -330,7 +330,9 @@ struct Layout {
 impl Layout {
     fn new(area: Rect) -> Self {
         let body = area.height() - 62.;
-        let n = ((body / 34.) as usize).clamp(1, POOL);
+        // Keep both direct reports visible in the shortest 1280 x 720
+        // layout at 2x scale, with 31 logical pixels per hit area.
+        let n = ((body / 33.) as usize).clamp(1, POOL);
         Self {
             area,
             n,

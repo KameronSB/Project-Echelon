@@ -321,6 +321,7 @@ fn oob_retained_scale_measurement() {
         );
     }
 
+    let mut retained_pool = None;
     for count in [1_000, 5_000, 10_000, 20_000] {
         let state = personnel_fixture::fixture(count).unwrap();
         let mut app = browser_app();
@@ -341,6 +342,8 @@ fn oob_retained_scale_measurement() {
         app.update();
         let mut widgets = app.world_mut().query::<(&Widget, &Visibility, &Node)>();
         let pool = widgets.iter(app.world()).count();
+        let counts = (pool, app.world().entities().len());
+        assert_eq!(*retained_pool.get_or_insert(counts), counts);
         let visible = widgets
             .iter(app.world())
             .filter(|(_, v, n)| **v != Visibility::Hidden && n.display != Display::None)

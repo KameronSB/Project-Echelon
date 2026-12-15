@@ -367,16 +367,18 @@ impl HudFeedbackCache {
                 })
                 .map_or("", |(_, source)| source.as_str())
         };
-        // One em per character is conservative for these English player messages.
-        // Separate clipped, no-wrap rows keep either message from displacing the other.
-        let budget = ((width - 16.).max(0.) / FEEDBACK_FONT_SIZE)
-            .floor()
-            .min(FEEDBACK_LINE_CHARS as f32) as usize;
+        let budget = feedback_budget(width);
         [
             feedback_line(notification, budget),
             feedback_line(status, budget),
         ]
     }
+}
+
+// Reserve two thirds of an em per character for the proportional HUD font.
+// Both rows also have an independent no-wrap clip for unusually wide glyphs.
+fn feedback_budget(width: f32) -> usize {
+    (((width - 16.).max(0.) * 1.5 / FEEDBACK_FONT_SIZE).floor() as usize).min(FEEDBACK_LINE_CHARS)
 }
 
 fn feedback_line(message: &str, budget: usize) -> String {
@@ -1614,10 +1616,9 @@ fn update_text(world: &mut World) {
             .map_or("", |w| w.message.as_str());
         let mut lines = cache.lines(sources, warning, width);
         if cache.latest == Some(4) && warning.is_empty() {
-            let budget = ((width - 16.).max(0.) / FEEDBACK_FONT_SIZE).floor() as usize;
             lines[1] = feedback_line(
                 receipt.map_or("", |f| f.receipt_detail()),
-                budget.min(FEEDBACK_LINE_CHARS),
+                feedback_budget(width),
             );
         }
         lines

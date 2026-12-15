@@ -173,7 +173,7 @@ fn hud_feedback_keeps_new_commands_ahead_of_long_retained_status_and_warning() {
             .rect(HudPanel::Feedback)
             .unwrap()
             .width();
-        let budget = ((feedback_width - 16.) / FEEDBACK_FONT_SIZE).floor() as usize;
+        let budget = feedback_budget(feedback_width);
         let rows = |world: &mut World| {
             let mut lines = [String::new(), String::new()];
             for (row, text, node, layout) in world
@@ -260,6 +260,14 @@ fn hud_feedback_keeps_new_commands_ahead_of_long_retained_status_and_warning() {
             "session setup clears client-local notifications"
         );
     }
+}
+
+#[test]
+fn compact_feedback_keeps_the_complete_army_creation_receipt() {
+    let message = "Accepted | A Army 1 formed with 2 Corps (2 new)";
+    assert_eq!(feedback_line(message, feedback_budget(624.)), message);
+    assert!(feedback_budget(3440.) <= FEEDBACK_LINE_CHARS);
+    assert_eq!(feedback_budget(0.), 0);
 }
 
 #[test]

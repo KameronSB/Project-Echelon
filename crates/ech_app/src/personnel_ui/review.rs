@@ -283,7 +283,14 @@ pub(crate) fn confirm_review(world: &mut World) {
     let Some(old) = world.resource_mut::<PersonnelUi>().manager.review.take() else {
         return;
     };
+    let same_creation = |action| {
+        hierarchy_input::resolve(action, world.resource(), world.resource(), world.resource())
+            .as_ref()
+            == Ok(&old.command)
+    };
     let same_selection = match &old.command {
+        GameCommand::CreateCorps { .. } => same_creation(HierarchyAction::CreateCorps),
+        GameCommand::FormArmy { .. } => same_creation(HierarchyAction::FormArmy),
         GameCommand::TransferFormations { formations, .. } => {
             *formations == handoff::sources(world)
         }
