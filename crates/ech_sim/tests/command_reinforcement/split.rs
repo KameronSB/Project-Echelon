@@ -78,6 +78,67 @@ fn free_play_milan_manual_pocket_reduction() {
     game.validate_combat_indexes().unwrap();
 }
 
+#[test]
+#[ignore = "requires the installed Northern Italy V3 package"]
+fn free_play_milan_reconnected_pocket_retires_only_the_merged_component() {
+    let (mut game, _) = load_free_play_v3();
+    prepare_frontage_demo(&mut game, FrontageDemo::Rejoin).unwrap();
+    let source = game
+        .front_line_orders()
+        .find(|line| game.army_delegation(line.id()).is_some())
+        .unwrap()
+        .id();
+    let before = game.committed_frontage_topology(source).unwrap();
+    let primary = before.primary.unwrap();
+    let pocket = before
+        .components
+        .iter()
+        .find(|c| c.id != primary)
+        .unwrap()
+        .id;
+    let plans = game
+        .army_delegation(source)
+        .unwrap()
+        .child_objectives
+        .clone();
+    let bridge = MicroHexCoord::new(3, -3);
+    assert_eq!(
+        game.control_at(bridge),
+        Some(TerritorialControl::Controlled(FactionId::SideA))
+    );
+    game.advance_ticks(95);
+    assert_eq!(
+        game.control_at(bridge),
+        Some(TerritorialControl::Controlled(FactionId::SideB))
+    );
+    let after = game.committed_frontage_topology(source).unwrap();
+    assert_eq!(after.primary, Some(primary));
+    assert!(after.changes.iter().any(|change| matches!(change,FrontTopologyChange::Merged{survivor, retired} if *survivor==primary && retired.as_slice()==[pocket])));
+    assert!(after.component(pocket).is_none());
+    assert!(
+        after
+            .components
+            .iter()
+            .any(|c| c.kind == FrontComponentKind::Closed)
+    );
+    assert_eq!(
+        plans,
+        game.army_delegation(source).unwrap().child_objectives
+    );
+    let audit = game.army_frontage_audit(source).unwrap();
+    assert_eq!(audit.status, ArmyFrontageStatus::Complete);
+    assert!(audit.overlaps.is_empty() && audit.delegation_gaps.is_empty());
+    game.validate_frontage_topology(source).unwrap();
+    game.validate_combat_indexes().unwrap();
+    game.validate_movement_order_index().unwrap();
+    println!(
+        "Milan rejoin t197 generation={} changes={:?} responsibilities={:?}",
+        after.generation,
+        after.changes,
+        game.frontage_responsibilities(source)
+    );
+}
+
 pub(super) fn assert_split(
     game: &GameState,
     source: FrontLineOrderId,

@@ -7,14 +7,18 @@ use crate::{
 };
 use ech_core::MicroHexCoord;
 
-/// Orders for a fresh manual Free Play game. Neither route specifies the outcome.
+/// Orders for a fresh manual Free Play game. The simulation determines the outcome.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FrontageDemo {
     Milan,
+    /// Add explicit player orders for the independent 3rd Division at tick 102.
+    Reduction,
+    /// Country B tries to restore a link to the isolated position.
+    Rejoin,
     Breakthrough,
 }
 
-/// Reproduce the two player walkthroughs using ordinary country admission.
+/// Reproduce the player walkthroughs using ordinary country admission.
 /// Either publish the entire opening or leave the original session untouched.
 pub fn prepare_frontage_demo(game: &mut GameState, demo: FrontageDemo) -> Result<(), String> {
     if game.clock().elapsed().value() != 0
@@ -30,6 +34,43 @@ pub fn prepare_frontage_demo(game: &mut GameState, demo: FrontageDemo) -> Result
     let mut staged = game.clone();
     match demo {
         FrontageDemo::Milan => milan(&mut staged, actor)?,
+        FrontageDemo::Reduction | FrontageDemo::Rejoin => {
+            milan(&mut staged, actor)?;
+            staged.advance_ticks(98);
+            let (issuer, division, columns) = if demo == FrontageDemo::Rejoin {
+                (
+                    staged
+                        .unique_country_for_faction(FactionId::SideB)
+                        .ok_or("missing Country B")?,
+                    240,
+                    [3, 3],
+                )
+            } else {
+                (actor, 140, [1, 2])
+            };
+            let units =
+                staged.effective_operational_manoeuvre_battalion_ids(FormationId::new(division));
+            if units.is_empty() {
+                return Err("missing independent Division".into());
+            }
+            for (i, unit_id) in units.into_iter().enumerate() {
+                if staged.engagement_for_unit(unit_id).is_some() {
+                    continue;
+                }
+                let result = issue(
+                    &mut staged,
+                    issuer,
+                    GameCommand::IssueAdvanceTo {
+                        unit_id,
+                        destination: MicroHexCoord::new(columns[i % 2], -3),
+                        append: false,
+                    },
+                )?;
+                if !matches!(result, CommandResult::DestinationIntentSet { .. }) {
+                    return Err(format!("pocket order rejected {result:?}"));
+                }
+            }
+        }
         FrontageDemo::Breakthrough => {
             let other = staged
                 .unique_country_for_faction(FactionId::SideB)

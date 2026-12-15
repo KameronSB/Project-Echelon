@@ -404,11 +404,15 @@ const WORK_METRIC_COUNT: usize = WorkMetric::DestinationIntentPasses as usize + 
 #[derive(Debug)]
 pub(crate) struct WorkCounters {
     counts: [AtomicU64; WORK_METRIC_COUNT],
+    #[cfg(test)]
+    pub(crate) stage_ns: Option<[u128; 7]>,
 }
 impl Default for WorkCounters {
     fn default() -> Self {
         Self {
             counts: std::array::from_fn(|_| AtomicU64::new(0)),
+            #[cfg(test)]
+            stage_ns: None,
         }
     }
 }
@@ -416,6 +420,8 @@ impl Clone for WorkCounters {
     fn clone(&self) -> Self {
         Self {
             counts: std::array::from_fn(|i| AtomicU64::new(self.counts[i].load(Ordering::Relaxed))),
+            #[cfg(test)]
+            stage_ns: self.stage_ns,
         }
     }
 }
