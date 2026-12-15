@@ -1,5 +1,241 @@
 // Uses the existing real OOB/frontline/movement fixture, without Bevy.
 #[test]
+fn defensive_v2_approach_releases_only_a_local_reserve_and_cools_after_departure() {
+    let (mut game, source) = defensive_fixture();
+    let op = game.defensive_operation(source).unwrap();
+    let reserve = *op.reserves.keys().next().unwrap();
+    let ordered = op
+        .participants
+        .iter()
+        .copied()
+        .filter(|id| *id != reserve)
+        .take(2)
+        .collect::<Vec<_>>();
+    for &unit_id in &ordered {
+        assert!(matches!(
+            game.apply_command(&GameCommand::ReplaceMovementPlan {
+                unit_id,
+                destination: MicroHexCoord::new(-4, 0)
+            }),
+            CommandResult::MovementPlanReplaced { .. }
+        ));
+    }
+    let rival = (400..404).map(UnitId::new).collect::<Vec<_>>();
+    for &unit_id in &rival {
+        game.insert_unit(Unit::new(
+            unit_id,
+            FactionId::SideB,
+            "Concentrating",
+            MicroHexCoord::new(3, 0),
+            MovementProfile::ProvisionalGround,
+        ))
+        .unwrap();
+        assert!(matches!(
+            game.apply_command(&GameCommand::ReplaceMovementPlan {
+                unit_id,
+                destination: MicroHexCoord::new(2, 0)
+            }),
+            CommandResult::MovementPlanReplaced { .. }
+        ));
+    }
+    game.advance_one_tick();
+    assert!(
+        game.defensive_operation(source)
+            .unwrap()
+            .priority_threat()
+            .is_none()
+    );
+    for _ in 0..15 {
+        game.advance_one_tick();
+        if game
+            .defensive_operation(source)
+            .unwrap()
+            .priority_threat()
+            .is_some()
+        {
+            break;
+        }
+    }
+    let op = game.defensive_operation(source).unwrap();
+    let t = op.priority_threat().unwrap();
+    assert_eq!(t.kind, crate::DefensiveThreatKind::Approach);
+    assert_eq!(t.severity, crate::DefensiveSeverity::Serious);
+    assert_eq!(t.recent_losses, 0);
+    assert_eq!(op.active_reinforcements(), 1, "{op:#?}");
+    assert_eq!(op.unmet_threats(), 0);
+    assert_eq!(op.responses.len(), 1);
+    assert_eq!(
+        op.responses.values().next().unwrap().units,
+        BTreeSet::from([reserve])
+    );
+    for id in ordered {
+        assert_eq!(game.order(id).unwrap().source(), MovementPlanSource::Direct);
+    }
+    for unit_id in rival {
+        assert!(matches!(
+            game.apply_command(&GameCommand::ReplaceMovementPlan {
+                unit_id,
+                destination: MicroHexCoord::new(4, 0)
+            }),
+            CommandResult::MovementPlanReplaced { .. }
+        ));
+    }
+    game.advance_ticks(45);
+    let op = game.defensive_operation(source).unwrap();
+    assert_eq!(op.responses.len(), 1);
+    assert!(op.priority_threat().is_none());
+    assert_eq!(op.active_reinforcements(), 0);
+    assert_eq!(op.unmet_threats(), 0);
+    assert!(game.fallback_for_source(source).is_none());
+    assert!(game.combats().next().is_none());
+    assert_eq!(game.validate_movement_order_index(), Ok(()));
+}
+
+#[test]
+#[ignore = "requires existing Northern Italy V3 package"]
+fn defensive_v2_free_play_tracks_real_advance_and_breach() {
+    use crate::{
+        DefensiveResponseKind, DefensiveResponseStatus as Status, DefensiveSeverity,
+        DefensiveThreatKind as Threat,
+    };
+    let directory = std::env::var_os("ECH_V3_ASSET_DIR").map_or_else(
+        || {
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../map-generation/output/northern-italy-v3")
+        },
+        std::path::PathBuf::from,
+    );
+    let imported = ech_core::imported_map::ImportedMap::load(&directory).unwrap();
+    let crossings = crate::RiverCrossings::from_imported(
+        &imported.rivers,
+        &imported.map,
+        crate::RiverCrossingRules::v1(),
+    )
+    .unwrap();
+    let mut game = crate::build_northern_italy_free_play(imported.map, crossings).unwrap();
+    let a = game.unique_country_for_faction(FactionId::SideA).unwrap();
+    let b = game.unique_country_for_faction(FactionId::SideB).unwrap();
+    let edges = (-3..=0)
+        .flat_map(|r| {
+            let c = MicroHexCoord::new(0, r);
+            [
+                FrontLineEdge::new(c, MicroHexCoord::new(1, r - 1), HexDirection::NorthEast),
+                FrontLineEdge::new(c, MicroHexCoord::new(1, r), HexDirection::East),
+            ]
+        })
+        .collect();
+    let result = game
+        .apply_country_command(
+            a,
+            &GameCommand::CreateDefensiveFrontLineOrder {
+                issuing_faction: FactionId::SideA,
+                commanding_formation: FormationId::new(110),
+                edges,
+            },
+        )
+        .unwrap();
+    let CommandResult::FrontLineOrder(FrontLineCommandResult::Created {
+        order_id: source, ..
+    }) = result
+    else {
+        panic!("{result:?}")
+    };
+    game.advance_ticks(96);
+    let target = MicroHexCoord::new(0, -2);
+    let ids = game.effective_operational_manoeuvre_battalion_ids(FormationId::new(210));
+    assert_eq!(ids.len(), 9);
+    for &unit_id in &ids {
+        let result = game
+            .apply_country_command(
+                b,
+                &GameCommand::IssueAdvanceTo {
+                    unit_id,
+                    destination: target,
+                    append: false,
+                },
+            )
+            .unwrap();
+        assert!(
+            matches!(result, CommandResult::DestinationIntentSet { .. }),
+            "{result:?}"
+        );
+    }
+
+    let mut twin = game.clone();
+    let mut warning = None;
+    let mut unmet = false;
+    let mut capture = None;
+    let mut redirected = None;
+    let mut arrived = None;
+    for tick in 97..=216 {
+        game.advance_one_tick();
+        game.validate_movement_order_index().unwrap();
+        game.validate_combat_indexes().unwrap();
+        assert!(game.fallback_for_source(source).is_none());
+        let work = game.work_diagnostics();
+        let op = game.defensive_operation(source).unwrap();
+        let threat = op.priority_threat();
+        if threat.is_some_and(|t| t.kind == Threat::Approach)
+            && ids
+                .iter()
+                .all(|id| game.unit(*id).unwrap().position().q() >= 2)
+        {
+            warning.get_or_insert(tick);
+            unmet |= threat.is_some_and(|t| t.severity >= DefensiveSeverity::Serious)
+                && op.unmet_threats() > 0;
+        }
+        if game.control_at(target) == Some(TerritorialControl::Controlled(FactionId::SideB)) {
+            capture.get_or_insert(tick);
+        }
+        if let Some(lost) = capture {
+            for response in op.responses.values().filter(|r| {
+                r.threat_started_at >= lost && r.kind == DefensiveResponseKind::Reinforce
+            }) {
+                if response.status == Status::Moving
+                    && threat.is_some_and(|t| t.kind == Threat::Penetration && t.recent_losses > 0)
+                {
+                    assert!(op.active_reinforcements() > 0);
+                    assert!(response.units.iter().all(|id| {
+                        op.participants.contains(id) && !op.reserves.contains_key(id)
+                    }));
+                    redirected.get_or_insert((tick, response.id));
+                }
+                if response.status == Status::Satisfied
+                    && redirected.is_some_and(|(_, id)| response.id == id)
+                {
+                    assert_eq!(
+                        game.control_at(response.target),
+                        Some(TerritorialControl::Controlled(FactionId::SideA))
+                    );
+                    assert!(
+                        response
+                            .units
+                            .iter()
+                            .all(|id| game.unit(*id).unwrap().position() == response.target)
+                    );
+                    arrived.get_or_insert(tick);
+                }
+            }
+        }
+        assert_eq!(work, game.work_diagnostics());
+    }
+    twin.advance_ticks(120);
+    assert!(game == twin);
+    assert!(
+        game.combats()
+            .any(|c| c.target() == target
+                && c.advanced_attackers().iter().any(|id| ids.contains(id)))
+    );
+    println!(
+        "Approach {warning:?}, capture {capture:?}, reinforcement {redirected:?}, arrival {arrived:?}"
+    );
+    assert!(unmet);
+    assert!(warning.unwrap() < capture.unwrap());
+    assert!(capture.unwrap() < redirected.unwrap().0);
+    assert!(redirected.unwrap().0 < arrived.unwrap());
+}
+
+#[test]
 fn deployment_long_local_reserve_route_retries_an_intermediate_control_change() {
     let (mut state, offensive) = v2_fixture(0);
     let source = state.offensive_plan(offensive).unwrap().source;

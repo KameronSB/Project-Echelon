@@ -3,6 +3,68 @@ use super::*;
 use crate::defensive::*;
 use crate::{FrontComponentId, OffensiveExecutionPhase, OffensivePlanCommandResult};
 
+impl DefensiveRules {
+    fn needs_relief(unit: &Unit) -> bool {
+        u32::from(unit.organisation().value()) * 100
+            < u32::from(unit.maximum_organisation().value()) * 30
+    }
+}
+
+impl DefensiveThreat {
+    /// Frontage continuity and real losses outrank equally severe forecasts.
+    fn priority(&self) -> impl Ord + use<> {
+        (
+            Reverse(self.severity),
+            Reverse(self.kind == DefensiveThreatKind::Continuity),
+            Reverse(self.recent_losses),
+            self.kind == DefensiveThreatKind::Approach,
+            Reverse(self.enemy_power.saturating_sub(self.friendly_power)),
+            self.anchor,
+        )
+    }
+}
+
+impl DefensiveOperation {
+    fn current_threats(&self) -> impl Iterator<Item = &DefensiveThreat> {
+        self.threats
+            .values()
+            .filter(|t| !self.suspended && t.quiet_since.is_none())
+    }
+
+    /// Highest priority current local observation. The planner and the
+    /// inspector share this ordering without re-running the assessment.
+    pub fn priority_threat(&self) -> Option<&DefensiveThreat> {
+        self.current_threats().min_by_key(|t| t.priority())
+    }
+
+    fn live_responses(&self) -> impl Iterator<Item = &DefensiveResponse> {
+        self.active_responses
+            .iter()
+            .filter(|_| !self.suspended && self.conflict.is_none())
+            .filter_map(|id| self.responses.get(id))
+    }
+
+    /// Number of local reinforcement or relief missions still on the move.
+    pub fn active_reinforcements(&self) -> usize {
+        self.live_responses()
+            .filter(|r| r.status == DefensiveResponseStatus::Moving)
+            .count()
+    }
+
+    /// Current Serious/Critical anchors without a live nearby mission on
+    /// their own component. Arrivals count through reassessed local power.
+    pub fn unmet_threats(&self) -> usize {
+        self.current_threats()
+            .filter(|t| t.severity >= DefensiveSeverity::Serious)
+            .filter(|t| {
+                !self
+                    .live_responses()
+                    .any(|r| r.component == t.component && r.threat.distance_to(t.anchor) <= 2)
+            })
+            .count()
+    }
+}
+
 impl GameState {
     /// Passive inspection: no projection, routing or planning is performed.
     pub fn defensive_operation(&self, source: FrontLineOrderId) -> Option<&DefensiveOperation> {
@@ -405,8 +467,7 @@ impl GameState {
             if unit.faction() == faction {
                 if !self.defensive_manual(id) {
                     friends.push(id);
-                    depleted |= u32::from(unit.organisation().value()) * 100
-                        < u32::from(unit.maximum_organisation().value()) * 30;
+                    depleted |= DefensiveRules::needs_relief(unit);
                 }
             } else {
                 enemies.push(id);
@@ -417,6 +478,38 @@ impl GameState {
             u64::from(self.aggregate_unit_combat_value(&enemies, true)),
             depleted,
         )
+    }
+
+    /// Only a visible stack behind a traversable hostile shoulder qualifies.
+    /// This is a warning about concentration, not a prediction of attack
+    /// orders. Use the existing local estimator, never inspect foreign orders.
+    /// The existing defensive watches and retry inputs cover both rings.
+    fn defensive_approach(&self, record: &DefensiveOperation, anchor: MicroHexCoord) -> u64 {
+        let minimum = record.intent.posture.rules().approach_minimum_stack;
+        let hostile = |cell| {
+            self.control_at(cell) == Some(TerritorialControl::Controlled(record.faction.opposite()))
+                && self.map.get(cell).is_some_and(|tile| tile.is_traversable())
+        };
+        local_cells(anchor, 2)
+            .into_iter()
+            .filter(|cell| {
+                anchor.distance_to(*cell) == 2
+                    && self.occupants_at(*cell).len() >= minimum
+                    && self.active_combat_at(*cell).is_none()
+            })
+            .filter(|cell| {
+                hostile(*cell)
+                    && cell
+                        .checked_neighbours()
+                        .into_iter()
+                        .flatten()
+                        .any(|step| anchor.distance_to(step) == 1 && hostile(step))
+            })
+            .map(|cell| self.estimate_enemy_strength(record.faction, cell))
+            .filter(|estimate| estimate.known_defenders >= minimum)
+            .map(|estimate| u64::from(estimate.defence_power))
+            .max()
+            .unwrap_or(0)
     }
 
     pub(super) fn process_defensive_operations(&mut self) -> Vec<UnitId> {
@@ -794,17 +887,27 @@ impl GameState {
     ) {
         let rules = record.intent.posture.rules();
         let mut observations = BTreeMap::new();
+        let can_reinforce = !self.player_offensive_reserves(record.source);
         for component in &topology.components {
             for cell in self.defensive_positions(record.source, component) {
                 self.record_work(crate::WorkMetric::DefensiveCellsAssessed, 1);
-                let (friendly, enemy, depleted) = self.defensive_local_power(record.faction, cell);
+                let (friendly, adjacent, depleted) =
+                    self.defensive_local_power(record.faction, cell);
                 let losses = record
                     .losses
                     .keys()
                     .filter(|c| c.distance_to(cell) <= 3)
                     .count();
+                // An approach can justify a local reserve but cannot trigger
+                // critical permissions or displace evidence of actual contact.
+                let approach = if can_reinforce && adjacent == 0 && losses == 0 {
+                    self.defensive_approach(record, cell)
+                } else {
+                    0
+                };
+                let enemy = adjacent.max(approach);
                 let severity = if losses >= 2
-                    || (enemy > 0 && enemy * 100 > friendly * rules.critical_percent)
+                    || (adjacent > 0 && adjacent * 100 > friendly * rules.critical_percent)
                 {
                     DefensiveSeverity::Critical
                 } else if losses > 0
@@ -816,6 +919,8 @@ impl GameState {
                 };
                 let kind = if losses > 0 {
                     DefensiveThreatKind::Penetration
+                } else if approach > 0 {
+                    DefensiveThreatKind::Approach
                 } else if friendly == 0 && enemy > 0 {
                     DefensiveThreatKind::CoverageGap
                 } else if depleted {
@@ -823,16 +928,23 @@ impl GameState {
                 } else {
                     DefensiveThreatKind::Pressure
                 };
-                // Retain the closest existing local reference through elastic movement.
-                let anchor = record
-                    .threats
-                    .values()
-                    .filter(|t| {
-                        t.anchor.distance_to(cell) <= 2
-                            && component_descends(topology, component.id, t.component)
-                    })
-                    .min_by_key(|t| (t.anchor.distance_to(cell), t.anchor))
-                    .map_or(cell, |t| t.anchor);
+                // A forecast belongs only to the observed position. It must
+                // never draw contact from a neighbouring sector onto a stale
+                // anchor. Real pressure can migrate with its own component.
+                let anchor = if approach > 0 {
+                    cell
+                } else {
+                    record
+                        .threats
+                        .values()
+                        .filter(|t| {
+                            t.kind != DefensiveThreatKind::Approach
+                                && t.anchor.distance_to(cell) <= 2
+                                && component_descends(topology, component.id, t.component)
+                        })
+                        .min_by_key(|t| (t.anchor.distance_to(cell), t.anchor))
+                        .map_or(cell, |t| t.anchor)
+                };
                 let depth = record
                     .losses
                     .keys()
@@ -877,11 +989,13 @@ impl GameState {
         }
         for (anchor, mut threat) in observations {
             if let Some(old) = record.threats.get(&anchor) {
-                if old.severity == DefensiveSeverity::Watch
-                    && threat.severity > DefensiveSeverity::Watch
+                if (old.severity == DefensiveSeverity::Watch
+                    && threat.severity > DefensiveSeverity::Watch)
+                    || (old.recent_losses == 0 && threat.recent_losses > 0)
                 {
-                    // A genuinely quiet interval ended the previous crisis.
-                    // Its historical response budget must not block a new one.
+                    // A new crisis or first real penetration after pressure
+                    // gets a response budget. Further losses in this episode
+                    // retain it, even when the line moves or a route fails.
                     threat.started_at = now;
                 } else {
                     threat.started_at = old.started_at;
@@ -1110,6 +1224,7 @@ impl GameState {
                         && !self.defensive_manual(**id)
                 })
                 .count();
+            let mut departures = BTreeSet::new();
             for id in candidates {
                 let power = u64::from(self.aggregate_unit_combat_value(&[id], false));
                 if record.reserves.len() + formation_units.len() >= usable.saturating_sub(required)
@@ -1128,6 +1243,14 @@ impl GameState {
                 let Some(anchor) = self.unit(id).map(Unit::position) else {
                     continue;
                 };
+                // The physical holder check normally sees the published
+                // record. Include every reserve selected during this pass
+                // before allowing the next holder to leave the same stack.
+                departures.insert(id);
+                if departures.len() > 1 && !self.physical_donors_safe(record.source, &departures) {
+                    departures.remove(&id);
+                    continue;
+                }
                 record.reserves.insert(
                     id,
                     DefensiveReserve {
@@ -1557,10 +1680,7 @@ impl GameState {
                 .filter(|id| {
                     self.defensive_available(record, *id)
                         && !record.reserves.contains_key(id)
-                        && self.unit(*id).is_some_and(|u| {
-                            u32::from(u.organisation().value()) * 100
-                                < u32::from(u.maximum_organisation().value()) * 30
-                        })
+                        && self.unit(*id).is_some_and(DefensiveRules::needs_relief)
                 })
                 .min_by_key(|id| {
                     (
@@ -1602,15 +1722,15 @@ impl GameState {
         {
             return;
         }
-        let threats = record
-            .threats
-            .values()
+        let mut threats = record
+            .current_threats()
             .filter(|t| {
                 t.kind == DefensiveThreatKind::Continuity
                     && t.severity == DefensiveSeverity::Critical
             })
             .cloned()
             .collect::<Vec<_>>();
+        threats.sort_by_key(DefensiveThreat::priority);
         for threat in threats {
             let mut candidates =
                 local_cells(threat.anchor, record.intent.posture.rules().response_radius)
@@ -1640,22 +1760,11 @@ impl GameState {
                     .any(|w| w.condition == crate::FrontageCoverageCondition::CriticalGap)
             });
         let mut threats = record
-            .threats
-            .values()
+            .current_threats()
             .filter(|t| t.severity >= DefensiveSeverity::Serious)
             .cloned()
             .collect::<Vec<_>>();
-        threats.sort_by_key(|t| {
-            (
-                Reverse(t.severity),
-                Reverse(t.kind == DefensiveThreatKind::Continuity),
-                Reverse(t.recent_losses),
-                // One response can consume the neighbourhood's budget. Prefer
-                // actual shortfalls before using coordinates to break ties.
-                Reverse(t.enemy_power.saturating_sub(t.friendly_power)),
-                t.anchor,
-            )
-        });
+        threats.sort_by_key(DefensiveThreat::priority);
         let mut responded_here = Vec::<MicroHexCoord>::new();
         record.counterattack_reason = if critical_open {
             DefensiveCounterattackReason::CriticalCoverage
@@ -1696,17 +1805,21 @@ impl GameState {
             let Some(target) = target else {
                 continue;
             };
+            let approach = threat.kind == DefensiveThreatKind::Approach;
             let mut candidates = record
                 .reserves
-                .keys()
-                .copied()
+                .iter()
+                .filter(|(_, r)| !approach || r.component == threat.component)
+                .map(|(&id, _)| id)
                 .filter(|id| {
                     self.defensive_available(record, *id)
                         && (!self.coherent_reserve_holds(*id)
                             || threat.severity == DefensiveSeverity::Critical)
                         && self.unit(*id).is_some_and(|u| {
-                            u.position().distance_to(target)
-                                <= u64::from(record.intent.posture.rules().response_radius)
+                            // A precaution cannot spend a recovering reserve.
+                            (!approach || !DefensiveRules::needs_relief(u))
+                                && u.position().distance_to(target)
+                                    <= u64::from(record.intent.posture.rules().response_radius)
                         })
                 })
                 .collect::<Vec<_>>();
@@ -1721,22 +1834,27 @@ impl GameState {
                     *id,
                 )
             });
-            // Safe local surplus is a fallback, never authority over neighbours.
-            candidates.extend(
-                local_cells(target, 2)
-                    .into_iter()
-                    .flat_map(|c| self.occupants_at(c).iter().copied())
-                    .filter(|id| {
-                        record.participants.contains(id)
-                            && !record.reserves.contains_key(id)
-                            && self.defensive_available(record, *id)
-                            && self.defensive_safe_donor(record, *id, topology)
-                            && self.unit(*id).is_some_and(|u| {
-                                u.position().distance_to(target) <= 2 && u.position() != target
-                            })
-                    }),
-            );
+            // A distant concentration cannot pull a holder out of position.
+            if !approach {
+                candidates.extend(
+                    local_cells(target, 2)
+                        .into_iter()
+                        .flat_map(|c| self.occupants_at(c).iter().copied())
+                        .filter(|id| {
+                            record.participants.contains(id)
+                                && !record.reserves.contains_key(id)
+                                && (!self.coherent_reserve_holds(*id)
+                                    || threat.severity == DefensiveSeverity::Critical)
+                                && self.defensive_available(record, *id)
+                                && self.defensive_safe_donor(record, *id, topology)
+                                && self.unit(*id).is_some_and(|u| {
+                                    u.position().distance_to(target) <= 2 && u.position() != target
+                                })
+                        }),
+                );
+            }
             if record.intent.counterattacks
+                && !approach
                 && (threat.kind != DefensiveThreatKind::Continuity
                     || responses > 0
                     || candidates.is_empty())
