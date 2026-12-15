@@ -588,34 +588,61 @@ impl GameState {
         owner: FormationId,
         formation: FormationId,
     ) -> Result {
-        let reserve = match self.check_reserve_commit(faction, owner, formation) {
+        use crate::OffensiveExecutionPhase as Execution;
+        let participants = match self.check_reserve_commit(faction, owner, formation) {
             Err(reason) => return Result::Rejected(reason),
-            Ok(reserve) => reserve.clone(),
+            Ok(reserve) => reserve.participants.clone(),
         };
-        for unit in reserve.participants {
+        // Only an Army already executing this delegation authorised the
+        // deferred start. A release during planning or pause changes the
+        // reserve duty alone. The next Army Execute/Resume admits that Corps.
+        let deferred = self
+            .front_line_order_for_formation(owner)
+            .and_then(|line| self.army_delegation(line.id()))
+            .filter(|d| {
+                d.army == owner
+                    && d.offensive
+                        .and_then(|id| self.offensive_plan(id))
+                        .is_some_and(|p| p.execution.phase == Execution::Active)
+            })
+            .and_then(|d| {
+                d.overrides
+                    .get(&formation)
+                    .or_else(|| d.child_objectives.get(&formation))
+            })
+            .and_then(|&id| self.offensive_plan(id))
+            .filter(|p| p.owner == formation && p.execution.phase == Execution::Planned)
+            .map(|p| p.id);
+        if let Some(plan) = deferred {
+            // Publish both actions together. Failed admission must not consume
+            // the reserve or silently report a successful combined command.
+            let mut next = self.clone();
+            next.release_formation_to_duty(owner, formation, participants);
+            next.reconcile_pending_front_lines();
+            if next.set_offensive_execution(faction, plan, crate::OffensiveExecutionAction::Execute)
+                != crate::OffensivePlanCommandResult::ExecutionChanged(plan)
+            {
+                return Result::Rejected(Rejection::ChildOperationRejected);
+            }
+            *self = next;
+        } else {
+            self.release_formation_to_duty(owner, formation, participants);
+        }
+        Result::Updated(formation)
+    }
+
+    fn release_formation_to_duty(
+        &mut self,
+        owner: FormationId,
+        formation: FormationId,
+        participants: BTreeSet<UnitId>,
+    ) {
+        for unit in participants {
             self.commit_reserve_unit(owner, unit);
             self.clear_reserve_staging(formation, unit);
             self.mark_assigned_front_line_pending(unit);
             self.request_operational_reintegration(unit);
         }
-        if self.is_army(owner) {
-            let plan = self
-                .command
-                .armies
-                .values()
-                .filter(|d| d.army == owner)
-                .find_map(|d| d.child_objectives.get(&formation))
-                .copied();
-            if let Some(plan) = plan {
-                self.reconcile_pending_front_lines();
-                self.set_offensive_execution(
-                    faction,
-                    plan,
-                    crate::OffensiveExecutionAction::Execute,
-                );
-            }
-        }
-        Result::Updated(formation)
     }
 
     fn clear_reserve_staging(&mut self, formation: FormationId, unit: UnitId) {

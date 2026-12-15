@@ -488,6 +488,7 @@ impl GameState {
                 continue;
             }
             self.record_work(crate::WorkMetric::OffensiveParticipantsReconsidered, 1);
+            let had_proposal = Self::has_idle_route_proposal(p);
             let previous_decision = p.decision.clone();
             if !self.refresh_offensive_role(
                 plan,
@@ -555,7 +556,7 @@ impl GameState {
                 continue;
             }
             if rejoin.is_none()
-                && previous_decision.reason != Reason::FrontageSafety
+                && had_proposal
                 && Self::offensive_route_inputs_unchanged(previous_inputs, inputs, p, index)
             {
                 self.record_work(crate::WorkMetric::OffensiveRouteProposalsReused, 1);
@@ -884,8 +885,32 @@ impl GameState {
                 || target.distance_to(p.source_anchor) <= 2)
     }
 
-    /// The previous idle decision already retains the route's next step (or
-    /// absence). Reuse it only when every queried local route input is equal.
+    /// A temporary duty can end without changing a single cell in the lane.
+    /// Reserve, recovery and safety holds never queried an ordinary approach.
+    /// Only retain an actual step or the negative result of a route query.
+    fn has_idle_route_proposal(participant: &OffensiveParticipant) -> bool {
+        let decision = &participant.decision;
+        participant.status == Status::Stalled
+            && decision.role == Role::Hold
+            && match decision.target {
+                Some(_) => matches!(
+                    decision.reason,
+                    Reason::FrontageHold
+                        | Reason::InsufficientEstimatedStrength
+                        | Reason::ExposedAdvance
+                        | Reason::NoLegalApproach
+                        | Reason::FailedContact
+                ),
+                None => matches!(
+                    decision.reason,
+                    Reason::NoLegalTarget
+                        | Reason::NoLegalApproach
+                        | Reason::OutsideLocalResponsibility
+                ),
+            }
+    }
+
+    /// Reuse a proposal only when every queried local route input is equal.
     /// Fixed lane/objective allocation and immutable unit faction/stack role
     /// survive this execution; control chooses the first outstanding objective,
     /// lane occupancy controls capacity and the neighbour shell controls friction.
