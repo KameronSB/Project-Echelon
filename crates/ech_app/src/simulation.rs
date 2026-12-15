@@ -156,6 +156,41 @@ impl SimulationResource {
         Ok(())
     }
 
+    /// Opt-in developer openings use the same host choice as ordinary play.
+    pub(crate) fn prepare_frontage_review(&mut self, name: &str) -> Result<(), String> {
+        use ech_sim::FrontageDemo;
+        if (name != "coordination" && self.player_faction() != Some(FactionId::SideA))
+            || self.clock().elapsed().value() != 0
+        {
+            return Err("Manual frontage review requires a fresh Country A session".into());
+        }
+        let (demo, tick) = match name {
+            "milan" => (Some(FrontageDemo::Milan), 102),
+            "relief" => (Some(FrontageDemo::Reduction), 102),
+            "reduction" => (Some(FrontageDemo::Reduction), 175),
+            "rejoin" => (Some(FrontageDemo::Rejoin), 102),
+            "merged" => (Some(FrontageDemo::Rejoin), 197),
+            "continued" => (Some(FrontageDemo::Milan), 192),
+            "stalled" => (Some(FrontageDemo::Milan), 384),
+            "approach" => (Some(FrontageDemo::Breakthrough), 130),
+            "breakthrough" => (Some(FrontageDemo::Breakthrough), 172),
+            "coordination" if self.state.opponent().is_some() => (None, 295),
+            "choice" if self.state.opponent().is_some() => (None, 226),
+            "counter" | "recapture" if self.state.opponent().is_some() => {
+                self.state.advance_ticks(192);
+                ech_sim::prepare_counteroffensive_demo(&mut self.state)?;
+                (None, if name == "counter" {226} else {258})
+            }
+            _ => return Err("Choose milan, relief, reduction, rejoin, merged, continued, stalled, approach or breakthrough in manual Free Play, or choice, counter, recapture or coordination against AI".into()),
+        };
+        if let Some(demo) = demo {
+            ech_sim::prepare_frontage_demo(&mut self.state, demo)?;
+        }
+        self.state
+            .advance_ticks(tick - self.clock().elapsed().value());
+        Ok(())
+    }
+
     pub(crate) fn take_over_opponent(&mut self, target: FactionId) -> Result<(), String> {
         let actor = self.player_country.ok_or("No player country is active.")?;
         self.state.take_over_opponent(actor, target)
