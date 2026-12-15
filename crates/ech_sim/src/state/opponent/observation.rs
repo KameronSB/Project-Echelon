@@ -1,4 +1,4 @@
-//! Northern Italy V1 observation boundary. Control and terrain are public. In
+//! Northern Italy observation boundary. Control and terrain are public. In
 //! the absence of fog of war, only the faction-aware estimator supplies enemy
 //! numbers and power, for individual nearby hexes. Never inspect enemy orders,
 //! formation membership, reserves or stocks. No projection or route searches.
@@ -13,6 +13,8 @@ const MAX_EDGES: usize = 48;
 const MAX_ROWS: usize = 8;
 const MAX_DEPTH: u64 = 5;
 
+pub(super) mod coordination;
+
 /// The Free Play deployment places A west and B east of the central valley.
 fn forward(side: FactionId) -> i32 {
     match side {
@@ -21,7 +23,7 @@ fn forward(side: FactionId) -> i32 {
     }
 }
 
-fn controlled(game: &GameState, side: FactionId, cell: MicroHexCoord) -> bool {
+pub(super) fn controlled(game: &GameState, side: FactionId, cell: MicroHexCoord) -> bool {
     game.control_at(cell) == Some(TerritorialControl::Controlled(side))
 }
 
@@ -32,8 +34,25 @@ fn traversable(game: &GameState, cell: MicroHexCoord) -> bool {
 }
 
 /// Opening only. Search 13 columns by nine possible centres for a connected
-/// five-position sector. Prefer a central crossing near friendly deployment.
-pub(super) fn front(game: &GameState, side: FactionId) -> Vec<FrontLineEdge> {
+/// five-position sector. V2 favours ready Army battalions within two steps
+/// of the crossing. Retain V1's centre-first survey for older games.
+pub(super) fn front(
+    game: &GameState,
+    side: FactionId,
+    staged_army: Option<crate::FormationId>,
+) -> Vec<FrontLineEdge> {
+    let available = staged_army.map(|army| {
+        game.effective_operational_manoeuvre_battalion_ids(army)
+            .into_iter()
+            .filter(|&id| {
+                game.unit(id)
+                    .is_some_and(|unit| unit.faction() == side && unit.is_organised_combat_unit())
+                    && !game.coherent_reserve_holds(id)
+                    && !game.defensive_manual(id)
+                    && game.engagement_for_unit(id).is_none()
+            })
+            .collect::<BTreeSet<_>>()
+    });
     let step = forward(side);
     let mut candidates = Vec::new();
     for q in -6..=6 {
@@ -66,21 +85,36 @@ pub(super) fn front(game: &GameState, side: FactionId) -> Vec<FrontLineEdge> {
                 for back in 0..=2 {
                     let cell = MicroHexCoord::new(q - back * step, r);
                     if controlled(game, side, cell) {
-                        support += game.occupants_at(cell).len();
+                        let here = game.occupants_at(cell);
+                        support += if let Some(ids) = &available {
+                            here.iter().filter(|&id| ids.contains(id)).count()
+                        } else {
+                            here.len()
+                        };
                     }
                 }
             }
             if edges.len() == 10
                 && let Ok(chain) = validate_front_line_edges(game, side, &edges)
             {
-                candidates.push((centre.abs(), std::cmp::Reverse(support), q, centre, chain));
+                // Within equally staffed sectors, keep the more central
+                // crossing. A signed row provides the final stable tie-break.
+                let priority = if available.is_some() { 0 } else { centre.abs() };
+                candidates.push((
+                    priority,
+                    std::cmp::Reverse(support),
+                    centre.abs(),
+                    q,
+                    centre,
+                    chain,
+                ));
             }
         }
     }
     candidates
         .into_iter()
         .min()
-        .map(|c| c.4)
+        .map(|c| c.5)
         .unwrap_or_default()
 }
 

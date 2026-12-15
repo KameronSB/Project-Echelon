@@ -1,5 +1,6 @@
 use super::*;
 use crate::{OffensivePosture, OffensiveReservePolicy, OpponentAction as A, OpponentPhase as P};
+use observation::coordination;
 
 impl Opponent {
     pub(super) fn prepare(&mut self, game: &mut GameState, now: u64) -> Option<A> {
@@ -13,6 +14,19 @@ impl Opponent {
             self.next_review = now + RETRY;
             return Some(A::Contain);
         }
+        if self.version == VERSION
+            && self.plan.is_some()
+            && let Err(reason) = coordination::check_wings(game, self)
+        {
+            self.assessment = Some(reason);
+            self.next_review = now + RETRY;
+            return Some(if reason == Reason::NoEligibleAttackers {
+                self.threatened = true;
+                A::Secure
+            } else {
+                A::Contain
+            });
+        }
         if self.phase == P::Select {
             if self.threatened && !self.reinforced {
                 let before = self.submissions;
@@ -22,9 +36,20 @@ impl Opponent {
                     return result;
                 }
             }
-            let Some(objective_cells) =
+            let proposal = if self.version == VERSION && self.plan.is_some() {
+                match coordination::next_objective(game, self) {
+                    Ok(cells) => Some(cells),
+                    Err(Reason::UnsupportedObjective) => None,
+                    Err(reason) => {
+                        self.next_review = now + RETRY;
+                        self.assessment = Some(reason);
+                        return Some(A::Rest);
+                    }
+                }
+            } else {
                 observation::objective(game, issuing_faction, source, self.attempts)
-            else {
+            };
+            let Some(objective_cells) = proposal else {
                 self.assessment = Some(Reason::UnsupportedObjective);
                 return None;
             };
@@ -78,9 +103,20 @@ impl Opponent {
         }
         match self.phase {
             P::Prepare => {
+                let posture_action = if self.version == VERSION
+                    && let Some(lead) = game.opponent_lead_corps()
+                {
+                    if self.corps.first() == Some(&lead) {
+                        A::LeadFirst
+                    } else {
+                        A::LeadSecond
+                    }
+                } else {
+                    A::Posture
+                };
                 let CommandResult::OffensivePlan(PlanResult::PostureChanged(_)) = self.submit(
                     game,
-                    A::Posture,
+                    posture_action,
                     GameCommand::SetOffensivePosture {
                         issuing_faction,
                         plan_id,
@@ -91,7 +127,7 @@ impl Opponent {
                     return None;
                 };
                 self.phase = P::Allocate;
-                Some(A::Posture)
+                Some(posture_action)
             }
             P::Allocate => {
                 let CommandResult::OffensivePlan(PlanResult::PolicyChanged(_)) = self.submit(
@@ -163,7 +199,25 @@ impl Opponent {
         self.next_review = now + REVIEW;
         let id = self.plan?;
         let plan = game.offensive_plan(id)?;
-        let facts = game.operational_facts(id)?;
+        // A secured wing retains its own completed snapshot. Its stocks
+        // and ready units cannot mask exhaustion of the sole live Corps.
+        let mut facts = if self.version == VERSION
+            && let Some(lead) = game.opponent_lead_corps()
+        {
+            game.operational_facts(
+                *game
+                    .army_delegation(plan.source)?
+                    .child_objectives
+                    .get(&lead)?,
+            )?
+        } else {
+            game.operational_facts(id)?
+        };
+        // Wakeups compare this marker to the Army generation, never to a
+        // Corps' independently numbered generation.
+        facts.generation = game
+            .committed_frontage_topology(plan.source)
+            .map(|t| t.generation);
         self.observe(&facts, now);
         if plan.owner != self.army?
             || plan.source != self.source?
@@ -174,6 +228,37 @@ impl Opponent {
         {
             self.assessment = Some(Reason::Protected);
             return None;
+        }
+        if self.version == VERSION
+            && self.suspended.is_none()
+            && !self.reinforced
+            && coordination::breakthrough(game, self)
+        {
+            self.threatened = true;
+            let previous = self.submissions;
+            let result = self.support(game);
+            if self.submissions != previous {
+                return result;
+            }
+        }
+        let plan = game.offensive_plan(id)?;
+        if self.version == VERSION
+            && plan.execution.phase == Phase::Completed
+            && (facts.failed_contacts > 0 || facts.failed > 0)
+        {
+            self.assessment = Some(Reason::FailedContacts);
+            self.phase = P::Contain;
+            self.next_review = now + RETRY;
+            return Some(A::Contain);
+        }
+        if self.version == VERSION
+            && plan.execution.phase == Phase::Completed
+            && facts.held < facts.objectives
+        {
+            self.threatened = true;
+            self.phase = P::Contain;
+            self.next_review = now + RETRY;
+            return Some(A::Secure);
         }
         if plan.execution.phase == Phase::Completed
             && facts.held == facts.objectives

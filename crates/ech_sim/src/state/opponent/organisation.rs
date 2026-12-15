@@ -117,7 +117,11 @@ impl Opponent {
                 Some(A::Reserve)
             }
             P::Defend => {
-                let edges = observation::front(game, issuing_faction);
+                let edges = observation::front(
+                    game,
+                    issuing_faction,
+                    (self.version == VERSION).then_some(self.army?),
+                );
                 if edges.is_empty() {
                     self.assessment = Some(Reason::Topology);
                     return None;

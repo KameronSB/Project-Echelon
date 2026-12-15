@@ -11,11 +11,14 @@ use serde::{Deserialize, Serialize};
 mod observation;
 mod operations;
 mod organisation;
+mod roles;
 #[cfg(test)]
 mod tests;
 mod validation;
 
-const VERSION: u16 = 1;
+// Retain the original national policy for existing V11 saves. The V2
+// controller uses the same fields and appends decision labels only.
+const VERSION: u16 = 2;
 const TRACE_LIMIT: usize = 24;
 const REVIEW: u64 = 8;
 const RETRY: u64 = 32;
@@ -35,7 +38,15 @@ labels!(OpponentAction {
     Defend => "Deploy defence", Author => "Set objective", Revise => "Revise objective",
     Posture => "Set posture", Allocate => "Set reserve share", Launch => "Launch offensive",
     Reinforce => "Commit reserve", Suspend => "Pause for recovery", Resume => "Resume offensive",
-    Assess => "Review front", Rest => "Regroup", Contain => "Defend sector"
+    Assess => "Review front", Rest => "Regroup", Contain => "Defend sector",
+    LeadFirst => "Posture · first Corps leads",
+    LeadSecond => "Posture · second Corps leads",
+    Secure => "Defend lost ground"
+});
+
+labels!(OpponentCorpsRole {
+    Defend => "Defend", Prepare => "Prepare", Attack => "Attack",
+    Lead => "Lead", Hold => "Hold", Recover => "Recover", Blocked => "Blocked"
 });
 
 labels!(OpponentAdmission {
@@ -282,9 +293,11 @@ impl Opponent {
         } else {
             self.attempts += 1;
             self.next_review = now.saturating_add(RETRY);
-            // Only a fresh objective has bounded alternatives. Repeating a
-            // failed structural change cannot repair the same hierarchy.
-            if self.attempts >= MAX_ATTEMPTS || (issued && self.phase != OpponentPhase::Select) {
+            // Bounded survey retries require no command. V2 stops after
+            // an actual rejection, even if changed terrain reorders choices.
+            if self.attempts >= MAX_ATTEMPTS
+                || (issued && (self.version == VERSION || self.phase != OpponentPhase::Select))
+            {
                 self.phase = OpponentPhase::Hold;
             }
             if issued {

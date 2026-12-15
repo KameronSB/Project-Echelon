@@ -15,7 +15,7 @@ fn opponent_observation_reacts_to_local_concentration_and_lost_ground_on_both_si
         let rivers = RiverCrossings::test_environment(&map, &[]);
         let mut game = build_northern_italy_free_play(map, rivers).unwrap();
         let country = game.unique_country_for_faction(side).unwrap();
-        let edges = front(&game, side);
+        let edges = front(&game, side, None);
         let opening = edges.first().unwrap().friendly();
         let command = GameCommand::CreateDefensiveFrontLineOrder {
             issuing_faction: side,

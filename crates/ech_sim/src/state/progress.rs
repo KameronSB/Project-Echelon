@@ -176,6 +176,19 @@ pub struct OperationalProgress {
     pub observations: u16,
 }
 
+impl OperationalProgress {
+    /// Participants in currently active lanes. Completed Corps keep a
+    /// historical snapshot while another Corps can pursue a new objective.
+    #[must_use]
+    pub fn active_participants(&self) -> usize {
+        self.lanes
+            .iter()
+            .filter(|l| l.phase == Phase::Active)
+            .map(|l| l.participants)
+            .sum()
+    }
+}
+
 impl GameState {
     /// Resolve only linked lanes and the current local override for each Corps.
     #[must_use]

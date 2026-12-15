@@ -10,6 +10,8 @@ mod continuation;
 mod evidence;
 #[path = "autonomous_opponent/handoff.rs"]
 mod handoff;
+#[path = "autonomous_opponent/restart.rs"]
+mod restart;
 
 const DAY: u64 = 96;
 const SIDES: [FactionId; 2] = [FactionId::SideA, FactionId::SideB];
@@ -89,8 +91,20 @@ fn both_openings() {
         let mut state = versus_ai(human);
         let mut twin = continuation::checkpoint(&state, human);
         let mut evidence = evidence::Evidence::new(&state);
+        // Capture the actual transition stream. The retained inspector tail
+        // can roll over before a third launch.
+        let mut decisions = Vec::new();
         for tick in 1..=4 * DAY {
             let outcome = evidence.tick(&mut state);
+            if let Some(event) = state
+                .opponent()
+                .unwrap()
+                .history
+                .last()
+                .filter(|event| event.tick == tick)
+            {
+                decisions.push(event.clone());
+            }
             assert!(
                 outcome == twin.advance_one_tick_detailed(),
                 "diverged at {tick}"
@@ -103,32 +117,54 @@ fn both_openings() {
         assert!(state == twin);
         let ai = state.opponent().unwrap();
         let accepted = |action| {
-            ai.history
+            decisions
                 .iter()
                 .filter(|d| d.action == action && d.admission == OpponentAdmission::Accepted)
                 .count()
         };
-        assert_eq!(accepted(OpponentAction::Reinforce), 1);
         assert_eq!(ai.rejections, 0);
-        match ai.faction {
-            FactionId::SideA => {
-                assert_eq!(accepted(OpponentAction::Launch), 1);
-                assert_eq!(ai.assessment, Some(ProgressReason::FailedContacts));
-                assert!(
-                    state
-                        .operational_facts(ai.plan.unwrap())
-                        .unwrap()
-                        .failed_contacts
-                        > 0
-                );
-            }
-            FactionId::SideB => {
-                assert_eq!(accepted(OpponentAction::Launch), 2);
-                assert_eq!(accepted(OpponentAction::Revise), 1);
-                assert!(ai.history.iter().any(|d| d.phase == OpponentPhase::Recover
-                    && d.reason == Some(ProgressReason::Completed)));
+        if ai.faction == FactionId::SideB {
+            assert_eq!(accepted(OpponentAction::Reinforce), 1);
+            assert_eq!(ai.assessment, Some(ProgressReason::FailedContacts));
+            assert!(
+                state
+                    .operational_facts(ai.plan.unwrap())
+                    .unwrap()
+                    .failed_contacts
+                    > 0
+            );
+        }
+        // Every follow-up is a separate national order after an
+        // actually secured objective and a full regroup period.
+        assert!(accepted(OpponentAction::Launch) >= 2);
+        assert_eq!(
+            accepted(OpponentAction::Launch),
+            accepted(OpponentAction::Revise) + 1
+        );
+        let mut goals = BTreeSet::new();
+        let mut secured = None;
+        for event in &decisions {
+            match event.action {
+                OpponentAction::Launch => assert!(goals.insert(&event.objective)),
+                OpponentAction::Rest
+                    if event.reason == Some(ProgressReason::Completed)
+                        && event.phase == OpponentPhase::Recover =>
+                {
+                    secured = Some(event);
+                }
+                OpponentAction::Revise => {
+                    let prior = secured.take().expect("regroup before revision");
+                    assert!(goals.contains(&prior.objective));
+                    assert!(event.tick >= prior.tick + 32);
+                    assert_ne!(event.objective, prior.objective);
+                }
+                _ => {}
             }
         }
+        assert!(decisions.iter().any(|d| matches!(
+            d.action,
+            OpponentAction::LeadFirst | OpponentAction::LeadSecond
+        ) && d.admission == OpponentAdmission::Accepted));
         let player = state.unique_country_for_faction(human).unwrap();
         assert_eq!(state.independent_commands(player).len(), 5);
         assert!(
