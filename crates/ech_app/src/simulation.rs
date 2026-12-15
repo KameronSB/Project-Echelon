@@ -145,7 +145,20 @@ impl SimulationResource {
 
     /// Session-owned local actor; changing it never changes authoritative ownership.
     pub(crate) fn set_player_faction(&mut self, faction: FactionId) {
-        self.player_country = Some(CountryId::legacy(faction));
+        if self.state.opponent().is_none_or(|ai| ai.faction != faction) {
+            self.player_country = Some(CountryId::legacy(faction));
+        }
+    }
+
+    pub(crate) fn enable_free_play_opponent(&mut self, human: FactionId) -> Result<(), String> {
+        self.state.enable_free_play_opponent(human)?;
+        self.set_player_faction(human);
+        Ok(())
+    }
+
+    pub(crate) fn take_over_opponent(&mut self, target: FactionId) -> Result<(), String> {
+        let actor = self.player_country.ok_or("No player country is active.")?;
+        self.state.take_over_opponent(actor, target)
     }
 
     /// A completed encounter stays inspectable but cannot resume gameplay.

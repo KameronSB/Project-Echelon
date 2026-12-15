@@ -1155,6 +1155,13 @@ fn load_candidate(path: &std::path::Path) -> Result<LoadedSession, String> {
     if choice == Scenario::ItalyFreePlay && state.playable_encounter().is_some() {
         return Err("Free Play saves cannot contain encounter authority".into());
     }
+    if let Some(ai) = state.opponent()
+        && (choice != Scenario::ItalyFreePlay
+            || metadata.player_faction != Some(ai.faction.opposite())
+            || state.unique_country_for_faction(ai.faction) != Some(ai.country))
+    {
+        return Err("Saved opponent conflicts with the scenario or player country".into());
+    }
     if choice == Scenario::PersonnelCommand
         && (!state.named_commanders_enabled()
             || state.personnel_pools(ech_sim::FactionId::SideA).is_none()
@@ -2394,6 +2401,44 @@ mod tests {
                 .resource::<crate::clock::ClockControl>()
                 .is_paused()
         );
+    }
+
+    #[test]
+    #[ignore = "requires the validated Northern Italy V3 package"]
+    fn free_play_opponent_restores_only_for_the_saved_human_country() {
+        use ech_sim::FactionId;
+        let choice = Scenario::ItalyFreePlay;
+        let (mut game, _) = session::load_scenario(choice).unwrap();
+        assert!(game.state().opponent().is_none());
+        let human = FactionId::SideA;
+        game.enable_free_play_opponent(human).unwrap();
+        for _ in 0..16 {
+            game.advance_one_tick();
+        }
+        let assets = session::asset_directory(choice).unwrap();
+        let mut metadata = SaveMetadata {
+            name: "Free Play opponent".into(),
+            scenario: choice.slug().into(),
+            map_fingerprint: ech_sim::map_fingerprint(game.state().map()),
+            content_fingerprint: scenario_content_fingerprint(choice, assets.as_deref()).unwrap(),
+            player_faction: game.player_faction(),
+            objective_demo: None,
+        };
+        let directory = test_artifact_directory("free-play/ai-save");
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("opponent.echsave");
+        let snapshot = FrozenSimulation::capture(game.state()).unwrap();
+        save_files::write_save(&path, &metadata, &snapshot, true).unwrap();
+        let mut loaded = load_candidate(&path).unwrap().simulation;
+        assert_eq!(loaded.player_faction(), Some(human));
+        assert_eq!(loaded.state().opponent(), game.state().opponent());
+        for _ in 0..8 {
+            assert_eq!(loaded.advance_one_tick(), game.advance_one_tick());
+            assert_eq!(loaded.state(), game.state());
+        }
+        metadata.player_faction = Some(human.opposite());
+        save_files::write_save(&path, &metadata, &snapshot, true).unwrap();
+        assert!(load_candidate(&path).is_err());
     }
 
     #[test]

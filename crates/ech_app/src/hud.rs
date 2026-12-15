@@ -10,6 +10,8 @@ use std::{
     path::PathBuf,
     sync::{Mutex, mpsc},
 };
+mod opponent;
+pub(crate) use opponent::{opponent_status, opponent_trace};
 mod strategic;
 use strategic::{StrategicControl, StripGeometry};
 
@@ -415,6 +417,7 @@ fn feedback_line(message: &str, budget: usize) -> String {
 struct HudTextCache {
     ownership: Option<OwnershipStamp>,
     mission: Option<MissionStamp>,
+    opponent: Option<(ech_sim::CountryId, u64, u64)>,
 }
 /// Per-session key for the visible mission text. The immutable map, named target
 /// and rules are bound when the session installs and reset together in setup.
@@ -1357,6 +1360,9 @@ pub(crate) fn handle_actions(world: &mut World) {
     let playable = world
         .get_resource::<crate::simulation::SimulationResource>()
         .is_some_and(|s| s.state().playable_encounter().is_some());
+    let opponent = world
+        .get_resource::<crate::simulation::SimulationResource>()
+        .is_some_and(|s| s.state().opponent().is_some());
     let tray_available = world.contains_resource::<crate::command_tray::CommandTray>();
     let independent = actions
         .iter()
@@ -1426,7 +1432,7 @@ pub(crate) fn handle_actions(world: &mut World) {
                     hud.menu_open = false;
                 }
                 HudAction::Mission if playable && hud.draft => hud.mission_peek = !hud.mission_peek,
-                HudAction::Mission if playable => hud.open_details(HudDetails::Mission),
+                HudAction::Mission if playable || opponent => hud.open_details(HudDetails::Mission),
                 HudAction::Mission => hud.open_details(HudDetails::Objective),
                 HudAction::LocateObjective => locate = playable && hud.visible(HudPanel::Encounter),
                 HudAction::Menu => hud.menu_open = !hud.menu_open,
@@ -1660,8 +1666,13 @@ fn update_text(world: &mut World) {
         control: sim.state().control_at(e.rules.objective),
         combat: sim.state().active_combat_at(e.rules.objective),
     });
+    let installed = world.get_resource::<crate::simulation::SimulationResource>();
+    let opponent = installed.and_then(|s| s.state().opponent());
+    let opponent_stamp = installed
+        .filter(|_| encounter)
+        .and_then(|s| opponent.map(|p| (p.country, p.reviews, s.clock().elapsed().value())));
     let status_label = playable.map_or_else(
-        || "Objectives / status".to_owned(),
+        || opponent.map_or_else(|| "Objectives / status".to_owned(), opponent::caption),
         |(s, e)| match e.outcome {
             Some(ech_sim::EncounterOutcome::AttackerVictory { .. }) => "Mission | DEFEAT".into(),
             Some(ech_sim::EncounterOutcome::DefenderVictory { .. }) => "Mission | VICTORY".into(),
@@ -1695,8 +1706,11 @@ fn update_text(world: &mut World) {
             text.0.clone_from(&status_label);
         }
     }
+    let cache = world.resource::<HudTextCache>();
     if encounter
-        && (mission_stamp.is_none() || world.resource::<HudTextCache>().mission != mission_stamp)
+        && ((mission_stamp.is_none() && opponent_stamp.is_none())
+            || cache.mission != mission_stamp
+            || cache.opponent != opponent_stamp)
     {
         let label = crate::session::hud_objective_status(world);
         for mut text in world
@@ -1707,7 +1721,9 @@ fn update_text(world: &mut World) {
                 text.0.clone_from(&label);
             }
         }
-        world.resource_mut::<HudTextCache>().mission = mission_stamp;
+        let mut cache = world.resource_mut::<HudTextCache>();
+        cache.mission = mission_stamp;
+        cache.opponent = opponent_stamp;
     }
     if terrain {
         let coordinate = world

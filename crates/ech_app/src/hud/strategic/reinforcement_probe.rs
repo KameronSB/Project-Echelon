@@ -26,6 +26,8 @@ mod intelligence;
 mod interface;
 #[path = "reinforcement_probe/milan.rs"]
 mod milan;
+#[path = "reinforcement_probe/opponent.rs"]
+mod opponent;
 #[cfg(test)]
 #[path = "reinforcement_tests.rs"]
 mod tests;
@@ -115,7 +117,9 @@ pub(super) fn install(app: &mut App) {
     if std::env::var_os("ECH_INTERFACE_CAPTURE").is_some() {
         interface::install(app);
     } else {
-        if std::env::var("ECH_MILAN_ROUTE").as_deref() == Ok("1") {
+        if std::env::var("ECH_OPPONENT_ROUTE").as_deref() == Ok("1") {
+            opponent::install(app);
+        } else if std::env::var("ECH_MILAN_ROUTE").as_deref() == Ok("1") {
             assert_eq!(side, FactionId::SideA);
             milan::install(app);
         }
@@ -409,6 +413,9 @@ fn advance_route(world: &mut World) {
 
 fn route_step(world: &mut World, step: u8) -> bool {
     use ToolbarAction as A;
+    if world.contains_resource::<opponent::Trace>() {
+        return opponent::advance(world, step);
+    }
     let run = world.resource::<Run>();
     let side = run.side;
     if run.production {
