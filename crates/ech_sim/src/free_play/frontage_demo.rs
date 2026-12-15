@@ -102,7 +102,13 @@ pub fn prepare_frontage_demo(game: &mut GameState, demo: FrontageDemo) -> Result
     Ok(())
 }
 
-fn milan(game: &mut GameState, actor: CountryId) -> Result<(), String> {
+fn army_plan(
+    game: &mut GameState,
+    actor: CountryId,
+    q: i32,
+    rows: std::ops::RangeInclusive<i32>,
+    objective_cells: Vec<MicroHexCoord>,
+) -> Result<crate::OffensivePlanId, String> {
     let issuing_faction = FactionId::SideA;
     let result = issue(
         game,
@@ -115,19 +121,69 @@ fn milan(game: &mut GameState, actor: CountryId) -> Result<(), String> {
     let CommandResult::ArmyFormation(ArmyFormationResult::Created { army, .. }) = result else {
         return Err(format!("Army creation rejected {result:?}"));
     };
-    let source = defend(game, actor, army, -6..=1)?;
+    let source = super::intelligence_demo::defend_at(game, actor, army, q, rows)?;
     let result = issue(
         game,
         actor,
         GameCommand::CreateOffensivePlan {
             issuing_faction,
             source,
-            objective_cells: (-6..=-3).map(|r| MicroHexCoord::new(10, r)).collect(),
+            objective_cells,
         },
     )?;
     let CommandResult::OffensivePlan(Plan::Created(plan_id)) = result else {
         return Err(format!("objective rejected {result:?}"));
     };
+    Ok(plan_id)
+}
+
+/// At the two-day decision point, let the human side contest the captured
+/// positions. This opt-in opening never issues an order for the opponent.
+pub fn prepare_counteroffensive_demo(game: &mut GameState) -> Result<(), String> {
+    if game.clock().elapsed().value() != 192
+        || game
+            .opponent()
+            .is_none_or(|ai| ai.faction != FactionId::SideB)
+    {
+        return Err("Counteroffensive review requires two days against Country B".into());
+    }
+    let issuing_faction = FactionId::SideA;
+    let actor = game
+        .unique_country_for_faction(issuing_faction)
+        .ok_or("missing Country A")?;
+    let mut staged = game.clone();
+    let plan_id = army_plan(
+        &mut staged,
+        actor,
+        -3,
+        0..=3,
+        (0..=3).map(|r| MicroHexCoord::new(0, r)).collect(),
+    )?;
+    let result = issue(
+        &mut staged,
+        actor,
+        GameCommand::SetOffensiveExecution {
+            issuing_faction,
+            plan_id,
+            action: Action::Execute,
+        },
+    )?;
+    if result != CommandResult::OffensivePlan(Plan::ExecutionChanged(plan_id)) {
+        return Err(format!("counteroffensive rejected {result:?}"));
+    }
+    *game = staged;
+    Ok(())
+}
+
+fn milan(game: &mut GameState, actor: CountryId) -> Result<(), String> {
+    let issuing_faction = FactionId::SideA;
+    let plan_id = army_plan(
+        game,
+        actor,
+        0,
+        -6..=1,
+        (-6..=-3).map(|r| MicroHexCoord::new(10, r)).collect(),
+    )?;
     let execution = |action| GameCommand::SetOffensiveExecution {
         issuing_faction,
         plan_id,

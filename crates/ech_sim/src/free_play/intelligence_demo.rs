@@ -101,16 +101,27 @@ pub(super) fn defend(
     owner: FormationId,
     rows: RangeInclusive<i32>,
 ) -> Result<FrontLineOrderId, String> {
+    defend_at(game, country, owner, 0, rows)
+}
+
+pub(super) fn defend_at(
+    game: &mut GameState,
+    country: CountryId,
+    owner: FormationId,
+    q: i32,
+    rows: RangeInclusive<i32>,
+) -> Result<FrontLineOrderId, String> {
+    let across = q.checked_add(1).ok_or("invalid frontage column")?;
     let edges = rows
         .flat_map(|r| {
-            let friendly = MicroHexCoord::new(0, r);
+            let friendly = MicroHexCoord::new(q, r);
             [
                 FrontLineEdge::new(
                     friendly,
-                    MicroHexCoord::new(1, r - 1),
+                    MicroHexCoord::new(across, r - 1),
                     HexDirection::NorthEast,
                 ),
-                FrontLineEdge::new(friendly, MicroHexCoord::new(1, r), HexDirection::East),
+                FrontLineEdge::new(friendly, MicroHexCoord::new(across, r), HexDirection::East),
             ]
         })
         .collect();

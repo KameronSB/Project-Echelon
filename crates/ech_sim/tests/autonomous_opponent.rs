@@ -10,6 +10,8 @@ mod continuation;
 mod evidence;
 #[path = "autonomous_opponent/handoff.rs"]
 mod handoff;
+#[path = "autonomous_opponent/initiative.rs"]
+mod initiative;
 #[path = "autonomous_opponent/restart.rs"]
 mod restart;
 
