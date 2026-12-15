@@ -511,6 +511,15 @@ fn operational_room_free_play_army_plan_and_reserve_match_authoritative_commands
         panic!("Army objective");
     };
     assert!(reference.state() == app.world().resource::<SimulationResource>().state());
+    let planned = reference.state().operational_progress(plan_id).unwrap();
+    assert_eq!(planned.reason, ech_sim::ProgressReason::Planned);
+    let caption = app
+        .world_mut()
+        .query_filtered::<&Text, With<ToolbarInstruction>>()
+        .single(app.world())
+        .unwrap();
+    assert!(caption.contains(planned.reason.guidance()), "{caption:?}");
+    assert!(!caption.contains("Bn in execution"));
     for (action, command) in [
         (
             A::CautiousPosture,
@@ -580,6 +589,17 @@ fn operational_room_free_play_army_plan_and_reserve_match_authoritative_commands
             reference.state() == app.world().resource::<SimulationResource>().state(),
             "outcome of {action:?} must match identical direct commands"
         );
+        if matches!(action, A::ExecuteOffensive | A::PauseOffensive) {
+            let report = reference.state().operational_progress(plan_id).unwrap();
+            assert!(report.participants > 0);
+            let count = format!("{} Bn admitted", report.participants);
+            assert!(
+                app.world_mut()
+                    .query::<&Text>()
+                    .iter(app.world())
+                    .any(|text| text.contains(&count) && text.contains(report.reason.guidance()))
+            );
+        }
     }
     let d = reference.state().army_delegation(source).unwrap();
     assert_eq!(d.child_objectives.len(), 2);

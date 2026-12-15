@@ -24,6 +24,8 @@ mod handoff;
 mod intelligence;
 #[path = "interface_probe.rs"]
 mod interface;
+#[path = "reinforcement_probe/milan.rs"]
+mod milan;
 #[cfg(test)]
 #[path = "reinforcement_tests.rs"]
 mod tests;
@@ -113,6 +115,10 @@ pub(super) fn install(app: &mut App) {
     if std::env::var_os("ECH_INTERFACE_CAPTURE").is_some() {
         interface::install(app);
     } else {
+        if std::env::var("ECH_MILAN_ROUTE").as_deref() == Ok("1") {
+            assert_eq!(side, FactionId::SideA);
+            milan::install(app);
+        }
         app.add_systems(Last, advance_route);
     }
 }
@@ -338,9 +344,14 @@ fn configure(world: &mut World) {
 }
 
 fn stage_line(world: &mut World, side: FactionId) {
+    let edges = if world.contains_resource::<milan::Trace>() {
+        case::front_rows(side, -6..=1)
+    } else {
+        case::front(side)
+    };
     world.resource_scope(
         |world, mut tool: Mut<crate::frontline::FrontLineToolState>| {
-            tool.stage_frontline_stroke(game(world), case::front(side));
+            tool.stage_frontline_stroke(game(world), edges);
         },
     );
     focus_boundary(world);
@@ -408,6 +419,9 @@ fn route_step(world: &mut World, step: u8) -> bool {
     }
     if run.frontline && step >= 16 {
         return frontline::advance(world, step);
+    }
+    if world.contains_resource::<milan::Trace>() && step >= 23 {
+        return milan::advance(world, step);
     }
     let corps_first = run.corps_first;
     let retained = run.retained;
@@ -490,7 +504,12 @@ fn route_step(world: &mut World, step: u8) -> bool {
             return action(world, A::OffensiveLine);
         }
         19 => world.resource_scope(|world, mut tool: Mut<crate::offensive::OffensiveTool>| {
-            tool.stage_offensive_stroke(game(world), &case::objective(side));
+            let cells = if world.contains_resource::<milan::Trace>() {
+                milan::objective()
+            } else {
+                case::objective(side)
+            };
+            tool.stage_offensive_stroke(game(world), &cells);
         }),
         20 => return action(world, A::ConfirmOffensive),
         21 => return action(world, A::AggressivePosture),

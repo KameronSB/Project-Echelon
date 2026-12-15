@@ -1768,9 +1768,10 @@ fn update_toolbar_nodes(
     // Removing an operation or reserve can change grouping eligibility without
     // changing unit or OOB revisions. Camera-only frames leave this resource
     // unchanged, so selected-source preflight remains cached while paused.
-    if cache.stamp.as_ref() == Some(&stamp)
-        && !(selection_context(toolbar.context) && simulation.is_changed())
-    {
+    // Child execution and evidence can change under the same Army revision.
+    let command_subject =
+        selection_context(toolbar.context) || toolbar.context == ToolbarContext::OffensivePlan;
+    if cache.stamp.as_ref() == Some(&stamp) && !(command_subject && simulation.is_changed()) {
         return;
     }
     // The first row explains the new command subject. Keep manual wheel
@@ -2028,14 +2029,20 @@ fn update_toolbar_nodes(
                         .map_or_else(|| "Offensive draft | draw an objective for the selected frontline".into(), |plan| {
                             if !simulation.can_command_faction(plan.faction) { return "Observed plan | outside your command".into(); }
                             let owner = command_name(plan.owner);
-                            if let Some(source) = simulation.state().front_line_order_for_formation(plan.owner)
-                                && let Some(delegation) = simulation.state().army_delegation(source.id()) {
-                                format!("{} | {owner}\n{} Corps · {participant_count} Bn in execution", phase_label(plan), delegation.children.len())
-                            } else if plan.execution.phase == ech_sim::OffensiveExecutionPhase::Planned {
-                                format!("Offensive plan | {owner}\nExecute snapshots the source frontline's participants")
+                            let state = simulation.state();
+                            let Some(progress) = state.operational_progress(plan.id) else {
+                                return format!("{} | {owner}", phase_label(plan));
+                            };
+                            let status = progress.reason.label();
+                            let action = if plan.execution.phase == ech_sim::OffensiveExecutionPhase::Planned {
+                                crate::offensive::progress_guidance(state, plan, &progress).into()
+                            } else if progress.delegated > 0 {
+                                format!("{} / {} Corps executing · {} Bn admitted",
+                                    progress.active_lanes, progress.delegated, progress.participants)
                             } else {
-                                format!("{} | {owner}\n{participant_count} participating battalions", phase_label(plan))
-                            }
+                                format!("{} participating battalions", progress.participants)
+                            };
+                            format!("{status} | {owner}\n{action}")
                         })
                 }
                 ToolbarContext::CombatSelection => "Battle presentation controls".into(),

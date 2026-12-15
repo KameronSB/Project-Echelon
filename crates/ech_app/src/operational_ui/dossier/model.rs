@@ -240,15 +240,32 @@ impl Sheet {
                     format!("Assigned under {}", parent.technical_label()),
                 );
                 if let Some(plan) = state.offensive_plan_for_source(front.id()) {
-                    let count = plan
-                        .execution
-                        .participants
-                        .iter()
-                        .filter(|p| p.responsibility == id)
-                        .count();
+                    let count = state
+                        .execution_plans(plan)
+                        .into_iter()
+                        .map(|lane| {
+                            lane.execution
+                                .participants
+                                .iter()
+                                .filter(|p| {
+                                    p.status != ech_sim::OffensiveParticipantStatus::Removed
+                                        && state
+                                            .unit(p.unit_id)
+                                            .is_some_and(ech_sim::Unit::is_on_map)
+                                        && (lane.owner == id || p.responsibility == id)
+                                })
+                                .count()
+                        })
+                        .sum::<usize>();
                     result.row(
                         "Offensive",
-                        format!("{count} Bn in the current plan roster"),
+                        if count == 0
+                            && plan.execution.phase == ech_sim::OffensiveExecutionPhase::Planned
+                        {
+                            "Planned. Awaiting execution.".to_owned()
+                        } else {
+                            format!("{count} Bn in the current plan roster")
+                        },
                     );
                 }
             }
@@ -314,6 +331,21 @@ impl Sheet {
             Page::Operations => {
                 result.row("Orders", status);
                 if let Some(line) = line {
+                    if let Some(plan) = state.offensive_plan_for_source(line.id())
+                        && let Some(progress) = state.operational_progress(plan.id)
+                    {
+                        result.brief = format!(
+                            "{}  ·  {} / {} targets held\n{}",
+                            progress.reason.label(),
+                            progress.held,
+                            progress.objectives,
+                            crate::offensive::progress_guidance(state, plan, &progress)
+                        );
+                        result.row(
+                            "Execution",
+                            crate::offensive::progress_evidence(plan, &progress),
+                        );
+                    }
                     result.rows.extend(delegated_rows(state, line.id()));
                     if let Some(point) = state.objective_for_source(line.id()) {
                         result.row(
@@ -856,7 +888,10 @@ fn order_status(state: &GameState, id: FormationId) -> String {
         }
     }
     if let Some(plan) = state.offensive_plan_for_source(key) {
-        return format!("Offensive  ·  {}", crate::toolbar::phase_label(plan));
+        return format!(
+            "Offensive  ·  {}",
+            crate::offensive::plan_phase(state, plan)
+        );
     }
     if let Some(delegation) = state.army_delegation(key) {
         return format!("Delegated to {} Corps", delegation.children.len());

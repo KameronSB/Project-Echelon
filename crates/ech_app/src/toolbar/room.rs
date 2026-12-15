@@ -995,45 +995,6 @@ pub(crate) fn phase_label(plan: &OffensivePlan) -> &'static str {
         },
     }
 }
-fn participant_counts(plans: &[&OffensivePlan]) -> String {
-    use ech_sim::OffensiveParticipantStatus as P;
-    let mut totals = [0_usize; 5];
-    for p in plans.iter().flat_map(|p| &p.execution.participants) {
-        totals[0] += 1;
-        match p.status {
-            P::Advancing => totals[1] += 1,
-            P::Satisfied => totals[2] += 1,
-            P::Stalled | P::Failed => totals[3] += 1,
-            P::ManualOverride => totals[4] += 1,
-            _ => {}
-        }
-    }
-    let waiting = plans
-        .iter()
-        .map(|p| p.execution.reserves.selected.len())
-        .sum::<usize>();
-    let [count, advancing, satisfied, blocked, manual] = totals;
-    format!(
-        "Snapshot   {count} Bn   ·   {waiting} in reserve cohort\n{advancing} advancing   ·   {satisfied} satisfied\n{blocked} stalled or failed   ·   {manual} manual"
-    )
-}
-
-/// The Army source has no execution roster. Retain its current child plan
-/// identities, including any explicit Corps objective overrides.
-fn executing_plans<'a>(state: &'a GameState, plan: &'a OffensivePlan) -> Vec<&'a OffensivePlan> {
-    state.army_delegation(plan.source).map_or_else(
-        || vec![plan],
-        |delegation| {
-            delegation
-                .child_objectives
-                .iter()
-                .filter_map(|(id, child)| {
-                    state.offensive_plan(*delegation.overrides.get(id).unwrap_or(child))
-                })
-                .collect()
-        },
-    )
-}
 
 /// Read only the pinned operation. Later attachments are not automatically
 /// participants and a removed execution row is historical evidence.
@@ -1071,7 +1032,7 @@ pub(super) fn operation_units(
             if plan.execution.phase == Phase::Planned {
                 return Err("Execute the plan to establish its participation roster.");
             }
-            for active in executing_plans(state, plan) {
+            for active in state.execution_plans(plan) {
                 ids.extend(
                     active
                         .execution
@@ -1206,18 +1167,19 @@ fn plan_readout(
     };
     view.settings = true;
     view.roles = army.is_none();
-    view.subject = format!("{}    /    {}", view.subject, phase_label(plan));
-    let held = plan
-        .objective_cells
-        .iter()
-        .filter(|&&cell| {
-            state.control_at(cell) == Some(ech_sim::TerritorialControl::Controlled(plan.faction))
-        })
-        .count();
-    if !plan.objective_cells.is_empty() {
-        view.control = Some(held as f32 / plan.objective_cells.len() as f32);
+    view.subject = format!(
+        "{}    /    {}",
+        view.subject,
+        crate::offensive::plan_phase(state, plan)
+    );
+    let Some(progress) = state.operational_progress(plan.id) else {
+        view.status = "Offensive assessment unavailable.".to_owned();
+        return view;
+    };
+    let held = progress.held;
+    if progress.objectives > 0 {
+        view.control = Some(held as f32 / progress.objectives as f32);
     }
-    let plans = executing_plans(state, plan);
     let by = if let Some(d) = army {
         format!("Delegated to {} Corps", d.children.len())
     } else if let Some(scope) = plan.participant_scope.as_ref() {
@@ -1238,19 +1200,17 @@ fn plan_readout(
     view.scope = format!(
         "{by}\nFront   {} authored edges\nObjective{target}\n{held} / {} target hexes controlled",
         source.edges().len(),
-        plan.objective_cells.len()
+        progress.objectives
     );
-    view.progress = if plan.execution.phase == Phase::Planned {
-        "Execute takes a snapshot of eligible participants. Manual orders keep priority.".into()
-    } else {
-        participant_counts(&plans)
-    };
+    view.progress = crate::offensive::progress_text(state, plan, &progress);
     view.status = tool
         .error()
         .map(str::to_owned)
         .unwrap_or_else(|| block(state, plan));
     if view.status.is_empty()
-        && let Some((child, reason)) = plans.iter().find_map(|p| {
+        && army.is_some()
+        && progress.reason != ech_sim::ProgressReason::SplitFront
+        && let Some((child, reason)) = state.execution_plans(plan).into_iter().find_map(|p| {
             let reason = block(state, p);
             (!reason.is_empty()).then_some((p, reason))
         })
@@ -1402,7 +1362,11 @@ fn reserve_readout(
             .and_then(|line| state.army_delegation(line.id()))
             .is_some_and(|d| d.child_objectives.contains_key(&id))
     {
-        view.alert = "Commit also requests execution of this Corps’ delegated objective.".into();
+        view.alert = if plan.is_some_and(|p| p.execution.phase == Phase::Active) {
+            "Commit releases the Corps and requests execution of its deferred objective."
+        } else {
+            "Commit releases the Corps. Only an active Army offensive can start its deferred objective."
+        }.into();
     }
     for a in [A::ToggleReserveFormation, A::CommitReserveFormation] {
         let result = reserve_command(sim, owner, id, a);
@@ -1512,14 +1476,10 @@ fn readout(room: &mut Room, world: &World, owner: FormationId) -> Option<Readout
                     phase_label(child),
                     child.objective_cells.len()
                 );
-                view.availability = participant_counts(&[child]);
-                view.alert = block(state, child);
-                if let Some(r) = state.reserve_formation(id)
-                    && r.committed.len() < r.participants.len()
-                {
-                    view.alert =
-                        "Army reserve. Commit the Corps to release it for execution.".into();
+                if let Some(progress) = state.operational_progress(child.id) {
+                    view.availability = crate::offensive::progress_text(state, child, &progress);
                 }
+                view.alert = block(state, child);
             }
             view.commands.push((
                 A::InspectCorps,

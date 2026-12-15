@@ -22,7 +22,14 @@ pub(super) fn unique(game: &GameState, side: FactionId, kind: FormationKind) -> 
 }
 
 pub(super) fn front(side: FactionId) -> Vec<FrontLineEdge> {
-    let edges = (-3..=0).flat_map(|r| {
+    front_rows(side, -3..=0)
+}
+
+pub(super) fn front_rows(
+    side: FactionId,
+    rows: std::ops::RangeInclusive<i32>,
+) -> Vec<FrontLineEdge> {
+    let edges = rows.flat_map(|r| {
         let west = MicroHexCoord::new(0, r);
         [
             FrontLineEdge::new(west, MicroHexCoord::new(1, r - 1), HexDirection::NorthEast),
