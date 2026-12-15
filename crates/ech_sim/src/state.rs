@@ -3280,6 +3280,18 @@ impl GameState {
                 edges: main.edges.clone(),
             };
         }
+        // A pocket may change independently of both adjacent Corps spans.
+        // Wake only this delegation when its excluded targets actually change.
+        let secondary_change = self.command.armies.contains_key(&order_id)
+            && (previous_topology.components.len() > 1 || topology.components.len() > 1)
+            && previous_topology
+                .components
+                .iter()
+                .filter(|c| Some(c.id) != previous_topology.primary)
+                .ne(topology
+                    .components
+                    .iter()
+                    .filter(|c| Some(c.id) != topology.primary));
         self.front_line_topologies.insert(order_id, topology);
         self.commit_effective_front_line_seed(order_id, &result);
         if let Some(key) = self.front_line_projection_stamp(order_id) {
@@ -3300,6 +3312,13 @@ impl GameState {
             }
         }
         self.synchronise_army_scopes(order_id);
+        if secondary_change && let Some(d) = self.army_delegation(order_id) {
+            let sources = d.children.values().copied().collect::<Vec<_>>();
+            for source in sources {
+                self.release_secondary_frontage_offensive_actions(source);
+                self.wake_offensive_source(source);
+            }
+        }
         result
     }
 

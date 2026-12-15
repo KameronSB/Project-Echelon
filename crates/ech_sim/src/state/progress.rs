@@ -79,7 +79,7 @@ impl ProgressReason {
             ),
             Self::SplitFront => (
                 "Army front split",
-                "Corps suspended. Restore one open front before resuming.",
+                "Restore a valid primary and Corps scopes before resuming.",
             ),
             Self::FailedContacts => (
                 "Failed contacts",

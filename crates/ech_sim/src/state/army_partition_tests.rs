@@ -434,7 +434,7 @@ fn army_partition_unsupported_multicomponent_authority_fails_closed_and_retains_
 }
 
 #[test]
-fn army_partition_real_split_withholds_authority_then_recovers_exact_scopes() {
+fn army_partition_closed_secondary_preserves_primary_and_rejects_implicit_release() {
     let (mut state, _, source) = command_v13_front();
     let prior = state.command.armies[&source].clone();
     let mut twin = state.clone();
@@ -464,19 +464,13 @@ fn army_partition_real_split_withholds_authority_then_recovers_exact_scopes() {
         assert_eq!(state.validate_combat_indexes(), Ok(()));
         if t.components.len() > 1 {
             split = true;
-            assert_eq!(audit.status, crate::ArmyFrontageStatus::MultiComponent);
-            assert!(d.scopes.is_empty());
-            assert!(!d.retained_scopes.is_empty());
+            assert_army_partition_complete(&state, source);
+            assert_eq!(d.scopes, d.retained_scopes);
+            let contacts = state.secondary_frontage_contact_cells(source);
+            assert!(!contacts.is_empty());
             for sector in &audit.sectors {
-                assert!(sector.edges.is_empty());
-                assert!(
-                    state
-                        .front_line_order(sector.source)
-                        .unwrap()
-                        .deployment()
-                        .assignments()
-                        .is_empty()
-                );
+                assert_eq!(state.secondary_frontage_contact_cells(sector.source), contacts);
+                assert_eq!(state.committed_frontage_topology(sector.source).unwrap().components.len(), 1);
             }
             let before = state.clone();
             assert_eq!(

@@ -9,6 +9,23 @@ const SIDE: FactionId = FactionId::SideA;
 
 mod edit_tests;
 
+#[test]
+fn army_partition_contraction_keeps_only_proven_survivors() {
+    let (game, source, _) = front(6, true);
+    let d = game.army_delegation(source).unwrap();
+    let &owner = d.scope_order.last().unwrap();
+    let original = army_frontage_groups(&d.scopes[&owner]);
+    let last = original.last().unwrap();
+    let result = GameState::contracted_scopes(d, std::slice::from_ref(last)).unwrap();
+    assert_eq!(result.len(), 1);
+    assert_eq!(result.get(&owner), Some(last));
+    let mut mixed = last.clone();
+    mixed.push(*d.scopes[&d.scope_order[0]].first().unwrap());
+    assert!(GameState::contracted_scopes(d, &[mixed]).is_none());
+    let unassigned = geometry(30);
+    assert!(GameState::contracted_scopes(d, &[unassigned]).is_none());
+}
+
 fn geometry(rows: i32) -> Vec<FrontLineEdge> {
     (1 - rows..=0)
         .flat_map(|r| {

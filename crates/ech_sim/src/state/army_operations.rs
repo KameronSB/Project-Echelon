@@ -318,7 +318,7 @@ impl GameState {
             .collect())
     }
 
-    fn army_delegated_ranges(
+    pub(super) fn army_delegated_ranges(
         &self,
         delegation: &ArmyDelegation,
         count: usize,
@@ -502,6 +502,14 @@ impl GameState {
                 owner,
                 cells,
             } => {
+                // A fallback transfers the whole duty. An open attack span
+                // alone cannot authorise relinquishing a separate pocket.
+                if self
+                    .committed_frontage_topology(*source)
+                    .is_none_or(|t| t.components.len() != 1)
+                {
+                    return Err(Rejection::OperationalConflict(d.army));
+                }
                 if *owner != d.army {
                     return Err(Rejection::InvalidHierarchy);
                 }
@@ -1006,6 +1014,37 @@ impl GameState {
         Ok(ranges)
     }
 
+    /// If a shrinking front no longer fits every Corps, keep a span only
+    /// when *every* surviving edge has exactly its previous owner. Any new
+    /// seam, mixed window or reversal would require a new allocation.
+    fn contracted_scopes(
+        d: &ArmyDelegation,
+        groups: &[Vec<FrontLineEdge>],
+    ) -> Option<BTreeMap<FormationId, Vec<FrontLineEdge>>> {
+        let mut owners = BTreeMap::new();
+        for (i, child) in d.scope_order.iter().enumerate() {
+            for edge in d.retained_scopes.get(child)? {
+                if owners.insert(*edge, i).is_some() {
+                    return None;
+                }
+            }
+        }
+        let mut result = BTreeMap::<_, Vec<_>>::new();
+        let mut previous = 0;
+        for group in groups {
+            let &i = owners.get(group.first()?)?;
+            if i < previous || group.iter().any(|edge| owners.get(edge) != Some(&i)) {
+                return None;
+            }
+            result
+                .entry(*d.scope_order.get(i)?)
+                .or_default()
+                .extend_from_slice(group);
+            previous = i;
+        }
+        Some(result)
+    }
+
     /// Authoritative parent topology changes update exact scopes, never unit composition.
     pub(super) fn synchronise_army_scopes(&mut self, source: FrontLineOrderId) {
         let Some(d) = self.command.armies.get(&source).cloned() else {
@@ -1019,11 +1058,8 @@ impl GameState {
         }
         let generation = topology.generation;
         let mut scopes = BTreeMap::new();
-        if topology.unresolved.is_none()
-            && topology.components.len() == 1
-            && let Some(main) = topology
-                .primary_component()
-                .filter(|c| c.kind == crate::FrontComponentKind::Open)
+        if let Some(main) = topology.delegable_primary()
+            && (topology.components.len() == 1 || self.validate_frontage_topology(source).is_ok())
         {
             let groups = army_frontage_groups(&main.edges);
             if let Ok(ranges) = self.preserved_army_ranges(&d, &groups) {
@@ -1036,6 +1072,8 @@ impl GameState {
                         (child, groups[range].iter().flatten().copied().collect())
                     })
                     .collect();
+            } else if groups.len() < d.scope_order.len() {
+                scopes = Self::contracted_scopes(&d, &groups).unwrap_or_default();
             }
         }
         let changed = d
@@ -1047,7 +1085,7 @@ impl GameState {
             .collect::<Vec<_>>();
         if let Some(record) = self.command.armies.get_mut(&source) {
             record.scope_generation = Some(generation);
-            if !scopes.is_empty() {
+            if scopes.len() == d.children.len() {
                 record.retained_scopes = scopes.clone();
             }
             record.scopes = scopes;
@@ -1084,9 +1122,7 @@ impl GameState {
         let d = self.command.armies.get(&parent)?;
         let child = self.front_line_order(source)?.commanding_formation();
         let current = self.committed_frontage_topology(parent).filter(|t| {
-            Some(t.generation) == d.scope_generation
-                && t.unresolved.is_none()
-                && t.components.len() == 1
+            Some(t.generation) == d.scope_generation && t.delegable_primary().is_some()
         });
         Some(
             match current
@@ -1116,13 +1152,8 @@ impl GameState {
         let mut status = match topology {
             None => Status::ProjectionPending,
             Some(t) if t.unresolved.is_some() => Status::Unresolved,
-            Some(t)
-                if t.components.len() != 1
-                    || t.primary_component()
-                        .is_none_or(|c| c.kind != crate::FrontComponentKind::Open) =>
-            {
-                Status::MultiComponent
-            }
+            Some(t) if t.delegable_primary().is_none() => Status::MultiComponent,
+            Some(t) if Some(t.generation) != d.scope_generation => Status::ProjectionPending,
             Some(_)
                 if self
                     .pending_front_line_reconciliation
@@ -1239,6 +1270,9 @@ impl GameState {
         if self
             .army_frontage_audit(source)
             .is_none_or(|audit| audit.status != crate::ArmyFrontageStatus::Complete)
+            || self
+                .committed_frontage_topology(source)
+                .is_none_or(|t| t.components.len() != 1)
             || d.children.values().any(|child| {
                 self.offensive_plan_for_source(*child)
                     .is_some_and(|p| p.execution.phase == crate::OffensiveExecutionPhase::Active)

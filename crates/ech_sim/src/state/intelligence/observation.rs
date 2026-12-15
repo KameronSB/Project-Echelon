@@ -190,7 +190,8 @@ impl GameState {
         let mut geometry_valid = !projection_pending
             && topology.is_some_and(|t| {
                 t.unresolved.is_none()
-                    && t.components.len() == 1
+                    && (t.components.len() == 1
+                        || source.is_some_and(|s| self.army_delegation(s).is_some()))
                     && t.primary_component().is_some_and(|c| {
                         c.kind == crate::FrontComponentKind::Open && !c.edges.is_empty()
                     })
