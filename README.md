@@ -68,9 +68,16 @@ military factories to national supply. Four factories start at 600 points each
 per game day. The [sustainability guide](docs/free-play-sustainability-v1.md)
 covers the two controls, shortages, older saves and a short playtest.
 
-**Independent Commands** opens a searchable list of operational roots with
-their actual battalion counts, legal superiors and reasons for blocked
-assignments. The personnel sandbox has 82 physical units and Free Play has 78.
+Open **Independent** on the bottom shelf to see every command without a
+superior. The **Independent Commands** alert opens that same roster.
+**Organise** opens assignment and acknowledgement controls. Free Play starts
+with 78 physical units across the two countries. The personnel sandbox has 82.
+
+Select a single Battalion and click **Detach to independence** in **Overview**.
+Check the review, then **Confirm**. Use **Return to organic command** to rejoin
+its original formation. The [command interface guide](docs/command-interface-oob-v3.md)
+covers the four Order of Battle views, Army creation, drag-and-drop, the Corps
+chooser, shortcuts and a screenshot walkthrough.
 
 To build and open the new **Battle Groups and Supply - Guided Sandbox**, run
 `.\tools\launch_battle_groups_supply.ps1`.
@@ -436,7 +443,7 @@ the lower edge of the V2 map; terrain geometry is unchanged.
 Selection controls:
 
 - Move the pointer over the map: highlight the nearest in-bounds micro hex in gold.
-- Left click an occupied hex: a normal Battalion or HQ click selects its physical stable UnitId. Ctrl-click toggles physical unit selection; an unmodified HQ double-click explicitly selects its represented formation without bulk-selecting descendants. OOB formation rows retain their separate Ctrl multi-selection, and `Select combat units` explicitly selects effective combat descendants. Double-click tracking is client-local and follows stable identity through stacks and view changes.
+- Left click an occupied hex: a normal Battalion or HQ click selects its physical stable UnitId. Ctrl-click toggles physical unit selection; an unmodified HQ double-click explicitly selects its represented formation without bulk-selecting descendants. OOB formation rows retain their separate Ctrl multi-selection, and **Battalions** selects effective combat descendants. Double-click tracking is client-local and follows stable identity through stacks and view changes.
 - Friendly stacks hold four provisional stack points in stable `UnitId` order; both Battalions and HQs currently cost one point. Enemy co-occupancy is prohibited. One representative counter is rendered, prioritising the selected formation's HQ, selected units, the primary selection, combat units, HQs, and stable `UnitId`; stacks show a pale high-contrast black `load/capacity` badge. The stack tray retains every occupant for explicit selection.
 - Left click an empty valid hex: select the hex and clear unit selection.
 - Shift-left-click a same-faction unit: add or remove it without disturbing the rest of the selection. Opposing factions never coexist in one selection.
@@ -446,17 +453,17 @@ Selection controls:
 
 Order of Battle controls:
 
-- Press `O` to show or hide the OOB panel.
+- Press `O` to show or hide the OOB panel. Switch between **Hierarchy**, **Formations**, **Units** and **Independent**. Search by name or displayed ID.
 - Click the disclosure area on a formation row to expand or collapse it.
 - The Order of Battle follows the effective operational hierarchy. Use **Command** in the inspector and **Organise** to review reporting lines and organic parents.
 - Click an independently commandable OOB formation label normally to replace the current formation selection. Ctrl-click toggles an eligible Division or independent Regiment/Brigade in the client-local formation multi-selection; selected rows receive primary/additional feedback. Physical HQ map clicks retain the unit-selection behavior above. Clicking empty map space or using the normal deselection path clears it according to the active context.
 - Formation multi-selection is canonicalised deterministically: if both an ancestor and one of its administrative or current-effective operational descendants are selected, the ancestor is retained and the redundant descendant is removed. This prevents a Battalion roster from being represented twice.
-- With two or more compatible independent lower formations, choose `Create Corps` and review the proposed hierarchy before confirming. One transactional gameplay command carries sorted stable `FormationId` values, allocates a stable Corps identity and a dedicated stable Corps-HQ `UnitId`, and makes the selected formations direct operational children without changing their administrative parents or consuming any subordinate HQ/Battalion. Initial HQ placement first prefers a capacity-safe friendly traversable rear cell in the 4–8-microhex Corps band, then minimises summed distance to the selected subordinate HQs and uses coordinate order for the final tie. When no boundary/rear-band candidate exists, the same stable subordinate-centrality order supplies a friendly traversable capacity-safe fallback; only the absence of every legal cell rejects the command. A formation already reporting directly to a runtime-created Corps is rejected before identity, HQ, assignment, or card mutation.
-- **Independent Commands** opens the current country's roster. Select rows directly, use Ctrl or Shift to combine selections, or choose **Select all eligible**. **Form Army** keeps selected Corps and organises loose formations into new Corps. Neither creation action needs an existing frontline.
-- Choose **Organise** in the OOB or commander shelf to compare effective reporting lines and organic parents. Drag a formation to a superior, or choose **Transfer to…** and select a destination. Review the change before confirming. See the [Free Play command guide](docs/northern-italy-free-play.md#command-organisation).
-- The commander shelf shows higher commands and their current subordinates. Use the breadcrumb buttons to move up the hierarchy, **All** for the top level and **Hide** to collapse it. Selecting a command card opens formation orders. **Draw front** starts the map tool and **View front** focuses an existing line.
-- For a selected operationally capable Army, Corps, or Division, `Front Line` begins drawing when that formation has no order; when it already owns one, the same button focuses the committed line for inspection, editing, or deletion. Deselecting that line returns to the formation commands.
-- Use **Units** in the formation toolbar to select the formation's effective manoeuvre battalions.
+- With two or more compatible independent lower formations, choose **+ New Corps** and review the proposed hierarchy before confirming. One transactional gameplay command carries sorted stable `FormationId` values, allocates a stable Corps identity and a dedicated stable Corps-HQ `UnitId`, and makes the selected formations direct operational children without changing their administrative parents or consuming any subordinate HQ/Battalion. Initial HQ placement first prefers a capacity-safe friendly traversable rear cell in the 4–8-microhex Corps band, then minimises summed distance to the selected subordinate HQs and uses coordinate order for the final tie. When no boundary/rear-band candidate exists, the same stable subordinate-centrality order supplies a friendly traversable capacity-safe fallback; only the absence of every legal cell rejects the command. A formation already reporting directly to a runtime-created Corps is rejected before identity, HQ, assignment, or card mutation.
+- **Independent Commands** opens the current country's roster. Select rows directly, use Ctrl or Shift to combine selections, or use **All** and **Clear**. Open **Organise** for **Select all eligible**. **+ New Army** keeps selected Corps and organises loose formations into new Corps. Neither creation action needs an existing frontline.
+- Choose **Organise** in the OOB or commander shelf to compare effective reporting lines and organic parents. Right-click an eligible destination, drag a formation to a superior, use Shift+Enter on the focused destination, or choose **Transfer to…** and select a destination. Review the change before confirming. See the [Free Play command guide](docs/northern-italy-free-play.md#command-organisation).
+- Army Groups, Armies and Corps have portrait cards. Select a Corps to open its direct roster above the shelf. Use the breadcrumb buttons to move up the hierarchy, **All** for the top level and **Hide** to collapse it. Selecting a command card opens formation orders. **Draw front** starts the map tool and **View front** focuses an existing line.
+- For a selected operationally capable Army, Corps, or Division, **Draw front** begins drawing when that formation has no order. **View front** focuses its committed line for inspection, editing or deletion. Deselecting that line returns to the formation commands.
+- Use **Battalions** to select the effective manoeuvre units or **Participants** to select an open operation's roster. Ctrl+number saves a local group and Alt+number recalls it. Plain 1 to 5 still set game speed.
 - Click a formation's `[HQ]` area to select its on-map HQ as an individual unit; this explicit unit-selection path clears the formation multi-selection. Selecting descendant combat units does not implicitly include the HQ.
 - Selecting an HQ, or focusing a formation with an HQ, draws one batched dotted command overlay. For a Corps this runs from its own `XXX` HQ to the physical HQs of its direct effective operational Divisions, Brigades, and independently commandable Regiments; other formations retain the reporting-Battalion view. Endpoint movement uses focused stable-`UnitId` position invalidation, so unrelated units and clock-only changes rebuild neither roster nor geometry. The lines and their managed mesh are presentation-only.
 - OOB, inspector, toolbar, stack-tray, battle-detail, and clock clicks are consumed by the UI and do not select or order the map beneath them. Native buttons and manual hit regions share the same responsive UI coordinate conversion as their rendered content.

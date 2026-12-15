@@ -96,6 +96,22 @@ physical-unit gestures and Corps/Army workflows retain their meanings.
 
 [Command-input compatibility and compact counter access](command-input-compatibility-v1.md) supplies the current modifier contract and shared-hex layout. Completed gestures retain stable targets and modifiers; physical HQ selection stays separate from formation selection. Explicit Corps/Army actions resolve selected HQs through an app-only intent adapter and the existing authoritative commands. Compact faction/hex blocks and an anchored access list reuse cached membership; screen overlaps remain distinct local presences. The available history contains no Ctrl-right attachment command; that gesture is guarded from issuing terrain orders pending recovery of its contract.
 
+[Command interface and Order of Battle V3](command-interface-oob-v3.md)
+keeps the formation catalogue, physical-unit lookup and visible row pool in
+the application. The four views share stable identities and effective relationships.
+The presentation refreshes visible summaries after a change. A dynamic filter
+can require reevaluating every candidate. Readiness retains depleted units
+while the manoeuvre count follows the simulation's eligibility rules.
+
+The horizontal shelf and vertically paged rosters share the HUD layout,
+military markings, command accents and selection context. Physical counters
+keep their UnitId. A proposal maps a single selected Battalion to its existing
+command record. Drag state captures the actor, source IDs, revisions and window
+geometry. Dropping, right-clicking and keyboard activation all use the
+organisation manager's transfer review. A selected Battalion's report can
+open the same handoff review. Only confirmed commands enter the existing
+queue. UI state and ten selection groups remain local to the session.
+
 [Command Organisation and Operational Command UX V1](northern-italy-free-play.md#command-organisation)
 uses the controlled country's indexed independent roots, the effective OOB and
 stable client selection for the roster, expanded hierarchy and commander shelf.
