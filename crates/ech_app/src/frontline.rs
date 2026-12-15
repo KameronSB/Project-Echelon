@@ -462,6 +462,8 @@ enum LayerKind {
     CoverageRed,
     CorpsSectorEven,
     CorpsSectorOdd,
+    ClosedContact,
+    SecondaryContact,
     SelectedOutline,
     AssignedAligned,
     AssignedMoving,
@@ -587,6 +589,25 @@ struct CachedEffectiveFrontLine {
     world_edges: Option<Vec<FrontLineWorldEdge>>,
     partition: Option<ech_sim::FrontLineSectorPartition>,
     marker_geometry: BTreeMap<LayerKind, GeneratedGeometry>,
+}
+
+/// Split only a wholly converted generation, before picking a primary rail
+/// or a secondary highlight. A shared friendly position is not an edge key.
+fn component_spans(
+    entry: &CachedEffectiveFrontLine,
+) -> Option<Vec<(&ech_sim::FrontComponent, &[FrontLineWorldEdge])>> {
+    let mut rest = entry.world_edges.as_deref()?;
+    let topology = entry.topology.as_ref()?;
+    let mut spans = Vec::with_capacity(topology.components.len());
+    for component in &topology.components {
+        let (span, tail) = rest.split_at_checked(component.edges.len())?;
+        if span.is_empty() {
+            return None;
+        }
+        spans.push((component, span));
+        rest = tail;
+    }
+    rest.is_empty().then_some(spans)
 }
 
 /// Client-local derived-geometry cache. Its key deliberately excludes unit and
@@ -902,6 +923,8 @@ fn setup_front_line_materials(
         (LayerKind::CoverageRed, Color::srgb(0.88, 0.045, 0.045)),
         (LayerKind::CorpsSectorEven, Color::srgb(0.20, 0.95, 0.95)),
         (LayerKind::CorpsSectorOdd, Color::srgb(0.82, 0.55, 1.0)),
+        (LayerKind::ClosedContact, Color::srgb(1.0, 0.56, 0.08)),
+        (LayerKind::SecondaryContact, Color::srgb(0.72, 0.67, 1.0)),
         (LayerKind::SelectedOutline, Color::srgb(1.0, 0.90, 0.16)),
         (LayerKind::AssignedAligned, Color::srgb(0.76, 1.0, 0.82)),
         (LayerKind::AssignedMoving, Color::srgb(1.0, 0.70, 0.10)),
@@ -2087,6 +2110,24 @@ fn update_front_line_rendering(
                         .entry(ownership)
                         .or_default()
                         .extend(segments.iter().copied());
+                    // Reuse the exact displayed generation, including a retained
+                    // historical batch. The tint describes shape, never permission.
+                    if let Some(entry) = projections.entries.get(&order.id())
+                        && let Some(parts) = component_spans(entry)
+                    {
+                        for (component, span) in parts {
+                            let layer = if component.kind == ech_sim::FrontComponentKind::Closed {
+                                LayerKind::ClosedContact
+                            } else if entry.topology.as_ref().and_then(|t| t.primary)
+                                != Some(component.id)
+                            {
+                                LayerKind::SecondaryContact
+                            } else {
+                                continue;
+                            };
+                            grouped.entry(layer).or_default().extend_from_slice(span);
+                        }
+                    }
                     cache.rendered_edges.insert(
                         order.id(),
                         edges
@@ -2202,6 +2243,8 @@ fn update_front_line_rendering(
             LayerKind::CoverageRed,
             LayerKind::CorpsSectorEven,
             LayerKind::CorpsSectorOdd,
+            LayerKind::ClosedContact,
+            LayerKind::SecondaryContact,
             LayerKind::SelectedOutline,
             LayerKind::UnresolvedWarning,
             LayerKind::SelectedUnresolvedWarning,
@@ -2235,6 +2278,9 @@ fn update_front_line_rendering(
                         CORPS_SECTOR_RAIL_CLEARANCE,
                         false,
                     )
+                }
+                LayerKind::ClosedContact | LayerKind::SecondaryContact => {
+                    front_line_world_rail_geometry(edges, 0.105, 0.179, false)
                 }
                 LayerKind::SelectedOutline => front_line_world_rail_geometry(
                     edges,
@@ -3387,30 +3433,8 @@ mod tests {
         app.insert_resource(FrontLineRenderDiagnostics::default());
         app.insert_resource(EffectiveFrontLineCache::default());
         app.insert_resource(Assets::<Mesh>::default());
-        app.insert_resource(FrontLineMaterials(
-            [
-                LayerKind::SideAOwnership,
-                LayerKind::SideBOwnership,
-                LayerKind::CoverageBlue,
-                LayerKind::CoverageGreen,
-                LayerKind::CoverageYellow,
-                LayerKind::CoverageOrange,
-                LayerKind::CoverageRed,
-                LayerKind::CorpsSectorEven,
-                LayerKind::CorpsSectorOdd,
-                LayerKind::SelectedOutline,
-                LayerKind::AssignedAligned,
-                LayerKind::AssignedMoving,
-                LayerKind::AssignedUnavailable,
-                LayerKind::UnresolvedWarning,
-                LayerKind::SelectedUnresolvedWarning,
-                LayerKind::Preview,
-                LayerKind::InvalidPreview,
-            ]
-            .into_iter()
-            .map(|kind| (kind, Handle::default()))
-            .collect(),
-        ));
+        app.init_resource::<Assets<StandardMaterial>>();
+        app.add_systems(Startup, setup_front_line_materials);
         app.add_systems(Update, update_front_line_rendering);
         app
     }

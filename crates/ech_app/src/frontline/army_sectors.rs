@@ -1,7 +1,10 @@
 //! Selected command context, derived exclusively from committed responsibility.
 //! Geometry, palette, labels and selection are disposable client presentation.
 use super::*;
-use crate::operational_ui::FormationSelection;
+use crate::operational_ui::{
+    FormationSelection, InspectorState,
+    dossier::{Target, component_name},
+};
 use ech_sim::{ArmyFrontageAudit, ArmyFrontageStatus, FrontageCoverageCondition as Coverage};
 
 /// Focused cache dependencies include departing contacts as well as new arrivals.
@@ -107,6 +110,7 @@ pub(crate) fn coverage_is_current(state: &ech_sim::GameState, source: FrontLineO
 struct OverlayStamp {
     source: FrontLineOrderId,
     selected: FormationId,
+    highlight: Option<Target>,
     delegation: Option<u64>,
     staging: Vec<(FormationId, MicroHexCoord)>,
     line_selected: bool,
@@ -222,7 +226,7 @@ pub(crate) fn source_stamp(state: &ech_sim::GameState, source: FrontLineOrderId)
 
 fn status_label(status: ArmyFrontageStatus) -> &'static str {
     match status {
-        ArmyFrontageStatus::Complete => "Complete ordinary delegation",
+        ArmyFrontageStatus::Complete => "Primary frontage delegated",
         ArmyFrontageStatus::ProjectionPending => {
             "Projection pending · current Corps sectors unavailable"
         }
@@ -367,6 +371,8 @@ pub(super) fn update(
     toolbar: Res<crate::toolbar::ToolbarState>,
     panel: Res<crate::defensive::DefensivePanel>,
     tool: Option<Res<FrontLineToolState>>,
+    inspector: Option<Res<InspectorState>>,
+    hud: Option<Res<crate::hud::HudLayout>>,
     mut projections: ResMut<EffectiveFrontLineCache>,
     mut overlay: ResMut<ArmySectorOverlay>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -410,6 +416,15 @@ pub(super) fn update(
         OverlayStamp {
             source,
             selected,
+            highlight: inspector
+                .as_ref()
+                .filter(|_| {
+                    formations.iter().len() == 1
+                        && hud
+                            .as_ref()
+                            .is_some_and(|layout| layout.visible(crate::hud::HudPanel::Inspector))
+                })
+                .and_then(|view| view.responsibility_highlight(&simulation, selected)),
             delegation: d.map(|d| d.revision),
             staging,
             line_selected: tool
@@ -477,7 +492,7 @@ pub(super) fn update(
             return None;
         }
         let edges = &entry.topology.as_ref()?.primary_component()?.edges;
-        sector_segments(edges, entry.world_edges.as_deref()?, audit)
+        sector_segments(edges, primary_segments(entry)?, audit)
     });
     let mut warning = match audit.as_ref().map(|audit| audit.status) {
         Some(ArmyFrontageStatus::Complete | ArmyFrontageStatus::Fallback) if shared.is_none() => {
@@ -489,6 +504,42 @@ pub(super) fn update(
         None => None,
     };
     let army_selected = audit.as_ref().is_some_and(|a| a.army == stamp.selected);
+    let highlighted_corps = match stamp.highlight {
+        Some(Target::Corps(id)) => Some(id),
+        _ => None,
+    };
+    // An open contact and a closed pocket can share a friendly hex. Draw
+    // each accent from its own full component, never a shared hex lookup.
+    if let Some(line) = state.front_line_order_for_formation(stamp.selected)
+        && state
+            .committed_frontage_topology(line.id())
+            .is_some_and(|t| t.components.len() > 1)
+        && projections.result(state, line.id()).is_some()
+        && let Some(entry) = projections.entries.get(&line.id())
+        && entry.stamp == entry.presented_stamp
+        && let Some(spans) = component_spans(entry)
+    {
+        let scopes = state.frontage_responsibilities(line.id());
+        for scope in scopes
+            .iter()
+            .filter(|s| s.kind != ech_sim::FrontageRole::Primary)
+            .take(2)
+        {
+            let Some((piece, span)) = spans.iter().find(|(c, _)| c.id == scope.component) else {
+                continue;
+            };
+            let (anchor, rear) = label_anchor(span);
+            let tint = if piece.kind == ech_sim::FrontComponentKind::Closed {
+                Color::srgb(1., 0.69, 0.27)
+            } else {
+                Color::srgb(0.81, 0.77, 1.)
+            };
+            labels.push((component_name(scope.kind).into(), anchor, tint, rear));
+            if stamp.highlight == Some(Target::Component(piece.id)) {
+                geometry.push((u64::MAX - 6, highlight_rail(span), Color::WHITE, false));
+            }
+        }
+    }
     let mut lower: [Vec<FrontLineWorldEdge>; 2] = std::array::from_fn(|_| Vec::new());
     if warning.is_none() {
         warning = command_labels(
@@ -564,8 +615,8 @@ pub(super) fn update(
     let mut gap_meshes: [MeshData; 3] = std::array::from_fn(|_| MeshData::default());
     let mut gap_details = Vec::new();
     for (index, sector) in sectors.iter().enumerate() {
-        let selected = stamp.selected == sector.corps;
-        let dim = !army_selected && !selected;
+        let selected = stamp.selected == sector.corps || highlighted_corps == Some(sector.corps);
+        let dim = (!army_selected || highlighted_corps.is_some()) && !selected;
         let name = state
             .oob()
             .formation(sector.corps)
@@ -600,6 +651,9 @@ pub(super) fn update(
                 GeneratedGeometry::Empty => MeshData::default(),
             };
             boundary_ticks(&sector.edges, segments, &mut data);
+            if highlighted_corps == Some(sector.corps) {
+                geometry.push((u64::MAX - 6, highlight_rail(segments), Color::WHITE, false));
+            }
             geometry.push((
                 u64::from(sector.corps.value()),
                 GeneratedGeometry::from_mesh_data(data),
@@ -934,16 +988,14 @@ fn primary_segments(entry: &CachedEffectiveFrontLine) -> Option<&[FrontLineWorld
         };
         return (world.len() == edges.len()).then_some(world);
     };
-    let mut remaining = world;
-    let mut primary = None;
-    for component in &topology.components {
-        let (span, tail) = remaining.split_at_checked(component.edges.len())?;
-        if Some(component.id) == topology.primary {
-            primary = Some(span);
-        }
-        remaining = tail;
-    }
-    primary.filter(|span| !span.is_empty() && remaining.is_empty())
+    component_spans(entry)?
+        .into_iter()
+        .find_map(|(component, span)| (Some(component.id) == topology.primary).then_some(span))
+}
+
+/// Keep the narrower faction, coverage and component strokes readable above it.
+fn highlight_rail(segments: &[FrontLineWorldEdge]) -> GeneratedGeometry {
+    front_line_world_rail_geometry(segments, 0.43, SELECTED_OUTLINE_CLEARANCE - 0.006, false)
 }
 
 const LOWER_COLORS: [Color; 2] = [Color::srgb(0.5, 0.94, 0.94), Color::srgb(0.88, 0.72, 1.0)];
@@ -1420,6 +1472,17 @@ mod tests {
         topology.components.push(other);
         let spans = subordinate_spans(&entry);
         assert_eq!(spans.iter().map(|(_, span)| span.len()).sum::<usize>(), at);
+        let parts = component_spans(&entry).unwrap();
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0].1.len(), at);
+        assert!(std::ptr::eq(primary_segments(&entry).unwrap(), parts[0].1));
+        assert!(matches!(
+            highlight_rail(parts[1].1),
+            GeneratedGeometry::NonEmpty(_)
+        ));
+        entry.world_edges.as_mut().unwrap().pop();
+        assert!(component_spans(&entry).is_none());
+        assert!(primary_segments(&entry).is_none());
     }
 
     #[test]
