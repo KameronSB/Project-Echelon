@@ -26,9 +26,15 @@ impl DefensiveThreat {
 
 impl DefensiveOperation {
     fn current_threats(&self) -> impl Iterator<Item = &DefensiveThreat> {
+        self.response_threats(false)
+    }
+
+    // Timed scenarios keep the original response window through the quiet
+    // period. In Free Play hysteresis retains history without issuing new work.
+    fn response_threats(&self, timed: bool) -> impl Iterator<Item = &DefensiveThreat> {
         self.threats
             .values()
-            .filter(|t| !self.suspended && t.quiet_since.is_none())
+            .filter(move |t| !self.suspended && (timed || t.quiet_since.is_none()))
     }
 
     /// Highest priority current local observation. The planner and the
@@ -887,7 +893,10 @@ impl GameState {
     ) {
         let rules = record.intent.posture.rules();
         let mut observations = BTreeMap::new();
-        let can_reinforce = !self.player_offensive_reserves(record.source);
+        // Timed encounters retain their authored contact-only policy. The
+        // persisted encounter survives restore and isolates these from Free Play.
+        let adaptive = self.playable_encounter().is_none();
+        let watch_approach = adaptive && !self.player_offensive_reserves(record.source);
         for component in &topology.components {
             for cell in self.defensive_positions(record.source, component) {
                 self.record_work(crate::WorkMetric::DefensiveCellsAssessed, 1);
@@ -900,7 +909,7 @@ impl GameState {
                     .count();
                 // An approach can justify a local reserve but cannot trigger
                 // critical permissions or displace evidence of actual contact.
-                let approach = if can_reinforce && adjacent == 0 && losses == 0 {
+                let approach = if watch_approach && adjacent == 0 && losses == 0 {
                     self.defensive_approach(record, cell)
                 } else {
                     0
@@ -991,7 +1000,7 @@ impl GameState {
             if let Some(old) = record.threats.get(&anchor) {
                 if (old.severity == DefensiveSeverity::Watch
                     && threat.severity > DefensiveSeverity::Watch)
-                    || (old.recent_losses == 0 && threat.recent_losses > 0)
+                    || (adaptive && old.recent_losses == 0 && threat.recent_losses > 0)
                 {
                     // A new crisis or first real penetration after pressure
                     // gets a response budget. Further losses in this episode
@@ -1722,15 +1731,18 @@ impl GameState {
         {
             return;
         }
+        let timed = self.playable_encounter().is_some();
         let mut threats = record
-            .current_threats()
+            .response_threats(timed)
             .filter(|t| {
                 t.kind == DefensiveThreatKind::Continuity
                     && t.severity == DefensiveSeverity::Critical
             })
             .cloned()
             .collect::<Vec<_>>();
-        threats.sort_by_key(DefensiveThreat::priority);
+        if !timed {
+            threats.sort_by_key(DefensiveThreat::priority);
+        }
         for threat in threats {
             let mut candidates =
                 local_cells(threat.anchor, record.intent.posture.rules().response_radius)
@@ -1760,7 +1772,7 @@ impl GameState {
                     .any(|w| w.condition == crate::FrontageCoverageCondition::CriticalGap)
             });
         let mut threats = record
-            .current_threats()
+            .response_threats(self.playable_encounter().is_some())
             .filter(|t| t.severity >= DefensiveSeverity::Serious)
             .cloned()
             .collect::<Vec<_>>();

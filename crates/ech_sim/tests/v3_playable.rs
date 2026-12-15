@@ -217,6 +217,15 @@ fn v3_playable_hold_and_local_capture_use_existing_objective_admission() {
             } else {
                 192
             });
+        if mode == FrontLineObjectiveMode::Hold {
+            // V1 benchmark checkpoint. A two-ring warning at tick 13 once
+            // changed reserve work despite an identical terminal result.
+            let snapshot = ech_sim::FrozenSimulation::capture(&encounter.state).unwrap();
+            assert_eq!(
+                snapshot.canonical_digest().unwrap(),
+                "420b03d978168c34d6d583a3e2bbb0ddc5ffd866fab33e9f4b45bbe74e79c5e0"
+            );
+        }
         eprintln!(
             "V3 {mode:?} target {target:?} objective {:?}; control {:?}; battle records {}",
             encounter
