@@ -413,6 +413,9 @@ fn advance_route(world: &mut World) {
 
 fn route_step(world: &mut World, step: u8) -> bool {
     use ToolbarAction as A;
+    if let Ok(name) = std::env::var("ECH_FRONTAGE_REVIEW") {
+        return milan::review(world, step, &name);
+    }
     if world.contains_resource::<opponent::Trace>() {
         return opponent::advance(world, step);
     }

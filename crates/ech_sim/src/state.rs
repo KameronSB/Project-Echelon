@@ -7,6 +7,8 @@ mod continuity;
 mod defensive;
 mod enemy_handling;
 mod fallback;
+#[cfg(test)]
+mod frontage_profile;
 mod frontline_objective;
 mod handoff;
 pub(crate) mod intelligence;
@@ -38,6 +40,9 @@ use std::{
 };
 
 mod frontage_topology;
+
+#[cfg(test)]
+use frontage_profile::TickStage;
 
 pub use command_hierarchy::{CommandCreationFailure, CommandCreationNode, CommandCreationPreview};
 use ech_core::{MicroHexCoord, MicroHexMap};
@@ -1155,27 +1160,51 @@ impl GameState {
         self.refresh_front_line_operational_revision();
         self.refresh_command_graph();
         let mut relocation_changes = self.refresh_formation_relocations();
+        #[cfg(test)]
+        let timer = self.stage_start();
         self.process_army_intent();
+        #[cfg(test)]
+        self.stage_end(timer, TickStage::Army);
         self.process_reserve_formations();
         self.process_operational_reintegration();
         let mut changed_units = self.reconcile_pending_front_lines();
         changed_units.extend(battle_group_changes);
         changed_units.extend(self.refresh_frontline_objective_lifecycle());
         changed_units.extend(commander_changes);
+        #[cfg(test)]
+        let timer = self.stage_start();
         changed_units.extend(self.process_fallback_plans());
         changed_units.extend(self.process_defensive_operations());
+        #[cfg(test)]
+        self.stage_end(timer, TickStage::Defence);
+        #[cfg(test)]
+        let timer = self.stage_start();
         self.process_reorganisation_timers();
         changed_units.extend(self.process_offensive_executions());
+        #[cfg(test)]
+        self.stage_end(timer, TickStage::Offensive);
         changed_units.extend(self.process_pending_headquarters_positioning());
+        #[cfg(test)]
+        let timer = self.stage_start();
         changed_units.extend(self.process_movement());
         // Captures may invalidate the source before another automatic contact.
         changed_units.extend(self.suspend_blocked_offensives());
         changed_units.extend(self.process_destination_intents());
+        #[cfg(test)]
+        self.stage_end(timer, TickStage::Movement);
         let combat_revision_before = self.combat_revision;
+        #[cfg(test)]
+        let timer = self.stage_start();
         changed_units.extend(self.process_combats());
+        #[cfg(test)]
+        self.stage_end(timer, TickStage::Combat);
         changed_units.extend(self.suspend_blocked_offensives());
         if self.combat_revision != combat_revision_before {
+            #[cfg(test)]
+            let timer = self.stage_start();
             changed_units.extend(self.process_destination_intents());
+            #[cfg(test)]
+            self.stage_end(timer, TickStage::Movement);
         }
         for unit_id in changed_units.iter().copied() {
             self.refresh_recovery_candidate(unit_id);
@@ -1194,10 +1223,14 @@ impl GameState {
         changed_units.dedup();
         self.note_command_unit_changes(&changed_units);
         self.refresh_operational_summaries();
+        #[cfg(test)]
+        let timer = self.stage_start();
         if self.intelligence.enabled() {
             self.process_commander_intelligence(&mut changed_units);
         }
         self.process_opponent(&mut changed_units);
+        #[cfg(test)]
+        self.stage_end(timer, TickStage::Ai);
         self.resolve_encounter_objective();
         self.observe_frontline_objective_progress();
         self.sample_display_progress();
@@ -3215,11 +3248,21 @@ impl GameState {
         &mut self,
         order_id: FrontLineOrderId,
     ) -> EffectiveFrontLineResult {
+        #[cfg(test)]
+        let timer = self.stage_start();
         self.prepare_army_child_projection(order_id);
+        #[cfg(test)]
+        self.stage_end(timer, TickStage::Army);
         if let Some(result) = self.committed_effective_front_line_result(order_id) {
             return result.clone();
         }
+        #[cfg(test)]
+        let timer = self.stage_start();
         let delegated = self.army_child_projection(order_id);
+        #[cfg(test)]
+        self.stage_end(timer, TickStage::Army);
+        #[cfg(test)]
+        let timer = self.stage_start();
         let prior_projection_was_unresolved = self
             .front_line_projections
             .get(&order_id)
@@ -3280,6 +3323,18 @@ impl GameState {
                 edges: main.edges.clone(),
             };
         }
+        // A pocket may change independently of both adjacent Corps spans.
+        // Wake only this delegation when its excluded targets actually change.
+        let secondary_change = self.command.armies.contains_key(&order_id)
+            && (previous_topology.components.len() > 1 || topology.components.len() > 1)
+            && previous_topology
+                .components
+                .iter()
+                .filter(|c| Some(c.id) != previous_topology.primary)
+                .ne(topology
+                    .components
+                    .iter()
+                    .filter(|c| Some(c.id) != topology.primary));
         self.front_line_topologies.insert(order_id, topology);
         self.commit_effective_front_line_seed(order_id, &result);
         if let Some(key) = self.front_line_projection_stamp(order_id) {
@@ -3299,7 +3354,20 @@ impl GameState {
                     .saturating_add(1);
             }
         }
+        #[cfg(test)]
+        self.stage_end(timer, TickStage::Topology);
+        #[cfg(test)]
+        let timer = self.stage_start();
         self.synchronise_army_scopes(order_id);
+        #[cfg(test)]
+        self.stage_end(timer, TickStage::Army);
+        if secondary_change && let Some(d) = self.army_delegation(order_id) {
+            let sources = d.children.values().copied().collect::<Vec<_>>();
+            for source in sources {
+                self.release_secondary_frontage_offensive_actions(source);
+                self.wake_offensive_source(source);
+            }
+        }
         result
     }
 
@@ -9928,6 +9996,7 @@ mod elastic_front_line_state_tests {
     include!("state/cohesion_tests.rs");
     include!("state/command_v13_tests.rs");
     include!("state/army_partition_tests.rs");
+    include!("state/army_boundary_tests.rs");
     include!("state/physical_frontage_tests.rs");
     include!("state/unit_duty_tests.rs");
     include!("state/operational_ownership_tests.rs");

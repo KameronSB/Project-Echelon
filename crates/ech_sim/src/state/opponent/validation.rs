@@ -17,7 +17,7 @@ impl Opponent {
     /// before a runtime formation graph or any command indexes are available.
     pub(crate) fn validate_bounds(&self, tick: SimTick) -> Result<(), String> {
         let now = tick.value();
-        if self.version != VERSION
+        if !matches!(self.version, 1 | VERSION)
             || self.last_review > now
             || self.next_review <= now
             || self.next_review > self.last_review.saturating_add(96)
@@ -77,14 +77,19 @@ impl Opponent {
             return Err("Invalid opponent suspension stamp".into());
         }
         let valid_entry = |entry: &OpponentDecision| {
+            use OpponentAction as A;
             entry.tick != 0
                 && entry.tick <= self.last_review
                 && valid_stroke(&entry.objective)
+                && match entry.action {
+                    A::LeadFirst | A::LeadSecond => {
+                        self.version == VERSION && self.corps.len() == 2
+                    }
+                    A::Secure => self.version == VERSION,
+                    _ => true,
+                }
                 && (entry.admission == OpponentAdmission::Observed)
-                    == matches!(
-                        entry.action,
-                        OpponentAction::Assess | OpponentAction::Rest | OpponentAction::Contain
-                    )
+                    == matches!(entry.action, A::Assess | A::Rest | A::Contain | A::Secure)
         };
         if self.history.len() > TRACE_LIMIT
             || self.history.len() as u64 > self.reviews
@@ -225,6 +230,13 @@ mod tests {
         let ai = game.opponent().unwrap();
         assert!(ai.plan.is_some());
         let tick = game.clock.elapsed();
+        assert_eq!(ai.version, VERSION);
+        let mut legacy = ai.clone();
+        legacy.version = 1;
+        legacy.validate_bounds(tick).unwrap();
+        let mut unknown = ai.clone();
+        unknown.version = VERSION + 1;
+        assert!(unknown.validate_bounds(tick).is_err());
         let mut bad = ai.clone();
         bad.next_review = tick.value();
         assert!(bad.validate_bounds(tick).is_err());

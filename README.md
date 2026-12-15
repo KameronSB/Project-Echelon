@@ -47,8 +47,14 @@ Set `$env:ECH_FREE_PLAY_OPPONENT='1'` in PowerShell for a fresh AI game.
 Select an Army and use **Show Corps** to switch between its Corps while
 keeping the parent in view. **Inspect → Operations** shows who actually
 joined an offensive, what they are doing and why they may have stopped.
-[Controls and Milan walkthrough](docs/autonomous-opponent-operational-ai-v1.md)
-· [Isolated builds, native captures and test results](docs/autonomous-opponent-operational-ai-v1-verification.md)
+In [Operational AI V2](docs/operational-ai-v2-dynamic-frontlines.md) a
+verified open primary can keep fighting when a separate pocket forms.
+Use **Show** on the pocket and Corps rows to compare responsibilities.
+Defenders warn about approaching concentrations and prioritise confirmed
+breakthroughs. After securing an objective the computer can leave one
+Corps holding while the other advances.
+[Play the Milan split and other paused openings](docs/operational-ai-v2-player-checklist.md)
+· [Native captures, recovery checks and timings](docs/operational-ai-v2-verification.md)
 
 **Northern Italy — Defence of Piacenza** puts you in command of the defender
 against the existing supply-aware opponent. Open the mission briefing for the

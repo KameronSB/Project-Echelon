@@ -198,24 +198,37 @@ pub(super) fn advance(world: &mut World, step: u8) -> bool {
         31 => {
             assert_eq!(state.clock().elapsed().value(), 96);
             record(world, "day-one");
-            world.resource_mut::<Trace>().until = 112;
+            world.resource_mut::<Trace>().until = 102;
         }
         32 => {
+            let report = state.operational_progress(master.id).unwrap();
+            assert_eq!(report.active_lanes, 2);
+            assert!(report.engaged > 0 && report.moving > 0);
+            assert!(
+                state
+                    .frontage_responsibilities(master.source)
+                    .iter()
+                    .any(|r| r.kind == ech_sim::FrontageRole::HostilePocket)
+            );
+            record(world, "split");
+            world.resource_mut::<Trace>().until = 112;
+        }
+        33 => {
             record(world, "continuation");
             world.resource_mut::<Trace>().until = END;
         }
-        33 => {
+        34 => {
             assert_eq!(state.clock().elapsed().value(), END);
             record(world, "day-four");
         }
-        34 => return action(world, A::PlanSettings),
-        35 => {
+        35 => return action(world, A::PlanSettings),
+        36 => {
             assert!(world.resource::<HudLayout>().visible(HudPanel::Operations));
             assert_eq!(
                 state.operational_progress(master.id).unwrap().reason,
-                ech_sim::ProgressReason::SplitFront
+                ech_sim::ProgressReason::Stalled
             );
-            record(world, "split-front");
+            record(world, "day-four-blockers");
         }
         _ => {
             let trace = world.resource::<Trace>();
@@ -223,6 +236,98 @@ pub(super) fn advance(world: &mut World, step: u8) -> bool {
                 "Project Echelon Milan route PASS. Territory changed {}, reprojected {}, battle {}.",
                 trace.captured, trace.projected, trace.battle
             );
+            world.write_message(AppExit::Success);
+        }
+    }
+    true
+}
+
+/// Check the same frozen starts a player can open. Capture mode alone
+/// injects clicks. All views must leave the complete authority unchanged.
+pub(super) fn review(world: &mut World, step: u8, name: &str) -> bool {
+    use crate::operational_ui::dossier::{Page, visible_page};
+    let defence = matches!(name, "approach" | "breakthrough");
+    let army = matches!(
+        name,
+        "milan" | "continued" | "stalled" | "reduction" | "relief" | "rejoin" | "merged"
+    );
+    let show = |world: &mut World, slot| {
+        let key = format!("Focus responsibility {slot}");
+        let button = world
+            .query::<(Entity, &Name)>()
+            .iter(world)
+            .find_map(|(e, n)| (n.as_str() == key).then_some(e))
+            .expect("responsibility control");
+        if !reveal(world, button, HudPanel::Inspector) {
+            return false;
+        }
+        click(world, button, MouseButton::Left, false);
+        true
+    };
+    assert!(world.resource::<crate::clock::ClockControl>().is_paused());
+    match step {
+        0 => {
+            configure(world);
+            let before = digest(world);
+            world.resource_mut::<Run>().digest = before;
+        }
+        1 if defence => {
+            if visible_page(world) != Some(Page::Operations) {
+                let button = world
+                    .query::<(Entity, &Page)>()
+                    .iter(world)
+                    .find_map(|(e, p)| (*p == Page::Operations).then_some(e))
+                    .expect("Operations tab");
+                click(world, button, MouseButton::Left, false);
+            }
+        }
+        1 => {}
+        2 => {
+            let state = game(world);
+            if army || defence {
+                assert_eq!(visible_page(world), Some(Page::Operations));
+            }
+            if army {
+                let p = plan(state);
+                eprintln!(
+                    "Review {name} {:?} {:?}",
+                    state.frontage_responsibilities(p.source),
+                    state.operational_progress(p.id)
+                );
+            } else if defence {
+                let line = state
+                    .front_line_order_for_formation(FormationId::new(110))
+                    .unwrap();
+                let d = state.defensive_operation(line.id()).unwrap();
+                eprintln!(
+                    "Defensive review {name} priority {:?} reinforcing {} unmet {}",
+                    d.priority_threat(),
+                    d.active_reinforcements(),
+                    d.unmet_threats()
+                );
+                assert!(d.priority_threat().is_some());
+            } else {
+                assert!(world.resource::<HudLayout>().visible(HudPanel::Encounter));
+                if name == "recapture" {
+                    let ai = state.opponent().unwrap();
+                    let facts = state.operational_facts(ai.plan.unwrap()).unwrap();
+                    assert!(facts.held < facts.objectives);
+                    assert_eq!(ai.phase, ech_sim::OpponentPhase::Contain);
+                } else {
+                    assert!(state.opponent_lead_corps().is_some());
+                }
+            }
+            capture_frame(world, name);
+        }
+        3 if name == "milan" => return show(world, 1),
+        4 if name == "milan" => capture_frame(world, "milan-pocket"),
+        5 if name == "milan" => return show(world, 2),
+        6 if name == "milan" => capture_frame(world, "milan-corps"),
+        7 if name == "milan" => return show(world, 2),
+        _ => {
+            assert_eq!(world.resource::<Run>().digest, digest(world));
+            assert!(world.resource::<CommandQueue>().is_empty());
+            eprintln!("Project Echelon {name} review PASS {}", digest(world));
             world.write_message(AppExit::Success);
         }
     }

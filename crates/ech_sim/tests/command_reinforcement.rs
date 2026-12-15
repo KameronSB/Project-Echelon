@@ -3,6 +3,9 @@ use ech_core::MicroHexCoord;
 use ech_sim::*;
 use std::collections::BTreeSet;
 
+#[path = "command_reinforcement/split.rs"]
+mod split;
+
 fn army_with_orders(
     mut state: GameState,
 ) -> (
@@ -295,6 +298,8 @@ fn free_play_milan_progress() {
             .collect::<Vec<_>>()
     };
     let mut previous = generations(&game);
+    let mut checkpoint = None;
+    let mut at_split = None;
     for tick in 1..=384 {
         game.advance_one_tick();
         for (&id, at) in roster.iter().zip(&mut positions) {
@@ -324,6 +329,18 @@ fn free_play_milan_progress() {
         captures += usize::from(gained);
         battles = game.combats().len();
         control = game.control_revision();
+        if tick == 102 {
+            let topology = game.committed_frontage_topology(source).unwrap();
+            let audit = game.army_frontage_audit(source).unwrap();
+            assert_eq!(audit.status, ArmyFrontageStatus::Complete);
+            assert_eq!(topology.generation, 14);
+            let report = game.operational_progress(plan_id).unwrap();
+            assert_eq!((report.active_lanes, report.participants), (2, 25));
+            assert!(report.moving > 0 && report.engaged > 0);
+            split::assert_split(&game, source, &roster);
+            checkpoint = Some(split::save(&game));
+            at_split = Some((steps, captures, battles));
+        }
         if matches!(tick, 1 | 4 | 32 | 64 | 96 | 102 | 103 | 192 | 384) || gained || new_contact {
             let work = game.work_diagnostics();
             let report = game.operational_progress(plan_id).unwrap();
@@ -391,20 +408,21 @@ fn free_play_milan_progress() {
     game.validate_movement_order_index().unwrap();
     assert!(steps > 0 && battles > 0 && captures > 0 && reprojections > 0);
     assert!(game.combats().any(|c| !c.advanced_attackers().is_empty()));
-    let halted = game.operational_progress(plan_id).unwrap();
-    assert_eq!(halted.reason, ProgressReason::SplitFront);
-    assert_eq!(halted.primary, Some(FrontComponentId::new(1)));
-    assert_eq!(halted.secondary.len(), 1);
-    assert_eq!(halted.active_lanes, 0);
-    assert_eq!(halted.failed_contacts, 0);
-    assert!(
-        halted
-            .lanes
-            .iter()
-            .all(|p| p.phase == OffensiveExecutionPhase::Paused && p.block.is_some())
+    let (early_steps, early_captures, early_battles) = at_split.unwrap();
+    assert!(steps > early_steps && captures > early_captures && battles > early_battles);
+    let current = game.operational_progress(plan_id).unwrap();
+    assert_eq!(current.primary, Some(FrontComponentId::new(1)));
+    assert_eq!(current.active_lanes, 2);
+    assert!(current.held > 0 && current.held < current.objectives);
+    assert_eq!(current.reason, ProgressReason::Stalled);
+    assert!(current.failed_contacts > 0 && current.capacity_blocks > 0);
+    assert_eq!(
+        game.army_delegation(source).unwrap().child_objectives,
+        lanes
     );
+    split::compare_in_new_process(&game, checkpoint.unwrap());
 
-    // Keep the same Army and its suspended lanes. Let the player turn off
+    // Keep the same Army and its continuing lanes. Let the player turn off
     // production and recover using the ordinary national ledger.
     for (assigned, ticks) in [(0, 2208), (4, 864)] {
         assert_eq!(

@@ -19,9 +19,7 @@ fn demo() -> SimulationResource {
     SimulationResource::for_player(state, FactionId::SideA)
 }
 
-#[test]
-fn operations_reports_corps_execution_under_an_empty_army_parent_without_solving() {
-    use ech_sim::{OffensiveExecutionAction as Action, OffensiveExecutionPhase as Phase};
+fn army_orders() -> (SimulationResource, FormationId, ech_sim::OffensivePlanId) {
     let mut state = SimulationResource::provisional().state().clone();
     let issuing_faction = FactionId::SideA;
     let CommandResult::ArmyFormation(ech_sim::ArmyFormationResult::Created { army, .. }) = state
@@ -56,7 +54,18 @@ fn operations_reports_corps_execution_under_an_empty_army_parent_without_solving
     else {
         panic!("{result:?}");
     };
-    let mut sim = SimulationResource::for_player(state, issuing_faction);
+    (
+        SimulationResource::for_player(state, issuing_faction),
+        army,
+        plan_id,
+    )
+}
+
+#[test]
+fn operations_reports_corps_execution_under_an_empty_army_parent_without_solving() {
+    use ech_sim::{OffensiveExecutionAction as Action, OffensiveExecutionPhase as Phase};
+    let (mut sim, army, plan_id) = army_orders();
+    let issuing_faction = FactionId::SideA;
     for (action, phase) in [
         (None, Phase::Planned),
         (Some(Action::Execute), Phase::Active),
@@ -81,6 +90,14 @@ fn operations_reports_corps_execution_under_an_empty_army_parent_without_solving
         let summary = build_formation_summary(&sim, army, sim.clock().elapsed()).unwrap();
         let sheet = Sheet::formation(&sim, &summary, Page::Operations, true).unwrap();
         assert!(sheet.brief.contains(report.reason.label()));
+        assert!(!sheet.heading.contains("#F"));
+        assert_eq!(sheet.focus.len(), report.delegated);
+        assert!(
+            sheet
+                .rows
+                .iter()
+                .any(|(key, text)| *key == "Responsibility" && text.contains("Primary"))
+        );
         assert!(sheet.rows.len() <= ROWS);
         let (_, text) = sheet.rows.iter().find(|(k, _)| *k == "Execution").unwrap();
         assert!(text.contains("Corps executing"));
@@ -97,8 +114,60 @@ fn operations_reports_corps_execution_under_an_empty_army_parent_without_solving
         let observer = SimulationResource::for_player(before.clone(), FactionId::SideB);
         let hidden = Sheet::formation(&observer, &summary, Page::Operations, true).unwrap();
         assert!(!hidden.rows.iter().any(|(name, _)| *name == "Execution"));
+        assert!(hidden.focus.is_empty());
         assert_eq!(state, &before);
         assert_eq!(state.work_diagnostics(), work);
+    }
+}
+
+#[test]
+fn operations_sector_focus_toggles_locally_without_command_or_selection_changes() {
+    let (sim, army, plan_id) = army_orders();
+    let original = sim.state().clone();
+    let plan = sim.state().offensive_plan(plan_id).unwrap();
+    let corps = sim
+        .state()
+        .army_frontage_audit(plan.source)
+        .unwrap()
+        .sectors[0]
+        .corps;
+    let mut app = dossier_app(sim, army);
+    let tab = app
+        .world_mut()
+        .query::<(Entity, &Page)>()
+        .iter(app.world())
+        .find_map(|(entity, page)| (*page == Page::Operations).then_some(entity))
+        .unwrap();
+    *app.world_mut().get_mut::<Interaction>(tab).unwrap() = Interaction::Pressed;
+    app.update();
+    let show = app
+        .world_mut()
+        .query::<(Entity, &Element)>()
+        .iter(app.world())
+        .find_map(|(entity, field)| matches!(field, Element::Focus(0)).then_some(entity))
+        .unwrap();
+    let work = app
+        .world()
+        .resource::<SimulationResource>()
+        .state()
+        .work_diagnostics();
+    for expected in [Some(Target::Corps(corps)), None] {
+        assert!(app.world().get::<UiButtonEnabled>(show).unwrap().0);
+        *app.world_mut().get_mut::<Interaction>(show).unwrap() = Interaction::Pressed;
+        app.update();
+        let sim = app.world().resource::<SimulationResource>();
+        let inspector = app.world().resource::<InspectorState>();
+        assert_eq!(inspector.responsibility_highlight(sim, army), expected);
+        assert_eq!(inspector.responsibility_highlight(sim, corps), None);
+        assert_eq!(
+            app.world().resource::<FormationSelection>().selected(),
+            Some(army)
+        );
+        assert!(app.world().resource::<CommandQueue>().is_empty());
+        assert_eq!(sim.state(), &original);
+        assert_eq!(sim.state().work_diagnostics(), work);
+        *app.world_mut().get_mut::<Interaction>(show).unwrap() = Interaction::None;
+        app.update();
     }
 }
 

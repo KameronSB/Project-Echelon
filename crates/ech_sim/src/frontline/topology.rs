@@ -155,6 +155,22 @@ impl EffectiveFrontageTopology {
     pub fn primary_component(&self) -> Option<&FrontComponent> {
         self.component(self.primary?)
     }
+
+    /// Corps inherit one ordered span of the validated open lineage. Other
+    /// components stay with the source. No choice by length or component order.
+    pub(crate) fn delegable_primary(&self) -> Option<&FrontComponent> {
+        let main = self.primary_component()?;
+        (self.unresolved.is_none()
+            && !self.primary_contact_closed
+            && main.kind == FrontComponentKind::Open
+            && !main.edges.is_empty()
+            && self.components.iter().all(|c| {
+                c.id == main.id
+                    || c.kind == FrontComponentKind::Closed
+                    || c.boundary_anchors.iter().all(Option::is_some)
+            }))
+        .then_some(main)
+    }
 }
 
 /// Enumerate a fixed-radius neighbourhood of frontage cells, including i32 borders.

@@ -124,6 +124,27 @@ pub struct ArmyDelegation {
     pub revision: u64,
 }
 
+/// Role on the current generation. A territorial pocket is not proof of
+/// starvation, occupant identity or a right to reduce the pocket.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FrontageRole {
+    Primary,
+    HostilePocket,
+    FriendlyPocket,
+    SecondaryOpen,
+    Unclassified,
+}
+
+/// Passive, source-local facts. No presentation snapshot is used for these rows.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FrontageResponsibility {
+    pub component: crate::FrontComponentId,
+    pub kind: FrontageRole,
+    pub edges: usize,
+    pub assigned: usize,
+    pub reason: &'static str,
+}
+
 /// Passive audit status; unresolved topology never grants speculative responsibility.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum ArmyFrontageStatus {

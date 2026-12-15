@@ -9,6 +9,9 @@ use crate::{
 };
 mod intelligence;
 mod model;
+mod responsibility;
+use responsibility::{Focus, FocusButton};
+pub(crate) use responsibility::{Target, component_name, priority};
 #[cfg(test)]
 mod tests;
 #[cfg(debug_assertions)]
@@ -106,6 +109,7 @@ pub(super) struct Navigation {
     join_front: Option<ech_sim::FrontLineOrderId>,
     actor: Option<ech_sim::CountryId>,
     detail: intelligence::Detail,
+    highlight: Option<Focus>,
 }
 
 #[cfg(debug_assertions)]
@@ -117,6 +121,24 @@ pub(crate) fn visible_page(world: &World) -> Option<Page> {
 impl Navigation {
     pub(super) fn advanced(self) -> bool {
         self.page == Page::Advanced
+    }
+}
+
+impl InspectorState {
+    /// A map accent is local to a current, visible Operations sheet.
+    pub(crate) fn responsibility_highlight(
+        &self,
+        simulation: &SimulationResource,
+        owner: FormationId,
+    ) -> Option<Target> {
+        let nav = self.dossier;
+        let focus = nav.highlight?;
+        (self.focus == InspectorFocus::Formation
+            && nav.page == Page::Operations
+            && nav.subject == Some(Subject::Formation(owner))
+            && nav.actor == simulation.strategic_country()
+            && focus.current(simulation, owner))
+        .then_some(focus.target)
     }
 }
 
@@ -204,6 +226,7 @@ pub(super) fn prepare(
             delegated_front,
             join_front,
             detail: default(),
+            highlight: None,
             page: if delegated_front.is_some() {
                 Page::Operations
             } else {
@@ -243,6 +266,7 @@ pub(super) fn input(
             Has<Front>,
             Option<&HandoffButton>,
             Option<&intelligence::Binding>,
+            Option<&FocusButton>,
         ),
         Changed<Interaction>,
     >,
@@ -260,11 +284,23 @@ pub(super) fn input(
     if inspector.dossier.actor != simulation.strategic_country() {
         return;
     }
-    for (interaction, enabled, page, primary, handoff, binding) in &buttons {
+    for (interaction, enabled, page, primary, handoff, binding, map) in &buttons {
         if *interaction != Interaction::Pressed || !enabled.0 {
             continue;
         }
-        if let Some(binding) = binding {
+        if let Some(button) = map {
+            if let (Some(focus), Subject::Formation(owner)) = (button.0, subject)
+                && inspector.dossier.page == Page::Operations
+                && inspector.focus == InspectorFocus::Formation
+                && formations.selected() == Some(owner)
+                && formations.iter().len() == 1
+                && focus.current(&simulation, owner)
+            {
+                let active = &mut inspector.dossier.highlight;
+                *active = (*active != Some(focus)).then_some(focus);
+            }
+            break;
+        } else if let Some(binding) = binding {
             if let Subject::Formation(id) = subject
                 && inspector.dossier.page == Page::Intelligence
                 && inspector.focus == InspectorFocus::Formation
@@ -282,6 +318,7 @@ pub(super) fn input(
             break;
         } else if let Some(page) = page.filter(|p| p.available(subject, &simulation)) {
             inspector.dossier.page = *page;
+            inspector.dossier.highlight = None;
             inspector.dossier.detail = default();
             if let Ok(mut scroll) = viewport.single_mut() {
                 scroll.0.y = 0.;
@@ -336,7 +373,7 @@ pub(super) fn input(
     }
 }
 
-const ROWS: usize = 11;
+const ROWS: usize = 18;
 
 #[derive(Component, Clone, Copy)]
 pub(super) enum Element {
@@ -352,6 +389,8 @@ pub(super) enum Element {
     Tab(Page),
     TabLabel(Page),
     Intelligence(intelligence::Part),
+    Focus(usize),
+    FocusLabel(usize),
     Primary,
     Action,
     Row(usize),
@@ -529,6 +568,27 @@ pub(super) fn spawn(viewport: &mut ChildSpawnerCommands, theme: &OperationalUiTh
                 TextColor(theme.accent),
             ));
             intelligence::spawn(body, theme);
+            for slot in 0..responsibility::FOCUS_LIMIT {
+                body.spawn((
+                    Name::new(format!("Focus responsibility {}", slot + 1)),
+                    Element::Focus(slot),
+                    FocusButton::default(),
+                    Button,
+                    UiButtonEnabled(false),
+                    Node {
+                        display: Display::None,
+                        padding: UiRect::axes(px(8.), px(6.)),
+                        justify_content: JustifyContent::FlexStart,
+                        flex_basis: Val::Auto,
+                        flex_grow: 0.,
+                        flex_shrink: 0.,
+                        ..button()
+                    },
+                    BorderColor::all(Color::NONE),
+                    BackgroundColor(theme.button_normal),
+                ))
+                .with_children(|row| text(row, Element::FocusLabel(slot), 13., 560, theme.text));
+            }
             body.spawn((
                 Element::Primary,
                 HandoffButton::default(),
@@ -622,6 +682,7 @@ pub(super) fn sync(
         Option<&mut BorderColor>,
         Option<&mut intelligence::Binding>,
         Option<&mut HandoffButton>,
+        Option<&mut FocusButton>,
     )>,
 ) {
     if !hud
@@ -708,10 +769,25 @@ pub(super) fn sync(
     };
     let briefing = retained.briefing.as_ref();
     let eligible = changed && single && Page::Intelligence.available(subject, &simulation);
-    for (_, field, mut node, text, enabled, interaction, background, border, binding, handoff) in
-        &mut fields
+    for (
+        _,
+        field,
+        mut node,
+        text,
+        enabled,
+        interaction,
+        background,
+        border,
+        binding,
+        handoff,
+        map,
+    ) in &mut fields
     {
         let selected = match *field {
+            Element::Focus(slot) | Element::FocusLabel(slot) => sheet
+                .focus
+                .get(slot)
+                .is_some_and(|(focus, _)| Some(*focus) == nav.highlight),
             Element::Tab(page) => page == nav.page,
             Element::Intelligence(part) => briefing.is_some_and(|view| view.selected(part)),
             _ => false,
@@ -734,6 +810,7 @@ pub(super) fn sync(
             button.0 = retained.handoff;
         }
         let shown = match *field {
+            Element::Focus(slot) => single && slot < sheet.focus.len(),
             Element::Tab(Page::Intelligence) => eligible,
             Element::Tab(page) => page.available(subject, &simulation),
             Element::Intelligence(part) => briefing.is_some_and(|view| view.shown(part)),
@@ -758,8 +835,18 @@ pub(super) fn sync(
         if let Some(mut binding) = binding {
             binding.bind(briefing.filter(|_| shown && active));
         }
+        if let (Some(mut button), Element::Focus(slot)) = (map, *field) {
+            button.0 = sheet
+                .focus
+                .get(slot)
+                .filter(|_| shown)
+                .map(|(focus, _)| *focus);
+        }
         if let Some(mut border) = border
-            && matches!(field, Element::Tab(_) | Element::Intelligence(_))
+            && matches!(
+                field,
+                Element::Tab(_) | Element::Intelligence(_) | Element::Focus(_)
+            )
         {
             border.set_if_neq(BorderColor::all(if selected {
                 theme.accent
@@ -783,6 +870,13 @@ pub(super) fn sync(
         };
         let formatted;
         let label = match *field {
+            Element::FocusLabel(slot) => {
+                let Some((_, title)) = sheet.focus.get(slot) else {
+                    continue;
+                };
+                formatted = format!("{}   ·   {title}", if selected { "Clear" } else { "Show" });
+                &formatted
+            }
             Element::Intelligence(part) => {
                 formatted = briefing.map_or_else(String::new, |view| view.label(part));
                 &formatted

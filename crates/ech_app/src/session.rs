@@ -1145,6 +1145,9 @@ fn finish_load(
     choice: Scenario,
     result: Result<(SimulationResource, Option<ImportedMap>), String>,
 ) {
+    let review = (choice == Scenario::ItalyFreePlay)
+        .then(|| std::env::var("ECH_FRONTAGE_REVIEW").ok())
+        .flatten();
     let result = result.and_then(|(mut simulation, import)| {
         let browser = world.get_resource::<ScenarioBrowser>();
         let player = browser.map_or(ech_sim::FactionId::SideA, |b| b.controlled_faction);
@@ -1152,6 +1155,9 @@ fn finish_load(
             simulation.enable_free_play_opponent(player)?;
         } else if scenario_allows_sandbox_control(choice) {
             simulation.set_player_faction(player);
+        }
+        if let Some(name) = &review {
+            simulation.prepare_frontage_review(name)?;
         }
         Ok((simulation, import))
     });
@@ -1169,6 +1175,9 @@ fn finish_load(
             }
             if choice == Scenario::ItalyObjectives {
                 focus_objective_demo(world);
+            }
+            if let Some(name) = &review {
+                focus_frontage_review(world, name);
             }
             world.resource_mut::<Session>().phase = Phase::Playing;
             world.resource_mut::<Session>().active = Some(choice);
@@ -1190,6 +1199,75 @@ fn finish_load(
     world.resource_mut::<ButtonInput<MouseButton>>().reset_all();
     world.resource_mut::<ButtonInput<KeyCode>>().reset_all();
     world.resource_mut::<Session>().dirty = true;
+}
+
+/// A paused, playable starting view. No input injection or changes to the
+/// clock after this point. Loading a saved game bypasses new-game setup.
+fn focus_frontage_review(world: &mut World, name: &str) {
+    use crate::hud::{HudDetails, HudLayout};
+    use crate::toolbar::{ToolbarContext, ToolbarState};
+    let state = world.resource::<SimulationResource>().state();
+    let line = state
+        .front_line_orders()
+        .find(|l| state.army_delegation(l.id()).is_some())
+        .or_else(|| state.front_line_order_for_formation(ech_sim::FormationId::new(110)))
+        .map(|l| {
+            (
+                l.id(),
+                l.commanding_formation(),
+                state.army_delegation(l.id()).is_some(),
+            )
+        });
+    let focus = if let Some(ai) = state.opponent() {
+        if ai.faction == ech_sim::FactionId::SideB {
+            (-3, 0)
+        } else {
+            (3, -1)
+        }
+    } else if line.is_some_and(|(_, _, army)| army) {
+        (2, -3)
+    } else {
+        (0, -2)
+    };
+    let target =
+        crate::offensive::world_cell(state, ech_core::MicroHexCoord::new(focus.0, focus.1));
+    eprintln!(
+        "Project Echelon · {name} review at tick {}",
+        state.clock().elapsed().value()
+    );
+    if state.opponent().is_some() {
+        world
+            .resource_mut::<HudLayout>()
+            .open_details(HudDetails::Mission);
+    } else if let Some((source, owner, army)) = line {
+        world
+            .resource_mut::<crate::operational_ui::FormationSelection>()
+            .select(owner);
+        world
+            .resource_mut::<crate::operational_ui::InspectorState>()
+            .focus_formation();
+        if army {
+            world
+                .resource_mut::<crate::frontline::FrontLineToolState>()
+                .select_order(Some(source));
+        }
+        world.resource_mut::<ToolbarState>().activate(if army {
+            ToolbarContext::FrontLineSelection
+        } else {
+            ToolbarContext::FormationSelection
+        });
+        world
+            .resource_mut::<HudLayout>()
+            .open_details(HudDetails::Selection);
+    }
+    world.resource_mut::<crate::camera::CameraFocusRequest>().0 = target;
+    if let Ok(mut camera) = world
+        .query_filtered::<&mut Projection, With<Camera3d>>()
+        .single_mut(world)
+        && let Projection::Orthographic(projection) = &mut *camera
+    {
+        projection.scale = 0.68;
+    }
 }
 
 fn focus_objective_demo(world: &mut World) {

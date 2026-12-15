@@ -79,7 +79,7 @@ impl ProgressReason {
             ),
             Self::SplitFront => (
                 "Army front split",
-                "Corps suspended. Restore one open front before resuming.",
+                "Restore a valid primary and Corps scopes before resuming.",
             ),
             Self::FailedContacts => (
                 "Failed contacts",
@@ -174,6 +174,19 @@ pub struct OperationalProgress {
     /// Disposable display observations warm again after restore.
     pub quiet_ticks: u64,
     pub observations: u16,
+}
+
+impl OperationalProgress {
+    /// Participants in currently active lanes. Completed Corps keep a
+    /// historical snapshot while another Corps can pursue a new objective.
+    #[must_use]
+    pub fn active_participants(&self) -> usize {
+        self.lanes
+            .iter()
+            .filter(|l| l.phase == Phase::Active)
+            .map(|l| l.participants)
+            .sum()
+    }
 }
 
 impl GameState {

@@ -5,6 +5,110 @@ use crate::{
 };
 use ech_core::{SyntheticMapConfig, generate_synthetic_map};
 
+#[test]
+#[ignore = "requires Northern Italy V3 assets"]
+fn opponent_focus_uses_the_held_wing_of_a_real_completed_objective() {
+    use OpponentCorpsRole as Role;
+    let directory = std::env::var_os("ECH_V3_ASSET_DIR").map_or_else(
+        || {
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../map-generation/output/northern-italy-v3")
+        },
+        std::path::PathBuf::from,
+    );
+    let data = ech_core::imported_map::ImportedMap::load(&directory).unwrap();
+    let rivers =
+        RiverCrossings::from_imported(&data.rivers, &data.map, crate::RiverCrossingRules::v1())
+            .unwrap();
+    let mut game = build_northern_italy_free_play(data.map, rivers).unwrap();
+    game.enable_free_play_opponent(FactionId::SideA).unwrap();
+    // No human orders, position edits, clock jumps or combat overrides.
+    for _ in 0..4 * 96 {
+        game.advance_one_tick();
+        if game.opponent().unwrap().phase == Stage::Recover {
+            break;
+        }
+    }
+    let ai = game.opponent().unwrap();
+    let id = ai.plan.unwrap();
+    let first = game.offensive_plan(id).unwrap();
+    assert_eq!(first.execution.phase, Phase::Completed);
+    let previous = game
+        .execution_plans(first)
+        .into_iter()
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(previous.len(), 2);
+    let regroup = ai.last_review;
+    for _ in 0..96 {
+        game.advance_one_tick();
+        if game.offensive_plan(id).unwrap().execution.phase == Phase::Active {
+            break;
+        }
+    }
+    let plan = game.offensive_plan(id).unwrap();
+    let lead = game.opponent_lead_corps().expect("one active Corps");
+    let now = game.clock().elapsed().value();
+    assert!(now >= regroup + RETRY);
+    println!(
+        "New Army launch at tick {now}, lead Corps {lead}, objective {:?}",
+        plan.objective_cells
+    );
+    let before = game.clone();
+    let work = game.work_diagnostics();
+    let mut seen = BTreeSet::new();
+    for child in game.execution_plans(plan) {
+        let prior = previous.iter().find(|p| p.owner == child.owner).unwrap();
+        assert_eq!(
+            (prior.id, prior.source, prior.source_component),
+            (child.id, child.source, child.source_component)
+        );
+        assert!(
+            child
+                .execution
+                .participants
+                .iter()
+                .all(|p| seen.insert(p.unit_id))
+        );
+        if child.owner == lead {
+            assert_eq!(game.opponent_corps_role(child.owner), Some(Role::Lead));
+            assert_ne!(prior.objective_cells, child.objective_cells);
+            assert_eq!(child.execution.phase, Phase::Active);
+        } else {
+            assert_eq!(game.opponent_corps_role(child.owner), Some(Role::Hold));
+            assert_eq!(prior, child);
+            assert!(
+                game.defensive_operation(child.source)
+                    .is_some_and(|d| !d.suspended)
+            );
+        }
+    }
+    assert_eq!(game.work_diagnostics(), work);
+    assert!(game == before);
+    game.validate_opponent().unwrap();
+    let mut advanced = false;
+    let mut battle = false;
+    let mut captured = false;
+    let held = game.operational_facts(id).unwrap().held;
+    let mut twin = game.clone();
+    for _ in 0..192 {
+        assert_eq!(
+            game.advance_one_tick_detailed(),
+            twin.advance_one_tick_detailed()
+        );
+        let facts = game.operational_facts(id).unwrap();
+        advanced |= facts.moving > 0;
+        battle |= facts.engaged > 0;
+        captured |= facts.held > held;
+        if advanced && battle && captured {
+            break;
+        }
+    }
+    assert!(game == twin);
+    assert!(advanced && battle && captured);
+    assert_eq!(game.validate_combat_indexes(), Ok(()));
+}
+
 /// Stage through the normal scheduler and all national admissions. Stop on
 /// launch before movement or a contact can make a suspension unsafe.
 fn launched() -> (GameState, OffensivePlanId) {

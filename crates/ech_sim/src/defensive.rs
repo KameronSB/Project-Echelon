@@ -22,6 +22,8 @@ pub enum DefensivePosture {
 pub struct DefensiveRules {
     pub version: u16,
     pub pressure_percent: u64,
+    /// Minimum observed stack two steps from a committed defensive position.
+    pub approach_minimum_stack: usize,
     pub critical_percent: u64,
     pub quiet_ticks: u64,
     pub manual_retention_ticks: u64,
@@ -49,8 +51,9 @@ impl DefensivePosture {
 
     pub const fn rules(self) -> DefensiveRules {
         DefensiveRules {
-            version: 5,
+            version: 6,
             pressure_percent: 150,
+            approach_minimum_stack: 2,
             critical_percent: 250,
             quiet_ticks: 12,
             manual_retention_ticks: 12,
@@ -132,6 +135,8 @@ pub enum DefensiveThreatKind {
     CoverageGap,
     Depleted,
     Penetration,
+    /// A nearby concentration observed before direct contact.
+    Approach,
 }
 
 /// Identity is the source order plus this retained local anchor. Elastic
@@ -144,6 +149,8 @@ pub struct DefensiveThreat {
     pub kind: DefensiveThreatKind,
     pub severity: DefensiveSeverity,
     pub friendly_power: u64,
+    /// Local attack power at contact. For an Approach this is instead
+    /// the strongest observed stack's defence power, with no attack implied.
     pub enemy_power: u64,
     pub recent_losses: usize,
     pub peak_depth: u64,

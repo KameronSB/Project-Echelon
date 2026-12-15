@@ -1654,6 +1654,18 @@ fn player_front_line_text(
             ));
         }
     }
+    let scopes = state.frontage_responsibilities(order.id());
+    if scopes.len() > 1 {
+        text.push_str("\n[ / ] focus a boundary · amber marks closed contacts");
+        for scope in scopes.iter().take(5) {
+            text.push_str(&format!(
+                "\n{} · {} edges · {}",
+                dossier::component_name(scope.kind),
+                scope.edges,
+                scope.reason
+            ));
+        }
+    }
     if state.army_delegation(order.id()).is_some() {
         for (label, detail) in dossier::delegated_rows(state, order.id()) {
             text.push_str(&format!("\n\n{label}\n{detail}"));

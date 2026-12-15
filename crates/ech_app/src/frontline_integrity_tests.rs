@@ -238,6 +238,7 @@ fn topology_boundary_anchored_open_contact_has_exact_render_hit_edges_without_cl
         .resource_mut::<FrontLineToolState>()
         .select_order(Some(id));
     app.update();
+    assert!(layer_is_visible(&app, LayerKind::SecondaryContact));
     assert_presented_contact_coverage(&app, id);
     let mut cache = app.world_mut().resource_mut::<EffectiveFrontLineCache>();
     let hits =
@@ -428,6 +429,7 @@ fn topology_all_components_share_render_hit_generation_and_cycles_close_without_
         .resource_mut::<FrontLineToolState>()
         .select_order(Some(id));
     app.update();
+    assert!(layer_is_visible(&app, LayerKind::ClosedContact));
     let cache = app.world().resource::<EffectiveFrontLineCache>();
     let entry = cache.entries.get(&id).unwrap();
     assert_eq!(entry.topology.as_ref(), Some(topology));
@@ -691,16 +693,6 @@ fn contact_audit_f3_observation_pending_highlighting_and_dense_units_do_not_chan
             Visibility::Visible,
         ))
         .id();
-    for kind in [
-        LayerKind::AuditLocal,
-        LayerKind::AuditCommitted,
-        LayerKind::AuditOmitted,
-    ] {
-        app.world_mut()
-            .resource_mut::<FrontLineMaterials>()
-            .0
-            .insert(kind, Handle::default());
-    }
     app.world_mut()
         .resource_mut::<FrontLineToolState>()
         .select_order(Some(id));

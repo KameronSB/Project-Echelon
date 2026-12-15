@@ -72,19 +72,50 @@ pub(super) fn checkpoint(game: &GameState, player: FactionId) -> GameState {
 /// battle. The divergent paths here are the outcomes of the unopposed openings.
 pub(super) fn opening_checkpoint(game: &GameState, player: FactionId, tick: u64) -> bool {
     let ai = game.opponent().unwrap();
+    // Persist the approved posture while one sibling holds its completed
+    // stroke and the lead still awaits reserve policy and Army launch.
+    if ai.last_command.as_ref().is_some_and(|d| {
+        d.tick == tick
+            && d.admission == OpponentAdmission::Accepted
+            && matches!(
+                d.action,
+                OpponentAction::LeadFirst | OpponentAction::LeadSecond
+            )
+    }) {
+        assert_eq!(ai.phase, OpponentPhase::Allocate);
+        assert!(game.opponent_lead_corps().is_some());
+        return true;
+    }
     match (player, tick) {
         (_, 1 | 3 | 18 | 23 | 384) => {}
-        (FactionId::SideA, 96) | (FactionId::SideB, 105) => {
+        (FactionId::SideA, 137) | (FactionId::SideB, 88) => {
             assert!(game.combats().any(|c| c.status() == CombatStatus::Active));
         }
-        (FactionId::SideA, 167) => assert_eq!(ai.phase, OpponentPhase::Recover),
-        (FactionId::SideA, 199) | (FactionId::SideB, 295) => {
+        (FactionId::SideA, 183) | (FactionId::SideB, 231 | 337) => {
+            assert_eq!(ai.phase, OpponentPhase::Recover);
+            let facts = game.operational_facts(ai.plan.unwrap()).unwrap();
+            assert_eq!(facts.held, facts.objectives);
+        }
+        (_, 295) => {
+            let lead = game.opponent_lead_corps().unwrap();
+            assert_eq!(
+                game.opponent_corps_role(lead),
+                Some(OpponentCorpsRole::Lead)
+            );
+            assert!(ai.corps.iter().any(
+                |&c| c != lead && game.opponent_corps_role(c) == Some(OpponentCorpsRole::Hold)
+            ));
+            let facts = game.operational_facts(ai.plan.unwrap()).unwrap();
+            assert_eq!(facts.active_lanes, 1);
+            assert!(facts.engaged > 0 && facts.moving > 0);
+        }
+        (FactionId::SideA, 329) => {
             let action = ai.last_command.as_ref().unwrap();
             assert_eq!(action.tick, tick);
             assert_eq!(action.action, OpponentAction::Reinforce);
             assert_eq!(action.admission, OpponentAdmission::Accepted);
         }
-        (FactionId::SideB, 303) => assert_eq!(ai.assessment, Some(ProgressReason::FailedContacts)),
+        (FactionId::SideA, 337) => assert_eq!(ai.assessment, Some(ProgressReason::FailedContacts)),
         _ => return false,
     }
     true

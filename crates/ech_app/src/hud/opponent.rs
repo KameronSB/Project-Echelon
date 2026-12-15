@@ -1,4 +1,5 @@
 //! Read-only national brief. No selection, command dispatch or simulation work.
+use crate::operational_ui::dossier::{component_name, priority};
 use ech_sim::{GameState, Opponent};
 use std::fmt::Write;
 
@@ -39,13 +40,18 @@ pub(crate) fn opponent_status(game: &GameState) -> String {
             text.push_str("Pressure on the defensive line\n");
         }
     }
-    if let Some(army) = p.army {
-        let _ = write!(text, "\nARMY {}   ·   {} CORPS\n", army, p.corps.len());
-        for &corps in &p.corps {
-            let front = game
+    if p.army.is_some() {
+        let _ = write!(text, "\nARMY   ·   {} CORPS\n", p.corps.len());
+        let lead = game.opponent_lead_corps();
+        for (index, &corps) in p.corps.iter().enumerate() {
+            let source = game
                 .front_line_order_for_formation(corps)
-                .and_then(|line| game.physical_frontage_observation(line.id()));
-            let _ = write!(text, "Corps {corps}   /   ");
+                .map(|line| line.id());
+            let front = source.and_then(|key| game.physical_frontage_observation(key));
+            let role = game
+                .opponent_corps_role(corps)
+                .map_or_else(|| "Awaiting orders".to_owned(), |role| role.to_string());
+            let _ = write!(text, "Corps {}  ·  {role}  /  ", index + 1);
             match front {
                 Some(f) if f.resolved => {
                     let _ = writeln!(
@@ -59,29 +65,62 @@ pub(crate) fn opponent_status(game: &GameState) -> String {
                 Some(_) => text.push_str("Front unresolved\n"),
                 None => text.push_str("Forming\n"),
             }
+            if lead == Some(corps)
+                && let Some(plan) = source.and_then(|s| game.offensive_plan_for_source(s))
+            {
+                let _ = writeln!(text, "Lead sector   {}", axis(&plan.objective_cells));
+            }
+            if let Some(record) = source.and_then(|s| game.defensive_operation(s))
+                && (record.priority_threat().is_some() || record.active_reinforcements() > 0)
+            {
+                let _ = writeln!(
+                    text,
+                    "{}\n{} reinforcing  ·  {} unmet",
+                    priority(record),
+                    record.active_reinforcements(),
+                    record.unmet_threats()
+                );
+            }
         }
         if let Some(r) = p.reserve.and_then(|id| game.reserve_formation(id)) {
             let _ = writeln!(
                 text,
-                "Reserve {}   /   {} of {} committed",
-                r.formation,
+                "Reserve   /   {} of {} committed",
                 r.committed.len(),
                 r.participants.len()
             );
         }
+        if let Some(source) = p.source {
+            for scope in game
+                .frontage_responsibilities(source)
+                .iter()
+                .filter(|scope| scope.kind != ech_sim::FrontageRole::Primary)
+                .take(2)
+            {
+                let _ = writeln!(text, "{} · {}", component_name(scope.kind), scope.reason);
+            }
+        }
     }
     if let Some(f) = p.plan.and_then(|id| game.operational_facts(id)) {
+        let label = if f.reason == ech_sim::ProgressReason::Completed && f.held < f.objectives {
+            "Ground lost since completion"
+        } else {
+            f.reason.label()
+        };
         let _ = write!(
             text,
-            "\nOBJECTIVE   ·   {}\n{}   /   {} of {} held\n{} admitted · {} ready\n{} moving · {} engaged\n{} failed contacts\n",
+            "\nOBJECTIVE   ·   {}\n{}   /   {} of {} held\n{} admitted · {} active\n{} ready · {} moving · {} engaged\n{} holding · {} recovering\n{} failed contacts\n",
             axis(&p.objective),
-            f.reason.label(),
+            label,
             f.held,
             f.objectives,
             f.participants,
+            f.active_participants(),
             f.ready,
             f.moving,
             f.engaged,
+            f.holding,
+            f.recovering,
             f.failed_contacts
         );
     }
@@ -141,10 +180,14 @@ mod tests {
                 "34 admitted",
                 "OBJECTIVE",
                 "Next review",
+                "Corps 1",
+                "Corps 2",
+                "recovering",
                 "Launch offensive",
             ] {
                 assert!(brief.contains(key), "{brief}");
             }
+            assert!(!brief.contains(&game.opponent().unwrap().army.unwrap().to_string()));
             assert!(opponent_trace(game.opponent().unwrap()).contains("Deploy defence"));
         }
         assert!(game == before);

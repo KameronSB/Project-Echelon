@@ -56,6 +56,9 @@ impl GameState {
         if self
             .army_frontage_audit(source)
             .is_none_or(|a| a.status != ArmyFrontageStatus::Complete)
+            || self
+                .committed_frontage_topology(source)
+                .is_none_or(|t| t.components.len() != 1)
         {
             return Err(GEOMETRY);
         }

@@ -4,6 +4,86 @@ use crate::frontline::topology::{CONTAINMENT_POSITIONS_PER_BATTALION, CONTAINMEN
 use crate::{EffectiveFrontageTopology, FrontComponentId, FrontComponentKind};
 
 impl GameState {
+    /// A validated cycle is a cut of the exact hex adjacency graph. The
+    /// interior tag was computed from control on every inward side. Verify
+    /// the opposite rim too, so a neutral boundary cannot imply isolation.
+    /// This says nothing about supply routes or units inside the boundary.
+    #[must_use]
+    pub fn frontage_responsibilities(
+        &self,
+        source: FrontLineOrderId,
+    ) -> Vec<crate::FrontageResponsibility> {
+        use crate::{FrontComponentInterior::Controlled, FrontageRole as Role};
+        let Some(t) = self
+            .committed_frontage_topology(source)
+            .filter(|t| t.unresolved.is_none())
+        else {
+            return Vec::new();
+        };
+        let Some(line) = self.front_line_order(source) else {
+            return Vec::new();
+        };
+        let faction = line.owning_faction();
+        let mut counts = BTreeMap::<_, usize>::new();
+        for &component in t.responsibilities.values() {
+            *counts.entry(component).or_default() += 1;
+        }
+        let army = self.army_delegation(source);
+        t.components
+            .iter()
+            .map(|c| {
+                let mut assigned = counts.get(&c.id).copied().unwrap_or_default();
+                let primary = Some(c.id) == t.primary;
+                let kind = if primary && c.kind == FrontComponentKind::Open {
+                    if let Some(d) = army {
+                        assigned = d
+                            .children
+                            .values()
+                            .filter_map(|&child| self.committed_frontage_topology(child))
+                            .map(|ct| ct.responsibilities.len())
+                            .sum();
+                    }
+                    Role::Primary
+                } else if c.kind == FrontComponentKind::Open {
+                    Role::SecondaryOpen
+                } else if c.edges.iter().all(|e| {
+                    self.control_at(e.friendly()) == Some(TerritorialControl::Controlled(faction))
+                        && self.control_at(e.opposing())
+                            == Some(TerritorialControl::Controlled(faction.opposite()))
+                }) {
+                    match c.interior {
+                        Some(Controlled(side)) if side == faction => Role::FriendlyPocket,
+                        Some(Controlled(_)) => Role::HostilePocket,
+                        _ => Role::Unclassified,
+                    }
+                } else {
+                    Role::Unclassified
+                };
+                let reason = match kind {
+                    Role::Primary if army.is_some() && t.delegable_primary().is_none() => {
+                        "Open split needs separate orders"
+                    }
+                    Role::Primary if army.is_some() => "Corps sectors on primary only",
+                    Role::Primary => "Current operational front",
+                    Role::Unclassified => "Mixed or uncertain control",
+                    Role::SecondaryOpen if c.boundary_anchors.iter().any(Option::is_none) => {
+                        "Disconnected span needs orders"
+                    }
+                    _ if army.is_some() => "No separate Corps assigned",
+                    _ if assigned == 0 => "No eligible defensive cohort",
+                    _ => "Defensive duty only",
+                };
+                crate::FrontageResponsibility {
+                    component: c.id,
+                    kind,
+                    edges: c.edges.len(),
+                    assigned,
+                    reason,
+                }
+            })
+            .collect()
+    }
+
     /// Last reconciliation's local contact observations. Passive and disposable;
     /// callers must label pending/historical generations instead of treating them
     /// as current territorial truth.
@@ -22,7 +102,10 @@ impl GameState {
         &self,
         order_id: FrontLineOrderId,
     ) -> BTreeSet<MicroHexCoord> {
-        self.committed_frontage_topology(order_id)
+        // A delegated Corps has a one-component topology by design. Its
+        // movement and exploitation must also exclude the parent's pockets.
+        let source = self.delegating_army_source(order_id).unwrap_or(order_id);
+        self.committed_frontage_topology(source)
             .into_iter()
             .flat_map(|topology| {
                 topology
@@ -205,6 +288,9 @@ impl GameState {
                     .copied()
                     .filter(|unit| {
                         self.relocation_owner(*unit).is_none()
+                            && !self.coherent_reserve_holds(*unit)
+                            && !self.fallback_holds_unit(order_id, *unit)
+                            && !self.defensive_manual(*unit)
                             && topology.responsibilities.get(unit) == Some(&primary)
                             && !self.offensive.controllers.contains_key(unit)
                             && !self.has_active_destination_intent(*unit)

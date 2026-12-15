@@ -156,7 +156,7 @@ pub(super) fn advance(world: &mut World, step: u8) -> bool {
     let human = world.resource::<Run>().side;
     let opponent = human.opposite();
     let side_a = human == FactionId::SideA;
-    let contact = if side_a { 96 } else { 105 };
+    let contact = if side_a { 137 } else { 88 };
     let save = format!("Opponent {opponent} {}", std::process::id());
     let state = game(world);
     assert!(world.resource::<crate::clock::ClockControl>().is_paused());
@@ -246,14 +246,37 @@ pub(super) fn advance(world: &mut World, step: u8) -> bool {
             if reload {
                 record(world, "reloaded");
             }
-            until(world, if side_a { 167 } else { 295 });
-        }
-        18 if side_a => {
-            assert_eq!(state.opponent().unwrap().phase, OpponentPhase::Recover);
-            record(world, "regroup");
-            until(world, 211);
+            until(world, if side_a { 183 } else { 231 });
         }
         18 => {
+            assert_eq!(state.opponent().unwrap().phase, OpponentPhase::Recover);
+            record(world, "regroup");
+            until(world, 295);
+        }
+        19 => {
+            let ai = state.opponent().unwrap();
+            assert!(
+                ai.history
+                    .iter()
+                    .any(|entry| entry.action == OpponentAction::Revise)
+            );
+            let lead = state.opponent_lead_corps().unwrap();
+            assert_eq!(
+                state.opponent_corps_role(lead),
+                Some(ech_sim::OpponentCorpsRole::Lead)
+            );
+            assert!(
+                ai.corps
+                    .iter()
+                    .any(|&id| state.opponent_corps_role(id)
+                        == Some(ech_sim::OpponentCorpsRole::Hold))
+            );
+            let facts = state.operational_facts(ai.plan.unwrap()).unwrap();
+            assert!(facts.active_lanes == 1 && facts.engaged > 0 && facts.moving > 0);
+            record(world, "renewed");
+            until(world, if side_a { 329 } else { 337 });
+        }
+        20 if side_a => {
             let ai = state.opponent().unwrap();
             assert_eq!(
                 ai.last_command.as_ref().unwrap().action,
@@ -267,30 +290,38 @@ pub(super) fn advance(world: &mut World, step: u8) -> bool {
                     .is_empty()
             );
             record(world, "committed");
-            until(world, 303);
+            until(world, 337);
         }
-        19 if side_a => {
-            let ai = state.opponent().unwrap();
-            assert_eq!(ai.phase, OpponentPhase::Monitor);
-            assert!(
-                ai.history
-                    .iter()
-                    .any(|entry| entry.action == OpponentAction::Revise)
-            );
-            record(world, "renewed");
+        20 => {
+            assert_eq!(state.opponent().unwrap().phase, OpponentPhase::Recover);
+            record(world, "secured");
+            until(world, 379);
         }
-        19 => {
+        21 if side_a => {
             assert_eq!(
                 state.opponent().unwrap().assessment,
                 Some(ProgressReason::FailedContacts)
             );
             record(world, "failed-contacts");
         }
-        20 if reload => {
+        21 => {
+            assert_eq!(
+                state
+                    .opponent()
+                    .unwrap()
+                    .last_command
+                    .as_ref()
+                    .unwrap()
+                    .action,
+                OpponentAction::Launch
+            );
+            record(world, "third");
+        }
+        22 if reload => {
             let control = button(world, StrategicControl::Resource(ResourceKind::Country));
             click(world, control, MouseButton::Left, false);
         }
-        21 if reload => {
+        23 if reload => {
             let entity =
                 personnel_ui::opponent_takeover_button(world, opponent).expect("paused takeover");
             if !reveal(world, entity, HudPanel::Personnel) {
@@ -299,7 +330,7 @@ pub(super) fn advance(world: &mut World, step: u8) -> bool {
             capture_frame(world, &format!("opponent-{opponent}-takeover"));
             click(world, entity, MouseButton::Left, false);
         }
-        22 if reload => {
+        24 if reload => {
             assert!(state.opponent().is_none());
             assert_eq!(
                 world.resource::<SimulationResource>().player_faction(),

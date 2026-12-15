@@ -49,6 +49,7 @@ pub(super) struct Sheet {
     pub(super) readings: [Option<u16>; 3],
     pub(super) action: Option<&'static str>,
     pub(super) rows: Vec<(&'static str, String)>,
+    pub(super) focus: Vec<(Focus, String)>,
 }
 
 impl Sheet {
@@ -329,22 +330,46 @@ impl Sheet {
                 }
             }
             Page::Operations => {
+                result.heading = format!(
+                    "{marker}  /  {} direct reports  ·  {} Bn",
+                    summary.children.len(),
+                    summary.effective_battalions
+                );
                 result.row("Orders", status);
                 if let Some(line) = line {
+                    responsibility::describe(&mut result, state, line.id());
                     if let Some(plan) = state.offensive_plan_for_source(line.id())
                         && let Some(progress) = state.operational_progress(plan.id)
                     {
                         result.brief = format!(
-                            "{}  ·  {} / {} targets held\n{}",
+                            "{}  ·  {}  ·  {} / {} targets held\n{}",
+                            responsibility::assessment(&progress),
                             progress.reason.label(),
                             progress.held,
                             progress.objectives,
                             crate::offensive::progress_guidance(state, plan, &progress)
                         );
+                        if !progress.secondary.is_empty() {
+                            result
+                                .brief
+                                .push_str("\nPrimary sectors only · amber marks closed contacts.");
+                        }
                         result.row(
                             "Execution",
                             crate::offensive::progress_evidence(plan, &progress),
                         );
+                        if let (Some(a), Some(b)) =
+                            (plan.objective_cells.first(), plan.objective_cells.last())
+                        {
+                            result.row(
+                                "Objective",
+                                format!("({}, {}) to ({}, {})", a.q(), a.r(), b.q(), b.r()),
+                            );
+                        }
+                    } else if let Some(defence) = state.defensive_operation(line.id())
+                        && state.army_delegation(line.id()).is_none()
+                    {
+                        result.brief = responsibility::defence(defence);
                     }
                     result.rows.extend(delegated_rows(state, line.id()));
                     if let Some(point) = state.objective_for_source(line.id()) {
@@ -358,6 +383,18 @@ impl Sheet {
                             ),
                         );
                     }
+                }
+                if account.is_some()
+                    && state.commander_policy(id).mode != ech_sim::CommanderMode::Manual
+                    && let Some(decision) = state.commander_decision(id)
+                {
+                    result.row(
+                        "Commander",
+                        format!(
+                            "{} · {}\n{} · tick {}",
+                            decision.outcome, decision.action, decision.reason, decision.tick
+                        ),
+                    );
                 }
                 if let Some(s) = state.operational_summary(id) {
                     result.row(
@@ -740,7 +777,7 @@ pub(in crate::operational_ui) fn delegated_rows(
     let status = match audit.status {
         Status::ProjectionPending => Some("Pending sector update"),
         Status::Unresolved => Some("Unresolved frontline"),
-        Status::MultiComponent => Some("Frontline split. Sectors unavailable."),
+        Status::MultiComponent => Some("No supported primary partition. Review separate fronts."),
         Status::DelegationGap => Some("Sector boundaries need review"),
         Status::Complete | Status::Fallback => None,
     };
@@ -762,14 +799,23 @@ pub(in crate::operational_ui) fn delegated_rows(
                 || "Coverage unavailable".to_owned(),
                 |s| format!("{} gaps  ·  {} critical", s.coverage_gaps, s.critical_gaps),
             );
-            sectors.push(format!(
+            let mut detail = format!(
                 "{label}  ·  {} edges\n({}, {}) to ({}, {})\n{gaps}",
                 sector.edges.len(),
                 a.q(),
                 a.r(),
                 b.q(),
                 b.r()
-            ));
+            );
+            if let Some(record) = state.defensive_operation(sector.source) {
+                detail.push_str(&format!(
+                    "\n{}\n{} reinforcing · {} unmet",
+                    priority(record),
+                    record.active_reinforcements(),
+                    record.unmet_threats()
+                ));
+            }
+            sectors.push(detail);
         } else {
             sectors.push(format!("{label}  ·  No current sector"));
         }

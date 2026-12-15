@@ -53,9 +53,10 @@ pub(crate) fn progress_evidence(
         ));
     } else {
         text.push_str(&format!(
-            "{} Bn admitted  ·  {} ready  ·  {} manual\n{} moving  ·  {} engaged  ·  {} blocked\nReserve   {} designated  ·  {} waiting  ·  {} exploiting",
+            "{} Bn admitted  ·  {} ready  ·  {} manual\n{} moving  ·  {} engaged  ·  {} blocked\n{} holding  ·  {} recovering  ·  {} on roster\nReserve   {} designated  ·  {} waiting  ·  {} exploiting",
             progress.participants, progress.ready, progress.manual,
             progress.moving, progress.engaged, progress.blocked,
+            progress.holding, progress.recovering, progress.authorised,
             progress.reserves, progress.waiting, progress.committed,
         ));
     }
@@ -69,7 +70,10 @@ pub(crate) fn progress_evidence(
         Reason::Recovering => format!("{} recovering", progress.recovering),
         Reason::Protected => format!("{} protected duties", progress.protected),
         Reason::SplitFront => format!("Secondary fronts   {}", progress.secondary.len()),
-        Reason::Topology => format!("{} pending projections", progress.pending),
+        Reason::Topology if progress.pending > 0 => {
+            format!("{} pending projections", progress.pending)
+        }
+        Reason::Topology => "Check the affected Corps in Operations.".into(),
         Reason::FailedContacts => format!("{} failed contacts", progress.failed_contacts),
         Reason::ExploitationLimit => format!("{} reached the depth limit", progress.depth_limited),
         Reason::UnsupportedObjective | Reason::Waiting => format!(
@@ -138,9 +142,9 @@ pub(crate) fn progress_guidance(
     use ech_sim::OffensiveExecutionPhase as Phase;
     if progress.reason == ech_sim::ProgressReason::SplitFront {
         return if plan.execution.phase == Phase::Active {
-            "Corps suspended. Pause the Army plan. Resume once the frontline is a single open line."
+            "Corps suspended. Pause the Army plan. Check the primary sectors in Operations."
         } else {
-            "Corps suspended. Resume the Army plan once the frontline is a single open line."
+            "Corps suspended. Restore valid primary sectors before resuming."
         };
     }
     if plan.execution.phase == Phase::Planned
