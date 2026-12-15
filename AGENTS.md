@@ -51,10 +51,14 @@ for a distinct play experience. Keep specialised test setups and historical
 scenarios in Developer / Legacy with their original IDs, CLI aliases, map
 bindings and save compatibility.
 
-[Autonomous Opponent V1](docs/autonomous-opponent-operational-ai-v1.md)
+[The national opponent](docs/operational-ai-v2-dynamic-frontlines.md)
 is an explicit new-game choice for Free Play. Preserve the default manual
 sandbox, paused takeover, versioned exclusive country control and existing
 scenario opponents. The scope exclusions below still apply to new work.
+
+Keep Army scopes on the proven open primary. A separate pocket requires
+its own orders. Retain parent exclusions on every delegated child and
+keep defensive observation, national review and command admission separate.
 
 Build the first technical vertical slice only.
 

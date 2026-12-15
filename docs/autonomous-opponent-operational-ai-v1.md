@@ -1,5 +1,8 @@
 # Project Echelon · Autonomous Opponent and Operational Command V1
 
+This records V1 behaviour. See [Operational AI V2](operational-ai-v2-dynamic-frontlines.md)
+for current Army delegation, defence and follow-up decisions.
+
 ## Start a game
 
 Choose **Scenarios → Northern Italy → Free Play**. Choose **Country A**

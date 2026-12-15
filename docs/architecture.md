@@ -15,7 +15,16 @@ games and games after takeover keep V10. Older saves load with no national
 controller. The progress inspector combines current child execution with a
 disposable observation window. National reviews maintain their own saved
 progress markers and never consult the display window.
-[Replay, scheduling and performance evidence](autonomous-opponent-operational-ai-v1-verification.md)
+
+[Operational AI V2](operational-ai-v2-dynamic-frontlines.md) keeps the same
+envelopes. New controllers use policy 2. Policy 1 remains readable. Corps
+roles derive from the current admitted child plans. A follow-up needs fresh
+national approval through ordinary objective revision and execution. Local
+defence stores measured concentrations alongside contact and penetration
+observations. Only a proven primary generation supplies Army attack sectors.
+Children exclude secondary contacts of their parent, including when their
+own scope geometry stays unchanged. Pending geometry grants no authority.
+[Replay, scheduling and performance evidence](operational-ai-v2-verification.md)
 
 ## Free Play sustainability
 

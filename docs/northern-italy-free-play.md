@@ -6,7 +6,7 @@ Choose **Human vs AI** for an opponent that organises, defends and attacks
 once the clock runs. Open **AI** to follow its decisions. Pause and select
 **Country → Take over** to end computer control permanently in this session.
 Both modes have no deadline. For a timed encounter choose Defence of Piacenza.
-[Opponent controls and operational progress](autonomous-opponent-operational-ai-v1.md)
+[Opponent controls, operational progress and paused examples](operational-ai-v2-player-checklist.md)
 
 Direct launch uses `cargo run -p ech_app -- --scenario=free-play`. Append
 `--faction=b` to start as Country B. Set `$env:ECH_FREE_PLAY_OPPONENT='1'`
