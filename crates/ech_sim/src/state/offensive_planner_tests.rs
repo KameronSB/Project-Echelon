@@ -650,6 +650,10 @@ fn v2_posture_cannot_legalise_impassable_lane_and_settled_planner_does_not_churn
         let plan = state.offensive_plan(id).unwrap().clone();
         let searches = *state.destination_intent_route_search_count;
         advance_execution_ticks(&mut state, 100);
+        assert_eq!(
+            state.operational_progress(id).unwrap().reason,
+            crate::ProgressReason::UnsupportedObjective
+        );
         assert_eq!(state.offensive_plan(id), Some(&plan));
         assert_eq!(*state.destination_intent_route_search_count, searches);
     }
