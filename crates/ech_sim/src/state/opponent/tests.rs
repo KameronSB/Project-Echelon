@@ -143,7 +143,7 @@ fn opponent_recovery_rejects_stale_or_failed_child_without_reactivation() {
         if stale {
             // The owner revises posture while the suspension is outstanding.
             let result = game
-                .apply_country_command(
+                .apply_opponent_command(
                     token.country,
                     &GameCommand::SetOffensivePosture {
                         issuing_faction: token.faction,
@@ -189,4 +189,212 @@ fn opponent_recovery_rejects_stale_or_failed_child_without_reactivation() {
             !stale
         );
     }
+}
+
+#[test]
+fn opponent_authority_closes_public_actor_and_unbound_bypasses_before_mutation() {
+    let (mut game, id) = launched();
+    let ai = game.opponent().unwrap().clone();
+    let side = ai.faction.opposite();
+    let human = game.unique_country_for_faction(side).unwrap();
+    let player = UnitId::new(1001);
+    let enemy = *participants(&game, id).first().unwrap();
+    let before = game.clone();
+    for command in [
+        GameCommand::ClearMovementPlan { unit_id: enemy },
+        GameCommand::IssueGroupAreaMove {
+            unit_ids: vec![player, enemy],
+            target: MicroHexCoord::new(-3, 0),
+            append: false,
+        },
+        GameCommand::IssueAttackOrder {
+            attacker_ids: vec![enemy, player],
+            target: MicroHexCoord::new(0, 0),
+        },
+        GameCommand::SetSupplyFactories {
+            issuing_faction: ai.faction,
+            assigned: 0,
+        },
+        GameCommand::SetCommanderPolicy {
+            issuing_faction: ai.faction,
+            formation: ai.army.unwrap(),
+            policy: crate::CommanderPolicy::assisted(),
+        },
+        GameCommand::CreateCorps {
+            issuing_faction: side,
+            subordinate_formations: vec![FormationId::new(110), FormationId::new(210)],
+        },
+        GameCommand::SetOffensiveExecution {
+            issuing_faction: ai.faction,
+            plan_id: id,
+            action: Execution::Pause,
+        },
+        // A forged issuing side must not authorize a live opponent plan.
+        GameCommand::SetOffensiveExecution {
+            issuing_faction: side,
+            plan_id: id,
+            action: Execution::Pause,
+        },
+        GameCommand::DeleteFrontLineOrder {
+            issuing_faction: side,
+            order_id: ai.source.unwrap(),
+        },
+    ] {
+        for actor in [human, ai.country] {
+            assert!(!game.command_belongs_to_country(actor, &command));
+            assert!(game.apply_country_command(actor, &command).is_err());
+        }
+        for faction in [side, ai.faction] {
+            assert!(!game.command_belongs_to_faction(faction, &command));
+            assert!(game.apply_faction_command(faction, &command).is_err());
+        }
+        assert_eq!(
+            game.apply_command(&command),
+            CommandResult::HierarchyRejected(
+                crate::CommandHierarchyRejection::CountryAuthorityRequired
+            )
+        );
+        assert!(game == before, "{command:?}");
+    }
+    let manual = GameCommand::ReplaceMovementPlan {
+        unit_id: player,
+        destination: MicroHexCoord::new(-4, -1),
+    };
+    assert!(game.apply_opponent_command(human, &manual).is_err());
+    assert!(game.apply_opponent_command(ai.country, &manual).is_err());
+    assert!(game == before);
+    let mut by_faction = game.clone();
+    let mut unbound = game.clone();
+    let result = game.apply_country_command(human, &manual).unwrap();
+    assert!(matches!(result, CommandResult::MovementPlanReplaced { .. }));
+    assert_eq!(
+        by_faction.apply_faction_command(side, &manual),
+        Ok(result.clone())
+    );
+    assert_eq!(unbound.apply_command(&manual), result);
+    assert!(game == by_faction && game == unbound);
+}
+
+#[test]
+fn opponent_handover_retires_pending_resume_and_preserves_orders_on_replay() {
+    let (mut game, id) = paused();
+    stock_percent(&mut game, id, 100);
+    let mut stale = game.opponent().unwrap().clone();
+    let human = game
+        .unique_country_for_faction(stale.faction.opposite())
+        .unwrap();
+    let mut replay = game.clone();
+    for (actor, target) in [
+        (stale.country, stale.faction),
+        (CountryId::new(u32::MAX), stale.faction),
+        (human, stale.faction.opposite()),
+    ] {
+        assert!(game.take_over_opponent(actor, target).is_err());
+        assert!(game == replay);
+    }
+    game.take_over_opponent(human, stale.faction).unwrap();
+    let mut expected = replay.clone();
+    expected.opponent = None;
+    assert!(game == expected);
+    assert!(game.take_over_opponent(human, stale.faction).is_err());
+    let resume = GameCommand::SetOffensiveExecution {
+        issuing_faction: stale.faction,
+        plan_id: id,
+        action: Execution::Resume,
+    };
+    assert_eq!(
+        stale.submit(&mut game, Action::Resume, resume.clone()),
+        None
+    );
+    assert!(game == expected);
+    replay.take_over_opponent(human, stale.faction).unwrap();
+    for _ in 0..64 {
+        assert_eq!(
+            game.advance_one_tick_detailed(),
+            replay.advance_one_tick_detailed()
+        );
+    }
+    assert!(game == replay);
+    assert!(game.opponent().is_none());
+    assert_eq!(
+        game.offensive_plan(id).unwrap().execution.phase,
+        Phase::Paused
+    );
+    assert_eq!(
+        game.apply_country_command(stale.country, &resume),
+        Ok(CommandResult::OffensivePlan(PlanResult::ExecutionChanged(
+            id
+        )))
+    );
+    assert_eq!(
+        game.offensive_plan(id).unwrap().execution.phase,
+        Phase::Active
+    );
+}
+
+#[test]
+fn opponent_leaves_human_assistance_subject_to_review_and_manual_pause() {
+    // Give the existing three independent demonstration sectors room.
+    let map = generate_synthetic_map(SyntheticMapConfig::new(20)).unwrap();
+    let rivers = RiverCrossings::test_environment(&map, &[]);
+    let mut game = build_northern_italy_free_play(map, rivers).unwrap();
+    let side = FactionId::SideA;
+    let actor = game.unique_country_for_faction(side).unwrap();
+    game.enable_free_play_opponent(side).unwrap();
+    let demo = crate::prepare_intelligence_demo(&mut game).unwrap();
+    let formation = demo.assisted;
+    let plan_id = demo.assisted_plan;
+    assert_eq!(
+        game.commander_policy(formation),
+        crate::CommanderPolicy::default()
+    );
+    game.apply_country_command(
+        actor,
+        &GameCommand::SetCommanderPolicy {
+            issuing_faction: side,
+            formation,
+            policy: crate::CommanderPolicy::assisted(),
+        },
+    )
+    .unwrap();
+    game.advance_one_tick();
+    let proposal = game.commander_decision(formation).unwrap();
+    assert!(proposal.can_approve());
+    let decision = proposal.id;
+    assert_eq!(
+        game.offensive_plan(plan_id).unwrap().execution.phase,
+        Phase::Active
+    );
+    assert_eq!(game.intelligence_diagnostics().submissions, 0);
+    assert_eq!(
+        game.apply_country_command(
+            actor,
+            &GameCommand::SetOffensiveExecution {
+                issuing_faction: side,
+                plan_id,
+                action: Execution::Pause,
+            }
+        ),
+        Ok(CommandResult::OffensivePlan(PlanResult::ExecutionChanged(
+            plan_id
+        )))
+    );
+    let approval = GameCommand::ReviewCommanderDecision {
+        issuing_faction: side,
+        formation,
+        decision,
+        approve: true,
+    };
+    assert_eq!(
+        game.apply_country_command(actor, &approval),
+        Ok(CommandResult::Intelligence(
+            crate::IntelligenceResult::Rejected(crate::IntelligenceReason::Stale)
+        ))
+    );
+    game.advance_ticks(8);
+    assert_eq!(
+        game.offensive_plan(plan_id).unwrap().execution.phase,
+        Phase::Paused
+    );
+    assert_eq!(game.intelligence_diagnostics().submissions, 0);
 }

@@ -1846,6 +1846,15 @@ impl GameState {
     /// mutate presentation state. Issuing a movement order does not move the
     /// unit immediately; movement executes through [`Self::advance_one_tick`].
     pub fn apply_command(&mut self, command: &GameCommand) -> CommandResult {
+        // The legacy unbound entry point may never act for the scheduled
+        // opponent or partly admit a mixed selection from both countries.
+        if let Some(ai) = self.opponent()
+            && !self.command_belongs_to_faction(ai.faction.opposite(), command)
+        {
+            return CommandResult::HierarchyRejected(
+                crate::CommandHierarchyRejection::CountryAuthorityRequired,
+            );
+        }
         self.apply_command_for_actor(None, command)
     }
 

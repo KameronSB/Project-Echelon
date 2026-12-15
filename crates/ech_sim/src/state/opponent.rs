@@ -140,6 +140,28 @@ impl GameState {
         self.opponent.as_ref()
     }
 
+    /// Retire the sole scheduled country controller. The host checks local
+    /// pause and confirmation before requesting this transfer. Existing
+    /// orders, including an operation paused for recovery, remain in force.
+    pub fn take_over_opponent(
+        &mut self,
+        actor: CountryId,
+        target: FactionId,
+    ) -> Result<(), String> {
+        let Some(ai) = self.opponent() else {
+            return Err("No opponent controller is active".into());
+        };
+        if ai.faction != target
+            || self.unique_country_for_faction(target) != Some(ai.country)
+            || self.unique_country_for_faction(target.opposite()) != Some(actor)
+            || ai.country == actor
+        {
+            return Err("Only the current player can take over the opposing country".into());
+        }
+        self.opponent = None;
+        Ok(())
+    }
+
     pub(super) fn process_opponent(&mut self, changed: &mut Vec<UnitId>) {
         let now = self.clock.elapsed().value();
         // Keep the live grant installed during transactional command clones.
@@ -211,7 +233,7 @@ impl Opponent {
             action,
             OpponentAdmission::Rejected,
         ));
-        game.apply_country_command(self.country, &command).ok()
+        game.apply_opponent_command(self.country, &command).ok()
     }
 
     fn decision(

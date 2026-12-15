@@ -17,6 +17,13 @@ pub struct CountryCommandRejection {
     pub issuing_country: CountryId,
 }
 
+/// The controller is a host capability and never a field of GameCommand.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Controller {
+    Human,
+    Opponent,
+}
+
 impl GameCommand {
     /// These commands can spend national reserves or create a future claim
     /// for a physical HQ's staffing or supply. Explicit country sessions bind a host actor.
@@ -63,7 +70,26 @@ impl GameState {
         actor: CountryId,
         command: &GameCommand,
     ) -> Result<CommandResult, CountryCommandRejection> {
-        if !self.command_belongs_to_country(actor, command) {
+        self.dispatch_country_command(Controller::Human, actor, command)
+    }
+
+    /// Only the national scheduler may use the opponent's live grant. All
+    /// national, ownership and order checks below are shared with the host.
+    pub(crate) fn apply_opponent_command(
+        &mut self,
+        actor: CountryId,
+        command: &GameCommand,
+    ) -> Result<CommandResult, CountryCommandRejection> {
+        self.dispatch_country_command(Controller::Opponent, actor, command)
+    }
+
+    fn dispatch_country_command(
+        &mut self,
+        controller: Controller,
+        actor: CountryId,
+        command: &GameCommand,
+    ) -> Result<CommandResult, CountryCommandRejection> {
+        if !self.authorises_country_command(controller, actor, command) {
             return Err(CountryCommandRejection {
                 issuing_country: actor,
             });
@@ -73,9 +99,22 @@ impl GameState {
 
     #[must_use]
     pub fn command_belongs_to_country(&self, actor: CountryId, command: &GameCommand) -> bool {
+        self.authorises_country_command(Controller::Human, actor, command)
+    }
+
+    fn authorises_country_command(
+        &self,
+        controller: Controller,
+        actor: CountryId,
+        command: &GameCommand,
+    ) -> bool {
         let Some(country) = self.country(actor) else {
             return false;
         };
+        let granted = self.opponent().is_some_and(|ai| ai.country == actor);
+        if granted != (controller == Controller::Opponent) {
+            return false;
+        }
         if let Some(side) = command.personnel_side() {
             return side == country.faction
                 && match command {
@@ -166,10 +205,14 @@ impl GameState {
         } = command
         {
             return country.faction == *issuing_faction
+                && (self.opponent().is_none()
+                    || subordinate_formations
+                        .iter()
+                        .all(|&id| self.command_formation_country(id) == Some(actor)))
                 && self.command_headquarters_owner(*issuing_faction, subordinate_formations)
                     == Some(actor);
         }
-        self.command_belongs_to_faction(country.faction, command)
+        self.faction_owns_command(country.faction, command)
     }
 
     /// Applies a command from a known faction, then uses the normal admission
@@ -184,13 +227,24 @@ impl GameState {
                 issuing_faction: faction,
             });
         }
-        Ok(self.apply_command(command))
+        Ok(self.apply_command_for_actor(None, command))
     }
 
     /// Read-only actor check. Detailed target validation remains in admission.
     #[must_use]
     pub fn command_belongs_to_faction(&self, faction: FactionId, command: &GameCommand) -> bool {
+        self.opponent().is_none_or(|ai| ai.faction != faction)
+            && self.faction_owns_command(faction, command)
+    }
+
+    fn faction_owns_command(&self, faction: FactionId, command: &GameCommand) -> bool {
         if self.countries.explicit && command.requires_country_authority() {
+            return false;
+        }
+        // The issuing side alone cannot identify the controller of an Army
+        // plan or nested preview. Check the live targets before dispatching a
+        // transaction. Legacy sessions retain their ordinary typed rejections.
+        if self.opponent().is_some() && !self.owns_operation_targets(faction, command) {
             return false;
         }
         use GameCommand::*;
@@ -326,6 +380,110 @@ impl GameState {
             | DeleteFrontLineOrder {
                 issuing_faction, ..
             } => *issuing_faction == faction,
+        }
+    }
+
+    fn owns_operation_targets(&self, faction: FactionId, command: &GameCommand) -> bool {
+        use GameCommand::*;
+        let formation = |id| {
+            self.oob()
+                .formation(id)
+                .is_some_and(|f| f.faction() == faction)
+        };
+        let unit = |id| self.unit(id).is_some_and(|u| u.faction() == faction);
+        let line = |id| {
+            self.front_line_order(id)
+                .is_some_and(|l| l.owning_faction() == faction)
+        };
+        let operation = |id| {
+            self.offensive_plan(id)
+                .is_some_and(|p| p.faction == faction)
+        };
+        let relocation = |id| {
+            self.relocation_plan(id)
+                .is_some_and(|p| p.preview.request.issuing_faction == faction)
+        };
+        match command {
+            CreateFrontLineOrder {
+                commanding_formation,
+                ..
+            }
+            | CreateDefensiveFrontLineOrder {
+                commanding_formation,
+                ..
+            } => formation(*commanding_formation),
+            SetReserveFormation {
+                owner,
+                formation: child,
+                ..
+            }
+            | CommitReserveFormation {
+                owner,
+                formation: child,
+                ..
+            } => formation(*owner) && formation(*child),
+            SetCorpsObjective { corps, .. } => formation(*corps),
+            SetFrontLineParticipation {
+                order_id,
+                formation: child,
+                ..
+            } => line(*order_id) && formation(*child),
+            DeleteFrontLineOrder { order_id, .. } | ReplaceFrontLineGeometry { order_id, .. } => {
+                line(*order_id)
+            }
+            CreateFallbackLine { source, owner, .. } => line(*source) && formation(*owner),
+            EditFallbackLine { plan_id, .. }
+            | SetFallbackExecution { plan_id, .. }
+            | SupersedeFallbackLine { plan_id, .. } => self
+                .fallback_plan(*plan_id)
+                .is_some_and(|p| p.faction == faction),
+            CreateOffensivePlan { source, .. }
+            | ReconsiderArmyResponsibility { source, .. }
+            | SetDefensiveIntent { source, .. }
+            | ClearFrontLineObjective { source, .. } => line(*source),
+            SetOffensiveExecution { plan_id, .. }
+            | SetOffensiveEnemyHandling { plan_id, .. }
+            | SetOffensiveReservePolicy { plan_id, .. }
+            | SetOffensiveExploitationPolicy { plan_id, .. }
+            | SetOffensivePosture { plan_id, .. }
+            | EditOffensivePlan { plan_id, .. }
+            | DeleteOffensivePlan { plan_id, .. } => operation(*plan_id),
+            CancelFormationRelocation { plan_id, .. } => relocation(*plan_id),
+            RepositionFormation { preview } => {
+                formation(preview.request.formation)
+                    && preview.participants.iter().all(|p| unit(p.unit_id))
+            }
+            SetFrontLineObjective { preview } => {
+                line(preview.request.source)
+                    && line(preview.execution_source)
+                    && preview
+                        .request
+                        .offensive_handoff
+                        .is_none_or(|(id, _)| operation(id))
+                    && preview
+                        .request
+                        .relocation_handoffs
+                        .iter()
+                        .copied()
+                        .all(relocation)
+                    && preview.participants.iter().copied().all(unit)
+            }
+            ApplyBattleGroup {
+                preview,
+                approved_handoffs,
+            } => {
+                formation(preview.host)
+                    && preview.affected_units.iter().copied().all(unit)
+                    && approved_handoffs.iter().all(|handoff| match *handoff {
+                        crate::BattleGroupHandoff::FrontLine(id) => line(id),
+                        crate::BattleGroupHandoff::Relocation(id) => relocation(id),
+                        crate::BattleGroupHandoff::ReserveFormation {
+                            owner,
+                            formation: child,
+                        } => formation(owner) && formation(child),
+                    })
+            }
+            _ => true,
         }
     }
 }
