@@ -18,7 +18,9 @@ use crate::{
 #[path = "toolbar_icons.rs"]
 mod icons;
 mod room;
-pub(crate) use room::{open_offensive, open_reserves, phase_label, reserve_command, room_size};
+pub(crate) use room::{
+    open_offensive, open_plan, open_reserves, phase_label, reserve_command, room_size,
+};
 
 const COMPACT_TOOLBAR_WIDTH: f32 = 500.0;
 const SELECTION_TOOLBAR_HEIGHT: f32 = 180.0;

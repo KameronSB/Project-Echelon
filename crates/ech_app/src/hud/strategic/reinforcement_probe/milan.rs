@@ -251,19 +251,6 @@ pub(super) fn review(world: &mut World, step: u8, name: &str) -> bool {
         name,
         "milan" | "continued" | "stalled" | "reduction" | "relief" | "rejoin" | "merged"
     );
-    let show = |world: &mut World, slot| {
-        let key = format!("Focus responsibility {slot}");
-        let button = world
-            .query::<(Entity, &Name)>()
-            .iter(world)
-            .find_map(|(e, n)| (n.as_str() == key).then_some(e))
-            .expect("responsibility control");
-        if !reveal(world, button, HudPanel::Inspector) {
-            return false;
-        }
-        click(world, button, MouseButton::Left, false);
-        true
-    };
     assert!(world.resource::<crate::clock::ClockControl>().is_paused());
     match step {
         0 => {
@@ -319,17 +306,199 @@ pub(super) fn review(world: &mut World, step: u8, name: &str) -> bool {
             }
             capture_frame(world, name);
         }
-        3 if name == "milan" => return show(world, 1),
+        3 if name == "milan" => return inspector_control(world, "Focus responsibility 1"),
         4 if name == "milan" => capture_frame(world, "milan-pocket"),
-        5 if name == "milan" => return show(world, 2),
+        5 if name == "milan" => return inspector_control(world, "Focus responsibility 2"),
         6 if name == "milan" => capture_frame(world, "milan-corps"),
-        7 if name == "milan" => return show(world, 2),
-        _ => {
-            assert_eq!(world.resource::<Run>().digest, digest(world));
-            assert!(world.resource::<CommandQueue>().is_empty());
-            eprintln!("Project Echelon {name} review PASS {}", digest(world));
+        7 if name == "milan" => return inspector_control(world, "Focus responsibility 2"),
+        3 if name == "continued" => return inspector_control(world, "Next sectors"),
+        4 if name == "continued" => return inspector_control(world, "Focus responsibility 1"),
+        5 if name == "continued" => {
+            let plan = plan(game(world));
+            let corps = game(world)
+                .army_delegation(plan.source)
+                .unwrap()
+                .scope_order[1];
+            let inspector = world.resource::<crate::operational_ui::InspectorState>();
+            assert_eq!(
+                inspector.responsibility_highlight(world.resource(), plan.owner),
+                Some(crate::operational_ui::dossier::Target::Corps(corps)),
+            );
+            world.resource_mut::<Run>().destination = Some(corps);
+            capture_frame(world, "continued-responsibility-page-two");
+        }
+        6 if name == "continued" => return inspector_control(world, "Inspect responsibility 1"),
+        7 if name == "continued" => {
+            assert_selection(world, &[world.resource::<Run>().destination.unwrap()]);
+            assert_eq!(visible_page(world), Some(Page::Operations));
+            capture_frame(world, "continued-inspected-corps");
+        }
+        8.. if name == "milan"
+            && std::env::var("ECH_MILAN_TRANSFER_REVIEW").as_deref() == Ok("1") =>
+        {
+            return transfer_review(world, step);
+        }
+        _ => finish_review(world, name),
+    }
+    true
+}
+
+fn inspector_control(world: &mut World, name: &str) -> bool {
+    let button = world
+        .query::<(Entity, &Name)>()
+        .iter(world)
+        .find_map(|(e, n)| (n.as_str() == name).then_some(e))
+        .expect("named inspector control");
+    if !reveal(world, button, HudPanel::Inspector) {
+        return false;
+    }
+    click(world, button, MouseButton::Left, false);
+    true
+}
+
+fn finish_review(world: &mut World, name: &str) {
+    assert_eq!(world.resource::<Run>().digest, digest(world));
+    assert!(world.resource::<CommandQueue>().is_empty());
+    eprintln!("Project Echelon {name} review PASS {}", digest(world));
+    world.write_message(AppExit::Success);
+}
+
+fn transfer_review(world: &mut World, step: u8) -> bool {
+    use crate::command_tray;
+    let division = case::roots(FactionId::SideA)[4];
+    let state = game(world);
+    let master = plan(state);
+    let army = master.owner;
+    let corps = state.army_delegation(master.source).unwrap().scope_order[0];
+    if step < 20 {
+        assert_eq!(world.resource::<Run>().digest, digest(world));
+        assert!(world.resource::<CommandQueue>().is_empty());
+    }
+    match step {
+        8 | 14 => {
+            if step == 8 {
+                assert_eq!(
+                    state.operational_progress(master.id).unwrap().participants,
+                    25
+                );
+                assert!(
+                    state
+                        .oob()
+                        .effective_parent(division, state.clock().elapsed())
+                        .is_none()
+                );
+                world.resource_mut::<Run>().before = Some(state.clone());
+            }
+            open_roster(world);
+        }
+        9 | 15 => {
+            let Some(point) = command_tray::probe_row(world, division) else {
+                let next = command_tray::probe_next(world).expect("independent Division page");
+                click_tray(world, next, false);
+                return false;
+            };
+            click_tray(world, point, false);
+        }
+        10 | 16 => {
+            assert_selection(world, &[division]);
+            let card = command_cards::card_entity(world, army).expect("Army portrait");
+            click(world, card, MouseButton::Right, false);
+        }
+        11 | 17 => {
+            let entry = personnel_ui::destination_row_entity(world, corps)
+                .expect("eligible Corps in chooser");
+            if !reveal(world, entry, HudPanel::Assignment) {
+                return false;
+            }
+            capture_frame(world, "milan-transfer-destinations");
+            click(world, entry, MouseButton::Left, false);
+        }
+        12 => {
+            let Some(confirm) = rendered_button(world, "Confirm") else {
+                return scroll_confirm(world);
+            };
+            assert!(rendered_entity(world, confirm));
+            capture_frame(world, "milan-transfer-review");
+            world.resource_mut::<Run>().escape = true;
+        }
+        13 => {
+            assert!(rendered_button(world, "Confirm").is_none());
+            capture_frame(world, "milan-transfer-cancelled");
+        }
+        18 => assert_selection(world, &[division]),
+        19 => {
+            let Some(confirm) = rendered_button(world, "Confirm") else {
+                return scroll_confirm(world);
+            };
+            click(world, confirm, MouseButton::Left, false);
+        }
+        21.. => {
+            // Allow the asynchronous renderer to deliver the confirmation.
+            if !world
+                .resource::<Run>()
+                .path
+                .join("milan-transfer-confirmed.ppm")
+                .is_file()
+            {
+                return false;
+            }
             world.write_message(AppExit::Success);
+        }
+        _ => {
+            let before = world.resource::<Run>().before.as_ref().unwrap();
+            assert_eq!(master, plan(before));
+            assert_eq!(state.clock(), before.clock());
+            let attached = state
+                .oob()
+                .effective_parent(division, state.clock().elapsed());
+            assert_eq!(attached.map(|parent| parent.id()), Some(corps));
+            assert_eq!(
+                state
+                    .oob()
+                    .administrative_parent(division)
+                    .map(|parent| parent.id()),
+                before
+                    .oob()
+                    .administrative_parent(division)
+                    .map(|parent| parent.id())
+            );
+            for unit in before.effective_operational_manoeuvre_battalion_ids(division) {
+                assert_eq!(before.unit(unit), state.unit(unit));
+            }
+            assert_eq!(
+                state.execution_plans(master),
+                before.execution_plans(plan(before))
+            );
+            assert_eq!(case::battalions(state, army), 34);
+            assert_eq!(
+                state.operational_progress(master.id).unwrap().participants,
+                25
+            );
+            assert!(world.resource::<CommandQueue>().is_empty());
+            state.validate_combat_indexes().unwrap();
+            capture_frame(world, "milan-transfer-confirmed");
+            eprintln!(
+                "Project Echelon Milan transfer PASS. Cancel preserved the digest; confirmed membership added nine Battalions without changing the 25 admitted participants."
+            );
         }
     }
     true
+}
+
+fn scroll_confirm(world: &mut World) -> bool {
+    let confirm = world
+        .query::<(&Text, &ChildOf)>()
+        .iter(world)
+        .find_map(|(text, node)| {
+            let button = node.parent();
+            (text.as_str() == "Confirm"
+                && world.get::<UiButtonEnabled>(button).is_some_and(|b| b.0)
+                && world
+                    .get::<Node>(button)
+                    .is_some_and(|n| n.display != Display::None))
+            .then_some(button)
+        })
+        .expect("enabled transfer confirmation");
+    reveal(world, confirm, HudPanel::Assignment);
+    false
 }

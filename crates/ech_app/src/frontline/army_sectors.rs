@@ -520,6 +520,10 @@ pub(super) fn update(
         && let Some(spans) = component_spans(entry)
     {
         let scopes = state.frontage_responsibilities(line.id());
+        // The passive label budget must not limit a paged selection.
+        if let Some(accent) = component_accent(&spans, stamp.highlight) {
+            geometry.push((u64::MAX - 6, accent, Color::WHITE, false));
+        }
         for scope in scopes
             .iter()
             .filter(|s| s.kind != ech_sim::FrontageRole::Primary)
@@ -535,9 +539,6 @@ pub(super) fn update(
                 Color::srgb(0.81, 0.77, 1.)
             };
             labels.push((component_name(scope.kind).into(), anchor, tint, rear));
-            if stamp.highlight == Some(Target::Component(piece.id)) {
-                geometry.push((u64::MAX - 6, highlight_rail(span), Color::WHITE, false));
-            }
         }
     }
     let mut lower: [Vec<FrontLineWorldEdge>; 2] = std::array::from_fn(|_| Vec::new());
@@ -994,6 +995,17 @@ fn primary_segments(entry: &CachedEffectiveFrontLine) -> Option<&[FrontLineWorld
 }
 
 /// Keep the narrower faction, coverage and component strokes readable above it.
+fn component_accent(
+    spans: &[(&ech_sim::FrontComponent, &[FrontLineWorldEdge])],
+    target: Option<Target>,
+) -> Option<GeneratedGeometry> {
+    let Target::Component(id) = target? else {
+        return None;
+    };
+    let (_, span) = spans.iter().find(|(component, _)| component.id == id)?;
+    Some(highlight_rail(span))
+}
+
 fn highlight_rail(segments: &[FrontLineWorldEdge]) -> GeneratedGeometry {
     front_line_world_rail_geometry(segments, 0.43, SELECTED_OUTLINE_CLEARANCE - 0.006, false)
 }
@@ -1480,6 +1492,26 @@ mod tests {
             highlight_rail(parts[1].1),
             GeneratedGeometry::NonEmpty(_)
         ));
+        // Split the presentation copy further to reach a third secondary.
+        let components = &mut entry.topology.as_mut().unwrap().components;
+        for id in [1000, 1001] {
+            let mut next = components.last().unwrap().clone();
+            next.id = ech_sim::FrontComponentId::new(id);
+            next.edges = components.last_mut().unwrap().edges.split_off(1);
+            components.push(next);
+        }
+        let parts = component_spans(&entry).unwrap();
+        assert!(matches!(
+            component_accent(&parts, Some(Target::Component(parts[3].0.id))),
+            Some(GeneratedGeometry::NonEmpty(_))
+        ));
+        assert!(
+            component_accent(
+                &parts,
+                Some(Target::Component(ech_sim::FrontComponentId::new(1002)))
+            )
+            .is_none()
+        );
         entry.world_edges.as_mut().unwrap().pop();
         assert!(component_spans(&entry).is_none());
         assert!(primary_segments(&entry).is_none());

@@ -10,7 +10,7 @@ use crate::{
 mod intelligence;
 mod model;
 mod responsibility;
-use responsibility::{Focus, FocusButton};
+use responsibility::{Focus, FocusButton, InspectCorps};
 pub(crate) use responsibility::{Target, component_name, priority};
 #[cfg(test)]
 mod tests;
@@ -110,6 +110,7 @@ pub(super) struct Navigation {
     actor: Option<ech_sim::CountryId>,
     detail: intelligence::Detail,
     highlight: Option<Focus>,
+    responsibility_page: usize,
 }
 
 #[cfg(debug_assertions)]
@@ -227,6 +228,7 @@ pub(super) fn prepare(
             join_front,
             detail: default(),
             highlight: None,
+            responsibility_page: 0,
             page: if delegated_front.is_some() {
                 Page::Operations
             } else {
@@ -246,6 +248,64 @@ pub(super) struct Front;
 
 #[derive(Component, Default)]
 pub(super) struct HandoffButton(Option<crate::personnel_ui::InspectorHandoff>);
+
+#[derive(Component, Default)]
+pub(super) struct ResponsibilityPage(Option<usize>);
+
+#[derive(Clone, Copy)]
+enum OperationLink {
+    Plan(ech_sim::FrontLineOrderId),
+    Reserves(ech_sim::FrontLineOrderId),
+    Battle(ech_sim::CombatId),
+}
+
+#[derive(Component, Default)]
+pub(super) struct OperationLinkButton(Option<OperationLink>);
+
+impl OperationLink {
+    fn open(self, world: &mut World, owner: FormationId) {
+        let game = world.resource::<SimulationResource>().state();
+        let Some(line) = game.front_line_order_for_formation(owner) else {
+            return;
+        };
+        let source = line.id();
+        match self {
+            Self::Plan(expected)
+                if source == expected && game.offensive_plan_for_source(source).is_some() =>
+            {
+                crate::toolbar::open_plan(world, owner);
+            }
+            Self::Reserves(expected) if source == expected => {
+                crate::toolbar::open_reserves(world);
+            }
+            Self::Battle(id) if model::battles(game, source).contains(&id) => {
+                world
+                    .resource_mut::<crate::combat::CombatPanelState>()
+                    .select(id);
+                world
+                    .resource_mut::<HudLayout>()
+                    .open_details(crate::hud::HudDetails::Battle);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn inspect_corps(world: &mut World, corps: FormationId, actor: Option<ech_sim::CountryId>) {
+    crate::personnel_ui::inspect(world, corps);
+    world.resource_mut::<InspectorState>().dossier = Navigation {
+        subject: Some(Subject::Formation(corps)),
+        page: Page::Operations,
+        actor,
+        ..default()
+    };
+    for mut scroll in world
+        .query_filtered::<&mut ScrollPosition, With<InspectorViewport>>()
+        .iter_mut(world)
+    {
+        scroll.y = 0.;
+    }
+}
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn input(
@@ -267,6 +327,9 @@ pub(super) fn input(
             Option<&HandoffButton>,
             Option<&intelligence::Binding>,
             Option<&FocusButton>,
+            Option<&InspectCorps>,
+            Option<&ResponsibilityPage>,
+            Option<&OperationLinkButton>,
         ),
         Changed<Interaction>,
     >,
@@ -284,20 +347,37 @@ pub(super) fn input(
     if inspector.dossier.actor != simulation.strategic_country() {
         return;
     }
-    for (interaction, enabled, page, primary, handoff, binding, map) in &buttons {
+    for (interaction, enabled, page, primary, handoff, binding, map, corps, paging, link) in
+        &buttons
+    {
         if *interaction != Interaction::Pressed || !enabled.0 {
             continue;
         }
-        if let Some(button) = map {
-            if let (Some(focus), Subject::Formation(owner)) = (button.0, subject)
+        if map.is_some() || corps.is_some() || paging.is_some() || link.is_some() {
+            if let Subject::Formation(owner) = subject
                 && inspector.dossier.page == Page::Operations
                 && inspector.focus == InspectorFocus::Formation
                 && formations.selected() == Some(owner)
                 && formations.iter().len() == 1
-                && focus.current(&simulation, owner)
+                && subject.owned(&simulation)
             {
-                let active = &mut inspector.dossier.highlight;
-                *active = (*active != Some(focus)).then_some(focus);
+                if let Some(focus) = map.and_then(|button| button.0)
+                    && focus.current(&simulation, owner)
+                {
+                    let active = &mut inspector.dossier.highlight;
+                    *active = (*active != Some(focus)).then_some(focus);
+                } else if let Some(button) = corps.and_then(|button| button.0)
+                    && button.current(&simulation, owner)
+                {
+                    let actor = simulation.strategic_country();
+                    commands
+                        .queue(move |world: &mut World| inspect_corps(world, button.corps, actor));
+                } else if let Some(page) = paging.and_then(|button| button.0) {
+                    inspector.dossier.responsibility_page = page;
+                    inspector.dossier.highlight = None;
+                } else if let Some(link) = link.and_then(|button| button.0) {
+                    commands.queue(move |world: &mut World| link.open(world, owner));
+                }
             }
             break;
         } else if let Some(binding) = binding {
@@ -319,6 +399,7 @@ pub(super) fn input(
         } else if let Some(page) = page.filter(|p| p.available(subject, &simulation)) {
             inspector.dossier.page = *page;
             inspector.dossier.highlight = None;
+            inspector.dossier.responsibility_page = 0;
             inspector.dossier.detail = default();
             if let Ok(mut scroll) = viewport.single_mut() {
                 scroll.0.y = 0.;
@@ -389,8 +470,18 @@ pub(super) enum Element {
     Tab(Page),
     TabLabel(Page),
     Intelligence(intelligence::Part),
+    ResponsibilityNavigation,
+    ResponsibilityRange,
+    ResponsibilityPage(bool),
+    Responsibility(usize),
+    ResponsibilityName(usize),
+    ResponsibilityDetail(usize),
     Focus(usize),
     FocusLabel(usize),
+    InspectCorps(usize),
+    OperationLinks,
+    OperationLink(usize),
+    OperationLinkLabel(usize),
     Primary,
     Action,
     Row(usize),
@@ -568,26 +659,123 @@ pub(super) fn spawn(viewport: &mut ChildSpawnerCommands, theme: &OperationalUiTh
                 TextColor(theme.accent),
             ));
             intelligence::spawn(body, theme);
-            for slot in 0..responsibility::FOCUS_LIMIT {
+            body.spawn((
+                Element::OperationLinks,
+                Node {
+                    column_gap: px(4.),
+                    flex_shrink: 0.,
+                    ..default()
+                },
+            ))
+            .with_children(|row| {
+                for slot in 0..3 {
+                    row.spawn((
+                        Element::OperationLink(slot),
+                        OperationLinkButton::default(),
+                        Button,
+                        UiButtonEnabled(false),
+                        button(),
+                        BackgroundColor(theme.button_normal),
+                    ))
+                    .with_children(|b| {
+                        text(b, Element::OperationLinkLabel(slot), 12., 570, theme.text)
+                    });
+                }
+            });
+            body.spawn((
+                Element::ResponsibilityNavigation,
+                Node {
+                    column_gap: px(4.),
+                    align_items: AlignItems::Center,
+                    flex_shrink: 0.,
+                    ..default()
+                },
+            ))
+            .with_children(|row| {
+                for (forward, label) in [(false, "Previous sectors"), (true, "Next sectors")] {
+                    row.spawn((
+                        Name::new(label),
+                        Element::ResponsibilityPage(forward),
+                        ResponsibilityPage::default(),
+                        Button,
+                        UiButtonEnabled(false),
+                        button(),
+                        BackgroundColor(theme.button_normal),
+                    ))
+                    .with_child((
+                        Text::new(label),
+                        widgets::label(12., 570),
+                        TextColor(theme.text),
+                    ));
+                }
+                text(row, Element::ResponsibilityRange, 12., 570, theme.secondary);
+            });
+            for slot in 0..responsibility::PAGE_SIZE {
                 body.spawn((
-                    Name::new(format!("Focus responsibility {}", slot + 1)),
-                    Element::Focus(slot),
-                    FocusButton::default(),
-                    Button,
-                    UiButtonEnabled(false),
+                    Element::Responsibility(slot),
                     Node {
-                        display: Display::None,
-                        padding: UiRect::axes(px(8.), px(6.)),
-                        justify_content: JustifyContent::FlexStart,
-                        flex_basis: Val::Auto,
-                        flex_grow: 0.,
-                        flex_shrink: 0.,
-                        ..button()
+                        padding: UiRect::axes(px(7.), px(5.)),
+                        row_gap: px(3.),
+                        ..column()
                     },
-                    BorderColor::all(Color::NONE),
-                    BackgroundColor(theme.button_normal),
+                    BackgroundColor(if slot % 2 == 0 {
+                        theme.row_alternate
+                    } else {
+                        theme.panel_background
+                    }),
                 ))
-                .with_children(|row| text(row, Element::FocusLabel(slot), 13., 560, theme.text));
+                .with_children(|row| {
+                    text(
+                        row,
+                        Element::ResponsibilityName(slot),
+                        13.,
+                        620,
+                        theme.accent,
+                    );
+                    text(
+                        row,
+                        Element::ResponsibilityDetail(slot),
+                        12.,
+                        520,
+                        theme.text,
+                    );
+                    row.spawn(Node {
+                        column_gap: px(4.),
+                        flex_shrink: 0.,
+                        ..default()
+                    })
+                    .with_children(|actions| {
+                        actions
+                            .spawn((
+                                Name::new(format!("Focus responsibility {}", slot + 1)),
+                                Element::Focus(slot),
+                                FocusButton::default(),
+                                Button,
+                                UiButtonEnabled(false),
+                                button(),
+                                BorderColor::all(Color::NONE),
+                                BackgroundColor(theme.button_normal),
+                            ))
+                            .with_children(|b| {
+                                text(b, Element::FocusLabel(slot), 12., 580, theme.text)
+                            });
+                        actions
+                            .spawn((
+                                Name::new(format!("Inspect responsibility {}", slot + 1)),
+                                Element::InspectCorps(slot),
+                                InspectCorps::default(),
+                                Button,
+                                UiButtonEnabled(false),
+                                button(),
+                                BackgroundColor(theme.button_normal),
+                            ))
+                            .with_child((
+                                Text::new("Inspect Corps"),
+                                widgets::label(12., 570),
+                                TextColor(theme.text),
+                            ));
+                    });
+                });
             }
             body.spawn((
                 Element::Primary,
@@ -654,6 +842,7 @@ pub(super) fn spawn(viewport: &mut ChildSpawnerCommands, theme: &OperationalUiTh
 #[derive(Default)]
 pub(super) struct Retained {
     stamp: Option<(Navigation, u64, bool, bool, Option<UnitId>, Entity)>,
+    display: (Option<Focus>, usize),
     handoff: Option<crate::personnel_ui::InspectorHandoff>,
     sheet: Option<Sheet>,
     briefing: Option<intelligence::Briefing>,
@@ -683,6 +872,9 @@ pub(super) fn sync(
         Option<&mut intelligence::Binding>,
         Option<&mut HandoffButton>,
         Option<&mut FocusButton>,
+        Option<&mut InspectCorps>,
+        Option<&mut ResponsibilityPage>,
+        Option<&mut OperationLinkButton>,
     )>,
 ) {
     if !hud
@@ -708,18 +900,26 @@ pub(super) fn sync(
     let physical = selection
         .single_selected_unit()
         .filter(|_| formations.is_empty());
+    // Paging and highlighting change bindings, not the observed command.
     let next = (
-        nav,
+        Navigation {
+            highlight: None,
+            responsibility_page: 0,
+            ..nav
+        },
         cache.rebuild_count,
         front_action,
         single,
         physical,
         entity,
     );
-    let changed = retained.stamp != Some(next)
+    let rebuild = retained.stamp != Some(next)
         || simulation.is_changed()
         || (nav.page == Page::Intelligence && outcome.as_ref().is_some_and(|o| o.is_changed()));
-    if changed {
+    let display = (nav.highlight, nav.responsibility_page);
+    let changed = rebuild || retained.display != display;
+    retained.display = display;
+    if rebuild {
         retained.stamp = Some(next);
         retained.sheet = match nav.subject {
             Some(Subject::Formation(id)) => cache
@@ -769,6 +969,16 @@ pub(super) fn sync(
     };
     let briefing = retained.briefing.as_ref();
     let eligible = changed && single && Page::Intelligence.available(subject, &simulation);
+    let last = responsibility::last_page(sheet.responsibilities.len());
+    let page = nav.responsibility_page.min(last);
+    let visible_rows = responsibility::page(&sheet.responsibilities, page);
+    let page_target = |forward| {
+        if forward {
+            (page < last).then_some(page + 1)
+        } else {
+            page.checked_sub(1)
+        }
+    };
     for (
         _,
         field,
@@ -781,19 +991,23 @@ pub(super) fn sync(
         binding,
         handoff,
         map,
+        corps,
+        paging,
+        link,
     ) in &mut fields
     {
         let selected = match *field {
-            Element::Focus(slot) | Element::FocusLabel(slot) => sheet
-                .focus
+            Element::Focus(slot) | Element::FocusLabel(slot) => visible_rows
                 .get(slot)
-                .is_some_and(|(focus, _)| Some(*focus) == nav.highlight),
+                .and_then(|row| row.focus)
+                .is_some_and(|focus| Some(focus) == nav.highlight),
             Element::Tab(page) => page == nav.page,
             Element::Intelligence(part) => briefing.is_some_and(|view| view.selected(part)),
             _ => false,
         };
         let active = match *field {
             Element::Intelligence(part) => briefing.is_some_and(|view| view.enabled(part)),
+            Element::ResponsibilityPage(forward) => page_target(forward).is_some(),
             _ => true,
         };
         if let (Some(input), Some(mut color)) = (interaction, background) {
@@ -810,7 +1024,22 @@ pub(super) fn sync(
             button.0 = retained.handoff;
         }
         let shown = match *field {
-            Element::Focus(slot) => single && slot < sheet.focus.len(),
+            Element::OperationLinks => single && !sheet.links.is_empty(),
+            Element::OperationLink(slot) => single && slot < sheet.links.len(),
+            Element::ResponsibilityNavigation => last > 0,
+            Element::Responsibility(slot) => slot < visible_rows.len(),
+            Element::Focus(slot) => {
+                single
+                    && visible_rows
+                        .get(slot)
+                        .is_some_and(|row| row.focus.is_some())
+            }
+            Element::InspectCorps(slot) => {
+                single
+                    && visible_rows
+                        .get(slot)
+                        .is_some_and(|row| row.inspect.is_some())
+            }
             Element::Tab(Page::Intelligence) => eligible,
             Element::Tab(page) => page.available(subject, &simulation),
             Element::Intelligence(part) => briefing.is_some_and(|view| view.shown(part)),
@@ -836,11 +1065,26 @@ pub(super) fn sync(
             binding.bind(briefing.filter(|_| shown && active));
         }
         if let (Some(mut button), Element::Focus(slot)) = (map, *field) {
-            button.0 = sheet
-                .focus
+            button.0 = visible_rows
                 .get(slot)
                 .filter(|_| shown)
-                .map(|(focus, _)| *focus);
+                .and_then(|row| row.focus);
+        }
+        if let (Some(mut button), Element::InspectCorps(slot)) = (corps, *field) {
+            button.0 = visible_rows
+                .get(slot)
+                .filter(|_| shown)
+                .and_then(|row| row.inspect);
+        }
+        if let (Some(mut button), Element::ResponsibilityPage(forward)) = (paging, *field) {
+            button.0 = page_target(forward);
+        }
+        if let (Some(mut button), Element::OperationLink(slot)) = (link, *field) {
+            button.0 = sheet
+                .links
+                .get(slot)
+                .filter(|_| shown)
+                .map(|(link, _)| *link);
         }
         if let Some(mut border) = border
             && matches!(
@@ -870,13 +1114,27 @@ pub(super) fn sync(
         };
         let formatted;
         let label = match *field {
-            Element::FocusLabel(slot) => {
-                let Some((_, title)) = sheet.focus.get(slot) else {
-                    continue;
-                };
-                formatted = format!("{}   ·   {title}", if selected { "Clear" } else { "Show" });
+            Element::FocusLabel(_) => {
+                if selected {
+                    "Clear highlight"
+                } else {
+                    "Show on map"
+                }
+            }
+            Element::ResponsibilityName(slot) => {
+                visible_rows.get(slot).map_or("", |row| row.name.as_str())
+            }
+            Element::ResponsibilityDetail(slot) => {
+                visible_rows.get(slot).map_or("", |row| row.detail.as_str())
+            }
+            Element::ResponsibilityRange => {
+                formatted = format!("Page {} / {}", page + 1, last + 1);
                 &formatted
             }
+            Element::OperationLinkLabel(slot) => sheet
+                .links
+                .get(slot)
+                .map_or("", |(_, label)| label.as_str()),
             Element::Intelligence(part) => {
                 formatted = briefing.map_or_else(String::new, |view| view.label(part));
                 &formatted

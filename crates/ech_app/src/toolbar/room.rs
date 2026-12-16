@@ -755,7 +755,7 @@ fn open(world: &mut World, reserves: bool) {
     }
 }
 
-fn open_plan(world: &mut World, id: FormationId) {
+pub(crate) fn open_plan(world: &mut World, id: FormationId) {
     let mut source = None;
     world.resource_scope(|world, mut tool: Mut<crate::offensive::OffensiveTool>| {
         let state = world.resource::<SimulationResource>().state();
