@@ -6,6 +6,7 @@
 *.echsave.*.tmp
 /artifacts/save-load-v1/
 .venv/
+.codex
 
 # Offline candidate work stays local; retain already tracked acquisition evidence.
 /map-generation/data/candidate-work/
