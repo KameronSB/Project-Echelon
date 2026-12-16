@@ -10,14 +10,15 @@ execution to the existing Corps plans. No formation inherits a permission
 from the country controller. The app renders retained decisions and can
 request an explicit paused takeover that retires the grant.
 
-V11 carries the grant and policy record only for an active opponent. Manual
-games and games after takeover keep V10. Older saves load with no national
+For games without V3 mission or recovery history, V11 carries the grant and
+policy record only for an active opponent. Manual Free Play and games after
+takeover then keep V10. Earlier formats load with no national
 controller. The progress inspector combines current child execution with a
 disposable observation window. National reviews maintain their own saved
 progress markers and never consult the display window.
 
 [Operational AI V2](operational-ai-v2-dynamic-frontlines.md) keeps the same
-envelopes. New controllers use policy 2. Policy 1 remains readable. Corps
+envelopes. Its controllers use policy 2. Policy 1 remains readable. Corps
 roles derive from the current admitted child plans. A follow-up needs fresh
 national approval through ordinary objective revision and execution. Local
 defence stores measured concentrations alongside contact and penetration
@@ -33,6 +34,41 @@ changes. Command cards read the existing display samples, which expire
 and have no authority. Operations pages are client-local and revalidate
 the selected command, projection generation and delegation revision.
 Developer openings use the Free Play host grant and ordinary game commands.
+
+### Independent frontage and local recovery
+
+[Operational AI V3](operational-ai-v3.md) selects policy 3 for new Free Play
+AI games. The original AI reviews still opt into policy 2. The host grant,
+country command checks and one-submission review limit apply to both.
+National review considers a bounded set of independent commands for containment
+and can propose an amendment to the existing Corps execution. Manual sandbox
+games receive no country controller.
+
+`ech_sim::GameState` owns independent missions. Their stable IDs bind a
+source, a non-primary component and generation, exact ordered edges, a command
+and an admitted roster. A closed hostile interior permits containment or
+explicit reduction. A validated detached open span permits holding only.
+Corps keep the proven primary and inherit secondary exclusions. An otherwise
+blocking open split needs independent cover for each unsupported span.
+Pending projections suspend work. A split can retain only a proven survivor.
+A secondary merger requires reassignment. Reconnection to the primary or
+verified clearance finishes the old duty. Release stops its own orders and
+combat participation. None of these transitions reparents formations.
+
+Recovery evidence is a read-only view of live execution and retained decisions.
+The selected stamp identifies one participant, origin, plan revision, contact
+or obstacle and topology generation. Admission rechecks duties, current
+coverage, supply and readiness before considering a route or attack. Friendly
+transit beside a lane cannot add objectives, secondary contacts or breach depth.
+Only an explicitly admitted contact retry can remove that contact's failure
+through recovery. Assisted proposals require approval. Delegated recovery
+requires both operation management and resume permission.
+
+V12 wraps the existing payload with optional national control, mission history,
+deadlines, failed contacts, recovery attempts and active transit restrictions.
+Canonical continuation includes those records whenever present. The Bevy
+inspector keeps paging, highlight and confirmation state local. Its reads
+cannot advance a review, search routes or grant authority.
 
 ## Free Play sustainability
 
