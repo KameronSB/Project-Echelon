@@ -7,6 +7,7 @@ use crate::{
     ui_button::{UiButton as Button, UiInteraction as Interaction},
     ui_theme::{OperationalUiTheme, UiButtonEnabled, widgets},
 };
+mod directives;
 mod intelligence;
 mod model;
 mod responsibility;
@@ -111,6 +112,7 @@ pub(super) struct Navigation {
     detail: intelligence::Detail,
     highlight: Option<Focus>,
     responsibility_page: usize,
+    directives: directives::Navigation,
 }
 
 #[cfg(debug_assertions)]
@@ -229,6 +231,7 @@ pub(super) fn prepare(
             detail: default(),
             highlight: None,
             responsibility_page: 0,
+            directives: default(),
             page: if delegated_front.is_some() {
                 Page::Operations
             } else {
@@ -252,11 +255,12 @@ pub(super) struct HandoffButton(Option<crate::personnel_ui::InspectorHandoff>);
 #[derive(Component, Default)]
 pub(super) struct ResponsibilityPage(Option<usize>);
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum OperationLink {
     Plan(ech_sim::FrontLineOrderId),
     Reserves(ech_sim::FrontLineOrderId),
     Battle(ech_sim::CombatId),
+    Directive(directives::Action),
 }
 
 #[derive(Component, Default)]
@@ -264,6 +268,10 @@ pub(super) struct OperationLinkButton(Option<OperationLink>);
 
 impl OperationLink {
     fn open(self, world: &mut World, owner: FormationId) {
+        if let Self::Directive(action) = self {
+            action.open(world, owner);
+            return;
+        }
         let game = world.resource::<SimulationResource>().state();
         let Some(line) = game.front_line_order_for_formation(owner) else {
             return;
@@ -375,7 +383,7 @@ pub(super) fn input(
                 } else if let Some(page) = paging.and_then(|button| button.0) {
                     inspector.dossier.responsibility_page = page;
                     inspector.dossier.highlight = None;
-                } else if let Some(link) = link.and_then(|button| button.0) {
+                } else if let Some(link) = link.and_then(|button| button.0.clone()) {
                     commands.queue(move |world: &mut World| link.open(world, owner));
                 }
             }
@@ -401,6 +409,7 @@ pub(super) fn input(
             inspector.dossier.highlight = None;
             inspector.dossier.responsibility_page = 0;
             inspector.dossier.detail = default();
+            inspector.dossier.directives = default();
             if let Ok(mut scroll) = viewport.single_mut() {
                 scroll.0.y = 0.;
             }
@@ -482,6 +491,12 @@ pub(super) enum Element {
     OperationLinks,
     OperationLink(usize),
     OperationLinkLabel(usize),
+    DirectivePanel,
+    DirectiveText,
+    Directive(usize),
+    DirectiveLabel(usize),
+    ReviewMission(usize),
+    ReviewMissionLabel(usize),
     Primary,
     Action,
     Row(usize),
@@ -682,6 +697,39 @@ pub(super) fn spawn(viewport: &mut ChildSpawnerCommands, theme: &OperationalUiTh
                     });
                 }
             });
+            body.spawn((Element::DirectivePanel, column()))
+                .with_children(|panel| {
+                    text(panel, Element::DirectiveText, 12., 570, theme.text);
+                    panel
+                        .spawn(Node {
+                            align_items: AlignItems::Center,
+                            flex_wrap: FlexWrap::Wrap,
+                            column_gap: px(4.),
+                            row_gap: px(4.),
+                            flex_shrink: 0.,
+                            ..default()
+                        })
+                        .with_children(|row| {
+                            for slot in 0..directives::CONTROLS {
+                                row.spawn((
+                                    Element::Directive(slot),
+                                    OperationLinkButton::default(),
+                                    Button,
+                                    UiButtonEnabled(false),
+                                    Node {
+                                        flex_basis: percent(48.),
+                                        flex_shrink: 0.,
+                                        padding: UiRect::axes(px(5.), px(3.)),
+                                        ..button()
+                                    },
+                                    BackgroundColor(theme.button_normal),
+                                ))
+                                .with_children(|b| {
+                                    text(b, Element::DirectiveLabel(slot), 12., 570, theme.text);
+                                });
+                            }
+                        });
+                });
             body.spawn((
                 Element::ResponsibilityNavigation,
                 Node {
@@ -741,6 +789,8 @@ pub(super) fn spawn(viewport: &mut ChildSpawnerCommands, theme: &OperationalUiTh
                     );
                     row.spawn(Node {
                         column_gap: px(4.),
+                        row_gap: px(4.),
+                        flex_wrap: FlexWrap::Wrap,
                         flex_shrink: 0.,
                         ..default()
                     })
@@ -774,6 +824,24 @@ pub(super) fn spawn(viewport: &mut ChildSpawnerCommands, theme: &OperationalUiTh
                                 widgets::label(12., 570),
                                 TextColor(theme.text),
                             ));
+                        actions
+                            .spawn((
+                                Element::ReviewMission(slot),
+                                OperationLinkButton::default(),
+                                Button,
+                                UiButtonEnabled(false),
+                                button(),
+                                BackgroundColor(theme.button_normal),
+                            ))
+                            .with_children(|button| {
+                                text(
+                                    button,
+                                    Element::ReviewMissionLabel(slot),
+                                    12.,
+                                    570,
+                                    theme.text,
+                                );
+                            });
                     });
                 });
             }
@@ -846,6 +914,7 @@ pub(super) struct Retained {
     handoff: Option<crate::personnel_ui::InspectorHandoff>,
     sheet: Option<Sheet>,
     briefing: Option<intelligence::Briefing>,
+    directives: Option<directives::View>,
 }
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
@@ -955,6 +1024,14 @@ pub(super) fn sync(
             }
             _ => None,
         };
+        retained.directives = match nav.subject {
+            Some(subject @ Subject::Formation(id))
+                if single && nav.page == Page::Operations && subject.owned(&simulation) =>
+            {
+                Some(directives::View::read(&simulation, id, nav.directives))
+            }
+            _ => None,
+        };
         let desired = if retained.sheet.is_some() {
             Display::Flex
         } else {
@@ -968,6 +1045,7 @@ pub(super) fn sync(
         return;
     };
     let briefing = retained.briefing.as_ref();
+    let directives = retained.directives.as_ref();
     let eligible = changed && single && Page::Intelligence.available(subject, &simulation);
     let last = responsibility::last_page(sheet.responsibilities.len());
     let page = nav.responsibility_page.min(last);
@@ -1005,6 +1083,21 @@ pub(super) fn sync(
             Element::Intelligence(part) => briefing.is_some_and(|view| view.selected(part)),
             _ => false,
         };
+        let mission_action = match *field {
+            Element::ReviewMission(slot) if changed => visible_rows.get(slot).and_then(|row| {
+                let next = if let Some(id) = row.assigned_mission {
+                    directives::Navigation::Mission(id)
+                } else {
+                    directives::Navigation::Assign {
+                        focus: row.focus?,
+                        candidate: 0,
+                        kind: row.mission?,
+                    }
+                };
+                Some(directives::Action::Navigate(next))
+            }),
+            _ => None,
+        };
         let active = match *field {
             Element::Intelligence(part) => briefing.is_some_and(|view| view.enabled(part)),
             Element::ResponsibilityPage(forward) => page_target(forward).is_some(),
@@ -1026,6 +1119,12 @@ pub(super) fn sync(
         let shown = match *field {
             Element::OperationLinks => single && !sheet.links.is_empty(),
             Element::OperationLink(slot) => single && slot < sheet.links.len(),
+            Element::DirectivePanel => directives.is_some_and(directives::View::visible),
+            Element::DirectiveText => directives.is_some_and(|view| !view.detail.is_empty()),
+            Element::Directive(slot) => {
+                directives.is_some_and(|view| view.controls.get(slot).is_some())
+            }
+            Element::ReviewMission(_) => single && mission_action.is_some(),
             Element::ResponsibilityNavigation => last > 0,
             Element::Responsibility(slot) => slot < visible_rows.len(),
             Element::Focus(slot) => {
@@ -1079,12 +1178,21 @@ pub(super) fn sync(
         if let (Some(mut button), Element::ResponsibilityPage(forward)) = (paging, *field) {
             button.0 = page_target(forward);
         }
-        if let (Some(mut button), Element::OperationLink(slot)) = (link, *field) {
-            button.0 = sheet
-                .links
-                .get(slot)
-                .filter(|_| shown)
-                .map(|(link, _)| *link);
+        if let Some(mut button) = link {
+            button.0 = if shown {
+                match *field {
+                    Element::OperationLink(slot) => {
+                        sheet.links.get(slot).map(|(link, _)| link.clone())
+                    }
+                    Element::Directive(slot) => directives
+                        .and_then(|view| view.controls.get(slot))
+                        .map(|(action, _)| OperationLink::Directive(action.clone())),
+                    Element::ReviewMission(_) => mission_action.map(OperationLink::Directive),
+                    _ => None,
+                }
+            } else {
+                None
+            };
         }
         if let Some(mut border) = border
             && matches!(
@@ -1121,6 +1229,16 @@ pub(super) fn sync(
                     "Show on map"
                 }
             }
+            Element::ReviewMissionLabel(slot) => {
+                if visible_rows
+                    .get(slot)
+                    .is_some_and(|row| row.assigned_mission.is_some())
+                {
+                    "Inspect assigned mission"
+                } else {
+                    "Review mission"
+                }
+            }
             Element::ResponsibilityName(slot) => {
                 visible_rows.get(slot).map_or("", |row| row.name.as_str())
             }
@@ -1131,6 +1249,10 @@ pub(super) fn sync(
                 formatted = format!("Page {} / {}", page + 1, last + 1);
                 &formatted
             }
+            Element::DirectiveText => directives.map_or("", |view| view.detail.as_str()),
+            Element::DirectiveLabel(slot) => directives
+                .and_then(|view| view.controls.get(slot))
+                .map_or("", |(_, label)| label.as_str()),
             Element::OperationLinkLabel(slot) => sheet
                 .links
                 .get(slot)

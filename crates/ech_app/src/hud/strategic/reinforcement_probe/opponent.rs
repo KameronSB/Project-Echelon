@@ -8,6 +8,7 @@ use std::time::Instant;
 #[derive(Resource, Default)]
 pub(super) struct Trace {
     reload: bool,
+    adaptive: bool,
     target: u64,
     settle: u8,
     contact: Option<u64>,
@@ -156,12 +157,25 @@ pub(super) fn advance(world: &mut World, step: u8) -> bool {
     let human = world.resource::<Run>().side;
     let opponent = human.opposite();
     let side_a = human == FactionId::SideA;
-    let contact = if side_a { 137 } else { 88 };
-    let save = format!("Opponent {opponent} {}", std::process::id());
     let state = game(world);
+    // Policy 3 keeps an independent Division. It reaches first contact on a
+    // different schedule, and the Army has one Corps plus a separate reserve.
+    let adaptive = trace.adaptive;
+    let contact = match (adaptive, side_a) {
+        (true, true) => 96,
+        (true, false) => 57,
+        (false, true) => 137,
+        (false, false) => 88,
+    };
+    let save = format!("Opponent {opponent} {}", std::process::id());
     assert!(world.resource::<crate::clock::ClockControl>().is_paused());
     // Bypass the optional disk trip without bypassing the battle inspection.
     let step = if !reload && step >= 9 { step + 7 } else { step };
+    let step = if adaptive && step >= 19 {
+        step + 3
+    } else {
+        step
+    };
     match step {
         0 => configure(world),
         1 => {
@@ -173,13 +187,16 @@ pub(super) fn advance(world: &mut World, step: u8) -> bool {
                     .faction,
                 opponent
             );
+            let policy = state.opponent().unwrap().version;
+            world.resource_mut::<Trace>().adaptive = policy == 3;
             focus_boundary(world);
             open_status(world);
         }
         2 => until(world, 3),
         3 => {
             let ai = state.opponent().unwrap();
-            assert!(ai.army.is_some() && ai.corps.len() == 2);
+            assert!(ai.army.is_some());
+            assert_eq!(ai.corps.len(), if adaptive { 1 } else { 2 });
             assert!(state.reserve_formation(ai.reserve.unwrap()).is_some());
             record(world, "commands");
             until(world, 18);
@@ -246,7 +263,29 @@ pub(super) fn advance(world: &mut World, step: u8) -> bool {
             if reload {
                 record(world, "reloaded");
             }
-            until(world, if side_a { 183 } else { 231 });
+            until(
+                world,
+                if adaptive {
+                    137
+                } else if side_a {
+                    183
+                } else {
+                    231
+                },
+            );
+        }
+        18 if adaptive => {
+            let ai = state.opponent().unwrap();
+            let mission = state.frontage_missions().next().expect("V3 containment");
+            assert_eq!(mission.status, ech_sim::FrontageMissionStatus::Active);
+            assert_eq!(mission.request.kind, ech_sim::FrontageMissionKind::Contain);
+            assert_eq!(Some(mission.request.source), ai.source);
+            assert_eq!(
+                state.command_formation_country(mission.request.owner),
+                Some(ai.country)
+            );
+            assert!(state.combats().any(|c| c.status() == CombatStatus::Active));
+            record(world, "containment");
         }
         18 => {
             assert_eq!(state.opponent().unwrap().phase, OpponentPhase::Recover);
@@ -332,6 +371,13 @@ pub(super) fn advance(world: &mut World, step: u8) -> bool {
         }
         24 if reload => {
             assert!(state.opponent().is_none());
+            if adaptive {
+                assert_eq!(state.clock().elapsed().value(), 137);
+                assert!(state.frontage_missions().any(|m| {
+                    m.status == ech_sim::FrontageMissionStatus::Active
+                        && m.request.kind == ech_sim::FrontageMissionKind::Contain
+                }));
+            }
             assert_eq!(
                 world.resource::<SimulationResource>().player_faction(),
                 Some(opponent)

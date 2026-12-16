@@ -361,6 +361,7 @@ fn offensive_status(state: &GameState, plan: &ech_sim::OffensivePlan) -> &'stati
         {
             Some("Recovering")
         }
+        Phase::Active if state.offensive_recovery_recent(lane.id) => Some("Recovering"),
         Phase::Active => None,
     };
     if let Some(status) = interruption(plan) {
@@ -368,7 +369,7 @@ fn offensive_status(state: &GameState, plan: &ech_sim::OffensivePlan) -> &'stati
     }
     let Some(army) = state.army_delegation(plan.source) else {
         return if state.offensive_lane_quiet(plan.id) {
-            "No progress"
+            "Stalled"
         } else {
             "Offensive"
         };
@@ -391,7 +392,7 @@ fn offensive_status(state: &GameState, plan: &ech_sim::OffensivePlan) -> &'stati
     match (active > 0, interrupted) {
         (true, Some(_)) => "Partial",
         (_, Some(status)) => status,
-        (true, None) if active == quiet => "No progress",
+        (true, None) if active == quiet => "Stalled",
         (true, None) => "Offensive",
         (false, None) => "Waiting",
     }
@@ -405,6 +406,16 @@ pub(crate) fn operation_status(state: &GameState, id: FormationId) -> &'static s
         .is_some_and(|r| matches!(r.status, ech_sim::HandoffStatus::Waiting(_)))
     {
         return "Handoff pending";
+    }
+    if let Some(mission) = state.frontage_mission_for_owner(id) {
+        use ech_sim::{FrontageMissionKind as Kind, FrontageMissionStatus as Status};
+        match (mission.status, mission.request.kind) {
+            (Status::Suspended, _) => return "Mission paused",
+            (Status::Active, Kind::Contain) => return "Containment",
+            (Status::Active, Kind::Reduce) => return "Reducing",
+            (Status::Active, Kind::HoldSecondary) => return "Secondary front",
+            _ => {}
+        }
     }
     if let Some(front) = state.front_line_order_for_formation(id) {
         let source = front.id();

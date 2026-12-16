@@ -150,8 +150,16 @@ impl SimulationResource {
         }
     }
 
-    pub(crate) fn enable_free_play_opponent(&mut self, human: FactionId) -> Result<(), String> {
-        self.state.enable_free_play_opponent(human)?;
+    pub(crate) fn enable_free_play_opponent(
+        &mut self,
+        human: FactionId,
+        legacy_review: bool,
+    ) -> Result<(), String> {
+        if legacy_review {
+            self.state.enable_free_play_opponent(human)?;
+        } else {
+            self.state.enable_free_play_opponent_v3(human)?;
+        }
         self.set_player_faction(human);
         Ok(())
     }
@@ -172,7 +180,7 @@ impl SimulationResource {
         }
         match review.opening {
             Opening::Manual(demo) => ech_sim::prepare_frontage_demo(&mut self.state, demo)?,
-            Opening::Observe(_) => {}
+            Opening::Observe(_) | Opening::Adaptive(_) => {}
             Opening::Counterattack => {
                 self.state.advance_ticks(192);
                 ech_sim::prepare_counteroffensive_demo(&mut self.state)?;

@@ -13,6 +13,8 @@ pub(super) struct Row {
     pub(super) detail: String,
     pub(super) focus: Option<Focus>,
     pub(super) inspect: Option<CorpsLink>,
+    pub(super) mission: Option<ech_sim::FrontageMissionKind>,
+    pub(super) assigned_mission: Option<ech_sim::FrontageMissionId>,
 }
 
 #[derive(Clone, Copy)]
@@ -50,12 +52,31 @@ pub(crate) enum Target {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct Focus {
     pub(super) target: Target,
-    source: FrontLineOrderId,
-    generation: u64,
+    pub(super) source: FrontLineOrderId,
+    pub(super) generation: u64,
     delegation: Option<u64>,
 }
 
 impl Focus {
+    pub(super) fn for_mission(
+        game: &GameState,
+        mission: &ech_sim::FrontageMission,
+    ) -> Option<Self> {
+        let request = mission.request;
+        let topology = game.committed_frontage_topology(request.source)?;
+        let component = topology.component(request.component)?;
+        (topology.generation == request.generation && component.edges == mission.edges).then(|| {
+            Self {
+                target: Target::Component(request.component),
+                source: request.source,
+                generation: request.generation,
+                delegation: game
+                    .army_delegation(request.source)
+                    .map(|army| army.revision),
+            }
+        })
+    }
+
     pub(super) fn current(self, sim: &SimulationResource, owner: FormationId) -> bool {
         let game = sim.state();
         let Some(line) = game.front_line_order_for_formation(owner) else {
@@ -155,11 +176,11 @@ pub(super) fn assessment(p: &OperationalProgress) -> &'static str {
         R::Combat | R::Advancing => "Continuing",
         R::Recovering => "Recovering",
         R::Waiting => "Waiting",
+        R::Stalled => "Stalled",
         R::Supply
         | R::StrongerDefence
         | R::Protected
         | R::NoEligibleAttackers
-        | R::Stalled
         | R::NoParticipants
         | R::Topology
         | R::SplitFront
@@ -238,9 +259,25 @@ pub(super) fn describe(
                     sheet.row("Responsibility", format!("{name}\n{}", scope.reason));
                     continue;
                 }
+                let mission = game.frontage_missions().find(|mission| {
+                    mission.request.source == source
+                        && mission.request.component == scope.component
+                        && mission.status.retains_duty()
+                });
+                let detail = if let Some(mission) = mission {
+                    format!(
+                        "{} · {} · {} Bn",
+                        unit_inspector::formation_label(game, Some(mission.request.owner)),
+                        super::directives::kind_label(mission.request.kind),
+                        mission.participants.len(),
+                    )
+                } else {
+                    format!("{} assigned · {}", scope.assigned, scope.reason)
+                };
                 sheet.responsibilities.push(Row {
                     name,
-                    detail: format!("{} assigned · {}", scope.assigned, scope.reason),
+                    detail,
+                    assigned_mission: mission.map(|mission| mission.id),
                     focus: Some(Focus {
                         target: Target::Component(scope.component),
                         source,
@@ -248,6 +285,13 @@ pub(super) fn describe(
                         delegation: army.map(|d| d.revision),
                     }),
                     inspect: None,
+                    mission: match scope.kind {
+                        FrontageRole::HostilePocket => Some(ech_sim::FrontageMissionKind::Contain),
+                        FrontageRole::SecondaryOpen => {
+                            Some(ech_sim::FrontageMissionKind::HoldSecondary)
+                        }
+                        _ => None,
+                    },
                 });
             }
         }
@@ -338,6 +382,11 @@ pub(super) fn describe(
                 let label =
                     if lane.held_back && lane.phase == ech_sim::OffensiveExecutionPhase::Planned {
                         "Held as Army reserve"
+                    } else if lane.phase == ech_sim::OffensiveExecutionPhase::Active
+                        && lane.block.is_none()
+                        && lane.lifecycle == OffensiveLifecycle::Executing
+                    {
+                        "Orders active"
                     } else {
                         crate::offensive::plan_phase(game, plan)
                     };
@@ -360,6 +409,8 @@ pub(super) fn describe(
                 delegation: Some(army.revision),
             }),
             inspect: Some(CorpsLink { source, corps }),
+            mission: None,
+            assigned_mission: None,
         });
     }
     if let Some(s) = game.operational_summary(army.army) {
@@ -376,11 +427,14 @@ pub(super) fn describe(
 fn lane_evidence(game: &GameState, plan: &ech_sim::OffensivePlan, detail: &mut String) {
     use ech_sim::{
         MovementBlockReason as Block, MovementPlanSource, OffensiveDecisionReason as Decision,
-        OffensiveParticipantStatus,
+        OffensiveParticipantStatus, OrderStatus,
     };
     use std::fmt::Write as _;
 
     let mut routes = 0;
+    let mut blocked = 0;
+    let mut moving = 0;
+    let mut engaged = 0;
     let mut capacity = 0;
     let mut no_approach = 0;
     let mut first_capacity = None;
@@ -392,6 +446,7 @@ fn lane_evidence(game: &GameState, plan: &ech_sim::OffensivePlan, detail: &mut S
         {
             continue;
         }
+        engaged += usize::from(game.engagement_for_unit(participant.unit_id).is_some());
         no_approach += usize::from(matches!(
             participant.decision.reason,
             Decision::NoLegalTarget
@@ -403,14 +458,22 @@ fn lane_evidence(game: &GameState, plan: &ech_sim::OffensivePlan, detail: &mut S
                 && order.source() == (MovementPlanSource::OffensivePlan { plan_id: plan.id })
         }) {
             routes += 1;
+            blocked += usize::from(order.status() == OrderStatus::Blocked);
+            moving += usize::from(
+                order.status() == OrderStatus::Moving
+                    && participant.status == OffensiveParticipantStatus::Advancing,
+            );
             if let Some(Block::OccupiedEdge { coordinate, .. }) = order.block_reason() {
                 capacity += 1;
                 first_capacity.get_or_insert(coordinate);
             }
         }
     }
+    if plan.execution.phase == ech_sim::OffensiveExecutionPhase::Active || engaged > 0 {
+        let _ = write!(detail, "\n{moving} moving · {engaged} engaged");
+    }
     if routes > 0 || no_approach > 0 {
-        let _ = write!(detail, "\nActive routes {routes}");
+        let _ = write!(detail, "\nRoutes {routes} · {blocked} blocked");
         if no_approach > 0 {
             let _ = write!(detail, " · {no_approach} without a legal approach");
         }

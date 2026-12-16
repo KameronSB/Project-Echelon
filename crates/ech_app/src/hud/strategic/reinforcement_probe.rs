@@ -26,6 +26,8 @@ mod intelligence;
 mod interface;
 #[path = "reinforcement_probe/milan.rs"]
 mod milan;
+#[path = "reinforcement_probe/operational_v3.rs"]
+mod operational_v3;
 #[path = "reinforcement_probe/opponent.rs"]
 mod opponent;
 #[cfg(test)]
@@ -114,6 +116,9 @@ pub(super) fn install(app: &mut App) {
             .before(bevy::ui::UiSystems::Focus)
             .before(crate::ui_theme::route_ui_input),
     );
+    if std::env::var("ECH_OPERATIONAL_V3_ROUTE").as_deref() == Ok("recovery") {
+        operational_v3::install(app);
+    }
     if std::env::var_os("ECH_INTERFACE_CAPTURE").is_some() {
         interface::install(app);
     } else {
@@ -413,6 +418,9 @@ fn advance_route(world: &mut World) {
 
 fn route_step(world: &mut World, step: u8) -> bool {
     use ToolbarAction as A;
+    if let Ok(route) = std::env::var("ECH_OPERATIONAL_V3_ROUTE") {
+        return operational_v3::advance(world, step, &route);
+    }
     if let Ok(name) = std::env::var("ECH_FRONTAGE_REVIEW") {
         return milan::review(world, step, &name);
     }

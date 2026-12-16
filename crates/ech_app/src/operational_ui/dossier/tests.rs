@@ -116,7 +116,7 @@ fn operations_reports_corps_execution_under_an_empty_army_parent_without_solving
         );
         assert!(sheet.rows.len() <= ROWS);
         let (_, text) = sheet.rows.iter().find(|(k, _)| *k == "Execution").unwrap();
-        assert!(text.contains("Corps executing"));
+        assert!(text.contains("Corps orders active"));
         if phase == Phase::Planned {
             assert!(sheet.brief.contains("Execute"));
             assert!(text.contains("frontline roster") && !text.contains("Bn admitted"));
@@ -270,7 +270,7 @@ fn operation_status_distinguishes_recovering_waiting_and_blocked() {
     for (reason, expected) in [
         (ProgressReason::Recovering, "Recovering"),
         (ProgressReason::Waiting, "Waiting"),
-        (ProgressReason::Stalled, "Blocked"),
+        (ProgressReason::Stalled, "Stalled"),
         (ProgressReason::Completed, "Ground lost since completion"),
     ] {
         progress.reason = reason;
@@ -664,4 +664,102 @@ fn intelligence_cannot_target_a_new_actor_or_multiple_selected_formations() {
     assert!(app.world().resource::<CommandQueue>().is_empty());
     assert!(!app.world().get::<UiButtonEnabled>(tab).unwrap().0);
     assert!(!app.world().get::<UiButtonEnabled>(mode).unwrap().0);
+}
+
+#[test]
+#[ignore = "plays the real Milan opening on installed Northern Italy V3 terrain"]
+fn mission_review_submits_only_the_confirmed_contact_and_command() {
+    let (mut sim, _) =
+        crate::session::load_scenario(crate::session::Scenario::ItalyFreePlay).unwrap();
+    let player = FactionId::SideA;
+    sim.set_player_faction(player);
+    let review =
+        crate::scenario_catalogue::reviews::Review::from_launch("milan", player, false).unwrap();
+    sim.prepare_frontage_review(review).unwrap();
+    let game = sim.state();
+    let army = game
+        .oob()
+        .formations()
+        .find(|record| record.faction() == player && record.kind() == ech_sim::FormationKind::Army)
+        .unwrap()
+        .id();
+    let before = game.clone();
+    let work = game.work_diagnostics();
+    let mut app = dossier_app(sim, army);
+    let tab = app
+        .world_mut()
+        .query::<(Entity, &Page)>()
+        .iter(app.world())
+        .find_map(|(entity, page)| (*page == Page::Operations).then_some(entity))
+        .unwrap();
+    app.world_mut().entity_mut(tab).insert(Interaction::Pressed);
+    app.update();
+    let mission = app
+        .world_mut()
+        .query::<(Entity, &Element, &UiButtonEnabled)>()
+        .iter(app.world())
+        .find_map(|(entity, field, enabled)| {
+            (matches!(field, Element::ReviewMission(_)) && enabled.0).then_some(entity)
+        })
+        .unwrap();
+    app.world_mut()
+        .entity_mut(mission)
+        .insert(Interaction::Pressed);
+    app.update();
+    for _ in 0..12 {
+        let command = |world: &mut World, label: &str| {
+            world
+                .query::<(&Text, &ChildOf)>()
+                .iter(world)
+                .find_map(|(text, parent)| {
+                    let entity = parent.parent();
+                    (text.as_str() == label
+                        && world
+                            .get::<UiButtonEnabled>(entity)
+                            .is_some_and(|enabled| enabled.0))
+                    .then_some(entity)
+                })
+        };
+        if let Some(confirm) = command(app.world_mut(), "Confirm mission") {
+            let sim = app.world().resource::<SimulationResource>();
+            assert_eq!(sim.state(), &before);
+            assert_eq!(sim.state().work_diagnostics(), work);
+            assert!(app.world().resource::<CommandQueue>().is_empty());
+            app.world_mut()
+                .entity_mut(confirm)
+                .insert(Interaction::Pressed);
+            app.update();
+            let queued = app.world_mut().resource_mut::<CommandQueue>().drain();
+            let [
+                order @ GameCommand::AssignFrontageMission {
+                    issuing_faction,
+                    preview,
+                },
+            ] = queued.as_slice()
+            else {
+                panic!("expected one admitted mission request, got {queued:?}");
+            };
+            assert_eq!(*issuing_faction, player);
+            assert_eq!(preview.request.kind, ech_sim::FrontageMissionKind::Contain);
+            let mut sim = app.world_mut().resource_mut::<SimulationResource>();
+            let result = sim.apply_player_command(order).unwrap();
+            let CommandResult::FrontageMission(ech_sim::FrontageMissionResult::Assigned(id)) =
+                result
+            else {
+                panic!("{result:?}");
+            };
+            let mission = sim.state().frontage_mission(id).unwrap();
+            assert_eq!(mission.request, preview.request);
+            assert_eq!(mission.participants, preview.participants);
+            return;
+        }
+        let next = command(app.world_mut(), "Next command").expect("eligible independent command");
+        app.world_mut()
+            .entity_mut(next)
+            .insert(Interaction::Pressed);
+        app.update();
+        app.world_mut().entity_mut(next).insert(Interaction::None);
+        app.update();
+    }
+    panic!("no eligible mission owner found");
 }
