@@ -25,6 +25,7 @@ pub struct SimulationWorkDiagnostics {
     pub operational_reintegrations: u64,
     pub defensive_reconsiderations: u64,
     pub defensive_cells_assessed: u64,
+    pub defensive_watch_writes: u64,
     pub continuity_evaluations: u64,
     pub fallback_candidates: u64,
     pub fallback_routes: u64,
@@ -148,6 +149,9 @@ impl SimulationWorkDiagnostics {
             defensive_cells_assessed: self
                 .defensive_cells_assessed
                 .saturating_sub(earlier.defensive_cells_assessed),
+            defensive_watch_writes: self
+                .defensive_watch_writes
+                .saturating_sub(earlier.defensive_watch_writes),
             continuity_evaluations: self
                 .continuity_evaluations
                 .saturating_sub(earlier.continuity_evaluations),
@@ -339,6 +343,7 @@ pub(crate) enum WorkMetric {
     OperationalReintegrations,
     DefensiveReconsiderations,
     DefensiveCellsAssessed,
+    DefensiveWatchWrites,
     ContinuityEvaluations,
     FallbackCandidates,
     FallbackRoutes,
@@ -472,6 +477,8 @@ impl WorkCounters {
             defensive_reconsiderations: self.counts[WorkMetric::DefensiveReconsiderations as usize]
                 .load(Ordering::Relaxed),
             defensive_cells_assessed: self.counts[WorkMetric::DefensiveCellsAssessed as usize]
+                .load(Ordering::Relaxed),
+            defensive_watch_writes: self.counts[WorkMetric::DefensiveWatchWrites as usize]
                 .load(Ordering::Relaxed),
             continuity_evaluations: self.counts[WorkMetric::ContinuityEvaluations as usize]
                 .load(Ordering::Relaxed),

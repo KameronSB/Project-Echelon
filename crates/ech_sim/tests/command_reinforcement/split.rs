@@ -4,6 +4,112 @@ use std::path::PathBuf;
 
 #[test]
 #[ignore = "requires the installed Northern Italy V3 package"]
+fn free_play_milan_handoff_preserves_battles_rosters_and_protected_duties() {
+    let (mut game, rivers) = load_free_play_v3();
+    prepare_frontage_demo(&mut game, FrontageDemo::Reduction).unwrap();
+    assert_eq!(game.clock().elapsed(), SimTick::new(102));
+    let delegation = game
+        .front_line_orders()
+        .find_map(|line| game.army_delegation(line.id()))
+        .unwrap()
+        .clone();
+    let [corps, other] = delegation.scope_order.as_slice() else {
+        panic!("expected two Corps at Milan split");
+    };
+    assert!(
+        game.frontage_responsibilities(delegation.source)
+            .iter()
+            .any(|role| role.kind == FrontageRole::HostilePocket)
+    );
+    let plan = delegation.offensive.unwrap();
+    let side = FactionId::SideA;
+    let country = game.unique_country_for_faction(side).unwrap();
+    let division = FormationId::new(140);
+    let parent = |state: &GameState| {
+        state
+            .oob()
+            .effective_parent(division, state.clock().elapsed())
+            .map(FormationRecord::id)
+    };
+    assert_eq!(parent(&game), None);
+    assert_eq!(game.operational_progress(plan).unwrap().participants, 25);
+    assert!(
+        game.combats()
+            .any(|combat| combat.status() == CombatStatus::Active)
+    );
+    assert_eq!(game.operation_participation(division).manual, 9);
+    let before = game.clone();
+    handoff(
+        &mut game,
+        country,
+        division,
+        HandoffAction::ReportTo(*corps),
+    );
+
+    assert_eq!(parent(&game), Some(*corps));
+    assert_eq!(
+        game.oob().administrative_parent(division),
+        before.oob().administrative_parent(division)
+    );
+    assert_eq!(
+        game.effective_operational_manoeuvre_battalion_ids(delegation.army)
+            .len(),
+        34
+    );
+    assert_eq!(
+        game.operation_participation(division),
+        before.operation_participation(division)
+    );
+    assert_eq!(game.operational_progress(plan).unwrap().participants, 25);
+    assert_eq!(game.army_delegation(delegation.source), Some(&delegation));
+    assert!(game.combats().eq(before.combats()));
+    assert!(game.offensive_plans().eq(before.offensive_plans()));
+    for unit in game.effective_operational_manoeuvre_battalion_ids(division) {
+        assert_eq!(
+            game.destination_intent(unit),
+            before.destination_intent(unit)
+        );
+        assert_eq!(game.order(unit), before.order(unit));
+    }
+
+    let transfer = HandoffAction::ReportTo(*other);
+    let reviewed = game
+        .preview_handoff(country, &[division], transfer)
+        .unwrap();
+    assert_eq!(reviewed.waiting, None);
+    assert_eq!(
+        game.apply_country_command(
+            country,
+            &GameCommand::SetReserveFormation {
+                issuing_faction: side,
+                owner: *corps,
+                formation: division,
+                designated: true
+            }
+        )
+        .unwrap(),
+        CommandResult::ReserveFormation(ReserveFormationResult::Updated(division)),
+    );
+    let protected = game.clone();
+    assert_eq!(
+        game.preview_handoff(country, &[division], transfer),
+        Err(HandoffRejection::Reserve)
+    );
+    assert_eq!(
+        game.apply_country_command(country, &reviewed.command())
+            .unwrap(),
+        CommandResult::Handoff(HandoffResult::Rejected(HandoffRejection::Reserve)),
+    );
+    assert!(game == protected);
+    assert_eq!(parent(&game), Some(*corps));
+    assert_eq!(game.reserve_formation(division).unwrap().owner, *corps);
+    assert_eq!(game.operational_progress(plan).unwrap().participants, 25);
+    game.validate_combat_indexes().unwrap();
+    assert_continuation(game, &rivers);
+}
+
+#[test]
+#[ignore = "requires the installed Northern Italy V3 package"]
 fn free_play_milan_manual_pocket_reduction() {
     let (mut game, _) = load_free_play_v3();
     prepare_frontage_demo(&mut game, FrontageDemo::Milan).unwrap();

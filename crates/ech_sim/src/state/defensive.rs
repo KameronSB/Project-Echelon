@@ -663,8 +663,9 @@ impl GameState {
                 .filter(|id| self.defensive_available(&record, *id))
                 .map(|id| u64::from(self.aggregate_unit_combat_value(&[id], false)))
                 .sum();
-            self.register_defensive_inputs(&record, &topology, now);
-            record.last_inputs = Some(self.defensive_inputs(&record, &topology));
+            let committed_inputs = self.defensive_inputs(&record, &topology);
+            self.register_defensive_inputs(&record, &committed_inputs, now);
+            record.last_inputs = Some(committed_inputs);
             if record != previous {
                 record.revision = previous.revision.saturating_add(1);
                 changed.extend(record.participants.iter().copied());
@@ -774,34 +775,10 @@ impl GameState {
     fn register_defensive_inputs(
         &mut self,
         record: &DefensiveOperation,
-        topology: &crate::EffectiveFrontageTopology,
+        inputs: &DefensiveInputs,
         now: u64,
     ) {
-        self.clear_defensive_watches(record.source);
-        let cells = topology
-            .components
-            .iter()
-            .flat_map(|c| self.defensive_positions(record.source, c))
-            .flat_map(|cell| local_cells(cell, record.intent.posture.rules().continuity_radius + 2))
-            .chain(
-                record
-                    .participants
-                    .iter()
-                    .filter_map(|id| self.unit(*id))
-                    .flat_map(|u| local_cells(u.position(), 1)),
-            )
-            .chain(record.losses.keys().flat_map(|c| local_cells(*c, 2)))
-            .chain(self.pending_reserve_route_cells(record))
-            .filter(|cell| self.map.get(*cell).is_some())
-            .collect::<BTreeSet<_>>();
-        for cell in &cells {
-            self.defensive
-                .watched
-                .entry(*cell)
-                .or_default()
-                .insert(record.source);
-        }
-        self.defensive.coordinates.insert(record.source, cells);
+        self.replace_defensive_watches(record.source, inputs.cells.iter().map(|&(cell, _)| cell));
         // Replace due work, so repeated local events cannot accumulate timer entries.
         self.defensive.due.retain(|_, sources| {
             sources.remove(&record.source);
@@ -848,6 +825,39 @@ impl GameState {
                 .or_default()
                 .insert(record.source);
         }
+    }
+
+    /// The sorted post-action input cells already include every watch dependency.
+    fn replace_defensive_watches(
+        &mut self,
+        source: FrontLineOrderId,
+        cells: impl Iterator<Item = MicroHexCoord> + Clone,
+    ) {
+        let previous = self.defensive.coordinates.entry(source).or_default();
+        if previous.iter().copied().eq(cells.clone()) {
+            return;
+        }
+        let next = cells.collect::<BTreeSet<_>>();
+        let mut writes = 0;
+        for cell in previous.difference(&next) {
+            if let Some(sources) = self.defensive.watched.get_mut(cell) {
+                writes += u64::from(sources.remove(&source));
+                if sources.is_empty() {
+                    self.defensive.watched.remove(cell);
+                }
+            }
+        }
+        for &cell in next.difference(previous) {
+            writes += u64::from(
+                self.defensive
+                    .watched
+                    .entry(cell)
+                    .or_default()
+                    .insert(source),
+            );
+        }
+        *previous = next;
+        self.record_work(crate::WorkMetric::DefensiveWatchWrites, writes);
     }
 
     /// A failed staging attempt has no admitted path. Both retained input
@@ -2163,6 +2173,49 @@ pub(super) fn migrated_component(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn defensive_watch_updates_touch_only_changed_coordinate_memberships() {
+        let mut state = GameState::new(MicroHexMap::new());
+        let primary = FrontLineOrderId::new(1);
+        let neighbour = FrontLineOrderId::new(2);
+        let before = local_cells(MicroHexCoord::new(-5, 2), 4)
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+        let removed = *before.first().unwrap();
+        let retained = *before.last().unwrap();
+        let added = MicroHexCoord::new(0, 2);
+
+        state.replace_defensive_watches(primary, before.iter().copied());
+        state.replace_defensive_watches(neighbour, [removed, retained].into_iter());
+        let work = state.work_diagnostics();
+        state.replace_defensive_watches(primary, before.iter().copied());
+        assert_eq!(
+            state.work_diagnostics().since(work).defensive_watch_writes,
+            0
+        );
+
+        let mut after = before;
+        assert!(after.remove(&removed));
+        assert!(after.insert(added));
+        state.replace_defensive_watches(primary, after.iter().copied());
+        assert_eq!(
+            state.work_diagnostics().since(work).defensive_watch_writes,
+            2
+        );
+        assert_eq!(state.defensive.coordinates[&primary], after);
+        for (cell, expected) in [
+            (removed, BTreeSet::from([neighbour])),
+            (retained, BTreeSet::from([primary, neighbour])),
+            (added, BTreeSet::from([primary])),
+        ] {
+            assert_eq!(state.defensive.watched[&cell], expected);
+            state.defensive.pending.clear();
+            state.wake_defensive_at(&[cell]);
+            assert_eq!(state.defensive.pending, expected);
+        }
+    }
+
     #[test]
     fn defensive_local_windows_are_bounded_at_negative_and_extreme_coordinates() {
         for centre in [

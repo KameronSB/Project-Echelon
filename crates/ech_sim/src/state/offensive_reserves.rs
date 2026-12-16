@@ -7,7 +7,51 @@ use crate::{
     OffensivePlanRejection, OffensiveReservePolicy,
 };
 
+fn staging_watch_radius(execution: &OffensiveExecution) -> u32 {
+    // Match the checked local_cells enumeration limit.
+    execution
+        .posture
+        .operational_rules()
+        .reserve_staging_radius
+        .saturating_add(1)
+        .min(16)
+}
+
 impl GameState {
+    fn reserve_front(&self, plan: &OffensivePlan) -> Option<&crate::FrontComponent> {
+        let topology = self.committed_frontage_topology(plan.source)?;
+        let primary = topology
+            .primary
+            .filter(|id| Some(*id) == plan.source_component)?;
+        topology.component(primary)
+    }
+
+    /// Point notifications need only test membership in the exact same
+    /// on-map discs and remaining routes as the retained planner inputs.
+    pub(super) fn reserve_staging_wakes_at(
+        &self,
+        plan: &OffensivePlan,
+        cells: &[MicroHexCoord],
+    ) -> bool {
+        let selected = &plan.execution.reserves.selected;
+        if selected.is_empty() {
+            return false;
+        }
+        let front = self.reserve_front(plan);
+        let radius = u64::from(staging_watch_radius(&plan.execution));
+        cells.iter().any(|cell| {
+            self.map.get(*cell).is_some()
+                && (front.is_some_and(|c| {
+                    c.edges
+                        .iter()
+                        .any(|e| e.friendly().distance_to(*cell) <= radius)
+                }) || selected.iter().any(|id| {
+                    self.order(*id)
+                        .is_some_and(|o| o.remaining_path().contains(cell))
+                }))
+        })
+    }
+
     pub(super) fn offensive_reserve_staging_cells(
         &self,
         plan: &OffensivePlan,
@@ -16,21 +60,11 @@ impl GameState {
         if execution.reserves.selected.is_empty() {
             return BTreeSet::new();
         }
-        let radius = execution
-            .posture
-            .operational_rules()
-            .reserve_staging_radius
-            .saturating_add(1);
-        self.committed_frontage_topology(plan.source)
-            .and_then(|topology| {
-                topology
-                    .primary
-                    .filter(|id| Some(*id) == plan.source_component)
-                    .and_then(|id| topology.component(id))
-            })
+        let radius = staging_watch_radius(execution);
+        self.reserve_front(plan)
             .into_iter()
-            .flat_map(|component| component.edges.iter())
-            .flat_map(|edge| super::defensive::local_cells(edge.friendly(), radius))
+            .flat_map(crate::FrontComponent::positions)
+            .flat_map(|anchor| super::defensive::local_cells(anchor, radius))
             .chain(execution.reserves.selected.iter().flat_map(|id| {
                 self.order(*id)
                     .into_iter()
