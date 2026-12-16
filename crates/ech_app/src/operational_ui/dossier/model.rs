@@ -1002,6 +1002,9 @@ fn headquarters(state: &GameState, summary: &FormationSummary, staffing: bool) -
 }
 
 fn order_status(state: &GameState, id: FormationId) -> String {
+    if state.frontage_mission_for_owner(id).is_some() {
+        return crate::command_cards::operation_status(state, id).to_owned();
+    }
     if let Some(reserve) = state.reserve_formation(id) {
         return format!("Reserve  ·  {} committed", reserve.committed.len());
     }

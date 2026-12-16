@@ -2039,7 +2039,7 @@ fn update_toolbar_nodes(
                             let action = if plan.execution.phase == ech_sim::OffensiveExecutionPhase::Planned {
                                 crate::offensive::progress_guidance(state, plan, &progress).into()
                             } else if progress.delegated > 0 {
-                                format!("{} / {} Corps executing · {} Bn admitted",
+                                format!("{} / {} Corps orders active · {} Bn admitted",
                                     progress.active_lanes, progress.delegated, progress.participants)
                             } else {
                                 format!("{} participating battalions", progress.participants)

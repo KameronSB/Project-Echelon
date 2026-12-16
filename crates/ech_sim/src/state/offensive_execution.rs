@@ -287,6 +287,7 @@ impl GameState {
 
     /// Release exactly this controller's orders and attacking combat participation.
     pub(crate) fn release_offensive_execution(&mut self, id: OffensivePlanId) {
+        self.offensive_recovery.end_execution(id);
         self.progress.forget(id);
         self.offensive.active.remove(&id);
         self.offensive.pending_lifecycle.remove(&id);
@@ -302,6 +303,7 @@ impl GameState {
     }
 
     pub(super) fn release_offensive_participant(&mut self, id: OffensivePlanId, unit_id: UnitId) {
+        self.offensive_recovery.end_avoidance(id, unit_id);
         self.progress.forget(id);
         if self.offensive.controllers.get(&unit_id) == Some(&id) {
             self.offensive.controllers.remove(&unit_id);

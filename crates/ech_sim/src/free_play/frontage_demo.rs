@@ -6,6 +6,7 @@ use crate::{
     OffensiveReservePolicy,
 };
 use ech_core::MicroHexCoord;
+mod v3;
 
 /// Orders for a fresh manual Free Play game. The simulation determines the outcome.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -16,6 +17,16 @@ pub enum FrontageDemo {
     /// Country B tries to restore a link to the isolated position.
     Rejoin,
     Breakthrough,
+    /// An independent Division has accepted orders against the first pocket.
+    ReducePocket,
+    /// Both countries have orders at the first pocket.
+    ContestLink,
+    /// The northern map edge divides an Army front into two open spans.
+    Disconnected,
+    /// A smaller Army leaves a Regiment and a Division to contain one pocket each.
+    DualPockets,
+    /// Review the stalled position immediately after an admitted local response.
+    Recovery,
 }
 
 /// Reproduce the player walkthroughs using ordinary country admission.
@@ -34,10 +45,33 @@ pub fn prepare_frontage_demo(game: &mut GameState, demo: FrontageDemo) -> Result
     let mut staged = game.clone();
     match demo {
         FrontageDemo::Milan => milan(&mut staged, actor)?,
-        FrontageDemo::Reduction | FrontageDemo::Rejoin => {
+        FrontageDemo::ReducePocket | FrontageDemo::Recovery => {
+            milan(&mut staged, actor)?;
+            if demo == FrontageDemo::Recovery {
+                staged.advance_ticks(380);
+                v3::recover(&mut staged, actor)?;
+            } else {
+                staged.advance_ticks(98);
+                v3::assign(&mut staged, actor, crate::FrontageMissionKind::Reduce)?;
+            }
+        }
+        FrontageDemo::Disconnected => v3::northern_split(&mut staged, actor)?,
+        FrontageDemo::DualPockets => {
+            milan_with_roster(&mut staged, actor, &[110, 115, 140])?;
+            staged.advance_ticks(85);
+            for owner in [112, 130] {
+                v3::assign_independent(
+                    &mut staged,
+                    actor,
+                    crate::FrontageMissionKind::Contain,
+                    FormationId::new(owner),
+                )?;
+            }
+        }
+        FrontageDemo::Reduction | FrontageDemo::Rejoin | FrontageDemo::ContestLink => {
             milan(&mut staged, actor)?;
             staged.advance_ticks(98);
-            let (issuer, division, columns) = if demo == FrontageDemo::Rejoin {
+            let (issuer, division, columns) = if demo != FrontageDemo::Reduction {
                 (
                     staged
                         .unique_country_for_faction(FactionId::SideB)
@@ -69,6 +103,9 @@ pub fn prepare_frontage_demo(game: &mut GameState, demo: FrontageDemo) -> Result
                 if !matches!(result, CommandResult::DestinationIntentSet { .. }) {
                     return Err(format!("pocket order rejected {result:?}"));
                 }
+            }
+            if demo == FrontageDemo::ContestLink {
+                v3::assign(&mut staged, actor, crate::FrontageMissionKind::Contain)?;
             }
         }
         FrontageDemo::Breakthrough => {
@@ -105,6 +142,7 @@ pub fn prepare_frontage_demo(game: &mut GameState, demo: FrontageDemo) -> Result
 fn army_plan(
     game: &mut GameState,
     actor: CountryId,
+    formations: &[u32],
     q: i32,
     rows: std::ops::RangeInclusive<i32>,
     objective_cells: Vec<MicroHexCoord>,
@@ -115,7 +153,7 @@ fn army_plan(
         actor,
         GameCommand::FormArmy {
             issuing_faction,
-            subordinate_formations: [110, 112, 115, 130].map(FormationId::new).to_vec(),
+            subordinate_formations: formations.iter().copied().map(FormationId::new).collect(),
         },
     )?;
     let CommandResult::ArmyFormation(ArmyFormationResult::Created { army, .. }) = result else {
@@ -155,6 +193,7 @@ pub fn prepare_counteroffensive_demo(game: &mut GameState) -> Result<(), String>
     let plan_id = army_plan(
         &mut staged,
         actor,
+        &[110, 112, 115, 130],
         -3,
         0..=3,
         (0..=3).map(|r| MicroHexCoord::new(0, r)).collect(),
@@ -176,10 +215,19 @@ pub fn prepare_counteroffensive_demo(game: &mut GameState) -> Result<(), String>
 }
 
 fn milan(game: &mut GameState, actor: CountryId) -> Result<(), String> {
+    milan_with_roster(game, actor, &[110, 112, 115, 130])
+}
+
+fn milan_with_roster(
+    game: &mut GameState,
+    actor: CountryId,
+    formations: &[u32],
+) -> Result<(), String> {
     let issuing_faction = FactionId::SideA;
     let plan_id = army_plan(
         game,
         actor,
+        formations,
         0,
         -6..=1,
         (-6..=-3).map(|r| MicroHexCoord::new(10, r)).collect(),

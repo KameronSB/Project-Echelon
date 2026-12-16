@@ -272,6 +272,18 @@ impl GameState {
                 }
                 applied
             }),
+            A::Recover(stamp) => plan.is_some_and(|p| {
+                if p.id != stamp.plan || self.offensive_plan(p.id).is_none_or(|record| record.owner != id) {
+                    return false;
+                }
+                let command = GameCommand::RecoverOffensivePlan { issuing_faction: side, stamp };
+                let applied = matches!(self.submit_operation(actor, side, &command),
+                    Some(CommandResult::OffensiveRecovery(crate::OffensiveRecoveryResult::Applied(pid))) if pid == p.id);
+                if applied {
+                    changed.extend(self.offensive_execution_affected_units(p.id));
+                }
+                applied
+            }),
             _ => false,
         };
         self.record_intelligence_submission(accepted);

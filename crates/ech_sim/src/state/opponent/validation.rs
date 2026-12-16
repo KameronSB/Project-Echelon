@@ -17,7 +17,7 @@ impl Opponent {
     /// before a runtime formation graph or any command indexes are available.
     pub(crate) fn validate_bounds(&self, tick: SimTick) -> Result<(), String> {
         let now = tick.value();
-        if !matches!(self.version, 1 | VERSION)
+        if !matches!(self.version, 1 | VERSION | ADAPTIVE_VERSION)
             || self.last_review > now
             || self.next_review <= now
             || self.next_review > self.last_review.saturating_add(96)
@@ -83,9 +83,10 @@ impl Opponent {
                 && valid_stroke(&entry.objective)
                 && match entry.action {
                     A::LeadFirst | A::LeadSecond => {
-                        self.version == VERSION && self.corps.len() == 2
+                        self.version >= VERSION && self.corps.len() == 2
                     }
-                    A::Secure => self.version == VERSION,
+                    A::Secure => self.version >= VERSION,
+                    A::AssignContainment | A::RecoverApproach => self.version == ADAPTIVE_VERSION,
                     _ => true,
                 }
                 && (entry.admission == OpponentAdmission::Observed)
@@ -235,7 +236,7 @@ mod tests {
         legacy.version = 1;
         legacy.validate_bounds(tick).unwrap();
         let mut unknown = ai.clone();
-        unknown.version = VERSION + 1;
+        unknown.version = ADAPTIVE_VERSION + 1;
         assert!(unknown.validate_bounds(tick).is_err());
         let mut bad = ai.clone();
         bad.next_review = tick.value();

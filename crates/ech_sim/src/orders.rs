@@ -266,6 +266,19 @@ pub enum GameCommand {
         issuing_faction: FactionId,
         assigned: u32,
     },
+    AssignFrontageMission {
+        issuing_faction: FactionId,
+        preview: Box<crate::FrontageMissionPreview>,
+    },
+    ReleaseFrontageMission {
+        issuing_faction: FactionId,
+        mission: crate::FrontageMissionId,
+        expected_revision: u64,
+    },
+    RecoverOffensivePlan {
+        issuing_faction: FactionId,
+        stamp: crate::OffensiveRecoveryStamp,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -405,6 +418,8 @@ pub enum CommandResult {
     Handoff(crate::HandoffResult),
     Intelligence(crate::IntelligenceResult),
     SupplyFactories(crate::AllocationResult),
+    FrontageMission(crate::FrontageMissionResult),
+    OffensiveRecovery(crate::OffensiveRecoveryResult),
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -725,6 +740,9 @@ pub enum MovementPlanSource {
     HeadquartersPositioning {
         formation_id: FormationId,
         responsibility_revision: u64,
+    },
+    FrontageMission {
+        mission: crate::FrontageMissionId,
     },
 }
 

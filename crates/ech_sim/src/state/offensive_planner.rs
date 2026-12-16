@@ -367,6 +367,7 @@ impl GameState {
                     )
             });
         if manual {
+            self.offensive_recovery.end_avoidance(plan.id, p.unit_id);
             p.status = Status::ManualOverride;
             p.decision = Decision {
                 reason: Reason::ManualOverride,
@@ -547,6 +548,7 @@ impl GameState {
             let Some(unit) = self.units.get(&p.unit_id) else {
                 continue;
             };
+            let recovery = self.recovery_corridor(plan.id, p.unit_id);
             let rejoin = execution.local_tasks.rejoin_cells.get(&p.unit_id);
             let mut destinations = if let Some(bridge) = rejoin {
                 p.lane
@@ -575,6 +577,7 @@ impl GameState {
                 continue;
             }
             if rejoin.is_none()
+                && recovery.is_none()
                 && had_proposal
                 && Self::offensive_route_inputs_unchanged(previous_inputs, inputs, p, index)
             {
@@ -589,31 +592,39 @@ impl GameState {
                 }
                 continue;
             }
-            #[cfg(test)]
-            {
-                *self.destination_intent_route_search_count += 1;
-            }
             self.record_work(crate::WorkMetric::OffensivePathRequests, 1);
             let rejoin = execution.local_tasks.rejoin_cells.get(&p.unit_id);
-            let permitted_lane = (!inputs.excluded_frontage_cells.is_empty() || rejoin.is_some())
-                .then(|| {
-                    p.lane
-                        .iter()
-                        .copied()
-                        .chain(
-                            rejoin
-                                .into_iter()
-                                .flat_map(|cells| cells.iter().copied())
-                                .filter(|cell| {
-                                    self.control_at(*cell)
-                                        == Some(TerritorialControl::Controlled(plan.faction))
-                                        && !self
-                                            .coordinate_has_hostile_occupant_for(p.unit_id, *cell)
-                                }),
-                        )
-                        .filter(|cell| !inputs.excluded_frontage_cells.contains(cell))
-                        .collect()
-                });
+            let permitted_lane = (!inputs.excluded_frontage_cells.is_empty()
+                || rejoin.is_some()
+                || recovery.is_some())
+            .then(|| {
+                p.lane
+                    .iter()
+                    .copied()
+                    .chain(
+                        rejoin
+                            .into_iter()
+                            .flat_map(|cells| cells.iter().copied())
+                            .filter(|cell| {
+                                self.control_at(*cell)
+                                    == Some(TerritorialControl::Controlled(plan.faction))
+                                    && !self.coordinate_has_hostile_occupant_for(p.unit_id, *cell)
+                            }),
+                    )
+                    .chain(recovery.into_iter().flat_map(|(_, shoulder)| {
+                        shoulder
+                            .iter()
+                            .copied()
+                            .filter(|&cell| self.coverage_friendly_cell(plan.faction, cell))
+                    }))
+                    .filter(|cell| !inputs.excluded_frontage_cells.contains(cell))
+                    .filter(|cell| {
+                        recovery.is_none_or(|(avoid, _)| {
+                            *cell != avoid && !execution.failed_contacts.contains(cell)
+                        })
+                    })
+                    .collect()
+            });
             // Rejoin is friendly-only and bounded by the retained local domain.
             // A blocked nearest lane cell must not hide another reachable join.
             let friendly_bridge = rejoin.map(|bridge| {
@@ -630,6 +641,10 @@ impl GameState {
                 .as_ref()
                 .or(permitted_lane.as_ref())
                 .unwrap_or(&p.lane);
+            #[cfg(test)]
+            {
+                *self.destination_intent_route_search_count += 1;
+            }
             let route = destinations.into_iter().find_map(|destination| {
                 match crate::movement::plan_advance_route_in_cells(
                     self,
@@ -1002,6 +1017,8 @@ impl GameState {
                 let p = &execution.participants[*index];
                 p.source_anchor.distance_to(primary.source_anchor) <= 2
                     && p.lane.iter().any(|cell| cell.distance_to(step.target) <= 1)
+                    && (p.lane.contains(&step.target)
+                        || self.recovery_corridor(plan.id, p.unit_id).is_none())
                     && self.attack_eligibility(p.unit_id, step.target).is_ok()
             })
             .collect::<Vec<_>>();
@@ -1094,6 +1111,9 @@ impl GameState {
     /// A completed local step or won contact returns to formation authority.
     /// Supporters finish at their origin; they never path into the won target.
     pub(super) fn complete_offensive_step(&mut self, unit_id: UnitId) -> Vec<UnitId> {
+        if let Some(&plan) = self.offensive.controllers.get(&unit_id) {
+            self.complete_recovery_transit(plan, unit_id);
+        }
         self.clear_order_for_engagement(unit_id);
         if let Some(intent) = self.destination_intents.get_mut(&unit_id) {
             intent.complete();

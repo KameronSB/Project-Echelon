@@ -3,6 +3,7 @@ mod battle_groups;
 mod cohesion;
 mod command_hierarchy;
 mod command_summaries;
+mod containment;
 mod continuity;
 mod defensive;
 mod enemy_handling;
@@ -19,6 +20,7 @@ mod offensive_planner;
 mod offensive_reorganisation;
 mod offensive_reserves;
 mod offensive_safety;
+pub(crate) mod operation_recovery;
 mod operational_diagnostics;
 pub(crate) mod opponent;
 mod persistence;
@@ -577,6 +579,10 @@ pub struct GameState {
     #[serde(skip)]
     pub(crate) opponent: Option<opponent::Opponent>,
     #[serde(skip)]
+    pub(crate) frontage_missions: crate::containment::FrontageMissions,
+    #[serde(skip)]
+    pub(crate) offensive_recovery: operation_recovery::OffensiveRecoveryState,
+    #[serde(skip)]
     pub(crate) intelligence: intelligence::Intelligence,
     #[serde(skip)]
     intelligence_work: NonAuthoritative<intelligence::Counters>,
@@ -783,6 +789,8 @@ impl GameState {
             handoffs: Default::default(),
             production: Default::default(),
             opponent: None,
+            frontage_missions: Default::default(),
+            offensive_recovery: Default::default(),
             intelligence: Default::default(),
             intelligence_work: Default::default(),
             command_personnel: Default::default(),
@@ -1170,6 +1178,7 @@ impl GameState {
         let mut changed_units = self.reconcile_pending_front_lines();
         changed_units.extend(battle_group_changes);
         changed_units.extend(self.refresh_frontline_objective_lifecycle());
+        changed_units.extend(self.process_frontage_missions());
         changed_units.extend(commander_changes);
         #[cfg(test)]
         let timer = self.stage_start();
@@ -1938,6 +1947,7 @@ impl GameState {
         }
         let result = self.apply_local_command(actor, command);
         self.relocation_manual_result(command, &result);
+        self.note_mission_player_override(&result);
         self.encounter_manual_result(&result);
         self.frontline_objective_manual_result(&result);
         self.frontline_objective_operation_result(command, &result);
@@ -1962,6 +1972,39 @@ impl GameState {
             ));
         }
         match command {
+            GameCommand::AssignFrontageMission {
+                issuing_faction,
+                preview,
+            } => CommandResult::FrontageMission(self.assign_frontage_mission(
+                actor,
+                *issuing_faction,
+                preview,
+            )),
+            GameCommand::ReleaseFrontageMission {
+                issuing_faction,
+                mission,
+                expected_revision,
+            } => CommandResult::FrontageMission(self.release_frontage_mission(
+                actor,
+                *issuing_faction,
+                *mission,
+                *expected_revision,
+            )),
+            GameCommand::RecoverOffensivePlan {
+                issuing_faction,
+                stamp,
+            } => {
+                if actor.is_none() && self.countries.explicit {
+                    return CommandResult::OffensiveRecovery(
+                        crate::OffensiveRecoveryResult::Rejected(
+                            crate::OffensiveRecoveryRejection::WrongFaction,
+                        ),
+                    );
+                }
+                CommandResult::OffensiveRecovery(
+                    self.recover_offensive_plan(*issuing_faction, *stamp),
+                )
+            }
             GameCommand::SetSupplyFactories { assigned, .. } => {
                 CommandResult::SupplyFactories(self.allocate_supply(actor, *assigned))
             }
@@ -2715,6 +2758,9 @@ impl GameState {
         if let Err(reason) = crate::frontline::validate_owner(self, formation, faction) {
             return FrontLineCommandResult::Rejected(reason);
         }
+        if self.mission_conflicts_with_formation(formation) {
+            return FrontLineCommandResult::Rejected(FrontLineRejection::ActiveFrontlineDuty);
+        }
         if self.front_line_by_formation.contains_key(&formation) {
             return FrontLineCommandResult::Rejected(FrontLineRejection::FormationAlreadyHasOrder);
         }
@@ -2870,9 +2916,11 @@ impl GameState {
                     .fallback_for_source(id)
                     .is_some_and(|plan| plan.phase.holds_responsibility())
                 || members.iter().any(|unit| {
-                    self.front_line_assignment_by_unit
-                        .get(unit)
-                        .is_some_and(|&source| source != id)
+                    self.mission_owns_unit(*unit)
+                        || self
+                            .front_line_assignment_by_unit
+                            .get(unit)
+                            .is_some_and(|&source| source != id)
                         || self.command.reserve_by_unit.contains_key(unit)
                         || self.relocation_owner(*unit).is_some()
                 }))
@@ -2954,6 +3002,7 @@ impl GameState {
             .chain(std::iter::once(formation))
             .collect::<Vec<_>>();
         self.clear_objectives_for_deleted_source(id);
+        self.complete_missions_for_removed_source(id);
         self.pending_headquarters_positioning
             .extend(affected_headquarters);
         self.release_front_line_deployment(id, true);
@@ -3347,6 +3396,7 @@ impl GameState {
             );
             self.record_work(crate::WorkMetric::FrontLineProjections, 1);
             self.release_secondary_frontage_offensive_actions(order_id);
+            self.note_mission_topology_merge(order_id);
             #[cfg(test)]
             {
                 *self.effective_front_line_recomputation_count = self
@@ -4349,7 +4399,8 @@ impl GameState {
                         | MovementPlanSource::ObjectiveHold { .. }
                         | MovementPlanSource::OperationalReserve { .. }
                         | MovementPlanSource::Fallback { .. }
-                        | MovementPlanSource::FormationRelocation { .. } => false,
+                        | MovementPlanSource::FormationRelocation { .. }
+                        | MovementPlanSource::FrontageMission { .. } => false,
                     })
                     .then_some(destination)
                 });
@@ -4504,6 +4555,9 @@ impl GameState {
             self.observed_oob_operational_boundary_revision = boundary_revision;
             self.operational_membership_revision =
                 self.operational_membership_revision.saturating_add(1);
+            if self.frontage_missions.present() {
+                self.wake_missions_for_membership_change();
+            }
             self.mark_all_front_lines_pending(FrontLineReconcileRequest::membership());
             self.refresh_personnel_command_indexes();
         }
@@ -5514,7 +5568,8 @@ impl GameState {
                     | MovementPlanSource::DefensiveResponse { .. }
                     | MovementPlanSource::ObjectiveHold { .. }
                     | MovementPlanSource::OperationalReserve { .. }
-                    | MovementPlanSource::Fallback { .. } => continue,
+                    | MovementPlanSource::Fallback { .. }
+                    | MovementPlanSource::FrontageMission { .. } => continue,
                     MovementPlanSource::FrontLine {
                         order_id: source, ..
                     } if source == order_id
@@ -6854,6 +6909,7 @@ impl GameState {
                             | MovementPlanSource::FormationRelocation { .. }
                             | MovementPlanSource::DefensiveResponse { .. }
                             | MovementPlanSource::Fallback { .. }
+                            | MovementPlanSource::FrontageMission { .. }
                     )
             })
             .and_then(MovementOrder::destination)
@@ -6916,6 +6972,7 @@ impl GameState {
                                 | MovementPlanSource::FormationRelocation { .. }
                                 | MovementPlanSource::DefensiveResponse { .. }
                                 | MovementPlanSource::Fallback { .. }
+                                | MovementPlanSource::FrontageMission { .. }
                         )
                 }) {
                     plan.append(destination, entry_cause, source);
@@ -7021,6 +7078,7 @@ impl GameState {
         {
             self.withdraw_offensive_attacker(combat_id, unit_id);
         }
+        let mission_cleared = self.release_mission_member(unit_id);
         let intent_cleared = self.cancel_destination_intent_only(
             unit_id,
             DestinationIntentCancellationReason::ExplicitStop,
@@ -7028,7 +7086,7 @@ impl GameState {
         let revision = if let Some(plan) = self.orders.get_mut(&unit_id) {
             plan.clear();
             plan.revision()
-        } else if intent_cleared {
+        } else if intent_cleared || mission_cleared {
             self.destination_intents
                 .get(&unit_id)
                 .map_or(1, DestinationIntent::revision)
@@ -7897,6 +7955,7 @@ impl GameState {
         for (unit_id, _, _, _, cost, origin) in candidates {
             if self.combat_rules.automatic_advance == AutomaticAdvancePolicy::EligibleAttackers
                 && remaining_capacity >= cost.value()
+                && self.check_mission_combat_advance(combat.id(), unit_id, origin, combat.target())
                 && self
                     .enter_unit_coordinate(
                         unit_id,
@@ -8287,6 +8346,20 @@ impl GameState {
             None => return false,
         };
 
+        if self.offensive_recovery_entry_invalid(unit_id, next) {
+            self.complete_offensive_step(unit_id);
+            return true;
+        }
+
+        if let Some(MovementPlanSource::FrontageMission { mission }) =
+            self.orders.get(&unit_id).map(MovementOrder::source)
+            && !self.mission_step_permitted(mission, unit_id, current, next, entry_cause)
+        {
+            self.clear_order_for_engagement(unit_id);
+            self.refresh_recovery_candidate(unit_id);
+            return true;
+        }
+
         if let Some(occupant) = self.blocking_occupant_for(unit_id, next) {
             if let Some(order) = self.orders.get_mut(&unit_id) {
                 order.set_block_reason(Some(MovementBlockReason::OccupiedEdge {
@@ -8429,7 +8502,8 @@ impl GameState {
             crate::movement::plan_front_line_deployment_route(self, unit_id, destination)
         } else {
             match source {
-                MovementPlanSource::OffensivePlan { .. } => {
+                MovementPlanSource::OffensivePlan { .. }
+                | MovementPlanSource::FrontageMission { .. } => {
                     Ok(RoutePlan::Unreachable { destination })
                 }
                 MovementPlanSource::FrontLine { .. }

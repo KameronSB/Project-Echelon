@@ -4,6 +4,8 @@ use ech_sim::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
+#[path = "autonomous_opponent/adaptive.rs"]
+mod adaptive;
 #[path = "autonomous_opponent/continuation.rs"]
 mod continuation;
 #[path = "autonomous_opponent/evidence.rs"]

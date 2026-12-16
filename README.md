@@ -58,6 +58,18 @@ Open **Scenarios → Developer / Legacy → Gameplay review** to start at
 the Milan split, a stalled advance, a breakthrough or an AI decision.
 Each opening pauses in ordinary Free Play. Use **Next sectors** to reach
 later Corps, then **Inspect Corps** to review its orders.
+
+Try **Assign the first pocket** for an independent command. Open
+**Inspect → Operations → Review mission**, check the highlighted edges
+and proposed formation, then **Confirm mission**. Containment holds the
+friendly perimeter. Choose **Plan reduction** first to authorise attacks
+inside the pocket. **Detached northern front** shows a separate open span.
+In **Stalled advance**, use **Review recovery** to find the failed contact
+and consider an alternate approach for a blocked Battalion. New AI games
+can now assign containment and reconsider stalled approaches.
+[V3 walkthrough, screenshots and verification](docs/operational-ai-v3.md)
+· [Independent replay and profiling report](docs/operational-ai-v3-verification.md)
+
 [V2.1 walkthrough, native captures and measurements](docs/operational-ai-v2.1-stabilisation.md)
 · [V2 player checklist](docs/operational-ai-v2-player-checklist.md)
 

@@ -40,6 +40,9 @@ impl GameCommand {
                     | Self::SetCommanderPolicy { .. }
                     | Self::ReviewCommanderDecision { .. }
                     | Self::KeepFormationIndependent { .. }
+                    | Self::AssignFrontageMission { .. }
+                    | Self::ReleaseFrontageMission { .. }
+                    | Self::RecoverOffensivePlan { .. }
             )
     }
 
@@ -125,6 +128,36 @@ impl GameState {
                 };
         }
         match command {
+            GameCommand::AssignFrontageMission {
+                issuing_faction,
+                preview,
+            } => {
+                return country.faction == *issuing_faction
+                    && self.command_formation_country(preview.request.owner) == Some(actor)
+                    && self
+                        .front_line_order(preview.request.source)
+                        .is_some_and(|line| {
+                            self.command_formation_country(line.commanding_formation())
+                                == Some(actor)
+                        });
+            }
+            GameCommand::ReleaseFrontageMission {
+                issuing_faction,
+                mission,
+                ..
+            } => {
+                return country.faction == *issuing_faction
+                    && self.mission_country(*mission) == Some(actor);
+            }
+            GameCommand::RecoverOffensivePlan {
+                issuing_faction,
+                stamp,
+            } => {
+                return country.faction == *issuing_faction
+                    && self
+                        .offensive_plan(stamp.plan)
+                        .is_some_and(|p| self.command_formation_country(p.owner) == Some(actor));
+            }
             GameCommand::Reorganise {
                 issuing_faction,
                 preview,
@@ -251,6 +284,38 @@ impl GameState {
         let owns = |id| self.unit(id).is_some_and(|unit| unit.faction() == faction);
         match command {
             GameCommand::SetSupplyFactories { .. } => false,
+            AssignFrontageMission {
+                issuing_faction,
+                preview,
+            } => {
+                *issuing_faction == faction
+                    && self
+                        .front_line_order(preview.request.source)
+                        .is_some_and(|line| line.owning_faction() == faction)
+                    && self
+                        .oob()
+                        .formation(preview.request.owner)
+                        .is_some_and(|f| f.faction() == faction)
+            }
+            ReleaseFrontageMission {
+                issuing_faction,
+                mission,
+                ..
+            } => {
+                *issuing_faction == faction
+                    && self
+                        .frontage_mission(*mission)
+                        .is_some_and(|m| m.faction == faction)
+            }
+            RecoverOffensivePlan {
+                issuing_faction,
+                stamp,
+            } => {
+                *issuing_faction == faction
+                    && self
+                        .offensive_plan(stamp.plan)
+                        .is_some_and(|p| p.faction == faction)
+            }
             GameCommand::ConvertPersonnel {
                 issuing_faction, ..
             }

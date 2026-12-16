@@ -2,8 +2,8 @@
 //! No timer, profile buffer or observer exists in ordinary builds.
 use super::{CombatStatus, FactionId, GameState};
 use crate::{
-    FrontageDemo, RiverCrossingRules, RiverCrossings, build_northern_italy_free_play,
-    prepare_frontage_demo,
+    FrontageDemo, RiverCrossingRules, RiverCrossings, SimulationWorkDiagnostics,
+    build_northern_italy_free_play, prepare_frontage_demo,
 };
 use ech_core::imported_map::ImportedMap;
 use std::time::Instant;
@@ -73,7 +73,7 @@ fn free_play_frontage_stage_profile() {
                 })
                 .unwrap();
         }
-        measure(case, initial);
+        measure(case, initial, ProfileActivity::Combat);
     }
 }
 
@@ -83,6 +83,54 @@ fn installed_game() -> GameState {
     let rivers =
         RiverCrossings::from_imported(&data.rivers, &data.map, RiverCrossingRules::v1()).unwrap();
     build_northern_italy_free_play(data.map, rivers).unwrap()
+}
+
+struct TickSample {
+    repeat: u32,
+    tick: u64,
+    elapsed_ns: u128,
+    stages_ns: [u128; 7],
+    work: SimulationWorkDiagnostics,
+}
+
+fn report_tail(case: &str, frames: &mut [TickSample]) {
+    use TickStage::*;
+    frames.sort_unstable_by_key(|f| (std::cmp::Reverse(f.elapsed_ns), f.repeat, f.tick));
+    for sample in frames.iter().take(8) {
+        let stage = |key: TickStage| sample.stages_ns[key as usize];
+        let other = sample
+            .elapsed_ns
+            .saturating_sub(sample.stages_ns.iter().sum());
+        let work = sample.work;
+        println!(
+            "tail={case},repeat={},tick={},total_ns={},topology_ns={},army_ns={},offensive_ns={},defence_ns={},ai_ns={},movement_ns={},combat_ns={},other_ns={},projections={},candidate_paths={},boundary_edges={},frontier_writes={},rebuilds={},splits={},merges={},movement_searches={},movement_nodes={},army_reviews={},offensive_groups={},offensive_reviews={},defensive_reviews={},defensive_cells={}",
+            sample.repeat,
+            sample.tick,
+            sample.elapsed_ns,
+            stage(Topology),
+            stage(Army),
+            stage(Offensive),
+            stage(Defence),
+            stage(Ai),
+            stage(Movement),
+            stage(Combat),
+            other,
+            work.front_line_projections,
+            work.front_line_candidate_paths,
+            work.front_topology_boundary_edges,
+            work.front_topology_frontier_writes,
+            work.front_topology_rebuilds,
+            work.front_topology_splits,
+            work.front_topology_merges,
+            work.movement_searches,
+            work.movement_nodes_visited,
+            work.army_reconsiderations,
+            work.offensive_candidate_groups,
+            work.offensive_plans_reconsidered,
+            work.defensive_reconsiderations,
+            work.defensive_cells_assessed,
+        );
+    }
 }
 
 /// Grow concurrent fronts in *one* Free Play world. Same roster, map,
@@ -129,11 +177,37 @@ fn free_play_frontage_active_scaling() {
                 crate::CommandResult::DestinationIntentSet { .. }
             ));
         }
-        measure(&format!("Fronts-{count}"), initial);
+        measure(&format!("Fronts-{count}"), initial, ProfileActivity::Combat);
     }
 }
 
-fn measure(case: &str, initial: GameState) {
+#[test]
+#[ignore = "release timings for admitted new missions and both V3 national grants"]
+fn free_play_frontage_v3() {
+    let fresh = installed_game();
+    for (case, demo, minimum) in [
+        ("V3-Reduce", FrontageDemo::ReducePocket, 1),
+        ("V3-Rejoin", FrontageDemo::ContestLink, 1),
+        ("V3-Dual", FrontageDemo::DualPockets, 2),
+    ] {
+        let mut initial = fresh.clone();
+        prepare_frontage_demo(&mut initial, demo).unwrap();
+        measure(case, initial, ProfileActivity::Missions(minimum));
+    }
+    for (case, player) in [("V3-AI-A", FactionId::SideB), ("V3-AI-B", FactionId::SideA)] {
+        let mut initial = fresh.clone();
+        initial.enable_free_play_opponent_v3(player).unwrap();
+        measure(case, initial, ProfileActivity::Missions(1));
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ProfileActivity {
+    Combat,
+    Missions(usize),
+}
+
+fn measure(case: &str, initial: GameState, expected: ProfileActivity) {
     use TickStage::*;
     let first = initial.clock().elapsed().value() + 1;
     let mut reference = initial.clone();
@@ -150,14 +224,27 @@ fn measure(case: &str, initial: GameState) {
     for repeat in 1..=3 {
         let mut state = initial.clone();
         let work = state.work_diagnostics();
+        let mut previous_work = work;
         let mut battle_ticks = 0;
         let mut pocket_ticks = 0;
-        for _ in first..=384 {
+        let mut mission_ticks = 0;
+        let mut peak_missions = 0;
+        let mut mission_route_ticks = 0;
+        for tick in first..=384 {
             state.work_diagnostics.stage_ns = Some([0; 7]);
             let start = Instant::now();
             state.advance_one_tick_detailed();
-            let total = start.elapsed().as_nanos();
-            frames.push((total, state.work_diagnostics.stage_ns.take().unwrap()));
+            let elapsed_ns = start.elapsed().as_nanos();
+            let stages_ns = state.work_diagnostics.stage_ns.take().unwrap();
+            let current_work = state.work_diagnostics();
+            frames.push(TickSample {
+                repeat,
+                tick,
+                elapsed_ns,
+                stages_ns,
+                work: current_work.since(previous_work),
+            });
+            previous_work = current_work;
             battle_ticks +=
                 usize::from(state.combats().any(|c| c.status() == CombatStatus::Active));
             pocket_ticks += usize::from(state.front_line_orders().any(|line| {
@@ -169,16 +256,39 @@ fn measure(case: &str, initial: GameState) {
                             .any(|c| c.kind == crate::FrontComponentKind::Closed)
                     })
             }));
+            if matches!(expected, ProfileActivity::Missions(_)) {
+                let active = state
+                    .frontage_missions()
+                    .filter(|m| m.status == crate::FrontageMissionStatus::Active)
+                    .count();
+                mission_ticks += usize::from(active > 0);
+                peak_missions = peak_missions.max(active);
+                mission_route_ticks += usize::from(state.frontage_missions().any(|mission| {
+                    mission.participants.iter().any(|unit| {
+                        state.order(*unit).is_some_and(|order| {
+                            order.source()
+                                == (crate::MovementPlanSource::FrontageMission {
+                                    mission: mission.id,
+                                })
+                                && order.status().is_active()
+                        })
+                    })
+                }));
+            }
         }
         assert!(
             state == reference,
             "profile diverged in {case} run {repeat}"
         );
         let w = state.work_diagnostics().since(work);
-        assert!(
-            battle_ticks > 0 && w.movement_searches > 0,
-            "inactive workload: {case}"
-        );
+        assert!(w.movement_searches > 0, "no route searches: {case}");
+        match expected {
+            ProfileActivity::Combat => assert!(battle_ticks > 0, "no battles: {case}"),
+            ProfileActivity::Missions(minimum) => assert!(
+                peak_missions >= minimum && mission_route_ticks > 0,
+                "unexercised missions: {case}, peak {peak_missions}, routes {mission_route_ticks} ticks"
+            ),
+        }
         if repeat == 1 {
             println!(
                 "work={case},movement_searches={},movement_nodes={},defensive_routes={},front_routes={},offensive_paths={},offensive_reused={},unchanged_inputs={},offensive_revisions={},projections={},discoveries={}",
@@ -203,13 +313,22 @@ fn measure(case: &str, initial: GameState) {
                 w.offensive_plans_reconsidered,
                 w.defensive_reconsiderations
             );
+            if matches!(expected, ProfileActivity::Missions(_)) {
+                let (reviews, submissions) = state
+                    .opponent()
+                    .map_or((0, 0), |p| (p.reviews, p.submissions));
+                println!(
+                    "missions={case},active_ticks={mission_ticks},peak_active={peak_missions},with_routes={mission_route_ticks},national_reviews={reviews},national_submissions={submissions}"
+                );
+            }
         }
     }
-    report("Tick", frames.iter().map(|f| f.0).collect());
+    report("Tick", frames.iter().map(|f| f.elapsed_ns).collect());
     for stage in [Topology, Army, Offensive, Defence, Ai, Movement, Combat] {
         report(
             &format!("{stage:?}"),
-            frames.iter().map(|f| f.1[stage as usize]).collect(),
+            frames.iter().map(|f| f.stages_ns[stage as usize]).collect(),
         );
     }
+    report_tail(case, &mut frames);
 }

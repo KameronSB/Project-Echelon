@@ -107,6 +107,7 @@ labels!(IntelligenceReason {
     Relieved => "Shortage cleared",
     Escalated => "Referred to higher command",
     Disabled => "Controller switched off",
+    Approach => "Reconsider the blocked local approach",
 });
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
@@ -120,6 +121,7 @@ pub enum CommanderAction {
     CommitReserve(FormationId),
     Request(RequestKind),
     ConsiderFallback,
+    Recover(crate::OffensiveRecoveryStamp),
 }
 impl fmt::Display for CommanderAction {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -133,6 +135,7 @@ impl fmt::Display for CommanderAction {
             Self::CommitReserve(id) => return write!(f, "Commit reserve #{id}"),
             Self::Request(kind) => return write!(f, "Request {kind}"),
             Self::ConsiderFallback => "Consider fallback",
+            Self::Recover(stamp) => stamp.action.label(),
         })
     }
 }

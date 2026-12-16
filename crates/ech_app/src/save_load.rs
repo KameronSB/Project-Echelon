@@ -2411,7 +2411,7 @@ mod tests {
         let (mut game, _) = session::load_scenario(choice).unwrap();
         assert!(game.state().opponent().is_none());
         let human = FactionId::SideA;
-        game.enable_free_play_opponent(human).unwrap();
+        game.enable_free_play_opponent(human, false).unwrap();
         for _ in 0..16 {
             game.advance_one_tick();
         }

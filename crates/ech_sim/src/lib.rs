@@ -23,6 +23,17 @@ pub use commanders::*;
 mod command_authority;
 pub use command_authority::*;
 mod contact;
+mod containment;
+pub use containment::{
+    FrontageMission, FrontageMissionId, FrontageMissionKind, FrontageMissionPreview,
+    FrontageMissionReason, FrontageMissionRejection, FrontageMissionRequest, FrontageMissionResult,
+    FrontageMissionStatus,
+};
+pub use state::operation_recovery::{
+    OffensiveRecoveryAction, OffensiveRecoveryBlocker, OffensiveRecoveryBlockerKind,
+    OffensiveRecoveryPreview, OffensiveRecoveryRejection, OffensiveRecoveryResult,
+    OffensiveRecoveryStamp, OffensiveRecoveryStatus,
+};
 mod control;
 mod production;
 pub use production::*;

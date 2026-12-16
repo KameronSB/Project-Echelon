@@ -39,7 +39,11 @@ impl GameState {
             return Err(Reject::EditArmyMaster);
         }
         let edges = crate::frontline::validate_front_line_edges(self, faction, edges)?;
-        if self.edit_conflicts_with_fallback(id) {
+        if self.edit_conflicts_with_fallback(id)
+            || self
+                .frontage_missions()
+                .any(|mission| mission.request.source == id && mission.status.retains_duty())
+        {
             return Err(Reject::ActiveFrontlineDuty);
         }
         // Replacing an open primary cannot implicitly release its containment.

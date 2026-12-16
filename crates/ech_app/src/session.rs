@@ -1169,7 +1169,8 @@ fn finish_load(
             }
         }
         if choice == Scenario::ItalyFreePlay && ai {
-            simulation.enable_free_play_opponent(player)?;
+            simulation
+                .enable_free_play_opponent(player, review.is_some_and(Review::legacy_opponent))?;
         } else if scenario_allows_sandbox_control(choice) {
             simulation.set_player_faction(player);
         }
@@ -1241,6 +1242,10 @@ fn focus_frontage_review(world: &mut World, name: &str) {
         } else {
             (3, -1)
         }
+    } else if name == "sectors" {
+        (2, -19)
+    } else if name == "recover" || name == "stalled" {
+        (7, -5)
     } else if line.is_some_and(|(_, _, army)| army) {
         (2, -3)
     } else {

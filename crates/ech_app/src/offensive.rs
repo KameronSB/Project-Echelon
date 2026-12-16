@@ -40,7 +40,7 @@ pub(crate) fn progress_evidence(
     let mut text = String::new();
     if progress.delegated > 0 {
         text.push_str(&format!(
-            "{} / {} Corps executing\n",
+            "{} / {} Corps orders active\n",
             progress.active_lanes, progress.delegated
         ));
     }
@@ -124,9 +124,28 @@ pub(crate) fn progress_text(
     plan: &OffensivePlan,
     progress: &ech_sim::OperationalProgress,
 ) -> String {
+    use ech_sim::ProgressReason as R;
+    let headline = match progress.reason {
+        _ if progress.moving == 0
+            && progress.engaged == 0
+            && state.offensive_recovery_recent(plan.id) =>
+        {
+            "Recovering"
+        }
+        R::Advancing | R::Combat
+            if progress.active_lanes < progress.delegated || progress.blocked > 0 =>
+        {
+            "Partial progress"
+        }
+        R::Stalled => "Stalled · No recent progress",
+        R::FailedContacts if progress.engaged == 0 && progress.moving == 0 => {
+            "Stalled · Failed contacts"
+        }
+        reason => reason.label(),
+    };
     format!(
         "{}\n{}\n{}",
-        progress.reason.label(),
+        headline,
         progress_evidence(plan, progress),
         progress_guidance(state, plan, progress),
     )
@@ -142,7 +161,7 @@ pub(crate) fn progress_guidance(
     use ech_sim::OffensiveExecutionPhase as Phase;
     if progress.reason == ech_sim::ProgressReason::Stalled && progress.capacity_blocks > 0 {
         return if progress.failed_contacts > 0 {
-            "Free stacking space. Failed contacts need explicit reactivation."
+            "Free stacking space. Open Operations and review failed contacts before reactivating."
         } else {
             "Check the blocked hex and free stacking space on the approach."
         };

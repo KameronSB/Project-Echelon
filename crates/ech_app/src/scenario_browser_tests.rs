@@ -364,7 +364,32 @@ fn review_browser_uses_cli_starts_and_checks_free_play_before_replacement() {
     click(&mut app, Action::Group(ScenarioGroup::DeveloperLegacy));
     click(&mut app, Action::Group(ScenarioGroup::Review));
     let opening = Review::from_launch("milan", FactionId::SideA, false).unwrap();
-    assert_eq!(REVIEWS.len(), 14);
+    assert_eq!(REVIEWS.len(), 22);
+    for key in [
+        "milan",
+        "continued",
+        "stalled",
+        "relief",
+        "reduction",
+        "rejoin",
+        "merged",
+        "approach",
+        "breakthrough",
+    ] {
+        assert!(Review::from_launch(key, FactionId::SideA, false).is_ok());
+    }
+    for key in ["coordination", "choice", "counter", "recapture"] {
+        assert!(
+            Review::from_launch(key, FactionId::SideA, true)
+                .unwrap()
+                .legacy_opponent()
+        );
+    }
+    assert!(
+        Review::from_launch("coordination", FactionId::SideB, true)
+            .unwrap()
+            .legacy_opponent()
+    );
     for &review in REVIEWS {
         assert_eq!(
             Review::from_launch(review.key, review.human(), review.against_ai()),
@@ -445,6 +470,90 @@ fn gameplay_review_pauses_every_opening_and_does_not_leak_into_free_play() {
                 .is_empty()
         );
         sim.state().validate_combat_indexes().unwrap();
+        if let Some(opponent) = sim.state().opponent() {
+            assert_eq!(
+                opponent.version,
+                if review.legacy_opponent() { 2 } else { 3 }
+            );
+        }
+        let mission = sim.state().frontage_missions().next();
+        if review.key == "adaptive" {
+            let command = sim
+                .state()
+                .opponent()
+                .unwrap()
+                .last_command
+                .as_ref()
+                .unwrap();
+            assert_eq!(command.tick, review.tick);
+            assert_eq!(command.action, ech_sim::OpponentAction::AssignContainment);
+            assert_eq!(command.admission, ech_sim::OpponentAdmission::Accepted);
+            assert_eq!(
+                mission.unwrap().status,
+                ech_sim::FrontageMissionStatus::Active
+            );
+        }
+        let expected = match review.key {
+            "reduce" => Some(ech_sim::FrontageMissionKind::Reduce),
+            "reconnect" => Some(ech_sim::FrontageMissionKind::Contain),
+            "sectors" => Some(ech_sim::FrontageMissionKind::HoldSecondary),
+            _ => None,
+        };
+        if review.key == "dual" {
+            let missions = sim.state().frontage_missions().collect::<Vec<_>>();
+            let [first, second] = missions.as_slice() else {
+                panic!("two independent missions")
+            };
+            assert_eq!(first.request.source, second.request.source);
+            assert_ne!(first.request.component, second.request.component);
+            assert_ne!(first.request.owner, second.request.owner);
+            assert!(
+                first
+                    .participants
+                    .iter()
+                    .all(|id| !second.participants.contains(id))
+            );
+            assert!(first.edges.iter().all(|edge| !second.edges.contains(edge)));
+        } else if !review.against_ai() {
+            assert_eq!(mission.map(|m| m.request.kind), expected);
+        }
+        if let Some(mission) = mission.filter(|_| expected.is_some()) {
+            let state = sim.state();
+            let source = mission.request.source;
+            let topology = state.committed_frontage_topology(source).unwrap();
+            assert_eq!(
+                mission.edges,
+                topology.component(mission.request.component).unwrap().edges
+            );
+            assert_eq!(mission.request.owner, ech_sim::FormationId::new(140));
+            assert_eq!(mission.participants.len(), 9);
+            assert_eq!(mission.status, ech_sim::FrontageMissionStatus::Active);
+            let audit = state.army_frontage_audit(source).unwrap();
+            assert_eq!(audit.status, ech_sim::ArmyFrontageStatus::Complete);
+            if review.key == "sectors" {
+                assert_eq!(audit.sectors.len(), 1);
+                assert_eq!(mission.edges.len(), 12);
+                assert_eq!(topology.primary_component().unwrap().edges.len(), 23);
+                assert_eq!(
+                    audit.sectors[0].edges,
+                    topology.primary_component().unwrap().edges
+                );
+            } else {
+                assert_eq!(audit.sectors.len(), 2);
+            }
+        }
+        if review.key == "recover" {
+            let state = sim.state();
+            let army = state
+                .front_line_orders()
+                .find_map(|line| state.army_delegation(line.id()))
+                .unwrap();
+            assert!(state.offensive_recovery_recent(army.offensive.unwrap()));
+            assert_eq!(
+                crate::command_cards::operation_status(state, army.army),
+                "Recovering"
+            );
+        }
         if review.key == "stalled" {
             let state = sim.state();
             let army = state
@@ -455,8 +564,23 @@ fn gameplay_review_pauses_every_opening_and_does_not_leak_into_free_play() {
             let progress = state.operational_progress(plan.id).unwrap();
             assert_eq!(
                 crate::command_cards::operation_status(state, army.army),
-                "No progress"
+                "Stalled"
             );
+            assert_eq!(
+                (progress.held, progress.objectives, progress.ready),
+                (1, 4, 25)
+            );
+            assert_eq!(
+                (
+                    progress.moving,
+                    progress.engaged,
+                    progress.failed_contacts,
+                    progress.capacity_blocks
+                ),
+                (0, 0, 1, 2)
+            );
+            let audit = state.army_frontage_audit(army.source).unwrap();
+            assert!(audit.sectors.iter().any(|s| s.critical_gaps > 0));
             assert!(
                 crate::offensive::progress_guidance(state, plan, &progress)
                     .contains("stacking space")
@@ -473,6 +597,7 @@ fn gameplay_review_pauses_every_opening_and_does_not_leak_into_free_play() {
     assert_eq!(state.clock().elapsed(), ech_sim::SimTick::ZERO);
     assert!(state.opponent().is_none());
     assert_eq!(state.front_line_orders().len(), 0);
+    assert!(state.frontage_missions().next().is_none());
 }
 
 #[test]
@@ -496,6 +621,7 @@ fn free_play_opponent_browser_is_opt_in_and_takeover_is_an_explicit_paused_trans
     let sim = world.resource::<SimulationResource>();
     assert_eq!(sim.player_faction(), Some(human));
     assert_eq!(sim.state().opponent().unwrap().faction, other);
+    assert_eq!(sim.state().opponent().unwrap().version, 3);
     assert_eq!(
         hud_objective_status(world),
         crate::hud::opponent_status(sim.state())

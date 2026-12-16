@@ -9,6 +9,7 @@ pub(crate) enum Opening {
     Manual(FrontageDemo),
     Observe(FactionId),
     Counterattack,
+    Adaptive(FactionId),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -31,7 +32,7 @@ impl Review {
 
     pub fn human(self) -> FactionId {
         match self.opening {
-            Opening::Observe(side) => side,
+            Opening::Observe(side) | Opening::Adaptive(side) => side,
             _ => FactionId::SideA,
         }
     }
@@ -40,16 +41,38 @@ impl Review {
         !matches!(self.opening, Opening::Manual(_))
     }
 
+    pub fn legacy_opponent(self) -> bool {
+        matches!(self.opening, Opening::Observe(_) | Opening::Counterattack)
+    }
+
     pub fn from_launch(key: &str, player: FactionId, ai: bool) -> Result<Self, String> {
         REVIEWS.iter().copied().find(|r| r.key == key && r.human() == player && r.against_ai() == ai)
             .ok_or_else(|| format!("Unknown Free Play review or incompatible country and opponent for '{key}'. See Developer / Legacy → Gameplay review for supported starts."))
     }
 }
 
-use FrontageDemo::{Breakthrough, Milan, Reduction, Rejoin};
-use Opening::{Counterattack, Manual, Observe};
+use FrontageDemo::{
+    Breakthrough, ContestLink, Disconnected, Milan, Recovery, ReducePocket, Reduction, Rejoin,
+};
+use Opening::{Adaptive, Counterattack, Manual, Observe};
 
 pub(crate) const REVIEWS: &[Review] = &[
+    Review::new("contain", "Assign the first pocket", 102, Manual(Milan)),
+    Review::new("reduce", "3rd Division · reduce", 102, Manual(ReducePocket)),
+    Review::new("reconnect", "Contest the link", 102, Manual(ContestLink)),
+    Review::new(
+        "sectors",
+        "Detached northern front",
+        191,
+        Manual(Disconnected),
+    ),
+    Review::new("recover", "Milan · approach revised", 384, Manual(Recovery)),
+    Review::new(
+        "dual",
+        "Two pockets · two commands",
+        89,
+        Manual(FrontageDemo::DualPockets),
+    ),
     Review::new("milan", "Milan · first split", 102, Manual(Milan)),
     Review::new("continued", "Two pockets", 192, Manual(Milan)),
     Review::new("stalled", "Stalled advance", 384, Manual(Milan)),
@@ -59,6 +82,18 @@ pub(crate) const REVIEWS: &[Review] = &[
     Review::new("merged", "Link restored", 197, Manual(Rejoin)),
     Review::new("approach", "Approach warning", 130, Manual(Breakthrough)),
     Review::new("breakthrough", "Breakthrough", 172, Manual(Breakthrough)),
+    Review::new(
+        "adaptive",
+        "B assigns containment · play A",
+        79,
+        Adaptive(FactionId::SideA),
+    ),
+    Review::new(
+        "adaptive",
+        "A assigns containment · play B",
+        111,
+        Adaptive(FactionId::SideB),
+    ),
     Review::new(
         "coordination",
         "B leads · play A",
