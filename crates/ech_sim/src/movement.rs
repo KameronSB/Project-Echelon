@@ -296,12 +296,35 @@ impl FrontLineDeploymentRouteRegion {
 }
 
 #[derive(Debug, Default)]
+enum SearchGoal {
+    #[default]
+    ReachableArea,
+    Destination(MicroHexCoord),
+    Remaining(BTreeSet<MicroHexCoord>),
+}
+
+impl SearchGoal {
+    /// Every movement cost is positive. When a destination leaves the heap,
+    /// all possible predecessors, including equal-cost ties, have been settled.
+    fn settled(&mut self, coordinate: MicroHexCoord) -> bool {
+        match self {
+            Self::ReachableArea => false,
+            Self::Destination(target) => coordinate == *target,
+            Self::Remaining(targets) => {
+                targets.remove(&coordinate);
+                targets.is_empty()
+            }
+        }
+    }
+}
+
+#[derive(Debug, Default)]
 struct RouteSearchOptions<'a> {
     maximum_nodes: Option<usize>,
     allowed_cells: Option<&'a BTreeSet<MicroHexCoord>>,
     required_control: Option<FactionId>,
     route_region: Option<&'a FrontLineDeploymentRouteRegion>,
-    destinations: Option<&'a BTreeSet<MicroHexCoord>>,
+    goal: SearchGoal,
     collect_blocked_coordinates: bool,
     project_through_hostile_occupancy: bool,
 }
@@ -486,7 +509,6 @@ pub(crate) fn plan_local_route_from(
     {
         return Ok(RoutePlan::Unreachable { destination });
     }
-    let requested = BTreeSet::from([destination]);
     plan_route_from_with_options(
         state,
         unit_id,
@@ -496,7 +518,6 @@ pub(crate) fn plan_local_route_from(
         RouteSearchOptions {
             maximum_nodes: Some(LOCAL_MOVEMENT_MAX_ROUTE_NODES),
             allowed_cells: Some(&allowed),
-            destinations: Some(&requested),
             required_control: (unit.role() == crate::UnitRole::Headquarters)
                 .then_some(unit.faction()),
             ..RouteSearchOptions::default()
@@ -534,7 +555,16 @@ fn plan_route_from_with_options(
         });
     }
 
-    let search = dijkstra_from_until(state, unit, start, horizon, options);
+    let search = dijkstra_from_until(
+        state,
+        unit,
+        start,
+        horizon,
+        RouteSearchOptions {
+            goal: SearchGoal::Destination(destination),
+            ..options
+        },
+    );
     if search.budget_exhausted {
         return Ok(RoutePlan::Unreachable { destination });
     }
@@ -622,6 +652,7 @@ pub(crate) fn plan_advance_route_in_cells(
         RouteSearchOptions {
             project_through_hostile_occupancy: true,
             allowed_cells,
+            goal: SearchGoal::Destination(destination),
             ..RouteSearchOptions::default()
         },
     );
@@ -697,7 +728,17 @@ pub(crate) fn plan_friendly_route_from(
             occupant,
         });
     }
-    let search = dijkstra_from(state, unit, start, horizon, Some(unit.faction()));
+    let search = dijkstra_from_until(
+        state,
+        unit,
+        start,
+        horizon,
+        RouteSearchOptions {
+            required_control: Some(unit.faction()),
+            goal: SearchGoal::Destination(destination),
+            ..RouteSearchOptions::default()
+        },
+    );
     let Some(&total_duration) = search.arrivals.get(&destination) else {
         return Ok(RoutePlan::Unreachable { destination });
     };
@@ -792,7 +833,7 @@ pub(crate) fn plan_deployment_routes_with_budget(
             maximum_nodes,
             required_control: Some(unit.faction()),
             route_region: Some(&route_region),
-            destinations: Some(&destinations_to_search),
+            goal: SearchGoal::Remaining(destinations_to_search.clone()),
             collect_blocked_coordinates: true,
             project_through_hostile_occupancy: false,
             allowed_cells: None,
@@ -935,7 +976,7 @@ fn dijkstra_from_until(
     let mut predecessors = BTreeMap::new();
     let mut blocked_coordinates = BTreeSet::new();
     let mut frontier = BinaryHeap::from([Reverse((TravelTicks::ZERO, start))]);
-    let mut unsettled_destinations = options.destinations.cloned();
+    let mut goal = options.goal;
     let mut nodes_visited = 0;
     let mut budget_exhausted = false;
 
@@ -952,11 +993,8 @@ fn dijkstra_from_until(
         }
         nodes_visited += 1;
         state.record_work(crate::WorkMetric::MovementNodesVisited, 1);
-        if let Some(unsettled) = unsettled_destinations.as_mut() {
-            unsettled.remove(&coordinate);
-            if unsettled.is_empty() {
-                break;
-            }
+        if goal.settled(coordinate) {
+            break;
         }
         let Some(mut neighbours) = coordinate.checked_neighbours() else {
             continue;
@@ -1520,6 +1558,46 @@ mod tests {
                 DEFAULT_PLANNING_HORIZON,
             )
         );
+    }
+
+    #[test]
+    fn single_destination_matches_full_search_and_settles_only_needed_nodes() {
+        let start = MicroHexCoord::new(-4, -2);
+        let cells: Vec<_> = start.checked_within_radius(5).unwrap().collect();
+        let mut state = state_with_unit(
+            cells
+                .iter()
+                .map(|&c| tile(c, TerrainClass::Plains, 0, true)),
+            start,
+        );
+        let id = UnitId::new(1);
+        let horizon = super::UNBOUNDED_ROUTE_HORIZON;
+        for &cell in &cells {
+            state
+                .set_control(cell, TerritorialControl::Controlled(FactionId::SideA))
+                .unwrap();
+        }
+        let full = super::dijkstra(&state, state.unit(id).unwrap(), horizon);
+        assert_eq!(full.nodes_visited, cells.len());
+        for target in cells {
+            let path = super::reconstruct_path(start, target, &full.predecessors).unwrap();
+            let before = state.work_diagnostics();
+            let normal = found_route(plan_route(&state, id, target, horizon).unwrap());
+            let advance =
+                found_advance_route(plan_advance_route(&state, id, target, horizon).unwrap());
+            let friendly = found_route(
+                super::plan_friendly_route_from(&state, id, start, target, horizon).unwrap(),
+            );
+            assert_eq!(normal.path(), path);
+            assert_eq!(normal.total_duration(), full.arrivals[&target]);
+            assert_eq!(advance.peaceful_route(), &normal);
+            assert_eq!(friendly, normal);
+            let work = state.work_diagnostics().since(before);
+            assert_eq!(work.movement_searches, 3);
+            if start.distance_to(target) <= 1 {
+                assert!(work.movement_nodes_visited <= 3 * 7);
+            }
+        }
     }
 
     #[test]
