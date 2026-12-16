@@ -269,6 +269,9 @@ fn subject(command: &C, state: &ech_sim::GameState) -> String {
         C::CreateCorps { .. } => "Create Corps".into(),
         C::FormArmy { .. } => "Form Army".into(),
         C::ReconsiderArmyResponsibility { .. } => "Review Army responsibility".into(),
+        C::AssignFrontageMission { .. } => "Assign frontage mission".into(),
+        C::ReleaseFrontageMission { .. } => "Release frontage mission".into(),
+        C::RecoverOffensivePlan { stamp, .. } => stamp.action.label().into(),
         C::SetReserveFormation { formation, .. } | C::CommitReserveFormation { formation, .. } => {
             format!("Reserve · {}", name(*formation))
         }
@@ -392,6 +395,8 @@ fn rejection_reason(result: &R, state: &ech_sim::GameState) -> Option<String> {
         R::BattleGroup(BattleGroupCommandResult::Rejected(reason)) => reason.to_string(),
         R::Personnel(PersonnelCommandResult::Rejected(reason)) => reason.to_string(),
         R::Handoff(ech_sim::HandoffResult::Rejected(reason)) => reason.to_string(),
+        R::FrontageMission(FrontageMissionResult::Rejected(reason)) => reason.to_string(),
+        R::OffensiveRecovery(OffensiveRecoveryResult::Rejected(reason)) => reason.to_string(),
         R::CommandAssignment(CommandAssignmentResult::Rejected(reason)) => {
             crate::personnel_ui::assignment_reason(state, reason)
         }
@@ -407,6 +412,8 @@ fn rejection_reason(result: &R, state: &ech_sim::GameState) -> Option<String> {
         | R::GroupAreaMove(_)
         | R::AttackOrder(_)
         | R::OffensivePlan(_)
+        | R::OffensiveRecovery(_)
+        | R::FrontageMission(_)
         | R::Defensive(_)
         | R::FormationRelocation(_)
         | R::FrontLineObjective(_)
@@ -429,6 +436,13 @@ fn progress(result: &R, command: &C) -> &'static str {
         }
         R::Handoff(ech_sim::HandoffResult::Completed(_)) => "Handoff completed.",
         R::Handoff(ech_sim::HandoffResult::Cancelled(_)) => "Handoff cancelled.",
+        R::FrontageMission(ech_sim::FrontageMissionResult::Assigned(_)) => {
+            "Mission assigned. Inspect its command and progress in Operations."
+        }
+        R::FrontageMission(ech_sim::FrontageMissionResult::Released(_)) => "Mission released.",
+        R::OffensiveRecovery(ech_sim::OffensiveRecoveryResult::Applied(_)) => {
+            "Recovery ordered. Follow movement and combat in Operations."
+        }
         R::FrontLineOrder(ech_sim::FrontLineCommandResult::ParticipationSet {
             participating: true,
             ..

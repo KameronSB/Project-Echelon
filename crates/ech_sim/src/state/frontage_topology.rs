@@ -33,6 +33,12 @@ impl GameState {
             .iter()
             .map(|c| {
                 let mut assigned = counts.get(&c.id).copied().unwrap_or_default();
+                let independent = self.frontage_missions().find(|mission| {
+                    mission.request.source == source
+                        && mission.request.component == c.id
+                        && mission.request.generation == t.generation
+                        && mission.status == crate::FrontageMissionStatus::Active
+                });
                 let primary = Some(c.id) == t.primary;
                 let kind = if primary && c.kind == FrontComponentKind::Open {
                     if let Some(d) = army {
@@ -59,13 +65,20 @@ impl GameState {
                 } else {
                     Role::Unclassified
                 };
+                if let Some(mission) = independent {
+                    assigned = mission.participants.len();
+                }
                 let reason = match kind {
-                    Role::Primary if army.is_some() && t.delegable_primary().is_none() => {
+                    Role::Primary
+                        if army.is_some()
+                            && self.mission_aware_delegable_primary(source, t).is_none() =>
+                    {
                         "Open split needs separate orders"
                     }
                     Role::Primary if army.is_some() => "Corps sectors on primary only",
                     Role::Primary => "Current operational front",
                     Role::Unclassified => "Mixed or uncertain control",
+                    _ if independent.is_some() => "Independent formation assigned",
                     Role::SecondaryOpen if c.boundary_anchors.iter().any(Option::is_none) => {
                         "Disconnected span needs orders"
                     }

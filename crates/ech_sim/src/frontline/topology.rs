@@ -159,16 +159,21 @@ impl EffectiveFrontageTopology {
     /// Corps inherit one ordered span of the validated open lineage. Other
     /// components stay with the source. No choice by length or component order.
     pub(crate) fn delegable_primary(&self) -> Option<&FrontComponent> {
+        let main = self.open_primary()?;
+        (self.components.iter().all(|c| {
+            c.id == main.id
+                || c.kind == FrontComponentKind::Closed
+                || c.boundary_anchors.iter().all(Option::is_some)
+        }))
+        .then_some(main)
+    }
+
+    pub(crate) fn open_primary(&self) -> Option<&FrontComponent> {
         let main = self.primary_component()?;
         (self.unresolved.is_none()
             && !self.primary_contact_closed
             && main.kind == FrontComponentKind::Open
-            && !main.edges.is_empty()
-            && self.components.iter().all(|c| {
-                c.id == main.id
-                    || c.kind == FrontComponentKind::Closed
-                    || c.boundary_anchors.iter().all(Option::is_some)
-            }))
+            && !main.edges.is_empty())
         .then_some(main)
     }
 }

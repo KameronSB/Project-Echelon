@@ -419,7 +419,7 @@ impl GameState {
         if participants.is_empty()
             || participants
                 .iter()
-                .any(|u| self.command.reserve_by_unit.contains_key(u))
+                .any(|u| self.command.reserve_by_unit.contains_key(u) || self.mission_owns_unit(*u))
         {
             return Err(Rejection::OperationalConflict(formation));
         }

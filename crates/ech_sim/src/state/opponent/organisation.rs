@@ -35,6 +35,18 @@ impl Opponent {
                 {
                     self.reserve = Some(rows.remove(i).1);
                 }
+                // Keep a Division independent of the Army's roster and its
+                // formation reserve. Mission admission chooses the actual owner.
+                if self.version == ADAPTIVE_VERSION
+                    && rows.len() >= 4
+                    && let Some(i) = rows.iter().rposition(|&(_, id)| {
+                        game.oob()
+                            .formation(id)
+                            .is_some_and(|f| f.kind() == FormationKind::Division)
+                    })
+                {
+                    rows.remove(i);
+                }
                 let subordinate_formations = rows.into_iter().map(|(_, id)| id).collect::<Vec<_>>();
                 if subordinate_formations.is_empty() {
                     self.assessment = Some(Reason::NoParticipants);
@@ -120,7 +132,7 @@ impl Opponent {
                 let edges = observation::front(
                     game,
                     issuing_faction,
-                    (self.version == VERSION).then_some(self.army?),
+                    (self.version >= VERSION).then_some(self.army?),
                 );
                 if edges.is_empty() {
                     self.assessment = Some(Reason::Topology);

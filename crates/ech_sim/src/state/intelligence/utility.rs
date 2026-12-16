@@ -107,6 +107,7 @@ impl Controller {
             || match action {
                 A::Suspend => p.manage_operations && p.suspend,
                 A::Resume => p.manage_operations && p.resume,
+                A::Recover(_) => p.manage_operations && p.resume,
                 A::CommitReserve(_) => p.commit_reserves,
                 A::Request(_) => p.request_support,
                 _ => true,
@@ -187,6 +188,24 @@ impl GameState {
         }
         if let Some(p) = &a.offensive {
             let stop = barrier.or_else(|| operation_barrier(&a, p));
+            if p.phase == Phase::Active
+                && !p.scoped
+                && a.source_owner == Some(id)
+                && self
+                    .offensive_plan(p.id)
+                    .is_some_and(|plan| plan.owner == id)
+                && let Some(stamp) = self
+                    .offensive_recovery_preview(p.id)
+                    .and_then(|p| p.recommended)
+                && stamp.plan == p.id
+            {
+                let recovery_barrier = if now < c.commitment || now < c.retry {
+                    Some(R::Cooldown)
+                } else {
+                    protected.filter(|r| !matches!(r, R::Protected | R::Combat))
+                };
+                offer(A::Recover(stamp), R::Approach, 92, recovery_barrier);
+            }
             if p.phase == Phase::Active
                 && let Some(reason) = shortage
             {

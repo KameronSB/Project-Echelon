@@ -331,6 +331,7 @@ impl GameState {
         unit: UnitId,
     ) -> bool {
         self.reserve_authority_permits(record.owner, unit)
+            && !self.mission_owns_unit(unit)
             && (!self.fallback_holds_unit(record.source, unit)
                 || self
                     .fallback_for_source(record.source)

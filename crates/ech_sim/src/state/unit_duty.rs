@@ -43,6 +43,7 @@ impl GameState {
                 reason,
             });
         }
+        let mission = self.mission_for_unit(id);
         let source = self.front_line_assignment_by_unit.get(&id).copied();
         let line = source.and_then(|source| self.front_line_order(source));
         let defence = source.and_then(|source| self.defensive_operation(source));
@@ -86,7 +87,12 @@ impl GameState {
             .destination_intent(id)
             .filter(|intent| intent.status().is_active());
         let engaged = self.engagement_for_unit(id).is_some();
-        let manual_protected = self.defensive_manual(id);
+        let manual_protected = self.defensive_manual(id)
+            && mission.is_none_or(|m| {
+                m.engagements
+                    .get(&id)
+                    .is_none_or(|&combat| self.engagement_for_unit(id) != Some(combat))
+            });
         let headquarters_formations = self
             .oob
             .headquarters_supported_formations(id)
@@ -114,6 +120,7 @@ impl GameState {
         } else if coverage.is_some() || (assignment.is_some() && plan.is_none()) {
             Role::Frontline
         } else if source.is_some()
+            || mission.is_some()
             || plan.is_some()
             || active_order.is_some()
             || active_intent.is_some()
@@ -144,6 +151,7 @@ impl GameState {
             _ => None,
         });
         let controller = movement_controller
+            .or_else(|| mission.map(|m| m.request.owner))
             .or_else(|| plan.map(|plan| plan.owner))
             .or_else(|| fallback.map(|plan| plan.owner))
             .or_else(|| {
@@ -164,6 +172,7 @@ impl GameState {
             .or(reserve_owner)
             .or_else(|| self.oob.hq_formation_for_unit(id).map(FormationRecord::id));
         let committed = engaged
+            || mission.is_some()
             || manual_protected
             || response.is_some()
             || coverage.is_some()
@@ -376,6 +385,23 @@ impl GameState {
                 }
                 .to_owned(),
             )
+        } else if let Some(mission) = mission {
+            if mission.status == crate::FrontageMissionStatus::Active
+                && mission
+                    .edges
+                    .iter()
+                    .any(|edge| edge.friendly() == unit.position())
+            {
+                (
+                    Execution::AtAssignedPosition,
+                    "Holding the assigned independent front".to_owned(),
+                )
+            } else {
+                (
+                    Execution::AwaitingDeployment,
+                    "Awaiting a legal approach to the independent front".to_owned(),
+                )
+            }
         } else if role == Role::RearSupport {
             (
                 Execution::AwaitingDeployment,

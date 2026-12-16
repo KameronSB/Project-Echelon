@@ -144,6 +144,13 @@ impl GameState {
             return Err(Reject::Selection);
         }
         let target = self.handoff_target(action, &formations)?;
+        if formations
+            .iter()
+            .chain(target.iter())
+            .any(|&owner| self.mission_conflicts_with_formation(owner))
+        {
+            return Err(Reject::Conflict);
+        }
         let operation = matches!(action, Action::Join(_) | Action::Withdraw(_));
         let below = |root, id| root == id || self.oob.is_effective_ancestor_of(root, id, now);
         let overlaps = |a, b| below(a, b) || below(b, a);

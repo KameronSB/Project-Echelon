@@ -83,7 +83,8 @@ impl GameState {
     /// regrouping even when execution or the simulation clock is paused.
     #[must_use]
     pub fn formation_has_operational_conflict(&self, formation: FormationId) -> bool {
-        self.formation_has_operation(formation)
+        self.mission_conflicts_with_formation(formation)
+            || self.formation_has_operation(formation)
             || self.command.reserves.values().any(|r| {
                 formation == r.formation
                     || formation == r.owner

@@ -19,6 +19,7 @@ mod validation;
 // Retain the original national policy for existing V11 saves. The V2
 // controller uses the same fields and appends decision labels only.
 const VERSION: u16 = 2;
+const ADAPTIVE_VERSION: u16 = 3;
 const TRACE_LIMIT: usize = 24;
 const REVIEW: u64 = 8;
 const RETRY: u64 = 32;
@@ -41,7 +42,9 @@ labels!(OpponentAction {
     Assess => "Review front", Rest => "Regroup", Contain => "Defend sector",
     LeadFirst => "Posture · first Corps leads",
     LeadSecond => "Posture · second Corps leads",
-    Secure => "Defend lost ground"
+    Secure => "Defend lost ground",
+    AssignContainment => "Assign independent containment",
+    RecoverApproach => "Reconsider local approach"
 });
 
 labels!(OpponentCorpsRole {
@@ -100,6 +103,19 @@ impl GameState {
     /// Explicit host choice at setup. A legacy or already running scenario
     /// cannot acquire a controller by loading it or changing the local view.
     pub fn enable_free_play_opponent(&mut self, human: FactionId) -> Result<(), String> {
+        self.enable_free_play_opponent_version(human, VERSION)
+    }
+
+    /// Explicitly grant the V3 national policy for a fresh Free Play session.
+    pub fn enable_free_play_opponent_v3(&mut self, human: FactionId) -> Result<(), String> {
+        self.enable_free_play_opponent_version(human, ADAPTIVE_VERSION)
+    }
+
+    fn enable_free_play_opponent_version(
+        &mut self,
+        human: FactionId,
+        version: u16,
+    ) -> Result<(), String> {
         let faction = human.opposite();
         let country = self
             .unique_country_for_faction(faction)
@@ -120,7 +136,7 @@ impl GameState {
             return Err("Opponent setup requires fresh Northern Italy Free Play".into());
         }
         self.opponent = Some(Opponent {
-            version: VERSION,
+            version,
             country,
             faction,
             phase: OpponentPhase::Organise,
@@ -295,8 +311,17 @@ impl Opponent {
             self.next_review = now.saturating_add(RETRY);
             // Bounded survey retries require no command. V2 stops after
             // an actual rejection, even if changed terrain reorders choices.
-            if self.attempts >= MAX_ATTEMPTS
-                || (issued && (self.version == VERSION || self.phase != OpponentPhase::Select))
+            let refused_adaptation = issued
+                && self.last_command.as_ref().is_some_and(|d| {
+                    matches!(
+                        d.action,
+                        OpponentAction::AssignContainment | OpponentAction::RecoverApproach
+                    )
+                });
+            if refused_adaptation {
+                self.attempts = 0;
+            } else if self.attempts >= MAX_ATTEMPTS
+                || (issued && (self.version >= VERSION || self.phase != OpponentPhase::Select))
             {
                 self.phase = OpponentPhase::Hold;
             }

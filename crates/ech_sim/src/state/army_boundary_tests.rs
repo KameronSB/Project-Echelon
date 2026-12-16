@@ -196,6 +196,71 @@ fn army_boundary_unanchored_open_split_suspends_corps_without_promoting_the_pock
 }
 
 #[test]
+fn independent_secondary_duty_restores_only_the_proven_primary_until_release() {
+    use crate::{FrontageMissionKind, FrontageMissionRequest, FrontageMissionResult};
+
+    let (mut game, source, walker, pocket) = boundary_army_with_pocket();
+    let children = game.army_delegation(source).unwrap().children.clone();
+    boundary_move(&mut game, source, walker, 3, 1);
+    let split = game.committed_frontage_topology(source).unwrap();
+    let primary = split.primary;
+    let secondary = split
+        .components
+        .iter()
+        .find(|c| Some(c.id) != primary && c.id != pocket)
+        .unwrap();
+    assert_eq!(
+        game.army_frontage_audit(source).unwrap().status,
+        crate::ArmyFrontageStatus::MultiComponent
+    );
+    let request = FrontageMissionRequest {
+        source,
+        generation: split.generation,
+        component: secondary.id,
+        owner: FormationId::new(140),
+        kind: FrontageMissionKind::HoldSecondary,
+    };
+    assert!(
+        game.preview_frontage_mission(FrontageMissionRequest {
+            kind: FrontageMissionKind::Reduce,
+            ..request
+        })
+        .is_err()
+    );
+    let preview = game.preview_frontage_mission(request).unwrap();
+    assert_eq!(preview.edges, secondary.edges);
+    let assigned = game.apply_command(&GameCommand::AssignFrontageMission {
+        issuing_faction: FactionId::SideA,
+        preview: Box::new(preview),
+    });
+    let CommandResult::FrontageMission(FrontageMissionResult::Assigned(mission)) = assigned else {
+        panic!("{assigned:?}");
+    };
+    game.advance_ticks(10);
+    assert_army_partition_complete(&game, source);
+    assert_eq!(game.army_delegation(source).unwrap().children, children);
+    assert_eq!(
+        game.committed_frontage_topology(source).unwrap().primary,
+        primary
+    );
+    let release = game.apply_command(&GameCommand::ReleaseFrontageMission {
+        issuing_faction: FactionId::SideA,
+        mission,
+        expected_revision: game.frontage_mission(mission).unwrap().revision,
+    });
+    assert_eq!(
+        release,
+        CommandResult::FrontageMission(FrontageMissionResult::Released(mission))
+    );
+    assert_eq!(
+        game.army_frontage_audit(source).unwrap().status,
+        crate::ArmyFrontageStatus::MultiComponent
+    );
+    assert!(game.army_delegation(source).unwrap().scopes.is_empty());
+    assert_eq!(game.army_delegation(source).unwrap().children, children);
+}
+
+#[test]
 fn army_boundary_ordinary_entry_reduces_and_removes_only_the_hostile_pocket() {
     let (mut game, source, walker, pocket) = boundary_army_with_pocket();
     let primary = game.committed_frontage_topology(source).unwrap().primary;

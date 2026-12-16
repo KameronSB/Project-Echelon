@@ -208,6 +208,9 @@ impl GameState {
             })
             .collect::<Vec<_>>();
         for &unit_id in additions {
+            if self.mission_owns_unit(unit_id) || self.mission_conflicts_with_formation(host) {
+                return Err(R::ActiveAssignmentConflict(unit_id));
+            }
             let unit = self
                 .unit(unit_id)
                 .filter(|unit| {

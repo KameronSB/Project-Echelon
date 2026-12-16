@@ -1045,6 +1045,42 @@ impl GameState {
         Some(result)
     }
 
+    pub(super) fn mission_aware_delegable_primary<'a>(
+        &self,
+        source: FrontLineOrderId,
+        topology: &'a crate::EffectiveFrontageTopology,
+    ) -> Option<&'a crate::FrontComponent> {
+        if let Some(primary) = topology.delegable_primary() {
+            return Some(primary);
+        }
+        let primary = topology.open_primary()?;
+        let covered = topology.components.iter().all(|component| {
+            component.id == primary.id
+                || component.kind == crate::FrontComponentKind::Closed
+                || component.boundary_anchors.iter().all(Option::is_some)
+                || self.frontage_missions().any(|mission| {
+                    mission.request.source == source
+                        && mission.request.component == component.id
+                        && mission.request.kind == crate::FrontageMissionKind::HoldSecondary
+                        && (mission.status == crate::FrontageMissionStatus::Active
+                            || mission.reason == crate::FrontageMissionReason::ProjectionPending)
+                        && self.eligible_mission_formation(mission.request.owner, mission.faction)
+                        && self.mission_continues_component(mission, topology, component)
+                })
+        });
+        covered.then_some(primary)
+    }
+
+    pub(super) fn refresh_mission_parent_scope(&mut self, source: FrontLineOrderId) {
+        let has_extra_open = self
+            .committed_frontage_topology(source)
+            .is_some_and(|t| t.open_primary().is_some() && t.delegable_primary().is_none());
+        if has_extra_open && let Some(army) = self.command.armies.get_mut(&source) {
+            army.scope_generation = None;
+            self.synchronise_army_scopes(source);
+        }
+    }
+
     /// Authoritative parent topology changes update exact scopes, never unit composition.
     pub(super) fn synchronise_army_scopes(&mut self, source: FrontLineOrderId) {
         let Some(d) = self.command.armies.get(&source).cloned() else {
@@ -1058,7 +1094,7 @@ impl GameState {
         }
         let generation = topology.generation;
         let mut scopes = BTreeMap::new();
-        if let Some(main) = topology.delegable_primary()
+        if let Some(main) = self.mission_aware_delegable_primary(source, topology)
             && (topology.components.len() == 1 || self.validate_frontage_topology(source).is_ok())
         {
             let groups = army_frontage_groups(&main.edges);
@@ -1122,7 +1158,8 @@ impl GameState {
         let d = self.command.armies.get(&parent)?;
         let child = self.front_line_order(source)?.commanding_formation();
         let current = self.committed_frontage_topology(parent).filter(|t| {
-            Some(t.generation) == d.scope_generation && t.delegable_primary().is_some()
+            Some(t.generation) == d.scope_generation
+                && self.mission_aware_delegable_primary(parent, t).is_some()
         });
         Some(
             match current
@@ -1152,7 +1189,9 @@ impl GameState {
         let mut status = match topology {
             None => Status::ProjectionPending,
             Some(t) if t.unresolved.is_some() => Status::Unresolved,
-            Some(t) if t.delegable_primary().is_none() => Status::MultiComponent,
+            Some(t) if self.mission_aware_delegable_primary(source, t).is_none() => {
+                Status::MultiComponent
+            }
             Some(t) if Some(t.generation) != d.scope_generation => Status::ProjectionPending,
             Some(_)
                 if self

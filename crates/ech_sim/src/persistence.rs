@@ -33,6 +33,8 @@ pub const INTELLIGENCE_SAVE_FORMAT_VERSION: u32 = 9;
 pub const PRODUCTION_SAVE_FORMAT_VERSION: u32 = 10;
 /// Free Play with an explicit national controller. Manual games still use V10.
 pub const OPPONENT_SAVE_FORMAT_VERSION: u32 = 11;
+/// Optional independent frontage and recovery authority.
+pub const FRONTAGE_MISSION_SAVE_FORMAT_VERSION: u32 = 12;
 const MAGIC: &[u8; 8] = b"ECHSAVE1";
 const HEADER_BYTES: usize = 8 + 4 + 8 + 32;
 
@@ -153,6 +155,13 @@ type ProductionSavePayload = (
     crate::production::Production,
 );
 
+type FrontageMissionSavePayload = (
+    ProductionSavePayload,
+    Option<crate::Opponent>,
+    crate::containment::FrontageMissions,
+    crate::state::operation_recovery::OffensiveRecoveryState,
+);
+
 type PersonnelSavePayload = (
     SaveMetadata,
     FrozenSimulation,
@@ -191,6 +200,8 @@ impl FrozenSimulation {
                 &state.intelligence,
                 &state.production,
                 &state.opponent,
+                &state.frontage_missions,
+                &state.offensive_recovery,
             ))
             .map_err(codec_error)?
             > MAX_SAVE_BYTES.saturating_sub(2048) as u64
@@ -487,12 +498,15 @@ impl FrozenSimulation {
             .handoffs
             .validate_bounds(self.saved_tick())
             .map_err(SaveError::InvalidState)?;
-        crate::OrderOfBattle::with_independence(
+        let oob = crate::OrderOfBattle::with_independence(
             self.oob.clone(),
             self.state.units(),
             &self.state.handoffs.independence,
         )
         .map_err(|e| SaveError::InvalidState(e.to_string()))?;
+        self.state
+            .validate_mission_formations(&oob)
+            .map_err(SaveError::InvalidState)?;
         Ok(())
     }
 
@@ -523,6 +537,22 @@ impl FrozenSimulation {
 
     /// Deterministic authority-only encoding suitable for continuation evidence.
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, SaveError> {
+        let legacy = self.legacy_canonical_bytes()?;
+        if self.state.frontage_missions.present() || self.state.offensive_recovery.present() {
+            codec()
+                .serialize(&(
+                    FRONTAGE_MISSION_SAVE_FORMAT_VERSION,
+                    legacy,
+                    &self.state.frontage_missions,
+                    &self.state.offensive_recovery,
+                ))
+                .map_err(codec_error)
+        } else {
+            Ok(legacy)
+        }
+    }
+
+    fn legacy_canonical_bytes(&self) -> Result<Vec<u8>, SaveError> {
         if let Some(opponent) = self.state.opponent() {
             codec()
                 .serialize(&(
@@ -659,7 +689,36 @@ pub fn encode_save(
     if metadata.map_fingerprint != snapshot.map_fingerprint {
         return Err(SaveError::MapMismatch);
     }
-    let (version, payload) = if !snapshot.state.production.is_empty() {
+    let (version, payload) = if snapshot.state.frontage_missions.present()
+        || snapshot.state.offensive_recovery.present()
+    {
+        let production = (
+            (
+                metadata,
+                snapshot,
+                &snapshot.river_binding,
+                &snapshot.supply_binding,
+                &snapshot.logistics_binding,
+                &snapshot.battle_group_binding,
+                &snapshot.personnel_binding,
+                &snapshot.country_binding,
+                &snapshot.state.handoffs,
+            ),
+            &snapshot.state.intelligence,
+            &snapshot.state.production,
+        );
+        (
+            FRONTAGE_MISSION_SAVE_FORMAT_VERSION,
+            codec()
+                .serialize(&(
+                    production,
+                    &snapshot.state.opponent,
+                    &snapshot.state.frontage_missions,
+                    &snapshot.state.offensive_recovery,
+                ))
+                .map_err(codec_error)?,
+        )
+    } else if !snapshot.state.production.is_empty() {
         let production = (
             (
                 metadata,
@@ -844,6 +903,7 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
         INTELLIGENCE_SAVE_FORMAT_VERSION,
         PRODUCTION_SAVE_FORMAT_VERSION,
         OPPONENT_SAVE_FORMAT_VERSION,
+        FRONTAGE_MISSION_SAVE_FORMAT_VERSION,
     ]
     .contains(&version)
     {
@@ -861,7 +921,53 @@ pub fn decode_save(bytes: &[u8]) -> Result<(SaveMetadata, FrozenSimulation), Sav
     if blake3::hash(payload).as_bytes().as_slice() != &bytes[20..HEADER_BYTES] {
         return Err(SaveError::IntegrityMismatch);
     }
-    let (metadata, snapshot, canonical) = if matches!(
+    let (metadata, snapshot, canonical) = if version == FRONTAGE_MISSION_SAVE_FORMAT_VERSION {
+        let decoded: FrontageMissionSavePayload =
+            codec().deserialize(payload).map_err(codec_error)?;
+        let canonical = codec().serialize(&decoded).map_err(codec_error)?;
+        let (
+            (
+                (
+                    metadata,
+                    mut snapshot,
+                    rivers,
+                    supply,
+                    logistics,
+                    groups,
+                    personnel,
+                    countries,
+                    handoffs,
+                ),
+                intelligence,
+                production,
+            ),
+            opponent,
+            missions,
+            recovery,
+        ) = decoded;
+        if (!missions.present() && !recovery.present())
+            || (personnel.is_some() && countries.is_some())
+            || ((!production.is_empty() || opponent.is_some())
+                && (countries.is_none() || supply.is_none()))
+        {
+            return Err(SaveError::InvalidState(
+                "invalid operational authority envelope".into(),
+            ));
+        }
+        snapshot.river_binding = rivers;
+        snapshot.supply_binding = supply;
+        snapshot.logistics_binding = logistics;
+        snapshot.battle_group_binding = groups;
+        snapshot.personnel_binding = personnel;
+        snapshot.country_binding = countries;
+        snapshot.state.handoffs = handoffs;
+        snapshot.state.production = production;
+        snapshot.state.opponent = opponent;
+        snapshot.state.intelligence = intelligence;
+        snapshot.state.frontage_missions = missions;
+        snapshot.state.offensive_recovery = recovery;
+        (metadata, snapshot, canonical)
+    } else if matches!(
         version,
         HANDOFF_SAVE_FORMAT_VERSION
             | INTELLIGENCE_SAVE_FORMAT_VERSION

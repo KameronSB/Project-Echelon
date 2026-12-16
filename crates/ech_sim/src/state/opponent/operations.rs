@@ -14,7 +14,7 @@ impl Opponent {
             self.next_review = now + RETRY;
             return Some(A::Contain);
         }
-        if self.version == VERSION
+        if self.version >= VERSION
             && self.plan.is_some()
             && let Err(reason) = coordination::check_wings(game, self)
         {
@@ -36,7 +36,7 @@ impl Opponent {
                     return result;
                 }
             }
-            let proposal = if self.version == VERSION && self.plan.is_some() {
+            let proposal = if self.version >= VERSION && self.plan.is_some() {
                 match coordination::next_objective(game, self) {
                     Ok(cells) => Some(cells),
                     Err(Reason::UnsupportedObjective) => None,
@@ -103,7 +103,7 @@ impl Opponent {
         }
         match self.phase {
             P::Prepare => {
-                let posture_action = if self.version == VERSION
+                let posture_action = if self.version >= VERSION
                     && let Some(lead) = game.opponent_lead_corps()
                 {
                     if self.corps.first() == Some(&lead) {
@@ -201,7 +201,7 @@ impl Opponent {
         let plan = game.offensive_plan(id)?;
         // A secured wing retains its own completed snapshot. Its stocks
         // and ready units cannot mask exhaustion of the sole live Corps.
-        let mut facts = if self.version == VERSION
+        let mut facts = if self.version >= VERSION
             && let Some(lead) = game.opponent_lead_corps()
         {
             game.operational_facts(
@@ -229,7 +229,13 @@ impl Opponent {
             self.assessment = Some(Reason::Protected);
             return None;
         }
-        if self.version == VERSION
+        if self.version == ADAPTIVE_VERSION
+            && self.suspended.is_none()
+            && let Some(attempt) = self.adapt_operation(game, now, id, &facts)
+        {
+            return attempt;
+        }
+        if self.version >= VERSION
             && self.suspended.is_none()
             && !self.reinforced
             && coordination::breakthrough(game, self)
@@ -242,7 +248,7 @@ impl Opponent {
             }
         }
         let plan = game.offensive_plan(id)?;
-        if self.version == VERSION
+        if self.version >= VERSION
             && plan.execution.phase == Phase::Completed
             && (facts.failed_contacts > 0 || facts.failed > 0)
         {
@@ -251,7 +257,7 @@ impl Opponent {
             self.next_review = now + RETRY;
             return Some(A::Contain);
         }
-        if self.version == VERSION
+        if self.version >= VERSION
             && plan.execution.phase == Phase::Completed
             && facts.held < facts.objectives
         {
@@ -360,5 +366,120 @@ impl Opponent {
         }
         self.phase = P::Monitor;
         Some(A::Assess)
+    }
+
+    /// A due V3 review can submit one local amendment or independent mission.
+    /// The outer option records whether its submission slot was used.
+    fn adapt_operation(
+        &mut self,
+        game: &mut GameState,
+        now: u64,
+        plan: OffensivePlanId,
+        facts: &OperationalProgress,
+    ) -> Option<Option<A>> {
+        if self.last_command.as_ref().is_some_and(|last| {
+            matches!(last.action, A::AssignContainment | A::RecoverApproach)
+                && now.saturating_sub(last.tick) < RETRY
+        }) {
+            return None;
+        }
+        if let Some(preview) = self.independent_containment(game) {
+            let result = self.submit(
+                game,
+                A::AssignContainment,
+                GameCommand::AssignFrontageMission {
+                    issuing_faction: self.faction,
+                    preview: Box::new(preview),
+                },
+            );
+            self.next_review = now.saturating_add(RETRY);
+            return Some(
+                matches!(
+                    result,
+                    Some(CommandResult::FrontageMission(
+                        crate::FrontageMissionResult::Assigned(_)
+                    ))
+                )
+                .then_some(A::AssignContainment),
+            );
+        }
+        if facts.engaged > 0
+            || facts.moving > 0
+            || facts.pending > 0
+            || facts.held == facts.objectives
+            || matches!(
+                facts.reason,
+                Reason::Supply | Reason::Protected | Reason::Topology | Reason::SplitFront
+            )
+            || (facts.failed_contacts == 0 && facts.capacity_blocks == 0)
+        {
+            return None;
+        }
+        let stamp = game.offensive_recovery_preview(plan)?.recommended?;
+        let result = self.submit(
+            game,
+            A::RecoverApproach,
+            GameCommand::RecoverOffensivePlan {
+                issuing_faction: self.faction,
+                stamp,
+            },
+        );
+        self.next_review = now.saturating_add(RETRY);
+        Some(
+            matches!(
+                result,
+                Some(CommandResult::OffensiveRecovery(
+                    crate::OffensiveRecoveryResult::Applied(_)
+                ))
+            )
+            .then_some(A::RecoverApproach),
+        )
+    }
+
+    fn independent_containment(&self, game: &GameState) -> Option<crate::FrontageMissionPreview> {
+        use crate::FrontageMissionStatus as Status;
+        use crate::{FrontageMissionKind as Kind, FrontageMissionRequest};
+        let source = self.source?;
+        let topology = game.committed_frontage_topology(source)?;
+        if topology.unresolved.is_some() {
+            return None;
+        }
+        for component in topology
+            .components
+            .iter()
+            .filter(|c| Some(c.id) != topology.primary)
+            .take(4)
+        {
+            if game.frontage_missions().any(|m| {
+                m.request.source == source
+                    && m.request.component == component.id
+                    && matches!(m.status, Status::Active | Status::Suspended)
+            }) {
+                continue;
+            }
+            for owner in game
+                .independent_commands(self.country)
+                .iter()
+                .filter(|row| {
+                    row.battalions > 0
+                        && Some(row.formation) != self.army
+                        && Some(row.formation) != self.reserve
+                })
+                .map(|row| row.formation)
+                .take(4)
+            {
+                let request = FrontageMissionRequest {
+                    source,
+                    component: component.id,
+                    generation: topology.generation,
+                    owner,
+                    kind: Kind::Contain,
+                };
+                if let Ok(preview) = game.preview_frontage_mission(request) {
+                    return Some(preview);
+                }
+            }
+        }
+        None
     }
 }

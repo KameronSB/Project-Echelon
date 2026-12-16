@@ -168,7 +168,7 @@ mod tests {
         );
         let valid = encode_save(&metadata(&state), &snapshot).unwrap();
         let mut bytes = valid.clone();
-        let unsupported = crate::OPPONENT_SAVE_FORMAT_VERSION + 1;
+        let unsupported = crate::FRONTAGE_MISSION_SAVE_FORMAT_VERSION + 1;
         bytes[8..12].copy_from_slice(&unsupported.to_le_bytes());
         assert!(matches!(
             decode_save(&bytes),
@@ -352,6 +352,11 @@ fn persistence_rejects_forged_graph_endpoints_factions_and_hq_work() {
 
 impl GameState {
     pub(crate) fn validate_persistence_bounds(&self) -> Result<(), SaveError> {
+        self.validate_frontage_missions()
+            .map_err(SaveError::InvalidState)?;
+        self.offensive_recovery
+            .validate_saved_storage()
+            .map_err(SaveError::InvalidState)?;
         self.battle_groups
             .validate_bounds(self.clock.elapsed())
             .map_err(invalid)?;
@@ -551,6 +556,16 @@ impl GameState {
         self.validate_intelligence().map_err(invalid)?;
         self.validate_opponent().map_err(invalid)?;
         self.validate_persistence_bounds()?;
+        self.validate_mission_formations(&self.oob)
+            .map_err(invalid)?;
+        for mission in self.frontage_missions().filter(|m| m.status.retains_duty()) {
+            let source_country = self
+                .front_line_order(mission.request.source)
+                .and_then(|line| self.command_formation_country(line.commanding_formation()));
+            if source_country != self.command_formation_country(mission.request.owner) {
+                return Err(invalid("saved frontage mission country mismatch"));
+            }
+        }
         self.validate_personnel().map_err(invalid)?;
         self.validate_named_commanders().map_err(invalid)?;
         self.validate_battle_groups().map_err(invalid)?;
@@ -1162,6 +1177,12 @@ impl GameState {
     ) -> Result<(), SaveError> {
         let valid = match owner {
             MovementPlanSource::Direct | MovementPlanSource::GroupArea => true,
+            MovementPlanSource::FrontageMission { mission } => {
+                self.frontage_mission(mission).is_some_and(|m| {
+                    m.status == crate::FrontageMissionStatus::Active
+                        && m.participants.binary_search(&unit).is_ok()
+                })
+            }
             MovementPlanSource::FormationRelocation { plan_id } => {
                 self.relocations.owners.get(&unit) == Some(&plan_id)
             }
@@ -1533,6 +1554,8 @@ impl GameState {
             handoffs: self.handoffs.clone(),
             production: self.production.clone(),
             opponent: self.opponent.clone(),
+            frontage_missions: self.frontage_missions.clone(),
+            offensive_recovery: self.offensive_recovery.clone(),
             intelligence: self.intelligence.clone(),
             intelligence_work: Default::default(),
             personnel: Default::default(),
