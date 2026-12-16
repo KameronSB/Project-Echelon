@@ -53,8 +53,13 @@ Use **Show** on the pocket and Corps rows to compare responsibilities.
 Defenders warn about approaching concentrations and prioritise confirmed
 breakthroughs. After securing an objective the computer can leave one
 Corps holding while the other advances.
-[Play the Milan split and other paused openings](docs/operational-ai-v2-player-checklist.md)
-· [Native captures, recovery checks and timings](docs/operational-ai-v2-verification.md)
+
+Open **Scenarios → Developer / Legacy → Gameplay review** to start at
+the Milan split, a stalled advance, a breakthrough or an AI decision.
+Each opening pauses in ordinary Free Play. Use **Next sectors** to reach
+later Corps, then **Inspect Corps** to review its orders.
+[V2.1 walkthrough, native captures and measurements](docs/operational-ai-v2.1-stabilisation.md)
+· [V2 player checklist](docs/operational-ai-v2-player-checklist.md)
 
 **Northern Italy — Defence of Piacenza** puts you in command of the defender
 against the existing supply-aware opponent. Open the mission briefing for the
