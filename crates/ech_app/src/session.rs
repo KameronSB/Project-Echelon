@@ -1,7 +1,7 @@
 //! Small Menu -> Loading -> Playing lifecycle; session caches reset at one boundary.
 use crate::ui_button::{UiButton as Button, UiInteraction as Interaction};
 use crate::{
-    scenario_catalogue::{ScenarioBrowser, ScenarioCatalogue, ScenarioGroup},
+    scenario_catalogue::{ScenarioBrowser, ScenarioCatalogue, ScenarioGroup, reviews::Review},
     simulation::SimulationResource,
     ui_theme::OperationalUiTheme,
 };
@@ -170,6 +170,7 @@ pub(crate) enum Action {
     SelectScenario(Scenario),
     Back,
     Start(Scenario),
+    Review(Review),
     Quit,
     Return,
     Discard,
@@ -460,7 +461,14 @@ impl Plugin for SessionPlugin {
         )
         .add_systems(Last, transition)
         .add_plugins(crate::overview::OverviewPlugin);
-        if std::env::var_os("ECH_SCENARIO_PROBE").is_some() {
+        if let Some(directory) = std::env::var_os("ECH_REVIEW_BROWSER_CAPTURE") {
+            app.insert_resource(bevy::winit::WinitSettings::continuous())
+                .insert_resource(ReviewCapture {
+                    directory: directory.into(),
+                    frame: 0,
+                })
+                .add_systems(Last, review_browser_probe.after(transition));
+        } else if std::env::var_os("ECH_SCENARIO_PROBE").is_some() {
             app.insert_resource(bevy::winit::WinitSettings::continuous())
                 .init_resource::<NativeProbe>()
                 .add_systems(Last, native_probe.after(transition));
@@ -1145,19 +1153,28 @@ fn finish_load(
     choice: Scenario,
     result: Result<(SimulationResource, Option<ImportedMap>), String>,
 ) {
-    let review = (choice == Scenario::ItalyFreePlay)
-        .then(|| std::env::var("ECH_FRONTAGE_REVIEW").ok())
-        .flatten();
+    let mut review = world
+        .get_resource_mut::<ScenarioBrowser>()
+        .and_then(|mut b| b.review.take());
     let result = result.and_then(|(mut simulation, import)| {
         let browser = world.get_resource::<ScenarioBrowser>();
-        let player = browser.map_or(ech_sim::FactionId::SideA, |b| b.controlled_faction);
-        if choice == Scenario::ItalyFreePlay && browser.is_some_and(|b| b.computer_opponent) {
+        let mut player = browser.map_or(ech_sim::FactionId::SideA, |b| b.controlled_faction);
+        let mut ai = browser.is_some_and(|b| b.computer_opponent);
+        if choice == Scenario::ItalyFreePlay {
+            if let Some(start) = review {
+                player = start.human();
+                ai = start.against_ai();
+            } else if let Ok(key) = std::env::var("ECH_FRONTAGE_REVIEW") {
+                review = Some(Review::from_launch(&key, player, ai)?);
+            }
+        }
+        if choice == Scenario::ItalyFreePlay && ai {
             simulation.enable_free_play_opponent(player)?;
         } else if scenario_allows_sandbox_control(choice) {
             simulation.set_player_faction(player);
         }
-        if let Some(name) = &review {
-            simulation.prepare_frontage_review(name)?;
+        if let Some(start) = review {
+            simulation.prepare_frontage_review(start)?;
         }
         Ok((simulation, import))
     });
@@ -1176,8 +1193,8 @@ fn finish_load(
             if choice == Scenario::ItalyObjectives {
                 focus_objective_demo(world);
             }
-            if let Some(name) = &review {
-                focus_frontage_review(world, name);
+            if let Some(start) = review {
+                focus_frontage_review(world, start.key);
             }
             world.resource_mut::<Session>().phase = Phase::Playing;
             world.resource_mut::<Session>().active = Some(choice);
@@ -1491,14 +1508,23 @@ pub(crate) fn interact(world: &mut World) {
                     world.resource_mut::<Session>().dirty = true;
                 }
             }
-            (Phase::Browsing, Action::Start(choice)) => {
+            (Phase::Browsing, Action::Start(_) | Action::Review(_)) => {
+                let browser = world.resource::<ScenarioBrowser>();
+                let (choice, review) = match action {
+                    Action::Start(choice) if browser.selected == Some(choice) => (choice, None),
+                    Action::Review(start) if browser.group == ScenarioGroup::Review => {
+                        (Scenario::ItalyFreePlay, Some(start))
+                    }
+                    _ => continue,
+                };
                 let available =
                     world.resource::<ScenarioCatalogue>().0.iter().any(|entry| {
                         entry.definition.scenario == choice && entry.availability.is_ok()
                     });
-                if !available || world.resource::<ScenarioBrowser>().selected != Some(choice) {
+                if !available {
                     continue;
                 }
+                world.resource_mut::<ScenarioBrowser>().review = review;
                 let mut s = world.resource_mut::<Session>();
                 s.phase = if s.active.is_some() {
                     Phase::Replace(choice)
@@ -1515,6 +1541,7 @@ pub(crate) fn interact(world: &mut World) {
                 s.dirty = true;
             }
             (Phase::Replace(_), Action::Cancel) => {
+                world.resource_mut::<ScenarioBrowser>().review = None;
                 let mut s = world.resource_mut::<Session>();
                 s.phase = Phase::Browsing;
                 s.dirty = true;
@@ -1702,6 +1729,9 @@ fn rebuild_ui(world: &mut World) {
             active.is_some(),
         )
     });
+    let review = world
+        .get_resource::<ScenarioBrowser>()
+        .and_then(|b| b.review);
     let mut add_text = |text: String, size: f32| {
         let heading = size >= 24.;
         let eyebrow = size <= 12.;
@@ -1787,10 +1817,13 @@ fn rebuild_ui(world: &mut World) {
             }
         }
         Phase::Replace(choice) => {
+            let name = review.map_or_else(
+                || crate::scenario_catalogue::definition(choice).name,
+                |start| start.title,
+            );
             add_text(
                 format!(
-                    "Replace the current session with {}? Unsaved progress will be discarded after the new scenario validates.",
-                    crate::scenario_catalogue::definition(choice).name
+                    "Replace the current session with {name}? Unsaved progress will be discarded after the new scenario validates."
                 ),
                 18.0,
             );
@@ -1891,6 +1924,8 @@ fn rebuild_ui(world: &mut World) {
     #[derive(Clone, Copy, PartialEq)]
     enum BrowserRow {
         Scenarios,
+        ManualReview,
+        AiReview,
         Countries,
         Opponent,
         Launch,
@@ -1900,6 +1935,9 @@ fn rebuild_ui(world: &mut World) {
     let mut current_row = None;
     for (label, action) in buttons {
         let enabled = match action {
+            Action::Review(_) => world.resource::<ScenarioCatalogue>().0.iter().any(|entry| {
+                entry.definition.scenario == Scenario::ItalyFreePlay && entry.availability.is_ok()
+            }),
             Action::Start(choice) => {
                 world
                     .get_resource::<ScenarioBrowser>()
@@ -1924,7 +1962,7 @@ fn rebuild_ui(world: &mut World) {
                     max_width:percent(100.),
                     min_height:px(if playing{34.}else if browsing{40.}else{50.}),
                     align_items:AlignItems::Center,
-                    justify_content:if matches!(action,Action::SelectScenario(_)) || playing{JustifyContent::FlexStart}else{JustifyContent::Center},
+                    justify_content:if matches!(action,Action::SelectScenario(_) | Action::Review(_)) || playing{JustifyContent::FlexStart}else{JustifyContent::Center},
                     border:UiRect::left(px(if matches!(action,Action::SelectScenario(_)){3.}else{0.})),
                     flex_shrink:0.,
                     padding:UiRect::axes(px(14.),px(if playing{5.}else{9.})),
@@ -1960,6 +1998,8 @@ fn rebuild_ui(world: &mut World) {
         world.entity_mut(button).add_child(text);
         let parent = if browsing {
             let group = match action {
+                Action::Review(start) if start.against_ai() => BrowserRow::AiReview,
+                Action::Review(_) => BrowserRow::ManualReview,
                 Action::SelectScenario(_) => BrowserRow::Scenarios,
                 Action::ChooseFaction(_) => BrowserRow::Countries,
                 Action::ChooseOpponent(_) => BrowserRow::Opponent,
@@ -1982,6 +2022,8 @@ fn rebuild_ui(world: &mut World) {
                         })
                         .id();
                     if let Some(title) = match group {
+                        BrowserRow::ManualReview => Some("MANUAL   /   FRONTLINES AND DEFENCE"),
+                        BrowserRow::AiReview => Some("HUMAN VS AI   /   COMPARE DECISIONS"),
                         BrowserRow::Scenarios => Some("CHOOSE A SCENARIO"),
                         BrowserRow::Countries => Some("COMMAND COUNTRY"),
                         BrowserRow::Opponent => Some("OPPONENT"),
@@ -2045,6 +2087,59 @@ pub(crate) fn persistence_button(world: &mut World, save: bool) -> Option<Entity
 struct NativeProbe {
     frame: u32,
     baseline: Option<ech_sim::GameState>,
+}
+
+/// Exercise the rendered menu without supplying the CLI scenario or review.
+#[derive(Resource)]
+struct ReviewCapture {
+    directory: PathBuf,
+    frame: u32,
+}
+
+fn review_browser_probe(world: &mut World) {
+    let mut probe = world.resource_mut::<ReviewCapture>();
+    probe.frame += 1;
+    let frame = probe.frame;
+    let action = match frame {
+        25 => Action::Scenarios,
+        35 => Action::Group(ScenarioGroup::DeveloperLegacy),
+        45 => Action::Group(ScenarioGroup::Review),
+        60 | 95 => {
+            let path = probe.directory.join(if frame == 60 {
+                "reviews.ppm"
+            } else {
+                "milan.ppm"
+            });
+            if frame == 95 {
+                assert_eq!(active_scenario(world), Some(Scenario::ItalyFreePlay));
+                assert!(world.resource::<crate::clock::ClockControl>().is_paused());
+                let simulation = world.resource::<SimulationResource>();
+                assert_eq!(simulation.clock().elapsed().value(), 102);
+                assert!(simulation.state().opponent().is_none());
+            }
+            crate::hud_probe::save_screenshot(world, path);
+            return;
+        }
+        70 => {
+            Action::Review(Review::from_launch("milan", ech_sim::FactionId::SideA, false).unwrap())
+        }
+        110 => {
+            world.write_message(AppExit::Success);
+            return;
+        }
+        _ => return,
+    };
+    let button = world
+        .query::<(Entity, &Action)>()
+        .iter(world)
+        .find_map(|(entity, candidate)| (*candidate == action).then_some(entity))
+        .expect("review browser control");
+    assert!(crate::hud_probe::rendered_entity(world, button));
+    world.entity_mut(button).insert(Interaction::Pressed);
+    interact(world);
+    if let Ok(mut button) = world.get_entity_mut(button) {
+        button.insert(Interaction::None);
+    }
 }
 fn native_probe(world: &mut World) {
     world.resource_mut::<NativeProbe>().frame += 1;

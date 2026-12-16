@@ -55,6 +55,16 @@ impl DisplayHistory {
 }
 
 impl GameState {
+    /// Display only. The last complete observation window recorded no change
+    /// in this lane. Missing, skipped and post-load samples give no evidence.
+    #[must_use]
+    pub fn offensive_lane_quiet(&self, id: OffensivePlanId) -> bool {
+        self.progress.windows.get(&id).is_some_and(|window| {
+            window.count >= MIN_SAMPLES
+                && self.clock.elapsed().value().saturating_sub(window.at) < INTERVAL
+        })
+    }
+
     pub(in crate::state) fn sample_display_progress(&mut self) {
         let now = self.clock.elapsed().value();
         if self.offensive.active.is_empty() || !now.is_multiple_of(INTERVAL) {

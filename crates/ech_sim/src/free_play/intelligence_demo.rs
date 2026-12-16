@@ -141,7 +141,7 @@ pub(super) fn defend_at(
     }
 }
 
-fn attack(
+pub(crate) fn attack(
     game: &mut GameState,
     country: CountryId,
     owner: FormationId,

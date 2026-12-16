@@ -2,13 +2,14 @@
 
 [What changed](operational-ai-v2-dynamic-frontlines.md) · [Native examples and test results](operational-ai-v2-verification.md)
 
+For [V2.1](operational-ai-v2.1-stabilisation.md), open **Scenarios → Developer / Legacy → Gameplay review** and click any opening. The original V2 command-line routes below remain available.
+
 ## Set up once
 
-Use a fresh PowerShell window, the installed [Northern Italy V3 package](northern-italy-v3-package.md) and stable Rust 1.97.1 or later. If you are fetching the branch for the first time, run `git fetch origin Operational-AI-V2-Dynamic-Frontlines` in the repository first. Do not switch with conflicting local edits. The commands below leave the ordinary build, save and layout folders alone.
+Use a fresh PowerShell window, the installed [Northern Italy V3 package](northern-italy-v3-package.md) and stable Rust 1.97.1 or later. Run these commands in a checkout of the version you want to play. They leave the ordinary build, save and layout folders alone.
 
 ```powershell
 Set-Location E:\Project-Echelon
-git switch Operational-AI-V2-Dynamic-Frontlines
 $root='E:/Project-Echelon/target/v2-player'
 $env:CARGO_TARGET_DIR="$root/build"
 $env:CARGO_PROFILE_DEV_DEBUG='0'

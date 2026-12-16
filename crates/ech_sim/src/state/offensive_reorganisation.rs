@@ -1,6 +1,10 @@
 //! Readiness hysteresis preserves the operation and its single controller.
 use super::*;
-use crate::{CulminationReason, OffensiveExecution, OffensiveLifecycle as L, OffensivePlan};
+use crate::offensive::OffensivePlannerInputs;
+use crate::{
+    CulminationReason, OffensiveExecution, OffensiveLifecycle as L, OffensiveParticipantStatus,
+    OffensivePlan,
+};
 
 impl GameState {
     pub(super) fn process_reorganisation_timers(&mut self) {
@@ -30,6 +34,7 @@ impl GameState {
         &mut self,
         plan: &OffensivePlan,
         execution: &mut OffensiveExecution,
+        inputs: &OffensivePlannerInputs,
     ) -> bool {
         // Tiny scoped defensive counterattacks retain their explicit failure lifecycle.
         if plan.participant_scope.is_some() {
@@ -38,23 +43,25 @@ impl GameState {
         let mut total = 0u64;
         let mut ready = 0u64;
         let mut failed = 0usize;
-        for p in &execution.participants {
-            if !self
-                .unit(p.unit_id)
-                .is_some_and(unit_represents_manoeuvre_strength)
+        let mut admitted = 0usize;
+        for (p, input) in execution.participants.iter().zip(&inputs.units) {
+            if p.status == OffensiveParticipantStatus::Removed
+                || !input.member
+                || !self
+                    .unit(p.unit_id)
+                    .is_some_and(unit_represents_manoeuvre_strength)
                 || self.defensive_manual(p.unit_id)
             {
                 continue;
             }
+            admitted += 1;
             let power = u64::from(self.aggregate_unit_combat_value(&[p.unit_id], true));
             total = total.saturating_add(power);
-            if p.status == crate::OffensiveParticipantStatus::Failed {
+            if p.status == OffensiveParticipantStatus::Failed {
                 failed += 1;
                 continue;
             }
-            if self.offensive_ready(p.unit_id, execution.posture)
-                && !self.defensive_manual(p.unit_id)
-            {
+            if self.offensive_ready(p.unit_id, execution.posture) {
                 ready = ready.saturating_add(power);
             }
         }
@@ -72,7 +79,7 @@ impl GameState {
         match state.lifecycle {
             L::Executing | L::Ready if depleted => {
                 state.lifecycle = L::Culminated;
-                state.reason = Some(if failed == execution.participants.len() && failed > 0 {
+                state.reason = Some(if failed == admitted && failed > 0 {
                     CulminationReason::FailedContactRequiresReactivation
                 } else {
                     CulminationReason::InsufficientReadyPower

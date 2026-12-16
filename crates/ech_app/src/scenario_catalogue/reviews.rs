@@ -1,0 +1,113 @@
+//! Developer starts are ordinary Free Play sessions. Keep the CLI and browser
+//! on the same opening commands, host grants and stopping ticks.
+use super::{BrowserMenu, ScenarioCatalogue, ScenarioGroup};
+use crate::session::{Action, Scenario};
+use ech_sim::{FactionId, FrontageDemo};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Opening {
+    Manual(FrontageDemo),
+    Observe(FactionId),
+    Counterattack,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Review {
+    pub key: &'static str,
+    pub title: &'static str,
+    pub tick: u64,
+    pub opening: Opening,
+}
+
+impl Review {
+    const fn new(key: &'static str, title: &'static str, tick: u64, opening: Opening) -> Self {
+        Self {
+            key,
+            title,
+            tick,
+            opening,
+        }
+    }
+
+    pub fn human(self) -> FactionId {
+        match self.opening {
+            Opening::Observe(side) => side,
+            _ => FactionId::SideA,
+        }
+    }
+
+    pub fn against_ai(self) -> bool {
+        !matches!(self.opening, Opening::Manual(_))
+    }
+
+    pub fn from_launch(key: &str, player: FactionId, ai: bool) -> Result<Self, String> {
+        REVIEWS.iter().copied().find(|r| r.key == key && r.human() == player && r.against_ai() == ai)
+            .ok_or_else(|| format!("Unknown Free Play review or incompatible country and opponent for '{key}'. See Developer / Legacy → Gameplay review for supported starts."))
+    }
+}
+
+use FrontageDemo::{Breakthrough, Milan, Reduction, Rejoin};
+use Opening::{Counterattack, Manual, Observe};
+
+pub(crate) const REVIEWS: &[Review] = &[
+    Review::new("milan", "Milan · first split", 102, Manual(Milan)),
+    Review::new("continued", "Two pockets", 192, Manual(Milan)),
+    Review::new("stalled", "Stalled advance", 384, Manual(Milan)),
+    Review::new("relief", "3rd Division sent in", 102, Manual(Reduction)),
+    Review::new("reduction", "First pocket cleared", 175, Manual(Reduction)),
+    Review::new("rejoin", "B tries to reconnect", 102, Manual(Rejoin)),
+    Review::new("merged", "Link restored", 197, Manual(Rejoin)),
+    Review::new("approach", "Approach warning", 130, Manual(Breakthrough)),
+    Review::new("breakthrough", "Breakthrough", 172, Manual(Breakthrough)),
+    Review::new(
+        "coordination",
+        "B leads · play A",
+        295,
+        Observe(FactionId::SideA),
+    ),
+    Review::new(
+        "coordination",
+        "A leads · play B",
+        295,
+        Observe(FactionId::SideB),
+    ),
+    Review::new("choice", "A waits", 226, Observe(FactionId::SideA)),
+    Review::new("counter", "A counterattacks", 226, Counterattack),
+    Review::new("recapture", "B loses ground", 258, Counterattack),
+];
+
+pub(super) fn menu(catalogue: &ScenarioCatalogue) -> BrowserMenu {
+    let mut details = vec!["Choose a paused Free Play opening. Inspect Operations or the AI brief, then Resume to play. You control A unless marked otherwise.".into()];
+    if let Some(Err(reason)) = catalogue
+        .0
+        .iter()
+        .find(|e| e.definition.scenario == Scenario::ItalyFreePlay)
+        .map(|e| &e.availability)
+    {
+        details.push(format!(
+            "Map unavailable. {reason}. See docs/northern-italy-v3-package.md."
+        ));
+    }
+    let mut buttons = REVIEWS
+        .iter()
+        .map(|&review| {
+            (
+                format!("{}   ·   tick {}", review.title, review.tick),
+                Action::Review(review),
+            )
+        })
+        .collect::<Vec<_>>();
+    buttons.push((
+        "Back to Developer / Legacy".into(),
+        Action::Group(ScenarioGroup::DeveloperLegacy),
+    ));
+    buttons.push((
+        "Back to Northern Italy".into(),
+        Action::Group(ScenarioGroup::NorthernItaly),
+    ));
+    BrowserMenu {
+        title: ScenarioGroup::Review.label(),
+        details,
+        buttons,
+    }
+}

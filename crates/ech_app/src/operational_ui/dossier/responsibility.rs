@@ -1,13 +1,45 @@
 //! Dossier map links. A link can only accent its original committed generation.
 use super::*;
 use ech_sim::{
-    ArmyFrontageStatus, DefensiveOperation, DefensiveThreatKind, EffectiveFrontLineResult,
-    FrontComponentId, FrontLineOrderId, FrontageRole, GameState, OperationalProgress,
-    ProgressReason,
+    ArmyFrontageStatus, DefensiveOperation, DefensiveThreatKind, FrontComponentId,
+    FrontLineOrderId, FrontageRole, GameState, OffensiveLifecycle, OffensivePlanBlockReason,
+    OperationalProgress, ProgressReason,
 };
 
-const SECONDARIES: usize = 2;
-pub(super) const FOCUS_LIMIT: usize = SECONDARIES + 5;
+pub(super) const PAGE_SIZE: usize = 3;
+
+pub(super) struct Row {
+    pub(super) name: String,
+    pub(super) detail: String,
+    pub(super) focus: Option<Focus>,
+    pub(super) inspect: Option<CorpsLink>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct CorpsLink {
+    source: FrontLineOrderId,
+    pub(super) corps: FormationId,
+}
+
+impl CorpsLink {
+    pub(super) fn current(self, sim: &SimulationResource, owner: FormationId) -> bool {
+        let game = sim.state();
+        game.army_delegation(self.source).is_some_and(|army| {
+            army.army == owner
+                && army.children.contains_key(&self.corps)
+                && Subject::Formation(self.corps).owned(sim)
+        })
+    }
+}
+
+pub(super) fn page<T>(rows: &[T], requested: usize) -> &[T] {
+    let first = requested.min(last_page(rows.len())) * PAGE_SIZE;
+    &rows[first..(first + PAGE_SIZE).min(rows.len())]
+}
+
+pub(super) fn last_page(count: usize) -> usize {
+    count.saturating_sub(1) / PAGE_SIZE
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Target {
@@ -37,17 +69,39 @@ impl Focus {
         };
         let army = game.army_delegation(self.source);
         front.generation == self.generation
+            && front.unresolved.is_none()
             && !front.components.is_empty()
             && self.delegation == army.map(|a| a.revision)
             && match self.target {
                 Target::Component(id) => front.component(id).is_some(),
-                Target::Corps(id) => army.is_some_and(|a| a.children.contains_key(&id)),
+                Target::Corps(id) => {
+                    army.is_some_and(|a| current_scope(game, a, id, self.generation).is_some())
+                }
             }
     }
 }
 
+fn current_scope(
+    game: &GameState,
+    army: &ech_sim::ArmyDelegation,
+    id: FormationId,
+    generation: u64,
+) -> Option<usize> {
+    let edges = army.scopes.get(&id)?;
+    let child = game.committed_frontage_topology(*army.children.get(&id)?)?;
+    (army.scope_generation == Some(generation)
+        && !edges.is_empty()
+        && child.unresolved.is_none()
+        && child.components.len() == 1
+        && &child.primary_component()?.edges == edges)
+        .then_some(edges.len())
+}
+
 #[derive(Component, Default)]
 pub(in crate::operational_ui) struct FocusButton(pub(super) Option<Focus>);
+
+#[derive(Component, Default)]
+pub(in crate::operational_ui) struct InspectCorps(pub(super) Option<CorpsLink>);
 
 pub(crate) fn component_name(kind: FrontageRole) -> &'static str {
     match kind {
@@ -63,16 +117,50 @@ pub(crate) fn component_name(kind: FrontageRole) -> &'static str {
 /// another Corps, and a blocked route is not withdrawal permission.
 pub(super) fn assessment(p: &OperationalProgress) -> &'static str {
     use ProgressReason as R;
+    // A retained order or battle can outlive the projection it came from.
+    let available = p
+        .lanes
+        .iter()
+        .filter(|lane| {
+            lane.phase == ech_sim::OffensiveExecutionPhase::Active
+                && lane.block.is_none()
+                && !matches!(
+                    lane.lifecycle,
+                    OffensiveLifecycle::Culminated | OffensiveLifecycle::Reorganising
+                )
+        })
+        .count();
     match p.reason {
         R::Completed if p.held < p.objectives => "Ground lost since completion",
-        R::Completed => "Complete",
+        R::Completed => "Completed",
         R::Planned => "Awaiting orders",
-        R::Paused => "On hold",
-        R::Combat | R::Advancing if p.lanes.iter().any(|l| l.block.is_some()) => "Partial",
+        R::Paused => "Paused",
+        _ if available == 0 && p.pending > 0 => "Waiting",
+        _ if available == 0 && p.lanes.iter().any(|lane| lane.block.is_some()) => "Blocked",
+        _ if available > 0
+            && (p.lanes.len() < p.delegated
+                || p.lanes.iter().any(|lane| {
+                    !lane.held_back
+                        && lane.phase != ech_sim::OffensiveExecutionPhase::Completed
+                        && (lane.block.is_some()
+                            || lane.phase == ech_sim::OffensiveExecutionPhase::Paused
+                            || matches!(
+                                lane.lifecycle,
+                                OffensiveLifecycle::Culminated | OffensiveLifecycle::Reorganising
+                            ))
+                })) =>
+        {
+            "Partial"
+        }
         R::Combat | R::Advancing => "Continuing",
-        R::Recovering | R::Supply | R::Waiting | R::StrongerDefence => "Watch",
-        R::Protected | R::NoEligibleAttackers | R::Stalled => "Review",
-        R::NoParticipants
+        R::Recovering => "Recovering",
+        R::Waiting => "Waiting",
+        R::Supply
+        | R::StrongerDefence
+        | R::Protected
+        | R::NoEligibleAttackers
+        | R::Stalled
+        | R::NoParticipants
         | R::Topology
         | R::SplitFront
         | R::FailedContacts
@@ -132,108 +220,228 @@ pub(super) fn defence(d: &DefensiveOperation) -> String {
     text
 }
 
-pub(super) fn describe(sheet: &mut Sheet, game: &GameState, source: FrontLineOrderId) {
-    let Some(topology) = game.committed_frontage_topology(source) else {
-        sheet.row(
-            "Responsibility",
-            "Update pending. Previous geometry is historical.",
-        );
-        return;
-    };
-    if let Some(reason) = topology.unresolved {
-        sheet.row("Blocked", crate::frontline::unresolved_reason_text(reason));
-        return;
-    }
-    if let Some(EffectiveFrontLineResult::Unresolved { reason, .. }) =
-        game.committed_effective_front_line_result(source)
-    {
-        sheet.row("Blocked", crate::frontline::unresolved_reason_text(*reason));
-        return;
-    }
+pub(super) fn describe(
+    sheet: &mut Sheet,
+    game: &GameState,
+    source: FrontLineOrderId,
+    progress: Option<&OperationalProgress>,
+) {
     let army = game.army_delegation(source);
-    let focus = |target| Focus {
-        source,
-        generation: topology.generation,
-        delegation: army.map(|d| d.revision),
-        target,
-    };
-    let mut rows = Vec::new();
-    let links = game
-        .front_line_order(source)
-        .and_then(|line| game.oob().formation(line.commanding_formation()))
-        .is_some_and(|record| {
-            matches!(
-                record.kind(),
-                FormationKind::Army | FormationKind::ArmyCorps
-            )
-        });
-    let scopes = game.frontage_responsibilities(source);
-    for scope in &scopes {
-        let title = component_name(scope.kind);
-        if scope.kind == FrontageRole::Primary {
-            rows.push(format!("{title} · {} edges\n{}", scope.edges, scope.reason));
-            continue;
+    let topology = game.committed_frontage_topology(source);
+    if let Some(topology) = topology {
+        if let Some(reason) = topology.unresolved {
+            sheet.row("Blocked", crate::frontline::unresolved_reason_text(reason));
+        } else {
+            for scope in game.frontage_responsibilities(source) {
+                let name = format!("{} · {} edges", component_name(scope.kind), scope.edges);
+                if scope.kind == FrontageRole::Primary {
+                    sheet.row("Responsibility", format!("{name}\n{}", scope.reason));
+                    continue;
+                }
+                sheet.responsibilities.push(Row {
+                    name,
+                    detail: format!("{} assigned · {}", scope.assigned, scope.reason),
+                    focus: Some(Focus {
+                        target: Target::Component(scope.component),
+                        source,
+                        generation: topology.generation,
+                        delegation: army.map(|d| d.revision),
+                    }),
+                    inspect: None,
+                });
+            }
         }
-        let label = format!("{title} · {} edges", scope.edges);
-        if links && sheet.focus.len() < SECONDARIES {
-            sheet.focus.push((
-                focus(Target::Component(scope.component)),
-                format!("{label}\n{}", scope.reason),
-            ));
-        }
-        if rows.len() < 6 {
-            rows.push(format!(
-                "{label} · {} assigned\n{}",
-                scope.assigned, scope.reason
-            ));
-        }
+    } else {
+        let detail = if game.last_committed_frontage_presentation(source).is_some() {
+            "Update pending. The map retains the last committed geometry as history."
+        } else {
+            "Update pending. Awaiting the first committed geometry."
+        };
+        sheet.row("Responsibility", detail);
     }
-    if rows.len() < scopes.len() {
-        rows.push(format!(
-            "{} more · select the line and use [ or ]",
-            scopes.len() - rows.len()
-        ));
-    }
-    if !rows.is_empty() {
-        sheet.row("Responsibility", rows.join("\n"));
-    }
-    if army.is_none() {
+    let Some(army) = army else {
         if game.offensive_plan_for_source(source).is_some()
             && let Some(record) = game.defensive_operation(source)
         {
             sheet.row("Defence", defence(record));
         }
         return;
+    };
+    let audit = game.army_frontage_audit(source);
+    let status = audit.as_ref().map(|a| a.status);
+    let summary = match status {
+        Some(ArmyFrontageStatus::Complete) => "Primary sectors current",
+        Some(ArmyFrontageStatus::Fallback) => "Fallback active",
+        Some(ArmyFrontageStatus::ProjectionPending) => "Sector update pending",
+        Some(ArmyFrontageStatus::Unresolved) => "Unresolved frontline",
+        Some(ArmyFrontageStatus::MultiComponent) => "No supported primary partition",
+        Some(ArmyFrontageStatus::DelegationGap) => "Incomplete primary partition",
+        None => "Sector audit unavailable",
+    };
+    sheet.row(
+        "Delegation",
+        format!("{} Corps · {summary}", army.children.len()),
+    );
+    let mut children = army.scope_order.clone();
+    children.extend(
+        army.children
+            .keys()
+            .filter(|id| !army.scope_order.contains(id))
+            .copied(),
+    );
+    for corps in children {
+        let Some(&child) = army.children.get(&corps) else {
+            continue;
+        };
+        let sector = audit
+            .as_ref()
+            .and_then(|a| a.sectors.iter().find(|s| s.corps == corps));
+        let lane = progress.and_then(|p| p.lanes.iter().find(|l| l.owner == corps));
+        let span = topology
+            .filter(|t| t.unresolved.is_none())
+            .and_then(|t| current_scope(game, army, corps, t.generation));
+        let current = span.is_some()
+            && matches!(
+                status,
+                Some(ArmyFrontageStatus::Complete | ArmyFrontageStatus::Fallback)
+            )
+            && sector.is_some_and(|s| !s.edges.is_empty());
+        let mut detail = if let Some(sector) = sector.filter(|_| current) {
+            format!(
+                "{} edges · {} gaps · {} critical",
+                sector.edges.len(),
+                sector.coverage_gaps,
+                sector.critical_gaps
+            )
+        } else if let Some(count) = span {
+            format!("{count} current edges · full partition unavailable")
+        } else if sector
+            .and_then(|s| s.fallback_phase)
+            .is_some_and(ech_sim::FallbackPhase::holds_responsibility)
+        {
+            "Fallback · forward sector released".to_owned()
+        } else if status == Some(ArmyFrontageStatus::ProjectionPending)
+            && army
+                .retained_scopes
+                .get(&corps)
+                .is_some_and(|s| !s.is_empty())
+        {
+            "Sector pending · previous allocation is historical".to_owned()
+        } else {
+            "No current sector to highlight".to_owned()
+        };
+        if let Some(lane) = lane {
+            if let Some(block) = lane.block {
+                detail.push_str(&format!("\nBlocked · {}", block_text(block)));
+            }
+            if let Some(plan) = game.offensive_plan(lane.plan) {
+                let label =
+                    if lane.held_back && lane.phase == ech_sim::OffensiveExecutionPhase::Planned {
+                        "Held as Army reserve"
+                    } else {
+                        crate::offensive::plan_phase(game, plan)
+                    };
+                detail.push_str(&format!("\n{label} · {} admitted", lane.participants));
+                lane_evidence(game, plan, &mut detail);
+            }
+        } else if army.child_objectives.contains_key(&corps) {
+            detail.push_str("\nAssigned objective unavailable. Inspect the Corps orders.");
+        }
+        if let Some(defence) = game.defensive_operation(child) {
+            detail.push_str(&format!("\n{}", priority(defence)));
+        }
+        sheet.responsibilities.push(Row {
+            name: unit_inspector::formation_label(game, Some(corps)),
+            detail,
+            focus: topology.filter(|_| current).map(|topology| Focus {
+                target: Target::Corps(corps),
+                source,
+                generation: topology.generation,
+                delegation: Some(army.revision),
+            }),
+            inspect: Some(CorpsLink { source, corps }),
+        });
     }
-    if let Some(audit) = game.army_frontage_audit(source)
-        && matches!(
-            audit.status,
-            ArmyFrontageStatus::Complete | ArmyFrontageStatus::Fallback
-        )
-    {
-        for sector in audit.sectors.iter().filter(|s| !s.edges.is_empty()).take(5) {
-            let label = unit_inspector::formation_label(game, Some(sector.corps));
-            let duty = game
-                .offensive_plan_for_source(sector.source)
-                .and_then(|plan| game.operational_progress(plan.id))
-                .map_or_else(
-                    || {
-                        game.defensive_operation(sector.source)
-                            .map_or_else(|| "Assigned".to_owned(), priority)
-                    },
-                    |p| {
-                        format!(
-                            "{}  ·  {} / {} held",
-                            p.reason.label(),
-                            p.held,
-                            p.objectives
-                        )
-                    },
-                );
-            sheet.focus.push((
-                focus(Target::Corps(sector.corps)),
-                format!("{label} · {} edges\n{duty}", sector.edges.len()),
-            ));
+    if let Some(s) = game.operational_summary(army.army) {
+        sheet.row(
+            "Coverage",
+            format!(
+                "{} windows · {} gaps\n{} critical · {} thin",
+                s.frontage, s.coverage_gaps, s.critical_gaps, s.thin
+            ),
+        );
+    }
+}
+
+fn lane_evidence(game: &GameState, plan: &ech_sim::OffensivePlan, detail: &mut String) {
+    use ech_sim::{
+        MovementBlockReason as Block, MovementPlanSource, OffensiveDecisionReason as Decision,
+        OffensiveParticipantStatus,
+    };
+    use std::fmt::Write as _;
+
+    let mut routes = 0;
+    let mut capacity = 0;
+    let mut no_approach = 0;
+    let mut first_capacity = None;
+    for participant in &plan.execution.participants {
+        if participant.status == OffensiveParticipantStatus::Removed
+            || !game
+                .unit(participant.unit_id)
+                .is_some_and(ech_sim::Unit::is_on_map)
+        {
+            continue;
+        }
+        no_approach += usize::from(matches!(
+            participant.decision.reason,
+            Decision::NoLegalTarget
+                | Decision::NoLegalApproach
+                | Decision::OutsideLocalResponsibility
+        ));
+        if let Some(order) = game.order(participant.unit_id).filter(|order| {
+            order.status().is_active()
+                && order.source() == (MovementPlanSource::OffensivePlan { plan_id: plan.id })
+        }) {
+            routes += 1;
+            if let Some(Block::OccupiedEdge { coordinate, .. }) = order.block_reason() {
+                capacity += 1;
+                first_capacity.get_or_insert(coordinate);
+            }
         }
     }
+    if routes > 0 || no_approach > 0 {
+        let _ = write!(detail, "\nActive routes {routes}");
+        if no_approach > 0 {
+            let _ = write!(detail, " · {no_approach} without a legal approach");
+        }
+        if let Some(cell) = first_capacity {
+            let _ = write!(
+                detail,
+                "\nCapacity blocks {capacity} · first at ({}, {})",
+                cell.q(),
+                cell.r()
+            );
+        }
+    }
+    if let Some(cell) = plan.execution.failed_contacts.first() {
+        let _ = write!(
+            detail,
+            "\nFailed contacts {} · first at ({}, {})",
+            plan.execution.failed_contacts.len(),
+            cell.q(),
+            cell.r()
+        );
+    }
+}
+
+fn block_text(block: OffensivePlanBlockReason) -> String {
+    use OffensivePlanBlockReason as Block;
+    match block {
+        Block::OwnerUnavailable(_) => "Current formation cannot command this frontage",
+        Block::SourceMissing => "Frontline order missing",
+        Block::SourceOwnershipChanged => "Frontline ownership changed",
+        Block::SourcePendingProjection => "Frontage update pending",
+        Block::SourceUnresolved(reason) => return crate::frontline::unresolved_reason_text(reason),
+    }
+    .into()
 }

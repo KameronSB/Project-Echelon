@@ -26,6 +26,14 @@ Children exclude secondary contacts of their parent, including when their
 own scope geometry stays unchanged. Pending geometry grants no authority.
 [Replay, scheduling and performance evidence](operational-ai-v2-verification.md)
 
+[V2.1](operational-ai-v2.1-stabilisation.md) counts only current, admitted
+manoeuvre participants without manual overrides toward available ready
+power. The original admission threshold and failed contacts survive roster
+changes. Command cards read the existing display samples, which expire
+and have no authority. Operations pages are client-local and revalidate
+the selected command, projection generation and delegation revision.
+Developer openings use the Free Play host grant and ordinary game commands.
+
 ## Free Play sustainability
 
 [National production](free-play-sustainability-v1.md) runs in ech_sim before

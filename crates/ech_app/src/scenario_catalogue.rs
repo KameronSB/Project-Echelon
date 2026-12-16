@@ -1,4 +1,5 @@
 //! Shared launch/save identities and cheap, session-independent browser metadata.
+pub(crate) mod reviews;
 use crate::session::{self, Scenario};
 use bevy::prelude::*;
 use ech_sim::{DefensiveEncounterCase, FactionId};
@@ -9,12 +10,14 @@ pub(crate) enum ScenarioGroup {
     #[default]
     NorthernItaly,
     DeveloperLegacy,
+    Review,
 }
 impl ScenarioGroup {
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::NorthernItaly => "Northern Italy",
             Self::DeveloperLegacy => "Developer / Legacy",
+            Self::Review => "Gameplay review",
         }
     }
 }
@@ -291,6 +294,7 @@ pub(crate) struct ScenarioBrowser {
     pub(crate) show_details: bool,
     pub(crate) controlled_faction: FactionId,
     pub(crate) computer_opponent: bool,
+    pub(crate) review: Option<reviews::Review>,
 }
 impl Default for ScenarioBrowser {
     fn default() -> Self {
@@ -300,6 +304,7 @@ impl Default for ScenarioBrowser {
             show_details: false,
             controlled_faction: FactionId::SideA,
             computer_opponent: false,
+            review: None,
         }
     }
 }
@@ -307,6 +312,7 @@ impl Default for ScenarioBrowser {
 impl ScenarioBrowser {
     pub(crate) fn open_group(&mut self, group: ScenarioGroup) {
         self.group = group;
+        self.review = None;
         self.selected = (group == ScenarioGroup::NorthernItaly).then_some(Scenario::ItalyFreePlay);
         self.show_details = false;
     }
@@ -326,6 +332,9 @@ pub(crate) fn browser_menu(
 ) -> BrowserMenu {
     use session::Action;
 
+    if browser.group == ScenarioGroup::Review {
+        return reviews::menu(catalogue);
+    }
     let theatre = browser.group == ScenarioGroup::NorthernItaly;
     let mut details = vec![
         if theatre {
@@ -336,6 +345,12 @@ pub(crate) fn browser_menu(
         .into(),
     ];
     let mut buttons = Vec::new();
+    if !theatre {
+        buttons.push((
+            "Gameplay review · Free Play".into(),
+            Action::Group(ScenarioGroup::Review),
+        ));
+    }
     let mut selected = None;
     for entry in &catalogue.0 {
         let definition = entry.definition;

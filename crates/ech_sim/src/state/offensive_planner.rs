@@ -195,28 +195,46 @@ impl GameState {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn offensive_planner_inputs(
         &self,
         plan: &OffensivePlan,
         execution: &OffensiveExecution,
     ) -> OffensivePlannerInputs {
-        let members = self
-            .oob
-            .effective_descendant_unit_ids(plan.owner, self.clock.elapsed())
-            .into_iter()
-            .collect::<BTreeSet<_>>();
-        let cells = execution
+        self.observe_offensive_inputs(plan, execution, &Self::offensive_lane_cells(execution))
+    }
+
+    /// Only the admitted lane geometry is invariant within a single pass.
+    /// Re-read every occupant, commitment and mutable watch after coordination.
+    pub(super) fn offensive_lane_cells(execution: &OffensiveExecution) -> BTreeSet<MicroHexCoord> {
+        execution
             .participants
             .iter()
             .flat_map(|p| p.lane.iter().copied())
             .flat_map(|cell| {
                 std::iter::once(cell).chain(cell.checked_neighbours().into_iter().flatten())
             })
+            .collect()
+    }
+
+    pub(super) fn observe_offensive_inputs(
+        &self,
+        plan: &OffensivePlan,
+        execution: &OffensiveExecution,
+        lanes: &BTreeSet<MicroHexCoord>,
+    ) -> OffensivePlannerInputs {
+        let members = self
+            .oob
+            .effective_descendant_unit_ids(plan.owner, self.clock.elapsed())
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+        let cells = lanes
+            .iter()
+            .copied()
             .chain(execution.breakthroughs.watched_cells())
             .chain(self.enemy_handling_watched_cells(execution))
             .chain(self.offensive_safety_cells(plan, execution))
             .chain(self.offensive_reserve_staging_cells(plan, execution))
-            .filter(|cell| self.map.get(*cell).is_some())
             .collect::<BTreeSet<_>>();
         OffensivePlannerInputs {
             formation_reserves: self
@@ -266,6 +284,7 @@ impl GameState {
                 .collect(),
             cells: cells
                 .into_iter()
+                .filter(|cell| self.map.get(*cell).is_some())
                 .map(|cell| OffensivePlannerCellInput {
                     cell,
                     tile: self.map.get(cell).copied(),
@@ -452,7 +471,7 @@ impl GameState {
                 p.decision.role = Role::Reserve;
             }
         }
-        if self.offensive_reorganising(plan, execution) {
+        if self.offensive_reorganising(plan, execution, inputs) {
             for (index, p) in execution.participants.iter_mut().enumerate() {
                 if !self.refresh_offensive_role(
                     plan,

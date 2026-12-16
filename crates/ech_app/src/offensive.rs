@@ -140,6 +140,13 @@ pub(crate) fn progress_guidance(
     progress: &ech_sim::OperationalProgress,
 ) -> &'static str {
     use ech_sim::OffensiveExecutionPhase as Phase;
+    if progress.reason == ech_sim::ProgressReason::Stalled && progress.capacity_blocks > 0 {
+        return if progress.failed_contacts > 0 {
+            "Free stacking space. Failed contacts need explicit reactivation."
+        } else {
+            "Check the blocked hex and free stacking space on the approach."
+        };
+    }
     if progress.reason == ech_sim::ProgressReason::SplitFront {
         return if plan.execution.phase == Phase::Active {
             "Corps suspended. Pause the Army plan. Check the primary sectors in Operations."

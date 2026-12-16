@@ -1,4 +1,28 @@
 // Included with the existing 25-participant Corps and V2 command fixtures.
+#[test]
+fn reserve_point_wake_matches_entire_staging_domain_across_reprojection() {
+    let (mut state, id) = sustained_v2_fixture(Posture::Balanced);
+    reserve_policy_command(&mut state, id, crate::OffensiveReservePolicy::Auto);
+    let mut with_reserves = false;
+    for _ in 0..50 {
+        let plan = state.offensive_plan(id).unwrap();
+        let domain = state.offensive_reserve_staging_cells(plan, &plan.execution);
+        with_reserves |= !domain.is_empty();
+        for point in state.map.iter().map(|tile| tile.coordinate()).chain([
+            MicroHexCoord::new(i32::MIN, 0),
+            MicroHexCoord::new(0, i32::MAX),
+        ]) {
+            assert_eq!(
+                state.reserve_staging_wakes_at(plan, &[point]),
+                domain.contains(&point),
+                "{point:?}"
+            );
+        }
+        state.advance_one_tick();
+    }
+    assert!(with_reserves);
+}
+
 fn v2_rear_participant_fixture() -> (GameState, OffensivePlanId) {
     let (mut state, id) = v2_fixture(4);
     let rear = MicroHexCoord::new(-1, 0);

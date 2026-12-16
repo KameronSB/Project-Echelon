@@ -3,6 +3,41 @@
 use super::*;
 use ech_sim::{GameState, PersonnelCounts, SupplyAccessReason};
 
+/// A line may have no offensive plan, or may be an Army with only child
+/// defenders. Never use the whole command roster as a proxy for admission.
+pub(super) fn battles(
+    game: &GameState,
+    source: ech_sim::FrontLineOrderId,
+) -> BTreeSet<ech_sim::CombatId> {
+    let mut result = BTreeSet::new();
+    let children = game
+        .army_delegation(source)
+        .into_iter()
+        .flat_map(|army| army.children.values().copied());
+    for id in std::iter::once(source).chain(children) {
+        if let Some(defence) = game.defensive_operation(id) {
+            result.extend(
+                defence
+                    .participants
+                    .iter()
+                    .filter_map(|&unit| game.engagement_for_unit(unit)),
+            );
+        }
+    }
+    if let Some(plan) = game.offensive_plan_for_source(source) {
+        for lane in game.execution_plans(plan) {
+            result.extend(
+                lane.execution
+                    .participants
+                    .iter()
+                    .filter(|p| p.status != ech_sim::OffensiveParticipantStatus::Removed)
+                    .filter_map(|p| game.engagement_for_unit(p.unit_id)),
+            );
+        }
+    }
+    result
+}
+
 #[derive(Clone, Copy, Default, Debug, Eq, PartialEq)]
 pub(in crate::operational_ui) struct Stocks {
     pub(in crate::operational_ui) stock: u64,
@@ -49,7 +84,8 @@ pub(super) struct Sheet {
     pub(super) readings: [Option<u16>; 3],
     pub(super) action: Option<&'static str>,
     pub(super) rows: Vec<(&'static str, String)>,
-    pub(super) focus: Vec<(Focus, String)>,
+    pub(super) responsibilities: Vec<responsibility::Row>,
+    pub(super) links: Vec<(OperationLink, String)>,
 }
 
 impl Sheet {
@@ -337,17 +373,17 @@ impl Sheet {
                 );
                 result.row("Orders", status);
                 if let Some(line) = line {
-                    responsibility::describe(&mut result, state, line.id());
-                    if let Some(plan) = state.offensive_plan_for_source(line.id())
-                        && let Some(progress) = state.operational_progress(plan.id)
-                    {
+                    let plan = state.offensive_plan_for_source(line.id());
+                    let progress = plan.and_then(|p| state.operational_progress(p.id));
+                    responsibility::describe(&mut result, state, line.id(), progress.as_ref());
+                    if let Some((plan, progress)) = plan.zip(progress.as_ref()) {
                         result.brief = format!(
                             "{}  ·  {}  ·  {} / {} targets held\n{}",
-                            responsibility::assessment(&progress),
+                            responsibility::assessment(progress),
                             progress.reason.label(),
                             progress.held,
                             progress.objectives,
-                            crate::offensive::progress_guidance(state, plan, &progress)
+                            crate::offensive::progress_guidance(state, plan, progress)
                         );
                         if !progress.secondary.is_empty() {
                             result
@@ -356,8 +392,39 @@ impl Sheet {
                         }
                         result.row(
                             "Execution",
-                            crate::offensive::progress_evidence(plan, &progress),
+                            crate::offensive::progress_evidence(plan, progress),
                         );
+                        result
+                            .links
+                            .push((OperationLink::Plan(line.id()), "Plan controls".into()));
+                        let lanes = state.execution_plans(plan);
+                        let mut contacts = BTreeSet::new();
+                        for lane in lanes {
+                            contacts.extend(lane.execution.failed_contacts.iter().copied());
+                        }
+                        if let Some(contact) = contacts.first() {
+                            result.row(
+                                "Failed contacts",
+                                format!(
+                                    "{} retained · first at ({}, {})",
+                                    contacts.len(),
+                                    contact.q(),
+                                    contact.r()
+                                ),
+                            );
+                        }
+                        if progress.routes > 0
+                            || progress.no_approach > 0
+                            || progress.capacity_blocks > 0
+                        {
+                            result.row(
+                                "Routes",
+                                format!(
+                                    "{} active · {} capacity blocks\n{} without a legal approach",
+                                    progress.routes, progress.capacity_blocks, progress.no_approach
+                                ),
+                            );
+                        }
                         if let (Some(a), Some(b)) =
                             (plan.objective_cells.first(), plan.objective_cells.last())
                         {
@@ -371,7 +438,38 @@ impl Sheet {
                     {
                         result.brief = responsibility::defence(defence);
                     }
-                    result.rows.extend(delegated_rows(state, line.id()));
+                    let active = battles(state, line.id());
+                    if let Some(battle) = active.first().and_then(|&id| state.combat(id)) {
+                        let target = battle.target();
+                        result.links.push((
+                            OperationLink::Battle(battle.id()),
+                            format!("Battle ({}, {})", target.q(), target.r()),
+                        ));
+                        if active.len() > 1 {
+                            result.row(
+                                "Battles",
+                                format!(
+                                    "{} active battles · select other markers on the map",
+                                    active.len()
+                                ),
+                            );
+                        }
+                    }
+                    if state.army_delegation(line.id()).is_some()
+                        || state
+                            .oob()
+                            .effective_children(id, state.clock().elapsed())
+                            .into_iter()
+                            .any(|child| {
+                                state
+                                    .reserve_formation(child.id())
+                                    .is_some_and(|reserve| reserve.owner == id)
+                            })
+                    {
+                        result
+                            .links
+                            .push((OperationLink::Reserves(line.id()), "Reserves".into()));
+                    }
                     if let Some(point) = state.objective_for_source(line.id()) {
                         result.row(
                             "Target",
@@ -432,7 +530,8 @@ impl Sheet {
                     result.row(
                         "Reserve duty",
                         format!(
-                            "{} of {} battalions committed",
+                            "Held by {} · {} of {} battalions committed",
+                            unit_inspector::formation_label(state, Some(reserve.owner)),
                             reserve.committed.len(),
                             reserve.participants.len()
                         ),

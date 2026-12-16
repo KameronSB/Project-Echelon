@@ -85,13 +85,29 @@ fn operations_reports_corps_execution_under_an_empty_army_parent_without_solving
         let work = state.work_diagnostics();
         let plan = state.offensive_plan(plan_id).unwrap();
         assert_eq!(plan.execution.phase, phase);
+        assert_eq!(
+            crate::command_cards::operation_status(state, army),
+            match phase {
+                Phase::Planned => "Planned",
+                Phase::Active => "Offensive",
+                Phase::Paused => "Paused",
+                Phase::Completed => "Complete",
+            }
+        );
         assert!(plan.execution.participants.is_empty());
         let report = state.operational_progress(plan_id).unwrap();
         let summary = build_formation_summary(&sim, army, sim.clock().elapsed()).unwrap();
         let sheet = Sheet::formation(&sim, &summary, Page::Operations, true).unwrap();
         assert!(sheet.brief.contains(report.reason.label()));
         assert!(!sheet.heading.contains("#F"));
-        assert_eq!(sheet.focus.len(), report.delegated);
+        assert_eq!(
+            sheet
+                .responsibilities
+                .iter()
+                .filter(|row| row.focus.is_some())
+                .count(),
+            report.delegated
+        );
         assert!(
             sheet
                 .rows
@@ -114,10 +130,70 @@ fn operations_reports_corps_execution_under_an_empty_army_parent_without_solving
         let observer = SimulationResource::for_player(before.clone(), FactionId::SideB);
         let hidden = Sheet::formation(&observer, &summary, Page::Operations, true).unwrap();
         assert!(!hidden.rows.iter().any(|(name, _)| *name == "Execution"));
-        assert!(hidden.focus.is_empty());
+        assert!(hidden.responsibilities.is_empty());
+        assert!(hidden.links.is_empty());
         assert_eq!(state, &before);
         assert_eq!(state.work_diagnostics(), work);
     }
+}
+
+#[test]
+#[ignore = "defence-only operation on installed Northern Italy V3 terrain"]
+fn breakthrough_defenders_open_their_own_battle_without_issuing_orders() {
+    let (mut sim, _) =
+        crate::session::load_scenario(crate::session::Scenario::ItalyFreePlay).unwrap();
+    sim.set_player_faction(FactionId::SideA);
+    let opening = crate::scenario_catalogue::reviews::Review::from_launch(
+        "approach",
+        FactionId::SideA,
+        false,
+    )
+    .unwrap();
+    sim.prepare_frontage_review(opening).unwrap();
+    let owner = FormationId::new(110);
+    let source = sim
+        .state()
+        .front_line_order_for_formation(owner)
+        .unwrap()
+        .id();
+    assert!(sim.state().offensive_plan_for_source(source).is_none());
+    while sim.clock().elapsed().value() < 172 && model::battles(sim.state(), source).is_empty() {
+        sim.advance_one_tick();
+    }
+    let battle = *model::battles(sim.state(), source)
+        .first()
+        .expect("defenders engaged");
+    let before = sim.state().clone();
+    let mut app = dossier_app(sim, owner);
+    app.init_resource::<crate::combat::CombatPanelState>();
+    app.world_mut()
+        .resource_mut::<InspectorState>()
+        .dossier
+        .page = Page::Operations;
+    app.update();
+    let control = app
+        .world_mut()
+        .query::<(Entity, &OperationLinkButton)>()
+        .iter(app.world())
+        .find_map(|(entity, button)| {
+            matches!(button.0, Some(OperationLink::Battle(id)) if id == battle).then_some(entity)
+        })
+        .expect("defensive battle link");
+    app.world_mut()
+        .entity_mut(control)
+        .insert(Interaction::Pressed);
+    app.update();
+    assert_eq!(
+        app.world()
+            .resource::<crate::combat::CombatPanelState>()
+            .selected(),
+        Some(battle)
+    );
+    assert_eq!(
+        app.world().resource::<SimulationResource>().state(),
+        &before
+    );
+    assert!(app.world().resource::<CommandQueue>().is_empty());
 }
 
 #[test]
@@ -169,6 +245,52 @@ fn operations_sector_focus_toggles_locally_without_command_or_selection_changes(
         *app.world_mut().get_mut::<Interaction>(show).unwrap() = Interaction::None;
         app.update();
     }
+}
+
+#[test]
+fn responsibility_pages_reach_every_row_and_clamp_after_retirement() {
+    use responsibility::{last_page, page};
+    let rows = (1..=17).collect::<Vec<_>>();
+    let visible = (0..=last_page(rows.len()))
+        .flat_map(|index| page(&rows, index).iter().copied())
+        .collect::<Vec<_>>();
+    assert_eq!(visible, rows);
+    assert_eq!(page(&rows[..4], 9), &[4]);
+    assert!(page(&rows[..0], 9).is_empty());
+}
+
+#[test]
+fn operation_status_distinguishes_recovering_waiting_and_blocked() {
+    use ech_sim::{OffensiveLifecycle, OffensivePlanBlockReason, ProgressLane, ProgressReason};
+    let (sim, _, plan_id) = army_orders();
+    let mut progress = sim.state().operational_progress(plan_id).unwrap();
+    for lane in &mut progress.lanes {
+        lane.phase = ech_sim::OffensiveExecutionPhase::Active;
+    }
+    for (reason, expected) in [
+        (ProgressReason::Recovering, "Recovering"),
+        (ProgressReason::Waiting, "Waiting"),
+        (ProgressReason::Stalled, "Blocked"),
+        (ProgressReason::Completed, "Ground lost since completion"),
+    ] {
+        progress.reason = reason;
+        assert_eq!(responsibility::assessment(&progress), expected);
+    }
+    progress.reason = ProgressReason::Combat;
+    assert_eq!(responsibility::assessment(&progress), "Continuing");
+    let lane: &mut ProgressLane = &mut progress.lanes[0];
+    lane.block = Some(OffensivePlanBlockReason::SourcePendingProjection);
+    assert_eq!(responsibility::assessment(&progress), "Partial");
+    progress.lanes[0].block = None;
+    progress.lanes[0].lifecycle = OffensiveLifecycle::Reorganising;
+    assert_eq!(responsibility::assessment(&progress), "Partial");
+    progress.reason = ProgressReason::Topology;
+    progress.moving = 6;
+    progress.pending = progress.lanes.len();
+    for lane in &mut progress.lanes {
+        lane.block = Some(OffensivePlanBlockReason::SourcePendingProjection);
+    }
+    assert_eq!(responsibility::assessment(&progress), "Waiting");
 }
 
 #[test]

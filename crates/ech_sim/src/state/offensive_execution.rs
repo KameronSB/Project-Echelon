@@ -485,20 +485,20 @@ impl GameState {
             .filter_map(|unit| self.offensive.controllers.get(unit).copied())
             .collect::<BTreeSet<_>>();
         for id in ids {
-            let Some(plan) = self.offensive_plan(id).cloned() else {
+            let Some(plan) = self.offensive_plan(id) else {
                 continue;
             };
             if self.offensive_plan_status(id) != Some(OffensivePlanStatus::Ready) {
                 continue;
             }
             self.record_work(crate::WorkMetric::OffensivePlansReconsidered, 1);
-            let mut execution = plan.execution.clone();
-            let inputs = self.offensive_planner_inputs(&plan, &execution);
-            if execution.last_inputs.as_ref() == Some(&inputs) {
+            let lanes = Self::offensive_lane_cells(&plan.execution);
+            let inputs = self.observe_offensive_inputs(plan, &plan.execution, &lanes);
+            if plan.execution.last_inputs.as_ref() == Some(&inputs) {
                 self.record_work(crate::WorkMetric::OffensiveInputsUnchanged, 1);
                 continue;
             }
-            if let Some(previous) = &execution.last_inputs {
+            if let Some(previous) = &plan.execution.last_inputs {
                 if previous
                     .cells
                     .iter()
@@ -526,9 +526,12 @@ impl GameState {
                 }
             }
             let affected = self.offensive_execution_affected_units(id);
+            let plan = plan.clone();
+            let mut execution = plan.execution.clone();
             self.coordinate_offensive(&plan, &mut execution, &inputs);
             // Remember post-commit inputs so self-generated wakeups do not churn.
-            let committed_inputs = self.offensive_planner_inputs(&plan, &execution);
+            debug_assert_eq!(lanes, Self::offensive_lane_cells(&execution));
+            let committed_inputs = self.observe_offensive_inputs(&plan, &execution, &lanes);
             let mut reserve_selection_invalidated = false;
             if execution.reserve_policy != crate::OffensiveReservePolicy::None
                 || !execution.reserves.selected.is_empty()
@@ -587,11 +590,10 @@ impl GameState {
         for id in &self.offensive.active {
             if let Some(plan) = self.offensive.records.get(id) {
                 let operational_cells = plan.execution.breakthroughs.watched_cells();
-                let staging_cells = self.offensive_reserve_staging_cells(plan, &plan.execution);
                 if coordinates
                     .iter()
                     .any(|cell| operational_cells.contains(cell))
-                    || coordinates.iter().any(|cell| staging_cells.contains(cell))
+                    || self.reserve_staging_wakes_at(plan, coordinates)
                     || self.enemy_handling_wakes_at(&plan.execution, coordinates)
                     || plan.execution.safety.holds.keys().any(|unit| {
                         self.orders.get(unit).is_some_and(|o| {
@@ -604,8 +606,8 @@ impl GameState {
                         self.committed_frontage_topology(plan.source)
                             .is_some_and(|t| {
                                 t.components.iter().any(|c| {
-                                    c.positions().iter().any(|anchor| {
-                                        anchor.distance_to(*cell)
+                                    c.edges.iter().any(|edge| {
+                                        edge.friendly().distance_to(*cell)
                                             <= u64::from(
                                                 crate::DefensivePosture::default()
                                                     .rules()

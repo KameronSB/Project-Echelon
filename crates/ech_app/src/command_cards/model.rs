@@ -339,6 +339,64 @@ pub(super) struct CardView {
     pub(super) condition: crate::personnel_ui::CommandCondition,
 }
 
+/// Shared short status for the shelf, OOB and command tray. Inspect only the
+/// linked plan headers and the existing display clock. Participant and route
+/// details belong in Operations.
+fn offensive_status(state: &GameState, plan: &ech_sim::OffensivePlan) -> &'static str {
+    use ech_sim::{OffensiveExecutionPhase as Phase, OffensiveLifecycle as Lifecycle};
+    let interruption = |lane: &ech_sim::OffensivePlan| match lane.execution.phase {
+        Phase::Completed => Some("Complete"),
+        Phase::Planned => Some("Planned"),
+        Phase::Paused if lane.execution.suspended.is_some() => Some("Blocked"),
+        Phase::Paused => Some("Paused"),
+        Phase::Active if state.committed_frontage_topology(lane.source).is_none() => {
+            Some("Updating")
+        }
+        Phase::Active if lane.execution.suspended.is_some() => Some("Blocked"),
+        Phase::Active
+            if matches!(
+                lane.execution.reorganisation.lifecycle,
+                Lifecycle::Culminated | Lifecycle::Reorganising
+            ) =>
+        {
+            Some("Recovering")
+        }
+        Phase::Active => None,
+    };
+    if let Some(status) = interruption(plan) {
+        return status;
+    }
+    let Some(army) = state.army_delegation(plan.source) else {
+        return if state.offensive_lane_quiet(plan.id) {
+            "No progress"
+        } else {
+            "Offensive"
+        };
+    };
+    let lanes = state.execution_plans(plan);
+    let mut interrupted = (lanes.len() < army.child_objectives.len()).then_some("Blocked");
+    let mut active = 0usize;
+    let mut quiet = 0;
+    for lane in lanes {
+        if matches!(lane.execution.phase, Phase::Completed | Phase::Planned) {
+            continue;
+        }
+        if let Some(reason) = interruption(lane) {
+            interrupted = Some(reason);
+        } else {
+            active += 1;
+            quiet += usize::from(state.offensive_lane_quiet(lane.id));
+        }
+    }
+    match (active > 0, interrupted) {
+        (true, Some(_)) => "Partial",
+        (_, Some(status)) => status,
+        (true, None) if active == quiet => "No progress",
+        (true, None) => "Offensive",
+        (false, None) => "Waiting",
+    }
+}
+
 /// Use indexed, committed orders. A parent Army delegates execution, so its
 /// frontage does not imply an independently executing Army participant list.
 pub(crate) fn operation_status(state: &GameState, id: FormationId) -> &'static str {
@@ -364,12 +422,7 @@ pub(crate) fn operation_status(state: &GameState, id: FormationId) -> &'static s
             }
         }
         if let Some(plan) = state.offensive_plan_for_source(source) {
-            return match plan.execution.phase {
-                ech_sim::OffensiveExecutionPhase::Active => "Offensive",
-                ech_sim::OffensiveExecutionPhase::Planned => "Planned",
-                ech_sim::OffensiveExecutionPhase::Paused => "Paused",
-                ech_sim::OffensiveExecutionPhase::Completed => "Complete",
-            };
+            return offensive_status(state, plan);
         }
         if let Some(army) = state.army_delegation(source) {
             return if army.fallback.is_empty() {

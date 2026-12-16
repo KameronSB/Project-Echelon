@@ -290,6 +290,114 @@ fn handoff_amendment_upgrades_frontage_only_then_withdraws_and_rejoins_without_d
 }
 
 #[test]
+fn withdrawn_healthy_division_does_not_supply_ready_power() {
+    use crate::{CulminationReason, OffensiveLifecycle, OffensivePosture};
+
+    let (mut state, _, child) = active_army();
+    let plan_id = state.offensive_plan_for_source(child).unwrap().id;
+    let original = &state
+        .offensive_plan(plan_id)
+        .unwrap()
+        .execution
+        .participants;
+    let remaining = original.iter().map(|p| p.unit_id).collect::<Vec<_>>();
+    let admitted_power = remaining
+        .iter()
+        .map(|&unit| u64::from(state.aggregate_unit_combat_value(&[unit], true)))
+        .sum();
+    state
+        .amend_operation_participation(child, THIRD, true)
+        .unwrap();
+    let withdrawn = state.effective_operational_manoeuvre_battalion_ids(THIRD);
+    let target = MicroHexCoord::new(1, -1);
+    let execution = &mut state.offensive.records.get_mut(&plan_id).unwrap().execution;
+    execution.posture = OffensivePosture::Aggressive;
+    execution.reorganisation.admitted_power = admitted_power;
+    let failed = execution
+        .participants
+        .iter_mut()
+        .find(|p| p.unit_id == withdrawn[0])
+        .unwrap();
+    failed.status = ParticipantStatus::Failed;
+    failed.decision.target = Some(target);
+    state
+        .amend_operation_participation(child, THIRD, false)
+        .unwrap();
+    for &unit in &remaining {
+        state
+            .units
+            .get_mut(&unit)
+            .unwrap()
+            .apply_combat_losses(u16::MAX, 0);
+    }
+    assert!(
+        withdrawn
+            .iter()
+            .all(|id| state.offensive_ready(*id, OffensivePosture::Aggressive))
+    );
+    state.wake_offensive_source(child);
+    state.process_offensive_executions();
+
+    let execution = &state.offensive_plan(plan_id).unwrap().execution;
+    assert_eq!(
+        execution.reorganisation.lifecycle,
+        OffensiveLifecycle::Culminated
+    );
+    assert_eq!(
+        execution.reorganisation.reason,
+        Some(CulminationReason::InsufficientReadyPower)
+    );
+    assert_eq!(execution.reorganisation.admitted_power, admitted_power);
+    let deadline = execution.reorganisation.reconsider_at.unwrap();
+    assert!(execution.failed_contacts.contains(&target));
+    assert!(
+        execution
+            .participants
+            .iter()
+            .filter(|p| withdrawn.contains(&p.unit_id))
+            .all(|p| p.status == ParticipantStatus::Removed)
+    );
+
+    for unit in remaining {
+        state
+            .units
+            .get_mut(&unit)
+            .unwrap()
+            .recover_organisation(u16::MAX, 0);
+    }
+    state.clock.advance();
+    state.process_reorganisation_timers();
+    state.process_offensive_executions();
+    assert_eq!(
+        state
+            .offensive_plan(plan_id)
+            .unwrap()
+            .execution
+            .reorganisation
+            .lifecycle,
+        OffensiveLifecycle::Reorganising
+    );
+
+    state
+        .clock
+        .advance_by(deadline - state.clock.elapsed().value());
+    state.process_reorganisation_timers();
+    state.process_offensive_executions();
+    let execution = &state.offensive_plan(plan_id).unwrap().execution;
+    assert_eq!(
+        execution.reorganisation.lifecycle,
+        OffensiveLifecycle::Ready
+    );
+    assert!(execution.failed_contacts.contains(&target));
+    assert!(
+        withdrawn
+            .iter()
+            .all(|id| !state.offensive.controllers.contains_key(id))
+    );
+    state.validate_combat_indexes().unwrap();
+}
+
+#[test]
 fn handoff_amendment_rejects_loss_of_the_only_physical_holder() {
     let (mut state, _, child) = active_army();
     state

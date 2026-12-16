@@ -356,6 +356,126 @@ fn scenario_browser_group_visibility_and_start_admission_use_cached_metadata() {
 }
 
 #[test]
+fn review_browser_uses_cli_starts_and_checks_free_play_before_replacement() {
+    use crate::scenario_catalogue::reviews::REVIEWS;
+    let mut app = fixture(Scenario::Original, SimulationResource::provisional());
+    let before = app.world().resource::<SimulationResource>().state().clone();
+    click(&mut app, Action::Scenarios);
+    click(&mut app, Action::Group(ScenarioGroup::DeveloperLegacy));
+    click(&mut app, Action::Group(ScenarioGroup::Review));
+    let opening = Review::from_launch("milan", FactionId::SideA, false).unwrap();
+    assert_eq!(REVIEWS.len(), 14);
+    for &review in REVIEWS {
+        assert_eq!(
+            Review::from_launch(review.key, review.human(), review.against_ai()),
+            Ok(review)
+        );
+        assert!(Review::from_launch(review.key, review.human(), !review.against_ai()).is_err());
+        assert!(
+            app.world_mut()
+                .query::<&Action>()
+                .iter(app.world())
+                .any(|a| *a == Action::Review(review))
+        );
+    }
+    let set_available = |app: &mut App, availability| {
+        app.world_mut()
+            .resource_mut::<ScenarioCatalogue>()
+            .0
+            .iter_mut()
+            .find(|e| e.definition.scenario == Scenario::ItalyFreePlay)
+            .unwrap()
+            .availability = availability;
+        rebuild_ui(app.world_mut());
+    };
+    set_available(&mut app, Err("missing V3".into()));
+    click(&mut app, Action::Review(opening));
+    assert_eq!(app.world().resource::<Session>().phase, Phase::Browsing);
+    set_available(&mut app, Ok(()));
+    click(&mut app, Action::Review(opening));
+    assert_eq!(
+        app.world().resource::<Session>().phase,
+        Phase::Replace(Scenario::ItalyFreePlay)
+    );
+    click(&mut app, Action::Cancel);
+    assert!(app.world().resource::<ScenarioBrowser>().review.is_none());
+    click(&mut app, Action::Group(ScenarioGroup::NorthernItaly));
+    assert_eq!(
+        app.world().resource::<SimulationResource>().state(),
+        &before
+    );
+}
+
+#[test]
+#[ignore = "plays every review on the installed Northern Italy V3 package"]
+fn gameplay_review_pauses_every_opening_and_does_not_leak_into_free_play() {
+    let mut app = fixture(Scenario::Original, SimulationResource::provisional());
+    app.init_session_resource::<crate::hud::HudLayout>()
+        .init_session_resource::<crate::toolbar::ToolbarState>()
+        .init_session_resource::<crate::operational_ui::InspectorState>()
+        .init_session_resource::<crate::frontline::FrontLineToolState>()
+        .init_session_resource::<crate::camera::CameraFocusRequest>();
+    for &review in crate::scenario_catalogue::reviews::REVIEWS {
+        click(&mut app, Action::Scenarios);
+        click(&mut app, Action::Group(ScenarioGroup::DeveloperLegacy));
+        click(&mut app, Action::Group(ScenarioGroup::Review));
+        click(&mut app, Action::Review(review));
+        click(&mut app, Action::Discard);
+        for _ in 0..3 {
+            transition(app.world_mut());
+        }
+        let world = app.world();
+        assert_eq!(active_scenario(world), Some(Scenario::ItalyFreePlay));
+        assert!(world.resource::<crate::clock::ClockControl>().is_paused());
+        let sim = world.resource::<SimulationResource>();
+        assert_eq!(
+            sim.clock().elapsed().value(),
+            review.tick,
+            "{}",
+            review.title
+        );
+        assert_eq!(sim.player_faction(), Some(review.human()));
+        assert_eq!(
+            sim.state().opponent().map(|o| o.faction),
+            review.against_ai().then(|| review.human().opposite())
+        );
+        assert!(
+            world
+                .resource::<crate::simulation::CommandQueue>()
+                .is_empty()
+        );
+        sim.state().validate_combat_indexes().unwrap();
+        if review.key == "stalled" {
+            let state = sim.state();
+            let army = state
+                .front_line_orders()
+                .find_map(|line| state.army_delegation(line.id()))
+                .unwrap();
+            let plan = state.offensive_plan(army.offensive.unwrap()).unwrap();
+            let progress = state.operational_progress(plan.id).unwrap();
+            assert_eq!(
+                crate::command_cards::operation_status(state, army.army),
+                "No progress"
+            );
+            assert!(
+                crate::offensive::progress_guidance(state, plan, &progress)
+                    .contains("stacking space")
+            );
+        }
+    }
+    click(&mut app, Action::Scenarios);
+    click(&mut app, Action::Start(Scenario::ItalyFreePlay));
+    click(&mut app, Action::Discard);
+    for _ in 0..3 {
+        transition(app.world_mut());
+    }
+    let state = app.world().resource::<SimulationResource>().state();
+    assert_eq!(state.clock().elapsed(), ech_sim::SimTick::ZERO);
+    assert!(state.opponent().is_none());
+    assert_eq!(state.front_line_orders().len(), 0);
+}
+
+#[test]
 #[ignore = "requires unchanged external Northern Italy V3 package"]
 fn free_play_opponent_browser_is_opt_in_and_takeover_is_an_explicit_paused_transfer() {
     use crate::clock::{ClockButtonAction, ClockControl, apply_clock_button};
