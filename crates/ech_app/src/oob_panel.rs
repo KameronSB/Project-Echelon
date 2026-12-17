@@ -297,6 +297,7 @@ enum Widget {
     Officer(usize),
     Guide(usize),
     Track(usize),
+    Balance(usize, crate::strength::Segment),
     Tooltip,
 }
 
@@ -399,6 +400,17 @@ fn setup(mut commands: Commands, theme: Res<OperationalUiTheme>, mut fonts: ResM
                                 theme.panel_border(),
                                 BackgroundColor(Color::NONE),
                             ));
+                            for segment in crate::strength::Segment::ALL {
+                                row.spawn((
+                                    Widget::Balance(slot, segment),
+                                    Node {
+                                        position_type: PositionType::Absolute,
+                                        ..default()
+                                    },
+                                    theme.panel_border(),
+                                    BackgroundColor(segment.color()),
+                                ));
+                            }
                             row.spawn((
                                 Widget::Track(slot),
                                 Node {
@@ -1692,6 +1704,21 @@ fn update_browser(
             let focused = state.focus == Focus::Tree && state.focused_row == Some(row.key);
             let badge_left = l.width - 127.0;
             let condition_left = 24.0 + x.min((badge_left - 196.).max(0.));
+            let ratio = if matches!(part, 7 | 10)
+                && let Key::Formation(id) = entry.key
+                && sim.can_command_faction(entry.faction)
+            {
+                crate::strength::Ratio::read(sim.state(), id)
+            } else {
+                None
+            };
+            let share = ratio.and_then(crate::strength::Ratio::share);
+            let officer_left = condition_left
+                + if share.is_some() {
+                    crate::strength::Segment::SPACE
+                } else {
+                    0.
+                };
             let symbol_left = if tree { 23. + x } else { 6. };
             let middle_left = symbol_left + 53.;
             let (left, top, width, height) = match part {
@@ -1718,12 +1745,20 @@ fn update_browser(
                 ),
                 6 => (badge_left, CONDITION_TOP, 105.0, 18.0),
                 7 => (
-                    condition_left,
+                    officer_left,
                     19.,
-                    (l.width - condition_left - 22.).max(40.),
+                    (l.width - officer_left - 22.).max(40.),
                     18.,
                 ),
                 8 => (x - 6., 0., 9., 15.),
+                10 => {
+                    let (Widget::Balance(_, segment), Some(value)) = (*widget, share) else {
+                        *visibility = Visibility::Hidden;
+                        continue;
+                    };
+                    background.0 = segment.color();
+                    segment.rect(value, condition_left, 19.)
+                }
                 _ => (condition_left, 55., 132., 4.),
             };
             node.left = px(left);
@@ -1904,11 +1939,12 @@ fn update_browser(
                     } else {
                         "Unit".into()
                     };
-                    if let Key::Formation(id) = entry.key
-                        && sim.can_command_faction(entry.faction)
-                        && let Some(ratio) = crate::strength::Ratio::read(sim.state(), id)
-                    {
-                        let ratio = ratio.caption();
+                    if let Some(ratio) = ratio {
+                        let ratio = if share.is_some() {
+                            ratio.label()
+                        } else {
+                            ratio.caption()
+                        };
                         let remaining = (width / 7.) as usize;
                         let remaining = remaining.saturating_sub(ratio.chars().count() + 3);
                         label = if remaining >= 8 {
@@ -2136,6 +2172,7 @@ fn row_part(widget: Widget) -> Option<(usize, u8)> {
         Widget::Officer(i) => Some((i, 7)),
         Widget::Guide(i) => Some((i, 8)),
         Widget::Track(i) => Some((i, 9)),
+        Widget::Balance(i, _) => Some((i, 10)),
         _ => None,
     }
 }

@@ -1573,9 +1573,19 @@ fn visible_row_entities_are_reused_across_expansion_and_filter_changes() {
     app.update();
     let after = query.iter(app.world()).collect::<BTreeSet<_>>();
     assert_eq!(before, after);
+    let balance_parts = app
+        .world_mut()
+        .query::<&Widget>()
+        .iter(app.world())
+        .filter(|widget| matches!(widget, Widget::Balance(..)))
+        .count();
+    assert_eq!(
+        balance_parts,
+        MAX_ROWS * crate::strength::Segment::ALL.len()
+    );
     assert!(
-        before.len() <= 27 + MAX_ROWS * 10,
-        "only a bounded row pool, not a live tree per descendant"
+        before.len() - balance_parts <= 27 + MAX_ROWS * 10,
+        "the remaining controls must stay within the original row pool"
     );
 }
 

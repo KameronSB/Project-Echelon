@@ -1,4 +1,5 @@
 //! Read-only labels shared by the OOB, commander shelf and Operations.
+use bevy::prelude::Color;
 use ech_sim::{
     EnemyStrength, ForcePosture, FormationId, FormationKind, GameState, StrengthConfidence,
     StrengthRange,
@@ -83,6 +84,15 @@ impl Ratio {
         })
     }
 
+    /// Friendly share of attack plus estimated opposing defence. No contact
+    /// and unavailable reports have no meaningful denominator.
+    pub(crate) fn share(self) -> Option<f32> {
+        match self {
+            Self::Estimate(bp) => Some(bp as f32 / (10_000. + bp as f32)),
+            _ => None,
+        }
+    }
+
     pub(crate) fn label(self) -> String {
         match self {
             Self::Estimate(bp) => {
@@ -129,5 +139,49 @@ pub(crate) fn defence_range(range: Option<StrengthRange>) -> String {
         Some(high) => format!("{low}–{high}"),
         None if low > 0 => format!("at least {low}"),
         None => "unknown".into(),
+    }
+}
+
+/// The centre tick marks parity. Keep the numeric label for close calls
+/// and for readers who cannot distinguish the two colours.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Segment {
+    Own,
+    Opposing,
+    Parity,
+}
+
+impl Segment {
+    pub(crate) const ALL: [Self; 3] = [Self::Own, Self::Opposing, Self::Parity];
+    pub(crate) const WIDTH: f32 = 64.;
+    pub(crate) const SPACE: f32 = Self::WIDTH + 6.;
+
+    pub(crate) fn color(self) -> Color {
+        match self {
+            Self::Own => Color::srgb_u8(69, 200, 133),
+            Self::Opposing => Color::srgb_u8(230, 94, 80),
+            Self::Parity => Color::srgb_u8(248, 246, 223),
+        }
+    }
+
+    pub(crate) fn rect(self, share: f32, left: f32, top: f32) -> (f32, f32, f32, f32) {
+        let split = Self::WIDTH * share;
+        match self {
+            Self::Own => (left, top + 4., split, 7.),
+            Self::Opposing => (left + split, top + 4., Self::WIDTH - split, 7.),
+            Self::Parity => (left + Self::WIDTH * 0.5 - 0.75, top + 2., 1.5, 11.),
+        }
+    }
+}
+
+#[test]
+fn balance_uses_friendly_share_and_suppresses_unreliable_estimates() {
+    use Ratio::*;
+    assert_eq!(Estimate(10_000).share(), Some(0.5));
+    assert_eq!(Estimate(0).share(), Some(0.));
+    assert_eq!(Estimate(30_000).share(), Some(0.75));
+    assert!(Estimate(u64::MAX).share().unwrap() <= 1.);
+    for hidden in [HeldReserve, Stale, Unknown, NoContact] {
+        assert_eq!(hidden.share(), None);
     }
 }
