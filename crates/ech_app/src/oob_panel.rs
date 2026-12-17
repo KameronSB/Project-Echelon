@@ -1863,6 +1863,11 @@ fn update_browser(
                             }
                             _ => "No front",
                         };
+                        let status = if status == "Delegated" {
+                            "To Corps"
+                        } else {
+                            status
+                        };
                         if status == "No front" {
                             elide(&path, budget)
                         } else {
@@ -1888,12 +1893,31 @@ fn update_browser(
                             |officer| officer.name.as_str(),
                         );
                         let status = crate::command_cards::operation_status(state, id);
+                        let status = if status == "Delegated" {
+                            "To Corps"
+                        } else {
+                            status
+                        };
                         let detail = if row.context { "Ancestor" } else { status };
                         let short = elide(leader, ((width - 85.).max(55.) / 7.) as usize);
                         format!("{short}   ·   {detail}")
                     } else {
                         "Unit".into()
                     };
+                    if let Key::Formation(id) = entry.key
+                        && sim.can_command_faction(entry.faction)
+                        && let Some(ratio) = crate::strength::Ratio::read(sim.state(), id)
+                    {
+                        let ratio = ratio.caption();
+                        let remaining = (width / 7.) as usize;
+                        let remaining = remaining.saturating_sub(ratio.chars().count() + 3);
+                        label = if remaining >= 8 {
+                            format!("{ratio}  ·  {}", elide(&label, remaining))
+                        } else {
+                            ratio
+                        };
+                        tint = theme.accent;
+                    }
                 }
                 8 if !tree || entry.depth == 0 => *visibility = Visibility::Hidden,
                 9 if summary.readiness.maximum_personnel == 0 => *visibility = Visibility::Hidden,

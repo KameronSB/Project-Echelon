@@ -2,7 +2,7 @@
 //! on the same opening commands, host grants and stopping ticks.
 use super::{BrowserMenu, ScenarioCatalogue, ScenarioGroup};
 use crate::session::{Action, Scenario};
-use ech_sim::{FactionId, FrontageDemo};
+use ech_sim::{FactionId, FrontageDemo, StrengthReview};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Opening {
@@ -10,6 +10,7 @@ pub(crate) enum Opening {
     Observe(FactionId),
     Counterattack,
     Adaptive(FactionId),
+    Strength(StrengthReview),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -30,6 +31,10 @@ impl Review {
         }
     }
 
+    const fn strength(key: &'static str, title: &'static str, review: StrengthReview) -> Self {
+        Self::new(key, title, review.tick(), Opening::Strength(review))
+    }
+
     pub fn human(self) -> FactionId {
         match self.opening {
             Opening::Observe(side) | Opening::Adaptive(side) => side,
@@ -38,7 +43,10 @@ impl Review {
     }
 
     pub fn against_ai(self) -> bool {
-        !matches!(self.opening, Opening::Manual(_))
+        matches!(
+            self.opening,
+            Opening::Observe(_) | Opening::Counterattack | Opening::Adaptive(_)
+        )
     }
 
     pub fn legacy_opponent(self) -> bool {
@@ -57,6 +65,24 @@ use FrontageDemo::{
 use Opening::{Adaptive, Counterattack, Manual, Observe};
 
 pub(crate) const REVIEWS: &[Review] = &[
+    Review::strength("weak", "Understrength defence", StrengthReview::Defence),
+    Review::strength("local", "Local advantage", StrengthReview::Local),
+    Review::strength(
+        "reinforce",
+        "Reinforcement and recovery",
+        StrengthReview::Recovery,
+    ),
+    Review::strength(
+        "advantage",
+        "Major offensive eligibility",
+        StrengthReview::Advantage,
+    ),
+    Review::strength(
+        "contact",
+        "Estimates change on contact",
+        StrengthReview::Contact,
+    ),
+    Review::strength("reserve", "Held command reserve", StrengthReview::Reserve),
     Review::new("contain", "Assign the first pocket", 102, Manual(Milan)),
     Review::new("reduce", "3rd Division · reduce", 102, Manual(ReducePocket)),
     Review::new("reconnect", "Contest the link", 102, Manual(ContestLink)),

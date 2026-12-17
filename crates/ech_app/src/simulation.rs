@@ -164,11 +164,21 @@ impl SimulationResource {
         Ok(())
     }
 
+    pub(crate) fn enable_free_play_opponent_v31(
+        &mut self,
+        human: FactionId,
+        posture: ech_sim::ForcePosture,
+    ) -> Result<(), String> {
+        self.state.enable_free_play_opponent_v31(human, posture)?;
+        self.set_player_faction(human);
+        Ok(())
+    }
+
     /// Opt-in developer openings use the same host choice as ordinary play.
     pub(crate) fn prepare_frontage_review(
         &mut self,
         review: crate::scenario_catalogue::reviews::Review,
-    ) -> Result<(), String> {
+    ) -> Result<Option<ech_sim::FormationId>, String> {
         use crate::scenario_catalogue::reviews::Opening;
         if self.clock().elapsed().value() != 0
             || self.player_faction() != Some(review.human())
@@ -178,6 +188,7 @@ impl SimulationResource {
                 "Review requires a fresh Free Play session with the specified countries".into(),
             );
         }
+        let mut focus = None;
         match review.opening {
             Opening::Manual(demo) => ech_sim::prepare_frontage_demo(&mut self.state, demo)?,
             Opening::Observe(_) | Opening::Adaptive(_) => {}
@@ -185,13 +196,14 @@ impl SimulationResource {
                 self.state.advance_ticks(192);
                 ech_sim::prepare_counteroffensive_demo(&mut self.state)?;
             }
+            Opening::Strength(review) => focus = Some(self.state.prepare_strength_review(review)?),
         }
         let remaining = review
             .tick
             .checked_sub(self.clock().elapsed().value())
             .ok_or("Opening passed the review tick")?;
         self.state.advance_ticks(remaining);
-        Ok(())
+        Ok(focus)
     }
 
     pub(crate) fn take_over_opponent(&mut self, target: FactionId) -> Result<(), String> {

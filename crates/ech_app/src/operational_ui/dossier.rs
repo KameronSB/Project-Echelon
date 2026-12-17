@@ -11,6 +11,7 @@ mod directives;
 mod intelligence;
 mod model;
 mod responsibility;
+mod strength_report;
 use responsibility::{Focus, FocusButton, InspectCorps};
 pub(crate) use responsibility::{Target, component_name, priority};
 #[cfg(test)]
@@ -313,6 +314,13 @@ fn inspect_corps(world: &mut World, corps: FormationId, actor: Option<ech_sim::C
     {
         scroll.y = 0.;
     }
+}
+
+pub(crate) fn open_strength_report(world: &mut World, formation: FormationId) {
+    let actor = world.resource::<SimulationResource>().strategic_country();
+    inspect_corps(world, formation, actor);
+    world.resource_mut::<InspectorState>().dossier.directives =
+        directives::Navigation::Strength(strength_report::Page::Overview);
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]

@@ -294,6 +294,7 @@ pub(crate) struct ScenarioBrowser {
     pub(crate) show_details: bool,
     pub(crate) controlled_faction: FactionId,
     pub(crate) computer_opponent: bool,
+    pub(crate) opponent_posture: ech_sim::ForcePosture,
     pub(crate) review: Option<reviews::Review>,
 }
 impl Default for ScenarioBrowser {
@@ -304,6 +305,7 @@ impl Default for ScenarioBrowser {
             show_details: false,
             controlled_faction: FactionId::SideA,
             computer_opponent: false,
+            opponent_posture: ech_sim::ForcePosture::Balanced,
             review: None,
         }
     }
@@ -420,6 +422,20 @@ pub(crate) fn browser_menu(
                     ""
                 };
                 buttons.push((format!("{label}{suffix}"), Action::ChooseOpponent(enabled)));
+            }
+            if browser.computer_opponent {
+                for posture in crate::strength::POSTURES {
+                    let label = crate::strength::posture_label(posture);
+                    let suffix = if browser.opponent_posture == posture {
+                        "  ·  Selected"
+                    } else {
+                        ""
+                    };
+                    buttons.push((
+                        format!("{label}{suffix}"),
+                        Action::ChooseOpponentPosture(posture),
+                    ));
+                }
             }
         }
         buttons.push(("Start Game".into(), Action::Start(definition.scenario)));

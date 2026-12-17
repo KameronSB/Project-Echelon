@@ -431,6 +431,68 @@ fn dossier_app(sim: SimulationResource, owner: FormationId) -> App {
 }
 
 #[test]
+fn force_report_navigation_preserves_state_and_posture_does_not_grant_authority() {
+    let (mut sim, army, _) = army_orders();
+    sim.advance_one_tick();
+    let before = sim.state().clone();
+    let work = sim.state().strength_work();
+    let mut app = dossier_app(sim, army);
+    open_strength_report(app.world_mut(), army);
+    app.update();
+    let press_label = |app: &mut App, label: &str| {
+        let button = app
+            .world_mut()
+            .query::<(&Text, &ChildOf)>()
+            .iter(app.world())
+            .find_map(|(text, parent)| {
+                let button = parent.parent();
+                (text.as_str() == label
+                    && app
+                        .world()
+                        .get::<UiButtonEnabled>(button)
+                        .is_some_and(|enabled| enabled.0))
+                .then_some(button)
+            })
+            .unwrap();
+        *app.world_mut().get_mut::<Interaction>(button).unwrap() = Interaction::Pressed;
+        app.update();
+        *app.world_mut().get_mut::<Interaction>(button).unwrap() = Interaction::None;
+        app.update();
+    };
+    press_label(&mut app, "Set force posture");
+    press_label(&mut app, "Back to force assessment");
+    let state = app.world().resource::<SimulationResource>().state();
+    assert_eq!(state, &before);
+    assert_eq!(state.strength_work(), work);
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+
+    press_label(&mut app, "Set force posture");
+    press_label(&mut app, "Defensive");
+    let commands = app.world_mut().resource_mut::<CommandQueue>().drain();
+    assert_eq!(
+        commands,
+        [GameCommand::SetForcePosture {
+            issuing_faction: FactionId::SideA,
+            formation: army,
+            posture: ech_sim::ForcePosture::Defensive,
+        }]
+    );
+    let mut sim = app.world_mut().resource_mut::<SimulationResource>();
+    let result = sim.apply_player_command(&commands[0]);
+    assert_eq!(
+        result.unwrap(),
+        CommandResult::Intelligence(IntelligenceResult::Configured)
+    );
+    assert_eq!(
+        sim.state().commander_policy(army),
+        before.commander_policy(army)
+    );
+    assert!(sim.state().force_posture_configured(army));
+    sim.set_player_faction(FactionId::SideB);
+    assert!(!sim.permits_command(&commands[0]));
+}
+
+#[test]
 fn selection_tabs_are_retained_and_primary_action_begins_the_existing_front_tool_only() {
     let sim = SimulationResource::provisional();
     let before = sim.state().clone();
