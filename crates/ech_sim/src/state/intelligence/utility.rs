@@ -168,6 +168,23 @@ impl GameState {
                 blocker,
             });
         };
+        // Only an explicit local choice opts a controller into the new gate.
+        // Approval reaches this same fresh assessment. UI cache age is irrelevant.
+        let doctrine = self
+            .force_policy
+            .local
+            .get(&id)
+            .filter(|_| a.offensive.is_some())
+            .map(|&posture| {
+                self.assess_strength(id)
+                    .map(|r| crate::assess_doctrine(&r, posture))
+            });
+        let preserve = doctrine
+            .as_ref()
+            .is_some_and(|v| v.as_ref().is_none_or(|d| !d.sustain));
+        let launch_blocked = doctrine
+            .as_ref()
+            .is_some_and(|v| v.as_ref().is_none_or(|d| !d.admit));
         let shortage = a.shortage();
         let protected = a.protected();
         let barrier = protected.or((now < c.commitment || now < c.retry).then_some(R::Cooldown));
@@ -204,10 +221,15 @@ impl GameState {
                 } else {
                     protected.filter(|r| !matches!(r, R::Protected | R::Combat))
                 };
-                offer(A::Recover(stamp), R::Approach, 92, recovery_barrier);
+                offer(
+                    A::Recover(stamp),
+                    R::Approach,
+                    92,
+                    recovery_barrier.or(preserve.then_some(R::ForceBalance)),
+                );
             }
             if p.phase == Phase::Active
-                && let Some(reason) = shortage
+                && let Some(reason) = shortage.or(preserve.then_some(R::ForceBalance))
             {
                 offer(
                     A::Suspend,
@@ -231,6 +253,7 @@ impl GameState {
                     (!owned)
                         .then_some(R::PlayerPaused)
                         .or(stop)
+                        .or(launch_blocked.then_some(R::ForceBalance))
                         .or_else(|| (!a.recovered()).then_some(shortage.unwrap_or(R::Readiness))),
                 );
             }

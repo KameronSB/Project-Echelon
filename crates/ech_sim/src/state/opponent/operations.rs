@@ -2,14 +2,20 @@ use super::*;
 use crate::{OffensivePosture, OffensiveReservePolicy, OpponentAction as A, OpponentPhase as P};
 use observation::coordination;
 
+const MIN_LIVE_COMMITMENT: u64 = 32;
+
 impl Opponent {
     pub(super) fn prepare(&mut self, game: &mut GameState, now: u64) -> Option<A> {
         let issuing_faction = self.faction;
         let source = self.source?;
+        let doctrine = game.opponent_force_posture();
         if game
             .army_frontage_audit(source)
             .is_none_or(|a| a.status != crate::ArmyFrontageStatus::Complete)
         {
+            if doctrine.is_some() {
+                return Some(self.postpone_offensive(now, Reason::Topology));
+            }
             self.assessment = Some(Reason::Topology);
             self.next_review = now + RETRY;
             return Some(A::Contain);
@@ -18,6 +24,9 @@ impl Opponent {
             && self.plan.is_some()
             && let Err(reason) = coordination::check_wings(game, self)
         {
+            if doctrine.is_some() {
+                return Some(self.postpone_offensive(now, reason));
+            }
             self.assessment = Some(reason);
             self.next_review = now + RETRY;
             return Some(if reason == Reason::NoEligibleAttackers {
@@ -28,7 +37,7 @@ impl Opponent {
             });
         }
         if self.phase == P::Select {
-            if self.threatened && !self.reinforced {
+            if doctrine.is_none() && self.threatened && !self.reinforced {
                 let before = self.submissions;
                 let result = self.support(game);
                 if self.submissions != before {
@@ -51,8 +60,22 @@ impl Opponent {
             };
             let Some(objective_cells) = proposal else {
                 self.assessment = Some(Reason::UnsupportedObjective);
+                if doctrine.is_some() {
+                    return Some(self.postpone_offensive(now, Reason::UnsupportedObjective));
+                }
                 return None;
             };
+            if let Some(posture) = doctrine {
+                if let Err(reason) =
+                    self.operation_doctrine(game, posture, &objective_cells, false, false)
+                {
+                    return Some(self.postpone_offensive(now, reason));
+                }
+                if now < self.recover_until {
+                    self.next_review = self.recover_until;
+                    return Some(A::Rest);
+                }
+            }
             if objective_cells == self.objective {
                 return None;
             }
@@ -120,7 +143,10 @@ impl Opponent {
                     GameCommand::SetOffensivePosture {
                         issuing_faction,
                         plan_id,
-                        posture: OffensivePosture::Aggressive,
+                        posture: doctrine.map_or(
+                            OffensivePosture::Aggressive,
+                            ForcePosture::execution_posture,
+                        ),
                     },
                 )?
                 else {
@@ -146,6 +172,17 @@ impl Opponent {
                 Some(A::Allocate)
             }
             P::Execute => {
+                if let Some(posture) = doctrine {
+                    if let Err(reason) =
+                        self.operation_doctrine(game, posture, &self.objective, true, false)
+                    {
+                        return Some(self.postpone_offensive(now, reason));
+                    }
+                    if now < self.recover_until {
+                        self.next_review = self.recover_until;
+                        return Some(A::Rest);
+                    }
+                }
                 let army = game.operational_summary(self.army?)?;
                 if army.power == 0 || army.ready_power * 2 < army.power {
                     self.next_review = now + RETRY;
@@ -155,6 +192,9 @@ impl Opponent {
                 self.execute(game, A::Launch, Execution::Execute)?;
                 self.phase = P::Monitor;
                 self.progress = None;
+                if doctrine.is_some() {
+                    self.recover_until = now.saturating_add(MIN_LIVE_COMMITMENT);
+                }
                 self.next_review = now + REVIEW;
                 Some(A::Launch)
             }
@@ -197,6 +237,7 @@ impl Opponent {
 
     pub(super) fn monitor(&mut self, game: &mut GameState, now: u64) -> Option<A> {
         self.next_review = now + REVIEW;
+        let doctrine = game.opponent_force_posture();
         let id = self.plan?;
         let plan = game.offensive_plan(id)?;
         // A secured wing retains its own completed snapshot. Its stocks
@@ -229,13 +270,21 @@ impl Opponent {
             self.assessment = Some(Reason::Protected);
             return None;
         }
-        if self.version == ADAPTIVE_VERSION
+        let live_review =
+            self.suspended.is_none() && plan.execution.phase == Phase::Active && facts.engaged == 0;
+        let retention_blocker = doctrine.filter(|_| live_review).and_then(|posture| {
+            self.operation_doctrine(game, posture, &self.objective, true, true)
+                .err()
+        });
+        if self.version >= ADAPTIVE_VERSION
             && self.suspended.is_none()
+            && (doctrine.is_none() || (live_review && retention_blocker.is_none()))
             && let Some(attempt) = self.adapt_operation(game, now, id, &facts)
         {
             return attempt;
         }
         if self.version >= VERSION
+            && doctrine.is_none()
             && self.suspended.is_none()
             && !self.reinforced
             && coordination::breakthrough(game, self)
@@ -293,9 +342,23 @@ impl Opponent {
             self.phase = P::Monitor;
             return Some(A::Assess);
         }
+        let moving = facts.moving > 0 || facts.pending > 0;
+        let actionable_shortage = retention_blocker.filter(|reason| {
+            now >= self.recover_until
+                && match reason {
+                    Reason::Topology | Reason::SplitFront => false,
+                    Reason::Recovering | Reason::Supply => true,
+                    Reason::Protected if moving => self.corps.iter().any(|&corps| {
+                        game.operational_summary(corps)
+                            .is_some_and(|s| s.critical_gaps > 0)
+                    }),
+                    _ => !moving,
+                }
+        });
         let depleted = facts.participants > 0
             && (facts.ready * 3 < facts.participants
-                || (facts.capacity > 0 && facts.stock * 100 < facts.capacity * 30));
+                || (facts.capacity > 0 && facts.stock * 100 < facts.capacity * 30)
+                || actionable_shortage.is_some());
         if self.suspended.is_some() {
             let check = game.command_offensive(plan.owner, plan);
             self.phase = P::Recover;
@@ -312,13 +375,25 @@ impl Opponent {
             {
                 return Some(A::Rest);
             }
+            if let Some(posture) = doctrine
+                && let Err(reason) =
+                    self.operation_doctrine(game, posture, &self.objective, true, false)
+            {
+                return Some(self.postpone_offensive(now, reason));
+            }
             self.execute(game, A::Resume, Execution::Resume)?;
             self.suspended = None;
             self.phase = P::Monitor;
+            if doctrine.is_some() {
+                self.recover_until = now.saturating_add(MIN_LIVE_COMMITMENT);
+            }
             return Some(A::Resume);
         }
         if depleted || facts.reason == Reason::Recovering {
             self.phase = P::Recover;
+            if let Some(reason) = actionable_shortage {
+                self.assessment = Some(reason);
+            }
             // Local reorganisation has its own retained hysteresis. Only
             // suspend a wholly safe active operation with no breach to reset.
             if depleted
@@ -350,6 +425,7 @@ impl Opponent {
             )
         );
         if (blocked || self.threatened)
+            && doctrine.is_none()
             && !self.reinforced
             && !matches!(facts.reason, Reason::Topology | Reason::SplitFront)
         {
@@ -377,31 +453,18 @@ impl Opponent {
         plan: OffensivePlanId,
         facts: &OperationalProgress,
     ) -> Option<Option<A>> {
-        if self.last_command.as_ref().is_some_and(|last| {
-            matches!(last.action, A::AssignContainment | A::RecoverApproach)
-                && now.saturating_sub(last.tick) < RETRY
-        }) {
+        if self.version < DOCTRINE_VERSION
+            && self.last_command.as_ref().is_some_and(|last| {
+                matches!(last.action, A::AssignContainment | A::RecoverApproach)
+                    && now.saturating_sub(last.tick) < RETRY
+            })
+        {
             return None;
         }
-        if let Some(preview) = self.independent_containment(game) {
-            let result = self.submit(
-                game,
-                A::AssignContainment,
-                GameCommand::AssignFrontageMission {
-                    issuing_faction: self.faction,
-                    preview: Box::new(preview),
-                },
-            );
-            self.next_review = now.saturating_add(RETRY);
-            return Some(
-                matches!(
-                    result,
-                    Some(CommandResult::FrontageMission(
-                        crate::FrontageMissionResult::Assigned(_)
-                    ))
-                )
-                .then_some(A::AssignContainment),
-            );
+        if self.version < DOCTRINE_VERSION
+            && let Some(preview) = self.independent_containment(game)
+        {
+            return Some(self.assign_containment(game, now, preview));
         }
         if facts.engaged > 0
             || facts.moving > 0
@@ -434,6 +497,57 @@ impl Opponent {
             )
             .then_some(A::RecoverApproach),
         )
+    }
+
+    /// This spends the ordinary submission slot before considering an attack.
+    /// A critical gap can use the existing eligible Corps reserve even while
+    /// national offensive admission is blocked or no objective exists yet.
+    pub(super) fn critical_relief(&mut self, game: &mut GameState, now: u64) -> Option<Option<A>> {
+        self.source?;
+        if let Some(pause) = &self.suspended {
+            let plan = game.offensive_plan(self.plan?)?;
+            let current = game.command_offensive(plan.owner, plan);
+            if plan.execution.phase != Phase::Paused
+                || pause != &(current.revision, current.children)
+            {
+                return None;
+            }
+        }
+        if !self.reinforced && coordination::critical_relief(game, self) {
+            let before = self.submissions;
+            let result = self.support(game);
+            if self.submissions != before {
+                self.threatened = true;
+                self.next_review = now.saturating_add(RETRY);
+                return Some(result);
+            }
+        }
+        let preview = self.independent_containment(game)?;
+        Some(self.assign_containment(game, now, preview))
+    }
+
+    fn assign_containment(
+        &mut self,
+        game: &mut GameState,
+        now: u64,
+        preview: crate::FrontageMissionPreview,
+    ) -> Option<A> {
+        let result = self.submit(
+            game,
+            A::AssignContainment,
+            GameCommand::AssignFrontageMission {
+                issuing_faction: self.faction,
+                preview: Box::new(preview),
+            },
+        );
+        self.next_review = now.saturating_add(RETRY);
+        matches!(
+            result,
+            Some(CommandResult::FrontageMission(
+                crate::FrontageMissionResult::Assigned(_)
+            ))
+        )
+        .then_some(A::AssignContainment)
     }
 
     fn independent_containment(&self, game: &GameState) -> Option<crate::FrontageMissionPreview> {

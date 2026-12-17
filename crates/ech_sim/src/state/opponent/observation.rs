@@ -225,6 +225,52 @@ pub(super) fn objective(
         .map(|candidate| candidate.4)
 }
 
+/// Recheck every outstanding objective against the committed primary and the
+/// parent exclusions. Count a sampled hostile cell once across all corridors.
+pub(super) fn objective_resistance(
+    game: &GameState,
+    side: FactionId,
+    source: FrontLineOrderId,
+    cells: &[MicroHexCoord],
+) -> Option<u64> {
+    if cells.is_empty() || cells.len() > MAX_ROWS {
+        return None;
+    }
+    let starts = anchors(game, side, source)?;
+    let excluded = game.secondary_frontage_contact_cells(source);
+    let mut hostile = BTreeSet::new();
+    let mut outstanding = false;
+    for &target in cells {
+        if excluded.contains(&target) {
+            return None;
+        }
+        if controlled(game, side, target) {
+            continue;
+        }
+        outstanding = true;
+        let &start = starts.get(&target.r())?;
+        if start.distance_to(target) > MAX_DEPTH
+            || !start
+                .line_to(target)
+                .all(|c| traversable(game, c) && !excluded.contains(&c))
+        {
+            return None;
+        }
+        hostile.extend(
+            start
+                .line_to(target)
+                .skip(1)
+                .filter(|&c| !controlled(game, side, c)),
+        );
+    }
+    outstanding.then(|| {
+        hostile
+            .into_iter()
+            .map(|cell| u64::from(game.estimate_enemy_strength(side, cell).defence_power))
+            .sum()
+    })
+}
+
 /// Loss of a reference position or its rear, active defence, or a concentrated
 /// adjacent enemy with over 3:2 local power. Inspect at most 48 authored
 /// edges and 48 current opposing cells, using only adjacent own defenders.

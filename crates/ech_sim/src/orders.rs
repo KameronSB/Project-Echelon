@@ -279,6 +279,12 @@ pub enum GameCommand {
         issuing_faction: FactionId,
         stamp: crate::OffensiveRecoveryStamp,
     },
+    /// Configure relative-power advice without granting any execution permission.
+    SetForcePosture {
+        issuing_faction: FactionId,
+        formation: FormationId,
+        posture: crate::ForcePosture,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]

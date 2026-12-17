@@ -168,7 +168,7 @@ mod tests {
         );
         let valid = encode_save(&metadata(&state), &snapshot).unwrap();
         let mut bytes = valid.clone();
-        let unsupported = crate::FRONTAGE_MISSION_SAVE_FORMAT_VERSION + 1;
+        let unsupported = crate::FORCE_POLICY_SAVE_FORMAT_VERSION + 1;
         bytes[8..12].copy_from_slice(&unsupported.to_le_bytes());
         assert!(matches!(
             decode_save(&bytes),
@@ -555,6 +555,7 @@ impl GameState {
         self.validate_countries().map_err(invalid)?;
         self.validate_intelligence().map_err(invalid)?;
         self.validate_opponent().map_err(invalid)?;
+        self.validate_force_policy(&self.oob).map_err(invalid)?;
         self.validate_persistence_bounds()?;
         self.validate_mission_formations(&self.oob)
             .map_err(invalid)?;
@@ -1554,6 +1555,8 @@ impl GameState {
             handoffs: self.handoffs.clone(),
             production: self.production.clone(),
             opponent: self.opponent.clone(),
+            force_policy: self.force_policy.clone(),
+            strength: Default::default(),
             frontage_missions: self.frontage_missions.clone(),
             offensive_recovery: self.offensive_recovery.clone(),
             intelligence: self.intelligence.clone(),

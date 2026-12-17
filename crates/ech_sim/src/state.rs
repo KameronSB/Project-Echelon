@@ -30,6 +30,7 @@ mod physical_frontage;
 pub(crate) mod progress;
 mod relocation;
 mod reserve_formations;
+pub(crate) mod strength;
 mod supply;
 mod unit_duty;
 
@@ -579,6 +580,10 @@ pub struct GameState {
     #[serde(skip)]
     pub(crate) opponent: Option<opponent::Opponent>,
     #[serde(skip)]
+    pub(crate) force_policy: intelligence::ForcePolicyState,
+    #[serde(skip)]
+    strength: NonAuthoritative<strength::StrengthCache>,
+    #[serde(skip)]
     pub(crate) frontage_missions: crate::containment::FrontageMissions,
     #[serde(skip)]
     pub(crate) offensive_recovery: operation_recovery::OffensiveRecoveryState,
@@ -789,6 +794,8 @@ impl GameState {
             handoffs: Default::default(),
             production: Default::default(),
             opponent: None,
+            force_policy: Default::default(),
+            strength: Default::default(),
             frontage_missions: Default::default(),
             offensive_recovery: Default::default(),
             intelligence: Default::default(),
@@ -1113,6 +1120,7 @@ impl GameState {
         }
         self.refresh_personnel_command_indexes();
         self.refresh_intelligence_hierarchy();
+        self.force_policy.retain_commands(&self.oob);
         Ok(())
     }
 
@@ -1234,6 +1242,7 @@ impl GameState {
         self.refresh_operational_summaries();
         #[cfg(test)]
         let timer = self.stage_start();
+        self.refresh_strength();
         if self.intelligence.enabled() {
             self.process_commander_intelligence(&mut changed_units);
         }
@@ -2008,6 +2017,16 @@ impl GameState {
             GameCommand::SetSupplyFactories { assigned, .. } => {
                 CommandResult::SupplyFactories(self.allocate_supply(actor, *assigned))
             }
+            GameCommand::SetForcePosture {
+                issuing_faction,
+                formation,
+                posture,
+            } => CommandResult::Intelligence(self.set_force_posture(
+                actor,
+                *issuing_faction,
+                *formation,
+                *posture,
+            )),
             GameCommand::SetCommanderPolicy {
                 issuing_faction,
                 formation,

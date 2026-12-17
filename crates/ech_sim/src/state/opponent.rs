@@ -8,6 +8,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
+mod doctrine;
 mod observation;
 mod operations;
 mod organisation;
@@ -16,10 +17,13 @@ mod roles;
 mod tests;
 mod validation;
 
+pub use doctrine::{DoctrineAssessment, DoctrineReason, ForcePosture, assess_doctrine};
+
 // Retain the original national policy for existing V11 saves. The V2
 // controller uses the same fields and appends decision labels only.
 const VERSION: u16 = 2;
 const ADAPTIVE_VERSION: u16 = 3;
+pub(super) const DOCTRINE_VERSION: u16 = 4;
 const TRACE_LIMIT: usize = 24;
 const REVIEW: u64 = 8;
 const RETRY: u64 = 32;
@@ -111,6 +115,17 @@ impl GameState {
         self.enable_free_play_opponent_version(human, ADAPTIVE_VERSION)
     }
 
+    /// Explicitly grant the V3.1 national policy with its starting doctrine.
+    pub fn enable_free_play_opponent_v31(
+        &mut self,
+        human: FactionId,
+        posture: ForcePosture,
+    ) -> Result<(), String> {
+        self.enable_free_play_opponent_version(human, DOCTRINE_VERSION)?;
+        self.force_policy.national = Some(posture);
+        Ok(())
+    }
+
     fn enable_free_play_opponent_version(
         &mut self,
         human: FactionId,
@@ -126,6 +141,7 @@ impl GameState {
             || !self.production.contains_key(&country)
             || self.unique_country_for_faction(human).is_none()
             || self.intelligence.present()
+            || self.force_policy.present()
             || self.front_line_orders().next().is_some()
             || self.pending_handoffs().next().is_some()
             || self.playable_encounter().is_some()
@@ -170,6 +186,12 @@ impl GameState {
         self.opponent.as_ref()
     }
 
+    /// The configured national doctrine, including before an Army exists.
+    #[must_use]
+    pub fn opponent_force_posture(&self) -> Option<ForcePosture> {
+        self.force_policy.national
+    }
+
     /// Retire the sole scheduled country controller. The host checks local
     /// pause and confirmation before requesting this transfer. Existing
     /// orders, including an operation paused for recovery, remain in force.
@@ -189,6 +211,7 @@ impl GameState {
             return Err("Only the current player can take over the opposing country".into());
         }
         self.opponent = None;
+        self.force_policy.national = None;
         Ok(())
     }
 
@@ -198,6 +221,7 @@ impl GameState {
         // containment backoff. Poll only the source ID at normal review slots.
         // A missing/pending generation cannot wake an attack.
         if let Some(p) = self.opponent.as_ref()
+            && p.version < DOCTRINE_VERSION
             && p.phase == OpponentPhase::Contain
             && now < p.next_review
             && now.saturating_sub(p.last_review).is_multiple_of(REVIEW)
@@ -252,6 +276,11 @@ impl Opponent {
         }
         if let Some(source) = self.source {
             self.threatened = observation::threatened(game, self.faction, source);
+        }
+        if self.version == DOCTRINE_VERSION
+            && let Some(result) = self.critical_relief(game, now)
+        {
+            return result;
         }
         match self.phase {
             Organise | Assign | Reserve | Defend => self.organise(game, now),
@@ -316,7 +345,7 @@ impl Opponent {
                     matches!(
                         d.action,
                         OpponentAction::AssignContainment | OpponentAction::RecoverApproach
-                    )
+                    ) || (self.version == DOCTRINE_VERSION && d.action == OpponentAction::Reinforce)
                 });
             if refused_adaptation {
                 self.attempts = 0;

@@ -935,7 +935,18 @@ fn scenario_content_fingerprint(
     choice: Scenario,
     directory: Option<&std::path::Path>,
 ) -> Result<String, String> {
-    let assets = save_files::content_fingerprint(directory)?;
+    Ok(fingerprint_with_setup(
+        choice,
+        save_files::content_fingerprint(directory)?,
+        ech_sim::free_play_content_fingerprint,
+    ))
+}
+
+fn fingerprint_with_setup(
+    choice: Scenario,
+    assets: String,
+    free_play_setup: fn() -> String,
+) -> String {
     if choice == Scenario::NationalResources {
         let mut hash = blake3::Hasher::new();
         hash.update(b"ech-countries-national-resources-v1\0");
@@ -946,7 +957,7 @@ fn scenario_content_fingerprint(
                 .fingerprint()
                 .as_bytes(),
         );
-        return Ok(hash.finalize().to_hex().to_string());
+        return hash.finalize().to_hex().to_string();
     }
     if choice == Scenario::PersonnelCommand {
         let mut hash = blake3::Hasher::new();
@@ -957,7 +968,7 @@ fn scenario_content_fingerprint(
                 .fingerprint()
                 .as_bytes(),
         );
-        return Ok(hash.finalize().to_hex().to_string());
+        return hash.finalize().to_hex().to_string();
     }
     if choice == Scenario::ItalyV3Logistics {
         let mut hash = blake3::Hasher::new();
@@ -983,7 +994,7 @@ fn scenario_content_fingerprint(
         for value in crossings.attack_remaining_basis_points {
             hash.update(&value.to_le_bytes());
         }
-        return Ok(hash.finalize().to_hex().to_string());
+        return hash.finalize().to_hex().to_string();
     }
     if matches!(
         choice,
@@ -1010,7 +1021,7 @@ fn scenario_content_fingerprint(
             hash.update(&value.to_le_bytes());
         }
         if choice == Scenario::ItalyFreePlay {
-            hash.update(ech_sim::free_play_content_fingerprint().as_bytes());
+            hash.update(free_play_setup().as_bytes());
             hash.update(ech_sim::free_play_supply_config().fingerprint().as_bytes());
         }
         if choice == Scenario::ItalyV3Supply {
@@ -1027,10 +1038,10 @@ fn scenario_content_fingerprint(
                     .as_bytes(),
             );
         }
-        return Ok(hash.finalize().to_hex().to_string());
+        return hash.finalize().to_hex().to_string();
     }
     if choice != Scenario::ItalyV3Playable {
-        return Ok(assets);
+        return assets;
     }
     let mut hash = blake3::Hasher::new();
     hash.update(b"ech-v3-playable-integration-v1\0");
@@ -1040,7 +1051,7 @@ fn scenario_content_fingerprint(
     hash.update(&ech_sim::V3_PLAYABLE_TARGET_GLOBAL_ID.to_le_bytes());
     hash.update(&ech_sim::V3_PLAYABLE_MAP_VERSION.to_le_bytes());
     hash.update(&ech_sim::V3_PLAYABLE_SCENARIO_VERSION.to_le_bytes());
-    Ok(hash.finalize().to_hex().to_string())
+    hash.finalize().to_hex().to_string()
 }
 
 fn load_candidate(path: &std::path::Path) -> Result<LoadedSession, String> {
@@ -1057,8 +1068,18 @@ fn load_candidate(path: &std::path::Path) -> Result<LoadedSession, String> {
         return Err("Saved objective-demo context does not match its scenario".into());
     }
     let expected_directory = session::asset_directory(choice)?;
-    let content_before = scenario_content_fingerprint(choice, expected_directory.as_deref())?;
-    if content_before != metadata.content_fingerprint {
+    // Both setup encodings must bind to the very same asset read.
+    let assets = save_files::content_fingerprint(expected_directory.as_deref())?;
+    let content_before = fingerprint_with_setup(
+        choice,
+        assets.clone(),
+        ech_sim::free_play_content_fingerprint,
+    );
+    if content_before != metadata.content_fingerprint
+        && (choice != Scenario::ItalyFreePlay
+            || fingerprint_with_setup(choice, assets, ech_sim::free_play_legacy_crlf_fingerprint)
+                != metadata.content_fingerprint)
+    {
         return Err("Content fingerprint mismatch; restore the exact saved scenario assets".into());
     }
     let (map, imported, directory) = session::load_saved_assets(choice)?;
@@ -1208,7 +1229,7 @@ fn load_candidate(path: &std::path::Path) -> Result<LoadedSession, String> {
         identity: Identity {
             scenario: choice,
             map_fingerprint: metadata.map_fingerprint,
-            content_fingerprint: metadata.content_fingerprint,
+            content_fingerprint: content_before,
         },
         tick,
         name: metadata.name,
@@ -2436,6 +2457,22 @@ mod tests {
             assert_eq!(loaded.advance_one_tick(), game.advance_one_tick());
             assert_eq!(loaded.state(), game.state());
         }
+        let canonical = metadata.content_fingerprint.clone();
+        metadata.content_fingerprint = fingerprint_with_setup(
+            choice,
+            save_files::content_fingerprint(assets.as_deref()).unwrap(),
+            ech_sim::free_play_legacy_crlf_fingerprint,
+        );
+        assert_ne!(metadata.content_fingerprint, canonical);
+        save_files::write_save(&path, &metadata, &snapshot, true).unwrap();
+        let old = load_candidate(&path).unwrap();
+        assert_eq!(old.identity.content_fingerprint, canonical);
+        assert_eq!(old.simulation.player_faction(), Some(human));
+        let mut changed = metadata.clone();
+        changed.content_fingerprint = "f".repeat(64);
+        let other = directory.join("changed-setup.echsave");
+        save_files::write_save(&other, &changed, &snapshot, true).unwrap();
+        assert!(load_candidate(&other).is_err());
         metadata.player_faction = Some(human.opposite());
         assert!(save_files::write_save(&path, &metadata, &snapshot, true).is_err());
         assert_eq!(

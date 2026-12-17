@@ -1,10 +1,12 @@
 //! Free Play composes the ordinary Italy roster and versioned simulation policies.
 mod frontage_demo;
 mod intelligence_demo;
+mod strength_review;
 use crate::{GameState, RiverCrossingRules, RiverCrossings, SupplyConfig};
 use ech_core::MicroHexMap;
 pub use frontage_demo::*;
 pub use intelligence_demo::*;
+pub use strength_review::StrengthReview;
 
 pub const FREE_PLAY_SCENARIO_ID: &str = "italy-free-play-v1";
 const COUNTRY_SETUP: &str = include_str!("../../../assets/scenarios/italy-free-play-v1.json");
@@ -18,7 +20,17 @@ pub fn free_play_supply_config() -> SupplyConfig {
 /// National templates and starting endowments form part of the save content binding.
 #[must_use]
 pub fn free_play_content_fingerprint() -> String {
-    crate::countries::sandbox_country_fingerprint(b"ech-italy-free-play-v1\0", COUNTRY_SETUP)
+    // Match the repository's LF checkout even in a pre-.gitattributes worktree.
+    let setup = COUNTRY_SETUP.replace("\r\n", "\n");
+    crate::countries::sandbox_country_fingerprint(b"ech-italy-free-play-v1\0", &setup)
+}
+
+/// Earlier Windows builds could embed the same setup with CRLF line endings.
+/// Only the setup has an alternate encoding. Templates stay byte-bound.
+#[must_use]
+pub fn free_play_legacy_crlf_fingerprint() -> String {
+    let setup = COUNTRY_SETUP.replace("\r\n", "\n").replace('\n', "\r\n");
+    crate::countries::sandbox_country_fingerprint(b"ech-italy-free-play-v1\0", &setup)
 }
 
 /// Fresh country-owned formations on the caller's validated V3 river environment.
@@ -55,6 +67,18 @@ mod tests {
     use super::*;
     use crate::*;
     use ech_core::{SyntheticMapConfig, generate_synthetic_map, imported_map::ImportedMap};
+
+    #[test]
+    fn free_play_setup_matches_both_original_checkout_encodings() {
+        assert_eq!(
+            free_play_content_fingerprint(),
+            "9f3c12219659959797340a91a5144ef91d29bf2151a69e2b2416716de49d00df"
+        );
+        assert_eq!(
+            free_play_legacy_crlf_fingerprint(),
+            "e2d64a99228293b69f73881065f3a8e4a52639e72cc19caf5b9b0ad077d60521"
+        );
+    }
 
     #[test]
     fn free_play_requires_enabled_rivers_and_preserves_national_ownership_in_runtime_hierarchies() {

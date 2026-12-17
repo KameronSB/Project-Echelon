@@ -138,6 +138,75 @@ fn review_after(game: &mut GameState, ticks: u64) {
     game.process_opponent(&mut Vec::new());
 }
 
+#[test]
+fn doctrine_relief_can_commit_the_existing_local_reserve_before_an_objective() {
+    let map = generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap();
+    let rivers = RiverCrossings::test_environment(&map, &[]);
+    let mut game = build_northern_italy_free_play(map, rivers).unwrap();
+    game.enable_free_play_opponent_v31(FactionId::SideA, ForcePosture::Preservation)
+        .unwrap();
+    game.advance_ticks(16);
+    let policy = game.opponent().unwrap().clone();
+    assert!(policy.plan.is_none());
+    let reserve = policy.reserve.unwrap();
+    let owner = game.reserve_formation(reserve).unwrap().owner;
+    let child_source = game
+        .army_delegation(policy.source.unwrap())
+        .unwrap()
+        .children[&owner];
+    let primary = game
+        .committed_frontage_topology(child_source)
+        .unwrap()
+        .primary_component()
+        .unwrap();
+    let component = primary.id;
+    let anchor = primary.edges.first().unwrap().friendly();
+    assert!(
+        game.observe_owned_reserve(policy.faction, owner, reserve)
+            .unwrap()
+            .eligible
+    );
+    for id in game.effective_operational_manoeuvre_battalion_ids(policy.army.unwrap()) {
+        game.supply.stocks.get_mut(&id).unwrap().stock = 0;
+    }
+    game.defensive
+        .records
+        .get_mut(&child_source)
+        .unwrap()
+        .threats
+        .insert(
+            anchor,
+            crate::DefensiveThreat {
+                started_at: game.clock.elapsed().value(),
+                anchor,
+                component,
+                kind: crate::DefensiveThreatKind::CoverageGap,
+                severity: crate::DefensiveSeverity::Critical,
+                friendly_power: 0,
+                enemy_power: 0,
+                recent_losses: 0,
+                peak_depth: 0,
+                quiet_since: None,
+            },
+        );
+    review_after(&mut game, policy.next_review - 16);
+    let after = game.opponent().unwrap();
+    assert_eq!(after.submissions, policy.submissions + 1);
+    assert!(after.plan.is_none());
+    assert!(
+        after.last_command.as_ref().is_some_and(|d| {
+            d.action == Action::Reinforce && d.admission == Admission::Accepted
+        })
+    );
+    let committed = game.reserve_formation(reserve).unwrap();
+    assert_eq!(committed.owner, owner);
+    assert_eq!(committed.committed.len(), committed.participants.len());
+    let submissions = after.submissions;
+    review_after(&mut game, RETRY);
+    assert_eq!(game.opponent().unwrap().submissions, submissions);
+    game.validate_opponent().unwrap();
+}
+
 fn participants(game: &GameState, id: OffensivePlanId) -> Vec<UnitId> {
     game.execution_plans(game.offensive_plan(id).unwrap())
         .into_iter()
