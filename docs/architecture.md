@@ -186,14 +186,24 @@ their own configuration.
 
 Current force representation and map gestures are described in [Three-level force presentation](force-presentation-v1.md). It supersedes the two-level overview and retired-HQ-double-click descriptions below. Tactical, local Formations and geographical Macro views share retained caches and preserve stable logical selection.
 
-[Formation Relocation and Deployment v1](formation-relocation-v1.md) adds a
-separate explicit command for eligible Regiment/Brigade/Division sources with
-their own physical HQ. `ech_sim` re-derives and validates a complete effective
-membership/layout proposal before installing ordinary movement with stable plan
-ownership. Participant arrivals, retained completion, manual supersession,
-membership invalidation and cancellation are authority. `ech_app` owns only the
-destination/facing draft, contextual feedback and proposed-area mesh. Existing
-physical-unit gestures and Corps/Army workflows retain their meanings.
+[Formation Movement V1](formation-movement-v1.md) uses a new reviewed
+`MarchFormation` command for a Division. It carries an explicit membership
+snapshot, eligible routes and exclusions. Admission regenerates the proposal
+and checks consequential fields before installing any work. The parent
+retains stable IDs and owns only admitted members. Existing movement resolves
+every step. Excluded members keep their duties, and a later accepted direct
+order takes only its own unit. A disposable membership revision stamp skips
+unchanged roster checks. Pending transfer and operational leases remain
+authoritative.
+
+The formation planner shares a directed approach to the assembly area by
+movement profile, side and stack cost. Local searches reuse gateway trees
+within the same proposal. No field survives a change in the input state.
+`ech_app` consumes the retained preview, renders the routes and owns all
+selection and paging. Army and Corps balance bars use the current force
+report and omit comparisons when contact or authority is insufficient.
+[Reposition Formation](formation-relocation-v1.md) remains the complete-plan
+path for Brigade and Regiment UI orders and older relocation history.
 
 [Command-input compatibility and compact counter access](command-input-compatibility-v1.md) supplies the current modifier contract and shared-hex layout. Completed gestures retain stable targets and modifiers; physical HQ selection stays separate from formation selection. Explicit Corps/Army actions resolve selected HQs through an app-only intent adapter and the existing authoritative commands. Compact faction/hex blocks and an anchored access list reuse cached membership; screen overlaps remain distinct local presences. The available history contains no Ctrl-right attachment command; that gesture is guarded from issuing terrain orders pending recovery of its contract.
 
