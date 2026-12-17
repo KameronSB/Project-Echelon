@@ -371,8 +371,19 @@ fn review_browser_uses_cli_starts_and_checks_free_play_before_replacement() {
     click(&mut app, Action::Group(ScenarioGroup::DeveloperLegacy));
     click(&mut app, Action::Group(ScenarioGroup::Review));
     let opening = Review::from_launch("milan", FactionId::SideA, false).unwrap();
-    assert_eq!(REVIEWS.len(), 28);
+    assert_eq!(REVIEWS.len(), 39);
     for key in [
+        "march",
+        "march-terrain",
+        "march-full",
+        "march-duty",
+        "march-split",
+        "march-partial",
+        "march-override",
+        "march-transfer",
+        "march-load",
+        "march-two",
+        "march-hq",
         "milan",
         "continued",
         "stalled",
@@ -452,6 +463,8 @@ fn gameplay_review_pauses_every_opening_and_does_not_leak_into_free_play() {
         .init_session_resource::<crate::toolbar::ToolbarState>()
         .init_session_resource::<crate::operational_ui::InspectorState>()
         .init_session_resource::<crate::frontline::FrontLineToolState>()
+        .init_session_resource::<crate::combat::CombatVisibilityPolicy>()
+        .init_session_resource::<crate::relocation::RelocationUi>()
         .init_session_resource::<crate::camera::CameraFocusRequest>();
     for &review in crate::scenario_catalogue::reviews::REVIEWS {
         click(&mut app, Action::Scenarios);
@@ -494,6 +507,27 @@ fn gameplay_review_pauses_every_opening_and_does_not_leak_into_free_play() {
             let report = sim.state().strength_report(owner).unwrap();
             assert_eq!(report.formation, owner);
             assert!(!report.is_stale_at(review.tick));
+        }
+        if let crate::scenario_catalogue::reviews::Opening::March(march) = review.opening {
+            let owner = world
+                .resource::<crate::operational_ui::FormationSelection>()
+                .selected()
+                .expect("selected command");
+            if march != ech_sim::MarchReview::Headquarters {
+                assert_eq!(owner, FormationId::new(110));
+                assert_eq!(
+                    world.resource::<crate::relocation::RelocationUi>().drafting,
+                    march.draft().is_some()
+                );
+            } else {
+                assert!(
+                    sim.state()
+                        .headquarters_positioning_diagnostic(owner)
+                        .unwrap()
+                        .active_destination
+                        .is_some()
+                );
+            }
         }
         if let Some(opponent) = sim.state().opponent() {
             assert_eq!(

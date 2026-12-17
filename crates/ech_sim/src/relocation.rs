@@ -74,6 +74,76 @@ pub struct RelocationPreview {
     pub order_revisions: Vec<(UnitId, Option<u64>, Option<u64>)>,
 }
 
+/// Advisory deployment and explicit exclusions. Admission re-derives both.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct FormationMarchReview {
+    pub preview: RelocationPreview,
+    pub excluded: Vec<RelocationExclusion>,
+    pub routing_work: FormationMarchRoutingWork,
+}
+
+/// Disposable observations of work performed by one march review.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct FormationMarchRoutingWork {
+    pub shared_searches: usize,
+    pub shared_nodes: usize,
+    pub shared_routes: usize,
+    pub local_searches: usize,
+    pub local_nodes: usize,
+    pub fallback_searches: usize,
+    pub fallback_nodes: usize,
+    pub inbound_orders_examined: usize,
+}
+
+/// A member that will keep its existing duty or cannot assemble here.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct RelocationExclusion {
+    pub unit_id: UnitId,
+    pub origin: Option<MicroHexCoord>,
+    pub reason: RelocationExclusionReason,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum RelocationExclusionReason {
+    Unavailable,
+    Engaged,
+    ManualOrder,
+    ExistingRelocation,
+    FrontlineDuty,
+    OffensiveDuty,
+    DefensiveDuty,
+    ReserveDuty,
+    FrontageMission,
+    NoLocalDeployment,
+    SearchBudgetExhausted,
+    CommandHandoff,
+    DifferentCountry,
+    EncounterDuty,
+}
+
+impl std::fmt::Display for RelocationExclusionReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Unavailable => "Unit is off map, routed or otherwise unavailable",
+            Self::Engaged => "Committed to an active battle",
+            Self::ManualOrder => "Protected player order or destination queue",
+            Self::ExistingRelocation => "Existing relocation or assembly hold",
+            Self::FrontlineDuty => "Assigned to frontline coverage",
+            Self::OffensiveDuty => "Assigned to an offensive operation",
+            Self::DefensiveDuty => "Assigned to a defensive response, hold or fallback",
+            Self::ReserveDuty => "Assigned to operational reserve duty",
+            Self::FrontageMission => "Assigned to an independent frontage mission",
+            Self::NoLocalDeployment => {
+                "No reachable friendly assembly cell within the local search"
+            }
+            Self::SearchBudgetExhausted => "Assembly route search reached its work limit",
+            Self::CommandHandoff => "Command handoff is pending",
+            Self::DifferentCountry => "Under a different country's command",
+            Self::EncounterDuty => "Assigned to the scenario commander",
+        })
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum RelocationRejection {
     UnknownFormation,
@@ -101,6 +171,14 @@ pub enum RelocationRejection {
     },
     UnknownPlan,
     IdentityExhausted,
+    ProtectedHeadquarters {
+        unit_id: UnitId,
+        reason: RelocationExclusionReason,
+    },
+    NoMarchParticipants {
+        excluded: Vec<RelocationExclusion>,
+    },
+    MarchRequiresDivision,
 }
 
 impl std::fmt::Display for RelocationRejection {
@@ -146,6 +224,15 @@ impl std::fmt::Display for RelocationRejection {
                 f,
                 "HQ destination must be on-map, traversable, friendly controlled and capacity-safe"
             ),
+            Self::ProtectedHeadquarters { unit_id, reason } => {
+                write!(f, "HQ {unit_id} cannot march. {reason}")
+            }
+            Self::NoMarchParticipants { .. } => {
+                f.write_str("No eligible members can assemble with the HQ at this destination")
+            }
+            Self::MarchRequiresDivision => {
+                f.write_str("Select an independently commandable Division for a coordinated march")
+            }
             reason => write!(f, "Relocation rejected: {reason:?}"),
         }
     }
@@ -181,6 +268,7 @@ pub enum RelocationParticipantStatus {
     Arrived,
     Stalled(RelocationBlockReason),
     Released(RelocationReleaseReason),
+    Excluded(RelocationExclusionReason),
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -196,6 +284,7 @@ pub enum RelocationStatus {
     Stalled,
     Completed,
     Cancelled,
+    PartialCompletion,
 }
 
 /// Completion retains the player's hold lease until cancel or an accepted manual override.

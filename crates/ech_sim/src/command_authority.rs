@@ -44,6 +44,7 @@ impl GameCommand {
                     | Self::AssignFrontageMission { .. }
                     | Self::ReleaseFrontageMission { .. }
                     | Self::RecoverOffensivePlan { .. }
+                    | Self::MarchFormation { .. }
             )
     }
 
@@ -129,6 +130,15 @@ impl GameState {
                 };
         }
         match command {
+            GameCommand::MarchFormation { review } => {
+                let preview = &review.preview;
+                return country.faction == preview.request.issuing_faction
+                    && self.command_formation_country(preview.request.formation) == Some(actor)
+                    && preview
+                        .participants
+                        .iter()
+                        .all(|p| self.unit_country(p.unit_id) == Some(actor));
+            }
             GameCommand::AssignFrontageMission {
                 issuing_faction,
                 preview,
@@ -368,6 +378,7 @@ impl GameState {
                 issuing_faction, ..
             } => *issuing_faction == faction,
             RepositionFormation { preview } => preview.request.issuing_faction == faction,
+            MarchFormation { review } => review.preview.request.issuing_faction == faction,
             CancelFormationRelocation {
                 issuing_faction, ..
             } => *issuing_faction == faction,
@@ -526,6 +537,11 @@ impl GameState {
             | DeleteOffensivePlan { plan_id, .. } => operation(*plan_id),
             CancelFormationRelocation { plan_id, .. } => relocation(*plan_id),
             RepositionFormation { preview } => {
+                formation(preview.request.formation)
+                    && preview.participants.iter().all(|p| unit(p.unit_id))
+            }
+            MarchFormation { review } => {
+                let preview = &review.preview;
                 formation(preview.request.formation)
                     && preview.participants.iter().all(|p| unit(p.unit_id))
             }

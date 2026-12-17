@@ -826,6 +826,7 @@ pub(crate) fn apply_queued_commands(
                 if matches!(
                     command,
                     ech_sim::GameCommand::RepositionFormation { .. }
+                        | ech_sim::GameCommand::MarchFormation { .. }
                         | ech_sim::GameCommand::CancelFormationRelocation { .. }
                 ) {
                     outcome.relocation_result = Some(Err(rejection));

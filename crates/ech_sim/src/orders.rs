@@ -285,6 +285,10 @@ pub enum GameCommand {
         formation: FormationId,
         posture: crate::ForcePosture,
     },
+    /// Admit a renewed, duty-aware review of a coordinated friendly march.
+    MarchFormation {
+        review: Box<crate::FormationMarchReview>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]

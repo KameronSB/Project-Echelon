@@ -2,6 +2,17 @@
 use super::*;
 use crate::relocation::*;
 
+mod deployment;
+mod march;
+
+struct MarchDeployment {
+    participants: Vec<RelocationAssignment>,
+    areas: Vec<RelocationArea>,
+    excluded: Vec<RelocationExclusion>,
+    work: RelocationPlanningWork,
+    routing_work: FormationMarchRoutingWork,
+}
+
 impl GameState {
     pub fn relocation_plans(&self) -> impl Iterator<Item = &RelocationPlan> {
         self.relocations.records.values()
@@ -122,33 +133,9 @@ impl GameState {
                 {
                     return Err(RelocationRejection::IneligibleParticipant(id));
                 }
-                let mut cohort = request.formation;
-                let mut brigade = None;
-                // Preserve the nearest real Regiment, otherwise the nearest actual
-                // Brigade/owner. Borrowed command-host HQs are never participants.
-                let mut ancestor = Some(member.formation);
-                while let Some(id) = ancestor {
-                    let Some(record) = self.oob.formation(id) else {
-                        break;
-                    };
-                    if record.kind() == FormationKind::Regiment {
-                        cohort = id;
-                        break;
-                    }
-                    if record.kind() == FormationKind::Brigade && brigade.is_none() {
-                        brigade = Some(id);
-                    }
-                    if id == request.formation {
-                        cohort = brigade.unwrap_or(request.formation);
-                        break;
-                    }
-                    ancestor = self
-                        .oob
-                        .effective_parent(id, self.clock.elapsed())
-                        .map(FormationRecord::id);
-                }
-                // A direct leaf or ad hoc attachment has the real commanding owner as fallback.
-                units.entry(id).or_insert(cohort);
+                units
+                    .entry(id)
+                    .or_insert_with(|| self.relocation_cohort(request.formation, member.formation));
             }
         }
         if units.len() > RELOCATION_MAX_PARTICIPANTS {
@@ -308,18 +295,7 @@ impl GameState {
                     .collect(),
             })
             .collect();
-        let order_revisions = participants
-            .iter()
-            .map(|p| {
-                (
-                    p.unit_id,
-                    self.order(p.unit_id).map(MovementOrder::revision),
-                    self.destination_intents
-                        .get(&p.unit_id)
-                        .map(DestinationIntent::revision),
-                )
-            })
-            .collect();
+        let order_revisions = self.relocation_order_revisions(&participants);
         Ok(RelocationPreview {
             request,
             headquarters,
@@ -329,6 +305,48 @@ impl GameState {
             work,
             order_revisions,
         })
+    }
+
+    fn relocation_order_revisions(
+        &self,
+        assignments: &[RelocationAssignment],
+    ) -> Vec<(UnitId, Option<u64>, Option<u64>)> {
+        assignments
+            .iter()
+            .map(|p| {
+                (
+                    p.unit_id,
+                    self.order(p.unit_id).map(MovementOrder::revision),
+                    self.destination_intent(p.unit_id)
+                        .map(DestinationIntent::revision),
+                )
+            })
+            .collect()
+    }
+
+    /// Preserve the nearest actual Regiment, then Brigade, then the march owner.
+    fn relocation_cohort(&self, owner: FormationId, member: FormationId) -> FormationId {
+        let mut brigade = None;
+        let mut ancestor = Some(member);
+        while let Some(id) = ancestor {
+            let Some(record) = self.oob.formation(id) else {
+                break;
+            };
+            if record.kind() == FormationKind::Regiment {
+                return id;
+            }
+            if record.kind() == FormationKind::Brigade && brigade.is_none() {
+                brigade = Some(id);
+            }
+            if id == owner {
+                return brigade.unwrap_or(owner);
+            }
+            ancestor = self
+                .oob
+                .effective_parent(id, self.clock.elapsed())
+                .map(FormationRecord::id);
+        }
+        owner
     }
 
     pub(super) fn admit_formation_relocation(
@@ -356,6 +374,14 @@ impl GameState {
         {
             return RelocationCommandResult::Rejected(RelocationRejection::PreviewChanged);
         }
+        self.install_formation_relocation(fresh, &[])
+    }
+
+    fn install_formation_relocation(
+        &mut self,
+        fresh: RelocationPreview,
+        excluded: &[RelocationExclusion],
+    ) -> RelocationCommandResult {
         let Some(next_id) = self.relocations.next_id.checked_add(1) else {
             return RelocationCommandResult::Rejected(RelocationRejection::IdentityExhausted);
         };
@@ -407,6 +433,14 @@ impl GameState {
                 },
             });
         }
+        participants.extend(excluded.iter().map(|p| RelocationParticipant {
+            unit_id: p.unit_id,
+            // This coordinate is historical context only for nonparticipants.
+            destination: p.origin.unwrap_or(fresh.request.hq_destination),
+            status: RelocationParticipantStatus::Excluded(p.reason),
+        }));
+        participants.sort_by_key(|participant| participant.unit_id);
+        let status = Self::relocation_status(&participants);
         self.relocations.next_id = next_id;
         self.invalidate_command_destinations();
         self.relocations.records.insert(
@@ -415,11 +449,10 @@ impl GameState {
                 id,
                 preview: fresh,
                 participants,
-                status: RelocationStatus::Moving,
+                status,
                 issued_at: self.clock.elapsed(),
             },
         );
-        self.refresh_formation_relocations();
         RelocationCommandResult::Accepted { plan_id: id }
     }
 
@@ -492,7 +525,9 @@ impl GameState {
     ) {
         if matches!(
             command,
-            GameCommand::RepositionFormation { .. } | GameCommand::CancelFormationRelocation { .. }
+            GameCommand::RepositionFormation { .. }
+                | GameCommand::MarchFormation { .. }
+                | GameCommand::CancelFormationRelocation { .. }
         ) {
             return;
         }
@@ -527,112 +562,133 @@ impl GameState {
         }
     }
 
-    /// Passive progress evaluation: no routing, target replacement, repair or synthetic arrival.
-    pub(super) fn refresh_formation_relocations(&mut self) -> Vec<UnitId> {
-        let ids = self
-            .relocations
-            .owners
-            .values()
-            .copied()
-            .collect::<BTreeSet<_>>();
+    /// Check held snapshots after structural and effective assignment boundaries.
+    pub(super) fn reconcile_relocation_membership(&mut self) -> Vec<UnitId> {
+        let revision = (
+            self.oob_structure_revision,
+            self.operational_membership_revision,
+        );
+        if *self.relocation_checked_membership == Some(revision) {
+            return Vec::new();
+        }
+        *self.relocation_checked_membership = Some(revision);
         let mut changed = Vec::new();
-        for id in ids {
+        for id in self.active_relocation_ids() {
             let Some(plan) = self.relocations.records.get(&id) else {
                 continue;
             };
-            let request = plan.preview.request;
-            let membership_changed =
-                !self
-                    .relocation_membership(request)
-                    .is_ok_and(|(hq, members)| {
-                        hq == plan.preview.headquarters && members == plan.preview.membership
-                    });
-            let previous_participants = plan.participants.clone();
-            if membership_changed {
-                for p in &previous_participants {
-                    if self.relocation_owner(p.unit_id) == Some(id) {
-                        self.release_relocation_unit(
-                            p.unit_id,
-                            RelocationReleaseReason::MembershipChanged,
-                            true,
-                        );
-                        changed.push(p.unit_id);
-                    }
-                }
+            if self
+                .relocation_membership(plan.preview.request)
+                .is_ok_and(|(hq, members)| {
+                    hq == plan.preview.headquarters && members == plan.preview.membership
+                })
+            {
                 continue;
             }
-            let participants = previous_participants
+            let participant_ids = plan
+                .participants
                 .iter()
-                .map(|p| {
-                    let status = if self.relocation_owner(p.unit_id) != Some(id) {
-                        p.status
-                    } else if let Some(unit) = self.unit(p.unit_id) {
-                        if !unit.may_manoeuvre()
-                            || unit.disposition() != UnitDisposition::Active
-                            || unit.strength().value() == 0
-                        {
-                            RelocationParticipantStatus::Stalled(RelocationBlockReason::Ineligible)
-                        } else if self.engagement_for_unit(p.unit_id).is_some() {
-                            RelocationParticipantStatus::Stalled(RelocationBlockReason::Engaged)
-                        } else if self.control_at(p.destination)
-                            != Some(TerritorialControl::Controlled(request.issuing_faction))
-                        {
-                            RelocationParticipantStatus::Stalled(
-                                RelocationBlockReason::DestinationNoLongerFriendly,
-                            )
-                        } else if unit.position() == p.destination {
-                            RelocationParticipantStatus::Arrived
-                        } else if let Some(order) = self.order(p.unit_id).filter(|order| {
-                            order.source()
-                                == (MovementPlanSource::FormationRelocation { plan_id: id })
-                        }) {
-                            match order.status() {
-                                OrderStatus::Moving | OrderStatus::Waiting => {
-                                    RelocationParticipantStatus::Moving
-                                }
-                                OrderStatus::Blocked => RelocationParticipantStatus::Stalled(
-                                    RelocationBlockReason::MovementBlocked(order.block_reason()),
-                                ),
-                                OrderStatus::Completed | OrderStatus::Cancelled => {
-                                    RelocationParticipantStatus::Stalled(
-                                        RelocationBlockReason::Interrupted,
-                                    )
-                                }
-                            }
-                        } else {
-                            RelocationParticipantStatus::Stalled(RelocationBlockReason::Interrupted)
-                        }
-                    } else {
-                        RelocationParticipantStatus::Stalled(RelocationBlockReason::Ineligible)
-                    };
-                    RelocationParticipant {
-                        status,
-                        ..p.clone()
-                    }
-                })
+                .map(|p| p.unit_id)
                 .collect::<Vec<_>>();
-            let status = if participants
-                .iter()
-                .all(|p| p.status == RelocationParticipantStatus::Arrived)
-            {
-                RelocationStatus::Completed
-            } else if participants.iter().any(|p| {
-                matches!(
-                    p.status,
-                    RelocationParticipantStatus::Stalled(_)
-                        | RelocationParticipantStatus::Released(_)
-                )
-            }) {
-                RelocationStatus::Stalled
-            } else {
-                RelocationStatus::Moving
+            for unit_id in participant_ids {
+                if self.relocation_owner(unit_id) == Some(id) {
+                    self.release_relocation_unit(
+                        unit_id,
+                        RelocationReleaseReason::MembershipChanged,
+                        true,
+                    );
+                    changed.push(unit_id);
+                }
+            }
+        }
+        changed
+    }
+
+    fn active_relocation_ids(&self) -> BTreeSet<RelocationPlanId> {
+        self.relocations.owners.values().copied().collect()
+    }
+
+    /// Passive progress evaluation: no routing, target replacement, repair or synthetic arrival.
+    pub(super) fn refresh_formation_relocations(&mut self) -> Vec<UnitId> {
+        let mut changed = Vec::new();
+        for id in self.active_relocation_ids() {
+            let Some(plan) = self.relocations.records.get(&id) else {
+                continue;
             };
+            let faction = plan.preview.request.issuing_faction;
+            let mut participants = plan.participants.clone();
+            for participant in &mut participants {
+                if self.relocation_owner(participant.unit_id) != Some(id) {
+                    continue;
+                }
+                let status = self.relocation_progress(id, faction, participant);
+                if status != participant.status {
+                    participant.status = status;
+                    changed.push(participant.unit_id);
+                }
+            }
+            let status = Self::relocation_status(&participants);
             if let Some(plan) = self.relocations.records.get_mut(&id) {
                 plan.participants = participants;
                 plan.status = status;
             }
         }
         changed
+    }
+
+    fn relocation_status(participants: &[RelocationParticipant]) -> RelocationStatus {
+        use RelocationParticipantStatus as Status;
+        if participants
+            .iter()
+            .any(|p| matches!(p.status, Status::Stalled(_) | Status::Released(_)))
+        {
+            RelocationStatus::Stalled
+        } else if participants.iter().any(|p| p.status == Status::Moving) {
+            RelocationStatus::Moving
+        } else if participants
+            .iter()
+            .any(|p| matches!(p.status, Status::Excluded(_)))
+        {
+            RelocationStatus::PartialCompletion
+        } else {
+            RelocationStatus::Completed
+        }
+    }
+
+    fn relocation_progress(
+        &self,
+        id: RelocationPlanId,
+        faction: FactionId,
+        participant: &RelocationParticipant,
+    ) -> RelocationParticipantStatus {
+        use RelocationBlockReason as Reason;
+        use RelocationParticipantStatus as Status;
+        let unit_id = participant.unit_id;
+        let Some(unit) = self.unit(unit_id).filter(|unit| {
+            unit.disposition() == UnitDisposition::Active && unit.strength().value() != 0
+        }) else {
+            return Status::Stalled(Reason::Ineligible);
+        };
+        if self.engagement_for_unit(unit_id).is_some() {
+            return Status::Stalled(Reason::Engaged);
+        }
+        if self.control_at(participant.destination) != Some(TerritorialControl::Controlled(faction))
+        {
+            return Status::Stalled(Reason::DestinationNoLongerFriendly);
+        }
+        if unit.position() == participant.destination {
+            return Status::Arrived;
+        }
+        let Some(order) = self.order(unit_id).filter(|order| {
+            order.source() == (MovementPlanSource::FormationRelocation { plan_id: id })
+        }) else {
+            return Status::Stalled(Reason::Interrupted);
+        };
+        match order.status() {
+            OrderStatus::Moving | OrderStatus::Waiting => Status::Moving,
+            OrderStatus::Blocked => Status::Stalled(Reason::MovementBlocked(order.block_reason())),
+            OrderStatus::Completed | OrderStatus::Cancelled => Status::Stalled(Reason::Interrupted),
+        }
     }
 }
 

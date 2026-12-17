@@ -462,7 +462,14 @@ impl Plugin for SessionPlugin {
         )
         .add_systems(Last, transition)
         .add_plugins(crate::overview::OverviewPlugin);
-        if let Some(directory) = std::env::var_os("ECH_REVIEW_BROWSER_CAPTURE") {
+        if let Some(directory) = std::env::var_os("ECH_MARCH_REVIEW_CAPTURE") {
+            app.insert_resource(bevy::winit::WinitSettings::continuous())
+                .insert_resource(ReviewCapture {
+                    directory: directory.into(),
+                    frame: 0,
+                })
+                .add_systems(Last, march_review_probe.after(transition));
+        } else if let Some(directory) = std::env::var_os("ECH_REVIEW_BROWSER_CAPTURE") {
             app.insert_resource(bevy::winit::WinitSettings::continuous())
                 .insert_resource(ReviewCapture {
                     directory: directory.into(),
@@ -1202,7 +1209,11 @@ fn finish_load(
             if choice == Scenario::ItalyObjectives {
                 focus_objective_demo(world);
             }
-            if let Some(owner) = focus {
+            if let (Some(owner), Some(crate::scenario_catalogue::reviews::Opening::March(march))) =
+                (focus, review.map(|start| start.opening))
+            {
+                focus_march_review(world, owner, march);
+            } else if let Some(owner) = focus {
                 focus_strength_review(world, owner);
             } else if let Some(start) = review {
                 focus_frontage_review(world, start.key);
@@ -1227,6 +1238,68 @@ fn finish_load(
     world.resource_mut::<ButtonInput<MouseButton>>().reset_all();
     world.resource_mut::<ButtonInput<KeyCode>>().reset_all();
     world.resource_mut::<Session>().dirty = true;
+}
+
+fn focus_march_review(
+    world: &mut World,
+    owner: ech_sim::FormationId,
+    review: ech_sim::MarchReview,
+) {
+    if review == ech_sim::MarchReview::Headquarters {
+        focus_frontage_review(world, "march-hq");
+        // The wide framing must still show the physical command posts.
+        world
+            .resource_mut::<crate::overview::Overview>()
+            .force_micro();
+    } else {
+        crate::relocation::open_march_review(world, owner, review.draft());
+    }
+    let state = world.resource::<SimulationResource>().state();
+    let Some(hq) = state
+        .oob()
+        .formation(owner)
+        .and_then(|record| record.hq_unit())
+        .and_then(|unit| state.unit(unit))
+    else {
+        return;
+    };
+    let point = crate::offensive::world_cell(state, hq.position());
+    let target = review
+        .draft()
+        .or_else(|| {
+            state
+                .formation_relocation(owner)
+                .map(|p| p.preview.request.hq_destination)
+        })
+        .or_else(|| {
+            state
+                .headquarters_positioning_diagnostic(owner)?
+                .active_destination
+        })
+        .and_then(|cell| crate::offensive::world_cell(state, cell));
+    world.resource_mut::<crate::camera::CameraFocusRequest>().0 = point
+        .zip(target)
+        .map(|(a, b)| {
+            // Free Play starts north-up (+X), with the inspector on the west.
+            let offset = match review {
+                ech_sim::MarchReview::Headquarters => Vec3::new(0., 0., -9.),
+                ech_sim::MarchReview::Obstacle => Vec3::new(0., 0., -6.),
+                _ => Vec3::new(0., 0., -4.),
+            };
+            a.lerp(b, 0.5) + offset
+        })
+        .or(point);
+    if let Ok(mut camera) = world
+        .query_filtered::<&mut Projection, With<Camera3d>>()
+        .single_mut(world)
+        && let Projection::Orthographic(projection) = &mut *camera
+    {
+        projection.scale = match review {
+            ech_sim::MarchReview::Headquarters => 0.91,
+            ech_sim::MarchReview::Obstacle => 0.76,
+            _ => 0.54,
+        };
+    }
 }
 
 fn focus_strength_review(world: &mut World, owner: ech_sim::FormationId) {
@@ -1959,6 +2032,7 @@ fn rebuild_ui(world: &mut World) {
         ManualReview,
         AiReview,
         StrengthReview,
+        MarchReview,
         Countries,
         Opponent,
         OpponentPosture,
@@ -2041,6 +2115,14 @@ fn rebuild_ui(world: &mut World) {
                 {
                     BrowserRow::StrengthReview
                 }
+                Action::Review(start)
+                    if matches!(
+                        start.opening,
+                        crate::scenario_catalogue::reviews::Opening::March(_)
+                    ) =>
+                {
+                    BrowserRow::MarchReview
+                }
                 Action::Review(_) => BrowserRow::ManualReview,
                 Action::SelectScenario(_) => BrowserRow::Scenarios,
                 Action::ChooseFaction(_) => BrowserRow::Countries,
@@ -2067,6 +2149,7 @@ fn rebuild_ui(world: &mut World) {
                     if let Some(title) = match group {
                         BrowserRow::ManualReview => Some("MANUAL   /   FRONTLINES AND DEFENCE"),
                         BrowserRow::AiReview => Some("HUMAN VS AI   /   COMPARE DECISIONS"),
+                        BrowserRow::MarchReview => Some("DIVISION MOVEMENT"),
                         BrowserRow::StrengthReview => Some("FORCE ASSESSMENT"),
                         BrowserRow::Scenarios => Some("CHOOSE A SCENARIO"),
                         BrowserRow::Countries => Some("COMMAND COUNTRY"),
@@ -2141,6 +2224,74 @@ struct ReviewCapture {
     frame: u32,
 }
 
+/// Capture the initial paused session using the normal Free Play launch path.
+fn march_review_probe(world: &mut World) {
+    let mut probe = world.resource_mut::<ReviewCapture>();
+    probe.frame += 1;
+    let frame = probe.frame;
+    use crate::clock::{ClockButtonAction as Action, ClockControl, SpeedLevel, apply_clock_button};
+    match frame {
+        48 => {
+            let path = world
+                .resource::<ReviewCapture>()
+                .directory
+                .join("opening.ppm");
+            assert_eq!(active_scenario(world), Some(Scenario::ItalyFreePlay));
+            assert!(world.resource::<crate::clock::ClockControl>().is_paused());
+            let state = world.resource::<SimulationResource>().state();
+            eprintln!(
+                "Project Echelon review tick {} plans {}",
+                state.clock().elapsed().value(),
+                state.relocation_plans().count()
+            );
+            crate::hud_probe::save_screenshot(world, path);
+        }
+        58 if std::env::var("ECH_FRONTAGE_REVIEW").as_deref() == Ok("march-hq") => {
+            let mut clock = world.resource_mut::<ClockControl>();
+            apply_clock_button(&mut clock, Action::SelectSpeed(SpeedLevel::Five));
+            apply_clock_button(&mut clock, Action::PauseToggle);
+        }
+        72 if world.resource::<ClockControl>().is_paused() => {
+            world.write_message(AppExit::Success);
+        }
+        72..=1500 => {
+            let state = world.resource::<SimulationResource>().state();
+            if state.clock().elapsed().value() >= 384 {
+                for front in state.front_line_orders() {
+                    let Some(hq) =
+                        state.headquarters_positioning_diagnostic(front.commanding_formation())
+                    else {
+                        continue;
+                    };
+                    assert!(hq.current_position_acceptable);
+                    eprintln!(
+                        "Project Echelon HQ {:?} arrived at {:?} behind front {:?}",
+                        hq.unit_id, hq.current_position, hq.distance_to_front
+                    );
+                }
+                apply_clock_button(
+                    &mut world.resource_mut::<ClockControl>(),
+                    Action::PauseToggle,
+                );
+                world.resource_mut::<ReviewCapture>().frame = 1501;
+            } else {
+                assert!(frame < 1500, "HQ follow did not reach tick 384");
+            }
+        }
+        1512 => {
+            let path = world
+                .resource::<ReviewCapture>()
+                .directory
+                .join("arrived.ppm");
+            crate::hud_probe::save_screenshot(world, path);
+        }
+        1536 => {
+            world.write_message(AppExit::Success);
+        }
+        _ => {}
+    }
+}
+
 fn review_browser_probe(world: &mut World) {
     let mut probe = world.resource_mut::<ReviewCapture>();
     probe.frame += 1;
@@ -2165,7 +2316,27 @@ fn review_browser_probe(world: &mut World) {
             crate::hud_probe::save_screenshot(world, path);
             return;
         }
-        70 => {
+        64 => {
+            // Milan follows the march and strength rows. Scroll to its
+            // actual location before exercising the retained browser control.
+            let milan = Action::Review(
+                Review::from_launch("milan", ech_sim::FactionId::SideA, false).unwrap(),
+            );
+            let target = world
+                .query::<(&Action, &UiGlobalTransform)>()
+                .iter(world)
+                .find_map(|(action, transform)| {
+                    (*action == milan).then(|| transform.affine().translation.y)
+                })
+                .expect("Milan in review list");
+            for (node,transform,mut scroll) in world.query_filtered::<(&ComputedNode,&UiGlobalTransform,&mut ScrollPosition),With<MenuScrollViewport>>().iter_mut(world) {
+                let offset=(target-transform.affine().translation.y)*node.inverse_scale_factor();
+                let max=(node.content_size().y-node.size().y).max(0.)*node.inverse_scale_factor();
+                scroll.y=(scroll.y+offset).clamp(0.,max);
+            }
+            return;
+        }
+        74 => {
             Action::Review(Review::from_launch("milan", ech_sim::FactionId::SideA, false).unwrap())
         }
         110 => {

@@ -19,6 +19,7 @@ impl GameState {
                 Status::Arrived => (Execution::AtAssignedPosition, "Formation relocation: destination reached; player hold retained until cancel or manual override".to_owned()),
                 Status::Stalled(reason) => (Execution::Blocked, format!("Formation relocation stalled: {reason:?}; cancel or issue a new order")),
                 Status::Released(reason) => (Execution::Holding, format!("Formation relocation released: {reason:?}")),
+                Status::Excluded(reason) => (Execution::Holding, reason.to_string()),
             };
             return Some(UnitDuty {
                 role: if unit.role() == UnitRole::Headquarters {

@@ -244,6 +244,7 @@ impl GameState {
             if !required.contains(id)
                 || plan.preview.request.issuing_faction != request.issuing_faction
                 || plan
+                    .preview
                     .participants
                     .iter()
                     .any(|participant| !membership.contains(&participant.unit_id))
@@ -870,7 +871,7 @@ impl GameState {
             }) => self
                 .relocation_plan(*plan_id)
                 .into_iter()
-                .flat_map(|p| p.participants.iter())
+                .flat_map(|p| p.preview.participants.iter())
                 .map(|p| p.unit_id)
                 .collect(),
             _ => Vec::new(),

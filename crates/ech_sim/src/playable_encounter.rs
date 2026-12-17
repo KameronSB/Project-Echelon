@@ -391,6 +391,13 @@ pub fn build_playable_encounter(
 }
 
 impl GameState {
+    pub(crate) fn encounter_commander_protects_unit(&self, id: UnitId) -> bool {
+        self.playable_encounter().is_some_and(|encounter| {
+            encounter.commander.participants.contains(&id)
+                && !encounter.commander.released.contains(&id)
+        })
+    }
+
     /// Internal commander admission temporarily takes EncounterState out, so
     /// only a different admitted command producer releases these leases. This
     /// also distinguishes a same-tick/same-destination manual replacement.
@@ -401,7 +408,11 @@ impl GameState {
             }) => self
                 .relocation_plan(*plan_id)
                 .map_or_else(Vec::new, |plan| {
-                    plan.participants.iter().map(|p| p.unit_id).collect()
+                    plan.preview
+                        .participants
+                        .iter()
+                        .map(|p| p.unit_id)
+                        .collect()
                 }),
             CommandResult::DestinationIntentSet { unit_id, .. }
             | CommandResult::DestinationIntentAppended { unit_id, .. }

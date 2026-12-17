@@ -45,6 +45,10 @@ pub(crate) struct CounterUiProbePlugin;
 
 impl Plugin for CounterUiProbePlugin {
     fn build(&self, app: &mut App) {
+        if let Some(directory) = std::env::var_os("ECH_FORMATION_MARCH_CAPTURE") {
+            relocation::install_march(app, directory.into());
+            return;
+        }
         if let Some(directory) = std::env::var_os("ECH_RELOCATION_CAPTURE") {
             relocation::install(app, directory.into());
             return;

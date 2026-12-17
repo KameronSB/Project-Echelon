@@ -394,7 +394,8 @@ impl GameState {
                 BattleGroupHandoff::Relocation(plan) => {
                     if let Some(plan) = self.relocation_plan(plan) {
                         units.extend(
-                            plan.participants
+                            plan.preview
+                                .participants
                                 .iter()
                                 .map(|participant| participant.unit_id),
                         );

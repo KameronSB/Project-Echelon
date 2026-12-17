@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{FactionId, GameState, TerritorialControl, Unit, UnitId};
 
+pub(crate) mod formation_routing;
+
 /// Current 24-hour movement-planning horizon: 96 fifteen-minute ticks.
 pub const DEFAULT_PLANNING_HORIZON: TravelTicks = TravelTicks::new(96);
 
@@ -322,6 +324,7 @@ impl SearchGoal {
 struct RouteSearchOptions<'a> {
     maximum_nodes: Option<usize>,
     allowed_cells: Option<&'a BTreeSet<MicroHexCoord>>,
+    excluded_cells: Option<&'a BTreeSet<MicroHexCoord>>,
     required_control: Option<FactionId>,
     route_region: Option<&'a FrontLineDeploymentRouteRegion>,
     goal: SearchGoal,
@@ -837,6 +840,7 @@ pub(crate) fn plan_deployment_routes_with_budget(
             collect_blocked_coordinates: true,
             project_through_hostile_occupancy: false,
             allowed_cells: None,
+            excluded_cells: None,
         },
     );
     occupancy_dependencies.extend(search.blocked_coordinates.iter().copied());
@@ -1005,6 +1009,9 @@ fn dijkstra_from_until(
             if options
                 .allowed_cells
                 .is_some_and(|cells| !cells.contains(&neighbour))
+                || options
+                    .excluded_cells
+                    .is_some_and(|cells| cells.contains(&neighbour))
             {
                 continue;
             }

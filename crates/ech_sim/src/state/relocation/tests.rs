@@ -1,6 +1,8 @@
 use super::*;
 use ech_core::{Elevation, MicroHexTile, TerrainClass};
 
+mod march_tests;
+
 const OWNER: FormationId = FormationId::new(10);
 const HQ: UnitId = UnitId::new(100);
 
@@ -806,6 +808,22 @@ fn relocation_actual_brigade_and_ad_hoc_attachments_keep_real_cohorts_and_hqs() 
             .filter(|p| p.role == UnitRole::Headquarters)
             .count(),
         2
+    );
+    let march = state.preview_formation_march(request()).unwrap();
+    assert!(march.excluded.is_empty());
+    assert_eq!(march.preview.membership, preview.membership);
+    assert_eq!(
+        march
+            .preview
+            .participants
+            .iter()
+            .map(|p| (p.unit_id, p.formation, p.role))
+            .collect::<Vec<_>>(),
+        preview
+            .participants
+            .iter()
+            .map(|p| (p.unit_id, p.formation, p.role))
+            .collect::<Vec<_>>()
     );
 }
 
