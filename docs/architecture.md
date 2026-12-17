@@ -1,5 +1,35 @@
 # Architecture
 
+## Relative combat strength and force preservation
+
+[Operational AI V3.1](operational-ai-v31.md) selects national policy 4 for
+a fresh Free Play opponent. The host supplies an explicit posture. Manual
+play still starts without a national controller. Earlier review scenarios
+and saved policies retain their original versions. A local
+`SetForcePosture` command binds to one eligible Army or Corps and uses the
+same country authorization as commander settings. It never changes those
+permissions. A change invalidates outstanding approval without lifting a
+pause, retry limit or commitment.
+
+`state/strength` derives current evidence from effective membership and
+admitted scopes. The Army uses the union of contact cells. One cell belongs
+to its closest opposing edge, with scope order resolving ties. Occupancy and
+combat indexes let each observed active defender contribute once. The
+observation adapter and local attack estimator in `offensive_planner` serve
+both execution and intelligence. The planner accounts for its own calls
+separately. The report retains bounds and provenance, with no enemy IDs.
+See the [limits and extension points](operational-ai-v31.md#observation-boundary).
+
+A due policy review or an approval observes current authority. Rendering
+reads a distinct, disposable publication updated after command summaries.
+The cache uses effective membership revisions, a reverse index of watched
+coordinates, source and formation notifications and staggered deadlines.
+It may lag or be rebuilt without changing a decision. A fixed budget limits
+the number of reports serviced per tick. The national controller checks
+the objective corridor, individual responsible Corps and supply access
+before issuing ordinary commands. Critical relief uses the same submission
+slot. The human command path never applies the autonomous admission gate.
+
 ## Optional Free Play opponent
 
 [Autonomous Opponent V1](autonomous-opponent-operational-ai-v1.md) adds one
@@ -37,8 +67,8 @@ Developer openings use the Free Play host grant and ordinary game commands.
 
 ### Independent frontage and local recovery
 
-[Operational AI V3](operational-ai-v3.md) selects policy 3 for new Free Play
-AI games. The original AI reviews still opt into policy 2. The host grant,
+[Operational AI V3](operational-ai-v3.md) uses policy 3 for its adaptive
+review games. The original AI reviews still opt into policy 2. The host grant,
 country command checks and one-submission review limit apply to both.
 National review considers a bounded set of independent commands for containment
 and can propose an amendment to the existing Corps execution. Manual sandbox

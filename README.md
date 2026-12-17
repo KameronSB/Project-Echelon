@@ -13,6 +13,13 @@ country. Choose **Human vs human** for the default manual sandbox. Press
 require the validated Northern Italy V3 runtime files. A fresh clone needs a
 local installation. [V3 package setup](docs/northern-italy-v3-package.md)
 
+In a new AI game, choose a **force posture** to set how much advantage the
+opponent needs before attacking. Balanced is the default. For an Army or
+Corps, read the ratio beneath its name or open **Inspect → Operations →
+Force assessment**. Local opportunities, supply and reserve duties can make
+the situation very different from the total headcount.
+[Try the six V3.1 reviews](docs/operational-ai-v31.md).
+
 To draw a frontline, select an eligible command and choose **Draw front**.
 Drag with **Freehand**, click two points with **Endpoints**, or click once with
 **Automatic**. Review the highlighted chain before confirming.
