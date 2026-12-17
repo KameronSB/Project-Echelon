@@ -25,6 +25,7 @@ pub(super) enum Navigation {
     Mission(FrontageMissionId),
     Release(FrontageMissionId),
     Missions(usize),
+    Strength(super::strength_report::Page),
 }
 
 #[derive(Clone)]
@@ -35,6 +36,7 @@ pub(super) enum Action {
     Release(FrontageMissionId, u64),
     Recover(OffensiveRecoveryStamp),
     Inspect(OffensivePlanId, Target),
+    Strength(super::strength_report::Action),
 }
 
 #[derive(Clone, Copy)]
@@ -129,11 +131,11 @@ impl View {
         !self.detail.is_empty() || !self.controls.is_empty()
     }
 
-    fn button(&mut self, action: Action, label: impl Into<String>) {
+    pub(super) fn button(&mut self, action: Action, label: impl Into<String>) {
         self.controls.push((action, label.into()));
     }
 
-    fn navigation(&mut self, nav: Navigation, label: impl Into<String>) {
+    pub(super) fn navigation(&mut self, nav: Navigation, label: impl Into<String>) {
         self.button(Action::Navigate(nav), label);
     }
 
@@ -146,6 +148,7 @@ impl View {
         let mut view = Self::default();
         match nav {
             Navigation::Summary => {
+                super::strength_report::summary(&mut view, game, owner);
                 if plan_for(game, owner)
                     .and_then(|id| game.offensive_plan(id))
                     .is_some_and(|plan| {
@@ -246,6 +249,9 @@ Release this mission and its automatic orders?",
             }
             Navigation::Recovery { blocker, option } => {
                 view.recovery(game, owner, blocker, option);
+            }
+            Navigation::Strength(page) => {
+                super::strength_report::read(&mut view, sim, owner, page);
             }
         }
         view
@@ -441,6 +447,7 @@ impl Action {
                 next,
                 Navigation::Assign { .. }
                     | Navigation::Mission(_)
+                    | Navigation::Strength(_)
                     | Navigation::Recovery {
                         blocker: 0,
                         option: 0
@@ -460,6 +467,12 @@ impl Action {
                 let mut inspector = world.resource_mut::<InspectorState>();
                 inspector.dossier.highlight =
                     (inspector.dossier.highlight != Some(focus)).then_some(focus);
+            }
+            return;
+        }
+        if let Self::Strength(action) = self {
+            if matches!(nav.directives, Navigation::Strength(_)) {
+                action.open(world, owner);
             }
             return;
         }
@@ -527,7 +540,7 @@ impl Action {
 }
 
 impl Target {
-    fn inspect(self, world: &mut World) {
+    pub(super) fn inspect(self, world: &mut World) {
         match self {
             Self::Hex(hex) => {
                 let game = world.resource::<SimulationResource>().state();

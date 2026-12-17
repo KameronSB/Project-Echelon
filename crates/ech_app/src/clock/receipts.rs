@@ -304,6 +304,14 @@ fn subject(command: &C, state: &ech_sim::GameState) -> String {
         C::SetCommanderPolicy { formation, .. } => {
             format!("Command policy for formation {formation}")
         }
+        C::SetForcePosture {
+            formation, posture, ..
+        } => {
+            format!(
+                "{} posture for formation {formation}",
+                crate::strength::posture_label(*posture)
+            )
+        }
         C::ReviewCommanderDecision {
             decision, approve, ..
         } => format!(

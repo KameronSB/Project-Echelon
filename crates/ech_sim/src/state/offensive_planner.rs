@@ -57,6 +57,16 @@ impl GameState {
         target: MicroHexCoord,
     ) -> EnemyStrengthEstimate {
         self.record_work(crate::WorkMetric::OffensiveEnemyEstimates, 1);
+        self.observe_local_enemy_strength(faction, target)
+    }
+
+    // The same adapter serves staff observations, which account for their work
+    // separately from offensive planner decisions.
+    pub(super) fn observe_local_enemy_strength(
+        &self,
+        faction: FactionId,
+        target: MicroHexCoord,
+    ) -> EnemyStrengthEstimate {
         let defenders =
             if let Some(combat) = self.active_combat_at(target).and_then(|id| self.combat(id)) {
                 if combat.defending_faction() == faction {
@@ -96,6 +106,14 @@ impl GameState {
         target: MicroHexCoord,
     ) -> FriendlyAttackEstimate {
         self.record_work(crate::WorkMetric::OffensiveFriendlyEstimates, 1);
+        self.observe_local_friendly_attack(submitted, target)
+    }
+
+    pub(super) fn observe_local_friendly_attack(
+        &self,
+        submitted: &[UnitId],
+        target: MicroHexCoord,
+    ) -> FriendlyAttackEstimate {
         let mut active = Vec::new();
         let mut axes = BTreeMap::<HexDirection, usize>::new();
         if let Some(combat) = self.active_combat_at(target).and_then(|id| self.combat(id)) {

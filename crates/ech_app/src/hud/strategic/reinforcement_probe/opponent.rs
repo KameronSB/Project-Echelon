@@ -9,6 +9,7 @@ use std::time::Instant;
 pub(super) struct Trace {
     reload: bool,
     adaptive: bool,
+    force_policy: bool,
     target: u64,
     settle: u8,
     contact: Option<u64>,
@@ -100,6 +101,9 @@ fn record(world: &mut World, stage: &str) {
         "{status:?}"
     );
     assert_eq!(status.as_str(), session::hud_objective_status(world));
+    if let Some(posture) = state.opponent_force_posture() {
+        assert!(status.contains(&posture.to_string()));
+    }
     assert_eq!(
         Some(ai.faction.opposite()),
         world.resource::<SimulationResource>().player_faction()
@@ -158,14 +162,19 @@ pub(super) fn advance(world: &mut World, step: u8) -> bool {
     let opponent = human.opposite();
     let side_a = human == FactionId::SideA;
     let state = game(world);
-    // Policy 3 keeps an independent Division. It reaches first contact on a
+    // Policies 3 and 4 keep an independent Division. It reaches first contact on a
     // different schedule, and the Army has one Corps plus a separate reserve.
     let adaptive = trace.adaptive;
-    let contact = match (adaptive, side_a) {
-        (true, true) => 96,
-        (true, false) => 57,
-        (false, true) => 137,
-        (false, false) => 88,
+    let force_policy = trace.force_policy;
+    let contact = if force_policy && !side_a {
+        127
+    } else {
+        match (adaptive, side_a) {
+            (true, true) => 96,
+            (true, false) => 57,
+            (false, true) => 137,
+            (false, false) => 88,
+        }
     };
     let save = format!("Opponent {opponent} {}", std::process::id());
     assert!(world.resource::<crate::clock::ClockControl>().is_paused());
@@ -188,7 +197,14 @@ pub(super) fn advance(world: &mut World, step: u8) -> bool {
                 opponent
             );
             let policy = state.opponent().unwrap().version;
-            world.resource_mut::<Trace>().adaptive = policy == 3;
+            let force = state.opponent_force_posture();
+            assert_eq!(force.is_some(), policy == 4);
+            if let Some(posture) = force {
+                assert_eq!(posture, ech_sim::ForcePosture::Balanced);
+            }
+            let mut trace = world.resource_mut::<Trace>();
+            trace.adaptive = policy >= 3;
+            trace.force_policy = policy == 4;
             focus_boundary(world);
             open_status(world);
         }
@@ -211,7 +227,7 @@ pub(super) fn advance(world: &mut World, step: u8) -> bool {
                     .all(|&line| state.defensive_operation(line).is_some())
             );
             record(world, "defence");
-            until(world, 35);
+            until(world, if force_policy && !side_a { 110 } else { 35 });
         }
         5 => {
             let plan = state.opponent().unwrap().plan.unwrap();
@@ -259,6 +275,13 @@ pub(super) fn advance(world: &mut World, step: u8) -> bool {
             focus_boundary(world);
             open_status(world);
         }
+        17 if force_policy => {
+            assert!(state.opponent_force_posture().is_some());
+            assert_eq!(state.clock().elapsed().value(), contact);
+            if reload {
+                record(world, "reloaded");
+            }
+        }
         17 => {
             if reload {
                 record(world, "reloaded");
@@ -273,6 +296,10 @@ pub(super) fn advance(world: &mut World, step: u8) -> bool {
                     231
                 },
             );
+        }
+        18 if force_policy => {
+            assert!(state.combats().any(|c| c.status() == CombatStatus::Active));
+            assert!(state.opponent().unwrap().submissions <= state.opponent().unwrap().reviews);
         }
         18 if adaptive => {
             let ai = state.opponent().unwrap();
@@ -371,7 +398,11 @@ pub(super) fn advance(world: &mut World, step: u8) -> bool {
         }
         24 if reload => {
             assert!(state.opponent().is_none());
-            if adaptive {
+            if force_policy {
+                assert_eq!(state.clock().elapsed().value(), contact);
+                assert!(state.opponent_force_posture().is_none());
+                assert!(state.combats().any(|c| c.status() == CombatStatus::Active));
+            } else if adaptive {
                 assert_eq!(state.clock().elapsed().value(), 137);
                 assert!(state.frontage_missions().any(|m| {
                     m.status == ech_sim::FrontageMissionStatus::Active

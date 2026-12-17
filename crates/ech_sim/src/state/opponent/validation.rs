@@ -17,8 +17,10 @@ impl Opponent {
     /// before a runtime formation graph or any command indexes are available.
     pub(crate) fn validate_bounds(&self, tick: SimTick) -> Result<(), String> {
         let now = tick.value();
-        if !matches!(self.version, 1 | VERSION | ADAPTIVE_VERSION)
-            || self.last_review > now
+        if !matches!(
+            self.version,
+            1 | VERSION | ADAPTIVE_VERSION | DOCTRINE_VERSION
+        ) || self.last_review > now
             || self.next_review <= now
             || self.next_review > self.last_review.saturating_add(96)
             || self.quiet_since > self.last_review
@@ -86,7 +88,7 @@ impl Opponent {
                         self.version >= VERSION && self.corps.len() == 2
                     }
                     A::Secure => self.version >= VERSION,
-                    A::AssignContainment | A::RecoverApproach => self.version == ADAPTIVE_VERSION,
+                    A::AssignContainment | A::RecoverApproach => self.version >= ADAPTIVE_VERSION,
                     _ => true,
                 }
                 && (entry.admission == OpponentAdmission::Observed)
@@ -119,11 +121,16 @@ impl GameState {
     /// superseded objectives, and stale pause revisions remain stale on load.
     pub(crate) fn validate_opponent(&self) -> Result<(), String> {
         let Some(ai) = self.opponent() else {
-            return Ok(());
+            return if self.opponent_force_posture().is_some() {
+                Err("National doctrine requires an active opponent grant".into())
+            } else {
+                Ok(())
+            };
         };
         ai.validate_bounds(self.clock.elapsed())?;
         let human = self.unique_country_for_faction(ai.faction.opposite());
-        if !self.uses_explicit_countries()
+        if (ai.version == DOCTRINE_VERSION) != self.opponent_force_posture().is_some()
+            || !self.uses_explicit_countries()
             || self.playable_encounter().is_some()
             || self.unique_country_for_faction(ai.faction) != Some(ai.country)
             || self.production.len() != 2
@@ -236,8 +243,14 @@ mod tests {
         legacy.version = 1;
         legacy.validate_bounds(tick).unwrap();
         let mut unknown = ai.clone();
-        unknown.version = ADAPTIVE_VERSION + 1;
+        unknown.version = DOCTRINE_VERSION + 1;
         assert!(unknown.validate_bounds(tick).is_err());
+        let mut wrong = game.clone();
+        wrong.opponent.as_mut().unwrap().version = DOCTRINE_VERSION;
+        assert!(wrong.validate_opponent().is_err());
+        wrong.opponent.as_mut().unwrap().version = VERSION;
+        wrong.force_policy.national = Some(ForcePosture::Balanced);
+        assert!(wrong.validate_opponent().is_err());
         let mut bad = ai.clone();
         bad.next_review = tick.value();
         assert!(bad.validate_bounds(tick).is_err());

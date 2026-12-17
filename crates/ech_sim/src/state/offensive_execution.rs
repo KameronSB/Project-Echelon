@@ -587,6 +587,7 @@ impl GameState {
     }
 
     pub(super) fn wake_offensives_at(&mut self, coordinates: &[MicroHexCoord]) {
+        self.note_strength_cells(coordinates);
         self.wake_reserves_at(coordinates);
         self.wake_defensive_at(coordinates);
         for id in &self.offensive.active {

@@ -11,7 +11,12 @@ use IntelligenceReason as R;
 use IntelligenceResult as ResultCode;
 
 impl GameState {
-    fn actor_controls(&self, actor: Option<CountryId>, side: FactionId, id: FormationId) -> bool {
+    pub(super) fn actor_controls(
+        &self,
+        actor: Option<CountryId>,
+        side: FactionId,
+        id: FormationId,
+    ) -> bool {
         self.commander_eligible(id)
             && self.oob.formation(id).is_some_and(|f| f.faction() == side)
             && match actor {

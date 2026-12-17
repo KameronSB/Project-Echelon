@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 
 mod admission;
 mod observation;
+mod posture;
+pub(crate) use posture::ForcePolicyState;
 mod requests;
 mod schedule;
 #[cfg(test)]
@@ -108,6 +110,7 @@ labels!(IntelligenceReason {
     Escalated => "Referred to higher command",
     Disabled => "Controller switched off",
     Approach => "Reconsider the blocked local approach",
+    ForceBalance => "Insufficient relative power or sector support",
 });
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]

@@ -37,7 +37,7 @@ impl Opponent {
                 }
                 // Keep a Division independent of the Army's roster and its
                 // formation reserve. Mission admission chooses the actual owner.
-                if self.version == ADAPTIVE_VERSION
+                if self.version >= ADAPTIVE_VERSION
                     && rows.len() >= 4
                     && let Some(i) = rows.iter().rposition(|&(_, id)| {
                         game.oob()

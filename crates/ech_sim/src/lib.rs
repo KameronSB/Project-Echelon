@@ -179,6 +179,7 @@ pub use scenario::{
 pub use state::intelligence::*;
 pub use state::opponent::*;
 pub use state::progress::{OperationalProgress, ProgressLane, ProgressReason};
+pub use state::strength::*;
 pub use state::{
     CombatIndexInvariantError, CommandCreationFailure, CommandCreationNode, CommandCreationPreview,
     DestinationIntentIndexInvariantError, GameState, GroupAreaMoveConfig, MAX_UNITS_PER_HEX,

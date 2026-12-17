@@ -907,7 +907,7 @@ impl OrderOfBattle {
         self.independence.at(id, tick) && self.active_operational_assignment(id, tick).is_none()
     }
 
-    fn current_children(
+    pub(crate) fn current_children(
         &self,
         id: FormationId,
         tick: SimTick,

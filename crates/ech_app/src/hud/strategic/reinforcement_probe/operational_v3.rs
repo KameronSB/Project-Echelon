@@ -48,6 +48,7 @@ pub(super) fn advance(world: &mut World, step: u8, route: &str) -> bool {
         match route {
             "inspect" => return inspect(world, step),
             "adaptive" => return adaptive(world, step),
+            "strength" => return strength(world, step),
             _ => {}
         }
     }
@@ -65,6 +66,98 @@ pub(super) fn advance(world: &mut World, step: u8, route: &str) -> bool {
             "recovery" => return recovery(world, step),
             _ => panic!("unknown Operations pointer route {route}"),
         },
+    }
+    true
+}
+
+fn strength(world: &mut World, step: u8) -> bool {
+    let review = std::env::var("ECH_FRONTAGE_REVIEW").expect("strength review key");
+    let owner = world
+        .resource::<crate::operational_ui::FormationSelection>()
+        .selected()
+        .expect("strength review selects its Army");
+    let report = game(world)
+        .strength_report(owner)
+        .expect("retained Army report");
+    let tick = game(world).clock().elapsed().value();
+    assert!(!report.is_stale_at(tick));
+    assert_eq!(visible_page(world), Some(Page::Operations));
+    if step != 8 || review != "weak" {
+        unchanged(world);
+    }
+    match step {
+        1 => {
+            capture_frame(world, &format!("strength-{review}"));
+            assert!(
+                world
+                    .query::<&Text>()
+                    .iter(world)
+                    .any(|label| label.0.contains("Major offensive"))
+            );
+        }
+        2 if !report.sectors.is_empty() => return press(world, "Compare sectors"),
+        2 => finish(world, &format!("strength-{review}")),
+        3 => {
+            capture_frame(world, &format!("strength-{review}-sector"));
+            if widget(world, "Locate sector").is_some() {
+                return press(world, "Locate sector");
+            }
+        }
+        4 => return press(world, "Back to force assessment"),
+        5 => return press(world, "Set force posture"),
+        6 => capture_frame(world, &format!("strength-{review}-posture")),
+        7 if review == "weak" => return press(world, "Defensive"),
+        8 if review == "weak" => {
+            assert_eq!(
+                game(world).force_posture(owner),
+                ech_sim::ForcePosture::Defensive
+            );
+            assert_eq!(
+                game(world).commander_policy(owner).mode,
+                ech_sim::CommanderMode::Manual
+            );
+            assert_ne!(world.resource::<Run>().digest, digest(world));
+            capture_frame(world, "strength-weak-posture-changed");
+            let current = digest(world);
+            world.resource_mut::<Run>().digest = current;
+        }
+        7 if matches!(review.as_str(), "contact" | "reserve") => {
+            return press(world, "Back to force assessment");
+        }
+        8 if review == "reserve" => return press(world, "Review reserve commands"),
+        9 if review == "reserve" => {
+            capture_frame(world, "strength-reserve-command");
+            return press(world, "Inspect reserve command");
+        }
+        10 if review == "reserve" => {
+            assert!(matches!(
+                crate::strength::Ratio::read(game(world), owner),
+                Some(crate::strength::Ratio::HeldReserve),
+            ));
+            capture_frame(world, "strength-reserve-corps");
+        }
+        8 if review == "contact" => {
+            let before = report.enemy.deployed;
+            while game(world).clock().elapsed().value() < tick + 144 {
+                let outcome = world
+                    .resource_mut::<SimulationResource>()
+                    .advance_one_tick();
+                world
+                    .resource_mut::<crate::simulation::PresentationInvalidations>()
+                    .mark_units(outcome.changed_units());
+                if game(world)
+                    .strength_report(owner)
+                    .is_some_and(|report| report.enemy.deployed != before)
+                {
+                    let current = digest(world);
+                    world.resource_mut::<Run>().digest = current;
+                    return true;
+                }
+            }
+            panic!("contact opening did not change its deployed estimate");
+        }
+        9 if review == "contact" => capture_frame(world, "strength-contact-changed"),
+        _ => finish(world, &format!("strength-{review}")),
     }
     true
 }

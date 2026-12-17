@@ -182,6 +182,7 @@ pub(crate) enum Action {
     Load,
     ChooseFaction(ech_sim::FactionId),
     ChooseOpponent(bool),
+    ChooseOpponentPosture(ech_sim::ForcePosture),
 }
 #[derive(Resource, Default)]
 pub(crate) struct ImportedTerrain(pub(crate) Option<ImportedMap>);
@@ -1169,18 +1170,25 @@ fn finish_load(
             }
         }
         if choice == Scenario::ItalyFreePlay && ai {
-            simulation
-                .enable_free_play_opponent(player, review.is_some_and(Review::legacy_opponent))?;
+            if let Some(start) = review {
+                simulation.enable_free_play_opponent(player, start.legacy_opponent())?;
+            } else {
+                let posture =
+                    browser.map_or(ech_sim::ForcePosture::Balanced, |b| b.opponent_posture);
+                simulation.enable_free_play_opponent_v31(player, posture)?;
+            }
         } else if scenario_allows_sandbox_control(choice) {
             simulation.set_player_faction(player);
         }
-        if let Some(start) = review {
-            simulation.prepare_frontage_review(start)?;
-        }
-        Ok((simulation, import))
+        let focus = if let Some(start) = review {
+            simulation.prepare_frontage_review(start)?
+        } else {
+            None
+        };
+        Ok((simulation, import, focus))
     });
     match result {
-        Ok((simulation, import)) => {
+        Ok((simulation, import, focus)) => {
             install_scenario_resources(world, choice, simulation, import);
             crate::save_load::cache_identity(world, choice);
             eprintln!("Project Echelon loaded scenario: {choice:?}");
@@ -1194,7 +1202,9 @@ fn finish_load(
             if choice == Scenario::ItalyObjectives {
                 focus_objective_demo(world);
             }
-            if let Some(start) = review {
+            if let Some(owner) = focus {
+                focus_strength_review(world, owner);
+            } else if let Some(start) = review {
                 focus_frontage_review(world, start.key);
             }
             world.resource_mut::<Session>().phase = Phase::Playing;
@@ -1217,6 +1227,16 @@ fn finish_load(
     world.resource_mut::<ButtonInput<MouseButton>>().reset_all();
     world.resource_mut::<ButtonInput<KeyCode>>().reset_all();
     world.resource_mut::<Session>().dirty = true;
+}
+
+fn focus_strength_review(world: &mut World, owner: ech_sim::FormationId) {
+    let state = world.resource::<SimulationResource>().state();
+    let point = state
+        .strength_report(owner)
+        .and_then(|report| report.sectors.iter().find_map(|sector| sector.anchor))
+        .and_then(|coordinate| crate::offensive::world_cell(state, coordinate));
+    world.resource_mut::<crate::camera::CameraFocusRequest>().0 = point;
+    crate::operational_ui::dossier::open_strength_report(world, owner);
 }
 
 /// A paused, playable starting view. No input injection or changes to the
@@ -1510,6 +1530,13 @@ pub(crate) fn interact(world: &mut World) {
                 let mut browser = world.resource_mut::<ScenarioBrowser>();
                 if browser.selected == Some(Scenario::ItalyFreePlay) {
                     browser.computer_opponent = enabled;
+                    world.resource_mut::<Session>().dirty = true;
+                }
+            }
+            (Phase::Browsing, Action::ChooseOpponentPosture(posture)) => {
+                let mut browser = world.resource_mut::<ScenarioBrowser>();
+                if browser.selected == Some(Scenario::ItalyFreePlay) && browser.computer_opponent {
+                    browser.opponent_posture = posture;
                     world.resource_mut::<Session>().dirty = true;
                 }
             }
@@ -1931,8 +1958,10 @@ fn rebuild_ui(world: &mut World) {
         Scenarios,
         ManualReview,
         AiReview,
+        StrengthReview,
         Countries,
         Opponent,
+        OpponentPosture,
         Launch,
         Options,
     }
@@ -2004,10 +2033,19 @@ fn rebuild_ui(world: &mut World) {
         let parent = if browsing {
             let group = match action {
                 Action::Review(start) if start.against_ai() => BrowserRow::AiReview,
+                Action::Review(start)
+                    if matches!(
+                        start.opening,
+                        crate::scenario_catalogue::reviews::Opening::Strength(_)
+                    ) =>
+                {
+                    BrowserRow::StrengthReview
+                }
                 Action::Review(_) => BrowserRow::ManualReview,
                 Action::SelectScenario(_) => BrowserRow::Scenarios,
                 Action::ChooseFaction(_) => BrowserRow::Countries,
                 Action::ChooseOpponent(_) => BrowserRow::Opponent,
+                Action::ChooseOpponentPosture(_) => BrowserRow::OpponentPosture,
                 Action::Start(_) | Action::Back => BrowserRow::Launch,
                 _ => BrowserRow::Options,
             };
@@ -2029,9 +2067,11 @@ fn rebuild_ui(world: &mut World) {
                     if let Some(title) = match group {
                         BrowserRow::ManualReview => Some("MANUAL   /   FRONTLINES AND DEFENCE"),
                         BrowserRow::AiReview => Some("HUMAN VS AI   /   COMPARE DECISIONS"),
+                        BrowserRow::StrengthReview => Some("FORCE ASSESSMENT"),
                         BrowserRow::Scenarios => Some("CHOOSE A SCENARIO"),
                         BrowserRow::Countries => Some("COMMAND COUNTRY"),
                         BrowserRow::Opponent => Some("OPPONENT"),
+                        BrowserRow::OpponentPosture => Some("AI POSTURE"),
                         _ => None,
                     } {
                         let label = world
@@ -2419,6 +2459,7 @@ fn button_surfaces(
         let selected = match action {
             Action::ChooseFaction(faction) => browser.controlled_faction == *faction,
             Action::ChooseOpponent(enabled) => browser.computer_opponent == *enabled,
+            Action::ChooseOpponentPosture(posture) => browser.opponent_posture == *posture,
             Action::SelectScenario(choice) => browser.selected == Some(*choice),
             _ => false,
         };

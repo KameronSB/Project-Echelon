@@ -243,6 +243,7 @@ pub(super) struct Facts {
     hq_off_map: bool,
     status: &'static str,
     pub(super) policy: &'static str,
+    pub(super) ratio: Option<crate::strength::Ratio>,
 }
 
 impl Facts {
@@ -258,6 +259,7 @@ impl Facts {
                 .is_some_and(|hq| state.unit(hq).is_none_or(|u| !u.is_on_map())),
             status: operation_status(state, id),
             policy: crate::military::policy(state, id),
+            ratio: crate::strength::Ratio::read(state, id),
         }
     }
 }

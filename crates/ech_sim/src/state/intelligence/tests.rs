@@ -1,3 +1,4 @@
+mod force_policy;
 use super::*;
 use crate::{ArmyFormationResult, OffensiveExecutionAction, OffensivePlanCommandResult};
 use CommanderAction as A;

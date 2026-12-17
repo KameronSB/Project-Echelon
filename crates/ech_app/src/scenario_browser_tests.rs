@@ -299,6 +299,12 @@ fn scenario_browser_group_visibility_and_start_admission_use_cached_metadata() {
     assert!(has_text(&mut app, "Manual sandbox  ·  Selected"));
     click(&mut app, Action::ChooseOpponent(true));
     assert!(has_text(&mut app, "Human vs AI  ·  Selected"));
+    assert!(has_text(&mut app, "Balanced  ·  Selected"));
+    click(
+        &mut app,
+        Action::ChooseOpponentPosture(ech_sim::ForcePosture::Defensive),
+    );
+    assert!(has_text(&mut app, "Defensive  ·  Selected"));
     assert!(
         app.world()
             .resource::<SimulationResource>()
@@ -308,6 +314,7 @@ fn scenario_browser_group_visibility_and_start_admission_use_cached_metadata() {
     );
     click(&mut app, Action::ChooseOpponent(false));
     assert!(!app.world().resource::<ScenarioBrowser>().computer_opponent);
+    assert!(!has_text(&mut app, "Defensive  ·  Selected"));
     assert!(!has_text(&mut app, Scenario::ItalyFreePlay.slug()));
     click(&mut app, Action::ToggleDetails);
     assert!(has_text(&mut app, Scenario::ItalyFreePlay.slug()));
@@ -364,7 +371,7 @@ fn review_browser_uses_cli_starts_and_checks_free_play_before_replacement() {
     click(&mut app, Action::Group(ScenarioGroup::DeveloperLegacy));
     click(&mut app, Action::Group(ScenarioGroup::Review));
     let opening = Review::from_launch("milan", FactionId::SideA, false).unwrap();
-    assert_eq!(REVIEWS.len(), 22);
+    assert_eq!(REVIEWS.len(), 28);
     for key in [
         "milan",
         "continued",
@@ -375,6 +382,12 @@ fn review_browser_uses_cli_starts_and_checks_free_play_before_replacement() {
         "merged",
         "approach",
         "breakthrough",
+        "weak",
+        "local",
+        "reinforce",
+        "advantage",
+        "contact",
+        "reserve",
     ] {
         assert!(Review::from_launch(key, FactionId::SideA, false).is_ok());
     }
@@ -470,6 +483,18 @@ fn gameplay_review_pauses_every_opening_and_does_not_leak_into_free_play() {
                 .is_empty()
         );
         sim.state().validate_combat_indexes().unwrap();
+        if matches!(
+            review.opening,
+            crate::scenario_catalogue::reviews::Opening::Strength(_)
+        ) {
+            let owner = world
+                .resource::<crate::operational_ui::FormationSelection>()
+                .selected()
+                .unwrap();
+            let report = sim.state().strength_report(owner).unwrap();
+            assert_eq!(report.formation, owner);
+            assert!(!report.is_stale_at(review.tick));
+        }
         if let Some(opponent) = sim.state().opponent() {
             assert_eq!(
                 opponent.version,
@@ -610,6 +635,10 @@ fn free_play_opponent_browser_is_opt_in_and_takeover_is_an_explicit_paused_trans
     click(&mut app, Action::Scenarios);
     click(&mut app, Action::ChooseFaction(human));
     click(&mut app, Action::ChooseOpponent(true));
+    click(
+        &mut app,
+        Action::ChooseOpponentPosture(ech_sim::ForcePosture::Defensive),
+    );
     click(&mut app, Action::Start(Scenario::ItalyFreePlay));
     click(&mut app, Action::Discard);
     for _ in 0..3 {
@@ -621,7 +650,11 @@ fn free_play_opponent_browser_is_opt_in_and_takeover_is_an_explicit_paused_trans
     let sim = world.resource::<SimulationResource>();
     assert_eq!(sim.player_faction(), Some(human));
     assert_eq!(sim.state().opponent().unwrap().faction, other);
-    assert_eq!(sim.state().opponent().unwrap().version, 3);
+    assert_eq!(sim.state().opponent().unwrap().version, 4);
+    assert_eq!(
+        sim.state().opponent_force_posture(),
+        Some(ech_sim::ForcePosture::Defensive),
+    );
     assert_eq!(
         hud_objective_status(world),
         crate::hud::opponent_status(sim.state())
@@ -681,6 +714,13 @@ fn free_play_opponent_browser_is_opt_in_and_takeover_is_an_explicit_paused_trans
         Some(other)
     );
     assert_eq!(world.resource::<SimulationResource>().state(), &expected);
+    assert_eq!(
+        world
+            .resource::<SimulationResource>()
+            .state()
+            .opponent_force_posture(),
+        None,
+    );
     assert!(world.resource::<ClockControl>().is_paused());
     assert!(take_over_opponent(world, other).is_err());
     switch_controlled_faction(world, human);

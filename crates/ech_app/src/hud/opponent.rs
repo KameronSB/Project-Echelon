@@ -22,6 +22,9 @@ pub(crate) fn opponent_status(game: &GameState) -> String {
         "AI COUNTRY {}   /   {}\nNext review at tick {}\n",
         p.faction, p.phase, p.next_review
     );
+    if let Some(posture) = game.opponent_force_posture() {
+        let _ = writeln!(text, "Posture · {posture}");
+    }
     if let Some(last) = &p.last_command {
         let _ = write!(
             text,

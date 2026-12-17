@@ -1319,7 +1319,11 @@ fn update_cards(
         if affected || card.facts.as_ref() != Some(&facts) {
             let view = branch.view(sim.state(), card.id, &facts);
             widgets.write(card.count, view.count);
-            widgets.write(card.status, view.status);
+            let status = facts.ratio.map_or_else(
+                || view.status.to_owned(),
+                crate::strength::Ratio::compact_caption,
+            );
+            widgets.write(card.status, status);
             widgets.write(card.warnings, view.condition.warnings());
             if let Some(command) = &card.command {
                 widgets.write(command.commander, view.commander);
@@ -1465,6 +1469,13 @@ fn show_card_tip(
             ""
         };
         message = format!("{mark}  {name}  ·  {policy}{review}{officer}\n{message}");
+        if let Some(ratio) = card.and_then(|c| c.facts.as_ref()?.ratio) {
+            message.push_str(&format!(
+                "\n{} · {}\nSelect this command, then open Inspect → Operations.",
+                ratio.caption(),
+                operation_status(sim.state(), id),
+            ));
+        }
     }
     text.set_if_neq(Text::new(message));
     let top = hud

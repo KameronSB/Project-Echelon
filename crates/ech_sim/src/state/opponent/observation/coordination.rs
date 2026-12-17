@@ -84,6 +84,38 @@ pub(in crate::state::opponent) fn breakthrough(game: &GameState, ai: &Opponent) 
         })
 }
 
+/// Critical local coverage can mobilise the defending Corps' own reserve.
+pub(in crate::state::opponent) fn critical_relief(game: &GameState, ai: &Opponent) -> bool {
+    if breakthrough(game, ai) {
+        return true;
+    }
+    let Some(reserve) = ai.reserve.and_then(|id| game.reserve_formation(id)) else {
+        return false;
+    };
+    let Some(d) = ai.source.and_then(|s| game.army_delegation(s)) else {
+        return false;
+    };
+    d.children
+        .get(&reserve.owner)
+        .and_then(|&source| game.defensive_operation(source))
+        .is_some_and(|record| {
+            !record.suspended
+                && reserve.owner == record.owner
+                && game
+                    .committed_frontage_topology(record.source)
+                    .is_some_and(|topology| topology.unresolved.is_none())
+                && record.threats.values().take(MAX_EDGES).any(|threat| {
+                    threat.quiet_since.is_none()
+                        && threat.severity == crate::DefensiveSeverity::Critical
+                        && matches!(
+                            threat.kind,
+                            crate::DefensiveThreatKind::CoverageGap
+                                | crate::DefensiveThreatKind::Penetration
+                        )
+                })
+        })
+}
+
 /// Check retained cover and actual power at this Corps, without sharing
 /// rosters or inventing a route. Local execution remains the final gate.
 fn surplus(

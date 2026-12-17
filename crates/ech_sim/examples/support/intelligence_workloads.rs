@@ -136,7 +136,8 @@ fn window<P: Probe>(game: &mut GameState, name: &str, ticks: usize) -> Result<Va
     let quantile = |percent: usize| timings.get((ticks * percent).div_ceil(100) - 1);
     Ok(json!({
         "phase": name, "ticks": ticks, "change_ticks": change_ticks,
-        "median_tick_ns": quantile(50), "p95_tick_ns": quantile(95), "max_tick_ns": timings.last(),
+        "median_tick_ns": quantile(50), "p95_tick_ns": quantile(95),
+        "p99_tick_ns": quantile(99), "max_tick_ns": timings.last(),
         "total_tick_ns": timings.iter().sum::<u128>(),
         "summary_units": work.command_summary_units, "summary_children": work.command_summary_children,
         "offensive_plans_reconsidered": work.offensive_plans_reconsidered,

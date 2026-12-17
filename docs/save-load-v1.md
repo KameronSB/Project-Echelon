@@ -1,8 +1,33 @@
 # Project Echelon Save/Load v1
 
+## Force posture extension
+
+Format 13 adds a national posture for policy 4 and an ordered map of local
+Army and Corps choices to the format 12 operational envelope. It permits an
+empty mission history. A save must contain at least one explicit choice to
+use this format. The national posture requires the matching country grant.
+Local choices must identify active commands outside the opponent country.
+The decoder checks identities against the reconstructed OOB. The canonical
+digest covers the extension. Existing commander recommendations, pause
+ownership, cooldowns, national phases and review deadlines continue in their
+own records.
+
+Strength publications, watched cells and measurement counters are disposable.
+The simulation rebuilds them without advancing time or executing a policy.
+Loading formats 1–12 leaves the earlier authority untouched. Takeover removes
+only the national grant and posture. Any explicit local choices remain, and
+the smallest applicable envelope is selected on the next save.
+
+Free Play saves now use the repository's LF encoding of the embedded
+`italy-free-play-v1.json` setup. Older Windows builds also shipped a CRLF
+copy. The loader accepts the precise digest of either encoding against
+the same asset read and writes the canonical binding on the next save.
+Country templates, installed assets, the map and rule fingerprints retain
+their existing exact checks. No files in the asset package are rewritten.
+
 ## National production extension
 
-Fresh Northern Italy Free Play uses format 10. The original immutable country
+Fresh manual Northern Italy Free Play without explicit posture or mission history uses format 10. The original immutable country
 setup, V3 map, rivers and distribution policy still bind the session. The
 format selects the production rule and validates its per-factory rate. Its
 payload extends the handoff envelope with intelligence (including Manual)

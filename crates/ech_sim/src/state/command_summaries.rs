@@ -57,6 +57,7 @@ impl GameState {
     }
 
     pub(super) fn dirty_command_source(&mut self, source: FrontLineOrderId) {
+        self.note_strength_source(source);
         if self.command.graph_revision.is_none() {
             return;
         }
@@ -157,6 +158,7 @@ impl GameState {
             }
             summary.revision = summary.revision.saturating_add(1);
             self.command.summaries.insert(id, summary);
+            self.note_strength_formation(id);
             self.wake_command_source_observers(id);
             if let Some(parent) = self.command.parents.get(&id).copied() {
                 pending.insert((
