@@ -457,6 +457,7 @@ pub(crate) fn operation_status(state: &GameState, id: FormationId) -> &'static s
             ech_sim::RelocationStatus::Moving => "Relocating",
             ech_sim::RelocationStatus::Stalled => "Stalled",
             ech_sim::RelocationStatus::Completed => "In place",
+            ech_sim::RelocationStatus::PartialCompletion => "Partly in place",
             ech_sim::RelocationStatus::Cancelled => "Cancelled",
         };
     }

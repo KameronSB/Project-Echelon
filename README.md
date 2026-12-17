@@ -216,13 +216,20 @@ display. A Division's `6/9` badge means six local Battalions out of nine current
 on-map members, including reserves, not strength or readiness. See the
 [overview guide, screenshots and verification report](docs/zoom-macro-unit-overview-v1.md).
 
-**Formation Relocation and Deployment v1** adds an explicit **Reposition Formation**
-action for an eligible Regiment, Brigade or Division with its own physical HQ.
-Choose the HQ destination and grid facing, inspect the preview, and confirm one
-complete authoritative plan. Participants travel normally to destinations that
-preserve their actual regimental groups. Existing selection, counter artwork,
-Tactical/Formations/Macro views and Corps/Army commands retain their meanings.
-See the [relocation workflow, ownership rules and verification](docs/formation-relocation-v1.md).
+**[Formation Movement V1](docs/formation-movement-v1.md)** lets you double-click
+a physical Division HQ to select its command. A single click still selects only
+the HQ. Choose **Relocate** and **Plan Division march**, click a friendly
+destination for the HQ, review the paths and duties, then **Confirm move**.
+Protected members keep their orders. **Cancel move** releases the march or
+arrival hold. Eligible Brigades and Regiments retain
+[Reposition Formation](docs/formation-relocation-v1.md).
+
+Green on the Army and Corps balance bar shows available local attack. Red
+shows the upper estimate of opposing defence. The centre tick marks parity.
+Choose **Developer / Legacy → Gameplay review → Division movement** for
+paused Free Play openings, including a live Army and Corps HQ deployment.
+See the [acceptance report](docs/formation-movement-v1-acceptance.md) for
+native screenshots, replay checks and measurements.
 
 Operational Command & Reserve Cohesion V1.3 adds transactional **Form Army**, mandatory Corps delegation, formation reserve designation, Critical-gap repair explanations, and offensive culmination/reorganisation. The prototype now has three Infantry Divisions per side. See the [V1.3 implementation and verification report](docs/operational-command-reserve-v1.3.md).
 
@@ -511,7 +518,7 @@ Order of Battle controls:
 
 Movement orders:
 
-- Select one formation through the canonical formation path, then use **Reposition Formation** for a distinct HQ-destination/facing preview and explicit confirmation. **Cancel preview** changes no orders; **Cancel relocation** releases an admitted plan. Progress separates physical HQ arrival from all-participant completion. Completed plans retain player ownership until cancellation or an accepted later manual override. See [Formation Relocation and Deployment v1](docs/formation-relocation-v1.md).
+- Select one Division, then use **Relocate → Plan Division march** for an HQ anchor and facing review. **Cancel preview** discards the draft. **Cancel move** releases the admitted plan or hold. See [Formation Movement V1](docs/formation-movement-v1.md).
 - With explicitly selected combat unit(s) and the default `None` map tool, right-click any loaded-map coordinate to queue `IssueAdvanceTo` or `IssueGroupAreaAdvance`. An accepted normal right-click replaces that unit's remaining durable geographic-destination queue; Shift-right-click appends to it. The application does not classify the command from cursor-time occupancy. The simulation owns each geographic destination and resolves movement or contact from authoritative state when work is processed. For a Battalion currently following a defensive `FrontLineDeployment` leg, contextual Shift-right-click overrides that leg rather than copying its defensive target into the advance queue or converting it into contact. A selected HQ instead retains the existing friendly-control-only Move path and cannot initiate Attack, so a neutral/hostile HQ move or HQ-only hostile right-click is rejected with typed feedback.
 - `Move` and `Attack` remain alternate explicit workflows. Choose `Move` for movement/reachability preview and move-only right-click orders, or `Attack` for attack preview, typed eligibility feedback, and attack-only right-click orders. `Move` shows informational reachability-band outlines at 12 hours (cyan) and 24 hours (amber); these bands do not limit orders.
 - In `Move` mode, hover a reachable coordinate to preview a raised deterministic arrow route and display its travel ticks plus formatted game hours/minutes.

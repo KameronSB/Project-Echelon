@@ -22,6 +22,7 @@ fn shelf_double_locate_requires_two_unmodified_releases_without_an_intervening_d
     assert!(!cache.double_release(b, true, 1.3));
 }
 
+use crate::strength::Segment;
 use crate::{
     combat::CombatVisibilityPolicy,
     hierarchy_input::{
@@ -137,9 +138,16 @@ struct CardLabel {
     command: Option<CommandDetails>,
     count: Entity,
     status: Entity,
+    balance: Option<Balance>,
     warnings: Entity,
     selected: bool,
     assignment: Option<Hint>,
+}
+
+struct Balance {
+    parts: [Entity; 3],
+    left: f32,
+    top: f32,
 }
 
 struct CommandDetails {
@@ -1110,6 +1118,21 @@ fn card(
         };
         let count = card_text(card, "", 12., theme.text, left, count_top);
         let status = card_text(card, "", 12., theme.accent, left, status_top);
+        let balance = crate::strength::supports(state, id).then(|| Balance {
+            parts: Segment::ALL.map(|part| {
+                card.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        display: Display::None,
+                        ..default()
+                    },
+                    BackgroundColor(part.color()),
+                ))
+                .id()
+            }),
+            left,
+            top: status_top,
+        });
         let warnings = card_text(card, "", 12., theme.warning, width - 49., status_top);
         // The button's last direct text child is also its accessibility label.
         let title = if command.is_some() {
@@ -1124,6 +1147,7 @@ fn card(
             command,
             count,
             status,
+            balance,
             warnings,
             title,
             selected: false,
@@ -1254,6 +1278,27 @@ impl CardWidgets<'_, '_> {
         }
     }
 
+    fn balance(&mut self, bar: &Balance, label: Entity, share: Option<f32>) {
+        for (part, entity) in Segment::ALL.into_iter().zip(bar.parts) {
+            let Ok(mut node) = self.bars.get_mut(entity) else {
+                continue;
+            };
+            if let Some(value) = share {
+                let (x, y, w, h) = part.rect(value, bar.left, bar.top);
+                node.display = Display::Flex;
+                node.left = px(x);
+                node.top = px(y);
+                node.width = px(w);
+                node.height = px(h);
+            } else {
+                node.display = Display::None;
+            }
+        }
+        if let Ok(mut node) = self.bars.get_mut(label) {
+            node.left = px(bar.left + if share.is_some() { Segment::SPACE } else { 0. });
+        }
+    }
+
     fn gauge(&mut self, (text, bar): (Entity, Entity), name: &str, ratio: Option<f32>) {
         self.write(
             text,
@@ -1319,10 +1364,15 @@ fn update_cards(
         if affected || card.facts.as_ref() != Some(&facts) {
             let view = branch.view(sim.state(), card.id, &facts);
             widgets.write(card.count, view.count);
-            let status = facts.ratio.map_or_else(
-                || view.status.to_owned(),
-                crate::strength::Ratio::compact_caption,
-            );
+            let share = facts.ratio.and_then(crate::strength::Ratio::share);
+            if let Some(balance) = &card.balance {
+                widgets.balance(balance, card.status, share);
+            }
+            let status = match facts.ratio {
+                Some(ratio) if share.is_some() => ratio.label(),
+                Some(ratio) => ratio.compact_caption(),
+                None => view.status.to_owned(),
+            };
             widgets.write(card.status, status);
             widgets.write(card.warnings, view.condition.warnings());
             if let Some(command) = &card.command {
@@ -1471,7 +1521,7 @@ fn show_card_tip(
         message = format!("{mark}  {name}  ·  {policy}{review}{officer}\n{message}");
         if let Some(ratio) = card.and_then(|c| c.facts.as_ref()?.ratio) {
             message.push_str(&format!(
-                "\n{} · {}\nSelect this command, then open Inspect → Operations.",
+                "\n{} · {}\nGreen left = our attack   ·   Red right = estimated defence",
                 ratio.caption(),
                 operation_status(sim.state(), id),
             ));

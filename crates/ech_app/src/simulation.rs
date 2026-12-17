@@ -196,6 +196,24 @@ impl SimulationResource {
                 self.state.advance_ticks(192);
                 ech_sim::prepare_counteroffensive_demo(&mut self.state)?;
             }
+            Opening::March(review) => {
+                // Restoring the nested save envelope inside Bevy's session
+                // transition exceeds the Windows debug main-thread stack.
+                // Join before publishing, with no asynchronous simulation ticks.
+                focus = Some(if review == ech_sim::MarchReview::Reload {
+                    std::thread::scope(|scope| {
+                        std::thread::Builder::new()
+                            .name("ech-march-restore".into())
+                            .stack_size(8 * 1024 * 1024)
+                            .spawn_scoped(scope, || self.state.prepare_march_review(review))
+                            .map_err(|error| format!("Cannot start march restore worker. {error}"))?
+                            .join()
+                            .map_err(|_| "March restore worker failed".to_owned())?
+                    })?
+                } else {
+                    self.state.prepare_march_review(review)?
+                });
+            }
             Opening::Strength(review) => focus = Some(self.state.prepare_strength_review(review)?),
         }
         let remaining = review

@@ -608,6 +608,8 @@ pub struct GameState {
     frontline_objectives: crate::frontline_objective::FrontLineObjectives,
     pub(crate) encounter: Option<crate::EncounterState>,
     relocations: crate::relocation::FormationRelocations,
+    #[serde(skip)]
+    relocation_checked_membership: NonAuthoritative<Option<(u64, u64)>>,
     pub(crate) command: crate::operational_command::OperationalCommandState,
     #[serde(skip)]
     gap_diagnostics: NonAuthoritative<BTreeMap<FrontLineOrderId, Vec<crate::GapRepairDiagnostic>>>,
@@ -808,6 +810,7 @@ impl GameState {
             frontline_objectives: Default::default(),
             encounter: None,
             relocations: Default::default(),
+            relocation_checked_membership: NonAuthoritative::default(),
             command: Default::default(),
             gap_diagnostics: Default::default(),
             map,
@@ -1175,7 +1178,7 @@ impl GameState {
         let commander_changes = self.process_encounter_commander();
         self.refresh_front_line_operational_revision();
         self.refresh_command_graph();
-        let mut relocation_changes = self.refresh_formation_relocations();
+        let relocation_changes = self.reconcile_relocation_membership();
         #[cfg(test)]
         let timer = self.stage_start();
         self.process_army_intent();
@@ -1233,7 +1236,7 @@ impl GameState {
         changed_units.extend(self.process_personnel_replacements());
         self.record_logistics_supply_completed_tick();
         changed_units.extend(self.process_organisation_recovery());
-        relocation_changes.extend(self.refresh_formation_relocations());
+        changed_units.extend(self.refresh_formation_relocations());
         changed_units.extend(relocation_changes);
         changed_units.extend(self.process_handoffs());
         changed_units.sort_unstable();
@@ -2130,6 +2133,14 @@ impl GameState {
             )),
             GameCommand::RepositionFormation { preview } => {
                 CommandResult::FormationRelocation(self.admit_formation_relocation(preview))
+            }
+            GameCommand::MarchFormation { review } => {
+                if self.countries.explicit && actor.is_none() {
+                    return CommandResult::HierarchyRejected(
+                        crate::CommandHierarchyRejection::CountryAuthorityRequired,
+                    );
+                }
+                CommandResult::FormationRelocation(self.admit_formation_march(review))
             }
             GameCommand::CancelFormationRelocation {
                 issuing_faction,

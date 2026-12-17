@@ -1,0 +1,61 @@
+﻿# Profile already-built release workers serially and record whole-process memory.
+param(
+    [Parameter(Mandatory = $true)]
+    [string]$Executable,
+    [Parameter(Mandatory = $true)]
+    [string]$OutputDirectory,
+    [int[]]$Divisions = @(1, 10, 50, 100, 200),
+    [switch]$Exact
+)
+
+$ErrorActionPreference = "Stop"
+$benchmarkExe = (Resolve-Path -LiteralPath $Executable).ProviderPath
+$benchmarkOutput = (New-Item -ItemType Directory -Path $OutputDirectory -Force).FullName
+$memory = foreach ($count in $Divisions) {
+    $report = Join-Path $benchmarkOutput "$count-divisions.json"
+    $workerArguments = @(
+        "--divisions=$count", ('--output="{0}"' -f $report)
+    )
+    if ($Exact) { $workerArguments += "--exact" }
+    $worker = Start-Process -FilePath $benchmarkExe -ArgumentList $workerArguments `
+        -WindowStyle Hidden -PassThru -RedirectStandardOutput (
+        Join-Path $benchmarkOutput "$count.stdout.log"
+    ) -RedirectStandardError (
+        Join-Path $benchmarkOutput "$count.stderr.log"
+    )
+    try {
+        # Keep a Windows handle so ExitCode stays available after short runs.
+        [void]$worker.Handle
+        $peakWorking = 0L
+        $sampledWorking = 0L
+        $samples = 0
+        do {
+            try {
+                $worker.Refresh()
+                $peakWorking = [Math]::Max($peakWorking, $worker.PeakWorkingSet64)
+                $sampledWorking = [Math]::Max($sampledWorking, $worker.WorkingSet64)
+                $samples++
+            } catch {
+                if (-not $worker.HasExited) { throw }
+            }
+        } until ($worker.WaitForExit(10))
+        $worker.WaitForExit()
+        if ($worker.ExitCode -ne 0) {
+            $diagnostic = Get-Content -LiteralPath (Join-Path $benchmarkOutput "$count.stderr.log") -Raw
+            throw "$count-Division measurement exited $($worker.ExitCode): $diagnostic"
+        }
+        [PSCustomObject]@{
+            divisions = $count
+            peak_working_set_bytes = $peakWorking
+            sampled_working_set_bytes = $sampledWorking
+            samples = $samples
+            requested_sample_interval_ms = 10
+            scope = "Whole release worker, including fixture, timed runs, checkpoint and replay"
+        }
+    } finally {
+        $worker.Dispose()
+    }
+}
+ConvertTo-Json -InputObject @($memory) -Depth 4 |
+    Set-Content -LiteralPath (Join-Path $benchmarkOutput "process-memory.json") -Encoding UTF8
+$memory | Format-Table -AutoSize

@@ -1,0 +1,436 @@
+//! Native renderer evidence through the production pointer, selection and queue paths.
+use std::{fs, path::PathBuf, time::Instant};
+
+use bevy::{
+    app::AppExit,
+    prelude::*,
+    render::view::screenshot::{Screenshot, ScreenshotCaptured},
+};
+use ech_sim::{
+    FactionId, FormationId, FormationMarchReview, GameState, HexDirection, RelocationPlanId,
+    RelocationRequest, RelocationStatus, TerritorialControl, UnitId,
+};
+
+use super::{button_point, focus, map_point};
+use crate::{
+    clock::{ClockButtonAction, ClockControl, SpeedLevel},
+    operational_ui::FormationSelection,
+    relocation::{RelocationAction, RelocationUi},
+    selection::MapSelection,
+    session::SessionAppExt,
+    simulation::{CommandQueue, SimulationResource},
+    toolbar::ToolbarAction,
+    units::micro_stacks::MicroCounterDiagnostics,
+};
+
+const FORMATION: FormationId = FormationId::new(110);
+
+#[derive(Resource)]
+struct MarchCapture {
+    directory: PathBuf,
+    start: Instant,
+    step: u8,
+    frame: u32,
+    phase: u32,
+    pressed_at: Option<Vec2>,
+    headquarters: Option<UnitId>,
+    before: Option<GameState>,
+    expected: Option<FormationMarchReview>,
+    plan: Option<RelocationPlanId>,
+    trace: String,
+}
+
+pub(in crate::counter_ui_probe) fn install_march(app: &mut App, directory: PathBuf) {
+    app.insert_resource(MarchCapture {
+        directory,
+        start: Instant::now(),
+        step: 0,
+        frame: 0,
+        phase: 0,
+        pressed_at: None,
+        headquarters: None,
+        before: None,
+        expected: None,
+        plan: None,
+        trace: "stage,tick,hq_q,hq_r,plan_status\n".into(),
+    })
+    .insert_resource(bevy::winit::WinitSettings::continuous())
+    .add_session_systems(First, prepare)
+    .add_session_systems(Last, advance)
+    .add_systems(
+        PreUpdate,
+        pointer
+            .after(bevy::input::InputSystems)
+            .before(bevy::ui::UiSystems::Focus)
+            .before(crate::ui_theme::route_ui_input),
+    );
+}
+
+fn resize(world: &mut World, width: f32, height: f32, scale: f32) {
+    for mut window in world.query::<&mut Window>().iter_mut(world) {
+        window.resolution.set_scale_factor_override(Some(1.));
+        window.resolution.set(width, height);
+    }
+    world
+        .resource_mut::<crate::ui_theme::OperationalUiTheme>()
+        .configured_scale = scale;
+}
+
+fn prepare(world: &mut World) {
+    world.resource_mut::<MarchCapture>().frame += 1;
+    if world.resource::<MarchCapture>().frame != 1 {
+        return;
+    }
+    let directory = world.resource::<MarchCapture>().directory.clone();
+    fs::create_dir_all(directory).expect("formation march capture directory");
+    assert!(world.resource::<ClockControl>().is_paused());
+    let state = world.resource::<SimulationResource>().state();
+    let headquarters = state
+        .oob()
+        .formation(FORMATION)
+        .and_then(ech_sim::FormationRecord::hq_unit)
+        .expect("Free Play Division 110 has its own HQ");
+    let origin = state
+        .unit(headquarters)
+        .expect("physical Division HQ")
+        .position();
+    let mut candidates = state
+        .map()
+        .iter()
+        .filter(|tile| {
+            tile.is_traversable()
+                && (3..=5).contains(&origin.distance_to(tile.coordinate()))
+                && state.control_at(tile.coordinate())
+                    == Some(TerritorialControl::Controlled(FactionId::SideA))
+                && state.occupants_at(tile.coordinate()).is_empty()
+        })
+        .map(|tile| tile.coordinate())
+        .collect::<Vec<_>>();
+    candidates.sort_by_key(|cell| (origin.distance_to(*cell), *cell));
+    let expected = candidates
+        .into_iter()
+        .take(64)
+        .find_map(|hq_destination| {
+            let review = state
+                .preview_formation_march(RelocationRequest {
+                    issuing_faction: FactionId::SideA,
+                    formation: FORMATION,
+                    hq_destination,
+                    facing: HexDirection::East,
+                })
+                .ok()?;
+            review.excluded.is_empty().then_some(review)
+        })
+        .expect("bounded read-only probe setup finds an intact friendly destination");
+    let baseline = state.clone();
+    let mut capture = world.resource_mut::<MarchCapture>();
+    capture.headquarters = Some(headquarters);
+    capture.before = Some(baseline);
+    capture.expected = Some(expected);
+    resize(world, 1920., 1080., 1.);
+    world
+        .resource_mut::<crate::overview::Overview>()
+        .force_micro();
+    world.resource_mut::<MicroCounterDiagnostics>().enabled = true;
+    for mut projection in world
+        .query_filtered::<&mut Projection, With<Camera3d>>()
+        .iter_mut(world)
+    {
+        if let Projection::Orthographic(ref mut projection) = *projection {
+            projection.scale = 0.60;
+        }
+    }
+    focus(world, origin);
+}
+
+fn click_position(world: &mut World, step: u8) -> Option<Vec2> {
+    match step {
+        0 | 1 => {
+            let headquarters = world.resource::<MarchCapture>().headquarters;
+            world
+                .resource::<MicroCounterDiagnostics>()
+                .counters
+                .iter()
+                .find(|counter| counter.headquarters == headquarters)
+                .map(|counter| counter.rect.center())
+        }
+        2 => button_point(world, ToolbarAction::Relocate),
+        3 => button_point(world, RelocationAction::Begin),
+        4 => {
+            let destination = world
+                .resource::<MarchCapture>()
+                .expected
+                .as_ref()?
+                .preview
+                .request
+                .hq_destination;
+            map_point(world, destination)
+        }
+        6 => button_point(world, RelocationAction::Confirm),
+        7 => button_point(world, ClockButtonAction::SelectSpeed(SpeedLevel::Five)),
+        8 | 10 => button_point(world, ClockButtonAction::PauseToggle),
+        11 => button_point(world, RelocationAction::CancelPlan),
+        _ => None,
+    }
+}
+
+fn pointer(world: &mut World) {
+    let capture = world.resource::<MarchCapture>();
+    let (step, phase, frame) = (capture.step, capture.phase, capture.frame);
+    world.resource_mut::<ButtonInput<KeyCode>>().reset_all();
+    world.resource_mut::<ButtonInput<MouseButton>>().reset_all();
+    world
+        .resource_mut::<bevy::input::mouse::AccumulatedMouseMotion>()
+        .delta = Vec2::ZERO;
+    world
+        .resource_mut::<bevy::input::mouse::AccumulatedMouseScroll>()
+        .delta = Vec2::ZERO;
+    let press = phase == 5 || step == 1 && phase == 8;
+    let release = phase == 6 || step == 1 && phase == 9;
+    let point = if frame >= 70 && matches!(step, 0..=4 | 6..=8 | 10 | 11) {
+        if press {
+            let point = click_position(world, step);
+            assert!(
+                point.is_some(),
+                "stage {step} pointer target must be rendered"
+            );
+            world.resource_mut::<MarchCapture>().pressed_at = point;
+            point
+        } else if release {
+            world.resource_mut::<MarchCapture>().pressed_at.take()
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let scale = world.resource::<UiScale>().0;
+    for mut window in world.query::<&mut Window>().iter_mut(world) {
+        if point.is_some() && !window.focused {
+            eprintln!("Project Echelon probe supplies window focus for the pointer gesture");
+            window.bypass_change_detection().focused = true;
+        }
+        window
+            .bypass_change_detection()
+            .set_cursor_position(point.map(|point| point * scale));
+    }
+    if point.is_some() && (press || release) {
+        let mut mouse = world.resource_mut::<ButtonInput<MouseButton>>();
+        mouse.press(MouseButton::Left);
+        if release {
+            mouse.clear();
+            mouse.release(MouseButton::Left);
+        }
+    }
+    if frame >= 70 && step == 0 && phase == 29 {
+        world
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Middle);
+    }
+}
+
+fn screenshot(world: &mut World, name: &str) {
+    let expected = if world.resource::<MarchCapture>().step < 5 {
+        (1920, 1080)
+    } else {
+        (1280, 720)
+    };
+    let path = world
+        .resource::<MarchCapture>()
+        .directory
+        .join(format!("{name}.ppm"));
+    world
+        .spawn(Screenshot::primary_window())
+        .observe(move |event: On<ScreenshotCaptured>| {
+            let image = event
+                .image
+                .clone()
+                .try_into_dynamic()
+                .expect("march screenshot")
+                .to_rgb8();
+            assert_eq!(image.dimensions(), expected);
+            let mut bytes = format!("P6\n{} {}\n255\n", image.width(), image.height()).into_bytes();
+            bytes.extend_from_slice(image.as_raw());
+            fs::write(&path, bytes).expect("write march screenshot");
+        });
+}
+
+fn observation(world: &mut World, label: &str) {
+    let state = world.resource::<SimulationResource>().state();
+    let capture = world.resource::<MarchCapture>();
+    let hq = state
+        .unit(capture.headquarters.expect("HQ for March capture"))
+        .expect("physical HQ");
+    let plan = state
+        .formation_relocation(FORMATION)
+        .map(|plan| plan.status);
+    let row = format!(
+        "{label},{},{},{},{plan:?}\n",
+        state.clock().elapsed().value(),
+        hq.position().q(),
+        hq.position().r()
+    );
+    world.resource_mut::<MarchCapture>().trace.push_str(&row);
+}
+
+fn assert_preview(world: &World) {
+    let capture = world.resource::<MarchCapture>();
+    let ui = world.resource::<RelocationUi>();
+    assert_eq!(ui.march.as_ref(), capture.expected.as_ref());
+    assert_eq!(
+        Some(world.resource::<SimulationResource>().state()),
+        capture.before.as_ref()
+    );
+    assert!(world.resource::<CommandQueue>().is_empty());
+}
+
+fn check_stage(world: &mut World, step: u8) {
+    let capture = world.resource::<MarchCapture>();
+    match step {
+        0 => {
+            assert!(world.resource::<FormationSelection>().is_empty());
+            assert_eq!(
+                world.resource::<MapSelection>().single_selected_unit(),
+                capture.headquarters
+            );
+            assert_eq!(
+                Some(world.resource::<SimulationResource>().state()),
+                capture.before.as_ref()
+            );
+            assert!(world.resource::<CommandQueue>().is_empty());
+            screenshot(world, "01-physical-hq-single-click");
+        }
+        1 => {
+            assert_eq!(
+                world.resource::<FormationSelection>().selected(),
+                Some(FORMATION)
+            );
+            assert!(world.resource::<MapSelection>().units().is_empty());
+            assert_eq!(
+                Some(world.resource::<SimulationResource>().state()),
+                capture.before.as_ref()
+            );
+            assert!(world.resource::<CommandQueue>().is_empty());
+            screenshot(world, "02-division-double-click");
+        }
+        3 => {
+            assert!(world.resource::<RelocationUi>().drafting);
+            let target = capture
+                .expected
+                .as_ref()
+                .unwrap()
+                .preview
+                .request
+                .hq_destination;
+            focus(world, target);
+        }
+        4 => {
+            assert_preview(world);
+            screenshot(world, "03-wide-march-review");
+        }
+        5 => {
+            assert_preview(world);
+            screenshot(world, "04-compact-march-review");
+        }
+        6 => {
+            let state = world.resource::<SimulationResource>().state();
+            let plan = state
+                .formation_relocation(FORMATION)
+                .expect("approved march plan");
+            assert_eq!(&plan.preview, &capture.expected.as_ref().unwrap().preview);
+            assert_eq!(state.clock(), capture.before.as_ref().unwrap().clock());
+            assert!(plan.preview.participants.iter().all(|assignment| {
+                state
+                    .unit(assignment.unit_id)
+                    .is_some_and(|unit| unit.position() == assignment.origin)
+                    && state.relocation_owner(assignment.unit_id) == Some(plan.id)
+            }));
+            let id = plan.id;
+            world.resource_mut::<MarchCapture>().plan = Some(id);
+            screenshot(world, "05-admitted-paused");
+        }
+        8 => assert!(!world.resource::<ClockControl>().is_paused()),
+        10 => {
+            assert!(world.resource::<ClockControl>().is_paused());
+            let state = world.resource::<SimulationResource>().state();
+            let plan = state.relocation_plan(capture.plan.unwrap()).unwrap();
+            assert_eq!(plan.status, RelocationStatus::Completed);
+            assert!(plan.preview.participants.iter().all(|assignment| {
+                state
+                    .unit(assignment.unit_id)
+                    .is_some_and(|unit| unit.position() == assignment.destination)
+            }));
+            let before_cancel = state.clone();
+            world.resource_mut::<MarchCapture>().before = Some(before_cancel);
+            screenshot(world, "06-arrived-holding");
+        }
+        11 => {
+            let state = world.resource::<SimulationResource>().state();
+            let before = capture.before.as_ref().unwrap();
+            let plan = state.relocation_plan(capture.plan.unwrap()).unwrap();
+            assert_eq!(state.clock(), before.clock());
+            assert_eq!(plan.status, RelocationStatus::Cancelled);
+            assert!(
+                plan.participants
+                    .iter()
+                    .all(|participant| state.relocation_owner(participant.unit_id).is_none())
+            );
+            assert!(state.units().eq(before.units()));
+            screenshot(world, "07-cancelled-hold");
+        }
+        _ => {}
+    }
+    observation(world, &format!("step-{step}"));
+}
+
+fn advance(world: &mut World) {
+    let capture = world.resource::<MarchCapture>();
+    assert!(
+        capture.start.elapsed().as_secs() < 240,
+        "bounded native formation march capture"
+    );
+    if capture.frame < 70 {
+        return;
+    }
+    let (step, phase) = (capture.step, capture.phase);
+    if step == 5 && phase == 0 {
+        resize(world, 1280., 720., 1.25);
+    }
+    if step == 9 {
+        let state = world.resource::<SimulationResource>().state();
+        let plan = state
+            .formation_relocation(FORMATION)
+            .expect("admitted plan to follow");
+        assert!(
+            state.clock().elapsed().value() < 400,
+            "ordinary movement did not settle: {plan:?}"
+        );
+        if plan.status != RelocationStatus::Completed {
+            if phase.is_multiple_of(12) {
+                observation(world, "travelling");
+            }
+            world.resource_mut::<MarchCapture>().phase += 1;
+            return;
+        }
+    }
+    if phase == 22 {
+        check_stage(world, step);
+    }
+    if step == 12 && phase == 30 {
+        let capture = world.resource::<MarchCapture>();
+        fs::write(capture.directory.join("trace.csv"), &capture.trace).expect("native march trace");
+        eprintln!(
+            "Project Echelon native formation march PASS · {:?}",
+            capture.start.elapsed()
+        );
+        world.write_message(AppExit::Success);
+        return;
+    }
+    let mut capture = world.resource_mut::<MarchCapture>();
+    if phase == 30 || step == 9 {
+        capture.step += 1;
+        capture.phase = 0;
+    } else {
+        capture.phase += 1;
+    }
+}

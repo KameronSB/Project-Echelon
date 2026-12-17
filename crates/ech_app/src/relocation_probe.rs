@@ -24,6 +24,10 @@ use crate::{
     units::micro_stacks::MicroCounterDiagnostics,
 };
 
+#[path = "relocation_probe/march.rs"]
+mod march;
+pub(super) use march::install_march;
+
 #[derive(Resource)]
 struct Probe {
     directory: PathBuf,
@@ -66,8 +70,8 @@ pub(super) fn install(app: &mut App, directory: PathBuf) {
         baseline: None,
         preview: None,
         plan: None,
-        formation: FormationId::new(130),
-        hq: UnitId::new(1490),
+        formation: FormationId::new(115),
+        hq: UnitId::new(1290),
         destination: MicroHexCoord::new(0, 0),
         invalid: MicroHexCoord::new(0, 0),
         manual_destination: MicroHexCoord::new(0, 0),
@@ -104,7 +108,7 @@ fn begin(world: &mut World) {
         .oob()
         .formation(formation)
         .and_then(ech_sim::FormationRecord::hq_unit)
-        .expect("the unmodified standard scenario has the second Division HQ");
+        .expect("the unmodified standard scenario has the independent Brigade HQ");
     let origin = state.unit(hq).expect("physical HQ").position();
     let invalid = state
         .map()
@@ -280,6 +284,10 @@ fn framework_input(world: &mut World) {
     let point = active.then(|| world.resource::<Probe>().pointer).flatten();
     let scale = world.resource::<UiScale>().0;
     for mut window in world.query::<&mut Window>().iter_mut(world) {
+        if point.is_some() && !window.focused {
+            eprintln!("Project Echelon probe supplies window focus for the pointer gesture");
+            window.bypass_change_detection().focused = true;
+        }
         window
             .bypass_change_detection()
             .set_cursor_position(point.map(|point| point * scale));
@@ -707,7 +715,7 @@ fn cancellation_progress(state: &GameState, probe: &Probe) -> (usize, usize) {
 
 fn title(step: u32) -> &'static str {
     match step {
-        0 => "Select Division by physical HQ double-click",
+        0 => "Select Brigade by physical HQ double-click",
         1..=3 => "Reject a hostile/impassable HQ destination; Escape cancels preview",
         4..=6 => "Preview exact HQ and regimental destinations; face East",
         7..=9 => "Confirm while paused, select Speed 3, resume ordinary travel",
@@ -916,7 +924,7 @@ fn route(world: &mut World) {
             probe.cancellation_before = Some(before);
         }
         match step {
-            0 => screenshot(world, "00-division-selected"),
+            0 => screenshot(world, "00-brigade-selected"),
             2 => screenshot(world, "01-rejected-destination"),
             6 => screenshot(world, "02-destination-facing-preview"),
             7 => screenshot(world, "03-accepted-paused"),

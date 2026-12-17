@@ -845,6 +845,7 @@ impl GameState {
                     matches!(
                         participant.status,
                         crate::RelocationParticipantStatus::Released(_)
+                            | crate::RelocationParticipantStatus::Excluded(_)
                     ),
                 )?;
             }
@@ -1323,7 +1324,11 @@ impl GameState {
             if !self.units.contains_key(&unit)
                 || !plan.participants.iter().any(|p| {
                     p.unit_id == unit
-                        && !matches!(p.status, crate::RelocationParticipantStatus::Released(_))
+                        && !matches!(
+                            p.status,
+                            crate::RelocationParticipantStatus::Released(_)
+                                | crate::RelocationParticipantStatus::Excluded(_)
+                        )
                 })
                 || plan.status == crate::RelocationStatus::Cancelled
             {
@@ -1337,6 +1342,23 @@ impl GameState {
             let participants: BTreeSet<_> = plan.participants.iter().map(|p| p.unit_id).collect();
             if participants.len() != plan.participants.len() {
                 return Err(invalid("duplicate relocation participant"));
+            }
+            let admitted = plan
+                .participants
+                .iter()
+                .filter(|p| !matches!(p.status, crate::RelocationParticipantStatus::Excluded(_)))
+                .map(|p| (p.unit_id, p.destination))
+                .collect::<BTreeMap<_, _>>();
+            let proposed = plan
+                .preview
+                .participants
+                .iter()
+                .map(|p| (p.unit_id, p.destination))
+                .collect::<BTreeMap<_, _>>();
+            if admitted != proposed || proposed.len() != plan.preview.participants.len() {
+                return Err(invalid(
+                    "relocation participants differ from admitted deployment",
+                ));
             }
             for participant in &plan.preview.participants {
                 self.validate_saved_route(&participant.route)?;
@@ -1568,6 +1590,7 @@ impl GameState {
             frontline_objectives: self.frontline_objectives.clone(),
             encounter: self.encounter.clone(),
             relocations: self.relocations.clone(),
+            relocation_checked_membership: NonAuthoritative::default(),
             command: self.command.clone(),
             gap_diagnostics: Default::default(),
             reintegration: self.reintegration.clone(),

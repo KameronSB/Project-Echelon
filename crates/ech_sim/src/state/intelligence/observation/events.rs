@@ -71,7 +71,7 @@ impl GameState {
                 Relocation::Accepted { plan_id } | Relocation::Cancelled { plan_id },
             ) => {
                 if let Some(plan) = self.relocation_plan(*plan_id) {
-                    changed.extend(plan.participants.iter().map(|p| p.unit_id));
+                    changed.extend(plan.preview.participants.iter().map(|p| p.unit_id));
                 }
                 None
             }

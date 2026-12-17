@@ -1,5 +1,21 @@
 # Project Echelon Save/Load v1
 
+## Division march continuity
+
+[Formation Movement V1](formation-movement-v1.md) retains the existing
+relocation record and save envelope. The new exclusion and partial-completion
+variants follow the old enum discriminants. A read validates the executable
+assignments against the admitted member IDs and destinations. Excluded rows
+are historical explanations with no execution lease. They cannot take
+ownership during restore. Completed holds, interruptions and manual releases
+continue through the normal relocation state.
+
+The comparison of operational and OOB revisions, shared route fields,
+unconfirmed review and UI page are disposable. Restore resumes the saved
+individual routes and progress. A previous build can lack the enum variants
+used by a new partial march. Backward reading of existing saves is covered
+by the [replay evidence](formation-movement-v1-verification.md).
+
 ## Force posture extension
 
 Format 13 adds a national posture for policy 4 and an ordered map of local

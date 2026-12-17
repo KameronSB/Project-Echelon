@@ -228,7 +228,10 @@ fn subject(command: &C, state: &ech_sim::GameState) -> String {
         C::RepositionFormation { preview } => {
             format!("Reposition formation {}", preview.request.formation)
         }
-        C::CancelFormationRelocation { .. } => "Cancel repositioning".into(),
+        C::MarchFormation { review } => {
+            format!("March Division {}", review.preview.request.formation)
+        }
+        C::CancelFormationRelocation { .. } => "Cancel formation move".into(),
         C::SetOffensiveExecution {
             plan_id, action, ..
         } => format!("{action:?} offensive plan {plan_id}"),

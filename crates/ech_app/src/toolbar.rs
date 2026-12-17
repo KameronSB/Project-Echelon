@@ -900,7 +900,9 @@ impl ToolbarAction {
             Self::Fallback => {
                 "Draw a connected friendly rear line or inspect the current withdrawal. Movement requires explicit execution."
             }
-            Self::Relocate => "Preview a whole formation relocation including its own physical HQ.",
+            Self::Relocate => {
+                "Review a Division march or reposition an independent Regiment or Brigade."
+            }
             Self::Organise => "Manage operational reporting lines or create new commands.",
             Self::Capture => {
                 "Set a Capture and Hold task on one target hex. If the source already owns a task, inspect it before editing."

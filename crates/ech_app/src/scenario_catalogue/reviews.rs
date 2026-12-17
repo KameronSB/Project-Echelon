@@ -2,7 +2,7 @@
 //! on the same opening commands, host grants and stopping ticks.
 use super::{BrowserMenu, ScenarioCatalogue, ScenarioGroup};
 use crate::session::{Action, Scenario};
-use ech_sim::{FactionId, FrontageDemo, StrengthReview};
+use ech_sim::{FactionId, FrontageDemo, MarchReview, StrengthReview};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Opening {
@@ -11,6 +11,7 @@ pub(crate) enum Opening {
     Counterattack,
     Adaptive(FactionId),
     Strength(StrengthReview),
+    March(MarchReview),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -29,6 +30,10 @@ impl Review {
             tick,
             opening,
         }
+    }
+
+    const fn march(key: &'static str, title: &'static str, review: MarchReview) -> Self {
+        Self::new(key, title, review.tick(), Opening::March(review))
     }
 
     const fn strength(key: &'static str, title: &'static str, review: StrengthReview) -> Self {
@@ -65,6 +70,25 @@ use FrontageDemo::{
 use Opening::{Adaptive, Counterattack, Manual, Observe};
 
 pub(crate) const REVIEWS: &[Review] = &[
+    Review::march("march", "Intact Division", MarchReview::Intact),
+    Review::march("march-terrain", "Mountain approach", MarchReview::Obstacle),
+    Review::march("march-full", "Full HQ destination", MarchReview::Congestion),
+    Review::march("march-duty", "Protected Battalion", MarchReview::Protected),
+    Review::march("march-split", "Split arrival", MarchReview::Split),
+    Review::march("march-partial", "Partial assembly", MarchReview::Partial),
+    Review::march("march-override", "Manual override", MarchReview::Override),
+    Review::march(
+        "march-transfer",
+        "After Corps transfer",
+        MarchReview::Transfer,
+    ),
+    Review::march("march-load", "Reload mid-march", MarchReview::Reload),
+    Review::march("march-two", "Two Divisions", MarchReview::Two),
+    Review::march(
+        "march-hq",
+        "HQs follow the front",
+        MarchReview::Headquarters,
+    ),
     Review::strength("weak", "Understrength defence", StrengthReview::Defence),
     Review::strength("local", "Local advantage", StrengthReview::Local),
     Review::strength(
@@ -138,7 +162,7 @@ pub(crate) const REVIEWS: &[Review] = &[
 ];
 
 pub(super) fn menu(catalogue: &ScenarioCatalogue) -> BrowserMenu {
-    let mut details = vec!["Choose a paused Free Play opening. Inspect Operations or the AI brief, then Resume to play. You control A unless marked otherwise.".into()];
+    let mut details = vec!["Choose a paused Free Play opening. Review orders, then Resume to play. You control A unless marked otherwise.".into()];
     if let Some(Err(reason)) = catalogue
         .0
         .iter()
