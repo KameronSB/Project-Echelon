@@ -18,6 +18,15 @@ const FULL: MicroHexCoord = MicroHexCoord::new(-8, -3);
 /// The CLI and the review browser share these openings and stop times.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MarchReview {
+    PhysicalHeadquarters,
+    DirectDivision,
+    DirectBrigade,
+    DirectRegiment,
+    OrganicRegiment,
+    Repeat,
+    ArmyAllocation,
+    ChangeCorps,
+    PendingHandoff,
     Intact,
     Obstacle,
     Congestion,
@@ -34,7 +43,17 @@ pub enum MarchReview {
 impl MarchReview {
     pub const fn tick(self) -> u64 {
         match self {
-            Self::Intact | Self::Protected | Self::Obstacle => 0,
+            Self::Intact
+            | Self::Protected
+            | Self::Obstacle
+            | Self::PhysicalHeadquarters
+            | Self::DirectDivision
+            | Self::DirectBrigade
+            | Self::DirectRegiment
+            | Self::OrganicRegiment
+            | Self::ArmyAllocation
+            | Self::ChangeCorps => 0,
+            Self::Repeat | Self::PendingHandoff => 12,
             Self::Congestion => 96,
             Self::Split => 90,
             Self::Partial => 192,
@@ -82,6 +101,59 @@ fn stage(
 ) -> Result<FormationId, String> {
     use MarchReview::*;
     match review {
+        PhysicalHeadquarters | DirectDivision => {}
+        DirectBrigade => return Ok(FormationId::new(115)),
+        DirectRegiment => return Ok(FormationId::new(112)),
+        OrganicRegiment => return Ok(FormationId::new(111)),
+        Repeat => {
+            march(game, actor, FIRST, ANCHOR)?;
+            game.advance_ticks(review.tick());
+        }
+        ArmyAllocation | ChangeCorps | PendingHandoff => {
+            let incoming = FormationId::new(140);
+            let result = issue(
+                game,
+                actor,
+                GameCommand::FormArmy {
+                    issuing_faction: SIDE,
+                    subordinate_formations: vec![
+                        FIRST,
+                        FormationId::new(112),
+                        FormationId::new(115),
+                        SECOND,
+                    ],
+                },
+            )?;
+            let CommandResult::ArmyFormation(ArmyFormationResult::Created { army, corps, .. }) =
+                result
+            else {
+                return Err(format!("Army setup failed {result:?}"));
+            };
+            if corps.len() != 2 {
+                return Err("Review requires two existing Corps".into());
+            }
+            if review == ArmyAllocation {
+                return Ok(incoming);
+            }
+            let (formation, target) = if review == ChangeCorps {
+                (incoming, Some(army))
+            } else {
+                march(game, actor, FIRST, ANCHOR)?;
+                game.advance_ticks(review.tick());
+                (FIRST, None)
+            };
+            let order = game
+                .preview_rapid_assignment(actor, &[formation], target)
+                .map_err(|error| error.to_string())?;
+            let result = issue(game, actor, order.command)?;
+            match (review, result) {
+                (ChangeCorps, CommandResult::Handoff(crate::HandoffResult::Completed(_)))
+                | (PendingHandoff, CommandResult::Handoff(crate::HandoffResult::Pending(..))) => {
+                    return Ok(formation);
+                }
+                (_, other) => return Err(format!("Unexpected handoff result {other:?}")),
+            }
+        }
         Intact | Obstacle => {}
         Protected => individual(game, actor, 1001, MicroHexCoord::new(-3, 4))?,
         Congestion => {

@@ -1245,7 +1245,31 @@ fn focus_march_review(
     owner: ech_sim::FormationId,
     review: ech_sim::MarchReview,
 ) {
-    if review == ech_sim::MarchReview::Headquarters {
+    use ech_sim::MarchReview as Opening;
+    if review == Opening::PhysicalHeadquarters {
+        use bevy::ecs::system::RunSystemOnce;
+        let _ = world.run_system_once(
+            move |sim: Res<SimulationResource>,
+                  policy: Res<crate::combat::CombatVisibilityPolicy>,
+                  mut units: ResMut<crate::selection::MapSelection>,
+                  mut inspector: ResMut<crate::operational_ui::InspectorState>,
+                  mut context: crate::selection::SelectionContext| {
+                if let Some(unit) = sim.state().oob().formation(owner).and_then(|r| r.hq_unit()) {
+                    context.select_physical_unit(
+                        unit,
+                        &sim,
+                        *policy,
+                        &mut units,
+                        &mut inspector,
+                        crate::selection::UnitSelectionAction::Replace,
+                    );
+                }
+            },
+        );
+        world
+            .resource_mut::<crate::overview::Overview>()
+            .force_micro();
+    } else if review == Opening::Headquarters {
         focus_frontage_review(world, "march-hq");
         // The wide framing must still show the physical command posts.
         world
@@ -1253,17 +1277,38 @@ fn focus_march_review(
             .force_micro();
     } else {
         crate::relocation::open_march_review(world, owner, review.draft());
+        if matches!(
+            review,
+            Opening::DirectDivision
+                | Opening::DirectRegiment
+                | Opening::DirectBrigade
+                | Opening::OrganicRegiment
+                | Opening::Repeat
+                | Opening::ArmyAllocation
+                | Opening::ChangeCorps
+                | Opening::PendingHandoff
+        ) {
+            world
+                .resource_mut::<crate::hud::HudLayout>()
+                .open_details(crate::hud::HudDetails::Selection);
+        }
     }
     let state = world.resource::<SimulationResource>().state();
-    let Some(hq) = state
+    let Some(anchor) = state
         .oob()
         .formation(owner)
         .and_then(|record| record.hq_unit())
         .and_then(|unit| state.unit(unit))
+        .or_else(|| {
+            state
+                .effective_operational_manoeuvre_battalion_ids(owner)
+                .into_iter()
+                .find_map(|unit| state.unit(unit).filter(|u| u.is_on_map()))
+        })
     else {
         return;
     };
-    let point = crate::offensive::world_cell(state, hq.position());
+    let point = crate::offensive::world_cell(state, anchor.position());
     let target = review
         .draft()
         .or_else(|| {
@@ -2149,7 +2194,7 @@ fn rebuild_ui(world: &mut World) {
                     if let Some(title) = match group {
                         BrowserRow::ManualReview => Some("MANUAL   /   FRONTLINES AND DEFENCE"),
                         BrowserRow::AiReview => Some("HUMAN VS AI   /   COMPARE DECISIONS"),
-                        BrowserRow::MarchReview => Some("DIVISION MOVEMENT"),
+                        BrowserRow::MarchReview => Some("FORMATION MOVEMENT AND COMMAND"),
                         BrowserRow::StrengthReview => Some("FORCE ASSESSMENT"),
                         BrowserRow::Scenarios => Some("CHOOSE A SCENARIO"),
                         BrowserRow::Countries => Some("COMMAND COUNTRY"),

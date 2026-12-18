@@ -371,7 +371,7 @@ fn review_browser_uses_cli_starts_and_checks_free_play_before_replacement() {
     click(&mut app, Action::Group(ScenarioGroup::DeveloperLegacy));
     click(&mut app, Action::Group(ScenarioGroup::Review));
     let opening = Review::from_launch("milan", FactionId::SideA, false).unwrap();
-    assert_eq!(REVIEWS.len(), 39);
+    assert_eq!(REVIEWS.len(), 48);
     for key in [
         "march",
         "march-terrain",
@@ -509,12 +509,42 @@ fn gameplay_review_pauses_every_opening_and_does_not_leak_into_free_play() {
             assert!(!report.is_stale_at(review.tick));
         }
         if let crate::scenario_catalogue::reviews::Opening::March(march) = review.opening {
+            use ech_sim::MarchReview as Opening;
+            if march == Opening::PhysicalHeadquarters {
+                assert!(
+                    world
+                        .resource::<crate::operational_ui::FormationSelection>()
+                        .is_empty()
+                );
+                let selected = world
+                    .resource::<crate::selection::MapSelection>()
+                    .single_selected_unit()
+                    .unwrap();
+                assert_eq!(
+                    crate::selection::formation_for_hq(sim, selected),
+                    Some(FormationId::new(110))
+                );
+                continue;
+            }
             let owner = world
                 .resource::<crate::operational_ui::FormationSelection>()
                 .selected()
                 .expect("selected command");
             if march != ech_sim::MarchReview::Headquarters {
-                assert_eq!(owner, FormationId::new(110));
+                let expected = match march {
+                    Opening::DirectBrigade => 115,
+                    Opening::DirectRegiment => 112,
+                    Opening::OrganicRegiment => 111,
+                    Opening::ArmyAllocation | Opening::ChangeCorps => 140,
+                    _ => 110,
+                };
+                assert_eq!(owner, FormationId::new(expected));
+                if march == Opening::PendingHandoff {
+                    assert!(matches!(
+                        sim.state().handoff_for(owner).unwrap().status,
+                        ech_sim::HandoffStatus::Waiting(_)
+                    ));
+                }
                 assert_eq!(
                     world.resource::<crate::relocation::RelocationUi>().drafting,
                     march.draft().is_some()

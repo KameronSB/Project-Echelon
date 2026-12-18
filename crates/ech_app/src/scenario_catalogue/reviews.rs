@@ -70,6 +70,47 @@ use FrontageDemo::{
 use Opening::{Adaptive, Counterattack, Manual, Observe};
 
 pub(crate) const REVIEWS: &[Review] = &[
+    Review::march(
+        "march-single",
+        "Select the HQ alone",
+        MarchReview::PhysicalHeadquarters,
+    ),
+    Review::march(
+        "march-direct",
+        "Move a Division",
+        MarchReview::DirectDivision,
+    ),
+    Review::march(
+        "march-brigade",
+        "Move a Brigade",
+        MarchReview::DirectBrigade,
+    ),
+    Review::march(
+        "march-regiment",
+        "Move a Regiment",
+        MarchReview::DirectRegiment,
+    ),
+    Review::march(
+        "march-organic",
+        "Regiment without HQ",
+        MarchReview::OrganicRegiment,
+    ),
+    Review::march("march-repeat", "Redirect or queue", MarchReview::Repeat),
+    Review::march(
+        "march-army",
+        "Assign through Army",
+        MarchReview::ArmyAllocation,
+    ),
+    Review::march(
+        "march-corps",
+        "Transfer or unassign",
+        MarchReview::ChangeCorps,
+    ),
+    Review::march(
+        "march-pending",
+        "Pending withdrawal",
+        MarchReview::PendingHandoff,
+    ),
     Review::march("march", "Intact Division", MarchReview::Intact),
     Review::march("march-terrain", "Mountain approach", MarchReview::Obstacle),
     Review::march("march-full", "Full HQ destination", MarchReview::Congestion),
