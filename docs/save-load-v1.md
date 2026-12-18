@@ -1,5 +1,19 @@
 # Project Echelon Save/Load v1
 
+## Formation Movement V1.1
+
+[Direct marches and quick assignments](formation-movement-v1-1.md) use
+the existing campaign envelopes. A coordinate-only Regiment encodes the
+legacy HQ field with zero. The root membership record disambiguates a real
+unit zero. Existing marches still carry their physical HQ. Queued legs use
+ordinary movement waypoints and the latest admitted owner. The two
+destination indexes are derived and validated on restore.
+
+An Army handoff stores the chosen superior for each ordered root in the
+new trailing handoff action. Pending withdrawals resume with those choices.
+An older executable cannot be assumed to understand new variants. See the
+[V1 checkpoint comparisons](formation-movement-v1-1-performance.md#legacy-replay-and-saves).
+
 ## Division march continuity
 
 [Formation Movement V1](formation-movement-v1.md) retains the existing

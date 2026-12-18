@@ -1,5 +1,9 @@
 # Command input compatibility and compact counter access
 
+For current controls see [Formation Movement V1.1](formation-movement-v1-1.md).
+It adds whole-formation terrain clicks, Ctrl-right assignment and U for
+independence. The Ctrl-right history and capture results below describe V1.
+
 Project Echelon retains the accepted blue/red counter artwork, inspector-first
 selection and Tactical / Formations / Macro views. This work repairs presentation
 and input adapters. The separate [Formation Relocation and Deployment v1](formation-relocation-v1.md)
