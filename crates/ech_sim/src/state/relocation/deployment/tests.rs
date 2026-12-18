@@ -53,7 +53,7 @@ fn march_deployment_uses_one_shared_search_and_reports_an_isolated_member() {
         .collect();
     let before = state.clone();
     let deployment = state
-        .plan_formation_march_deployment(request, unit_id(0), &eligible)
+        .plan_formation_march_deployment(request, Some(unit_id(0)), &eligible, &BTreeMap::new())
         .unwrap();
     assert_eq!(state, before);
     assert_eq!(deployment.participants.len(), 3);
@@ -145,7 +145,7 @@ fn march_deployment_does_not_fill_a_cell_needed_by_another_route() {
         (battalion, FormationId::new(2)),
     ]);
     let deployment = state
-        .plan_formation_march_deployment(request, headquarters, &eligible)
+        .plan_formation_march_deployment(request, Some(headquarters), &eligible, &BTreeMap::new())
         .unwrap();
     assert!(deployment.excluded.is_empty());
     assert!(

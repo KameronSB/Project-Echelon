@@ -334,13 +334,15 @@ fn choose_destination(world: &mut World) {
         .find_map(|hq_destination| {
             attempts += 1;
             state
-                .preview_formation_relocation(RelocationRequest {
+                .preview_formation_march(RelocationRequest {
                     issuing_faction: FactionId::SideA,
                     formation: probe.formation,
                     hq_destination,
                     facing: HexDirection::East,
                 })
                 .ok()
+                .filter(|review| review.excluded.is_empty())
+                .map(|review| review.preview)
         })
         .expect("bounded probe candidate search finds a complete rear-area preview");
     let baseline = state.clone();
@@ -473,13 +475,13 @@ fn verify(world: &mut World, step: u32) {
                 assert_eq!(ui.destination, Some(probe.invalid));
                 assert!(ui.preview.is_none());
                 assert!(
-                    ui.feedback.contains("HQ destination"),
+                    ui.feedback.contains("destination"),
                     "specific rejection feedback: {}",
                     ui.feedback
                 );
                 assert!(
                     state
-                        .preview_formation_relocation(RelocationRequest {
+                        .preview_formation_march(RelocationRequest {
                             issuing_faction: FactionId::SideA,
                             formation: probe.formation,
                             hq_destination: probe.invalid,

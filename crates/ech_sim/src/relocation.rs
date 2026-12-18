@@ -63,15 +63,69 @@ pub struct RelocationPlanningWork {
 
 /// This is a proposal, never a reservation. Admission derives and compares it again.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "RelocationPreviewWire", into = "RelocationPreviewWire")]
 pub struct RelocationPreview {
     pub request: RelocationRequest,
-    pub headquarters: UnitId,
+    pub headquarters: Option<UnitId>,
     pub membership: Vec<RelocationMember>,
     pub participants: Vec<RelocationAssignment>,
     pub areas: Vec<RelocationArea>,
     pub work: RelocationPlanningWork,
     /// Order revisions guard a stationary participant receiving a later manual command.
     pub order_revisions: Vec<(UnitId, Option<u64>, Option<u64>)>,
+}
+
+// Preserve the original binary field layout in every existing save version.
+// The zero wire value is interpreted as absent only when the root membership
+// has no HQ. A real HQ with stable ID zero stays a physical HQ.
+#[derive(Deserialize, Serialize)]
+struct RelocationPreviewWire {
+    request: RelocationRequest,
+    headquarters: UnitId,
+    membership: Vec<RelocationMember>,
+    participants: Vec<RelocationAssignment>,
+    areas: Vec<RelocationArea>,
+    work: RelocationPlanningWork,
+    order_revisions: Vec<(UnitId, Option<u64>, Option<u64>)>,
+}
+
+impl From<RelocationPreview> for RelocationPreviewWire {
+    fn from(value: RelocationPreview) -> Self {
+        Self {
+            request: value.request,
+            headquarters: value.headquarters.unwrap_or(UnitId::new(0)),
+            membership: value.membership,
+            participants: value.participants,
+            areas: value.areas,
+            work: value.work,
+            order_revisions: value.order_revisions,
+        }
+    }
+}
+
+impl TryFrom<RelocationPreviewWire> for RelocationPreview {
+    type Error = &'static str;
+
+    fn try_from(value: RelocationPreviewWire) -> Result<Self, Self::Error> {
+        let headquarters = value
+            .membership
+            .iter()
+            .find(|member| member.formation == value.request.formation)
+            .ok_or("formation relocation has no root membership")?
+            .headquarters;
+        if headquarters.unwrap_or(UnitId::new(0)) != value.headquarters {
+            return Err("formation relocation HQ differs from root membership");
+        }
+        Ok(Self {
+            request: value.request,
+            headquarters,
+            membership: value.membership,
+            participants: value.participants,
+            areas: value.areas,
+            work: value.work,
+            order_revisions: value.order_revisions,
+        })
+    }
 }
 
 /// Advisory deployment and explicit exclusions. Admission re-derives both.
@@ -179,6 +233,7 @@ pub enum RelocationRejection {
         excluded: Vec<RelocationExclusion>,
     },
     MarchRequiresDivision,
+    UnsafeAppend,
 }
 
 impl std::fmt::Display for RelocationRejection {
@@ -222,17 +277,18 @@ impl std::fmt::Display for RelocationRejection {
             ),
             Self::InvalidHeadquartersDestination => write!(
                 f,
-                "HQ destination must be on-map, traversable, friendly controlled and capacity-safe"
+                "Assembly destination must be on-map, traversable and friendly controlled; physical HQs need available capacity"
             ),
             Self::ProtectedHeadquarters { unit_id, reason } => {
                 write!(f, "HQ {unit_id} cannot march. {reason}")
             }
             Self::NoMarchParticipants { .. } => {
-                f.write_str("No eligible members can assemble with the HQ at this destination")
+                f.write_str("No eligible Battalions can assemble at this destination")
             }
             Self::MarchRequiresDivision => {
                 f.write_str("Select an independently commandable Division for a coordinated march")
             }
+            Self::UnsafeAppend => f.write_str("Cannot queue a formation march while members have excluded, interrupted, changed or conflicting work"),
             reason => write!(f, "Relocation rejected: {reason:?}"),
         }
     }

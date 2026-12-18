@@ -901,7 +901,7 @@ impl ToolbarAction {
                 "Draw a connected friendly rear line or inspect the current withdrawal. Movement requires explicit execution."
             }
             Self::Relocate => {
-                "Review a Division march or reposition an independent Regiment or Brigade."
+                "Left-click friendly ground to march. Shift adds a stop. Relocate reviews facing and members."
             }
             Self::Organise => "Manage operational reporting lines or create new commands.",
             Self::Capture => {

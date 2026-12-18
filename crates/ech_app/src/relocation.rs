@@ -1,4 +1,4 @@
-//! Client-local relocation draft. Only confirmed commands cross the simulation boundary.
+//! Client-local march preview and direct orders. Admission always rechecks the proposal.
 use crate::ui_button::{UiButton as Button, UiInteraction as Interaction};
 use bevy::{prelude::*, window::PrimaryWindow};
 use ech_core::MicroHexCoord;
@@ -38,8 +38,15 @@ impl Plugin for RelocationPlugin {
             )
             .add_session_systems(
                 PostUpdate,
+                (direct_destination_input, hover_destination)
+                    .chain()
+                    .in_set(crate::selection::ContextualOrderResolved)
+                    .in_set(crate::clock::GameplayCommandCollection::Map),
+            )
+            .add_session_systems(
+                PostUpdate,
                 render_preview
-                    .after(crate::selection::MapToolInputResolved)
+                    .after(crate::selection::ContextualOrderResolved)
                     .before(bevy::asset::AssetEventSystems)
                     .before(bevy::camera::visibility::VisibilitySystems::CheckVisibility),
             );
@@ -71,6 +78,8 @@ pub(crate) struct RelocationUi {
     preview_runs: u64,
     outcome_revision: u64,
     facing: Option<HexDirection>,
+    append: bool,
+    hover_anchor: Option<MicroHexCoord>,
     geometry_revision: u64,
     pointer_start: Option<Vec2>,
     march_members: Vec<String>,
@@ -89,7 +98,7 @@ impl RelocationUi {
         self.member_page = 0;
         self.geometry_revision = self.geometry_revision.saturating_add(1);
         let (Some(formation), Some(hq_destination)) = (self.formation, self.destination) else {
-            self.feedback = "Click the friendly hex where the physical HQ should arrive.".into();
+            self.feedback = "Click the friendly hex for the assembly anchor.".into();
             return;
         };
         let Some(record) = simulation.state().oob().formation(formation) else {
@@ -109,69 +118,51 @@ impl RelocationUi {
         };
         let started = std::time::Instant::now();
         self.preview_runs = self.preview_runs.saturating_add(1);
-        if record.kind() == ech_sim::FormationKind::Division {
-            let result = simulation.state().preview_formation_march(request);
-            self.preview_micros = started.elapsed().as_micros();
-            match result {
-                Ok(review) => {
-                    if !simulation.permits_command(&GameCommand::MarchFormation {
-                        review: Box::new(review.clone()),
-                    }) {
-                        self.feedback = "This Division is outside your command authority.".into();
-                        return;
-                    }
-                    self.feedback = march::review_summary(&review);
-                    self.march_members = march::review_member_rows(simulation.state(), &review);
-                    self.preview = Some(review.preview.clone());
-                    self.march = Some(review);
-                }
-                Err(reason) => {
-                    if let ech_sim::RelocationRejection::NoMarchParticipants { excluded } = &reason
-                    {
-                        self.march_members = march::excluded_rows(simulation.state(), excluded);
-                    }
-                    self.feedback = if reason
-                        == ech_sim::RelocationRejection::InvalidHeadquartersDestination
-                    {
-                        let state = simulation.state();
-                        if !state
-                            .map()
-                            .get(hq_destination)
-                            .is_some_and(|cell| cell.is_traversable())
-                        {
-                            "HQ destination is outside traversable terrain. Choose a loaded land hex.".into()
-                        } else if state.control_at(hq_destination)
-                            != Some(ech_sim::TerritorialControl::Controlled(
-                                request.issuing_faction,
-                            ))
-                        {
-                            "HQ destination is outside friendly control. Choose a friendly hex."
-                                .into()
-                        } else {
-                            "No room for the HQ at this destination. Choose another friendly hex or wait for traffic to clear.".into()
-                        }
-                    } else {
-                        format!("Cannot preview the march. {reason}")
-                    };
-                }
-            }
-            return;
-        }
-        let result = simulation.state().preview_formation_relocation(request);
+        let result = if self.append {
+            simulation.state().preview_formation_march_append(request)
+        } else {
+            simulation.state().preview_formation_march(request)
+        };
         self.preview_micros = started.elapsed().as_micros();
         match result {
-            Ok(preview) => {
-                if !simulation.permits_command(&GameCommand::RepositionFormation {
-                    preview: Box::new(preview.clone()),
-                }) {
-                    self.feedback =
-                        "Rejected: this formation is outside your command authority.".into();
+            Ok(review) => {
+                if !simulation.permits_command(&march_command(review.clone(), self.append)) {
+                    self.feedback = "This formation is outside your command authority.".into();
                     return;
                 }
-                self.feedback = relocation_subject(&preview);
-                self.preview = Some(preview);
+                self.feedback = march::review_summary(&review);
+                self.march_members = march::review_member_rows(simulation.state(), &review);
+                self.preview = Some(review.preview.clone());
+                self.march = Some(review);
             }
-            Err(reason) => self.feedback = format!("Cannot preview: {reason}"),
+            Err(reason) => {
+                if let ech_sim::RelocationRejection::NoMarchParticipants { excluded } = &reason {
+                    self.march_members = march::excluded_rows(simulation.state(), excluded);
+                }
+                self.feedback = if reason
+                    == ech_sim::RelocationRejection::InvalidHeadquartersDestination
+                {
+                    let state = simulation.state();
+                    if !state
+                        .map()
+                        .get(hq_destination)
+                        .is_some_and(|cell| cell.is_traversable())
+                    {
+                        "Assembly destination is outside traversable terrain. Choose a loaded land hex.".into()
+                    } else if state.control_at(hq_destination)
+                        != Some(ech_sim::TerritorialControl::Controlled(
+                            request.issuing_faction,
+                        ))
+                    {
+                        "Assembly destination is outside friendly control. Choose a friendly hex."
+                            .into()
+                    } else {
+                        "No room for assembly at this destination. Choose another friendly hex or wait for traffic to clear.".into()
+                    }
+                } else {
+                    format!("Cannot preview the march. {reason}")
+                };
+            }
         }
     }
 
@@ -182,11 +173,49 @@ impl RelocationUi {
         sim: &SimulationResource,
     ) {
         self.formation = Some(formation);
+        self.append = false;
         self.drafting = true;
         self.destination = destination;
         self.facing = Some(HexDirection::East);
+        self.hover_anchor = None;
         self.pointer_start = None;
         self.rebuild(sim);
+    }
+
+    fn direct_move(
+        &mut self,
+        click: crate::selection::FormationMoveClick,
+        simulation: &SimulationResource,
+        queue: &mut CommandQueue,
+        outcome_revision: u64,
+    ) {
+        if self.drafting || self.queued {
+            return;
+        }
+        self.formation = Some(click.formation);
+        self.destination = Some(click.destination);
+        self.facing = Some(direct_facing(
+            simulation.state(),
+            click.formation,
+            click.destination,
+            click.append,
+        ));
+        self.append = click.append;
+        self.hover_anchor = None;
+        self.pointer_start = None;
+        self.rebuild(simulation);
+        let Some(review) = self.march.as_ref() else {
+            self.restore_tracked(simulation.state());
+            return;
+        };
+        if !review.excluded.is_empty() {
+            self.drafting = true;
+            return;
+        }
+        queue.push(march_command(review.clone(), self.append));
+        self.queued = true;
+        self.outcome_revision = outcome_revision;
+        self.feedback = "Queued for authoritative validation, including while paused...".into();
     }
 
     fn cancel_review(&mut self, state: &ech_sim::GameState) {
@@ -201,7 +230,20 @@ impl RelocationUi {
         self.march = None;
         self.march_members.clear();
         self.member_page = 0;
-        let plan = self.formation.and_then(|id| state.formation_relocation(id));
+        let plan = self.formation.and_then(|id| {
+            let latest = state.formation_relocation(id)?;
+            // A partial replacement can leave excluded members on an older
+            // march. Keep that distinct lease reachable after cancelling the
+            // new one, without implicitly releasing the protected members.
+            let owned = latest
+                .participants
+                .iter()
+                .filter_map(|member| state.relocation_owner(member.unit_id))
+                .filter_map(|owner| state.relocation_plan(owner))
+                .filter(|plan| plan.preview.request.formation == id)
+                .max_by_key(|plan| plan.id);
+            owned.or(Some(latest))
+        });
         self.tracked_plan = plan.map(|plan| plan.id);
         self.preview = plan
             .filter(|plan| plan.status != ech_sim::RelocationStatus::Cancelled)
@@ -210,7 +252,7 @@ impl RelocationUi {
     }
 }
 
-/// Opens the ordinary Division movement panel for a Developer / Legacy review.
+/// Opens the ordinary formation movement panel for a Developer / Legacy review.
 /// The canonical selection and read-only preview never submit an order.
 pub(crate) fn open_march_review(
     world: &mut World,
@@ -254,22 +296,69 @@ pub(crate) fn open_march_review(
     });
 }
 
-fn relocation_subject(preview: &RelocationPreview) -> String {
-    let headquarters = preview
-        .participants
-        .iter()
-        .filter(|assignment| assignment.role == ech_sim::UnitRole::Headquarters)
-        .count();
-    let battalions = preview.participants.len() - headquarters;
-    format!(
-        "Formation relocation | {battalions} Battalions + {headquarters} physical HQ\n{} recipients across {} formation areas. Confirm to submit this preview.",
-        preview.participants.len(),
-        preview.areas.len()
-    )
+/// Choose stable grid facing from the approach to the anchor. A queued march
+/// uses the retained prior assembly anchor; a physical HQ-less command uses
+/// its actual manoeuvre members as the approach origins.
+pub(crate) fn direct_facing(
+    state: &ech_sim::GameState,
+    formation: FormationId,
+    destination: MicroHexCoord,
+    append: bool,
+) -> HexDirection {
+    let origins = if append
+        && let Some(plan) = state.formation_relocation(formation)
+        && plan.status != ech_sim::RelocationStatus::Cancelled
+    {
+        vec![plan.preview.request.hq_destination]
+    } else if let Some(position) = state
+        .oob()
+        .formation(formation)
+        .and_then(ech_sim::FormationRecord::hq_unit)
+        .and_then(|id| state.unit(id))
+        .filter(|unit| unit.is_on_map())
+        .map(ech_sim::Unit::position)
+    {
+        vec![position]
+    } else {
+        state
+            .effective_operational_manoeuvre_battalion_ids(formation)
+            .into_iter()
+            .filter_map(|id| state.unit(id))
+            .filter(|unit| unit.is_on_map())
+            .map(ech_sim::Unit::position)
+            .collect()
+    };
+    let Some(neighbours) = destination.checked_neighbours() else {
+        return HexDirection::East;
+    };
+    HexDirection::ALL
+        .into_iter()
+        .min_by_key(|&direction| {
+            let rear = neighbours[(direction as usize + 3) % neighbours.len()];
+            (
+                origins
+                    .iter()
+                    .map(|origin| origin.distance_to(rear))
+                    .sum::<u64>(),
+                direction,
+            )
+        })
+        .unwrap_or(HexDirection::East)
 }
 
-/// Cheap source checks mirror relocation's structural admission requirements.
-/// Participant readiness, complete membership and routes stay with preview/admission.
+fn march_command(review: FormationMarchReview, append: bool) -> GameCommand {
+    if append {
+        GameCommand::AppendFormationMarch {
+            review: Box::new(review),
+        }
+    } else {
+        GameCommand::MarchFormation {
+            review: Box::new(review),
+        }
+    }
+}
+
+/// Cheap structural source check; full roster and route admission stays in ech_sim.
 pub(crate) fn begin_unavailable(
     record: Option<&ech_sim::FormationRecord>,
     state: &ech_sim::GameState,
@@ -277,39 +366,28 @@ pub(crate) fn begin_unavailable(
     let Some(record) = record else {
         return Some("Select one existing formation.");
     };
-    if !matches!(
-        record.kind(),
-        ech_sim::FormationKind::Regiment
-            | ech_sim::FormationKind::Brigade
-            | ech_sim::FormationKind::Division
-    ) {
-        return Some(
-            "Select an eligible child Regiment, Brigade or Division with its own physical HQ. Corps/Army relocation is outside v1.",
-        );
-    }
     if !record.is_active() {
         return Some("This formation is inactive; select an active command formation.");
     }
-    if !record.capabilities().can_execute_operations() {
-        return Some(
-            "This formation cannot execute independent orders; choose an eligible command formation with its own physical HQ.",
-        );
+    match state.formation_march_headquarters(record.id(), record.faction()) {
+        Ok(_) => None,
+        Err(
+            ech_sim::RelocationRejection::UnsupportedScope
+            | ech_sim::RelocationRejection::MarchRequiresDivision,
+        ) => Some(
+            "Choose an eligible Division, Brigade or Regiment; Corps and Army have separate deployment controls.",
+        ),
+        Err(ech_sim::RelocationRejection::MissingPhysicalHeadquarters) => {
+            Some("This formation has no eligible command host or physical HQ.")
+        }
+        Err(ech_sim::RelocationRejection::InvalidPhysicalHeadquarters(_)) => {
+            Some("This formation's physical HQ is unavailable.")
+        }
+        Err(ech_sim::RelocationRejection::NotCommandable) => {
+            Some("This formation cannot execute movement under its current command.")
+        }
+        Err(_) => Some("This formation is unavailable for coordinated movement."),
     }
-    let Some(headquarters) = record.hq_unit() else {
-        return Some(
-            "This formation has no physical HQ of its own; a shared command host cannot be relocated as its HQ.",
-        );
-    };
-    if state.unit(headquarters).is_none_or(|unit| {
-        unit.role() != ech_sim::UnitRole::Headquarters
-            || unit.faction() != record.faction()
-            || !unit.is_on_map()
-    }) {
-        return Some(
-            "This formation's own physical HQ is unavailable; choose a formation with a present, valid HQ.",
-        );
-    }
-    None
 }
 
 /// Role and denominator come from the admitted snapshot, even after removal.
@@ -326,7 +404,9 @@ fn progress_text(plan: &ech_sim::RelocationPlan) -> String {
                 battalions.0 += arrived;
                 battalions.1 += 1;
             }
-            ech_sim::UnitRole::Headquarters if assignment.unit_id != plan.preview.headquarters => {
+            ech_sim::UnitRole::Headquarters
+                if Some(assignment.unit_id) != plan.preview.headquarters =>
+            {
                 subordinate_headquarters.0 += arrived;
                 subordinate_headquarters.1 += 1;
             }
@@ -336,18 +416,24 @@ fn progress_text(plan: &ech_sim::RelocationPlan) -> String {
     let hq = plan
         .participants
         .iter()
-        .find(|participant| participant.unit_id == plan.preview.headquarters);
+        .find(|participant| Some(participant.unit_id) == plan.preview.headquarters);
     let mut text = format!(
-        "\n{}\nBattalions {}/{} arrived.\nHQ [{}] {}",
+        "\n{}\nBattalions {}/{} arrived.",
         march::plan_status(plan.status),
         battalions.0,
         battalions.1,
-        plan.preview.headquarters,
-        hq.map_or_else(
-            || "unavailable".into(),
-            |participant| participant_status(participant.status)
-        )
     );
+    if let Some(headquarters) = plan.preview.headquarters {
+        text.push_str(&format!(
+            "\nHQ [{headquarters}] {}",
+            hq.map_or_else(
+                || "unavailable".into(),
+                |participant| participant_status(participant.status)
+            )
+        ));
+    } else {
+        text.push_str("\nAssembly has no physical source HQ.");
+    }
     if subordinate_headquarters.1 > 0 {
         text.push_str(&format!(
             "\nSubordinate HQs {}/{} arrived.",
@@ -500,7 +586,11 @@ fn setup(
         });
 }
 
-fn observe_outcome(outcome: Res<CommandOutcome>, mut ui: ResMut<RelocationUi>) {
+fn observe_outcome(
+    outcome: Res<CommandOutcome>,
+    simulation: Res<SimulationResource>,
+    mut ui: ResMut<RelocationUi>,
+) {
     if !ui.queued || outcome.relocation_revision == ui.outcome_revision {
         return;
     }
@@ -511,6 +601,9 @@ fn observe_outcome(outcome: Res<CommandOutcome>, mut ui: ResMut<RelocationUi>) {
             "Rejected by command authority for {}.",
             reason.issuing_faction
         );
+        if !ui.drafting {
+            ui.restore_tracked(simulation.state());
+        }
     } else if let Some(Ok(result)) = &outcome.relocation_result {
         ui.queued = false;
         match result {
@@ -522,10 +615,14 @@ fn observe_outcome(outcome: Res<CommandOutcome>, mut ui: ResMut<RelocationUi>) {
                 ui.member_page = 0;
                 ui.feedback = "Accepted. Travel uses the simulation clock.".into();
             }
-            RelocationCommandResult::Cancelled { .. } => {
-                ui.feedback =
-                    "Move cancelled at current positions. Later orders remain in effect. Automation may resume.".into();
-                ui.preview = None;
+            RelocationCommandResult::Cancelled { plan_id } => {
+                ui.restore_tracked(simulation.state());
+                ui.feedback = if ui.tracked_plan.is_some_and(|id| id != *plan_id) {
+                    "Move cancelled. Members on an earlier march still have orders, shown below."
+                        .into()
+                } else {
+                    "Move cancelled at current positions. Later orders remain in effect. Automation may resume.".into()
+                };
             }
             RelocationCommandResult::Rejected(reason) => {
                 ui.feedback =
@@ -534,6 +631,9 @@ fn observe_outcome(outcome: Res<CommandOutcome>, mut ui: ResMut<RelocationUi>) {
                 ui.march = None;
                 ui.march_members.clear();
                 ui.member_page = 0;
+                if !ui.drafting {
+                    ui.restore_tracked(simulation.state());
+                }
             }
         }
         ui.geometry_revision = ui.geometry_revision.saturating_add(1);
@@ -599,9 +699,7 @@ fn buttons(
                     && let Some(command) = ui
                         .march
                         .clone()
-                        .map(|review| GameCommand::MarchFormation {
-                            review: Box::new(review),
-                        })
+                        .map(|review| march_command(review, ui.append))
                         .or_else(|| {
                             ui.preview
                                 .clone()
@@ -641,6 +739,77 @@ fn buttons(
                 }
             }
         }
+    }
+}
+
+/// Only completed terrain clicks enter this one-shot planning boundary.
+fn direct_destination_input(
+    mut click: ResMut<crate::selection::DirectFormationMove>,
+    simulation: Res<SimulationResource>,
+    outcome: Res<CommandOutcome>,
+    mut ui: ResMut<RelocationUi>,
+    mut queue: ResMut<CommandQueue>,
+    mut feedback: ResMut<crate::selection::ContextualOrderFeedback>,
+) {
+    if let Some(click) = click.0.take() {
+        ui.direct_move(click, &simulation, &mut queue, outcome.relocation_revision);
+        if !ui.queued {
+            feedback.set(if ui.drafting {
+                "Some members must stay behind. Review the march before confirming.".into()
+            } else {
+                ui.feedback.clone()
+            });
+        }
+    }
+}
+
+/// An inexpensive candidate anchor marker; full route/participant planning is
+/// only run on a completed click (or explicit advanced review action).
+#[allow(clippy::too_many_arguments)]
+fn hover_destination(
+    selection: Res<crate::selection::MapSelection>,
+    formations: Res<FormationSelection>,
+    inspector: Res<crate::operational_ui::InspectorState>,
+    tool: Res<crate::toolbar::ActiveMapTool>,
+    simulation: Res<SimulationResource>,
+    capture: Res<crate::ui_theme::UiInputCapture>,
+    micro_hover: Option<Res<crate::units::micro_stacks::MicroCounterHover>>,
+    formation_hover: Option<Res<crate::formation_overview_ui::FormationCounterHover>>,
+    macro_hover: Option<Res<crate::macro_overview_ui::MacroCounterHover>>,
+    mut ui: ResMut<RelocationUi>,
+) {
+    let anchor = (|| {
+        if ui.drafting
+            || ui.queued
+            || capture.blocks_map_pointer()
+            || micro_hover.is_some_and(|hover| hover.target.is_some())
+            || formation_hover.is_some_and(|hover| hover.target.is_some())
+            || macro_hover.is_some_and(|hover| hover.target.is_some())
+        {
+            return None;
+        }
+        let formation = crate::selection::direct_march_source(
+            &selection,
+            &formations,
+            &inspector,
+            Some(&tool),
+            &simulation,
+        )?;
+        let coordinate = selection.hovered()?;
+        let state = simulation.state();
+        let record = state.oob().formation(formation)?;
+        (state
+            .map()
+            .get(coordinate)
+            .is_some_and(|tile| tile.is_traversable())
+            && state.control_at(coordinate)
+                == Some(ech_sim::TerritorialControl::Controlled(record.faction()))
+            && state.occupants_at(coordinate).is_empty())
+        .then_some(coordinate)
+    })();
+    if ui.hover_anchor != anchor {
+        ui.hover_anchor = anchor;
+        ui.geometry_revision = ui.geometry_revision.saturating_add(1);
     }
 }
 
@@ -723,7 +892,7 @@ fn destination_input(
     } else {
         ui.destination = None;
         ui.rebuild(&simulation);
-        ui.feedback = "Choose a loaded map cell for the HQ destination.".into();
+        ui.feedback = "Choose a loaded map cell for the assembly destination.".into();
     }
 }
 
@@ -760,21 +929,11 @@ fn update_panel(
     let record = ui
         .formation
         .and_then(|id| simulation.state().oob().formation(id));
-    let division = record.is_some_and(|record| record.kind() == ech_sim::FormationKind::Division);
-    let unavailable = begin_unavailable(record, simulation.state())
-        .or_else(|| {
-            record
-                .filter(|record| !simulation.can_command_faction(record.faction()))
-                .map(|_| "This formation is outside your command authority.")
-        })
-        .or_else(|| {
-            (division
-                && record
-                    .and_then(ech_sim::FormationRecord::hq_unit)
-                    .and_then(|unit| simulation.state().relocation_owner(unit))
-                    .is_some())
-            .then_some("Cancel the current move or hold before planning another Division march.")
-        });
+    let unavailable = begin_unavailable(record, simulation.state()).or_else(|| {
+        record
+            .filter(|record| !simulation.can_command_faction(record.faction()))
+            .map(|_| "This formation is outside your command authority.")
+    });
     for mut node in &mut panels {
         node.set_if_neq(Node {
             display: if record.is_some() || ui.drafting {
@@ -800,11 +959,7 @@ fn update_panel(
     });
     let mut content = format!(
         "{}\n{}\n",
-        if division {
-            "DIVISION MARCH"
-        } else {
-            "FORMATION RELOCATION"
-        },
+        "FORMATION MOVEMENT",
         record.map_or("Select one formation", |r| r.technical_label())
     );
     if let Some(reason) = unavailable {
@@ -813,7 +968,7 @@ fn update_panel(
     }
     if ui.drafting {
         content.push_str(&format!(
-            "HQ anchor {} · facing {}\n",
+            "Assembly anchor {} · facing {}\n",
             ui.destination.map_or_else(
                 || "choose destination".into(),
                 |cell| format!("({}, {})", cell.q(), cell.r())
@@ -844,7 +999,7 @@ fn update_panel(
         && let Some(plan) = plan
     {
         content.push_str(&format!(
-            "\nHQ destination ({}, {}) | grid facing {}",
+            "\nAssembly destination ({}, {}) | grid facing {}",
             plan.preview.request.hq_destination.q(),
             plan.preview.request.hq_destination.r(),
             plan.preview.request.facing.technical_label()
@@ -882,11 +1037,7 @@ fn update_panel(
         }
     }
     for mut label in &mut begin_labels {
-        let title = if division {
-            "Plan Division march"
-        } else {
-            "Reposition Formation"
-        };
+        let title = "Plan formation march";
         if label.0 != title {
             label.0 = title.into();
         }
@@ -1016,12 +1167,15 @@ fn render_preview(
     {
         march::draw_routes(&mut mesh, simulation.state(), review);
     }
+    if let Some(anchor) = ui.hover_anchor {
+        ring(&mut mesh, position(simulation.state(), anchor), 1.0);
+    }
     if let Some(preview) = &ui.preview {
         for assignment in &preview.participants {
             ring(
                 &mut mesh,
                 position(simulation.state(), assignment.destination),
-                if assignment.unit_id == preview.headquarters {
+                if Some(assignment.unit_id) == preview.headquarters {
                     0.85
                 } else {
                     0.55
@@ -1065,7 +1219,7 @@ fn render_preview(
         ManagedMeshChange::None => {}
         ManagedMeshChange::Hide(entity) | ManagedMeshChange::Show(entity) => {
             if let Ok(mut visible) = visibility.get_mut(entity) {
-                *visible = if ui.preview.is_some() {
+                *visible = if ui.preview.is_some() || ui.hover_anchor.is_some() {
                     Visibility::Visible
                 } else {
                     Visibility::Hidden
@@ -1154,98 +1308,90 @@ mod tests {
     }
 
     #[test]
-    fn encounter_ux_relocation_subject_uses_preview_participants_with_hqs_separate() {
-        let (_, preview) = fixture();
-        let battalions = preview
-            .participants
-            .iter()
-            .filter(|p| p.role == ech_sim::UnitRole::Battalion)
-            .count();
-        let hqs = preview.participants.len() - battalions;
-        assert!(hqs > 0 && battalions > 0);
-        let subject = relocation_subject(&preview);
-        assert!(subject.contains(&format!("{battalions} Battalions + {hqs} physical HQ")));
-        assert!(subject.contains(&format!("{} recipients", preview.participants.len())));
-    }
-
-    #[test]
-    fn relocation_action_requires_its_own_active_physical_headquarters() {
-        use ech_sim::{FactionId, FormationCapabilities, FormationKind, FormationRecord, UnitId};
-
+    fn relocation_action_accepts_loaded_eligible_formations() {
         let (simulation, preview) = fixture();
         let state = simulation.state();
         let source = state.oob().formation(preview.request.formation).unwrap();
         assert_eq!(begin_unavailable(Some(source), state), None);
+        assert!(begin_unavailable(None, state).is_some());
+    }
 
-        let record = |kind, headquarters, active| {
-            FormationRecord::new(
-                FormationId::new(999_999),
-                kind,
-                FactionId::SideA,
-                "Availability test formation",
-                None,
-                0,
-                None,
-                headquarters,
-                active,
-            )
-            .with_capabilities(FormationCapabilities::INDEPENDENTLY_COMMANDABLE)
+    #[test]
+    fn direct_move_queues_a_routine_march_and_requires_review_for_protected_members() {
+        let (mut simulation, preview) = fixture();
+        let before = simulation.state().clone();
+        let click = crate::selection::FormationMoveClick {
+            formation: preview.request.formation,
+            destination: preview.request.hq_destination,
+            append: false,
         };
-        let hosted = record(FormationKind::Regiment, None, true).with_command_host(source.id());
-        assert!(
-            begin_unavailable(Some(&hosted), state)
-                .unwrap()
-                .contains("no physical HQ of its own")
-        );
-        for invalid_hq in [
-            UnitId::new(999_999),
-            preview
-                .participants
-                .iter()
-                .find(|assignment| assignment.role == ech_sim::UnitRole::Battalion)
-                .unwrap()
-                .unit_id,
-            state
-                .units()
-                .find(|unit| {
-                    unit.role() == ech_sim::UnitRole::Headquarters
-                        && unit.faction() != source.faction()
-                })
-                .unwrap()
-                .id(),
-        ] {
-            assert!(
-                begin_unavailable(
-                    Some(&record(FormationKind::Brigade, Some(invalid_hq), true)),
-                    state,
-                )
-                .unwrap()
-                .contains("own physical HQ is unavailable")
-            );
-        }
-        assert!(
-            begin_unavailable(
-                Some(&record(FormationKind::Division, source.hq_unit(), false)),
-                state,
-            )
+        let mut ui = RelocationUi::default();
+        let mut queue = CommandQueue::default();
+        ui.direct_move(click, &simulation, &mut queue, 0);
+        assert!(ui.queued && !ui.drafting);
+        assert!(matches!(
+            queue.drain().as_slice(),
+            [GameCommand::MarchFormation { .. }]
+        ));
+        assert_eq!(simulation.state(), &before);
+        let member = preview
+            .participants
+            .iter()
+            .find(|member| member.role == ech_sim::UnitRole::Battalion)
+            .unwrap();
+        let target = member
+            .origin
+            .checked_neighbours()
             .unwrap()
-            .contains("inactive")
-        );
-        for kind in [FormationKind::ArmyCorps, FormationKind::Army] {
-            assert!(
-                begin_unavailable(Some(&record(kind, source.hq_unit(), true)), state)
-                    .unwrap()
-                    .contains("outside v1")
-            );
-        }
-        let organic = source
-            .clone()
-            .with_capabilities(FormationCapabilities::ORGANIC);
+            .into_iter()
+            .find(|&cell| {
+                simulation.state().control_at(cell)
+                    == Some(ech_sim::TerritorialControl::Controlled(
+                        ech_sim::FactionId::SideA,
+                    ))
+                    && simulation.state().occupants_at(cell).is_empty()
+            })
+            .unwrap();
+        simulation.apply_command(&GameCommand::ReplaceMovementPlan {
+            unit_id: member.unit_id,
+            destination: target,
+        });
+        let before = simulation.state().clone();
+        let mut ui = RelocationUi::default();
+        ui.direct_move(click, &simulation, &mut queue, 0);
+        assert!(ui.drafting && !ui.queued);
+        assert!(queue.is_empty());
         assert!(
-            begin_unavailable(Some(&organic), state)
+            ui.march
+                .as_ref()
                 .unwrap()
-                .contains("cannot execute independent orders")
+                .excluded
+                .iter()
+                .any(|row| row.unit_id == member.unit_id)
         );
+        assert_eq!(simulation.state(), &before);
+    }
+
+    #[test]
+    fn shift_left_uses_the_formation_append_command() {
+        let (simulation, preview) = fixture();
+        let mut ui = RelocationUi::default();
+        let mut queue = CommandQueue::default();
+        ui.direct_move(
+            crate::selection::FormationMoveClick {
+                formation: preview.request.formation,
+                destination: preview.request.hq_destination,
+                append: true,
+            },
+            &simulation,
+            &mut queue,
+            0,
+        );
+        assert!(ui.queued);
+        assert!(matches!(
+            queue.drain().as_slice(),
+            [GameCommand::AppendFormationMarch { .. }]
+        ));
     }
 
     #[test]
@@ -1256,7 +1402,7 @@ mod tests {
         };
 
         let (simulation, mut preview) = fixture();
-        let source_hq = preview.headquarters;
+        let source_hq = preview.headquarters.unwrap();
         let battalions: Vec<_> = preview
             .participants
             .iter()

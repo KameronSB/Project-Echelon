@@ -291,7 +291,7 @@ impl GameState {
                             MovementPlanSource::OffensivePlan { plan_id: plan.id },
                         ),
                     );
-                    self.active_movement_order_ids.insert(unit);
+                    self.synchronize_movement_order_index(unit);
                     self.recovery_candidates.remove(&unit);
                 }
                 execution.safety.holds.insert(

@@ -1139,7 +1139,7 @@ impl GameState {
                 source,
             ),
         );
-        self.active_movement_order_ids.insert(id);
+        self.synchronize_movement_order_index(id);
         self.recovery_candidates.remove(&id);
         true
     }

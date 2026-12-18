@@ -34,15 +34,19 @@ impl GameState {
         self.relocations.owners.get(&unit).copied()
     }
 
-    fn relocation_membership(
+    /// Current eligibility and actual physical HQ, if the command owns one.
+    /// Organic Regiments may assemble by coordinate under their effective
+    /// Division or Brigade. Their parent's HQ is never a participant.
+    pub fn formation_march_headquarters(
         &self,
-        request: RelocationRequest,
-    ) -> Result<(UnitId, Vec<RelocationMember>), RelocationRejection> {
+        formation: FormationId,
+        faction: FactionId,
+    ) -> Result<Option<UnitId>, RelocationRejection> {
         let record = self
             .oob
-            .formation(request.formation)
+            .formation(formation)
             .ok_or(RelocationRejection::UnknownFormation)?;
-        if record.faction() != request.issuing_faction {
+        if record.faction() != faction {
             return Err(RelocationRejection::WrongFaction);
         }
         if !matches!(
@@ -51,19 +55,54 @@ impl GameState {
         ) {
             return Err(RelocationRejection::UnsupportedScope);
         }
-        if !record.is_active() || !record.capabilities().can_execute_operations() {
+        if !record.is_active() {
             return Err(RelocationRejection::NotCommandable);
         }
-        let headquarters = record
-            .hq_unit()
-            .ok_or(RelocationRejection::MissingPhysicalHeadquarters)?;
-        if !self.unit(headquarters).is_some_and(|unit| {
-            unit.role() == UnitRole::Headquarters && unit.faction() == request.issuing_faction
-        }) {
-            return Err(RelocationRejection::InvalidPhysicalHeadquarters(
-                headquarters,
-            ));
+        if let Some(headquarters) = record.hq_unit() {
+            if !record.capabilities().can_execute_operations() {
+                return Err(RelocationRejection::NotCommandable);
+            }
+            if !self.unit(headquarters).is_some_and(|unit| {
+                unit.role() == UnitRole::Headquarters && unit.faction() == faction
+            }) {
+                return Err(RelocationRejection::InvalidPhysicalHeadquarters(
+                    headquarters,
+                ));
+            }
+            return Ok(Some(headquarters));
         }
+        if record.kind() == FormationKind::Regiment
+            && self
+                .oob
+                .effective_parent(formation, self.clock.elapsed())
+                .is_some_and(|parent| {
+                    parent.is_active()
+                        && parent.faction() == faction
+                        && matches!(
+                            parent.kind(),
+                            FormationKind::Division | FormationKind::Brigade
+                        )
+                        && parent.capabilities().can_execute_operations()
+                        && parent.hq_unit().is_some_and(|id| {
+                            self.unit(id).is_some_and(|unit| {
+                                unit.role() == UnitRole::Headquarters
+                                    && unit.faction() == faction
+                                    && unit.is_on_map()
+                            })
+                        })
+                })
+        {
+            return Ok(None);
+        }
+        Err(RelocationRejection::MissingPhysicalHeadquarters)
+    }
+
+    fn relocation_membership(
+        &self,
+        request: RelocationRequest,
+    ) -> Result<(Option<UnitId>, Vec<RelocationMember>), RelocationRejection> {
+        let headquarters =
+            self.formation_march_headquarters(request.formation, request.issuing_faction)?;
         let mut members = Vec::new();
         let mut pending = vec![request.formation];
         while let Some(id) = pending.pop() {
@@ -104,6 +143,7 @@ impl GameState {
         request: RelocationRequest,
     ) -> Result<RelocationPreview, RelocationRejection> {
         let (headquarters, membership) = self.relocation_membership(request)?;
+        let headquarters = headquarters.ok_or(RelocationRejection::MissingPhysicalHeadquarters)?;
         let mut units = BTreeMap::new();
         for member in &membership {
             for (id, physical_hq) in member
@@ -298,7 +338,7 @@ impl GameState {
         let order_revisions = self.relocation_order_revisions(&participants);
         Ok(RelocationPreview {
             request,
-            headquarters,
+            headquarters: Some(headquarters),
             membership,
             participants,
             areas,
@@ -374,13 +414,14 @@ impl GameState {
         {
             return RelocationCommandResult::Rejected(RelocationRejection::PreviewChanged);
         }
-        self.install_formation_relocation(fresh, &[])
+        self.install_formation_relocation(fresh, &[], false)
     }
 
     fn install_formation_relocation(
         &mut self,
         fresh: RelocationPreview,
         excluded: &[RelocationExclusion],
+        append: bool,
     ) -> RelocationCommandResult {
         let Some(next_id) = self.relocations.next_id.checked_add(1) else {
             return RelocationCommandResult::Rejected(RelocationRejection::IdentityExhausted);
@@ -390,6 +431,21 @@ impl GameState {
         let mut participants = Vec::new();
         for assignment in &fresh.participants {
             let unit_id = assignment.unit_id;
+            // Preserve the in-progress edge and every existing waypoint for
+            // a validated append. Transfer ownership only after full admission.
+            let retained = if append {
+                self.relocation_owner(unit_id).and_then(|prior| {
+                    self.order(unit_id)
+                        .filter(|order| {
+                            order.status().is_active()
+                                && order.source()
+                                    == MovementPlanSource::FormationRelocation { plan_id: prior }
+                        })
+                        .cloned()
+                })
+            } else {
+                None
+            };
             self.release_relocation_unit(unit_id, RelocationReleaseReason::Superseded, false);
             if let Some(owner) = self.offensive.controllers.get(&unit_id).copied() {
                 self.release_offensive_participant(owner, unit_id);
@@ -398,29 +454,42 @@ impl GameState {
                 unit_id,
                 DestinationIntentCancellationReason::ReplacedByMovement,
             );
+            let source = MovementPlanSource::FormationRelocation { plan_id: id };
             let revision = self
                 .order(unit_id)
                 .map_or(1, |order| order.revision().saturating_add(1));
-            let mut order = MovementOrder::new(
-                unit_id,
-                assignment.destination,
-                assignment.route.clone(),
-                self.clock.elapsed(),
-                revision,
-                UnitEntryCause::FrontlineDeployment,
-                MovementPlanSource::FormationRelocation { plan_id: id },
-            );
-            let arrived = assignment.origin == assignment.destination;
+            let arrived = retained.is_none() && assignment.origin == assignment.destination;
+            let mut order = if let Some(mut prior) = retained {
+                if prior.destination() == Some(assignment.destination) {
+                    prior.set_source(source);
+                } else {
+                    prior.append(
+                        assignment.destination,
+                        UnitEntryCause::FrontlineDeployment,
+                        source,
+                    );
+                }
+                prior
+            } else {
+                MovementOrder::new(
+                    unit_id,
+                    assignment.destination,
+                    assignment.route.clone(),
+                    self.clock.elapsed(),
+                    revision,
+                    UnitEntryCause::FrontlineDeployment,
+                    source,
+                )
+            };
             if arrived {
                 order.pop_front_waypoint();
                 order.set_active_route(None);
                 order.set_status(OrderStatus::Completed);
-                self.active_movement_order_ids.remove(&unit_id);
             } else {
-                self.active_movement_order_ids.insert(unit_id);
                 self.recovery_candidates.remove(&unit_id);
             }
             self.orders.insert(unit_id, order);
+            self.synchronize_movement_order_index(unit_id);
             self.relocations.owners.insert(unit_id, id);
             self.mark_assigned_front_line_pending(unit_id);
             participants.push(RelocationParticipant {
@@ -527,6 +596,7 @@ impl GameState {
             command,
             GameCommand::RepositionFormation { .. }
                 | GameCommand::MarchFormation { .. }
+                | GameCommand::AppendFormationMarch { .. }
                 | GameCommand::CancelFormationRelocation { .. }
         ) {
             return;
@@ -676,7 +746,11 @@ impl GameState {
         {
             return Status::Stalled(Reason::DestinationNoLongerFriendly);
         }
-        if unit.position() == participant.destination {
+        if unit.position() == participant.destination
+            && self
+                .order(unit_id)
+                .is_none_or(|order| !order.status().is_active())
+        {
             return Status::Arrived;
         }
         let Some(order) = self.order(unit_id).filter(|order| {

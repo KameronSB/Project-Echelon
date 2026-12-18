@@ -289,6 +289,10 @@ pub enum GameCommand {
     MarchFormation {
         review: Box<crate::FormationMarchReview>,
     },
+    /// Append a reviewed friendly march to the complete current formation roster.
+    AppendFormationMarch {
+        review: Box<crate::FormationMarchReview>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -980,6 +984,10 @@ impl MovementPlan {
     ) {
         self.waypoints
             .push_back(MovementWaypoint::with_entry_cause(destination, entry_cause));
+        self.source = source;
+        self.bump_revision();
+    }
+    pub(crate) fn set_source(&mut self, source: MovementPlanSource) {
         self.source = source;
         self.bump_revision();
     }

@@ -465,3 +465,193 @@ fn formation_march_respects_an_active_milan_containment_mission() {
     }
     assert_eq!(state, before);
 }
+
+#[test]
+fn shared_march_supports_brigades_regiments_and_hqless_organic_rosters() {
+    for (kind, counts) in [
+        (FormationKind::Brigade, &[2, 2][..]),
+        (FormationKind::Regiment, &[3][..]),
+    ] {
+        let mut state = fixture(kind, counts, false);
+        let review = state.preview_formation_march(request()).unwrap();
+        assert_eq!(review.preview.headquarters, Some(HQ));
+        assert!(review.excluded.is_empty());
+        let id = admit_march(&mut state, review);
+        state.advance_ticks(240);
+        assert_eq!(
+            state.relocation_plan(id).unwrap().status,
+            RelocationStatus::Completed
+        );
+    }
+
+    let mut state = fixture(FormationKind::Division, &[3, 3, 3], false);
+    let regiment = FormationId::new(20);
+    let request = RelocationRequest {
+        formation: regiment,
+        ..request()
+    };
+    let before = state.clone();
+    let review = state.preview_formation_march(request).unwrap();
+    assert_eq!(review.preview.headquarters, None);
+    assert_eq!(review.preview.participants.len(), 3);
+    assert!(review.excluded.is_empty());
+    assert!(
+        review
+            .preview
+            .participants
+            .iter()
+            .all(|p| p.role == UnitRole::Battalion
+                && p.formation == regiment
+                && p.destination.distance_to(request.hq_destination) <= 2)
+    );
+    let id = admit_march(&mut state, review);
+    assert_eq!(state.unit(HQ), before.unit(HQ));
+    assert_eq!(state.order(HQ), before.order(HQ));
+    assert_eq!(state.relocation_owner(HQ), None);
+    assert_eq!(state.oob, before.oob);
+    assert_eq!(state.units, before.units);
+
+    let metadata = SaveMetadata {
+        name: "Coordinate assembly".into(),
+        scenario: "original".into(),
+        map_fingerprint: map_fingerprint(state.map()),
+        content_fingerprint: "a".repeat(64),
+        player_faction: None,
+        objective_demo: None,
+    };
+    let snapshot = FrozenSimulation::capture(&state).unwrap();
+    let bytes = encode_save(&metadata, &snapshot).unwrap();
+    let (_, decoded) = decode_save(&bytes).unwrap();
+    let mut restored = decoded.restore(state.map().clone()).unwrap();
+    assert_eq!(state, restored);
+    state.advance_ticks(240);
+    restored.advance_ticks(240);
+    assert_eq!(state, restored);
+    assert_eq!(
+        state.relocation_plan(id).unwrap().status,
+        RelocationStatus::Completed
+    );
+}
+
+#[test]
+fn repeated_march_replaces_current_leases_and_rejects_invalid_replacement() {
+    let mut state = fixture(FormationKind::Division, &[3, 3, 3], false);
+    let review = state.preview_formation_march(request()).unwrap();
+    let id = admit_march(&mut state, review);
+    state.advance_ticks(3);
+    let next = RelocationRequest {
+        hq_destination: MicroHexCoord::new(3, -2),
+        ..request()
+    };
+    let review = state.preview_formation_march(next).unwrap();
+    assert!(review.excluded.is_empty());
+    let before = state.clone();
+    let mut forged = review.clone();
+    forged.preview.request.hq_destination = MicroHexCoord::new(99, 99);
+    assert!(matches!(
+        state.apply_command(&GameCommand::MarchFormation {
+            review: Box::new(forged),
+        }),
+        CommandResult::FormationRelocation(RelocationCommandResult::Rejected(_))
+    ));
+    assert_eq!(state, before);
+    let replacement = admit_march(&mut state, review);
+    assert_ne!(id, replacement);
+    assert!(
+        state
+            .relocations
+            .owners
+            .values()
+            .all(|&owner| owner == replacement)
+    );
+    assert!(
+        state
+            .relocation_plan(id)
+            .unwrap()
+            .participants
+            .iter()
+            .all(|p| p.status
+                == RelocationParticipantStatus::Released(RelocationReleaseReason::Superseded))
+    );
+    state.advance_ticks(240);
+    assert_eq!(
+        state.relocation_plan(replacement).unwrap().status,
+        RelocationStatus::Completed
+    );
+
+    let review = state.preview_formation_march(request()).unwrap();
+    assert!(review.excluded.is_empty());
+    let third = admit_march(&mut state, review);
+    assert_ne!(third, replacement);
+    assert_eq!(state.validate_movement_order_index(), Ok(()));
+}
+
+#[test]
+fn queued_march_retains_current_edges_and_survives_save_restore() {
+    let mut state = fixture(FormationKind::Division, &[3, 3, 3], false);
+    let review = state.preview_formation_march(request()).unwrap();
+    let old = admit_march(&mut state, review);
+    state.advance_ticks(3);
+    let next = RelocationRequest {
+        hq_destination: MicroHexCoord::new(2, -2),
+        ..request()
+    };
+    let review = state.preview_formation_march_append(next).unwrap();
+    assert!(review.excluded.is_empty());
+    let before = state.clone();
+    let CommandResult::FormationRelocation(RelocationCommandResult::Accepted { plan_id }) = state
+        .apply_command(&GameCommand::AppendFormationMarch {
+            review: Box::new(review),
+        })
+    else {
+        panic!("append rejected")
+    };
+    assert_ne!(old, plan_id);
+    let prior = before.order(HQ).unwrap();
+    let queued = state.order(HQ).unwrap();
+    assert_eq!(prior.active_route(), queued.active_route());
+    assert_eq!(queued.waypoint_count(), 2);
+    assert_eq!(queued.destination(), Some(next.hq_destination));
+    assert_eq!(state.relocation_owner(HQ), Some(plan_id));
+    assert_eq!(state.validate_movement_order_index(), Ok(()));
+
+    let metadata = SaveMetadata {
+        name: "Queued formation march".into(),
+        scenario: "original".into(),
+        map_fingerprint: map_fingerprint(state.map()),
+        content_fingerprint: "a".repeat(64),
+        player_faction: None,
+        objective_demo: None,
+    };
+    let bytes = encode_save(&metadata, &FrozenSimulation::capture(&state).unwrap()).unwrap();
+    let (_, decoded) = decode_save(&bytes).unwrap();
+    let mut restored = decoded.restore(state.map().clone()).unwrap();
+    assert_eq!(restored, state);
+    for _ in 0..300 {
+        assert_eq!(
+            state.advance_one_tick_detailed(),
+            restored.advance_one_tick_detailed()
+        );
+        assert_eq!(state, restored);
+        if state.relocation_plan(plan_id).unwrap().status == RelocationStatus::Completed {
+            break;
+        }
+    }
+    assert_eq!(
+        state.relocation_plan(plan_id).unwrap().status,
+        RelocationStatus::Completed
+    );
+    assert_eq!(state.unit(HQ).unwrap().position(), next.hq_destination);
+    assert_eq!(state.order(HQ).unwrap().waypoint_count(), 0);
+
+    state.apply_command(&GameCommand::ReplaceMovementPlan {
+        unit_id: UnitId::new(1),
+        destination: MicroHexCoord::new(-3, 0),
+    });
+    let before = state.clone();
+    assert_eq!(
+        state.preview_formation_march_append(request()),
+        Err(RelocationRejection::UnsafeAppend)
+    );
+    assert_eq!(state, before);
+}

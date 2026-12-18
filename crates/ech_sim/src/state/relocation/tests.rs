@@ -772,7 +772,7 @@ fn relocation_actual_brigade_and_ad_hoc_attachments_keep_real_cohorts_and_hqs() 
     }
     state.install_order_of_battle(definition).unwrap();
     let preview = state.preview_formation_relocation(request()).unwrap();
-    assert_eq!(preview.headquarters, division_hq);
+    assert_eq!(preview.headquarters, Some(division_hq));
     assert_eq!(preview.participants.len(), 6);
     assert_eq!(
         preview

@@ -1,6 +1,8 @@
 //! Reviewed march admission preserves existing duties and manual authority.
 use super::*;
 
+const MAX_MARCH_WAYPOINTS: usize = 16;
+
 impl GameState {
     /// Prepares a bounded assembly proposal and records why other members stay.
     /// The review reserves no routes, capacity, or command authority.
@@ -8,11 +10,23 @@ impl GameState {
         &self,
         request: RelocationRequest,
     ) -> Result<FormationMarchReview, RelocationRejection> {
-        if self.oob.formation(request.formation).is_some_and(|record| {
-            record.faction() == request.issuing_faction && record.kind() != FormationKind::Division
-        }) {
-            return Err(RelocationRejection::MarchRequiresDivision);
-        }
+        self.preview_march(request, false)
+    }
+
+    /// Review a queued march using the retained destination of each member.
+    /// Existing routes may be continued only for a complete, unmodified roster.
+    pub fn preview_formation_march_append(
+        &self,
+        request: RelocationRequest,
+    ) -> Result<FormationMarchReview, RelocationRejection> {
+        self.preview_march(request, true)
+    }
+
+    fn preview_march(
+        &self,
+        request: RelocationRequest,
+        append: bool,
+    ) -> Result<FormationMarchReview, RelocationRejection> {
         let (headquarters, membership) = self.relocation_membership(request)?;
         let march_country = if self.countries.explicit {
             self.command_formation_country(request.formation)
@@ -42,10 +56,10 @@ impl GameState {
             {
                 Some(RelocationExclusionReason::DifferentCountry)
             } else {
-                self.march_exclusion(unit_id, request.issuing_faction)
+                self.march_exclusion(unit_id, request.issuing_faction, request.formation)
             };
             if let Some(reason) = reason {
-                if unit_id == headquarters {
+                if Some(unit_id) == headquarters {
                     return Err(RelocationRejection::ProtectedHeadquarters { unit_id, reason });
                 }
                 excluded.push(RelocationExclusion {
@@ -67,7 +81,19 @@ impl GameState {
             return Err(RelocationRejection::NoMarchParticipants { excluded });
         }
 
-        let deployment = self.plan_formation_march_deployment(request, headquarters, &eligible)?;
+        let projected = if append {
+            if !excluded.is_empty() {
+                return Err(RelocationRejection::UnsafeAppend);
+            }
+            self.march_append_origins(request, &membership, &eligible)?
+        } else {
+            BTreeMap::new()
+        };
+        let deployment =
+            self.plan_formation_march_deployment(request, headquarters, &eligible, &projected)?;
+        if append && !deployment.excluded.is_empty() {
+            return Err(RelocationRejection::UnsafeAppend);
+        }
         excluded.extend(deployment.excluded);
         excluded.sort_by_key(|p| p.unit_id);
         if !deployment
@@ -93,12 +119,103 @@ impl GameState {
         })
     }
 
+    fn march_append_origins(
+        &self,
+        request: RelocationRequest,
+        membership: &[RelocationMember],
+        eligible: &BTreeMap<UnitId, FormationId>,
+    ) -> Result<BTreeMap<UnitId, MicroHexCoord>, RelocationRejection> {
+        let leased = eligible
+            .keys()
+            .filter(|&&id| self.relocation_owner(id).is_some())
+            .count();
+        if leased == 0 {
+            return Ok(BTreeMap::new());
+        }
+        let plan = self
+            .formation_relocation(request.formation)
+            .filter(|plan| {
+                plan.preview.membership == membership
+                    && matches!(
+                        plan.status,
+                        RelocationStatus::Moving | RelocationStatus::Completed
+                    )
+                    && plan.participants.len() == eligible.len()
+            })
+            .ok_or(RelocationRejection::UnsafeAppend)?;
+        if leased != eligible.len() {
+            return Err(RelocationRejection::UnsafeAppend);
+        }
+        let mut origins = BTreeMap::new();
+        for participant in &plan.participants {
+            let id = participant.unit_id;
+            let order = self
+                .order(id)
+                .filter(|order| {
+                    order.source() == MovementPlanSource::FormationRelocation { plan_id: plan.id }
+                })
+                .ok_or(RelocationRejection::UnsafeAppend)?;
+            if self.relocation_owner(id) != Some(plan.id)
+                || !eligible.contains_key(&id)
+                || !matches!(
+                    participant.status,
+                    RelocationParticipantStatus::Arrived | RelocationParticipantStatus::Moving
+                )
+                || order.waypoint_count() >= MAX_MARCH_WAYPOINTS
+                || self.control_at(participant.destination)
+                    != Some(TerritorialControl::Controlled(request.issuing_faction))
+            {
+                return Err(RelocationRejection::UnsafeAppend);
+            }
+            let valid_order = if participant.status == RelocationParticipantStatus::Arrived {
+                order.status() == OrderStatus::Completed
+                    && self
+                        .unit(id)
+                        .is_some_and(|unit| unit.position() == participant.destination)
+            } else {
+                matches!(order.status(), OrderStatus::Moving | OrderStatus::Waiting)
+                    && order.destination() == Some(participant.destination)
+                    && order.active_route().is_some_and(|leg| {
+                        leg.remaining_path().iter().all(|&cell| {
+                            self.control_at(cell)
+                                == Some(TerritorialControl::Controlled(request.issuing_faction))
+                        })
+                    })
+                    && order.waypoints().all(|waypoint| {
+                        waypoint.entry_cause() == UnitEntryCause::FrontlineDeployment
+                            && self.control_at(waypoint.coordinate())
+                                == Some(TerritorialControl::Controlled(request.issuing_faction))
+                    })
+            };
+            if !valid_order {
+                return Err(RelocationRejection::UnsafeAppend);
+            }
+            origins.insert(id, participant.destination);
+        }
+        Ok(origins)
+    }
+
     pub(in crate::state) fn admit_formation_march(
         &mut self,
         review: &FormationMarchReview,
     ) -> RelocationCommandResult {
+        self.admit_march(review, false)
+    }
+
+    pub(in crate::state) fn admit_formation_march_append(
+        &mut self,
+        review: &FormationMarchReview,
+    ) -> RelocationCommandResult {
+        self.admit_march(review, true)
+    }
+
+    fn admit_march(
+        &mut self,
+        review: &FormationMarchReview,
+        append: bool,
+    ) -> RelocationCommandResult {
         let preview = &review.preview;
-        let fresh = match self.preview_formation_march(preview.request) {
+        let fresh = match self.preview_march(preview.request, append) {
             Ok(value) => value,
             Err(reason) => return RelocationCommandResult::Rejected(reason),
         };
@@ -115,13 +232,14 @@ impl GameState {
         {
             return RelocationCommandResult::Rejected(RelocationRejection::PreviewChanged);
         }
-        self.install_formation_relocation(fresh.preview, &fresh.excluded)
+        self.install_formation_relocation(fresh.preview, &fresh.excluded, append)
     }
 
     fn march_exclusion(
         &self,
         unit_id: UnitId,
         faction: FactionId,
+        formation: FormationId,
     ) -> Option<RelocationExclusionReason> {
         use RelocationExclusionReason as Reason;
         let Some(unit) = self.unit(unit_id).filter(|unit| unit.faction() == faction) else {
@@ -136,13 +254,25 @@ impl GameState {
         {
             return Some(Reason::Unavailable);
         }
-        if self.relocation_owner(unit_id).is_some() {
+        let owned = self.relocation_owner(unit_id);
+        let replaceable = owned
+            .and_then(|id| self.relocation_plan(id))
+            .is_some_and(|plan| plan.preview.request.formation == formation);
+        if owned.is_some() && !replaceable {
             return Some(Reason::ExistingRelocation);
         }
         if self.encounter_commander_protects_unit(unit_id) {
             return Some(Reason::EncounterDuty);
         }
-        if self.defensive_manual(unit_id) {
+        if (self.defensive_manual(unit_id) && !replaceable)
+            || self.destination_intent(unit_id).is_some_and(|intent| {
+                intent.status().is_active()
+                    && matches!(
+                        intent.source(),
+                        DestinationIntentSource::Direct | DestinationIntentSource::GroupArea
+                    )
+            })
+        {
             return Some(Reason::ManualOrder);
         }
         if self.mission_owns_unit(unit_id) {
@@ -193,6 +323,7 @@ impl GameState {
                 | MovementPlanSource::ObjectiveHold { .. }
                 | MovementPlanSource::Fallback { .. } => Some(Reason::DefensiveDuty),
                 MovementPlanSource::OperationalReserve { .. } => Some(Reason::ReserveDuty),
+                MovementPlanSource::FormationRelocation { .. } if replaceable => None,
                 MovementPlanSource::FormationRelocation { .. } => Some(Reason::ExistingRelocation),
                 MovementPlanSource::FrontageMission { .. } => Some(Reason::FrontageMission),
                 // Rear automatic positioning follows the new player lease; an

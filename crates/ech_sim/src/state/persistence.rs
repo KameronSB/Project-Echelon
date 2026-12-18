@@ -507,6 +507,8 @@ impl GameState {
             .filter(|(_, o)| o.status().is_active())
             .map(|(&id, _)| id)
             .collect();
+        self.movement_reservations =
+            super::movement_reservations::MovementReservations::rebuild(&self.orders);
         self.active_destination_intent_ids = self
             .destination_intents
             .iter()
@@ -828,14 +830,26 @@ impl GameState {
                     plan.preview.request.formation,
                     plan.preview.request.issuing_faction,
                 )?;
-                let hq = self
-                    .units
-                    .get(&plan.preview.headquarters)
-                    .ok_or_else(|| invalid("relocation physical HQ is absent"))?;
-                if hq.role() != UnitRole::Headquarters
-                    || hq.faction() != plan.preview.request.issuing_faction
+                if let Some(headquarters) = plan.preview.headquarters {
+                    let hq = self
+                        .units
+                        .get(&headquarters)
+                        .ok_or_else(|| invalid("relocation physical HQ is absent"))?;
+                    if hq.role() != UnitRole::Headquarters
+                        || hq.faction() != plan.preview.request.issuing_faction
+                    {
+                        return Err(invalid("relocation physical HQ role/faction mismatch"));
+                    }
+                } else if self
+                    .oob
+                    .formation(plan.preview.request.formation)
+                    .is_none_or(|record| {
+                        record.kind() != FormationKind::Regiment || record.hq_unit().is_some()
+                    })
                 {
-                    return Err(invalid("relocation physical HQ role/faction mismatch"));
+                    return Err(invalid(
+                        "coordinate assembly must belong to an HQ-less Regiment",
+                    ));
                 }
             }
             for participant in &plan.participants {
@@ -1609,6 +1623,7 @@ impl GameState {
             occupancy_revision: self.occupancy_revision,
             orders: self.orders.clone(),
             active_movement_order_ids: Default::default(),
+            movement_reservations: Default::default(),
             destination_intents: self.destination_intents.clone(),
             active_destination_intent_ids: Default::default(),
             combats: self.combats.clone(),

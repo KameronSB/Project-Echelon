@@ -38,6 +38,7 @@ struct MarchCapture {
     expected: Option<FormationMarchReview>,
     plan: Option<RelocationPlanId>,
     trace: String,
+    direct_opening: Option<FormationId>,
 }
 
 pub(in crate::counter_ui_probe) fn install_march(app: &mut App, directory: PathBuf) {
@@ -53,6 +54,7 @@ pub(in crate::counter_ui_probe) fn install_march(app: &mut App, directory: PathB
         expected: None,
         plan: None,
         trace: "stage,tick,hq_q,hq_r,plan_status\n".into(),
+        direct_opening: None,
     })
     .insert_resource(bevy::winit::WinitSettings::continuous())
     .add_session_systems(First, prepare)
@@ -84,6 +86,27 @@ fn prepare(world: &mut World) {
     let directory = world.resource::<MarchCapture>().directory.clone();
     fs::create_dir_all(directory).expect("formation march capture directory");
     assert!(world.resource::<ClockControl>().is_paused());
+    if let Ok(opening) = std::env::var("ECH_FRONTAGE_REVIEW") {
+        use crate::overview::{Overview, ViewOverride};
+        let view = match opening.as_str() {
+            "march-direct" => ViewOverride::Auto,
+            "march-regiment" => ViewOverride::Macro,
+            "march-organic" => ViewOverride::Formations,
+            "march-brigade" => ViewOverride::Micro,
+            _ => panic!("choose a direct movement opening for this pointer route"),
+        };
+        let formation = world
+            .resource::<FormationSelection>()
+            .selected()
+            .expect("whole command");
+        world.resource_mut::<Overview>().view_override = view;
+        let mut capture = world.resource_mut::<MarchCapture>();
+        capture.direct_opening = Some(formation);
+        capture.step = 13;
+        resize(world, 1920., 1080., 1.);
+        choose_direct_destination(world, false);
+        return;
+    }
     let state = world.resource::<SimulationResource>().state();
     let headquarters = state
         .oob()
@@ -154,9 +177,9 @@ fn click_position(world: &mut World, step: u8) -> Option<Vec2> {
                 .find(|counter| counter.headquarters == headquarters)
                 .map(|counter| counter.rect.center())
         }
-        2 => button_point(world, ToolbarAction::Relocate),
+        2 | 16 => button_point(world, ToolbarAction::Relocate),
         3 => button_point(world, RelocationAction::Begin),
-        4 => {
+        4 | 13..=15 => {
             let destination = world
                 .resource::<MarchCapture>()
                 .expected
@@ -187,7 +210,7 @@ fn pointer(world: &mut World) {
         .delta = Vec2::ZERO;
     let press = phase == 5 || step == 1 && phase == 8;
     let release = phase == 6 || step == 1 && phase == 9;
-    let point = if frame >= 70 && matches!(step, 0..=4 | 6..=8 | 10 | 11) {
+    let point = if frame >= 70 && matches!(step, 0..=4 | 6..=8 | 10 | 11 | 13..=16) {
         if press {
             let point = click_position(world, step);
             assert!(
@@ -215,6 +238,11 @@ fn pointer(world: &mut World) {
             .set_cursor_position(point.map(|point| point * scale));
     }
     if point.is_some() && (press || release) {
+        if step == 14 {
+            world
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::ShiftLeft);
+        }
         let mut mouse = world.resource_mut::<ButtonInput<MouseButton>>();
         mouse.press(MouseButton::Left);
         if release {
@@ -230,7 +258,8 @@ fn pointer(world: &mut World) {
 }
 
 fn screenshot(world: &mut World, name: &str) {
-    let expected = if world.resource::<MarchCapture>().step < 5 {
+    let capture = world.resource::<MarchCapture>();
+    let expected = if capture.step < 5 || capture.direct_opening.is_some() {
         (1920, 1080)
     } else {
         (1280, 720)
@@ -282,6 +311,67 @@ fn assert_preview(world: &World) {
         capture.before.as_ref()
     );
     assert!(world.resource::<CommandQueue>().is_empty());
+}
+
+fn choose_direct_destination(world: &mut World, append: bool) {
+    let capture = world.resource::<MarchCapture>();
+    let formation = capture.direct_opening.unwrap_or(FORMATION);
+    let state = world.resource::<SimulationResource>().state();
+    let anchor = state
+        .oob()
+        .formation(formation)
+        .unwrap()
+        .hq_unit()
+        .or_else(|| {
+            state
+                .effective_operational_manoeuvre_battalion_ids(formation)
+                .first()
+                .copied()
+        })
+        .expect("physical focus member");
+    let origin = state.unit(anchor).unwrap().position();
+    let current = state
+        .formation_relocation(formation)
+        .map(|plan| plan.preview.request.hq_destination);
+    let mut candidates = state
+        .map()
+        .iter()
+        .filter(|tile| {
+            tile.is_traversable()
+                && (3..=5).contains(&origin.distance_to(tile.coordinate()))
+                && Some(tile.coordinate()) != current
+                && state.control_at(tile.coordinate())
+                    == Some(TerritorialControl::Controlled(FactionId::SideA))
+                && state.occupants_at(tile.coordinate()).is_empty()
+        })
+        .map(|tile| tile.coordinate())
+        .collect::<Vec<_>>();
+    candidates.sort_by_key(|cell| (origin.distance_to(*cell), *cell));
+    let review = candidates
+        .into_iter()
+        .take(64)
+        .find_map(|hq_destination| {
+            let request = RelocationRequest {
+                issuing_faction: FactionId::SideA,
+                formation,
+                hq_destination,
+                facing: crate::relocation::direct_facing(state, formation, hq_destination, append),
+            };
+            let review = if append {
+                state.preview_formation_march_append(request)
+            } else {
+                state.preview_formation_march(request)
+            }
+            .ok()?;
+            review.excluded.is_empty().then_some(review)
+        })
+        .expect("native direct route finds an intact assembly proposal");
+    let target = review.preview.request.hq_destination;
+    let before = state.clone();
+    let mut capture = world.resource_mut::<MarchCapture>();
+    capture.expected = Some(review);
+    capture.before = Some(before);
+    focus(world, target);
 }
 
 fn check_stage(world: &mut World, step: u8) {
@@ -378,6 +468,65 @@ fn check_stage(world: &mut World, step: u8) {
             assert!(state.units().eq(before.units()));
             screenshot(world, "07-cancelled-hold");
         }
+        12 => choose_direct_destination(world, false),
+        13..=15 => {
+            let state = world.resource::<SimulationResource>().state();
+            let formation = capture.direct_opening.unwrap_or(FORMATION);
+            let plan = state
+                .formation_relocation(formation)
+                .expect("direct pointer move admitted");
+            let expected = capture.expected.as_ref().unwrap();
+            let before = capture.before.as_ref().unwrap();
+            assert_eq!(plan.preview.request, expected.preview.request);
+            assert_eq!(state.clock(), before.clock());
+            assert!(state.units().eq(before.units()));
+            assert_eq!(
+                world.resource::<FormationSelection>().selected(),
+                Some(formation)
+            );
+            assert!(world.resource::<MapSelection>().units().is_empty());
+            assert!(!world.resource::<RelocationUi>().drafting);
+            assert_ne!(
+                Some(plan.id),
+                before
+                    .formation_relocation(formation)
+                    .map(|previous| previous.id)
+            );
+            assert!(
+                plan.preview
+                    .participants
+                    .iter()
+                    .all(|assignment| state.relocation_owner(assignment.unit_id) == Some(plan.id))
+            );
+            screenshot(
+                world,
+                match step {
+                    13 => "08-direct-left-click-admitted",
+                    14 => "09-shift-left-queued-march",
+                    _ => "10-repeat-direct-replacement",
+                },
+            );
+            if world.resource::<MarchCapture>().direct_opening.is_some() {
+                assert!(
+                    !world
+                        .resource::<crate::hud::HudLayout>()
+                        .visible(crate::hud::HudPanel::Relocation)
+                );
+                return;
+            }
+            if step < 15 {
+                choose_direct_destination(world, step == 13);
+            }
+        }
+        16 => {
+            assert!(
+                world
+                    .resource::<crate::hud::HudLayout>()
+                    .visible(crate::hud::HudPanel::Relocation)
+            );
+            assert!(world.resource::<RelocationUi>().tracked_plan.is_some());
+            screenshot(world, "11-direct-move-inspected");
+        }
         _ => {}
     }
     observation(world, &format!("step-{step}"));
@@ -416,7 +565,7 @@ fn advance(world: &mut World) {
     if phase == 22 {
         check_stage(world, step);
     }
-    if step == 12 && phase == 30 {
+    if (step == 17 || world.resource::<MarchCapture>().direct_opening.is_some()) && phase == 30 {
         let capture = world.resource::<MarchCapture>();
         fs::write(capture.directory.join("trace.csv"), &capture.trace).expect("native march trace");
         eprintln!(

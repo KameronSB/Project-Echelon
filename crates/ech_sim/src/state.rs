@@ -13,6 +13,7 @@ mod frontage_profile;
 mod frontline_objective;
 mod handoff;
 pub(crate) mod intelligence;
+mod movement_reservations;
 mod objective_hold;
 mod offensive_breakthrough;
 mod offensive_execution;
@@ -474,6 +475,7 @@ pub enum MovementOrderIndexInvariantError {
     MissingOrder(UnitId),
     TerminalOrderMarkedActive(UnitId),
     ActiveOrderMissingFromIndex(UnitId),
+    DestinationReservationIndexMismatch,
 }
 
 /// Failure of the focused active-destination-intent index consistency check.
@@ -633,6 +635,8 @@ pub struct GameState {
     orders: BTreeMap<UnitId, MovementOrder>,
     #[serde(skip)]
     active_movement_order_ids: BTreeSet<UnitId>,
+    #[serde(skip)]
+    movement_reservations: movement_reservations::MovementReservations,
     destination_intents: BTreeMap<UnitId, DestinationIntent>,
     #[serde(skip)]
     active_destination_intent_ids: BTreeSet<UnitId>,
@@ -823,6 +827,7 @@ impl GameState {
             occupancy_revision: 0,
             orders: BTreeMap::new(),
             active_movement_order_ids: BTreeSet::new(),
+            movement_reservations: Default::default(),
             destination_intents: BTreeMap::new(),
             active_destination_intent_ids: BTreeSet::new(),
             combats: BTreeMap::new(),
@@ -1541,19 +1546,36 @@ impl GameState {
                 );
             }
         }
+        if self.movement_reservations
+            != movement_reservations::MovementReservations::rebuild(&self.orders)
+        {
+            return Err(MovementOrderIndexInvariantError::DestinationReservationIndexMismatch);
+        }
         Ok(())
     }
 
     fn synchronize_movement_order_index(&mut self, unit_id: UnitId) {
-        if self
+        let active = self
             .orders
             .get(&unit_id)
-            .is_some_and(|order| order.status().is_active())
-        {
+            .filter(|order| order.status().is_active());
+        self.movement_reservations
+            .synchronize(unit_id, active.and_then(MovementOrder::destination));
+        if active.is_some() {
             self.active_movement_order_ids.insert(unit_id);
         } else {
             self.active_movement_order_ids.remove(&unit_id);
         }
+    }
+
+    /// Stable IDs of active movement plans with this final waypoint.
+    /// Callers exclude units already occupying the waypoint when measuring
+    /// incoming stack load, since their physical occupancy is counted separately.
+    pub fn inbound_movement_order_ids_at(
+        &self,
+        cell: MicroHexCoord,
+    ) -> impl Iterator<Item = UnitId> + '_ {
+        self.movement_reservations.ids_at(cell)
     }
 
     /// Returns the retained long-lived destination intent for `unit_id`.
@@ -2141,6 +2163,14 @@ impl GameState {
                     );
                 }
                 CommandResult::FormationRelocation(self.admit_formation_march(review))
+            }
+            GameCommand::AppendFormationMarch { review } => {
+                if self.countries.explicit && actor.is_none() {
+                    return CommandResult::HierarchyRejected(
+                        crate::CommandHierarchyRejection::CountryAuthorityRequired,
+                    );
+                }
+                CommandResult::FormationRelocation(self.admit_formation_march_append(review))
             }
             GameCommand::CancelFormationRelocation {
                 issuing_faction,
@@ -3888,7 +3918,7 @@ impl GameState {
         if let Some(plan) = self.orders.get_mut(&unit_id) {
             plan.clear();
         }
-        self.active_movement_order_ids.remove(&unit_id);
+        self.synchronize_movement_order_index(unit_id);
         self.refresh_recovery_candidate(unit_id);
         true
     }
@@ -3904,7 +3934,7 @@ impl GameState {
         if let Some(plan) = self.orders.get_mut(&unit_id) {
             plan.clear();
         }
-        self.active_movement_order_ids.remove(&unit_id);
+        self.synchronize_movement_order_index(unit_id);
         self.refresh_recovery_candidate(unit_id);
         true
     }
@@ -4557,7 +4587,7 @@ impl GameState {
                     },
                 ),
             );
-            self.active_movement_order_ids.insert(unit_id);
+            self.synchronize_movement_order_index(unit_id);
             self.recovery_candidates.remove(&unit_id);
             let reserved = reservations.entry(destination).or_default();
             *reserved = reserved.saturating_add(unit.stack_cost().value());
@@ -4665,7 +4695,7 @@ impl GameState {
         if let Some(plan) = self.orders.get_mut(&unit_id) {
             plan.clear();
         }
-        self.active_movement_order_ids.remove(&unit_id);
+        self.synchronize_movement_order_index(unit_id);
         self.refresh_recovery_candidate(unit_id);
         true
     }
@@ -5659,7 +5689,7 @@ impl GameState {
                 },
             ),
         );
-        self.active_movement_order_ids.insert(unit_id);
+        self.synchronize_movement_order_index(unit_id);
         self.recovery_candidates.remove(&unit_id);
     }
 
@@ -6361,7 +6391,7 @@ impl GameState {
                 plan_source,
             ),
         );
-        self.active_movement_order_ids.insert(unit_id);
+        self.synchronize_movement_order_index(unit_id);
         self.recovery_candidates.remove(&unit_id);
         self.mark_assigned_front_line_pending(unit_id);
     }
@@ -6898,7 +6928,7 @@ impl GameState {
                     source,
                 );
                 self.orders.insert(unit_id, order);
-                self.active_movement_order_ids.insert(unit_id);
+                self.synchronize_movement_order_index(unit_id);
                 self.recovery_candidates.remove(&unit_id);
                 self.mark_assigned_front_line_pending(unit_id);
                 CommandResult::MovementPlanReplaced {
@@ -7025,7 +7055,7 @@ impl GameState {
                         ),
                     );
                 }
-                self.active_movement_order_ids.insert(unit_id);
+                self.synchronize_movement_order_index(unit_id);
                 self.recovery_candidates.remove(&unit_id);
                 self.mark_assigned_front_line_pending(unit_id);
                 let plan = &self.orders[&unit_id];
@@ -7123,7 +7153,7 @@ impl GameState {
         } else {
             return CommandResult::NoMovementPlan(unit_id);
         };
-        self.active_movement_order_ids.remove(&unit_id);
+        self.synchronize_movement_order_index(unit_id);
         self.refresh_recovery_candidate(unit_id);
         // Clearing is an explicit hold. An associated frontline re-evaluates
         // that unit at the next deterministic tick boundary rather than
@@ -8369,7 +8399,7 @@ impl GameState {
                     if let Some(order) = self.orders.get_mut(&unit_id) {
                         order.set_status(OrderStatus::Completed);
                     }
-                    self.active_movement_order_ids.remove(&unit_id);
+                    self.synchronize_movement_order_index(unit_id);
                     return true;
                 }
             },
@@ -8419,7 +8449,7 @@ impl GameState {
                 if let Some(order) = self.orders.get_mut(&unit_id) {
                     order.clear();
                 }
-                self.active_movement_order_ids.remove(&unit_id);
+                self.synchronize_movement_order_index(unit_id);
                 self.refresh_recovery_candidate(unit_id);
                 let formation_id = match source {
                     MovementPlanSource::HeadquartersPositioning { formation_id, .. } => {
@@ -8439,7 +8469,7 @@ impl GameState {
                 if let Some(order) = self.orders.get_mut(&unit_id) {
                     order.clear();
                 }
-                self.active_movement_order_ids.remove(&unit_id);
+                self.synchronize_movement_order_index(unit_id);
                 self.mark_assigned_front_line_occupancy_pending(unit_id);
                 return true;
             }
@@ -8518,7 +8548,7 @@ impl GameState {
                 order.set_block_reason(None);
                 order.set_status(OrderStatus::Completed);
             }
-            self.active_movement_order_ids.remove(&unit_id);
+            self.synchronize_movement_order_index(unit_id);
             if !matches!(source, MovementPlanSource::FrontLine { .. }) {
                 self.mark_assigned_front_line_pending(unit_id);
             }
@@ -9962,6 +9992,109 @@ mod order_tests {
             state.order(UnitId::new(10)).unwrap().status(),
             OrderStatus::Completed
         );
+        assert_eq!(state.validate_movement_order_index(), Ok(()));
+    }
+
+    #[test]
+    fn destination_reservations_follow_live_queued_orders_and_restart() {
+        let mut state = GameState::new(map((-4..=4).map(|q| tile(MicroHexCoord::new(q, 0)))));
+        let shared = MicroHexCoord::new(0, 0);
+        let appended = MicroHexCoord::new(2, 0);
+        let replacement = MicroHexCoord::new(-1, 0);
+        let earlier = UnitId::new(10);
+        let later = UnitId::new(20);
+        state
+            .insert_unit(side_a_unit(20, MicroHexCoord::new(-3, 0)))
+            .unwrap();
+        state
+            .insert_unit(side_a_unit(10, MicroHexCoord::new(-4, 0)))
+            .unwrap();
+        issue_accept(&mut state, 20, shared);
+        issue_accept(&mut state, 10, shared);
+        assert_eq!(
+            state
+                .inbound_movement_order_ids_at(shared)
+                .collect::<Vec<_>>(),
+            [earlier, later]
+        );
+        assert!(matches!(
+            state.apply_command(&GameCommand::AppendMovementWaypoint {
+                unit_id: later,
+                destination: appended,
+            }),
+            CommandResult::MovementWaypointAppended { .. }
+        ));
+        assert_eq!(
+            state
+                .inbound_movement_order_ids_at(shared)
+                .collect::<Vec<_>>(),
+            [earlier]
+        );
+        assert_eq!(
+            state
+                .inbound_movement_order_ids_at(appended)
+                .collect::<Vec<_>>(),
+            [later]
+        );
+
+        let before = state.clone();
+        let rejected = state.apply_command(&GameCommand::ReplaceMovementPlan {
+            unit_id: later,
+            destination: MicroHexCoord::new(100, 0),
+        });
+        assert!(!matches!(
+            rejected,
+            CommandResult::MovementPlanReplaced { .. }
+        ));
+        assert_eq!(state, before);
+        issue_accept(&mut state, 10, replacement);
+        assert_eq!(state.inbound_movement_order_ids_at(shared).count(), 0);
+        assert_eq!(
+            state
+                .inbound_movement_order_ids_at(replacement)
+                .collect::<Vec<_>>(),
+            [earlier]
+        );
+        state.advance_ticks(2);
+        let frozen = crate::FrozenSimulation::capture(&state).unwrap();
+        let mut restored = frozen.restore(state.map().clone()).unwrap();
+        assert_eq!(restored, state);
+        for _ in 0..100 {
+            assert_eq!(restored.validate_movement_order_index(), Ok(()));
+            assert_eq!(state.validate_movement_order_index(), Ok(()));
+            restored.advance_one_tick();
+            state.advance_one_tick();
+            assert_eq!(state, restored);
+        }
+        assert_eq!(state.active_movement_order_ids().count(), 0);
+        assert_eq!(state.inbound_movement_order_ids_at(appended).count(), 0);
+        assert_eq!(state.inbound_movement_order_ids_at(replacement).count(), 0);
+        assert_eq!(state.orders().count(), 2);
+
+        issue_accept(&mut state, 20, shared);
+        state.clear_order_for_engagement(later);
+        assert_eq!(state.inbound_movement_order_ids_at(shared).count(), 0);
+        issue_accept(&mut state, 20, shared);
+        state.defeat_unit(later);
+        assert_eq!(state.inbound_movement_order_ids_at(shared).count(), 0);
+        assert_eq!(state.validate_movement_order_index(), Ok(()));
+    }
+
+    #[test]
+    fn destination_reservation_validator_detects_drift() {
+        let mut state = GameState::new(line_map(1));
+        state
+            .insert_unit(side_a_unit(1, MicroHexCoord::new(0, 0)))
+            .unwrap();
+        let unit = UnitId::new(1);
+        let destination = MicroHexCoord::new(1, 0);
+        issue_accept(&mut state, 1, destination);
+        state.movement_reservations.synchronize(unit, None);
+        assert_eq!(
+            state.validate_movement_order_index(),
+            Err(MovementOrderIndexInvariantError::DestinationReservationIndexMismatch)
+        );
+        state.synchronize_movement_order_index(unit);
         assert_eq!(state.validate_movement_order_index(), Ok(()));
     }
 

@@ -21,6 +21,7 @@ impl AssemblyLayout {
         state: &GameState,
         request: RelocationRequest,
         groups: BTreeSet<FormationId>,
+        physical_anchor: bool,
     ) -> Result<Self, RelocationRejection> {
         if groups.len() > RELOCATION_MAX_GROUPS {
             return Err(RelocationRejection::GroupLimit);
@@ -36,7 +37,7 @@ impl AssemblyLayout {
                 (_, 0) => 1,
                 _ => -1,
             };
-            let forward = 3 + i32::try_from(row).unwrap_or(0) * 3;
+            let forward = if physical_anchor { 3 } else { 0 } + i32::try_from(row).unwrap_or(0) * 3;
             centres.insert(
                 group,
                 relocation_offset(request.hq_destination, request.facing, forward, lateral)?,
@@ -104,6 +105,7 @@ struct AssemblyPlanner<'a> {
     closed: BTreeSet<MicroHexCoord>,
     inbound: BTreeMap<MicroHexCoord, u16>,
     candidates: usize,
+    append: bool,
     routing_work: FormationMarchRoutingWork,
 }
 
@@ -113,6 +115,7 @@ impl<'a> AssemblyPlanner<'a> {
         layout: AssemblyLayout,
         units: impl Iterator<Item = &'a Unit>,
         anchor: MicroHexCoord,
+        append: bool,
     ) -> Self {
         let mut classes: Vec<ApproachClass<'a>> = Vec::new();
         for unit in units {
@@ -149,16 +152,22 @@ impl<'a> AssemblyPlanner<'a> {
             class.approach = Some(approach);
         }
         let mut inbound = BTreeMap::<MicroHexCoord, u16>::new();
-        for id in &state.active_movement_order_ids {
-            routing_work.inbound_orders_examined += 1;
-            if let Some((unit, cell)) = state
-                .unit(*id)
-                .zip(state.order(*id).and_then(MovementOrder::destination))
-                && cell != unit.position()
-                && (cell == anchor || layout.cells.contains(&cell))
-            {
-                let load = inbound.entry(cell).or_default();
-                *load = load.saturating_add(unit.stack_cost().value());
+        // Only destinations in the local assembly can consume its slots.
+        let reservation_cells = layout
+            .cells
+            .iter()
+            .copied()
+            .chain([anchor])
+            .collect::<BTreeSet<_>>();
+        for cell in reservation_cells {
+            for id in state.inbound_movement_order_ids_at(cell) {
+                routing_work.inbound_orders_examined += 1;
+                if let Some(unit) = state.unit(id)
+                    && cell != unit.position()
+                {
+                    let load = inbound.entry(cell).or_default();
+                    *load = load.saturating_add(unit.stack_cost().value());
+                }
             }
         }
         Self {
@@ -171,6 +180,7 @@ impl<'a> AssemblyPlanner<'a> {
             closed: BTreeSet::new(),
             inbound,
             candidates: 0,
+            append,
             routing_work,
         }
     }
@@ -191,7 +201,11 @@ impl<'a> AssemblyPlanner<'a> {
             .order(unit.id())
             .filter(|order| order.status().is_active())
             .and_then(MovementOrder::destination)
-            .filter(|&cell| cell != unit.position())
+            .filter(|&cell| {
+                self.state
+                    .unit(unit.id())
+                    .is_some_and(|actual| cell != actual.position())
+            })
     }
 
     fn projected_load(&self, unit: &Unit, cell: MicroHexCoord) -> u16 {
@@ -202,7 +216,15 @@ impl<'a> AssemblyPlanner<'a> {
         } else {
             inbound
         };
-        let added = if cell == unit.position() { 0 } else { cost };
+        let added = if self
+            .state
+            .unit(unit.id())
+            .is_some_and(|actual| cell == actual.position())
+        {
+            0
+        } else {
+            cost
+        };
         self.state
             .stack_load(cell)
             .value()
@@ -236,7 +258,8 @@ impl<'a> AssemblyPlanner<'a> {
         {
             self.local_routes.clear();
         }
-        if let Some(previous) = self.order_destination(unit)
+        if !self.append
+            && let Some(previous) = self.order_destination(unit)
             && let Some(load) = self.inbound.get_mut(&previous)
         {
             *load = load.saturating_sub(unit.stack_cost().value());
@@ -389,39 +412,60 @@ impl GameState {
     pub(super) fn plan_formation_march_deployment(
         &self,
         request: RelocationRequest,
-        headquarters: UnitId,
+        headquarters: Option<UnitId>,
         eligible: &BTreeMap<UnitId, FormationId>,
+        projected: &BTreeMap<UnitId, MicroHexCoord>,
     ) -> Result<MarchDeployment, RelocationRejection> {
         let groups = eligible
             .iter()
-            .filter_map(|(&id, &group)| (id != headquarters).then_some(group))
+            .filter_map(|(&id, &group)| (Some(id) != headquarters).then_some(group))
             .collect();
-        let layout = AssemblyLayout::new(self, request, groups)?;
+        let layout = AssemblyLayout::new(self, request, groups, headquarters.is_some())?;
         if !layout.cells.contains(&request.hq_destination)
+            || headquarters.is_some_and(|id| {
+                self.blocking_occupant_for(id, request.hq_destination)
+                    .is_some()
+            })
             || self
-                .blocking_occupant_for(headquarters, request.hq_destination)
-                .is_some()
+                .remaining_capacity(request.hq_destination, request.issuing_faction)
+                .is_none()
         {
             return Err(RelocationRejection::InvalidHeadquartersDestination);
         }
+        let units = eligible
+            .keys()
+            .filter_map(|&id| self.unit(id))
+            .map(|unit| {
+                let mut unit = unit.clone();
+                if let Some(&origin) = projected.get(&unit.id()) {
+                    unit.set_position(origin);
+                }
+                unit
+            })
+            .collect::<Vec<_>>();
         let mut planner = AssemblyPlanner::new(
             self,
             layout,
-            eligible.keys().filter_map(|&id| self.unit(id)),
+            units.iter(),
             request.hq_destination,
+            !projected.is_empty(),
         );
-        let roster = std::iter::once((headquarters, request.formation)).chain(
-            eligible
-                .iter()
-                .filter_map(|(&id, &group)| (id != headquarters).then_some((id, group))),
-        );
+        let roster = headquarters
+            .into_iter()
+            .map(|id| (id, request.formation))
+            .chain(
+                eligible
+                    .iter()
+                    .filter_map(|(&id, &group)| (Some(id) != headquarters).then_some((id, group))),
+            );
         let mut participants = Vec::new();
         let mut excluded = Vec::new();
         for (id, group) in roster {
-            let unit = self
-                .unit(id)
+            let unit = units
+                .iter()
+                .find(|unit| unit.id() == id)
                 .ok_or(RelocationRejection::IneligibleParticipant(id))?;
-            let (preferred, source_cells): (_, &[_]) = if id == headquarters {
+            let (preferred, source_cells): (_, &[_]) = if Some(id) == headquarters {
                 (
                     request.hq_destination,
                     std::slice::from_ref(&request.hq_destination),
@@ -452,12 +496,12 @@ impl GameState {
                     planner.layout.cells.contains(&cell) && planner.legal_destination(unit, cell)
                 })
                 .collect();
-            if id == headquarters && candidates.is_empty() {
+            if Some(id) == headquarters && candidates.is_empty() {
                 return Err(RelocationRejection::InvalidHeadquartersDestination);
             }
             let route = match planner.route(unit, preferred, &candidates) {
                 Ok(route) => route,
-                Err(reason) if id == headquarters => {
+                Err(reason) if Some(id) == headquarters => {
                     let work = planner.work();
                     return Err(match reason {
                         RelocationExclusionReason::SearchBudgetExhausted => {
@@ -500,7 +544,7 @@ impl GameState {
                 centre,
                 destinations: participants
                     .iter()
-                    .filter(|p| p.formation == formation && p.unit_id != headquarters)
+                    .filter(|p| p.formation == formation && Some(p.unit_id) != headquarters)
                     .map(|p| p.destination)
                     .collect(),
             })

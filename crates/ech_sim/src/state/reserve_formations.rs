@@ -10,12 +10,10 @@ impl GameState {
         self.occupants_at(cell)
             .iter()
             .copied()
-            .chain(self.active_movement_order_ids.iter().copied().filter(|id| {
-                self.unit(*id).is_some_and(|u| u.position() != cell)
-                    && self
-                        .order(*id)
-                        .is_some_and(|o| o.destination() == Some(cell))
-            }))
+            .chain(
+                self.inbound_movement_order_ids_at(cell)
+                    .filter(|id| self.unit(*id).is_some_and(|u| u.position() != cell)),
+            )
             .filter(|id| *id != unit)
             .filter_map(|id| self.unit(id))
             .map(|u| u.stack_cost().value())
@@ -938,7 +936,7 @@ impl GameState {
                             MovementPlanSource::OperationalReserve { formation: id },
                         ),
                     );
-                    self.active_movement_order_ids.insert(unit);
+                    self.synchronize_movement_order_index(unit);
                     self.recovery_candidates.remove(&unit);
                     r.destinations.insert(unit, target);
                     break;

@@ -139,7 +139,7 @@ pub(super) fn draw_routes(mesh: &mut MeshData, state: &GameState, review: &Forma
     for assignment in &review.preview.participants {
         for edge in assignment.route.path().windows(2) {
             let endpoints = (edge[0].min(edge[1]), edge[0].max(edge[1]));
-            let headquarters = assignment.unit_id == review.preview.headquarters;
+            let headquarters = Some(assignment.unit_id) == review.preview.headquarters;
             edges
                 .entry(endpoints)
                 .and_modify(|hq| *hq |= headquarters)
