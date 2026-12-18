@@ -222,7 +222,7 @@ fn pending(world: &mut World, step: u8, division: FormationId, side: FactionId) 
             assert_selection(world, &[division]);
             click_label(world, "Organise");
         }
-        67 => return review(world, "Detach to independence", "31-relocating-division"),
+        67 => return review(world, "Unassign", "31-relocating-division"),
         68 => return confirm(world, "32-deferred-review"),
         69 => {
             verify_request(world, division, waiting);
@@ -373,7 +373,7 @@ pub(super) fn advance(world: &mut World, step: u8) -> bool {
                 click_label(world, "Organise");
             }
         }
-        60 => return review(world, "Detach to independence", "26-battalion-controls"),
+        60 => return review(world, "Unassign", "26-battalion-controls"),
         61 => return confirm(world, "27-battalion-review"),
         62 => {
             assert_battalion(world, army, true);

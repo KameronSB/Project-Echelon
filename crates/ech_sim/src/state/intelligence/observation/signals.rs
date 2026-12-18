@@ -265,7 +265,19 @@ impl GameState {
                     }
                 }
             }
-            for id in r.preview.formations.iter().copied().chain(destination) {
+            let allocation = r
+                .preview
+                .formations
+                .iter()
+                .filter_map(|&id| r.preview.destination_for(id));
+            for id in r
+                .preview
+                .formations
+                .iter()
+                .copied()
+                .chain(destination)
+                .chain(allocation)
+            {
                 let mut cursor = Some(id);
                 while let Some(id) = cursor {
                     affected.insert(id);

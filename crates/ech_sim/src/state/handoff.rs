@@ -5,11 +5,9 @@ use super::*;
 use crate::handoff::{
     HandoffAction as Action, HandoffRejection as Reject, HandoffResult as Outcome, *,
 };
-use crate::{
-    CommandAssignmentResult, CountryId, OffensiveExecutionPhase as Phase,
-    OffensiveParticipantStatus,
-};
+use crate::{CountryId, OffensiveExecutionPhase as Phase, OffensiveParticipantStatus};
 
+mod rapid;
 mod review;
 #[cfg(test)]
 mod tests;
@@ -193,15 +191,13 @@ impl GameState {
             .map_err(|reason| Reject::Geometry(reason.into()))?;
         }
         if !matches!(p.action, Action::Join(_) | Action::Withdraw(_)) {
-            let target = candidate.handoff_target(p.action, &p.formations)?;
-            if !matches!(
-                candidate.publish_transfer(p.formations.clone(), target),
-                CommandAssignmentResult::Transferred { .. }
-            ) {
-                return Err(Reject::Geometry(
+            let targets = candidate.handoff_targets(p.action, &p.formations)?;
+            let edges: Vec<_> = p.formations.iter().copied().zip(targets).collect();
+            candidate.publish_transfer_edges(&edges).map_err(|_| {
+                Reject::Geometry(
                     "The resulting hierarchy is invalid. Review assignments and available capacity.".into(),
-                ));
-            }
+                )
+            })?;
         }
         candidate.handoffs.generation = candidate.handoffs.generation.saturating_add(1);
         *self = candidate;
@@ -237,6 +233,10 @@ impl GameState {
                 || !p.formations.iter().copied().all(same_faction)
                 || !p.parents.iter().flatten().copied().all(same_faction)
                 || matches!(p.action,Action::ReportTo(target) if !same_faction(target))
+                || matches!(p.action, Action::ReportToArmy { army, destinations }
+                    if !same_faction(army)
+                        || !destinations.iter().take(p.formations.len()).copied().all(same_faction)
+                        || destinations.iter().skip(p.formations.len()).any(|&id| id != army))
                 || p.members
                     .iter()
                     .any(|&unit| self.unit_country(unit) != Some(p.country))

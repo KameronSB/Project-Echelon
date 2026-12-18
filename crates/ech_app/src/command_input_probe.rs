@@ -219,6 +219,7 @@ fn initialize(world: &mut World) {
         .force_micro();
     world.resource_mut::<MicroCounterDiagnostics>().enabled = true;
     for mut window in world.query::<&mut Window>().iter_mut(world) {
+        window.resolution.set_scale_factor_override(Some(1.));
         window.resolution.set(1920., 1080.);
     }
     world
@@ -292,10 +293,15 @@ pub(crate) fn focus_unit(world: &mut World, id: UnitId) {
 }
 
 fn button_point(world: &mut World, action: ToolbarAction) -> Option<Vec2> {
-    let label = hierarchy_button_label(action);
-    // Negative admission cases still press a visible disabled control. Geometry
-    // must be complete in both cases; enabled state remains canonical UI policy.
-    let entity = crate::hud_probe::rendered_button_geometry(world, label)?;
+    // The shelf has the same captions. Resolve the actual toolbar control,
+    // including visible disabled controls for negative admission tests.
+    let entity = world
+        .query::<(Entity, &ToolbarAction)>()
+        .iter(world)
+        .find_map(|(entity, candidate)| (*candidate == action).then_some(entity))?;
+    if !crate::hud_probe::rendered_geometry(world, entity) {
+        return None;
+    }
     let scale =
         world.query::<&Window>().single(world).ok()?.scale_factor() * world.resource::<UiScale>().0;
     Some(world.get::<UiGlobalTransform>(entity)?.affine().translation / scale)
@@ -507,7 +513,7 @@ fn framework_input(world: &mut World) {
                     }
                     Gesture::Button(action) => button_point(world, action),
                 }
-                .expect("visible target has an exposed production hit point"),
+                .unwrap_or_else(|| panic!("No exposed hit point for {gesture:?} in {group:?}")),
             ),
             37 => access_point(world, AccessAction::Close),
             _ => None,
@@ -522,6 +528,11 @@ fn framework_input(world: &mut World) {
     let active = point.is_some() && segment.is_some();
     let scale = world.resource::<UiScale>().0;
     for mut window in world.query::<&mut Window>().iter_mut(world) {
+        // Match the other native input probes when the runner starts in the background.
+        if active && !window.focused {
+            eprintln!("Project Echelon stack probe supplies focus for the pointer gesture");
+            window.bypass_change_detection().focused = true;
+        }
         window
             .bypass_change_detection()
             .set_cursor_position(point.map(|p| p * scale));
@@ -827,7 +838,7 @@ fn verify(world: &mut World) {
                 world
                     .resource::<crate::selection::ContextualOrderFeedback>()
                     .message()
-                    .contains("Ctrl-right hierarchy is unavailable")
+                    .contains("Select whole formations")
             );
         }
         _ => assert_eq!(
@@ -1314,6 +1325,25 @@ fn route(world: &mut World) {
         {
             text.0 = label.clone();
         }
+    }
+    // Opening Inspect can resize the map. The camera stamp correctly closes
+    // the transient stack list, so reopen it using the settled marker.
+    if phase == 25
+        && let Some(Gesture::Unit(id, _)) = gesture(world.resource::<Probe>())
+        && unit_group(world, id).is_some()
+        && world
+            .resource::<crate::counter_access::CounterAccess>()
+            .open
+            .is_none()
+    {
+        let mut probe = world.resource_mut::<Probe>();
+        probe.toolbar_attempts += 1;
+        assert!(
+            probe.toolbar_attempts <= 2,
+            "stack remains unavailable for {id:?}"
+        );
+        probe.phase = 10;
+        return;
     }
     if phase == 30 && world.resource::<Probe>().last_click.elapsed().as_secs_f32() < 0.7 {
         return;

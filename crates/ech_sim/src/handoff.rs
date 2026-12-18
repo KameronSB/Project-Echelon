@@ -12,6 +12,12 @@ pub enum HandoffAction {
     Organic,
     Join(FrontLineOrderId),
     Withdraw(FrontLineOrderId),
+    /// Exact destinations for the sorted selection. Unused slots equal `army`.
+    /// Storing the allocation in the action pins it through review and retries.
+    ReportToArmy {
+        army: FormationId,
+        destinations: [FormationId; MAX_SELECTED],
+    },
 }
 
 /// Counts physical battalions. A controller can also hold frontage.
@@ -128,12 +134,30 @@ pub struct HandoffPreview {
     pub(crate) parents: Vec<Option<FormationId>>,
 }
 impl HandoffPreview {
+    /// The reviewed operational superior for this selected root, if explicit.
+    pub fn destination_for(&self, formation: FormationId) -> Option<FormationId> {
+        let index = self.formations.binary_search(&formation).ok()?;
+        match self.action {
+            HandoffAction::ReportTo(target) => Some(target),
+            HandoffAction::ReportToArmy { destinations, .. } => destinations.get(index).copied(),
+            _ => None,
+        }
+    }
+
     pub fn command(&self) -> GameCommand {
         GameCommand::Reorganise {
             issuing_faction: self.faction,
             preview: Box::new(self.clone()),
         }
     }
+}
+
+/// Rapid assignment uses ordinary national handoff admission. The flag determines
+/// whether the client must show the consequential review before submission.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RapidAssignmentPreview {
+    pub command: GameCommand,
+    pub requires_review: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

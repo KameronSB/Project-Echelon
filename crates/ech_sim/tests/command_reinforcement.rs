@@ -1303,3 +1303,94 @@ fn sustainability_live_army() {
     assert!(peak > 2400 && combat_ticks > 0 && game.country_personnel_losses(country) > 0);
     assert_eq!(game.pending_handoffs().count(), 0);
 }
+
+#[test]
+#[ignore = "requires checked-in Northern Italy V3 package"]
+fn free_play_v3_rapid_assignment_both_countries_preserves_accepted_operations() {
+    let (initial, rivers) = load_free_play_v3();
+    let (mut state, country_a, army_a, corps_a, division_a, _) = army_with_orders(initial);
+    let country_b = state.unique_country_for_faction(FactionId::SideB).unwrap();
+    let mut roots = state
+        .independent_commands(country_b)
+        .iter()
+        .map(|row| row.formation)
+        .collect::<Vec<_>>();
+    let division_b = roots.remove(
+        roots
+            .iter()
+            .position(|&id| state.oob().formation(id).unwrap().kind() == FormationKind::Division)
+            .unwrap(),
+    );
+    let CommandResult::ArmyFormation(ArmyFormationResult::Created {
+        army: army_b,
+        corps: corps_b,
+        ..
+    }) = state
+        .apply_country_command(
+            country_b,
+            &GameCommand::FormArmy {
+                issuing_faction: FactionId::SideB,
+                subordinate_formations: roots,
+            },
+        )
+        .unwrap()
+    else {
+        panic!("form B Army")
+    };
+    let before = state.clone();
+    for (country, army, corps, division) in [
+        (country_a, army_a, corps_a, division_a),
+        (country_b, army_b, corps_b, division_b),
+    ] {
+        let rapid = state
+            .preview_rapid_assignment(country, &[division], Some(army))
+            .unwrap();
+        assert!(!rapid.requires_review);
+        let GameCommand::Reorganise { preview, .. } = &rapid.command else {
+            panic!("handoff")
+        };
+        let destination = preview.destination_for(division).unwrap();
+        assert!(corps.contains(&destination));
+        assert!(matches!(
+            state
+                .apply_country_command(country, &rapid.command)
+                .unwrap(),
+            CommandResult::Handoff(HandoffResult::Completed(_))
+        ));
+        assert_eq!(
+            state
+                .oob()
+                .effective_parent(division, state.clock().elapsed())
+                .unwrap()
+                .id(),
+            destination
+        );
+        assert_eq!(
+            state.operation_participation(division),
+            HandoffDuties::default()
+        );
+        assert!(state.offensive_plans().eq(before.offensive_plans()));
+        let detach = state
+            .preview_rapid_assignment(country, &[division], Some(destination))
+            .unwrap();
+        assert!(!detach.requires_review);
+        assert!(matches!(
+            state
+                .apply_country_command(country, &detach.command)
+                .unwrap(),
+            CommandResult::Handoff(HandoffResult::Completed(_))
+        ));
+        assert!(
+            state
+                .oob()
+                .effective_parent(division, state.clock().elapsed())
+                .is_none()
+        );
+        assert!(state.offensive_plans().eq(before.offensive_plans()));
+    }
+    assert!(state.units().eq(before.units()));
+    assert_eq!(state.personnel_state(), before.personnel_state());
+    assert_eq!(state.supply_state(), before.supply_state());
+    state.validate_combat_indexes().unwrap();
+    assert_continuation(state, &rivers);
+}

@@ -48,6 +48,12 @@ pub(in crate::personnel_ui) fn handoff_text(
             HandoffAction::Independent => "Independent",
             HandoffAction::Organic => home,
             HandoffAction::ReportTo(target) => name(state, target),
+            HandoffAction::ReportToArmy { .. } => name(
+                state,
+                preview
+                    .destination_for(id)
+                    .ok_or("Missing Corps allocation.")?,
+            ),
             HandoffAction::Join(_) | HandoffAction::Withdraw(_) => old,
         };
         let change = if old == to {
@@ -90,6 +96,9 @@ pub(in crate::personnel_ui) fn handoff_text(
                 scope.push('\n');
                 scope.push_str(&reinforcement::membership(state,target,&preview.formations));
             }
+            if matches!(other, HandoffAction::ReportToArmy { .. }) {
+                scope.push_str("\nCorps allocation balances current Battalion strength. No new HQs.");
+            }
             let mut summary = if duties.is_empty() { String::new() } else { String::from("Release the listed duties. ") };
             if other==HandoffAction::Independent {
                 summary.push_str("Operate independently.");
@@ -97,7 +106,7 @@ pub(in crate::personnel_ui) fn handoff_text(
                     summary.push_str(" Use Return to organic command to rejoin.");
                 }
             }else{
-                summary.push_str("Join the receiving command's operation separately.");
+                summary.push_str("Membership only. Use Join frontline separately to deploy.");
             }
             summary
         }

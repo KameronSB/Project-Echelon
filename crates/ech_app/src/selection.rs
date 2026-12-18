@@ -2466,9 +2466,6 @@ fn queue_movement_commands(
                 )
             });
         if hierarchy_gesture {
-            if !blocked || ui_scale.over_counter() {
-                feedback.set("Ctrl-right hierarchy is unavailable. Use Create Corps or Form Army.");
-            }
             return;
         }
         if !blocked && let Some(destination) = selection.hovered {
@@ -4961,7 +4958,7 @@ mod tests {
                 app.world()
                     .resource::<ContextualOrderFeedback>()
                     .message()
-                    .contains("Use Create Corps or Form Army")
+                    .is_empty()
             );
             assert_eq!(app.world().resource::<MapSelection>().units(), &ids);
             assert_eq!(

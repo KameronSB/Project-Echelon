@@ -1,0 +1,200 @@
+//! Fast reporting changes use the same country command and paged handoff review as Organise.
+use super::*;
+use crate::{
+    hierarchy_input::gesture,
+    selection::{CameraGestureMotion, CounterOverlapState, selection_cancel_key},
+    toolbar::ActiveMapTool,
+    units::micro_stacks::MicroCounterHover,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Destination {
+    Portrait(gesture::Target),
+    Headquarters(UnitId, FormationId),
+}
+
+struct Press {
+    stamp: gesture::Stamp,
+    point: Vec2,
+    target: Destination,
+}
+
+#[derive(Default, Resource)]
+pub(super) struct Pending(Option<Press>);
+
+fn destination(world: &mut World, point: Vec2, scale: f32) -> Result<Destination, &'static str> {
+    if let Some(target) = gesture::hit(world, point) {
+        return Ok(Destination::Portrait(target));
+    }
+    // Projection already applies visibility, the current zoom level and panel clipping.
+    // Never infer an HQ from the terrain under a stack or a macro summary.
+    let hover = world.get_resource::<MicroCounterHover>();
+    let unit = hover.and_then(|hover| hover.unit).filter(|_| {
+        hover.is_some_and(|h| !h.group_summary && h.rect.is_some_and(|r| r.contains(point / scale)))
+    });
+    let sim = world.resource::<SimulationResource>();
+    let Some((unit, id)) =
+        unit.and_then(|u| crate::selection::formation_for_hq(sim, u).map(|id| (u, id)))
+    else {
+        return Err("Ctrl + right-click a Corps or Army portrait or its physical HQ.");
+    };
+    if world
+        .get_resource::<CounterOverlapState>()
+        .is_some_and(|overlaps| {
+            overlaps
+                .published()
+                .filter(|(_, rect)| rect.contains(point / scale))
+                .nth(1)
+                .is_some()
+        })
+    {
+        return Err("Counters overlap. Use the Corps or Army portrait to choose the destination.");
+    }
+    Ok(Destination::Headquarters(unit, id))
+}
+
+fn blocked(world: &World) -> bool {
+    let ui = world.resource::<PersonnelUi>();
+    ui.searching
+        || ui.manager.press.is_some()
+        || ui.manager.assigning
+        || (world.resource::<HudLayout>().visible(HudPanel::Assignment)
+            && (ui.manager.chooser.is_some() || ui.manager.review.is_some()))
+        || gesture::modal(world)
+        || world
+            .get_resource::<ActiveMapTool>()
+            .is_some_and(|tool| *tool != ActiveMapTool::None)
+        || world
+            .get_resource::<crate::frontline::FrontLineToolState>()
+            .is_some_and(|tool| tool.blocks_map_orders())
+        || world
+            .get_resource::<crate::relocation::RelocationUi>()
+            .is_some_and(|ui| ui.blocks_map_orders())
+        || world
+            .get_resource::<CameraGestureMotion>()
+            .is_some_and(|motion| motion.moving)
+        || world
+            .get_resource::<bevy::input::mouse::AccumulatedMouseScroll>()
+            .is_some_and(|s| s.delta != Vec2::ZERO)
+}
+
+/// Resolve both edges against the published geometry. A cancelled chord cannot fall
+/// through to the right-button movement system, which consumes Ctrl at press.
+pub(super) fn route(world: &mut World) {
+    let mouse = world.resource::<ButtonInput<MouseButton>>();
+    let keys = world.resource::<ButtonInput<KeyCode>>();
+    let control = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
+    let unassign = keys.just_pressed(KeyCode::KeyU) && !control;
+    let down = mouse.just_pressed(MouseButton::Right) && control;
+    if !down && !unassign && world.resource::<Pending>().0.is_none() {
+        return;
+    }
+    let up = mouse.just_released(MouseButton::Right);
+    let held = mouse.pressed(MouseButton::Right);
+    let cancelled = keys.any_pressed([
+        KeyCode::ShiftLeft,
+        KeyCode::ShiftRight,
+        KeyCode::AltLeft,
+        KeyCode::AltRight,
+        KeyCode::SuperLeft,
+        KeyCode::SuperRight,
+    ]) || selection_cancel_key(keys)
+        || mouse.any_pressed([MouseButton::Left, MouseButton::Middle])
+        || mouse.any_just_released([MouseButton::Left, MouseButton::Middle])
+        || blocked(world);
+    let previous = world.resource_mut::<Pending>().0.take();
+    if cancelled {
+        return;
+    }
+    if !world.resource::<MapSelection>().units().is_empty() {
+        if down {
+            manager::notify(world, "Select whole formations to change command.");
+        }
+        return;
+    }
+    if unassign {
+        if previous.is_none()
+            && !held
+            && !up
+            && !world.resource::<UiInputCapture>().keyboard_focused()
+            && world
+                .query_filtered::<&Window, With<bevy::window::PrimaryWindow>>()
+                .single(world)
+                .is_ok_and(|window| window.focused)
+        {
+            request(world, None);
+        }
+        return;
+    }
+    if !control || (!held && !up) {
+        return;
+    }
+    let Some((stamp, point)) = gesture::Stamp::current(world) else {
+        return;
+    };
+    let target = match destination(world, point, stamp.ratio()) {
+        Ok(hit) => hit,
+        Err(reason) => {
+            if down {
+                manager::notify(world, reason);
+            }
+            return;
+        }
+    };
+    let press = if down {
+        Press {
+            stamp,
+            point,
+            target,
+        }
+    } else if let Some(press) = previous {
+        press
+    } else {
+        return;
+    };
+    if press.stamp != stamp
+        || target != press.target
+        || point.distance(press.point) > 6. * stamp.ratio()
+    {
+        return;
+    }
+    if !up {
+        world.resource_mut::<Pending>().0 = Some(press);
+        return;
+    }
+    let parent = match target {
+        Destination::Headquarters(_, id) => Some(id),
+        Destination::Portrait(hit) => hit.parent,
+    };
+    request(world, parent);
+}
+
+pub(super) fn request(world: &mut World, parent: Option<FormationId>) {
+    let ids: Vec<_> = world.resource::<FormationSelection>().iter().collect();
+    if ids.is_empty() || !world.resource::<MapSelection>().units().is_empty() {
+        manager::notify(world, "Select whole formations to change command.");
+        return;
+    }
+    let sim = world.resource::<SimulationResource>();
+    let Some(owner) = sim.strategic_country() else {
+        return;
+    };
+    let proposal = match sim.state().preview_rapid_assignment(owner, &ids, parent) {
+        Ok(proposal) if sim.permits_command(&proposal.command) => proposal,
+        Ok(_) => {
+            manager::notify(world, "This country cannot change that command.");
+            return;
+        }
+        Err(reason) => {
+            manager::notify(world, &format!("Cannot change command · {reason}"));
+            return;
+        }
+    };
+    crate::command_tray::close(world);
+    if proposal.requires_review {
+        review_command(world, proposal.command);
+    } else {
+        manager::cancel(world);
+        queued(world, proposal.command);
+    }
+}

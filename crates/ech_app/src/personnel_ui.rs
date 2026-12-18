@@ -25,6 +25,7 @@ mod handoff;
 pub(crate) use handoff::{InspectorHandoff, inspector_handoff, review_inspector_handoff};
 pub(crate) use handoff::{operation_brief, physical_formation};
 mod manager;
+mod rapid;
 mod reinforcement;
 mod review;
 pub(crate) use manager::{
@@ -57,6 +58,14 @@ impl Plugin for PersonnelCommandUiPlugin {
     fn build(&self, app: &mut App) {
         probe::install(app);
         app.init_session_resource::<PersonnelUi>()
+            .init_session_resource::<rapid::Pending>()
+            .add_session_systems(
+                PostUpdate,
+                rapid::route
+                    .after(crate::selection::SelectionResolved)
+                    .before(update)
+                    .in_set(crate::clock::GameplayCommandCollection::Map),
+            )
             .add_systems(
                 PreUpdate,
                 capture_search_keyboard

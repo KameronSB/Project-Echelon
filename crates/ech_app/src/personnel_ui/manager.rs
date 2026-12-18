@@ -804,7 +804,7 @@ pub(super) fn describe(key: Caption, ui: &PersonnelUi, state: &GameState) -> Str
             };
             let battalions = ui.manager.battalions;
             let hint = if !ui.marked.is_empty() && !ui.manager.expanded {
-                "\nRight-click a commander card or drag onto it."
+                "\nWhole formations · Ctrl + right-click to assign · U to unassign"
             } else {
                 ""
             };
@@ -1115,6 +1115,14 @@ pub(crate) fn assignment_pointer(world: &mut World, card: Option<FormationId>) {
     let mouse = world.resource::<ButtonInput<MouseButton>>();
     let right = mouse.just_pressed(MouseButton::Right);
     let left = mouse.just_pressed(MouseButton::Left);
+    // The completed Ctrl gesture also needs current projected counter geometry.
+    if right
+        && world
+            .resource::<ButtonInput<KeyCode>>()
+            .any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight])
+    {
+        return;
+    }
     let ui = world.resource::<PersonnelUi>();
     if let Some(press) = &ui.manager.press {
         if press.source.is_none() {
@@ -1198,7 +1206,7 @@ pub(crate) fn assignment_pointer(world: &mut World, card: Option<FormationId>) {
     }
 }
 
-fn notify(world: &mut World, reason: &str) {
+pub(super) fn notify(world: &mut World, reason: &str) {
     if let Some(mut feedback) =
         world.get_resource_mut::<crate::selection::ContextualOrderFeedback>()
     {

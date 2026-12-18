@@ -88,13 +88,50 @@ impl GameState {
         d
     }
 
-    pub(super) fn handoff_target(
+    pub(super) fn handoff_targets(
         &self,
         action: Action,
         ids: &[FormationId],
-    ) -> Result<Option<FormationId>, Reject> {
+    ) -> Result<Vec<Option<FormationId>>, Reject> {
         match action {
-            Action::ReportTo(target) => Ok(Some(target)),
+            Action::ReportTo(target) => Ok(vec![Some(target); ids.len()]),
+            Action::ReportToArmy { army, destinations } => {
+                if !self.is_army(army)
+                    || ids.len() > MAX_SELECTED
+                    || destinations[ids.len()..].iter().any(|&id| id != army)
+                {
+                    return Err(Reject::Selection);
+                }
+                let now = self.clock.elapsed();
+                for (&id, &target) in ids.iter().zip(&destinations) {
+                    let kind = self.oob.formation(id).ok_or(Reject::Selection)?.kind();
+                    let legal = if kind == FormationKind::ArmyCorps {
+                        target == army
+                    } else {
+                        matches!(
+                            kind,
+                            FormationKind::Division
+                                | FormationKind::Brigade
+                                | FormationKind::Regiment
+                        ) && self
+                            .oob
+                            .formation(target)
+                            .is_some_and(|f| f.kind() == FormationKind::ArmyCorps)
+                            && self
+                                .oob
+                                .effective_parent(target, now)
+                                .is_some_and(|f| f.id() == army)
+                    };
+                    if !legal {
+                        return Err(Reject::Echelon);
+                    }
+                }
+                Ok(destinations[..ids.len()]
+                    .iter()
+                    .copied()
+                    .map(Some)
+                    .collect())
+            }
             Action::Organic => {
                 let target = ids
                     .first()
@@ -108,9 +145,9 @@ impl GameState {
                         "Select formations with the same organic superior.".into(),
                     ));
                 }
-                Ok(Some(target))
+                Ok(vec![Some(target); ids.len()])
             }
-            _ => Ok(None),
+            _ => Ok(vec![None; ids.len()]),
         }
     }
 
@@ -143,10 +180,10 @@ impl GameState {
         if formations.len() != ids.len() {
             return Err(Reject::Selection);
         }
-        let target = self.handoff_target(action, &formations)?;
+        let targets = self.handoff_targets(action, &formations)?;
         if formations
             .iter()
-            .chain(target.iter())
+            .chain(targets.iter().flatten())
             .any(|&owner| self.mission_conflicts_with_formation(owner))
         {
             return Err(Reject::Conflict);
@@ -165,9 +202,18 @@ impl GameState {
             }
             Ok(f)
         };
-        let parent = target.map(owns).transpose()?;
-        if let Some(parent) = parent {
-            if formations.iter().any(|&id| {
+        if let Action::ReportToArmy { army, .. } = action {
+            owns(army)?;
+        }
+        let mut arrivals = BTreeMap::<FormationId, Vec<FormationId>>::new();
+        for (&id, target) in formations.iter().zip(&targets) {
+            if let Some(target) = target {
+                arrivals.entry(*target).or_default().push(id);
+            }
+        }
+        for (&target, incoming) in &arrivals {
+            let parent = owns(target)?;
+            if incoming.iter().any(|&id| {
                 id == parent.id()
                     || self
                         .oob
@@ -175,7 +221,7 @@ impl GameState {
             }) {
                 return Err(Reject::Cycle);
             }
-            if !self.command_has_capacity(parent.id(), formations.len()) {
+            if !self.command_has_capacity(parent.id(), incoming.len()) {
                 return Err(Reject::Capacity);
             }
             if self
@@ -196,7 +242,8 @@ impl GameState {
         let mut allowed = BTreeSet::new();
         let mut released_sectors = BTreeSet::new();
         let mut donors = BTreeMap::<FrontLineOrderId, BTreeSet<UnitId>>::new();
-        for &id in &formations {
+        for (&id, &target) in formations.iter().zip(&targets) {
+            let parent = target.map(owns).transpose()?;
             let child = owns(id)?;
             let old = self.oob.effective_parent(id, now).map(FormationRecord::id);
             if let Some(old) = old {
@@ -395,7 +442,7 @@ impl GameState {
             || self.relocation_plans().any(|p| {
                 let owner = p.preview.request.formation;
                 (formations.iter().any(|&id| overlaps(owner, id))
-                    || target.is_some_and(|dest| below(owner, dest)))
+                    || targets.iter().flatten().any(|&dest| below(owner, dest)))
                     && p.participants
                         .iter()
                         .any(|m| self.relocation_owner(m.unit_id) == Some(p.id))

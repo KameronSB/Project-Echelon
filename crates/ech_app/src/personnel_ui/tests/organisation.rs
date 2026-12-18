@@ -501,7 +501,7 @@ fn organisation_detaches_an_organic_corps_and_reviews_return() {
         .as_ref()
         .unwrap()
         .description;
-    assert!(review.title.contains("independence"));
+    assert!(review.title.contains("Independent Commands"));
     assert!(review.scope.contains("Immediate"));
     assert!(review.lines[0].contains(reinforcement::name(&before, army)));
     assert_eq!(world.resource::<SimulationResource>().state(), &before);
@@ -529,6 +529,102 @@ fn organisation_detaches_an_organic_corps_and_reviews_return() {
         army
     );
     assert_eq!(state.units().len(), before.units().len());
+}
+
+#[test]
+fn rapid_army_assignment_uses_one_admission_and_shortcut_respects_input_capture() {
+    use crate::toolbar::ActiveMapTool;
+    let (mut world, army, corps) = army_fixture(4);
+    let source = FormationId::new(140);
+    world.init_resource::<ButtonInput<MouseButton>>();
+    world.init_resource::<rapid::Pending>();
+    world.resource_mut::<FormationSelection>().select(source);
+    let before = world.resource::<SimulationResource>().state().clone();
+    rapid::request(&mut world, Some(army));
+    assert_eq!(world.resource::<SimulationResource>().state(), &before);
+    assert!(world.resource::<PersonnelUi>().manager.review.is_none());
+    world
+        .run_system_once(crate::clock::apply_queued_commands)
+        .unwrap();
+    let state = world.resource::<SimulationResource>().state();
+    let assigned = state
+        .oob()
+        .effective_parent(source, state.clock().elapsed())
+        .unwrap()
+        .id();
+    assert!(corps.contains(&assigned));
+    assert!(before.units().eq(state.units()));
+    for key in [
+        KeyCode::ShiftLeft,
+        KeyCode::ControlRight,
+        KeyCode::AltLeft,
+        KeyCode::Escape,
+    ] {
+        let mut keys = world.resource_mut::<ButtonInput<KeyCode>>();
+        keys.reset_all();
+        keys.press(key);
+        keys.press(KeyCode::KeyU);
+        rapid::route(&mut world);
+        assert!(world.resource::<CommandQueue>().is_empty());
+    }
+    let mut keys = world.resource_mut::<ButtonInput<KeyCode>>();
+    keys.reset_all();
+    keys.press(KeyCode::KeyU);
+    world
+        .resource_mut::<UiInputCapture>()
+        .set_browser_keyboard(true);
+    rapid::route(&mut world);
+    assert!(world.resource::<CommandQueue>().is_empty());
+    world
+        .resource_mut::<UiInputCapture>()
+        .set_browser_keyboard(false);
+    world.insert_resource(ActiveMapTool::FrontLineDraw);
+    rapid::route(&mut world);
+    assert!(world.resource::<CommandQueue>().is_empty());
+    world.insert_resource(ActiveMapTool::None);
+    rapid::route(&mut world);
+    world
+        .run_system_once(crate::clock::apply_queued_commands)
+        .unwrap();
+    let state = world.resource::<SimulationResource>().state();
+    assert!(
+        state
+            .oob()
+            .effective_parent(source, state.clock().elapsed())
+            .is_none()
+    );
+    assert_eq!(
+        world.resource::<FormationSelection>().selected(),
+        Some(source)
+    );
+    assert!(before.units().eq(state.units()));
+}
+
+#[test]
+fn rapid_batch_displays_pinned_allocations_and_waits_for_confirmation() {
+    let (mut world, army, corps) = army_fixture(2);
+    let ids = [FormationId::new(130), FormationId::new(140)];
+    world
+        .resource_mut::<FormationSelection>()
+        .replace_commands(&ids, None);
+    let before = world.resource::<SimulationResource>().state().clone();
+    rapid::request(&mut world, Some(army));
+    let ui = world.resource::<PersonnelUi>();
+    let review = ui.manager.review.as_ref().expect("batch review");
+    assert_eq!(review.description.lines.len(), 2);
+    for row in &review.description.lines {
+        assert!(
+            corps
+                .iter()
+                .any(|id| row.contains(reinforcement::name(&before, *id)))
+        );
+    }
+    assert_eq!(world.resource::<SimulationResource>().state(), &before);
+    assert!(world.resource::<CommandQueue>().is_empty());
+    world.resource_mut::<FormationSelection>().select(ids[0]);
+    confirm_review(&mut world);
+    assert!(world.resource::<CommandQueue>().is_empty());
+    assert_eq!(world.resource::<SimulationResource>().state(), &before);
 }
 
 #[test]

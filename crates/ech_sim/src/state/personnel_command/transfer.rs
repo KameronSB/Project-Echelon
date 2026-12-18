@@ -314,13 +314,30 @@ impl GameState {
         formations: Vec<FormationId>,
         parent: Option<FormationId>,
     ) -> CommandAssignmentResult {
-        let membership_only = parent.is_some_and(|id| self.snapshot_destination(&formations, id));
+        let edges: Vec<_> = formations.iter().map(|&id| (id, parent)).collect();
+        match self.publish_transfer_edges(&edges) {
+            Ok(()) => CommandAssignmentResult::Transferred { formations, parent },
+            Err(reason) => CommandAssignmentResult::Rejected(reason),
+        }
+    }
+
+    /// Publish all reviewed reporting edges together. The sorted, distinct roots
+    /// are guaranteed by the ordinary transfer or handoff review.
+    pub(in crate::state) fn publish_transfer_edges(
+        &mut self,
+        edges: &[(FormationId, Option<FormationId>)],
+    ) -> Result<(), R> {
+        let membership_only = edges.iter().all(|&(id, parent)| {
+            parent.is_some_and(|target| self.snapshot_destination(&[id], target))
+        });
         let now = self.clock.elapsed();
         let mut definition = self.oob.definition().clone();
         // Inclusive expiry preserves past intervals. An override installed
         // earlier in this tick has no past interval and is removed entirely.
         definition.operational_assignments.retain_mut(|assignment| {
-            if formations.binary_search(&assignment.assignee).is_ok()
+            if edges
+                .binary_search_by_key(&assignment.assignee, |&(id, _)| id)
+                .is_ok()
                 && assignment.effective_tick <= now
                 && assignment.expiry_tick.is_none()
             {
@@ -333,35 +350,36 @@ impl GameState {
         });
         let mut next_id = self.next_operational_assignment_id;
         let mut next_sequence = self.next_operational_assignment_sequence;
-        if let Some(operational_parent) = parent {
-            for &assignee in &formations {
-                if self
-                    .oob
-                    .administrative_parent(assignee)
-                    .map(FormationRecord::id)
-                    == parent
-                {
-                    continue;
-                }
-                let (Some(assignment_id), Some(sequence)) = (next_id, next_sequence) else {
-                    return CommandAssignmentResult::Rejected(R::IdentityExhausted);
-                };
-                definition
-                    .operational_assignments
-                    .push(OperationalAssignment {
-                        assignment_id,
-                        assignee,
-                        operational_parent,
-                        effective_tick: now,
-                        expiry_tick: None,
-                        sequence,
-                    });
-                next_id = assignment_id.checked_add(1);
-                next_sequence = sequence.checked_add(1);
+        for &(assignee, parent) in edges {
+            let Some(operational_parent) = parent else {
+                continue;
+            };
+            if self
+                .oob
+                .administrative_parent(assignee)
+                .map(FormationRecord::id)
+                == parent
+            {
+                continue;
             }
+            let (Some(assignment_id), Some(sequence)) = (next_id, next_sequence) else {
+                return Err(R::IdentityExhausted);
+            };
+            definition
+                .operational_assignments
+                .push(OperationalAssignment {
+                    assignment_id,
+                    assignee,
+                    operational_parent,
+                    effective_tick: now,
+                    expiry_tick: None,
+                    sequence,
+                });
+            next_id = assignment_id.checked_add(1);
+            next_sequence = sequence.checked_add(1);
         }
         let mut independence = self.handoffs.independence.clone();
-        for &id in &formations {
+        for &(id, parent) in edges {
             independence.set(
                 id,
                 now,
@@ -369,12 +387,12 @@ impl GameState {
             );
         }
         if !independence.within_budget() || definition.operational_assignments.len() > 65_536 {
-            return CommandAssignmentResult::Rejected(R::IdentityExhausted);
+            return Err(R::IdentityExhausted);
         }
         let Ok(oob) =
             OrderOfBattle::with_independence(definition, self.units.values(), &independence)
         else {
-            return CommandAssignmentResult::Rejected(R::InvalidHierarchy);
+            return Err(R::InvalidHierarchy);
         };
         // Publish one complete generation, without resetting the allocator on
         // same-tick detach or running unrelated movement and frontline solvers.
@@ -393,15 +411,15 @@ impl GameState {
         // Validation proved the changed roots had no incumbent duties. Corps
         // lines and Army delegation use their persisted admission lists. A
         // global membership retry here would disturb unrelated pending work.
-        if parent.is_some() {
-            for id in &formations {
-                self.command_personnel.retained_independent.remove(id);
+        for &(id, parent) in edges {
+            if parent.is_some() {
+                self.command_personnel.retained_independent.remove(&id);
             }
         }
         self.command_personnel.revision = self.command_personnel.revision.saturating_add(1);
         self.refresh_command_graph();
         self.refresh_operational_summaries();
         self.refresh_personnel_command_indexes();
-        CommandAssignmentResult::Transferred { formations, parent }
+        Ok(())
     }
 }

@@ -38,7 +38,7 @@ pub(crate) struct Target {
 /// Layout and selection are captured at press time. Dwell paging may change a
 /// slot, never the identities that were pressed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct Stamp {
+pub(crate) struct Stamp {
     owner: CountryId,
     revisions: [u64; 4],
     size: UVec2,
@@ -46,7 +46,7 @@ struct Stamp {
 }
 
 impl Stamp {
-    fn current(world: &mut World) -> Option<(Self, Vec2)> {
+    pub(crate) fn current(world: &mut World) -> Option<(Self, Vec2)> {
         if modal(world) {
             return None;
         }
@@ -76,7 +76,7 @@ impl Stamp {
         ))
     }
 
-    fn ratio(self) -> f32 {
+    pub(crate) fn ratio(self) -> f32 {
         f32::from_bits(self.scale[0]) * f32::from_bits(self.scale[1])
     }
 }

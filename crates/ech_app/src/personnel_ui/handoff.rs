@@ -47,9 +47,7 @@ pub(super) fn feedback(result: &HandoffResult) -> String {
         HandoffResult::Completed(_) => "Handoff completed.".into(),
         // Existing duties and the live reason come from the record, including
         // after a retry or a reload, never from this one-time receipt.
-        HandoffResult::Pending(..) => {
-            "Handoff registered. See the selected command for its current status.".into()
-        }
+        HandoffResult::Pending(_, reason) => format!("Pending · {reason} Current duties continue."),
         HandoffResult::Cancelled(_) => {
             "Handoff cancelled. Existing responsibilities remain in place.".into()
         }
@@ -67,7 +65,8 @@ fn name(state: &GameState, id: FormationId) -> &str {
 fn destination(state: &GameState, action: HandoffAction) -> String {
     match action {
         HandoffAction::ReportTo(id) => format!("Transfer to {}", name(state, id)),
-        HandoffAction::Independent => "Detach to independence".into(),
+        HandoffAction::ReportToArmy { army, .. } => format!("Assign to {}", name(state, army)),
+        HandoffAction::Independent => "Unassign to Independent Commands".into(),
         HandoffAction::Organic => "Return to organic command".into(),
         HandoffAction::Join(source) | HandoffAction::Withdraw(source) => {
             let owner = state
@@ -87,7 +86,10 @@ fn destination(state: &GameState, action: HandoffAction) -> String {
 
 fn status(state: &GameState, id: FormationId) -> Option<String> {
     let record = state.handoff_for(id)?;
-    let action = destination(state, record.preview.action);
+    let action = record.preview.destination_for(id).map_or_else(
+        || destination(state, record.preview.action),
+        |target| format!("Report to {}", name(state, target)),
+    );
     Some(match &record.status {
         HandoffStatus::Waiting(reason) => format!(
             "Pending · {action}\n{reason} Review expires at tick {}.",
@@ -162,7 +164,7 @@ pub(super) enum Duty {
 pub(super) fn setup(main: &mut ChildSpawnerCommands, theme: &OperationalUiTheme) {
     use Duty::*;
     let actions = [
-        (Detach, "Detach to independence"),
+        (Detach, "Unassign"),
         (Organic, "Return to organic command"),
         (Join, "Join operation"),
         (Withdraw, "Remove from operation"),

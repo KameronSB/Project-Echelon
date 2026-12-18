@@ -491,3 +491,234 @@ fn handoff_bounded_history_keeps_latest_records_and_rejects_corrupt_retry_time()
     assert!(s.handoffs.independence.0.is_empty());
     reload(&s);
 }
+
+fn rapid_preview(command: &GameCommand) -> &HandoffPreview {
+    let GameCommand::Reorganise { preview, .. } = command else {
+        panic!("rapid assignment must use handoff admission");
+    };
+    preview
+}
+
+fn two_corps_one_army(s: &mut GameState) -> (FormationId, [FormationId; 2]) {
+    let (army_id, first) = army(s, &[110]);
+    let (_, second) = army(s, &[130]);
+    complete(s, second, Action::ReportTo(army_id));
+    (army_id, [first, second])
+}
+
+#[test]
+fn rapid_assignment_balances_strength_and_batches_reporting_edges() {
+    let mut s = fixture();
+    let (army_id, [first, second]) = two_corps_one_army(&mut s);
+    let division = FormationId::new(140);
+    let regiment = FormationId::new(112);
+    let brigade = FormationId::new(115);
+    let ids = [division, regiment, brigade];
+    // Make the later Corps weaker without changing its effective Battalion count.
+    for unit in s.effective_operational_manoeuvre_battalion_ids(second) {
+        let unit = s.units.get_mut(&unit).unwrap();
+        unit.set_combat_state_for_test(
+            unit.organisation(),
+            crate::Strength::new(50),
+            unit.disposition(),
+        );
+    }
+    let before = s.clone();
+    let preview = s
+        .preview_rapid_assignment(actor(&s), &ids, Some(army_id))
+        .unwrap();
+    let reversed = [brigade, regiment, division];
+    assert_eq!(
+        preview,
+        s.preview_rapid_assignment(actor(&s), &reversed, Some(army_id))
+            .unwrap()
+    );
+    assert!(s == before);
+    assert!(preview.requires_review);
+    let reviewed = rapid_preview(&preview.command);
+    assert_eq!(reviewed.destination_for(division), Some(second));
+    assert_eq!(reviewed.destination_for(regiment), Some(first));
+    assert_eq!(reviewed.destination_for(brigade), Some(first));
+    let enemy = s.unique_country_for_faction(FactionId::SideB).unwrap();
+    assert!(s.apply_country_command(enemy, &preview.command).is_err());
+    assert!(s == before);
+    assert!(matches!(
+        issue(&mut s, preview.command),
+        CommandResult::Handoff(Outcome::Completed(_))
+    ));
+    assert_eq!(
+        s.operational_membership_revision(),
+        before.operational_membership_revision() + 1
+    );
+    assert_eq!(s.units, before.units);
+    assert_eq!(s.orders, before.orders);
+    assert_eq!(
+        s.oob.definition().formations,
+        before.oob.definition().formations
+    );
+    assert_eq!(parent(&s, division), Some(second));
+    assert_eq!(parent(&s, brigade), Some(first));
+    assert_eq!(parent(&s, regiment), Some(first));
+    s.validate_combat_indexes().unwrap();
+}
+
+#[test]
+fn rapid_assignment_accepts_mixed_corps_and_division_then_unassigns() {
+    let mut s = fixture();
+    let (army_id, first) = army(&mut s, &[110]);
+    let (old, second) = army(&mut s, &[130]);
+    let division = FormationId::new(140);
+    let reviewed = s
+        .preview_rapid_assignment(actor(&s), &[second, division], Some(army_id))
+        .unwrap();
+    let proposed = rapid_preview(&reviewed.command);
+    assert_eq!(proposed.destination_for(second), Some(army_id));
+    assert_eq!(proposed.destination_for(division), Some(first));
+    assert!(matches!(
+        issue(&mut s, reviewed.command),
+        CommandResult::Handoff(Outcome::Completed(_))
+    ));
+    assert_eq!(parent(&s, second), Some(army_id));
+    assert_eq!(parent(&s, division), Some(first));
+    let hq = s.oob.formation(second).unwrap().hq_unit();
+    let reviewed = s
+        .preview_rapid_assignment(actor(&s), &[second, division], None)
+        .unwrap();
+    assert!(reviewed.requires_review);
+    assert!(matches!(
+        issue(&mut s, reviewed.command),
+        CommandResult::Handoff(Outcome::Completed(_))
+    ));
+    assert_eq!(parent(&s, second), None);
+    assert_eq!(parent(&s, division), None);
+    assert_eq!(s.oob.administrative_parent(second).unwrap().id(), old);
+    assert_eq!(s.oob.formation(second).unwrap().hq_unit(), hq);
+    reload(&s);
+}
+
+#[test]
+fn rapid_assignment_pending_batch_is_pinned_across_reload() {
+    let mut s = fixture();
+    let (army_id, _) = two_corps_one_army(&mut s);
+    let division = FormationId::new(140);
+    let regiment = FormationId::new(112);
+    let move_preview = s
+        .preview_formation_relocation(RelocationRequest {
+            issuing_faction: SIDE,
+            formation: division,
+            hq_destination: MicroHexCoord::new(-5, 0),
+            facing: HexDirection::East,
+        })
+        .unwrap();
+    let CommandResult::FormationRelocation(RelocationCommandResult::Accepted { plan_id }) = issue(
+        &mut s,
+        GameCommand::RepositionFormation {
+            preview: Box::new(move_preview),
+        },
+    ) else {
+        panic!("reposition")
+    };
+    let reviewed = s
+        .preview_rapid_assignment(actor(&s), &[division, regiment], Some(army_id))
+        .unwrap();
+    assert!(reviewed.requires_review);
+    let proposal = rapid_preview(&reviewed.command).clone();
+    assert_eq!(proposal.waiting, Some(HandoffWait::Relocation));
+    let CommandResult::Handoff(Outcome::Pending(ticket, HandoffWait::Relocation)) =
+        issue(&mut s, reviewed.command)
+    else {
+        panic!("expected a pending assignment")
+    };
+    assert_eq!(parent(&s, division), None);
+    assert_eq!(parent(&s, regiment), None);
+    let mut loaded = reload(&s);
+    for state in [&mut s, &mut loaded] {
+        issue(
+            state,
+            GameCommand::CancelFormationRelocation {
+                issuing_faction: SIDE,
+                plan_id,
+            },
+        );
+        state.advance_ticks(RETRY);
+        assert_eq!(
+            state.handoff(ticket).unwrap().status,
+            HandoffStatus::Completed
+        );
+        assert_eq!(parent(state, division), proposal.destination_for(division));
+        assert_eq!(parent(state, regiment), proposal.destination_for(regiment));
+    }
+    assert!(s == loaded);
+}
+
+#[test]
+fn rapid_assignment_same_immediate_superior_unassigns_and_stale_destination_rejects() {
+    let mut s = fixture();
+    let (army_id, [first, second]) = two_corps_one_army(&mut s);
+    let division = FormationId::new(140);
+    let regiment = FormationId::new(112);
+    let country = actor(&s);
+    let single = s
+        .preview_rapid_assignment(country, &[regiment], Some(first))
+        .unwrap();
+    assert!(!single.requires_review);
+    assert!(matches!(
+        issue(&mut s, single.command),
+        CommandResult::Handoff(Outcome::Completed(_))
+    ));
+    assert_eq!(
+        s.preview_rapid_assignment(country, &[division, regiment], Some(first)),
+        Err(Reject::Selection)
+    );
+    let detach = s
+        .preview_rapid_assignment(country, &[regiment], Some(first))
+        .unwrap();
+    assert!(!detach.requires_review);
+    assert_eq!(rapid_preview(&detach.command).action, Action::Independent);
+    assert!(matches!(
+        issue(&mut s, detach.command),
+        CommandResult::Handoff(Outcome::Completed(_))
+    ));
+    assert_eq!(parent(&s, regiment), None);
+    let organic = s
+        .oob
+        .effective_children(FormationId::new(110), s.clock.elapsed())
+        .into_iter()
+        .find(|f| f.kind() == FormationKind::Regiment)
+        .unwrap()
+        .id();
+    assert_eq!(
+        s.preview_rapid_assignment(country, &[organic], None),
+        Err(Reject::SharedHeadquarters)
+    );
+    let proposed = s
+        .preview_rapid_assignment(country, &[division, regiment], Some(army_id))
+        .unwrap();
+    let mut forged = proposed.command.clone();
+    if let GameCommand::Reorganise { preview, .. } = &mut forged
+        && let Action::ReportToArmy { destinations, .. } = &mut preview.action
+    {
+        destinations[MAX_SELECTED - 1] = first;
+    } else {
+        panic!("expected Army allocation")
+    }
+    let before = s.clone();
+    assert!(matches!(
+        issue(&mut s, forged),
+        CommandResult::Handoff(Outcome::Rejected(_))
+    ));
+    assert!(s == before);
+    let reviewed = rapid_preview(&proposed.command);
+    assert!(
+        [division, regiment]
+            .iter()
+            .any(|&id| reviewed.destination_for(id) == Some(second))
+    );
+    complete(&mut s, second, Action::Independent);
+    let before = s.clone();
+    assert!(matches!(
+        issue(&mut s, proposed.command),
+        CommandResult::Handoff(Outcome::Rejected(_))
+    ));
+    assert!(s == before);
+}

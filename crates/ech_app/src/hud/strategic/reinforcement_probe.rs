@@ -30,6 +30,8 @@ mod milan;
 mod operational_v3;
 #[path = "reinforcement_probe/opponent.rs"]
 mod opponent;
+#[path = "reinforcement_probe/rapid.rs"]
+mod rapid;
 #[cfg(test)]
 #[path = "reinforcement_tests.rs"]
 mod tests;
@@ -192,7 +194,7 @@ fn inject(
         // Model an active window during injected gestures. The Windows runner
         // can leave a newly created window behind another foreground process.
         // This modifies only Bevy input in opt-in capture sessions.
-        if point.is_some() && !window.focused {
+        if (point.is_some() || keys.just_pressed(KeyCode::KeyU)) && !window.focused {
             eprintln!("Injecting WindowFocused for the native probe");
             window.bypass_change_detection().focused = true;
         }
@@ -429,6 +431,9 @@ fn route_step(world: &mut World, step: u8) -> bool {
     }
     let run = world.resource::<Run>();
     let side = run.side;
+    if step >= 15 && std::env::var("ECH_RAPID_ROUTE").as_deref() == Ok("1") {
+        return rapid::advance(world, step, side);
+    }
     if run.production {
         return production_route(world, step);
     }

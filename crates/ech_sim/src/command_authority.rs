@@ -183,6 +183,13 @@ impl GameState {
                         crate::HandoffAction::ReportTo(parent) => {
                             self.command_formation_country(parent) == Some(actor)
                         }
+                        crate::HandoffAction::ReportToArmy { army, destinations } => {
+                            self.command_formation_country(army) == Some(actor)
+                                && destinations
+                                    .iter()
+                                    .take(preview.formations.len())
+                                    .all(|&id| self.command_formation_country(id) == Some(actor))
+                        }
                         _ => true,
                     };
             }

@@ -108,7 +108,7 @@ pub(super) fn rendered_entity(world: &mut World, entity: Entity) -> bool {
 
 /// Passive visibility proof includes disabled controls; clicking still requires
 /// eligibility through `rendered_entity` in addition to these complete bounds.
-fn rendered_geometry(world: &mut World, entity: Entity) -> bool {
+pub(super) fn rendered_geometry(world: &mut World, entity: Entity) -> bool {
     let Some(window) = world.query::<&Window>().single(world).ok() else {
         return false;
     };

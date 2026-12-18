@@ -279,10 +279,24 @@ fn subject(command: &C, state: &ech_sim::GameState) -> String {
             format!("Reserve · {}", name(*formation))
         }
         C::SetCorpsObjective { corps, .. } => format!("Objective for {}", name(*corps)),
-        C::Reorganise { preview, .. } => preview.formations.first().map_or_else(
-            || "Command handoff".into(),
-            |id| format!("Handoff · {}", name(*id)),
-        ),
+        C::Reorganise { preview, .. } => {
+            let source = match preview.formations.as_slice() {
+                [id] => name(*id).to_string(),
+                ids => format!("{} formations", ids.len()),
+            };
+            match preview.action {
+                ech_sim::HandoffAction::Independent => format!("{source} to Independent Commands"),
+                ech_sim::HandoffAction::ReportTo(target) => format!("{source} to {}", name(target)),
+                ech_sim::HandoffAction::ReportToArmy { army, .. } => {
+                    let target = match preview.formations.as_slice() {
+                        [id] => preview.destination_for(*id).unwrap_or(army),
+                        _ => army,
+                    };
+                    format!("{source} to {}", name(target))
+                }
+                _ => format!("Handoff · {source}"),
+            }
+        }
         C::CancelHandoff { .. } => "Cancel pending handoff".into(),
         C::TransferFormations {
             formations, parent, ..
