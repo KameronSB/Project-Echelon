@@ -5,7 +5,11 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$OutputDirectory,
     [int[]]$Divisions = @(1, 10, 50, 100, 200),
-    [switch]$Exact
+    [switch]$Exact,
+    [switch]$SharedChoke,
+    [ValidateSet("none", "legacy", "direct")][string]$Replacement = "none",
+    [switch]$MassTransfers,
+    [int]$Ticks = 280
 )
 
 $ErrorActionPreference = "Stop"
@@ -14,9 +18,12 @@ $benchmarkOutput = (New-Item -ItemType Directory -Path $OutputDirectory -Force).
 $memory = foreach ($count in $Divisions) {
     $report = Join-Path $benchmarkOutput "$count-divisions.json"
     $workerArguments = @(
-        "--divisions=$count", ('--output="{0}"' -f $report)
+        "--divisions=$count", "--ticks=$Ticks", ('--output="{0}"' -f $report)
     )
     if ($Exact) { $workerArguments += "--exact" }
+    if ($SharedChoke) { $workerArguments += "--shared-choke" }
+    if ($Replacement -ne "none") { $workerArguments += "--replace-$Replacement" }
+    if ($MassTransfers) { $workerArguments += "--mass-transfers" }
     $worker = Start-Process -FilePath $benchmarkExe -ArgumentList $workerArguments `
         -WindowStyle Hidden -PassThru -RedirectStandardOutput (
         Join-Path $benchmarkOutput "$count.stdout.log"

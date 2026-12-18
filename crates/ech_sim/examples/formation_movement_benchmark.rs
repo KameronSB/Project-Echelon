@@ -27,6 +27,15 @@ struct Options {
     exact: bool,
     write_checkpoint: Option<PathBuf>,
     read_checkpoint: Option<PathBuf>,
+    shared_choke: bool,
+    replacement: Option<Replacement>,
+    mass_transfers: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Replacement {
+    Legacy,
+    Direct,
 }
 
 impl Options {
@@ -39,12 +48,15 @@ impl Options {
             exact: false,
             write_checkpoint: None,
             read_checkpoint: None,
+            shared_choke: false,
+            replacement: None,
+            mass_transfers: false,
         };
         for argument in std::env::args().skip(1) {
             if let Some(value) = argument.strip_prefix("--divisions=") {
                 let count = value.parse().map_err(|_| "invalid --divisions")?;
-                if !SCALES.contains(&count) {
-                    return Err("divisions must be 1, 10, 50, 100 or 200".into());
+                if !(1..=400).contains(&count) {
+                    return Err("divisions must be between 1 and 400".into());
                 }
                 options.divisions = vec![count];
             } else if let Some(value) = argument.strip_prefix("--repeats=") {
@@ -57,6 +69,14 @@ impl Options {
                 options.write_checkpoint = Some(value.into());
             } else if let Some(value) = argument.strip_prefix("--read-checkpoint=") {
                 options.read_checkpoint = Some(value.into());
+            } else if argument == "--shared-choke" {
+                options.shared_choke = true;
+            } else if argument == "--replace-legacy" {
+                options.replacement = Some(Replacement::Legacy);
+            } else if argument == "--replace-direct" {
+                options.replacement = Some(Replacement::Direct);
+            } else if argument == "--mass-transfers" {
+                options.mass_transfers = true;
             } else if argument == "--exact" {
                 options.exact = true;
             } else {
@@ -70,6 +90,15 @@ impl Options {
             && options.divisions.len() != 1
         {
             return Err("choose one division count when specifying a checkpoint path".into());
+        }
+        if options.mass_transfers
+            && (options.shared_choke
+                || options.replacement.is_some()
+                || options.exact
+                || options.read_checkpoint.is_some()
+                || options.write_checkpoint.is_some())
+        {
+            return Err("mass transfers use their own measurement workload".into());
         }
         Ok(options)
     }
@@ -89,8 +118,12 @@ fn run() -> Result<(), String> {
     let options = Options::read()?;
     let mut cases = Vec::new();
     for &count in &options.divisions {
-        let (initial, requests) = fixture(count)?;
+        let (initial, requests) = fixture(count, options.shared_choke, options.mass_transfers)?;
         let signature = map_fingerprint(initial.map());
+        if options.mass_transfers {
+            cases.push(measure_transfers(initial, &requests, &options)?);
+            continue;
+        }
         let warm = measure(initial.clone(), &requests, &options)?;
         let mut timings = Vec::new();
         for _ in 0..options.repeats {
@@ -117,11 +150,12 @@ fn run() -> Result<(), String> {
     }
     let report = json!({
         "profile":if cfg!(debug_assertions) { "debug" } else { "release" },
-        "route_mode":if options.exact { "exact relocation" } else { "shared march" },
+        "route_mode":if options.mass_transfers { "mass transfers" } else if options.exact { "exact relocation" } else { "shared march" },
         "ticks":options.ticks, "timed_repeats":options.repeats, "unmeasured_warmups":1,
         "scopes":"explicit production preview, faction admission, and advance_one_tick measured separately; scenario setup, evidence collection, rendering and save handling excluded",
         "memory_scope":"canonical state and codec lengths are exact; sample process resident peak externally",
-        "fixture":"fixed 24-hex march through alternating obstruction and rough-terrain lanes; two factions at scales above one, with nine Battalions and one actual HQ per Division",
+        "fixture":if options.mass_transfers { "idle Divisions with real HQs and staffing grouped into batches of up to 32 per faction and transferred to physical Corps headquarters" } else if options.shared_choke { "paired same-faction Divisions traverse the same two-cell mountain passage, then assemble at separate anchors" } else { "fixed 24-hex march through alternating obstruction and rough-terrain lanes; two factions at scales above one, with nine Battalions and one actual HQ per Division" },
+        "replacement":options.replacement.map(|mode| match mode { Replacement::Direct => "transactional", Replacement::Legacy => "cancel then replace" }),
         "cases":cases
     });
     fs::write(
@@ -135,7 +169,140 @@ fn message(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
-fn fixture(divisions: u32) -> Result<(GameState, Vec<RelocationRequest>), String> {
+fn transfer_corps(faction: FactionId) -> FormationId {
+    FormationId::new(match faction {
+        FactionId::SideA => 1_000_000,
+        FactionId::SideB => 1_000_001,
+    })
+}
+
+fn measure_transfers(
+    initial: GameState,
+    requests: &[RelocationRequest],
+    options: &Options,
+) -> Result<Value, String> {
+    let warm = transfer_trial(initial.clone(), requests)?;
+    let mut timings = Vec::new();
+    for _ in 0..options.repeats {
+        let trial = transfer_trial(initial.clone(), requests)?;
+        if trial.state != warm.state || trial.outcome != warm.outcome {
+            return Err("mass transfer repetition changed authority or work".into());
+        }
+        timings.push(trial.timing);
+    }
+    let frozen = FrozenSimulation::capture(&warm.state).map_err(message)?;
+    let complete_digest = frozen.canonical_digest().map_err(message)?;
+    let restored = frozen.restore(warm.state.map().clone()).map_err(message)?;
+    if restored != warm.state {
+        return Err("mass transfer checkpoint authority differs".into());
+    }
+    Ok(json!({
+        "divisions":requests.len(),
+        "members":initial.units().len(),
+        "map_cells":initial.map().len(),
+        "map_fingerprint":map_fingerprint(initial.map()),
+        "outcome":warm.outcome,
+        "timing":timings,
+        "final_authority_digest":complete_digest,
+        "exact_repeated_authority_and_work":true,
+    }))
+}
+
+fn transfer_trial(mut state: GameState, requests: &[RelocationRequest]) -> Result<Trial, String> {
+    use ech_sim::{HandoffAction, HandoffResult};
+    let original_units = state.units().cloned().collect::<Vec<_>>();
+    let original_structure = state.oob().definition().formations.clone();
+    let initial_oob = state.oob_structure_revision();
+    let initial_membership = state.operational_membership_revision();
+    let mut preview_ns = Vec::new();
+    let mut admission_ns = Vec::new();
+    let mut completed = 0;
+    let mut commands = 0;
+    for faction in [FactionId::SideA, FactionId::SideB] {
+        let ids = requests
+            .iter()
+            .filter(|request| request.issuing_faction == faction)
+            .map(|request| request.formation)
+            .collect::<Vec<_>>();
+        let country = state
+            .unique_country_for_faction(faction)
+            .ok_or("missing faction actor")?;
+        let corps = transfer_corps(faction);
+        for action in [HandoffAction::ReportTo(corps), HandoffAction::Independent] {
+            for batch in ids.chunks(32) {
+                let started = Instant::now();
+                let preview = state
+                    .preview_handoff(country, batch, action)
+                    .map_err(|error| format!("handoff review {error:?}"))?;
+                preview_ns.push(started.elapsed().as_nanos());
+                if preview.waiting.is_some() {
+                    return Err("idle transfer required delayed execution".into());
+                }
+                let started = Instant::now();
+                let result = state
+                    .apply_country_command(country, &preview.command())
+                    .map_err(|error| format!("country authority {error:?}"))?;
+                admission_ns.push(started.elapsed().as_nanos());
+                if !matches!(result, CommandResult::Handoff(HandoffResult::Completed(_))) {
+                    return Err(format!("transfer result {result:?}"));
+                }
+                let expected = match action {
+                    HandoffAction::ReportTo(parent) => Some(parent),
+                    _ => None,
+                };
+                for &id in batch {
+                    let actual = state
+                        .oob()
+                        .effective_parent(id, state.clock().elapsed())
+                        .map(FormationRecord::id);
+                    if actual != expected {
+                        return Err(format!(
+                            "transfer left incorrect reporting parent for {id:?}"
+                        ));
+                    }
+                }
+                commands += 1;
+                completed += batch.len();
+            }
+        }
+    }
+    if state.units().cloned().collect::<Vec<_>>() != original_units
+        || state.oob().definition().formations != original_structure
+        || state.pending_handoffs().next().is_some()
+        || state.active_movement_order_ids().next().is_some()
+    {
+        return Err("idle transfer modified physical roster, administration or execution".into());
+    }
+    state
+        .validate_movement_order_index()
+        .map_err(|error| format!("{error:?}"))?;
+    state
+        .validate_combat_indexes()
+        .map_err(|error| format!("{error:?}"))?;
+    let outcome = json!({
+        "transferred_roots":completed,
+        "completed_commands":commands,
+        "oob_revision_delta":state.oob_structure_revision()-initial_oob,
+        "membership_revision_delta":state.operational_membership_revision()-initial_membership,
+        "pending_handoffs":state.pending_handoffs().count(),
+        "ending_movement_backlog":state.active_movement_order_ids().count(),
+    });
+    let timing = json!({
+        "preview_ns":statistics(preview_ns),
+        "admission_ns":statistics(admission_ns),
+    });
+    Ok(Trial {
+        state,
+        timing,
+        outcome,
+    })
+}
+
+fn fixture(
+    divisions: u32,
+    shared_choke: bool,
+    mass_transfers: bool,
+) -> Result<(GameState, Vec<RelocationRequest>), String> {
     let mut map = MicroHexMap::new();
     let mut cells = Vec::new();
     let mut formations = Vec::new();
@@ -148,30 +315,77 @@ fn fixture(divisions: u32) -> Result<(GameState, Vec<RelocationRequest>), String
             FactionId::SideB
         };
         let slot = (group / 2) as i32;
-        let q = (8 + (slot % 10) * 12) * if faction == FactionId::SideA { -1 } else { 1 };
-        let r = (slot / 10) * 40;
-        for dq in -5i32..=5 {
-            for dr in -4..=34 {
-                let position = MicroHexCoord::new(q + dq, r + dr);
-                let traversable = slot % 2 == 0 || dr != 12 || (1..=2).contains(&dq);
-                let terrain = if (11..=15).contains(&dr) {
-                    TerrainClass::Hills
-                } else {
-                    TerrainClass::Plains
-                };
-                map.insert(MicroHexTile::new(
-                    position,
-                    terrain,
-                    Elevation::new(if terrain == TerrainClass::Hills {
-                        100
+        let sign = if faction == FactionId::SideA { -1 } else { 1 };
+        let (lane_q, lane_r, span, q) = if shared_choke {
+            let lane = slot / 2;
+            let lane_q = (12 + (lane % 10) * 22) * sign;
+            let lane_r = (lane / 10) * 40;
+            (
+                lane_q,
+                lane_r,
+                9,
+                lane_q + if slot % 2 == 0 { -4 } else { 4 },
+            )
+        } else {
+            let q = (8 + (slot % 10) * 12) * sign;
+            let r = (slot / 10) * 40;
+            (q, r, 5, q)
+        };
+        let r = lane_r;
+        if !shared_choke || slot % 2 == 0 {
+            for dq in -span..=span {
+                for dr in -4..=34 {
+                    let position = MicroHexCoord::new(lane_q + dq, r + dr);
+                    let traversable = if shared_choke {
+                        dr != 12 || (0..=1).contains(&dq)
                     } else {
-                        0
-                    }),
-                    traversable,
-                ))
-                .map_err(message)?;
-                cells.push((position, faction));
+                        slot % 2 == 0 || dr != 12 || (1..=2).contains(&dq)
+                    };
+                    let terrain = if (11..=15).contains(&dr) {
+                        TerrainClass::Hills
+                    } else {
+                        TerrainClass::Plains
+                    };
+                    map.insert(MicroHexTile::new(
+                        position,
+                        terrain,
+                        Elevation::new(if terrain == TerrainClass::Hills {
+                            100
+                        } else {
+                            0
+                        }),
+                        traversable,
+                    ))
+                    .map_err(message)?;
+                    cells.push((position, faction));
+                }
             }
+        }
+        if mass_transfers && slot == 0 {
+            let corps = transfer_corps(faction);
+            let corps_hq = UnitId::new(divisions * MEMBERS_PER_DIVISION + group + 1);
+            formations.push(
+                FormationRecord::new(
+                    corps,
+                    FormationKind::ArmyCorps,
+                    faction,
+                    "Transfer Corps",
+                    None,
+                    u16::MAX - group as u16,
+                    None,
+                    Some(corps_hq),
+                    true,
+                )
+                .with_capabilities(FormationCapabilities::INDEPENDENTLY_COMMANDABLE),
+            );
+            units.push(Unit::new_with_role(
+                corps_hq,
+                faction,
+                "Corps HQ",
+                MicroHexCoord::new(q, r + 3),
+                MovementProfile::ProvisionalGround,
+                UnitRole::Headquarters,
+            ));
         }
         let base = group * 20 + 1;
         let division = FormationId::new(base);
@@ -256,12 +470,20 @@ fn fixture(divisions: u32) -> Result<(GameState, Vec<RelocationRequest>), String
             operational_assignments: Vec::new(),
         })
         .map_err(message)?;
+    if mass_transfers {
+        state.enable_personnel(ech_sim::PersonnelConfig::v1(
+            [ech_sim::PersonnelPools::default(); 2],
+            ech_sim::SupplyOffReplacementPolicy::FriendlyTerritory,
+        ))?;
+        state.enable_named_commanders(1)?;
+    }
     Ok((state, requests))
 }
 
 struct Planning {
     preview_ns: Vec<u128>,
     admission_ns: Vec<u128>,
+    replacement_ns: Vec<u128>,
     work: Vec<RelocationPlanningWork>,
     routing: RoutingWork,
     ids: Vec<RelocationPlanId>,
@@ -295,38 +517,76 @@ impl RoutingWork {
 fn issue(
     state: &mut GameState,
     requests: &[RelocationRequest],
-    exact: bool,
+    options: &Options,
 ) -> Result<Planning, String> {
     let mut planning = Planning {
         preview_ns: Vec::new(),
         admission_ns: Vec::new(),
+        replacement_ns: Vec::new(),
         work: Vec::new(),
         routing: RoutingWork::default(),
         ids: Vec::new(),
     };
     for request in requests {
-        let started = Instant::now();
-        let (command, routing_work) = routing::review(state, *request, exact)
-            .map_err(|error| format!("preview {:?}: {error:?}", request.formation))?;
-        planning.preview_ns.push(started.elapsed().as_nanos());
-        planning.routing.add(routing_work);
-        let started = Instant::now();
-        let result = state
-            .apply_faction_command(request.issuing_faction, &command)
-            .map_err(|error| format!("command authority: {error:?}"))?;
-        planning.admission_ns.push(started.elapsed().as_nanos());
-        let CommandResult::FormationRelocation(RelocationCommandResult::Accepted { plan_id }) =
-            result
-        else {
-            return Err(format!("admission {:?}: {result:?}", request.formation));
-        };
-        let plan = state
-            .relocation_plan(plan_id)
-            .ok_or("missing admitted plan")?;
-        planning.work.push(plan.preview.work);
-        planning.ids.push(plan_id);
+        issue_one(state, *request, options.exact, &mut planning)?;
+    }
+    if let Some(mode) = options.replacement {
+        let previous = std::mem::take(&mut planning.ids);
+        for (request, plan_id) in requests.iter().zip(previous) {
+            let started = Instant::now();
+            if matches!(mode, Replacement::Legacy) {
+                let result = state
+                    .apply_faction_command(
+                        request.issuing_faction,
+                        &ech_sim::GameCommand::CancelFormationRelocation {
+                            issuing_faction: request.issuing_faction,
+                            plan_id,
+                        },
+                    )
+                    .map_err(|error| format!("cancel authority: {error:?}"))?;
+                if !matches!(
+                    result,
+                    CommandResult::FormationRelocation(RelocationCommandResult::Cancelled { .. })
+                ) {
+                    return Err(format!("replacement cancellation: {result:?}"));
+                }
+            }
+            let mut replacement = *request;
+            replacement.hq_destination =
+                MicroHexCoord::new(request.hq_destination.q(), request.hq_destination.r() + 2);
+            issue_one(state, replacement, options.exact, &mut planning)?;
+            planning.replacement_ns.push(started.elapsed().as_nanos());
+        }
     }
     Ok(planning)
+}
+
+fn issue_one(
+    state: &mut GameState,
+    request: RelocationRequest,
+    exact: bool,
+    planning: &mut Planning,
+) -> Result<(), String> {
+    let started = Instant::now();
+    let (command, routing_work) = routing::review(state, request, exact)
+        .map_err(|error| format!("preview {:?}: {error:?}", request.formation))?;
+    planning.preview_ns.push(started.elapsed().as_nanos());
+    planning.routing.add(routing_work);
+    let started = Instant::now();
+    let result = state
+        .apply_faction_command(request.issuing_faction, &command)
+        .map_err(|error| format!("command authority: {error:?}"))?;
+    planning.admission_ns.push(started.elapsed().as_nanos());
+    let CommandResult::FormationRelocation(RelocationCommandResult::Accepted { plan_id }) = result
+    else {
+        return Err(format!("admission {:?}: {result:?}", request.formation));
+    };
+    let plan = state
+        .relocation_plan(plan_id)
+        .ok_or("missing admitted plan")?;
+    planning.work.push(plan.preview.work);
+    planning.ids.push(plan_id);
+    Ok(())
 }
 
 struct Trial {
@@ -341,7 +601,7 @@ fn measure(
     options: &Options,
 ) -> Result<Trial, String> {
     let ticks = options.ticks;
-    let planning = issue(&mut state, requests, options.exact)?;
+    let planning = issue(&mut state, requests, options)?;
     let mut ticks_ns = Vec::new();
     let mut active_ticks_ns = Vec::new();
     let mut maximum_backlog = 0;
@@ -364,7 +624,10 @@ fn measure(
     if tick_work.movement_searches != 0 || tick_work.movement_nodes_visited != 0 {
         return Err("uninterrupted march triggered routing during fixed ticks".into());
     }
-    if !options.exact && planning.routing.shared_searches > requests.len() {
+    if !options.exact
+        && planning.routing.shared_searches
+            > requests.len() * if options.replacement.is_some() { 2 } else { 1 }
+    {
         return Err(
             "uninterrupted march requested more than one shared search per formation".into(),
         );
@@ -420,6 +683,7 @@ fn measure(
     });
     let timing = json!({
         "preview_ns":statistics(planning.preview_ns), "admission_ns":statistics(planning.admission_ns),
+        "replacement_ns":statistics(planning.replacement_ns),
         "tick_ns":statistics(ticks_ns), "active_tick_ns":statistics(active_ticks_ns),
     });
     Ok(Trial {
@@ -435,7 +699,7 @@ fn verify_restart(
     options: &Options,
     expected: &GameState,
 ) -> Result<Value, String> {
-    issue(&mut uninterrupted, requests, options.exact)?;
+    issue(&mut uninterrupted, requests, options)?;
     let mut positions = uninterrupted
         .units()
         .map(|unit| (unit.id(), unit.position()))
