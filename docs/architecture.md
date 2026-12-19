@@ -186,8 +186,11 @@ their own configuration.
 
 Current force representation and map gestures are described in [Three-level force presentation](force-presentation-v1.md). It supersedes the two-level overview and retired-HQ-double-click descriptions below. Tactical, local Formations and geographical Macro views share retained caches and preserve stable logical selection.
 
-[Formation Movement V1.1](formation-movement-v1-1.md) uses the same
-`MarchFormation` command for a Division, Brigade or Regiment. It carries an explicit membership
+[Formation Movement V1.2](formation-movement-v1-2.md) adds
+`PlayerFormationMarch` for Regiment through Army and supported Army Group
+commands. `MarchFormations` admits separate roots on one unpublished state,
+so each later assembly sees earlier inbound reservations. The V1.1
+`MarchFormation` entry point retains its original scope. Each carries a membership
 snapshot, eligible routes and exclusions. Admission regenerates the proposal
 and checks consequential fields before installing any work. The parent
 retains stable IDs and owns only admitted members. Existing movement resolves
@@ -196,6 +199,11 @@ order takes only its own unit. A disposable membership revision stamp skips
 unchanged roster checks. Pending transfer and operational leases remain
 authoritative.
 
+The player planner recursively allocates connected subordinate areas from
+effective membership. A leaf can borrow an available slot from the nearest
+containing area. No two admitted members of one march share a destination.
+Command nodes without a physical HQ use a virtual anchor. An active HQ
+can move while its staff is filling. Zero-strength Battalions stay excluded.
 The formation planner shares a directed approach to the assembly area by
 movement profile, side and stack cost. Local searches reuse gateway trees
 within the same proposal. No field survives a change in the input state.
@@ -213,15 +221,25 @@ restore and checked against active orders. Intermediate steps use live capacity.
 
 [Command-input compatibility and compact counter access](command-input-compatibility-v1.md)
 describes the shared-hex layout and earlier modifier rules. Physical HQ
-selection stays separate from formation selection. The completed left-click
-checks selection revision, empty terrain and input ownership at both edges.
-Hover keeps only an anchor marker. Ctrl-right-click resolves the current
-portrait or unambiguous HQ and consumes the chord before terrain commands.
-U requests independence. Both paths call `preview_rapid_assignment` in
+selection stays separate from formation selection. A completed right-click
+checks formation identity, target, selection revision, modifiers, drag and input
+ownership at both edges. Hover keeps only an anchor marker. Ctrl-right-click
+resolves the current portrait, unambiguous HQ or exposed friendly rail.
+U requests independence. Reporting-only requests call `preview_rapid_assignment` in
 `ech_sim`. Single idle requests can go straight to country admission.
 Other requests open the normal handoff review. Army allocations pin a
 destination per canonical root and revalidate the whole reporting change on
-one candidate OOB. Operation participation remains a separate action.
+one candidate OOB. V requests reviewed withdrawal or deletion of an owned
+line. `ReportAndJoin` combines reporting and explicit participation in the
+clicked sector in a single renewable handoff.
+
+`OrderFormationAdvance` renews a point objective or a bounded tactical
+group order. An Army delegates to one real Corps sector. Transferring an
+existing legal approach to offensive safety preserves progress until the
+ordinary coverage planner can release donors. Point objectives, combat,
+manual overrides, failed-contact latches and reserve commitments continue
+through their original executors and save records. No display cache is a
+source of command authority.
 
 [Command interface and Order of Battle V3](command-interface-oob-v3.md)
 keeps the formation catalogue, physical-unit lookup and visible row pool in
