@@ -26,6 +26,7 @@ struct Options {
     ticks: u64,
     output: PathBuf,
     exact: bool,
+    player: bool,
     write_checkpoint: Option<PathBuf>,
     read_checkpoint: Option<PathBuf>,
     shared_choke: bool,
@@ -48,6 +49,7 @@ impl Options {
             ticks: 280,
             output: "target/formation-movement-v1/benchmark.json".into(),
             exact: false,
+            player: false,
             write_checkpoint: None,
             read_checkpoint: None,
             shared_choke: false,
@@ -85,6 +87,8 @@ impl Options {
                 options.replacement = Some(Replacement::Direct);
             } else if argument == "--mass-transfers" {
                 options.mass_transfers = true;
+            } else if argument == "--player" {
+                options.player = true;
             } else if argument == "--exact" {
                 options.exact = true;
             } else {
@@ -103,10 +107,16 @@ impl Options {
             && (options.shared_choke
                 || options.replacement.is_some()
                 || options.exact
+                || options.player
                 || options.read_checkpoint.is_some()
                 || options.write_checkpoint.is_some())
         {
             return Err("mass transfers use their own measurement workload".into());
+        }
+        if options.exact && options.player {
+            return Err(
+                "exact relocation and player march use different command boundaries".into(),
+            );
         }
         if options.total_divisions.is_some_and(|total| {
             options.divisions.len() != 1
@@ -170,7 +180,7 @@ fn run() -> Result<(), String> {
     }
     let report = json!({
         "profile":if cfg!(debug_assertions) { "debug" } else { "release" },
-        "route_mode":if options.mass_transfers { "mass transfers" } else if options.exact { "exact relocation" } else { "shared march" },
+        "route_mode":if options.mass_transfers { "mass transfers" } else if options.exact { "exact relocation" } else if options.player { "player march" } else { "shared march" },
         "ticks":options.ticks, "timed_repeats":options.repeats, "unmeasured_warmups":1,
         "scopes":"explicit production preview, faction admission, and advance_one_tick measured separately; scenario setup, evidence collection, rendering and save handling excluded",
         "memory_scope":"canonical state and codec lengths are exact; sample process resident peak externally",
@@ -555,7 +565,7 @@ fn issue(
         ids: Vec::new(),
     };
     for request in requests {
-        issue_one(state, *request, options.exact, &mut planning)?;
+        issue_one(state, *request, options, &mut planning)?;
     }
     if let Some(mode) = options.replacement {
         let previous = std::mem::take(&mut planning.ids);
@@ -581,7 +591,7 @@ fn issue(
             let mut replacement = *request;
             replacement.hq_destination =
                 MicroHexCoord::new(request.hq_destination.q(), request.hq_destination.r() + 2);
-            issue_one(state, replacement, options.exact, &mut planning)?;
+            issue_one(state, replacement, options, &mut planning)?;
             planning.replacement_ns.push(started.elapsed().as_nanos());
         }
     }
@@ -591,11 +601,11 @@ fn issue(
 fn issue_one(
     state: &mut GameState,
     request: RelocationRequest,
-    exact: bool,
+    options: &Options,
     planning: &mut Planning,
 ) -> Result<(), String> {
     let started = Instant::now();
-    let (command, routing_work) = routing::review(state, request, exact)
+    let (command, routing_work) = routing::review(state, request, options.exact, options.player)
         .map_err(|error| format!("preview {:?}: {error:?}", request.formation))?;
     planning.preview_ns.push(started.elapsed().as_nanos());
     planning.routing.add(routing_work);
@@ -658,6 +668,7 @@ fn measure(
         return Err("uninterrupted march triggered routing during fixed ticks".into());
     }
     if !options.exact
+        && !options.player
         && planning.routing.shared_searches
             > requests.len() * if options.replacement.is_some() { 2 } else { 1 }
     {
