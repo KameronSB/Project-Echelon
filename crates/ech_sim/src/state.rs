@@ -8,9 +8,11 @@ mod continuity;
 mod defensive;
 mod enemy_handling;
 mod fallback;
+mod formation_advance;
 #[cfg(test)]
 mod frontage_profile;
 mod frontline_objective;
+pub use formation_advance::FormationAdvanceReview;
 mod handoff;
 pub(crate) mod intelligence;
 mod movement_reservations;
@@ -30,6 +32,7 @@ mod personnel_command;
 mod physical_frontage;
 pub(crate) mod progress;
 mod relocation;
+pub use relocation::PlayerMarchBatch;
 mod reserve_formations;
 pub(crate) mod strength;
 mod supply;
@@ -2141,6 +2144,27 @@ impl GameState {
                     .map(|country| self.admit_unit_replacements(country, *unit_id, *enabled))
                     .unwrap_or_else(crate::PersonnelCommandResult::Rejected),
             ),
+            GameCommand::PlayerFormationMarch { .. } | GameCommand::MarchFormations { .. }
+                if self.countries.explicit && actor.is_none() =>
+            {
+                CommandResult::HierarchyRejected(
+                    crate::CommandHierarchyRejection::CountryAuthorityRequired,
+                )
+            }
+            GameCommand::PlayerFormationMarch { review } => {
+                CommandResult::FormationRelocation(self.admit_player_march(review))
+            }
+            GameCommand::MarchFormations { batch } => {
+                CommandResult::FormationRelocation(self.admit_player_marches(batch))
+            }
+            GameCommand::OrderFormationAdvance { review } => {
+                if self.countries.explicit && actor.is_none() {
+                    return CommandResult::HierarchyRejected(
+                        crate::CommandHierarchyRejection::CountryAuthorityRequired,
+                    );
+                }
+                self.admit_formation_advance(review)
+            }
             GameCommand::SetFrontLineObjective { preview } => {
                 CommandResult::FrontLineObjective(self.admit_frontline_objective(preview))
             }
@@ -6442,6 +6466,17 @@ impl GameState {
         append: bool,
         kind: GroupOrderKind,
     ) -> GroupAreaMoveResult {
+        self.allocate_group_order(submitted, target, append, kind, false)
+    }
+
+    fn allocate_group_order(
+        &mut self,
+        submitted: &[UnitId],
+        target: MicroHexCoord,
+        append: bool,
+        kind: GroupOrderKind,
+        require_point: bool,
+    ) -> GroupAreaMoveResult {
         let config = GroupAreaMoveConfig::default();
         let mut unit_ids = submitted.to_vec();
         unit_ids.sort_unstable();
@@ -6652,7 +6687,29 @@ impl GameState {
                 feasible.push((unit_id, choices));
             }
         }
-        feasible.sort_unstable_by_key(|(unit_id, choices)| (choices.len(), *unit_id));
+        // An area order may end on the near edge of the target. A tactical
+        // formation advance needs a real approach to the clicked point even
+        // when all three members of a Regiment can fit one cell short.
+        let lead = if require_point {
+            feasible
+                .iter()
+                .filter_map(|(id, choices)| {
+                    let cost = self.units.get(id)?.stack_cost().value();
+                    choices
+                        .iter()
+                        .find(|(slot, _)| {
+                            slot.coordinate == target && slot.available.value() >= cost
+                        })
+                        .map(|(_, arrival)| (*arrival, *id))
+                })
+                .min()
+                .map(|(_, id)| id)
+        } else {
+            None
+        };
+        feasible.sort_unstable_by_key(|(unit_id, choices)| {
+            (Some(*unit_id) != lead, choices.len(), *unit_id)
+        });
         let mut reserved: BTreeMap<MicroHexCoord, StackLoad> = BTreeMap::new();
         let mut accepted = Vec::new();
         for (unit_id, choices) in feasible {
@@ -6671,7 +6728,15 @@ impl GameState {
                         .saturating_add(cost.value())
                         <= slot.available.value()
                 })
-                .min_by_key(|(slot, arrival)| (*arrival, slot.ring, slot.coordinate, slot.index));
+                .min_by_key(|(slot, arrival)| {
+                    (
+                        Some(unit_id) == lead && slot.coordinate != target,
+                        *arrival,
+                        slot.ring,
+                        slot.coordinate,
+                        slot.index,
+                    )
+                });
             if let Some((slot, arrival)) = choice {
                 let entry = reserved.entry(slot.coordinate).or_insert(StackLoad::ZERO);
                 *entry = entry.saturating_add(cost);

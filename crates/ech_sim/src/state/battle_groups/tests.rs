@@ -636,6 +636,45 @@ fn battle_group_affected_plans_require_explicit_handoffs_and_recipient_fresh_adm
 }
 
 #[test]
+fn player_march_releases_expiring_battle_group_loans_while_the_host_continues() {
+    let mut state = fixture();
+    let id = create(&mut state, Some(3));
+    let review = state
+        .preview_player_march(
+            crate::RelocationRequest {
+                issuing_faction: FactionId::SideA,
+                formation: FormationId::new(1),
+                hq_destination: MicroHexCoord::new(-4, -2),
+                facing: HexDirection::East,
+            },
+            false,
+        )
+        .unwrap();
+    let result = state.apply_command(&review.command());
+    let CommandResult::FormationRelocation(crate::RelocationCommandResult::Accepted { plan_id }) =
+        result
+    else {
+        panic!("{result:?}")
+    };
+    for id in [UnitId::new(20), UnitId::new(30)] {
+        assert_eq!(state.relocation_owner(id), Some(plan_id));
+    }
+    let mut replay = state.clone();
+    state.advance_ticks(4);
+    replay.advance_ticks(4);
+    assert_eq!(state, replay);
+    assert!(state.battle_group(id).is_none());
+    for member in &review.march.preview.participants {
+        let loan = matches!(member.unit_id.value(), 20 | 30);
+        assert_eq!(
+            state.relocation_owner(member.unit_id),
+            (!loan).then_some(plan_id)
+        );
+    }
+    state.validate_movement_order_index().unwrap();
+}
+
+#[test]
 fn battle_group_host_relocation_executes_whole_effective_roster_and_detach_preserves_manual() {
     let mut state = fixture();
     let id = create(&mut state, None);

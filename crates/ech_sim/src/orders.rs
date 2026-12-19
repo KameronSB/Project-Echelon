@@ -293,6 +293,17 @@ pub enum GameCommand {
     AppendFormationMarch {
         review: Box<crate::FormationMarchReview>,
     },
+    /// Explicitly reviewed command movement with routine duty release.
+    PlayerFormationMarch {
+        review: Box<crate::PlayerMarchReview>,
+    },
+    /// Renew the point, authority, local sector and complete participant snapshot.
+    OrderFormationAdvance {
+        review: Box<crate::FormationAdvanceReview>,
+    },
+    MarchFormations {
+        batch: Box<crate::PlayerMarchBatch>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]

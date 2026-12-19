@@ -1482,7 +1482,10 @@ fn direction_between(first: MicroHexCoord, second: MicroHexCoord) -> Option<HexD
     }
 }
 
-fn offset_coordinate(coordinate: MicroHexCoord, direction: HexDirection) -> Option<MicroHexCoord> {
+pub(crate) fn offset_coordinate(
+    coordinate: MicroHexCoord,
+    direction: HexDirection,
+) -> Option<MicroHexCoord> {
     let (delta_q, delta_r) = match direction {
         HexDirection::East => (1_i64, 0_i64),
         HexDirection::SouthEast => (0, 1),

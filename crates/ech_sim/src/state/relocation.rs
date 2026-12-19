@@ -2,8 +2,15 @@
 use super::*;
 use crate::relocation::*;
 
+mod batch;
 mod deployment;
 mod march;
+mod player_march;
+pub use batch::PlayerMarchBatch;
+
+// Older command shapes retain the exact V1/V1.1 admission bounds.
+const LEGACY_PARTICIPANTS: usize = 64;
+const LEGACY_GROUPS: usize = 16;
 
 struct MarchDeployment {
     participants: Vec<RelocationAssignment>,
@@ -51,7 +58,13 @@ impl GameState {
         }
         if !matches!(
             record.kind(),
-            FormationKind::Division | FormationKind::Brigade | FormationKind::Regiment
+            FormationKind::ArmyGroup
+                | FormationKind::Army
+                | FormationKind::ArmyCorps
+                | FormationKind::Division
+                | FormationKind::Brigade
+                | FormationKind::Regiment
+                | FormationKind::AdHocGroup
         ) {
             return Err(RelocationRejection::UnsupportedScope);
         }
@@ -59,7 +72,7 @@ impl GameState {
             return Err(RelocationRejection::NotCommandable);
         }
         if let Some(headquarters) = record.hq_unit() {
-            if !record.capabilities().can_execute_operations() {
+            if !record.capabilities().is_independently_commandable() {
                 return Err(RelocationRejection::NotCommandable);
             }
             if !self.unit(headquarters).is_some_and(|unit| {
@@ -71,30 +84,67 @@ impl GameState {
             }
             return Ok(Some(headquarters));
         }
-        if record.kind() == FormationKind::Regiment
-            && self
+        // A real command container, or an organic group under an active
+        // operational command, may use a virtual assembly anchor. Never lease
+        // a shared host headquarters as part of the subformation.
+        if record.capabilities().is_independently_commandable()
+            || self
                 .oob
                 .effective_parent(formation, self.clock.elapsed())
                 .is_some_and(|parent| {
                     parent.is_active()
                         && parent.faction() == faction
-                        && matches!(
-                            parent.kind(),
-                            FormationKind::Division | FormationKind::Brigade
-                        )
-                        && parent.capabilities().can_execute_operations()
-                        && parent.hq_unit().is_some_and(|id| {
-                            self.unit(id).is_some_and(|unit| {
-                                unit.role() == UnitRole::Headquarters
-                                    && unit.faction() == faction
-                                    && unit.is_on_map()
-                            })
-                        })
+                        && parent.capabilities().is_independently_commandable()
                 })
         {
             return Ok(None);
         }
         Err(RelocationRejection::MissingPhysicalHeadquarters)
+    }
+
+    // V1 and V1.1 command replays keep their original echelon and independent
+    // execution requirements. V1.2 is the distinct player entry point.
+    fn check_legacy_relocation_scope(
+        &self,
+        request: RelocationRequest,
+    ) -> Result<(), RelocationRejection> {
+        let record = self
+            .oob
+            .formation(request.formation)
+            .ok_or(RelocationRejection::UnknownFormation)?;
+        if record.faction() != request.issuing_faction {
+            return Err(RelocationRejection::WrongFaction);
+        }
+        if !matches!(
+            record.kind(),
+            FormationKind::Division | FormationKind::Brigade | FormationKind::Regiment
+        ) {
+            return Err(RelocationRejection::UnsupportedScope);
+        }
+        if record.hq_unit().is_some() {
+            if !record.capabilities().can_execute_operations() {
+                return Err(RelocationRejection::NotCommandable);
+            }
+        } else if record.kind() != FormationKind::Regiment
+            || self
+                .oob
+                .effective_parent(request.formation, self.clock.elapsed())
+                .is_none_or(|parent| {
+                    !parent.is_active()
+                        || !matches!(
+                            parent.kind(),
+                            FormationKind::Division | FormationKind::Brigade
+                        )
+                        || !parent.capabilities().can_execute_operations()
+                        || !parent
+                            .hq_unit()
+                            .and_then(|id| self.unit(id))
+                            .is_some_and(Unit::is_on_map)
+                })
+        {
+            return Err(RelocationRejection::MissingPhysicalHeadquarters);
+        }
+        Ok(())
     }
 
     fn relocation_membership(
@@ -142,6 +192,7 @@ impl GameState {
         &self,
         request: RelocationRequest,
     ) -> Result<RelocationPreview, RelocationRejection> {
+        self.check_legacy_relocation_scope(request)?;
         let (headquarters, membership) = self.relocation_membership(request)?;
         let headquarters = headquarters.ok_or(RelocationRejection::MissingPhysicalHeadquarters)?;
         let mut units = BTreeMap::new();
@@ -178,7 +229,7 @@ impl GameState {
                     .or_insert_with(|| self.relocation_cohort(request.formation, member.formation));
             }
         }
-        if units.len() > RELOCATION_MAX_PARTICIPANTS {
+        if units.len() > LEGACY_PARTICIPANTS {
             return Err(RelocationRejection::ParticipantLimit);
         }
         if units.len() < 2 {
@@ -189,7 +240,7 @@ impl GameState {
             .filter(|(id, _)| **id != headquarters)
             .map(|(_, cohort)| *cohort)
             .collect::<BTreeSet<_>>();
-        if group_ids.len() > RELOCATION_MAX_GROUPS {
+        if group_ids.len() > LEGACY_GROUPS {
             return Err(RelocationRejection::GroupLimit);
         }
         let groups = group_ids.into_iter().collect::<Vec<_>>();
@@ -597,6 +648,7 @@ impl GameState {
             GameCommand::RepositionFormation { .. }
                 | GameCommand::MarchFormation { .. }
                 | GameCommand::AppendFormationMarch { .. }
+                | GameCommand::PlayerFormationMarch { .. }
                 | GameCommand::CancelFormationRelocation { .. }
         ) {
             return;
@@ -647,17 +699,15 @@ impl GameState {
             let Some(plan) = self.relocations.records.get(&id) else {
                 continue;
             };
-            if self
-                .relocation_membership(plan.preview.request)
-                .is_ok_and(|(hq, members)| {
-                    hq == plan.preview.headquarters && members == plan.preview.membership
-                })
-            {
-                continue;
-            }
+            // Walk only admitted physical units. A new attachment cannot enlarge
+            // work for an old plan or revoke its unrelated retained members.
             let participant_ids = plan
                 .participants
                 .iter()
+                .filter(|p| {
+                    self.relocation_owner(p.unit_id) == Some(id)
+                        && !self.relocation_member_remains_authorised(plan, p.unit_id)
+                })
                 .map(|p| p.unit_id)
                 .collect::<Vec<_>>();
             for unit_id in participant_ids {
@@ -672,6 +722,46 @@ impl GameState {
             }
         }
         changed
+    }
+
+    fn relocation_member_remains_authorised(&self, plan: &RelocationPlan, unit: UnitId) -> bool {
+        let request = plan.preview.request;
+        if self.countries.explicit
+            && self
+                .command_formation_country(request.formation)
+                .is_none_or(|country| self.unit_country(unit) != Some(country))
+        {
+            return false;
+        }
+        let Some(mut record) = self
+            .oob
+            .battalion_formation_for_unit(unit)
+            .or_else(|| self.oob.hq_formation_for_unit(unit))
+        else {
+            return false;
+        };
+        if record.hq_unit() == Some(unit)
+            && !plan
+                .preview
+                .membership
+                .iter()
+                .any(|member| member.formation == record.id() && member.headquarters == Some(unit))
+        {
+            return false;
+        }
+        for _ in 0..self.oob.formations().len() {
+            if !record.is_active() || record.faction() != request.issuing_faction {
+                return false;
+            }
+            if record.id() == request.formation {
+                return true;
+            }
+            let Some(parent) = self.oob.effective_parent(record.id(), self.clock.elapsed()) else {
+                return false;
+            };
+            record = parent;
+        }
+        false
     }
 
     fn active_relocation_ids(&self) -> BTreeSet<RelocationPlanId> {
@@ -735,7 +825,8 @@ impl GameState {
         use RelocationParticipantStatus as Status;
         let unit_id = participant.unit_id;
         let Some(unit) = self.unit(unit_id).filter(|unit| {
-            unit.disposition() == UnitDisposition::Active && unit.strength().value() != 0
+            unit.disposition() == UnitDisposition::Active
+                && (unit.role() == UnitRole::Headquarters || unit.strength().value() != 0)
         }) else {
             return Status::Stalled(Reason::Ineligible);
         };

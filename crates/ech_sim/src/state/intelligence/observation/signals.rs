@@ -246,7 +246,8 @@ impl GameState {
         let mut affected = BTreeSet::new();
         for r in self.pending_handoffs() {
             let destination = match r.preview.action {
-                crate::HandoffAction::ReportTo(id) => Some(id),
+                crate::HandoffAction::ReportTo(id)
+                | crate::HandoffAction::ReportAndJoin { superior: id, .. } => Some(id),
                 crate::HandoffAction::Join(source) | crate::HandoffAction::Withdraw(source) => self
                     .front_line_order(source)
                     .map(FrontLineOrder::commanding_formation),

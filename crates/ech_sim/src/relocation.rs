@@ -10,8 +10,8 @@ use crate::{
 };
 
 /// Hard v1 work limits. Failure is a bounded local search result, not impossibility proof.
-pub const RELOCATION_MAX_PARTICIPANTS: usize = 64;
-pub const RELOCATION_MAX_GROUPS: usize = 16;
+pub const RELOCATION_MAX_PARTICIPANTS: usize = 512;
+pub const RELOCATION_MAX_GROUPS: usize = 128;
 pub const RELOCATION_CANDIDATE_RADIUS: u32 = 2;
 pub const RELOCATION_MAX_ROUTE_NODES_PER_UNIT: usize = 4096;
 pub const RELOCATION_MAX_ROUTE_NODES: usize = 65_536;
@@ -136,6 +136,58 @@ pub struct FormationMarchReview {
     pub routing_work: FormationMarchRoutingWork,
 }
 
+/// Explicit release review for a player march. Existing operational orders are
+/// preserved until the complete renewed proposal passes admission.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct PlayerMarchReview {
+    pub march: FormationMarchReview,
+    pub append: bool,
+    pub withdrawal: Option<crate::FrontLineOrderId>,
+    /// Pause this own active plan before issuing the march. Never cancel combat.
+    pub pause_offensive: Option<(crate::OffensivePlanId, u64)>,
+    pub reserve_releases: Vec<(FormationId, FormationId)>,
+    pub released_duties: Vec<RelocationExclusion>,
+    pub(crate) withdrawal_review: Option<crate::HandoffPreview>,
+    pub(crate) reserve_revisions: Vec<(FormationId, u64)>,
+    pub(crate) frontline_revisions: Vec<(crate::FrontLineOrderId, u64, u64)>,
+}
+
+impl PlayerMarchReview {
+    pub fn command(&self) -> crate::GameCommand {
+        crate::GameCommand::PlayerFormationMarch {
+            review: Box::new(self.clone()),
+        }
+    }
+
+    pub fn requires_review(&self) -> bool {
+        self.withdrawal.is_some()
+            || self.pause_offensive.is_some()
+            || !self.reserve_releases.is_empty()
+            || !self.released_duties.is_empty()
+            || !self.march.excluded.is_empty()
+    }
+
+    pub fn release_summary(&self) -> String {
+        let mut summary = Vec::new();
+        if let Some((plan, _)) = self.pause_offensive {
+            summary.push(format!("Pause offensive {plan} and retain its objective."));
+        }
+        if self.withdrawal.is_some() {
+            summary.push("Leave inherited frontline and operation. Keep current command.".into());
+        }
+        if !self.reserve_releases.is_empty() {
+            summary.push(format!(
+                "Release {} formation reserve designation(s).",
+                self.reserve_releases.len()
+            ));
+        }
+        if !self.released_duties.is_empty() {
+            summary.push(format!("{} members leave routine deployment while the march or arrival hold is retained. Authored frontage may lose coverage.", self.released_duties.len()));
+        }
+        summary.join(" ")
+    }
+}
+
 /// Disposable observations of work performed by one march review.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct FormationMarchRoutingWork {
@@ -234,6 +286,12 @@ pub enum RelocationRejection {
     },
     MarchRequiresDivision,
     UnsafeAppend,
+    WithdrawalRequired(String),
+    InsufficientMarchParticipants {
+        mobile: usize,
+        total: usize,
+        excluded: Vec<RelocationExclusion>,
+    },
 }
 
 impl std::fmt::Display for RelocationRejection {
@@ -241,7 +299,7 @@ impl std::fmt::Display for RelocationRejection {
         match self {
             Self::UnsupportedScope => write!(
                 f,
-                "Choose an eligible Division, Brigade or Regiment child; Corps/Army relocation is unsupported"
+                "Choose a supported active command formation"
             ),
             Self::MissingPhysicalHeadquarters => write!(
                 f,
@@ -289,6 +347,8 @@ impl std::fmt::Display for RelocationRejection {
                 f.write_str("Select an independently commandable Division for a coordinated march")
             }
             Self::UnsafeAppend => f.write_str("Cannot queue a formation march while members have excluded, interrupted, changed or conflicting work"),
+            Self::WithdrawalRequired(reason) => write!(f, "Cannot safely leave frontline: {reason}"),
+            Self::InsufficientMarchParticipants { mobile, total, .. } => write!(f, "Only {mobile}/{total} Battalions may march. Resolve the protected duties or choose a reachable assembly area before moving the formation."),
             reason => write!(f, "Relocation rejected: {reason:?}"),
         }
     }

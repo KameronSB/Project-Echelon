@@ -5,6 +5,8 @@ use crate::movement::formation_routing::{
     FormationLocalRoutes, SharedFormationApproach, join_formation_routes,
 };
 
+mod player;
+
 const ASSEMBLY_RADIUS: u32 = RELOCATION_CANDIDATE_RADIUS + 1;
 const MAX_SHARED_NODES: usize = 8_192;
 const MAX_FALLBACK_SEARCHES: usize = 4;
@@ -23,7 +25,7 @@ impl AssemblyLayout {
         groups: BTreeSet<FormationId>,
         physical_anchor: bool,
     ) -> Result<Self, RelocationRejection> {
-        if groups.len() > RELOCATION_MAX_GROUPS {
+        if groups.len() > LEGACY_GROUPS {
             return Err(RelocationRejection::GroupLimit);
         }
         let count = groups.len();
@@ -95,6 +97,32 @@ impl ApproachClass<'_> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct AssemblyRoutingLimits {
+    shared_nodes: usize,
+    route_nodes: usize,
+    fallback_searches: usize,
+    shared_detour: u64,
+}
+
+impl AssemblyRoutingLimits {
+    const LEGACY: Self = Self {
+        shared_nodes: MAX_SHARED_NODES,
+        route_nodes: RELOCATION_MAX_ROUTE_NODES,
+        fallback_searches: MAX_FALLBACK_SEARCHES,
+        shared_detour: MAX_SHARED_DETOUR,
+    };
+
+    fn for_player(participants: usize) -> Self {
+        Self {
+            shared_nodes: MAX_SHARED_NODES.max(participants.saturating_mul(64)),
+            route_nodes: RELOCATION_MAX_ROUTE_NODES.max(participants.saturating_mul(1_024)),
+            fallback_searches: MAX_FALLBACK_SEARCHES.max(participants.div_ceil(8)),
+            shared_detour: MAX_SHARED_DETOUR.max((participants.div_ceil(16)) as u64),
+        }
+    }
+}
+
 struct AssemblyPlanner<'a> {
     state: &'a GameState,
     layout: AssemblyLayout,
@@ -107,6 +135,7 @@ struct AssemblyPlanner<'a> {
     candidates: usize,
     append: bool,
     routing_work: FormationMarchRoutingWork,
+    limits: AssemblyRoutingLimits,
 }
 
 impl<'a> AssemblyPlanner<'a> {
@@ -116,6 +145,24 @@ impl<'a> AssemblyPlanner<'a> {
         units: impl Iterator<Item = &'a Unit>,
         anchor: MicroHexCoord,
         append: bool,
+    ) -> Self {
+        Self::with_limits(
+            state,
+            layout,
+            units,
+            anchor,
+            append,
+            AssemblyRoutingLimits::LEGACY,
+        )
+    }
+
+    fn with_limits(
+        state: &'a GameState,
+        layout: AssemblyLayout,
+        units: impl Iterator<Item = &'a Unit>,
+        anchor: MicroHexCoord,
+        append: bool,
+        limits: AssemblyRoutingLimits,
     ) -> Self {
         let mut classes: Vec<ApproachClass<'a>> = Vec::new();
         for unit in units {
@@ -145,7 +192,9 @@ impl<'a> AssemblyPlanner<'a> {
                 class.representative,
                 std::mem::take(&mut class.origins),
                 &layout.cells,
-                MAX_SHARED_NODES.saturating_sub(routing_work.shared_nodes),
+                limits
+                    .shared_nodes
+                    .saturating_sub(routing_work.shared_nodes),
             );
             routing_work.shared_searches += 1;
             routing_work.shared_nodes += approach.nodes_visited();
@@ -182,6 +231,7 @@ impl<'a> AssemblyPlanner<'a> {
             candidates: 0,
             append,
             routing_work,
+            limits,
         }
     }
 
@@ -317,7 +367,10 @@ impl<'a> AssemblyPlanner<'a> {
         if let Some(gateway) = gateway.filter(|cell| *cell == origin || !self.closed.contains(cell))
         {
             let key = (class_index, gateway);
-            let remaining = RELOCATION_MAX_ROUTE_NODES.saturating_sub(self.work().route_nodes);
+            let remaining = self
+                .limits
+                .route_nodes
+                .saturating_sub(self.work().route_nodes);
             let available = remaining.min(RELOCATION_MAX_ROUTE_NODES_PER_UNIT);
             let routes = self.local_routes.entry(key).or_insert_with(|| {
                 let routes = FormationLocalRoutes::search(
@@ -341,7 +394,7 @@ impl<'a> AssemblyPlanner<'a> {
                         && (joined.path().len().saturating_sub(1) as u64)
                             <= origin
                                 .distance_to(destination)
-                                .saturating_add(MAX_SHARED_DETOUR)
+                                .saturating_add(self.limits.shared_detour)
                     {
                         self.routing_work.shared_routes += 1;
                         return Ok(joined);
@@ -352,10 +405,13 @@ impl<'a> AssemblyPlanner<'a> {
             }
         }
 
-        if self.routing_work.fallback_searches >= MAX_FALLBACK_SEARCHES {
+        if self.routing_work.fallback_searches >= self.limits.fallback_searches {
             return Err(SearchBudgetExhausted);
         }
-        let remaining = RELOCATION_MAX_ROUTE_NODES.saturating_sub(self.work().route_nodes);
+        let remaining = self
+            .limits
+            .route_nodes
+            .saturating_sub(self.work().route_nodes);
         if remaining == 0 {
             return Err(SearchBudgetExhausted);
         }

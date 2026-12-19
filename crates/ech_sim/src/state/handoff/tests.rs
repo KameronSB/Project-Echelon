@@ -6,6 +6,8 @@ use ech_core::{SyntheticMapConfig, generate_synthetic_map};
 
 const SIDE: FactionId = FactionId::SideA;
 
+mod player_orders;
+
 fn fixture() -> GameState {
     let map = generate_synthetic_map(SyntheticMapConfig::demonstration()).unwrap();
     let rivers = crate::RiverCrossings::test_environment(&map, &[]);

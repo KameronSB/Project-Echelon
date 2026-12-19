@@ -62,6 +62,24 @@ fn formation_march_leaves_engagement_and_manual_queues_untouched() {
         CommandResult::DestinationIntentSet { .. }
     ));
     let before = state.clone();
+    let player = state.preview_player_march(request(), false).unwrap();
+    assert!(player.requires_review());
+    let mut candidate = state.clone();
+    assert!(matches!(
+        candidate.apply_command(&player.command()),
+        CommandResult::FormationRelocation(RelocationCommandResult::Accepted { .. })
+    ));
+    let combat = state.engagement_for_unit(engaged).unwrap();
+    assert_eq!(candidate.combat(combat), before.combat(combat));
+    candidate.validate_combat_indexes().unwrap();
+    for protected in [engaged, queued, advancing] {
+        assert_eq!(candidate.relocation_owner(protected), None);
+        assert_eq!(candidate.order(protected), before.order(protected));
+        assert_eq!(
+            candidate.destination_intent(protected),
+            before.destination_intent(protected)
+        );
+    }
     let review = state.preview_formation_march(request()).unwrap();
     assert_eq!(state, before);
     for (unit_id, reason) in [
@@ -194,7 +212,7 @@ fn formation_march_partial_completion_survives_disk_restore_and_replay() {
 }
 
 #[test]
-fn formation_march_expiring_effective_attachment_releases_owned_routes() {
+fn formation_march_internal_attachment_expiry_retains_member_leases() {
     let mut state = fixture(FormationKind::Division, &[3, 3], false);
     let mut definition = state.oob.definition().clone();
     definition
@@ -222,16 +240,17 @@ fn formation_march_expiring_effective_attachment_releases_owned_routes() {
     let id = admit_march(&mut state, review);
     // Expiry is inclusive. The attachment leaves at the next boundary.
     state.advance_ticks(2);
-    let positions = state.units.clone();
     state.advance_ticks(1);
-    let plan = state.relocation_plan(id).unwrap();
-    assert_eq!(plan.status, RelocationStatus::Stalled);
-    assert!(plan.participants.iter().all(|p| {
-        p.status
-            == RelocationParticipantStatus::Released(RelocationReleaseReason::MembershipChanged)
-            && state.relocation_owner(p.unit_id).is_none()
-            && positions[&p.unit_id].position() == state.unit(p.unit_id).unwrap().position()
-    }));
+    // This loan returns to an organic Regiment inside the same moving
+    // Division. No member has left the admitted command's authority.
+    assert!(
+        state
+            .relocation_plan(id)
+            .unwrap()
+            .participants
+            .iter()
+            .all(|p| state.relocation_owner(p.unit_id) == Some(id))
+    );
     assert_eq!(state.validate_movement_order_index(), Ok(()));
 }
 
@@ -448,17 +467,28 @@ fn formation_march_respects_an_active_milan_containment_mission() {
     };
     let hq = state.oob().formation(owner).unwrap().hq_unit().unwrap();
     let before = state.clone();
-    let excluded = match state.preview_formation_march(RelocationRequest {
+    let request = RelocationRequest {
         issuing_faction: faction,
         formation: owner,
         hq_destination: state.unit(hq).unwrap().position(),
         facing: HexDirection::West,
-    }) {
+    };
+    let excluded = match state.preview_formation_march(request) {
         Ok(review) => review.excluded,
         Err(RelocationRejection::NoMarchParticipants { excluded }) => excluded,
         other => panic!("unexpected march review {other:?}"),
     };
+    let protected = match state.preview_player_march(request, false) {
+        Ok(review) => review.march.excluded,
+        Err(
+            RelocationRejection::NoMarchParticipants { excluded }
+            | RelocationRejection::InsufficientMarchParticipants { excluded, .. },
+        ) => excluded,
+        other => panic!("unexpected player containment decision {other:?}"),
+    };
     for unit_id in mission.participants {
+        assert!(protected.iter().any(|row| row.unit_id == unit_id
+            && row.reason == RelocationExclusionReason::FrontageMission));
         assert!(excluded.iter().any(|row| {
             row.unit_id == unit_id && row.reason == RelocationExclusionReason::FrontageMission
         }));

@@ -363,7 +363,7 @@ impl GameState {
         }
     }
 
-    fn install_frontline_objective(
+    pub(super) fn install_frontline_objective(
         &mut self,
         preview: &FrontLineObjectivePreview,
     ) -> std::result::Result<u64, Reject> {
