@@ -804,7 +804,7 @@ pub(super) fn describe(key: Caption, ui: &PersonnelUi, state: &GameState) -> Str
             };
             let battalions = ui.manager.battalions;
             let hint = if !ui.marked.is_empty() && !ui.manager.expanded {
-                "\nWhole formations · Ctrl + right-click to assign · U to unassign"
+                "\nCtrl + right-click HQ or line to assign\nV Leave Frontline · U Unassign Command"
             } else {
                 ""
             };

@@ -1484,8 +1484,12 @@ fn project_counters(
             hover.description.clone_from(&entry.description);
             hover.group_summary = entry.headquarters.is_none()
                 && (entry.members.len() > 1 || entry.filter.group.is_none());
-            if !context.terrain_drafting() {
-                input.capture_pointer();
+            if !context.terrain_drafting()
+                && !gesture.mouse.as_deref().is_some_and(|mouse| {
+                    crate::selection::direct_order_pointer(mouse, gesture.keys.as_deref())
+                })
+            {
+                input.capture_counter_pointer(gesture.mouse.as_deref());
             }
             if let Some(click) = click {
                 if let Some(overlaps) = context.overlaps.as_deref_mut() {

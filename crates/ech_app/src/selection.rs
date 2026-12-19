@@ -77,29 +77,12 @@ struct SelectionUiInput<'w> {
     motion: Option<Res<'w, CameraGestureMotion>>,
     scale: Option<Res<'w, bevy::ui::UiScale>>,
     capture: Option<Res<'w, crate::ui_theme::UiInputCapture>>,
-    micro_hover: Option<Res<'w, crate::units::micro_stacks::MicroCounterHover>>,
-    formation_hover: Option<Res<'w, crate::formation_overview_ui::FormationCounterHover>>,
-    macro_hover: Option<Res<'w, crate::macro_overview_ui::MacroCounterHover>>,
     scroll: Option<Res<'w, bevy::input::mouse::AccumulatedMouseScroll>>,
 }
 
 impl SelectionUiInput<'_> {
     fn scale(&self) -> f32 {
         self.scale.as_deref().map_or(1.0, |scale| scale.0)
-    }
-
-    fn over_counter(&self) -> bool {
-        self.micro_hover
-            .as_deref()
-            .is_some_and(|hover| hover.target.is_some())
-            || self
-                .formation_hover
-                .as_deref()
-                .is_some_and(|hover| hover.target.is_some())
-            || self
-                .macro_hover
-                .as_deref()
-                .is_some_and(|hover| hover.target.is_some())
     }
 
     fn captured(&self) -> bool {
@@ -133,6 +116,10 @@ pub(crate) struct FrontLineAssignmentResolved;
 /// Contextual direct map orders have been collected for the current frame.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, SystemSet)]
 pub(crate) struct ContextualOrderResolved;
+
+/// Completed map orders precede consumers of a formation movement intent.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, SystemSet)]
+pub(crate) struct DirectMapOrderResolved;
 
 /// Screen-space combat markers and stack trays have current-frame positions and hit regions.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, SystemSet)]
@@ -219,7 +206,10 @@ impl Plugin for MapSelectionPlugin {
             )
             .add_session_systems(
                 PostUpdate,
-                (queue_movement_commands, update_selection_readout)
+                (
+                    queue_movement_commands.in_set(DirectMapOrderResolved),
+                    update_selection_readout,
+                )
                     .chain()
                     .after(SelectionResolved)
                     .in_set(ContextualOrderResolved)
@@ -401,9 +391,9 @@ struct DragSelection {
 
 /// A completed, unobstructed terrain click. The relocation UI consumes it once
 /// at the regular map command collection boundary.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct FormationMoveClick {
-    pub(crate) formation: FormationId,
+    pub(crate) formations: Vec<FormationId>,
     pub(crate) destination: MicroHexCoord,
     pub(crate) append: bool,
 }
@@ -415,30 +405,33 @@ pub(crate) struct DirectFormationMove(pub(crate) Option<FormationMoveClick>);
 struct CapturedSelection {
     modifiers: SelectionModifiers,
     exceeded_drag_threshold: bool,
-    formation: Option<(FormationId, u64, MicroHexCoord)>,
 }
 
 /// Only a canonical whole-formation selection may issue an on-map march.
-pub(crate) fn direct_march_source(
+pub(crate) fn direct_march_sources(
     selection: &MapSelection,
     formations: &crate::operational_ui::FormationSelection,
     inspector: &crate::operational_ui::InspectorState,
     tool: Option<&crate::toolbar::ActiveMapTool>,
     simulation: &SimulationResource,
-) -> Option<FormationId> {
+) -> Option<Vec<FormationId>> {
     if !selection.units().is_empty()
-        || formations.iter().len() != 1
+        || formations.is_empty()
         || inspector.focus() != crate::operational_ui::InspectorFocus::Formation
         || tool.is_some_and(|tool| *tool != crate::toolbar::ActiveMapTool::None)
     {
         return None;
     }
-    let formation = formations.selected()?;
     let state = simulation.state();
-    let record = state.oob().formation(formation)?;
-    (simulation.can_command_faction(record.faction())
-        && crate::relocation::begin_unavailable(Some(record), state).is_none())
-    .then_some(formation)
+    let ids: Vec<_> = formations.iter().collect();
+    ids.iter()
+        .all(|&formation| {
+            state.oob().formation(formation).is_some_and(|record| {
+                simulation.can_command_faction(record.faction())
+                    && crate::relocation::begin_unavailable(Some(record), state).is_none()
+            })
+        })
+        .then_some(ids)
 }
 
 /// Stable presentation identity, independent of retained widget slots and grouping order.
@@ -893,7 +886,6 @@ impl ContextualOrderFeedback {
 
 #[derive(SystemParam)]
 pub(crate) struct SelectionContext<'w> {
-    pub(crate) direct_movement: Option<ResMut<'w, DirectFormationMove>>,
     pub(crate) overlaps: Option<ResMut<'w, CounterOverlapState>>,
     pub(crate) formations: Option<ResMut<'w, crate::operational_ui::FormationSelection>>,
     pub(crate) front_line: Option<ResMut<'w, crate::frontline::FrontLineToolState>>,
@@ -2211,43 +2203,16 @@ fn resolve_pointer_selection(
         drag.start = None;
         drag.current = None;
         clicks.cancel();
-        captured.formation = None;
         return;
     }
 
     let modifiers = SelectionModifiers::from_keys(Some(&keyboard));
     let policy = policy.as_deref().copied().unwrap_or_default();
-    let direct_candidate = || {
-        if ui_scale.over_counter()
-            || modifiers.control
-            || click_occupant(&selection, &simulation, modifiers.shift, policy).is_some()
-            || context
-                .front_line
-                .as_deref()
-                .is_some_and(|front| front.blocks_map_orders())
-        {
-            return None;
-        }
-        let formations = context.formations.as_deref()?;
-        let formation = direct_march_source(
-            &selection,
-            formations,
-            inspector.as_deref()?,
-            context.map_tool.as_deref(),
-            &simulation,
-        )?;
-        Some((formation, formations.revision(), selection.hovered?))
-    };
     if mouse.just_pressed(MouseButton::Left) {
         *captured = CapturedSelection {
             modifiers,
             exceeded_drag_threshold: false,
-            formation: direct_candidate(),
         };
-    }
-    // A change of intent mid-gesture must never turn append into replacement.
-    if captured.modifiers.shift != modifiers.shift {
-        captured.formation = None;
     }
     captured.modifiers.control |= modifiers.control;
     captured.modifiers.shift |= modifiers.shift;
@@ -2277,20 +2242,6 @@ fn resolve_pointer_selection(
                 return;
             }
             let clicked = click_occupant(&selection, &simulation, toggled, policy);
-            if let Some((formation, revision, destination)) = captured.formation.take()
-                && !modifiers.control
-                && clicked.is_none()
-                && direct_candidate() == Some((formation, revision, destination))
-                && let Some(request) = context.direct_movement.as_deref_mut()
-            {
-                request.0 = Some(FormationMoveClick {
-                    formation,
-                    destination,
-                    append: modifiers.shift,
-                });
-                clicks.cancel();
-                return;
-            }
             let gesture = clicked.map(|id| {
                 if !modifiers.unmodified() {
                     clicks.cancel();
@@ -2503,10 +2454,33 @@ fn attack_order_resolution(
     }
 }
 
+#[derive(SystemParam)]
+struct FormationMoveRouting<'w> {
+    selection: Option<Res<'w, crate::operational_ui::FormationSelection>>,
+    inspector: Option<Res<'w, crate::operational_ui::InspectorState>>,
+    direct: Option<ResMut<'w, DirectFormationMove>>,
+}
+
+#[derive(Clone)]
+struct PendingFormationMove {
+    click: FormationMoveClick,
+    revision: u64,
+    cursor: Vec2,
+}
+
+/// Let a right-button map order pass through a decorative counter face.
+/// Ctrl-right retains the dedicated assignment gesture.
+pub(crate) fn direct_order_pointer(
+    mouse: &ButtonInput<MouseButton>,
+    keys: Option<&ButtonInput<KeyCode>>,
+) -> bool {
+    (mouse.pressed(MouseButton::Right) || mouse.just_released(MouseButton::Right))
+        && !SelectionModifiers::from_keys(keys).control
+}
+
 #[allow(clippy::too_many_arguments)]
 fn queue_movement_commands(
-    mouse: Res<ButtonInput<MouseButton>>,
-    keyboard: Res<ButtonInput<KeyCode>>,
+    (mouse, keyboard): (Res<ButtonInput<MouseButton>>, Res<ButtonInput<KeyCode>>),
     windows: Query<&Window, With<PrimaryWindow>>,
     panel: Res<crate::oob_panel::OobPanelState>,
     stack_tray: Option<Res<StackTrayState>>,
@@ -2520,34 +2494,27 @@ fn queue_movement_commands(
     simulation: Option<Res<SimulationResource>>,
     mut queue: ResMut<CommandQueue>,
     mut feedback: ResMut<ContextualOrderFeedback>,
+    mut formations: FormationMoveRouting,
+    mut pending: Local<Option<PendingFormationMove>>,
 ) {
     let hierarchy_gesture = mouse.just_pressed(MouseButton::Right)
         && (keyboard.pressed(KeyCode::ControlLeft) || keyboard.pressed(KeyCode::ControlRight));
-    if matches!(
-        order_mode.as_deref(),
-        Some(
-            crate::toolbar::ActiveMapTool::ObjectivePick
-                | crate::toolbar::ActiveMapTool::OffensiveDraw
-                | crate::toolbar::ActiveMapTool::OffensiveEdit
-                | crate::toolbar::ActiveMapTool::FallbackDraw
-        )
-    ) && !hierarchy_gesture
-    {
-        return;
-    }
-    if mouse.just_pressed(MouseButton::Right) {
-        let blocked = ui_scale.captured()
-            || combat_capture
-                .as_deref()
-                .is_some_and(crate::combat::CombatPointerCapture::blocks_map_pointer)
-            || command_cards.as_deref().is_some_and(
-                crate::command_cards::CorpsCommandCardPointerCapture::blocks_map_pointer,
-            )
-            || toolbar_capture
-                .as_deref()
-                .is_some_and(crate::toolbar::ToolbarPointerCapture::blocks_map_pointer)
-            || windows.single().ok().is_some_and(|window| {
-                cursor_over_ui(
+    let blocked = ui_scale.captured()
+        || combat_capture
+            .as_deref()
+            .is_some_and(crate::combat::CombatPointerCapture::blocks_map_pointer)
+        || command_cards
+            .as_deref()
+            .is_some_and(crate::command_cards::CorpsCommandCardPointerCapture::blocks_map_pointer)
+        || toolbar_capture
+            .as_deref()
+            .is_some_and(crate::toolbar::ToolbarPointerCapture::blocks_map_pointer)
+        || front_line_tool
+            .as_deref()
+            .is_some_and(|tool| tool.blocks_map_orders())
+        || windows.single().ok().is_some_and(|window| {
+            !window.focused
+                || cursor_over_ui(
                     window.cursor_position(),
                     &panel,
                     stack_tray.as_deref(),
@@ -2555,18 +2522,115 @@ fn queue_movement_commands(
                     crate::ui_theme::UiScaleContext::from_window(window, ui_scale.scale()),
                     ui_scale.hud.as_deref(),
                 )
-            });
-        if hierarchy_gesture {
+        });
+    let mode = order_mode.as_deref().copied().unwrap_or_default();
+    let modifiers = SelectionModifiers::from_keys(Some(&keyboard));
+    let formation_context = selection.units.is_empty()
+        && formations
+            .selection
+            .as_deref()
+            .is_some_and(|ids| !ids.is_empty())
+        && formations.inspector.as_deref().is_some_and(|inspector| {
+            inspector.focus() == crate::operational_ui::InspectorFocus::Formation
+        });
+    if pending.is_some() || (formation_context && mouse.just_pressed(MouseButton::Right)) {
+        let candidate = (|| {
+            if blocked
+                || modifiers.control
+                || selection_cancel_key(&keyboard)
+                || keyboard.any_pressed([
+                    KeyCode::AltLeft,
+                    KeyCode::AltRight,
+                    KeyCode::SuperLeft,
+                    KeyCode::SuperRight,
+                ])
+                || mouse.any_pressed([MouseButton::Left, MouseButton::Middle])
+                || ui_scale
+                    .motion
+                    .as_deref()
+                    .is_some_and(|motion| motion.moving)
+                || ui_scale
+                    .scroll
+                    .as_deref()
+                    .is_some_and(|scroll| scroll.delta != Vec2::ZERO)
+            {
+                return None;
+            }
+            let selected = formations.selection.as_deref()?;
+            let formations = direct_march_sources(
+                &selection,
+                selected,
+                formations.inspector.as_deref()?,
+                order_mode.as_deref(),
+                simulation.as_deref()?,
+            )?;
+            let cursor = windows.single().ok()?.cursor_position()?;
+            Some(PendingFormationMove {
+                click: FormationMoveClick {
+                    formations,
+                    destination: selection.hovered?,
+                    append: modifiers.shift,
+                },
+                revision: selected.revision(),
+                cursor,
+            })
+        })();
+        if mouse.just_pressed(MouseButton::Right) {
+            *pending = candidate;
+            if pending.is_none()
+                && !blocked
+                && !hierarchy_gesture
+                && mode == crate::toolbar::ActiveMapTool::None
+            {
+                feedback.set("Select eligible whole formations and right-click a loaded map cell.");
+            }
+            return;
+        }
+        let Some(press) = pending.take() else {
+            return;
+        };
+        if let Some(end) = candidate
+            && end.click == press.click
+            && end.revision == press.revision
+            && end.cursor.distance(press.cursor) <= DRAG_THRESHOLD * ui_scale.scale()
+        {
+            if mouse.just_released(MouseButton::Right) {
+                if let Some(request) = formations.direct.as_deref_mut() {
+                    request.0 = Some(press.click);
+                }
+            } else if mouse.pressed(MouseButton::Right) {
+                *pending = Some(press);
+            }
+        }
+        return;
+    }
+    if mouse.just_pressed(MouseButton::Right) {
+        if hierarchy_gesture
+            || selection_cancel_key(&keyboard)
+            || keyboard.any_pressed([
+                KeyCode::AltLeft,
+                KeyCode::AltRight,
+                KeyCode::SuperLeft,
+                KeyCode::SuperRight,
+            ])
+            || mouse.any_pressed([MouseButton::Left, MouseButton::Middle])
+            || ui_scale
+                .motion
+                .as_deref()
+                .is_some_and(|motion| motion.moving)
+            || ui_scale
+                .scroll
+                .as_deref()
+                .is_some_and(|scroll| scroll.delta != Vec2::ZERO)
+        {
             return;
         }
         if !blocked && let Some(destination) = selection.hovered {
             if selection.units.is_empty() {
-                feedback.set("Select a unit before issuing a direct map order.");
+                feedback.set("Select a unit or whole formation before issuing a direct map order.");
                 return;
             }
-            let append =
-                keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
-            let mode = order_mode.as_deref().copied().unwrap_or_default();
+            let append = modifiers.shift;
             match mode {
                 crate::toolbar::ActiveMapTool::ObjectivePick
                 | crate::toolbar::ActiveMapTool::OffensiveDraw
@@ -2608,6 +2672,12 @@ fn queue_movement_commands(
         }
     }
     if keyboard.just_pressed(KeyCode::KeyH)
+        && matches!(
+            mode,
+            crate::toolbar::ActiveMapTool::None
+                | crate::toolbar::ActiveMapTool::Move
+                | crate::toolbar::ActiveMapTool::Attack
+        )
         && !ui_scale
             .capture
             .as_deref()
@@ -3625,6 +3695,8 @@ mod tests {
         enum Gesture {
             Plain,
             Append,
+            Multi,
+            SelectOnly,
             ControlShift,
             ReleasedShift,
             Super,
@@ -3638,6 +3710,8 @@ mod tests {
         for gesture in [
             Plain,
             Append,
+            Multi,
+            SelectOnly,
             ControlShift,
             ReleasedShift,
             Super,
@@ -3688,10 +3762,16 @@ mod tests {
                 .init_resource::<CameraGestureMotion>()
                 .init_resource::<crate::oob_panel::OobPanelState>()
                 .init_resource::<ButtonInput<KeyCode>>()
-                .init_resource::<ButtonInput<MouseButton>>();
+                .init_resource::<ButtonInput<MouseButton>>()
+                .init_resource::<CommandQueue>();
             app.world_mut()
                 .resource_mut::<FormationSelection>()
                 .select(formation);
+            if gesture == Multi {
+                app.world_mut()
+                    .resource_mut::<FormationSelection>()
+                    .replace_commands(&[formation, FormationId::new(115)], Some(formation));
+            }
             app.world_mut()
                 .resource_mut::<InspectorState>()
                 .focus_formation();
@@ -3699,6 +3779,7 @@ mod tests {
             window.set_cursor_position(Some(Vec2::new(400., 200.)));
             app.world_mut().spawn((window, PrimaryWindow));
             install_terrain_selection_test_input(&mut app);
+            app.add_systems(Update, queue_movement_commands);
             let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
             if matches!(gesture, Append | ControlShift | ReleasedShift) {
                 keys.press(KeyCode::ShiftLeft);
@@ -3706,9 +3787,14 @@ mod tests {
             if gesture == ControlShift {
                 keys.press(KeyCode::ControlLeft);
             }
+            let button = if gesture == SelectOnly {
+                MouseButton::Left
+            } else {
+                MouseButton::Right
+            };
             app.world_mut()
                 .resource_mut::<ButtonInput<MouseButton>>()
-                .press(MouseButton::Left);
+                .press(button);
             app.update();
             assert!(app.world().resource::<DirectFormationMove>().0.is_none());
             if gesture == Ui {
@@ -3734,12 +3820,22 @@ mod tests {
                     .resource_mut::<ButtonInput<KeyCode>>()
                     .press(KeyCode::SuperLeft);
             }
-            release_pointer(&mut app);
-            let expected = matches!(gesture, Plain | Append).then_some(FormationMoveClick {
-                formation,
-                destination,
-                append: gesture == Append,
-            });
+            {
+                let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+                mouse.clear();
+                mouse.release(button);
+            }
+            app.update();
+            let expected =
+                matches!(gesture, Plain | Append | Counter | Multi).then_some(FormationMoveClick {
+                    formations: if gesture == Multi {
+                        vec![formation, FormationId::new(115)]
+                    } else {
+                        vec![formation]
+                    },
+                    destination: target,
+                    append: gesture == Append,
+                });
             assert_eq!(app.world().resource::<DirectFormationMove>().0, expected);
             if expected.is_some() {
                 assert_eq!(

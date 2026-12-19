@@ -340,6 +340,8 @@ pub(crate) struct CommandOutcome {
     pub(crate) relocation_result:
         Option<Result<ech_sim::RelocationCommandResult, ech_sim::CommandAuthorityRejection>>,
     pub(crate) relocation_revision: u64,
+    pub(crate) advance_receipt: Option<(ech_sim::FormationId, String)>,
+    pub(crate) advance_revision: u64,
     /// Dedicated outcome survives unrelated commands at the same boundary.
     pub(crate) objective_result: Option<
         Result<ech_sim::FrontLineObjectiveCommandResult, ech_sim::CommandAuthorityRejection>,

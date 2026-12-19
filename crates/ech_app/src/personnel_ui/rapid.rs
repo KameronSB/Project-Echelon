@@ -11,6 +11,7 @@ use crate::{
 enum Destination {
     Portrait(gesture::Target),
     Headquarters(UnitId, FormationId),
+    Front(ech_sim::FrontLineOrderId, u64, u64),
 }
 
 struct Press {
@@ -36,7 +37,30 @@ fn destination(world: &mut World, point: Vec2, scale: f32) -> Result<Destination
     let Some((unit, id)) =
         unit.and_then(|u| crate::selection::formation_for_hq(sim, u).map(|id| (u, id)))
     else {
-        return Err("Ctrl + right-click a Corps or Army portrait or its physical HQ.");
+        if !hover.is_some_and(|h| h.rect.is_some_and(|r| r.contains(point / scale)))
+            && !world
+                .get_resource::<CounterOverlapState>()
+                .is_some_and(|overlaps| {
+                    overlaps
+                        .published()
+                        .any(|(_, rect)| rect.contains(point / scale))
+                })
+        {
+            let corps = world.resource::<FormationSelection>().iter().all(|id| {
+                sim.state()
+                    .oob()
+                    .formation(id)
+                    .is_some_and(|f| f.kind() == ech_sim::FormationKind::ArmyCorps)
+            });
+            if let Some((source, revision, participation)) =
+                crate::frontline::assignment_at_cursor(world, corps)
+            {
+                return Ok(Destination::Front(source, revision, participation));
+            }
+        }
+        return Err(
+            "Ctrl + right-click a Corps or Army portrait, physical HQ or exposed frontline.",
+        );
     };
     if world
         .get_resource::<CounterOverlapState>()
@@ -85,8 +109,9 @@ pub(super) fn route(world: &mut World) {
     let keys = world.resource::<ButtonInput<KeyCode>>();
     let control = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
     let unassign = keys.just_pressed(KeyCode::KeyU) && !control;
+    let leave = keys.just_pressed(KeyCode::KeyV) && !control;
     let down = mouse.just_pressed(MouseButton::Right) && control;
-    if !down && !unassign && world.resource::<Pending>().0.is_none() {
+    if !down && !unassign && !leave && world.resource::<Pending>().0.is_none() {
         return;
     }
     let up = mouse.just_released(MouseButton::Right);
@@ -107,22 +132,30 @@ pub(super) fn route(world: &mut World) {
         return;
     }
     if !world.resource::<MapSelection>().units().is_empty() {
-        if down {
+        if down || unassign || leave {
             manager::notify(world, "Select whole formations to change command.");
         }
         return;
     }
-    if unassign {
+    if unassign || leave {
         if previous.is_none()
             && !held
             && !up
-            && !world.resource::<UiInputCapture>().keyboard_focused()
+            && world
+                .resource::<UiInputCapture>()
+                .shortcut_available(|surface| {
+                    world.get::<HudPanel>(surface) == Some(&HudPanel::Assignment)
+                })
             && world
                 .query_filtered::<&Window, With<bevy::window::PrimaryWindow>>()
                 .single(world)
                 .is_ok_and(|window| window.focused)
         {
-            request(world, None);
+            if leave && !unassign {
+                front_request(world, None);
+            } else if !leave {
+                request(world, None);
+            }
         }
         return;
     }
@@ -163,10 +196,50 @@ pub(super) fn route(world: &mut World) {
         return;
     }
     let parent = match target {
+        Destination::Front(source, ..) => return front_request(world, Some(source)),
         Destination::Headquarters(_, id) => Some(id),
         Destination::Portrait(hit) => hit.parent,
     };
     request(world, parent);
+}
+
+fn front_request(world: &mut World, target: Option<ech_sim::FrontLineOrderId>) {
+    let ids = world
+        .resource::<FormationSelection>()
+        .iter()
+        .collect::<Vec<_>>();
+    let sim = world.resource::<SimulationResource>();
+    let proposal = (|| {
+        let country = sim.strategic_country().ok_or("Select a country first.")?;
+        let state = sim.state();
+        let Some(source) = target else {
+            return handoff::prepare(sim, &ids, handoff::Duty::Withdraw);
+        };
+        let superior = state
+            .front_line_order(source)
+            .ok_or("Frontline changed.")?
+            .commanding_formation();
+        let action = if ids
+            .iter()
+            .all(|&id| state.operation_source_for(id) == Some(source))
+        {
+            ech_sim::HandoffAction::Join(source)
+        } else {
+            ech_sim::HandoffAction::ReportAndJoin { superior, source }
+        };
+        state
+            .preview_handoff(country, &ids, action)
+            .map(|p| p.command())
+            .map_err(|r| r.to_string())
+    })();
+    match proposal {
+        Ok(cmd) if sim.permits_command(&cmd) => {
+            crate::command_tray::close(world);
+            review_command(world, cmd);
+        }
+        Ok(_) => manager::notify(world, "That frontline is outside your command."),
+        Err(reason) => manager::notify(world, &format!("Frontline · {reason}")),
+    }
 }
 
 pub(super) fn request(world: &mut World, parent: Option<FormationId>) {

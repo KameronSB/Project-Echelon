@@ -7,8 +7,8 @@ use bevy::{
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
 };
 use ech_sim::{
-    FactionId, FormationId, FormationMarchReview, GameState, HexDirection, RelocationPlanId,
-    RelocationRequest, RelocationStatus, TerritorialControl, UnitId,
+    FactionId, FormationId, FormationMarchReview, GameState, RelocationPlanId, RelocationRequest,
+    RelocationStatus, TerritorialControl, UnitId,
 };
 
 use super::{button_point, focus, map_point};
@@ -89,7 +89,8 @@ fn prepare(world: &mut World) {
     if let Ok(opening) = std::env::var("ECH_FRONTAGE_REVIEW") {
         use crate::overview::{Overview, ViewOverride};
         let view = match opening.as_str() {
-            "march-direct" => ViewOverride::Auto,
+            "march-direct" | "march-army-move" => ViewOverride::Auto,
+            "march-join" | "march-advance" | "march-release" => ViewOverride::Micro,
             "march-regiment" => ViewOverride::Macro,
             "march-organic" => ViewOverride::Formations,
             "march-brigade" => ViewOverride::Micro,
@@ -102,9 +103,22 @@ fn prepare(world: &mut World) {
         world.resource_mut::<Overview>().view_override = view;
         let mut capture = world.resource_mut::<MarchCapture>();
         capture.direct_opening = Some(formation);
-        capture.step = 13;
+        capture.step = match opening.as_str() {
+            "march-direct" if std::env::var_os("ECH_ADVANCE_ROUTE").is_some() => 28,
+            "march-join" => 20,
+            "march-release" => 26,
+            "march-advance" => 27,
+            _ => 13,
+        };
         resize(world, 1920., 1080., 1.);
-        choose_direct_destination(world, false);
+        if world.resource::<MarchCapture>().step == 13 {
+            choose_direct_destination(world, false);
+        } else if opening == "march-join" {
+            focus(world, ech_core::MicroHexCoord::new(0, 0));
+        } else if world.resource::<MarchCapture>().step == 28 {
+            world.resource_mut::<Overview>().force_micro();
+            focus(world, ech_core::MicroHexCoord::new(1, 2));
+        }
         return;
     }
     let state = world.resource::<SimulationResource>().state();
@@ -135,13 +149,24 @@ fn prepare(world: &mut World) {
         .take(64)
         .find_map(|hq_destination| {
             let review = state
-                .preview_formation_march(RelocationRequest {
-                    issuing_faction: FactionId::SideA,
-                    formation: FORMATION,
-                    hq_destination,
-                    facing: HexDirection::East,
-                })
-                .ok()?;
+                .preview_player_march(
+                    RelocationRequest {
+                        issuing_faction: FactionId::SideA,
+                        formation: FORMATION,
+                        hq_destination,
+                        facing: state
+                            .automatic_march_facing(
+                                FORMATION,
+                                FactionId::SideA,
+                                hq_destination,
+                                false,
+                            )
+                            .ok()?,
+                    },
+                    false,
+                )
+                .ok()?
+                .march;
             review.excluded.is_empty().then_some(review)
         })
         .expect("bounded read-only probe setup finds an intact friendly destination");
@@ -189,7 +214,15 @@ fn click_position(world: &mut World, step: u8) -> Option<Vec2> {
                 .hq_destination;
             map_point(world, destination)
         }
-        6 => button_point(world, RelocationAction::Confirm),
+        6 | 26 | 27 => button_point(world, RelocationAction::Confirm),
+        20 => crate::frontline::probe_assignment_point(world),
+        28 => map_point(world, ech_core::MicroHexCoord::new(1, 2)),
+        21 | 23 => {
+            let entity = crate::hud_probe::rendered_button(world, "Confirm")?;
+            let ratio = world.query::<&Window>().single(world).ok()?.scale_factor()
+                * world.resource::<UiScale>().0;
+            Some(world.get::<UiGlobalTransform>(entity)?.affine().translation / ratio)
+        }
         7 => button_point(world, ClockButtonAction::SelectSpeed(SpeedLevel::Five)),
         8 | 10 => button_point(world, ClockButtonAction::PauseToggle),
         11 => button_point(world, RelocationAction::CancelPlan),
@@ -210,7 +243,14 @@ fn pointer(world: &mut World) {
         .delta = Vec2::ZERO;
     let press = phase == 5 || step == 1 && phase == 8;
     let release = phase == 6 || step == 1 && phase == 9;
-    let point = if frame >= 70 && matches!(step, 0..=4 | 6..=8 | 10 | 11 | 13..=16) {
+    if frame >= 70 && press && step == 22 {
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyV);
+    }
+    let point = if frame >= 70
+        && matches!(step, 0..=4 | 6..=8 | 10 | 11 | 13..=16 | 20 | 21 | 23 | 26..=28)
+    {
         if press {
             let point = click_position(world, step);
             assert!(
@@ -229,7 +269,7 @@ fn pointer(world: &mut World) {
     };
     let scale = world.resource::<UiScale>().0;
     for mut window in world.query::<&mut Window>().iter_mut(world) {
-        if point.is_some() && !window.focused {
+        if (point.is_some() || step == 22 && press) && !window.focused {
             eprintln!("Project Echelon probe supplies window focus for the pointer gesture");
             window.bypass_change_detection().focused = true;
         }
@@ -238,16 +278,26 @@ fn pointer(world: &mut World) {
             .set_cursor_position(point.map(|point| point * scale));
     }
     if point.is_some() && (press || release) {
+        if step == 20 {
+            world
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::ControlLeft);
+        }
         if step == 14 {
             world
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .press(KeyCode::ShiftLeft);
         }
         let mut mouse = world.resource_mut::<ButtonInput<MouseButton>>();
-        mouse.press(MouseButton::Left);
+        let button = if matches!(step, 4 | 13..=15 | 20 | 28) {
+            MouseButton::Right
+        } else {
+            MouseButton::Left
+        };
+        mouse.press(button);
         if release {
             mouse.clear();
-            mouse.release(MouseButton::Left);
+            mouse.release(button);
         }
     }
     if frame >= 70 && step == 0 && phase == 29 {
@@ -357,12 +407,11 @@ fn choose_direct_destination(world: &mut World, append: bool) {
                 hq_destination,
                 facing: crate::relocation::direct_facing(state, formation, hq_destination, append),
             };
-            let review = if append {
-                state.preview_formation_march_append(request)
-            } else {
-                state.preview_formation_march(request)
+            let proposal = state.preview_player_march(request, append).ok()?;
+            if proposal.requires_review() {
+                return None;
             }
-            .ok()?;
+            let review = proposal.march;
             review.excluded.is_empty().then_some(review)
         })
         .expect("native direct route finds an intact assembly proposal");
@@ -376,6 +425,63 @@ fn choose_direct_destination(world: &mut World, append: bool) {
 
 fn check_stage(world: &mut World, step: u8) {
     let capture = world.resource::<MarchCapture>();
+    if step >= 20 {
+        let formation = capture.direct_opening.unwrap();
+        let state = world.resource::<SimulationResource>().state();
+        assert_eq!(state.clock().elapsed().value(), 0);
+        let parent = state
+            .oob()
+            .effective_parent(formation, state.clock().elapsed());
+        let image = match step {
+            20 => {
+                assert!(parent.is_none());
+                assert!(crate::hud_probe::rendered_button(world, "Confirm").is_some());
+                "12-combined-review"
+            }
+            21 => {
+                assert_eq!(parent.unwrap().kind(), ech_sim::FormationKind::ArmyCorps);
+                assert!(state.can_amend_operation(formation, false));
+                "13-joined"
+            }
+            22 => {
+                assert!(state.can_amend_operation(formation, false));
+                assert!(crate::hud_probe::rendered_button(world, "Confirm").is_some());
+                "14-leave-review"
+            }
+            23 => {
+                assert_eq!(parent.unwrap().kind(), ech_sim::FormationKind::ArmyCorps);
+                assert!(!state.can_amend_operation(formation, false));
+                "15-left-still-reports"
+            }
+            26 => {
+                let plan = state.formation_relocation(formation).unwrap();
+                assert_eq!(plan.preview.participants.len(), 10);
+                "16-release-ordered"
+            }
+            27 | 28 => {
+                let line = state.front_line_order_for_formation(formation).unwrap();
+                assert_eq!(
+                    state
+                        .objective_for_source(line.id())
+                        .unwrap()
+                        .objective
+                        .target,
+                    ech_core::MicroHexCoord::new(1, 2)
+                );
+                assert!(
+                    state
+                        .objective_for_source(line.id())
+                        .unwrap()
+                        .offensive_plan
+                        .is_some()
+                );
+                "17-capture-ordered"
+            }
+            _ => unreachable!(),
+        };
+        screenshot(world, image);
+        return;
+    }
     match step {
         0 => {
             assert!(world.resource::<FormationSelection>().is_empty());
@@ -501,8 +607,8 @@ fn check_stage(world: &mut World, step: u8) {
             screenshot(
                 world,
                 match step {
-                    13 => "08-direct-left-click-admitted",
-                    14 => "09-shift-left-queued-march",
+                    13 => "08-direct-right-click-admitted",
+                    14 => "09-shift-right-queued-march",
                     _ => "10-repeat-direct-replacement",
                 },
             );
@@ -565,7 +671,10 @@ fn advance(world: &mut World) {
     if phase == 22 {
         check_stage(world, step);
     }
-    if (step == 17 || world.resource::<MarchCapture>().direct_opening.is_some()) && phase == 30 {
+    if (matches!(step, 17 | 23 | 26..=28)
+        || step == 13 && world.resource::<MarchCapture>().direct_opening.is_some())
+        && phase == 30
+    {
         let capture = world.resource::<MarchCapture>();
         fs::write(capture.directory.join("trace.csv"), &capture.trace).expect("native march trace");
         eprintln!(

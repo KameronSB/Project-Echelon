@@ -511,7 +511,7 @@ fn save_route(world: &mut World) {
         }
         16 => {
             let destination = world.resource::<Probe>().destination.unwrap();
-            map_click(world, destination, MouseButton::Left);
+            map_click(world, destination, MouseButton::Right);
             advance(world);
         }
         17 => {

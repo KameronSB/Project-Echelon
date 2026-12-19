@@ -371,7 +371,7 @@ fn review_browser_uses_cli_starts_and_checks_free_play_before_replacement() {
     click(&mut app, Action::Group(ScenarioGroup::DeveloperLegacy));
     click(&mut app, Action::Group(ScenarioGroup::Review));
     let opening = Review::from_launch("milan", FactionId::SideA, false).unwrap();
-    assert_eq!(REVIEWS.len(), 48);
+    assert_eq!(REVIEWS.len(), 52);
     for key in [
         "march",
         "march-terrain",
@@ -535,7 +535,14 @@ fn gameplay_review_pauses_every_opening_and_does_not_leak_into_free_play() {
                     Opening::DirectBrigade => 115,
                     Opening::DirectRegiment => 112,
                     Opening::OrganicRegiment => 111,
-                    Opening::ArmyAllocation | Opening::ChangeCorps => 140,
+                    Opening::ArmyAllocation | Opening::ChangeCorps | Opening::JoinSector => 140,
+                    Opening::ArmyMarch => {
+                        assert_eq!(
+                            sim.state().oob().formation(owner).unwrap().kind(),
+                            ech_sim::FormationKind::Army
+                        );
+                        owner.value()
+                    }
                     _ => 110,
                 };
                 assert_eq!(owner, FormationId::new(expected));

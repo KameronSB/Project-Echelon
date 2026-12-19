@@ -221,6 +221,7 @@ fn subject(command: &C, state: &ech_sim::GameState) -> String {
         }
         C::IssueAttackOrder { target, .. } => format!("Attack ({}, {})", target.q(), target.r()),
         C::CancelCombat { combat_id } => format!("Cancel combat {combat_id}"),
+        C::OrderFormationAdvance { review } => format!("Advance · {}", name(review.formation)),
         C::SetFrontLineObjective { preview } => {
             format!("Formation task on line {}", preview.request.source)
         }
@@ -228,6 +229,12 @@ fn subject(command: &C, state: &ech_sim::GameState) -> String {
         C::RepositionFormation { preview } => {
             format!("Reposition formation {}", preview.request.formation)
         }
+        C::MarchFormations { batch } => format!("Move {} formations", batch.reviews.len()),
+        C::PlayerFormationMarch { review } => format!(
+            "{} · {}",
+            if review.append { "Queue" } else { "March" },
+            name(review.march.preview.request.formation)
+        ),
         C::MarchFormation { review } => {
             format!("March · {}", name(review.preview.request.formation))
         }
@@ -289,6 +296,14 @@ fn subject(command: &C, state: &ech_sim::GameState) -> String {
             };
             match preview.action {
                 ech_sim::HandoffAction::Independent => format!("{source} to Independent Commands"),
+                ech_sim::HandoffAction::ReportAndJoin {
+                    superior,
+                    source: line,
+                } => format!("{source} to {} · join line {line}", name(superior)),
+                ech_sim::HandoffAction::LeaveOwned(_) | ech_sim::HandoffAction::Withdraw(_) => {
+                    format!("Leave frontline · {source}")
+                }
+                ech_sim::HandoffAction::Join(_) => format!("Join frontline · {source}"),
                 ech_sim::HandoffAction::ReportTo(target) => format!("{source} to {}", name(target)),
                 ech_sim::HandoffAction::ReportToArmy { army, .. } => {
                     let target = match preview.formations.as_slice() {
@@ -297,7 +312,7 @@ fn subject(command: &C, state: &ech_sim::GameState) -> String {
                     };
                     format!("{source} to {}", name(target))
                 }
-                _ => format!("Handoff · {source}"),
+                ech_sim::HandoffAction::Organic => format!("Handoff · {source}"),
             }
         }
         C::CancelHandoff { .. } => "Cancel pending handoff".into(),
@@ -357,7 +372,7 @@ fn group_reason(reason: ech_sim::GroupUnitFailureReason) -> &'static str {
     }
 }
 
-fn rejection_reason(result: &R, state: &ech_sim::GameState) -> Option<String> {
+pub(super) fn rejection_reason(result: &R, state: &ech_sim::GameState) -> Option<String> {
     use ech_sim::*;
     Some(match result {
         R::EncounterFinished => "mission has ended".into(),
@@ -489,6 +504,11 @@ fn progress(result: &R, command: &C) -> &'static str {
         | R::MovementWaypointAppended { .. } => "Travel uses simulation ticks.",
         R::FormationRelocation(ech_sim::RelocationCommandResult::Accepted { .. }) => {
             "Deployment travel advances on simulation ticks."
+        }
+        R::FrontLineObjective(ech_sim::FrontLineObjectiveCommandResult::Updated { .. })
+            if matches!(command, C::OrderFormationAdvance { .. }) =>
+        {
+            "Capture and hold ordered. Inspect the frontline for resistance, coverage and recovery."
         }
         R::FrontLineObjective(ech_sim::FrontLineObjectiveCommandResult::Updated { .. }) => {
             "Inspect the formation for holder and task progress."

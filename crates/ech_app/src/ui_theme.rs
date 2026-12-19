@@ -325,10 +325,28 @@ impl UiInputCapture {
             || self.external_keyboard
     }
 
+    /// Let a panel accept its own shortcuts after an ordinary pointer click.
+    /// Text editing, keyboard navigation and consumed keys still take priority.
+    pub(crate) fn shortcut_available(&self, owns: impl FnOnce(Entity) -> bool) -> bool {
+        self.focused.is_none()
+            && !self.keyboard_consumed
+            && !self.external_keyboard
+            && self.surface_focus.is_none_or(owns)
+    }
+
     /// Claim a projected widget press discovered after the early UI focus pass.
     pub(crate) fn capture_pointer(&mut self) {
         self.blocked = true;
         self.captured = true;
+    }
+
+    /// Decorative counter hover blocks selection without retaining a press
+    /// that could consume the next independent right-button movement gesture.
+    pub(crate) fn capture_counter_pointer(&mut self, mouse: Option<&ButtonInput<MouseButton>>) {
+        self.blocked = true;
+        if mouse.is_some_and(|mouse| mouse.pressed(MouseButton::Left)) {
+            self.captured = true;
+        }
     }
 
     pub(crate) fn set_browser_keyboard(&mut self, active: bool) {
@@ -399,6 +417,7 @@ pub(crate) fn route_ui_input(
         .ok()
         .and_then(|window| window.physical_cursor_position());
     let drafting = crate::selection::terrain_drafting(map_tool.as_deref());
+    let direct_order = crate::selection::direct_order_pointer(&mouse, Some(&keys));
     let over = cursor.is_some_and(|point| {
         surfaces.iter().any(
             |(_, computed, transform, node, inherited, visible, _, clip, counter, marker)| {
@@ -406,7 +425,7 @@ pub(crate) fn route_ui_input(
                     && *visible != Visibility::Hidden
                     && inherited.get()
                     && ui_node_contains_point(computed, transform, clip, point)
-                    && !(drafting && (counter || marker))
+                    && !(drafting && (counter || marker) || direct_order && counter)
             },
         )
     });

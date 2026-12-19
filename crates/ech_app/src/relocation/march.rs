@@ -150,8 +150,6 @@ pub(super) fn draw_routes(mesh: &mut MeshData, state: &GameState, review: &Forma
         let from = position(state, from);
         let to = position(state, to);
         let width = if headquarters { 0.095 } else { 0.04 };
-        for (start, end) in [(0.08, 0.42), (0.57, 0.91)] {
-            stroke(mesh, from.lerp(to, start), from.lerp(to, end), width);
-        }
+        stroke(mesh, from.lerp(to, 0.08), from.lerp(to, 0.92), width);
     }
 }

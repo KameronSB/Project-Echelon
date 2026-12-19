@@ -97,6 +97,22 @@ pub(crate) const REVIEWS: &[Review] = &[
     ),
     Review::march("march-repeat", "Redirect or queue", MarchReview::Repeat),
     Review::march(
+        "march-release",
+        "Leave duty and assemble",
+        MarchReview::ReleaseFront,
+    ),
+    Review::march(
+        "march-join",
+        "Ctrl-right a Corps sector",
+        MarchReview::JoinSector,
+    ),
+    Review::march("march-army-move", "Move an Army", MarchReview::ArmyMarch),
+    Review::march(
+        "march-advance",
+        "Capture and hold",
+        MarchReview::LocalAdvance,
+    ),
+    Review::march(
         "march-army",
         "Assign through Army",
         MarchReview::ArmyAllocation,

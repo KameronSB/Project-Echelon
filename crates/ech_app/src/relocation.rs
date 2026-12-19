@@ -3,8 +3,9 @@ use crate::ui_button::{UiButton as Button, UiInteraction as Interaction};
 use bevy::{prelude::*, window::PrimaryWindow};
 use ech_core::MicroHexCoord;
 use ech_sim::{
-    FormationId, FormationMarchReview, GameCommand, HexDirection, RelocationCommandResult,
-    RelocationPlanId, RelocationPreview, RelocationRequest,
+    FormationAdvanceReview, FormationId, FormationMarchReview, GameCommand, HexDirection,
+    PlayerMarchBatch, PlayerMarchReview, RelocationCommandResult, RelocationPlanId,
+    RelocationPreview, RelocationRequest,
 };
 
 use crate::{
@@ -40,6 +41,7 @@ impl Plugin for RelocationPlugin {
                 PostUpdate,
                 (direct_destination_input, hover_destination)
                     .chain()
+                    .after(crate::selection::DirectMapOrderResolved)
                     .in_set(crate::selection::ContextualOrderResolved)
                     .in_set(crate::clock::GameplayCommandCollection::Map),
             )
@@ -56,6 +58,7 @@ impl Plugin for RelocationPlugin {
 #[derive(Clone, Copy, Component, Debug, Eq, PartialEq)]
 pub(crate) enum RelocationAction {
     Begin,
+    AutoFace,
     Face(HexDirection),
     Confirm,
     CancelPreview,
@@ -70,6 +73,10 @@ pub(crate) struct RelocationUi {
     pub(crate) destination: Option<MicroHexCoord>,
     pub(crate) preview: Option<RelocationPreview>,
     pub(crate) march: Option<FormationMarchReview>,
+    player: Option<PlayerMarchReview>,
+    player_batch: Option<PlayerMarchBatch>,
+    batch_targets: Vec<FormationId>,
+    advance: Option<FormationAdvanceReview>,
     pub(crate) tracked_plan: Option<RelocationPlanId>,
     pub(crate) feedback: String,
     pub(crate) drafting: bool,
@@ -77,6 +84,7 @@ pub(crate) struct RelocationUi {
     pub(crate) preview_micros: u128,
     preview_runs: u64,
     outcome_revision: u64,
+    pending_advance: Option<u64>,
     facing: Option<HexDirection>,
     append: bool,
     hover_anchor: Option<MicroHexCoord>,
@@ -92,13 +100,17 @@ impl RelocationUi {
     }
 
     fn rebuild(&mut self, simulation: &SimulationResource) {
+        self.pending_advance = None;
         self.preview = None;
         self.march = None;
+        self.player = None;
+        self.player_batch = None;
+        self.advance = None;
         self.march_members.clear();
         self.member_page = 0;
         self.geometry_revision = self.geometry_revision.saturating_add(1);
         let (Some(formation), Some(hq_destination)) = (self.formation, self.destination) else {
-            self.feedback = "Click the friendly hex for the assembly anchor.".into();
+            self.feedback = "Right-click a map hex for the destination.".into();
             return;
         };
         let Some(record) = simulation.state().oob().formation(formation) else {
@@ -110,30 +122,112 @@ impl RelocationUi {
             self.feedback = "This formation is outside your command authority.".into();
             return;
         }
+        let state = simulation.state();
+        if !state
+            .map()
+            .get(hq_destination)
+            .is_some_and(|cell| cell.is_traversable())
+        {
+            self.feedback = "Choose a loaded, traversable destination.".into();
+            return;
+        }
+        let started = std::time::Instant::now();
+        self.preview_runs = self.preview_runs.saturating_add(1);
+        if state.control_at(hq_destination)
+            != Some(ech_sim::TerritorialControl::Controlled(record.faction()))
+        {
+            if self.batch_targets.len() > 1 {
+                self.feedback = "Select a common command to advance multiple formations into hostile territory.".into();
+                return;
+            }
+            let result = state.preview_formation_advance(
+                formation,
+                record.faction(),
+                hq_destination,
+                self.append,
+            );
+            self.preview_micros = started.elapsed().as_micros();
+            match result {
+                Ok(review) if simulation.permits_command(&review.command()) => {
+                    self.feedback = review.summary();
+                    self.advance = Some(review);
+                }
+                Ok(_) => self.feedback = "This formation is outside your command authority.".into(),
+                Err(reason) => self.feedback = format!("Cannot advance. {reason}"),
+            }
+            return;
+        }
+        if self.batch_targets.len() > 1 {
+            let result = state.preview_player_marches(
+                &self.batch_targets,
+                record.faction(),
+                hq_destination,
+                self.append,
+                self.facing,
+            );
+            self.preview_micros = started.elapsed().as_micros();
+            match result {
+                Ok(batch) if simulation.permits_command(&batch.command()) => {
+                    self.feedback = batch.summary();
+                    self.march_members = batch
+                        .reviews
+                        .iter()
+                        .flat_map(|review| march::review_member_rows(state, &review.march))
+                        .collect();
+                    if let Some(first) = batch.reviews.first() {
+                        self.preview = Some(first.march.preview.clone());
+                        self.march = Some(first.march.clone());
+                    }
+                    self.player_batch = Some(batch);
+                }
+                Ok(_) => {
+                    self.feedback = "These formations are outside your command authority.".into()
+                }
+                Err(reason) => {
+                    self.feedback = format!("Cannot move the selected formations. {reason}")
+                }
+            }
+            return;
+        }
+        let facing = match self.facing {
+            Some(facing) => facing,
+            None => match state.automatic_march_facing(
+                formation,
+                record.faction(),
+                hq_destination,
+                self.append,
+            ) {
+                Ok(facing) => facing,
+                Err(reason) => {
+                    self.feedback = format!("Cannot determine assembly facing. {reason}");
+                    return;
+                }
+            },
+        };
         let request = RelocationRequest {
             issuing_faction: record.faction(),
             formation,
             hq_destination,
-            facing: self.facing.unwrap_or(HexDirection::East),
+            facing,
         };
-        let started = std::time::Instant::now();
-        self.preview_runs = self.preview_runs.saturating_add(1);
-        let result = if self.append {
-            simulation.state().preview_formation_march_append(request)
-        } else {
-            simulation.state().preview_formation_march(request)
-        };
+        let result = state.preview_player_march(request, self.append);
         self.preview_micros = started.elapsed().as_micros();
         match result {
             Ok(review) => {
-                if !simulation.permits_command(&march_command(review.clone(), self.append)) {
+                if !simulation.permits_command(&review.command()) {
                     self.feedback = "This formation is outside your command authority.".into();
                     return;
                 }
-                self.feedback = march::review_summary(&review);
-                self.march_members = march::review_member_rows(simulation.state(), &review);
-                self.preview = Some(review.preview.clone());
-                self.march = Some(review);
+                self.feedback = march::review_summary(&review.march);
+                let release = review.release_summary();
+                if !release.is_empty() {
+                    self.feedback.push('\n');
+                    self.feedback.push_str(&release);
+                }
+                self.march_members = march::review_member_rows(state, &review.march);
+                self.preview = Some(review.march.preview.clone());
+                self.march = Some(review.march.clone());
+                self.player = Some(review);
             }
             Err(reason) => {
                 if let ech_sim::RelocationRejection::NoMarchParticipants { excluded } = &reason {
@@ -173,10 +267,11 @@ impl RelocationUi {
         sim: &SimulationResource,
     ) {
         self.formation = Some(formation);
+        self.batch_targets = vec![formation];
         self.append = false;
         self.drafting = true;
         self.destination = destination;
-        self.facing = Some(HexDirection::East);
+        self.facing = None;
         self.hover_anchor = None;
         self.pointer_start = None;
         self.rebuild(sim);
@@ -187,34 +282,55 @@ impl RelocationUi {
         click: crate::selection::FormationMoveClick,
         simulation: &SimulationResource,
         queue: &mut CommandQueue,
-        outcome_revision: u64,
+        outcome: &CommandOutcome,
     ) {
         if self.drafting || self.queued {
+            self.feedback = "Finish the current movement request first.".into();
             return;
         }
-        self.formation = Some(click.formation);
+        self.formation = click.formations.first().copied();
+        self.batch_targets = click.formations;
         self.destination = Some(click.destination);
-        self.facing = Some(direct_facing(
-            simulation.state(),
-            click.formation,
-            click.destination,
-            click.append,
-        ));
+        self.facing = None;
         self.append = click.append;
         self.hover_anchor = None;
         self.pointer_start = None;
         self.rebuild(simulation);
-        let Some(review) = self.march.as_ref() else {
+        if let Some(review) = &self.advance {
+            if review.requires_review() {
+                self.drafting = true;
+            } else {
+                queue.push(review.command());
+                self.pending_advance = Some(outcome.advance_revision);
+                self.advance = None;
+                self.feedback = "Advance queued for authoritative validation.".into();
+            }
+            return;
+        }
+        if let Some(batch) = &self.player_batch {
+            if batch.requires_review() {
+                self.drafting = true;
+            } else {
+                queue.push(batch.command());
+                self.player_batch = None;
+                self.queued = true;
+                self.outcome_revision = outcome.relocation_revision;
+                self.feedback =
+                    "Formation movement batch queued for authoritative validation.".into();
+            }
+            return;
+        }
+        let Some(review) = self.player.as_ref() else {
             self.restore_tracked(simulation.state());
             return;
         };
-        if !review.excluded.is_empty() {
+        if review.requires_review() || !review.march.excluded.is_empty() {
             self.drafting = true;
             return;
         }
-        queue.push(march_command(review.clone(), self.append));
+        queue.push(review.command());
         self.queued = true;
-        self.outcome_revision = outcome_revision;
+        self.outcome_revision = outcome.relocation_revision;
         self.feedback = "Queued for authoritative validation, including while paused...".into();
     }
 
@@ -228,6 +344,9 @@ impl RelocationUi {
 
     fn restore_tracked(&mut self, state: &ech_sim::GameState) {
         self.march = None;
+        self.player = None;
+        self.player_batch = None;
+        self.advance = None;
         self.march_members.clear();
         self.member_page = 0;
         let plan = self.formation.and_then(|id| {
@@ -305,57 +424,15 @@ pub(crate) fn direct_facing(
     destination: MicroHexCoord,
     append: bool,
 ) -> HexDirection {
-    let origins = if append
-        && let Some(plan) = state.formation_relocation(formation)
-        && plan.status != ech_sim::RelocationStatus::Cancelled
-    {
-        vec![plan.preview.request.hq_destination]
-    } else if let Some(position) = state
+    state
         .oob()
         .formation(formation)
-        .and_then(ech_sim::FormationRecord::hq_unit)
-        .and_then(|id| state.unit(id))
-        .filter(|unit| unit.is_on_map())
-        .map(ech_sim::Unit::position)
-    {
-        vec![position]
-    } else {
-        state
-            .effective_operational_manoeuvre_battalion_ids(formation)
-            .into_iter()
-            .filter_map(|id| state.unit(id))
-            .filter(|unit| unit.is_on_map())
-            .map(ech_sim::Unit::position)
-            .collect()
-    };
-    let Some(neighbours) = destination.checked_neighbours() else {
-        return HexDirection::East;
-    };
-    HexDirection::ALL
-        .into_iter()
-        .min_by_key(|&direction| {
-            let rear = neighbours[(direction as usize + 3) % neighbours.len()];
-            (
-                origins
-                    .iter()
-                    .map(|origin| origin.distance_to(rear))
-                    .sum::<u64>(),
-                direction,
-            )
+        .and_then(|record| {
+            state
+                .automatic_march_facing(formation, record.faction(), destination, append)
+                .ok()
         })
         .unwrap_or(HexDirection::East)
-}
-
-fn march_command(review: FormationMarchReview, append: bool) -> GameCommand {
-    if append {
-        GameCommand::AppendFormationMarch {
-            review: Box::new(review),
-        }
-    } else {
-        GameCommand::MarchFormation {
-            review: Box::new(review),
-        }
-    }
 }
 
 /// Cheap structural source check; full roster and route admission stays in ech_sim.
@@ -374,9 +451,7 @@ pub(crate) fn begin_unavailable(
         Err(
             ech_sim::RelocationRejection::UnsupportedScope
             | ech_sim::RelocationRejection::MarchRequiresDivision,
-        ) => Some(
-            "Choose an eligible Division, Brigade or Regiment; Corps and Army have separate deployment controls.",
-        ),
+        ) => Some("Choose an eligible command formation with manoeuvre members."),
         Err(ech_sim::RelocationRejection::MissingPhysicalHeadquarters) => {
             Some("This formation has no eligible command host or physical HQ.")
         }
@@ -491,7 +566,7 @@ fn setup(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     commands.insert_resource(RelocationMaterial(materials.add(StandardMaterial {
-        base_color: Color::srgb(0.3, 1.0, 0.85),
+        base_color: Color::srgb(0.84, 0.78, 0.56),
         unlit: true,
         ..default()
     })));
@@ -529,8 +604,10 @@ fn setup(
                     ..default()
                 })
                 .with_children(|row| {
-                    let mut actions =
-                        vec![(RelocationAction::Begin, "Reposition Formation".to_owned())];
+                    let mut actions = vec![
+                        (RelocationAction::Begin, "Plan formation march".to_owned()),
+                        (RelocationAction::AutoFace, "Auto facing".to_owned()),
+                    ];
                     actions.extend(
                         HexDirection::ALL
                             .into_iter()
@@ -591,6 +668,18 @@ fn observe_outcome(
     simulation: Res<SimulationResource>,
     mut ui: ResMut<RelocationUi>,
 ) {
+    if ui
+        .pending_advance
+        .is_some_and(|previous| previous != outcome.advance_revision)
+    {
+        ui.pending_advance = None;
+        if let Some((formation, message)) = &outcome.advance_receipt
+            && ui.formation == Some(*formation)
+        {
+            ui.restore_tracked(simulation.state());
+            ui.feedback.clone_from(message);
+        }
+    }
     if !ui.queued || outcome.relocation_revision == ui.outcome_revision {
         return;
     }
@@ -690,23 +779,43 @@ fn buttons(
                 offensive.close();
                 ui.begin(formation, None, &simulation);
             }
+            RelocationAction::AutoFace => {
+                ui.facing = None;
+                ui.rebuild(&simulation);
+            }
             RelocationAction::Face(facing) => {
                 ui.facing = Some(facing);
                 ui.rebuild(&simulation);
             }
             RelocationAction::Confirm => {
-                if ui.drafting
-                    && let Some(command) = ui
-                        .march
-                        .clone()
-                        .map(|review| march_command(review, ui.append))
-                        .or_else(|| {
-                            ui.preview
-                                .clone()
-                                .map(|preview| GameCommand::RepositionFormation {
-                                    preview: Box::new(preview),
-                                })
-                        })
+                if !ui.drafting {
+                    continue;
+                }
+                if let Some(batch) = ui.player_batch.take() {
+                    queue.push(batch.command());
+                    ui.drafting = false;
+                    ui.queued = true;
+                    ui.outcome_revision = outcome.relocation_revision;
+                    ui.feedback =
+                        "Formation movement batch queued for authoritative validation.".into();
+                    ui.geometry_revision = ui.geometry_revision.saturating_add(1);
+                } else if let Some(review) = ui.advance.take() {
+                    queue.push(review.command());
+                    ui.pending_advance = Some(outcome.advance_revision);
+                    ui.drafting = false;
+                    ui.feedback = "Advance queued for authoritative validation.".into();
+                    ui.geometry_revision = ui.geometry_revision.saturating_add(1);
+                } else if let Some(command) = ui
+                    .player
+                    .as_ref()
+                    .map(PlayerMarchReview::command)
+                    .or_else(|| {
+                        ui.preview
+                            .clone()
+                            .map(|preview| GameCommand::RepositionFormation {
+                                preview: Box::new(preview),
+                            })
+                    })
                 {
                     queue.push(command);
                     ui.queued = true;
@@ -752,14 +861,12 @@ fn direct_destination_input(
     mut feedback: ResMut<crate::selection::ContextualOrderFeedback>,
 ) {
     if let Some(click) = click.0.take() {
-        ui.direct_move(click, &simulation, &mut queue, outcome.relocation_revision);
-        if !ui.queued {
-            feedback.set(if ui.drafting {
-                "Some members must stay behind. Review the march before confirming.".into()
-            } else {
-                ui.feedback.clone()
-            });
-        }
+        ui.direct_move(click, &simulation, &mut queue, &outcome);
+        feedback.set(if ui.drafting {
+            "Review the movement and any changed duties before confirming.".into()
+        } else {
+            ui.feedback.clone()
+        });
     }
 }
 
@@ -788,7 +895,7 @@ fn hover_destination(
         {
             return None;
         }
-        let formation = crate::selection::direct_march_source(
+        let formations = crate::selection::direct_march_sources(
             &selection,
             &formations,
             &inspector,
@@ -797,14 +904,11 @@ fn hover_destination(
         )?;
         let coordinate = selection.hovered()?;
         let state = simulation.state();
-        let record = state.oob().formation(formation)?;
+        state.oob().formation(*formations.first()?)?;
         (state
             .map()
             .get(coordinate)
-            .is_some_and(|tile| tile.is_traversable())
-            && state.control_at(coordinate)
-                == Some(ech_sim::TerritorialControl::Controlled(record.faction()))
-            && state.occupants_at(coordinate).is_empty())
+            .is_some_and(|tile| tile.is_traversable()))
         .then_some(coordinate)
     })();
     if ui.hover_anchor != anchor {
@@ -850,12 +954,12 @@ fn destination_input(
         .into_iter()
         .any(|key| keys.pressed(key))
         || mouse.pressed(MouseButton::Middle)
-        || mouse.pressed(MouseButton::Right)
+        || mouse.pressed(MouseButton::Left)
     {
         ui.pointer_start = None;
         return;
     }
-    if mouse.just_pressed(MouseButton::Left) {
+    if mouse.just_pressed(MouseButton::Right) {
         ui.pointer_start = window.cursor_position();
     }
     let coordinates = crate::ui_theme::UiScaleContext::from_window(
@@ -869,7 +973,7 @@ fn destination_input(
     }) {
         ui.pointer_start = None;
     }
-    if !mouse.just_released(MouseButton::Left) {
+    if !mouse.just_released(MouseButton::Right) {
         return;
     }
     let Some(_) = ui.pointer_start.take() else {
@@ -923,6 +1027,7 @@ fn update_panel(
     });
     if !ui.drafting && !ui.queued && ui.formation != selected {
         ui.formation = selected;
+        ui.batch_targets = selected.into_iter().collect();
         ui.feedback.clear();
         ui.restore_tracked(simulation.state());
     }
@@ -966,14 +1071,20 @@ fn update_panel(
         content.push_str(reason);
         content.push('\n');
     }
-    if ui.drafting {
+    if ui.drafting && ui.advance.is_none() {
         content.push_str(&format!(
             "Assembly anchor {} · facing {}\n",
             ui.destination.map_or_else(
                 || "choose destination".into(),
                 |cell| format!("({}, {})", cell.q(), cell.r())
             ),
-            ui.facing.unwrap_or(HexDirection::East).technical_label()
+            if let Some(facing) = ui.facing {
+                facing.technical_label()
+            } else if let Some(preview) = &ui.preview {
+                preview.request.facing.technical_label()
+            } else {
+                "Automatic"
+            }
         ));
     }
     content.push_str(&ui.feedback);
@@ -982,7 +1093,7 @@ fn update_panel(
         && let Some(preview) = &ui.preview
     {
         if ui.march.is_some() {
-            content.push_str("\nDashed lines trace the proposed routes. Rings mark destinations.");
+            content.push_str("\nGold lines show proposed routes. Rings mark destinations.");
         } else {
             for area in preview.areas.iter().take(4) {
                 content.push_str(&march::area_row(simulation.state(), area));
@@ -1007,9 +1118,6 @@ fn update_panel(
         if plan.status == ech_sim::RelocationStatus::Cancelled {
             content.push_str("\nCancelled. Deployment progress tracking ended.");
         } else {
-            if ui.preview.is_some() {
-                content.push_str("\nOutlines show admitted destinations.");
-            }
             content.push_str(&progress_text(plan));
         }
         if plan.status != ech_sim::RelocationStatus::Cancelled {
@@ -1052,13 +1160,16 @@ fn update_panel(
             RelocationAction::Begin => !ui.drafting,
             RelocationAction::CancelPlan => !ui.drafting && cancellable,
             RelocationAction::PreviousMembers | RelocationAction::NextMembers => pages > 1,
+            RelocationAction::AutoFace | RelocationAction::Face(_) => {
+                ui.drafting && ui.advance.is_none()
+            }
             _ => ui.drafting,
         };
         let usable = visible
             && !ui.queued
             && match action {
                 RelocationAction::Begin => unavailable.is_none() && selected.is_some(),
-                RelocationAction::Confirm => ui.preview.is_some(),
+                RelocationAction::Confirm => ui.preview.is_some() || ui.advance.is_some(),
                 RelocationAction::PreviousMembers => page > 0,
                 RelocationAction::NextMembers => page + 1 < pages,
                 _ => true,
@@ -1076,7 +1187,9 @@ fn update_panel(
         }
         let color = if !usable {
             theme.button_disabled
-        } else if matches!(action, RelocationAction::Face(f) if Some(*f) == ui.facing) {
+        } else if matches!(action, RelocationAction::Face(f) if Some(*f) == ui.facing)
+            || (*action == RelocationAction::AutoFace && ui.facing.is_none())
+        {
             theme.selection_highlight
         } else {
             theme.button_normal
@@ -1162,15 +1275,30 @@ fn render_preview(
     }
     geometry.revision = Some(ui.geometry_revision);
     let mut mesh = MeshData::default();
-    if ui.drafting
-        && let Some(review) = &ui.march
-    {
-        march::draw_routes(&mut mesh, simulation.state(), review);
+    if ui.drafting {
+        if let Some(batch) = &ui.player_batch {
+            for review in &batch.reviews {
+                march::draw_routes(&mut mesh, simulation.state(), &review.march);
+            }
+        } else if let Some(review) = &ui.march {
+            march::draw_routes(&mut mesh, simulation.state(), review);
+        }
     }
     if let Some(anchor) = ui.hover_anchor {
         ring(&mut mesh, position(simulation.state(), anchor), 1.0);
     }
-    if let Some(preview) = &ui.preview {
+    if ui.drafting
+        && ui.advance.is_some()
+        && let Some(destination) = ui.destination
+    {
+        ring(&mut mesh, position(simulation.state(), destination), 1.0);
+    }
+    let previews: Vec<_> = if let Some(batch) = &ui.player_batch {
+        batch.reviews.iter().map(|r| &r.march.preview).collect()
+    } else {
+        ui.preview.iter().collect()
+    };
+    for preview in previews.into_iter().filter(|_| ui.drafting) {
         for assignment in &preview.participants {
             ring(
                 &mut mesh,
@@ -1200,7 +1328,9 @@ fn render_preview(
                 );
             }
         }
-        if let Some(neighbours) = preview.request.hq_destination.checked_neighbours() {
+        if ui.facing.is_some()
+            && let Some(neighbours) = preview.request.hq_destination.checked_neighbours()
+        {
             let tip = position(
                 simulation.state(),
                 neighbours[preview.request.facing as usize],
@@ -1219,7 +1349,9 @@ fn render_preview(
         ManagedMeshChange::None => {}
         ManagedMeshChange::Hide(entity) | ManagedMeshChange::Show(entity) => {
             if let Ok(mut visible) = visibility.get_mut(entity) {
-                *visible = if ui.preview.is_some() || ui.hover_anchor.is_some() {
+                *visible = if (ui.drafting && (ui.preview.is_some() || ui.advance.is_some()))
+                    || ui.hover_anchor.is_some()
+                {
                     Visibility::Visible
                 } else {
                     Visibility::Hidden
@@ -1321,17 +1453,22 @@ mod tests {
         let (mut simulation, preview) = fixture();
         let before = simulation.state().clone();
         let click = crate::selection::FormationMoveClick {
-            formation: preview.request.formation,
+            formations: vec![preview.request.formation],
             destination: preview.request.hq_destination,
             append: false,
         };
         let mut ui = RelocationUi::default();
         let mut queue = CommandQueue::default();
-        ui.direct_move(click, &simulation, &mut queue, 0);
+        ui.direct_move(
+            click.clone(),
+            &simulation,
+            &mut queue,
+            &CommandOutcome::default(),
+        );
         assert!(ui.queued && !ui.drafting);
         assert!(matches!(
             queue.drain().as_slice(),
-            [GameCommand::MarchFormation { .. }]
+            [GameCommand::PlayerFormationMarch { .. }]
         ));
         assert_eq!(simulation.state(), &before);
         let member = preview
@@ -1358,7 +1495,7 @@ mod tests {
         });
         let before = simulation.state().clone();
         let mut ui = RelocationUi::default();
-        ui.direct_move(click, &simulation, &mut queue, 0);
+        ui.direct_move(click, &simulation, &mut queue, &CommandOutcome::default());
         assert!(ui.drafting && !ui.queued);
         assert!(queue.is_empty());
         assert!(
@@ -1373,24 +1510,24 @@ mod tests {
     }
 
     #[test]
-    fn shift_left_uses_the_formation_append_command() {
+    fn shift_right_uses_the_formation_append_command() {
         let (simulation, preview) = fixture();
         let mut ui = RelocationUi::default();
         let mut queue = CommandQueue::default();
         ui.direct_move(
             crate::selection::FormationMoveClick {
-                formation: preview.request.formation,
+                formations: vec![preview.request.formation],
                 destination: preview.request.hq_destination,
                 append: true,
             },
             &simulation,
             &mut queue,
-            0,
+            &CommandOutcome::default(),
         );
         assert!(ui.queued);
         assert!(matches!(
             queue.drain().as_slice(),
-            [GameCommand::AppendFormationMarch { .. }]
+            [GameCommand::PlayerFormationMarch { .. }]
         ));
     }
 
@@ -1577,8 +1714,20 @@ mod tests {
         ui.rebuild(&simulation);
         let march = simulation
             .state()
-            .preview_formation_march(preview.request)
-            .unwrap();
+            .preview_player_march(
+                RelocationRequest {
+                    facing: direct_facing(
+                        simulation.state(),
+                        preview.request.formation,
+                        preview.request.hq_destination,
+                        false,
+                    ),
+                    ..preview.request
+                },
+                false,
+            )
+            .unwrap()
+            .march;
         assert_eq!(ui.preview.as_ref(), Some(&march.preview));
         assert!(ui.march.is_some());
         ui.facing = Some(HexDirection::West);
@@ -1630,6 +1779,7 @@ mod tests {
             &simulation,
         );
         let review = ui.march.clone().unwrap();
+        let command = ui.player.as_ref().unwrap().command();
         assert!(
             review
                 .excluded
@@ -1648,12 +1798,7 @@ mod tests {
         ));
         app.update();
         let commands = app.world_mut().resource_mut::<CommandQueue>().drain();
-        assert_eq!(
-            commands,
-            vec![GameCommand::MarchFormation {
-                review: Box::new(review)
-            }]
-        );
+        assert_eq!(commands, vec![command]);
         assert_eq!(
             app.world().resource::<SimulationResource>().state(),
             &baseline
