@@ -181,8 +181,17 @@ impl PlayerMarchReview {
                 self.reserve_releases.len()
             ));
         }
-        if !self.released_duties.is_empty() {
-            summary.push(format!("{} members leave routine deployment while the march or arrival hold is retained. Authored frontage may lose coverage.", self.released_duties.len()));
+        let marches = self
+            .released_duties
+            .iter()
+            .filter(|duty| duty.reason == RelocationExclusionReason::ExistingRelocation)
+            .count();
+        if marches > 0 {
+            summary.push(format!("{marches} members replace their subordinate march or assembly hold with this command's march."));
+        }
+        let deployments = self.released_duties.len() - marches;
+        if deployments > 0 {
+            summary.push(format!("{deployments} members leave routine deployment while the march or arrival hold is retained. Authored frontage may lose coverage."));
         }
         summary.join(" ")
     }

@@ -1536,13 +1536,13 @@ fn project_counters(
                 let policy = cache.stamp.map(|stamp| stamp.policy).unwrap_or_default();
                 if click.click == crate::selection::CounterClick::Double
                     && let Some(formation) = formation
-                    && context.select_explicit_formation(
+                    && context.promote_hq(
                         formation,
                         &simulation,
                         policy,
                         &mut selection,
                         &mut inspector,
-                        false,
+                        click.modifiers.control,
                     )
                 {
                     continue;

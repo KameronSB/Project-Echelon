@@ -431,7 +431,12 @@ pub(crate) fn direct_march_sources(
                     && crate::relocation::begin_unavailable(Some(record), state).is_none()
             })
         })
-        .then_some(ids)
+        .then(|| {
+            state
+                .oob()
+                .canonicalise_operational_selection(&ids, state.clock().elapsed())
+        })
+        .filter(|roots| !roots.is_empty())
 }
 
 /// Stable presentation identity, independent of retained widget slots and grouping order.
@@ -516,12 +521,12 @@ pub(crate) struct CompletedSelectionClick {
     pub(crate) modifiers: SelectionModifiers,
 }
 
-/// Complete press/release gestures only. Modified clicks never participate in
-/// double-click cadence. Drags and cancelled focus clear both pending and prior clicks.
+/// Pair completed gestures with the same identity and modifier intent. A
+/// Ctrl pair can promote an HQ, while Shift retains range selection.
 #[derive(Default)]
 pub(crate) struct CounterClickTracker {
     pressed: Option<(CounterClickTarget, Vec2, SelectionModifiers)>,
-    previous: Option<(CounterClickTarget, f64)>,
+    previous: Option<(CounterClickTarget, f64, SelectionModifiers)>,
 }
 
 impl CounterClickTracker {
@@ -566,7 +571,7 @@ impl CounterClickTracker {
             self.pressed = target
                 .zip(cursor_ui)
                 .map(|(target, point)| (target, point, modifiers));
-            if self.pressed.is_none() || !modifiers.unmodified() {
+            if self.pressed.is_none() {
                 self.previous = None;
             }
         }
@@ -585,20 +590,25 @@ impl CounterClickTracker {
             self.previous = None;
             return None;
         }
-        let click = if modifiers.unmodified() {
-            self.complete(pressed, seconds)
-        } else {
-            self.previous = None;
-            CounterClick::Single
-        };
+        let click = self.complete(pressed, seconds, modifiers);
         Some(CompletedSelectionClick { click, modifiers })
     }
 
-    fn complete(&mut self, target: CounterClickTarget, seconds: f64) -> CounterClick {
-        let double = self.previous.is_some_and(|(previous, last)| {
-            previous == target && (0.0..=0.4).contains(&(seconds - last))
+    fn complete(
+        &mut self,
+        target: CounterClickTarget,
+        seconds: f64,
+        modifiers: SelectionModifiers,
+    ) -> CounterClick {
+        if modifiers.shift || (modifiers.control && !matches!(target, CounterClickTarget::Unit(_)))
+        {
+            self.previous = None;
+            return CounterClick::Single;
+        }
+        let double = self.previous.is_some_and(|(previous, last, prior)| {
+            previous == target && prior == modifiers && (0.0..=0.4).contains(&(seconds - last))
         });
-        self.previous = (!double).then_some((target, seconds));
+        self.previous = (!double).then_some((target, seconds, modifiers));
         if double {
             CounterClick::Double
         } else {
@@ -1109,10 +1119,54 @@ impl SelectionContext<'_> {
             selection.clear_units();
             selection.set_selected(None);
         }
-        let canonical = oob.canonicalise_formation_selection(&ids, state.clock().elapsed());
+        let canonical = oob.canonicalise_operational_selection(&ids, state.clock().elapsed());
         formations.replace_commands(&canonical, Some(primary));
         inspector.focus_formation();
         self.activate_hq_selection(false);
+        true
+    }
+
+    /// Ctrl-double-click adds a whole command. Remove the physical HQ picked
+    /// by the first click only after a valid promotion. Other mixed recipients
+    /// remain explicit and continue to block whole-formation movement.
+    pub(crate) fn promote_hq(
+        &mut self,
+        id: FormationId,
+        simulation: &SimulationResource,
+        policy: CombatVisibilityPolicy,
+        selection: &mut MapSelection,
+        inspector: &mut crate::operational_ui::InspectorState,
+        control: bool,
+    ) -> bool {
+        if !control {
+            return self
+                .select_explicit_formation(id, simulation, policy, selection, inspector, false);
+        }
+        let Some(hq) = simulation
+            .state()
+            .oob()
+            .formation(id)
+            .and_then(ech_sim::FormationRecord::hq_unit)
+        else {
+            return false;
+        };
+        if !self.select_command_range(
+            id,
+            std::iter::once(id),
+            simulation,
+            policy,
+            selection,
+            inspector,
+            true,
+        ) {
+            return false;
+        }
+        selection.units.remove(hq);
+        selection.selected = selection
+            .units
+            .primary()
+            .and_then(|unit| simulation.unit(unit))
+            .map(Unit::position);
         true
     }
 
@@ -2242,27 +2296,27 @@ fn resolve_pointer_selection(
                 return;
             }
             let clicked = click_occupant(&selection, &simulation, toggled, policy);
+            if clicked.is_none() {
+                clicks.cancel();
+            }
             let gesture = clicked.map(|id| {
-                if !modifiers.unmodified() {
-                    clicks.cancel();
-                    return CounterClick::Single;
-                }
                 clicks.complete(
                     CounterClickTarget::Unit(id),
                     time.as_deref().map_or(0.0, Time::elapsed_secs_f64),
+                    modifiers,
                 )
             });
             let formation = clicked.and_then(|id| formation_for_hq(&simulation, id));
             if gesture == Some(CounterClick::Double)
                 && let Some(formation) = formation
                 && let Some(inspector) = inspector.as_deref_mut()
-                && context.select_explicit_formation(
+                && context.promote_hq(
                     formation,
                     &simulation,
                     policy,
                     &mut selection,
                     inspector,
-                    false,
+                    modifiers.control,
                 )
             {
                 return;
@@ -3527,6 +3581,83 @@ mod tests {
                 .resource::<crate::operational_ui::FormationSelection>()
                 .is_empty()
         );
+        assert!(app.world().resource::<CommandQueue>().is_empty());
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
+    }
+
+    #[test]
+    fn ctrl_hq_promotion_keeps_commands_and_only_consumes_the_promoted_hq() {
+        fn select(
+            sim: Res<SimulationResource>,
+            mut map: ResMut<MapSelection>,
+            mut inspector: ResMut<crate::operational_ui::InspectorState>,
+            mut context: SelectionContext,
+        ) {
+            let first = FormationId::new(110);
+            let second = FormationId::new(112);
+            let hq = UnitId::new(1190);
+            let unrelated = UnitId::new(1001);
+            let policy = CombatVisibilityPolicy::default();
+            assert!(context.promote_hq(first, &sim, policy, &mut map, &mut inspector, false));
+            for id in [unrelated, hq] {
+                assert!(context.select_physical_unit(
+                    id,
+                    &sim,
+                    policy,
+                    &mut map,
+                    &mut inspector,
+                    UnitSelectionAction::Toggle,
+                ));
+            }
+            assert!(!context.promote_hq(
+                second,
+                &sim,
+                CombatVisibilityPolicy::for_factions(false, true),
+                &mut map,
+                &mut inspector,
+                true,
+            ));
+            assert!(map.units().iter().eq([unrelated, hq]));
+            assert!(context.promote_hq(second, &sim, policy, &mut map, &mut inspector, true));
+            assert_eq!(map.single_selected_unit(), Some(unrelated));
+            let selected = context.formations.as_deref().unwrap();
+            assert!(selected.iter().eq([first, second]));
+            assert!(direct_march_sources(&map, selected, &inspector, None, &sim).is_none());
+            map.clear_units();
+            assert_eq!(
+                direct_march_sources(&map, selected, &inspector, None, &sim),
+                Some(vec![first, second])
+            );
+            assert!(!context.promote_hq(
+                FormationId::new(210),
+                &sim,
+                policy,
+                &mut map,
+                &mut inspector,
+                true
+            ));
+            assert!(
+                context
+                    .formations
+                    .as_deref()
+                    .unwrap()
+                    .iter()
+                    .eq([first, second])
+            );
+        }
+        let mut app = App::new();
+        let sim = SimulationResource::provisional();
+        let before = sim.state().clone();
+        app.insert_resource(sim)
+            .init_resource::<MapSelection>()
+            .init_resource::<crate::operational_ui::InspectorState>()
+            .init_resource::<crate::operational_ui::FormationSelection>()
+            .init_resource::<CommandQueue>()
+            .add_systems(Update, select);
+        app.update();
         assert!(app.world().resource::<CommandQueue>().is_empty());
         assert_eq!(
             app.world().resource::<SimulationResource>().state(),
@@ -5121,7 +5252,7 @@ mod tests {
         assert!(app.world().resource::<DragSelection>().start.is_none());
     }
     #[test]
-    fn modified_counter_gestures_never_promote_and_keep_pressed_modifiers() {
+    fn ctrl_clicks_pair_only_with_ctrl_and_shift_remains_a_single_gesture() {
         let mut tracker = CounterClickTracker::default();
         let mut mouse = ButtonInput::default();
         let target = CounterClickTarget::Unit(UnitId::new(1090));
@@ -5170,7 +5301,14 @@ mod tests {
                     true,
                 )
                 .unwrap();
-            assert_eq!(gesture.click, CounterClick::Single);
+            assert_eq!(
+                gesture.click,
+                if index == 1 {
+                    CounterClick::Double
+                } else {
+                    CounterClick::Single
+                }
+            );
             assert_eq!(gesture.modifiers, modifiers);
         }
         assert_eq!(

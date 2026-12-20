@@ -4069,7 +4069,12 @@ mod tests {
             .press(KeyCode::ControlLeft);
         // Leave a valid Corps line selected before each member press. Hover is
         // the real HQ coordinate, so an unblocked assignment path would emit.
+        // These are two separate Ctrl toggles, outside double-click cadence.
+        app.init_resource::<Time>();
         for expected in [vec![UnitId::new(1190)], expected_both.to_vec()] {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(std::time::Duration::from_millis(500));
             app.world_mut()
                 .resource_mut::<FrontLineToolState>()
                 .select_order(Some(order));

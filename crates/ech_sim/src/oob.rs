@@ -1086,6 +1086,29 @@ impl OrderOfBattle {
             .collect()
     }
 
+    /// Stable, distinct roots of the current operational command forest.
+    /// A detached organic descendant represents its own current manoeuvre
+    /// roster, so administrative ancestry alone never removes it here.
+    #[must_use]
+    pub fn canonicalise_operational_selection(
+        &self,
+        selected: &[FormationId],
+        tick: SimTick,
+    ) -> Vec<FormationId> {
+        let mut selected = selected.to_vec();
+        selected.sort_unstable();
+        selected.dedup();
+        selected
+            .iter()
+            .copied()
+            .filter(|candidate| {
+                !selected.iter().copied().any(|other| {
+                    other != *candidate && self.is_effective_ancestor_of(other, *candidate, tick)
+                })
+            })
+            .collect()
+    }
+
     /// Monotonic authoritative membership-boundary key.
     ///
     /// Deployment and presentation caches may both use this value; it changes
@@ -2592,6 +2615,24 @@ mod tests {
                 SimTick::ZERO,
             ),
             vec![FormationId::new(6)]
+        );
+        let former_parent = FormationId::new(2);
+        let detached = FormationId::new(3);
+        let assigned_parent = FormationId::new(6);
+        assert_eq!(
+            oob.canonicalise_operational_selection(&[former_parent, detached], SimTick::ZERO),
+            vec![former_parent, detached]
+        );
+        assert_eq!(
+            oob.canonicalise_operational_selection(
+                &[detached, assigned_parent, former_parent, detached],
+                SimTick::ZERO
+            ),
+            vec![former_parent, assigned_parent]
+        );
+        assert_eq!(
+            oob.canonicalise_formation_selection(&[former_parent, detached], SimTick::ZERO),
+            vec![former_parent]
         );
     }
 

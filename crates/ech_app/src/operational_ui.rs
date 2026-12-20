@@ -107,7 +107,7 @@ impl FormationSelection {
         }
     }
 
-    /// Toggles one eligible direct Corps subordinate and canonicalises the
+    /// Toggles one eligible command and canonicalises the
     /// whole client-local command selection. Ancestors take precedence over
     /// descendants, so the same manoeuvre roster cannot be represented twice.
     pub(crate) fn toggle_corps_candidate(
@@ -143,7 +143,7 @@ impl FormationSelection {
 
         let mut candidates = self.selected.iter().copied().collect::<Vec<_>>();
         candidates.push(id);
-        let canonical = oob.canonicalise_formation_selection(&candidates, tick);
+        let canonical = oob.canonicalise_operational_selection(&candidates, tick);
         let next = canonical.iter().copied().collect::<BTreeSet<_>>();
         let next_primary = next
             .contains(&id)
@@ -197,8 +197,10 @@ impl FormationSelection {
 
 pub(crate) fn formation_is_command_candidate(record: &ech_sim::FormationRecord) -> bool {
     formation_is_corps_subordinate_candidate(record)
-        || (record.kind() == FormationKind::ArmyCorps
-            && record.is_active()
+        || (matches!(
+            record.kind(),
+            FormationKind::ArmyCorps | FormationKind::Army
+        ) && record.is_active()
             && record.capabilities().is_independently_commandable())
 }
 
