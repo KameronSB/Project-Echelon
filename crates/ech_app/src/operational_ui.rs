@@ -491,6 +491,7 @@ struct FrontLineSectorInspectorStamp {
 
 #[derive(Default, Resource)]
 struct FrontLineInspectorCache {
+    physical: crate::frontline::army_sectors::CoverageWatch,
     stamp: Option<FrontLineInspectorStamp>,
     raw_stamp: Option<FrontLineInspectorStamp>,
     assigned_ids: Vec<UnitId>,
@@ -1673,9 +1674,16 @@ fn player_front_line_text(
         text.push_str("\n\nUse Edit or Delete in the command dock.");
         return text;
     }
+    if let Some(actual) = state
+        .physical_frontage_observation(order.id())
+        .filter(|p| p.resolved)
+    {
+        text.push('\n');
+        text.push_str(&crate::frontline::army_sectors::physical_summary(&actual));
+    }
     if let Some(coverage) = state.front_line_coverage_for_effective(order.id(), effective) {
         text.push_str(&format!(
-            "\nCoverage: {}\nFrontage: {} hexes | Assigned {} / Usable {} / Aligned {}",
+            "\nCoverage: staffing {}\nFrontage: {} hexes | Assigned {} / Usable {} / Aligned {}",
             coverage
                 .level()
                 .map_or("Unresolved", crate::frontline::coverage_level_label),
@@ -1770,6 +1778,7 @@ fn cached_front_line_inspector_text_with_mode(
         manoeuvre_roster_revision: state.manoeuvre_roster_revision(),
         defensive_revision: state.defensive_operation(order.id()).map(|d| d.revision),
     };
+    let physical_changed = cache.physical.changed(state, invalidations);
     let relevant_unit_changed = invalidations
         .changed_units()
         .iter()
@@ -1783,11 +1792,13 @@ fn cached_front_line_inspector_text_with_mode(
     };
     if cache.stamp != Some(stamp)
         || relevant_unit_changed
+        || physical_changed
         || !delegated().eq(cache.delegated.iter().copied())
         || (diagnostics && cache.raw_stamp != Some(stamp))
     {
         cache.delegated.clear();
         cache.delegated.extend(delegated());
+        cache.physical.refresh(state, [order.id()]);
         let effective = projections.map_or_else(
             || {
                 state
@@ -3535,6 +3546,16 @@ mod tests {
         let effective = state.effective_front_line(order_id);
         let current = player_front_line_text(&state, order, Some(&effective));
         assert!(current.contains("Coverage:"));
+        if state
+            .physical_frontage_observation(order_id)
+            .is_some_and(|p| p.resolved)
+        {
+            assert!(
+                current.contains("held")
+                    && current.contains("incoming")
+                    && current.contains("committed")
+            );
+        }
         assert!(current.contains("F5 Enable defensive operations"));
         assert!(current.contains("Use Edit or Delete"));
         assert!(!current.contains("Generation"));

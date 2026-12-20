@@ -9,6 +9,7 @@ pub(crate) mod army_sectors;
 mod authoring;
 pub(crate) mod contact_audit;
 mod snap;
+mod style;
 mod trace;
 pub(crate) use authoring::{DraftAction, DraftAdmission, FrontLineAuthoringMode, rejection_hint};
 
@@ -39,10 +40,9 @@ const COVERAGE_RAIL_CLEARANCE: f32 = 0.168;
 const CORPS_SECTOR_RAIL_CLEARANCE: f32 = 0.173;
 const PREVIEW_CLEARANCE: f32 = 0.176;
 const FRIENDLY_SIDE_OFFSET: f32 = 0.065;
-const OWNERSHIP_RAIL_WIDTH: f32 = 0.22;
+#[cfg(test)]
 const COVERAGE_RAIL_WIDTH: f32 = 0.12;
 const CORPS_SECTOR_RAIL_WIDTH: f32 = 0.055;
-const SELECTED_OUTLINE_WIDTH: f32 = 0.30;
 const PREVIEW_RAIL_WIDTH: f32 = 0.11;
 const WARNING_LINE_WIDTH: f32 = 0.09;
 const TOOTH_WIDTH: f32 = 0.13;
@@ -51,7 +51,7 @@ const ASSIGNED_MARKER_CLEARANCE: f32 = 0.18;
 const ASSIGNED_MARKER_RADIUS: f32 = 0.68;
 const ASSIGNED_MARKER_WIDTH: f32 = 0.045;
 const FRONT_LINE_TOOLTIP_WIDTH: f32 = 330.0;
-const FRONT_LINE_TOOLTIP_MAX_HEIGHT: f32 = 94.0;
+const FRONT_LINE_TOOLTIP_MAX_HEIGHT: f32 = 136.0;
 const FRONT_LINE_TOOLTIP_OFFSET: f32 = 14.0;
 
 pub(crate) struct FrontLinePresentationPlugin;
@@ -257,6 +257,13 @@ impl FrontLineToolState {
         }
     }
 
+    fn select_component(&mut self, component: Option<ech_sim::FrontComponentId>) {
+        if self.selected_component != component {
+            self.selected_component = component;
+            self.revision = self.revision.saturating_add(1);
+        }
+    }
+
     pub(crate) fn cancel(&mut self) {
         self.mode = ToolMode::Idle;
         self.commanding_formation = None;
@@ -453,8 +460,10 @@ impl FrontLineStrokeBoundaryCache {
 
 #[derive(Clone, Copy, Component, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 enum LayerKind {
+    Casing,
     SideAOwnership,
     SideBOwnership,
+    OffensiveMarks,
     CoverageBlue,
     CoverageGreen,
     CoverageYellow,
@@ -487,6 +496,8 @@ struct FrontLineMaterials(BTreeMap<LayerKind, Handle<StandardMaterial>>);
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 struct LineRenderStamp {
     order_revision: u64,
+    artwork: style::FrontArtwork,
+    offensive_sources: Vec<(FrontLineOrderId, Option<ech_sim::FrontComponentId>)>,
     projection_revisions: Vec<(FrontLineOrderId, Option<u64>)>,
     effective_generations: Vec<(FrontLineOrderId, Option<u64>)>,
     owner_inputs: Vec<FrontLineOwnerRenderInput>,
@@ -914,18 +925,20 @@ fn setup_front_line_materials(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let colours = [
-        (LayerKind::SideAOwnership, Color::srgb(0.035, 0.12, 0.28)),
-        (LayerKind::SideBOwnership, Color::srgb(0.30, 0.045, 0.035)),
-        (LayerKind::CoverageBlue, Color::srgb(0.10, 0.52, 1.0)),
-        (LayerKind::CoverageGreen, Color::srgb(0.10, 0.78, 0.30)),
-        (LayerKind::CoverageYellow, Color::srgb(1.0, 0.78, 0.08)),
-        (LayerKind::CoverageOrange, Color::srgb(1.0, 0.36, 0.035)),
-        (LayerKind::CoverageRed, Color::srgb(0.88, 0.045, 0.045)),
-        (LayerKind::CorpsSectorEven, Color::srgb(0.20, 0.95, 0.95)),
-        (LayerKind::CorpsSectorOdd, Color::srgb(0.82, 0.55, 1.0)),
+        (LayerKind::Casing, Color::srgb(0.055, 0.07, 0.085)),
+        (LayerKind::SideAOwnership, Color::srgb(0.36, 0.68, 0.91)),
+        (LayerKind::SideBOwnership, Color::srgb(0.91, 0.47, 0.38)),
+        (LayerKind::OffensiveMarks, Color::srgb(1.0, 0.82, 0.49)),
+        (LayerKind::CoverageBlue, Color::srgb(0.71, 0.88, 1.0)),
+        (LayerKind::CoverageGreen, Color::srgb(0.68, 0.94, 0.71)),
+        (LayerKind::CoverageYellow, Color::srgb(0.97, 0.88, 0.56)),
+        (LayerKind::CoverageOrange, Color::srgb(1.0, 0.57, 0.21)),
+        (LayerKind::CoverageRed, Color::srgb(1.0, 0.32, 0.25)),
+        (LayerKind::CorpsSectorEven, Color::srgb(0.57, 0.88, 0.87)),
+        (LayerKind::CorpsSectorOdd, Color::srgb(0.82, 0.72, 0.98)),
         (LayerKind::ClosedContact, Color::srgb(1.0, 0.56, 0.08)),
         (LayerKind::SecondaryContact, Color::srgb(0.72, 0.67, 1.0)),
-        (LayerKind::SelectedOutline, Color::srgb(1.0, 0.90, 0.16)),
+        (LayerKind::SelectedOutline, Color::srgb(1.0, 0.95, 0.77)),
         (LayerKind::AssignedAligned, Color::srgb(0.76, 1.0, 0.82)),
         (LayerKind::AssignedMoving, Color::srgb(1.0, 0.70, 0.10)),
         (LayerKind::AssignedUnavailable, Color::srgb(1.0, 0.10, 0.10)),
@@ -1124,6 +1137,43 @@ fn front_line_hover_text(
     {
         rows.push("PENDING: awaiting frontline reconciliation".to_owned());
     }
+    if target.unresolved_reason.is_none()
+        && let Some(edge) = target.edge
+        && let Some(topology) = state.committed_frontage_topology(target.order_id)
+        && let Some(component) = topology.components.iter().find(|c| c.edges.contains(&edge))
+    {
+        let role = if topology.primary == Some(component.id) {
+            if state
+                .offensive_plan_for_source(target.order_id)
+                .is_some_and(|plan| {
+                    plan.execution.phase == ech_sim::OffensiveExecutionPhase::Active
+                })
+            {
+                "Primary attack"
+            } else {
+                "Primary"
+            }
+        } else if component.kind == ech_sim::FrontComponentKind::Closed {
+            "Closed contact"
+        } else {
+            "Detached front"
+        };
+        if let Some(delegation) = state.army_delegation(target.order_id)
+            && topology.primary == Some(component.id)
+        {
+            rows.push(format!(
+                "{role} | {} Corps delegated",
+                delegation.children.len()
+            ));
+        } else {
+            let assigned = topology
+                .responsibilities
+                .values()
+                .filter(|id| **id == component.id)
+                .count();
+            rows.push(format!("{role} | {assigned} assigned Bn"));
+        }
+    }
     if let Some(responsible) = target.responsible_formation {
         rows.push(format!(
             "Sector: {}",
@@ -1159,11 +1209,12 @@ fn front_line_responsible_formation(
     order_id: FrontLineOrderId,
     edge: FrontLineEdge,
 ) -> Option<FormationId> {
-    let effective = projections.result(state, order_id);
-    if let Some(topology) = projections
-        .entries
-        .get(&order_id)
-        .and_then(|entry| entry.topology.as_ref())
+    let effective = projections.result(state, order_id)?;
+    let entry = projections.entries.get(&order_id)?;
+    if entry.stamp != entry.presented_stamp {
+        return None;
+    }
+    if let Some(topology) = entry.topology.as_ref()
         && let Some(component) = topology.components.iter().find(|c| c.edges.contains(&edge))
         && let Some(sector) = topology
             .sectors
@@ -1172,7 +1223,6 @@ fn front_line_responsible_formation(
     {
         return Some(sector.formation);
     }
-    let effective = effective?;
     if !matches!(&effective,EffectiveFrontLineResult::Resolved{edges,..} if edges.contains(&edge)) {
         return None;
     }
@@ -1639,6 +1689,18 @@ fn handle_front_line_map_input(
                     toolbar: &mut context.toolbar,
                 },
             );
+            let component = hit.edge.and_then(|edge| {
+                projections
+                    .entries
+                    .get(&hit.order_id)?
+                    .topology
+                    .as_ref()?
+                    .components
+                    .iter()
+                    .find(|c| c.edges.contains(&edge))
+                    .map(|c| c.id)
+            });
+            tool.select_component(component);
             capture.active = true;
         }
         return;
@@ -1896,6 +1958,7 @@ fn update_front_line_rendering(
     mut commands: Commands,
     simulation: Res<SimulationResource>,
     invalidations: Res<PresentationInvalidations>,
+    overview: Option<Res<crate::overview::Overview>>,
     tool: Res<FrontLineToolState>,
     materials: Res<FrontLineMaterials>,
     mut projections: ResMut<EffectiveFrontLineCache>,
@@ -1964,6 +2027,20 @@ fn update_front_line_rendering(
     });
     let line_stamp = LineRenderStamp {
         order_revision: simulation.state().front_line_revision(),
+        artwork: style::FrontArtwork::from_overview(overview.as_deref()),
+        offensive_sources: simulation
+            .state()
+            .front_line_orders()
+            .filter_map(|order| {
+                let plan = simulation.state().offensive_plan_for_source(order.id())?;
+                (plan.execution.phase == ech_sim::OffensiveExecutionPhase::Active
+                    && simulation
+                        .state()
+                        .committed_effective_front_line_result(order.id())
+                        .is_some())
+                .then_some((order.id(), plan.source_component))
+            })
+            .collect(),
         projection_revisions,
         effective_generations,
         owner_inputs,
@@ -1990,6 +2067,8 @@ fn update_front_line_rendering(
     });
     let line_geometry_inputs_changed = cache.line_stamp.as_ref().is_none_or(|previous| {
         previous.order_revision != line_stamp.order_revision
+            || previous.artwork != line_stamp.artwork
+            || previous.offensive_sources != line_stamp.offensive_sources
             || previous.component_responsibility_revisions
                 != line_stamp.component_responsibility_revisions
             || previous.projection_revisions != line_stamp.projection_revisions
@@ -2107,6 +2186,10 @@ fn update_front_line_rendering(
                         LayerKind::SideBOwnership
                     };
                     grouped
+                        .entry(LayerKind::Casing)
+                        .or_default()
+                        .extend(segments.iter().copied());
+                    grouped
                         .entry(ownership)
                         .or_default()
                         .extend(segments.iter().copied());
@@ -2116,6 +2199,22 @@ fn update_front_line_rendering(
                         && let Some(parts) = component_spans(entry)
                     {
                         for (component, span) in parts {
+                            if entry.stamp == entry.presented_stamp
+                                && component.kind == ech_sim::FrontComponentKind::Open
+                                && entry.topology.as_ref().and_then(|t| t.primary)
+                                    == Some(component.id)
+                                && line_stamp.offensive_sources.iter().any(|(id, primary)| {
+                                    *id == order.id()
+                                        && (*primary).or_else(|| {
+                                            entry.topology.as_ref().and_then(|t| t.primary)
+                                        }) == Some(component.id)
+                                })
+                            {
+                                grouped
+                                    .entry(LayerKind::OffensiveMarks)
+                                    .or_default()
+                                    .extend(line_stamp.artwork.sampled(span));
+                            }
                             let layer = if component.kind == ech_sim::FrontComponentKind::Closed {
                                 LayerKind::ClosedContact
                             } else if entry.topology.as_ref().and_then(|t| t.primary)
@@ -2125,7 +2224,10 @@ fn update_front_line_rendering(
                             } else {
                                 continue;
                             };
-                            grouped.entry(layer).or_default().extend_from_slice(span);
+                            grouped
+                                .entry(layer)
+                                .or_default()
+                                .extend(line_stamp.artwork.sampled(span));
                         }
                     }
                     cache.rendered_edges.insert(
@@ -2147,10 +2249,18 @@ fn update_front_line_rendering(
                         .unwrap_or(FrontLineCoverageLevel::Red);
                     // Army has no Battalion roster: its child Corps supply coverage.
                     if simulation.state().army_delegation(order.id()).is_none() {
-                        grouped
-                            .entry(coverage_layer(coverage))
-                            .or_default()
-                            .extend(segments.iter().copied());
+                        let marks = grouped.entry(coverage_layer(coverage)).or_default();
+                        if let Some(parts) = projections
+                            .entries
+                            .get(&order.id())
+                            .and_then(component_spans)
+                        {
+                            for (_, span) in parts {
+                                marks.extend(line_stamp.artwork.sampled(span));
+                            }
+                        } else {
+                            marks.extend(line_stamp.artwork.sampled(&segments));
+                        }
                     }
                     if tool.selected_order == Some(order.id()) {
                         if projections
@@ -2234,6 +2344,8 @@ fn update_front_line_rendering(
         }
         grouped.insert(LayerKind::InvalidPreview, invalid);
         for kind in [
+            LayerKind::Casing,
+            LayerKind::OffensiveMarks,
             LayerKind::SideAOwnership,
             LayerKind::SideBOwnership,
             LayerKind::CoverageBlue,
@@ -2253,24 +2365,30 @@ fn update_front_line_rendering(
         ] {
             let edges: &[FrontLineWorldEdge] = grouped.get(&kind).map_or(&[], Vec::as_slice);
             let geometry = match kind {
+                LayerKind::Casing => front_line_world_rail_geometry(
+                    edges,
+                    line_stamp.artwork.casing_width(),
+                    SELECTED_OUTLINE_CLEARANCE + 0.003,
+                    false,
+                ),
                 LayerKind::SideAOwnership | LayerKind::SideBOwnership => {
                     front_line_world_rail_geometry(
                         edges,
-                        OWNERSHIP_RAIL_WIDTH,
+                        line_stamp.artwork.face_width(),
                         OWNERSHIP_RAIL_CLEARANCE,
                         false,
                     )
+                }
+                LayerKind::OffensiveMarks => {
+                    style::direction_marks(edges, line_stamp.artwork, true)
                 }
                 LayerKind::CoverageBlue
                 | LayerKind::CoverageGreen
                 | LayerKind::CoverageYellow
                 | LayerKind::CoverageOrange
-                | LayerKind::CoverageRed => front_line_world_rail_geometry(
-                    edges,
-                    COVERAGE_RAIL_WIDTH,
-                    COVERAGE_RAIL_CLEARANCE,
-                    true,
-                ),
+                | LayerKind::CoverageRed => {
+                    style::direction_marks(edges, line_stamp.artwork, false)
+                }
                 LayerKind::CorpsSectorEven | LayerKind::CorpsSectorOdd => {
                     front_line_world_rail_geometry(
                         edges,
@@ -2279,12 +2397,14 @@ fn update_front_line_rendering(
                         false,
                     )
                 }
-                LayerKind::ClosedContact | LayerKind::SecondaryContact => {
-                    front_line_world_rail_geometry(edges, 0.105, 0.179, false)
-                }
+                LayerKind::ClosedContact | LayerKind::SecondaryContact => style::component_marks(
+                    edges,
+                    line_stamp.artwork,
+                    kind == LayerKind::ClosedContact,
+                ),
                 LayerKind::SelectedOutline => front_line_world_rail_geometry(
                     edges,
-                    SELECTED_OUTLINE_WIDTH,
+                    line_stamp.artwork.selection_width(),
                     SELECTED_OUTLINE_CLEARANCE,
                     false,
                 ),
@@ -2708,6 +2828,7 @@ pub(crate) fn assignment_at_cursor(
             let current = projections.result(state, id)?;
             let entry = projections.entries.get(&id)?;
             if !matches!(current, EffectiveFrontLineResult::Resolved { .. })
+                || entry.stamp != entry.presented_stamp
                 || entry.presented_result.as_ref() != Some(&current) {
                 return None;
             }
@@ -4312,6 +4433,76 @@ mod tests {
     }
 
     #[test]
+    fn zoom_restylings_reuse_committed_geometry_and_cannot_change_authority() {
+        let mut state = state();
+        let edges = four_edge_boundary_chain(&state);
+        let order_id = create_front_line(&mut state, edges);
+        let before = state.clone();
+        let mut app = render_test_app(state);
+        app.init_resource::<crate::overview::Overview>();
+        app.update();
+        let mesh = app.world().resource::<FrontLineLayers>().0[&LayerKind::SideAOwnership]
+            .mesh()
+            .unwrap()
+            .clone();
+        let initial_recomputations = app
+            .world()
+            .resource::<EffectiveFrontLineCache>()
+            .recomputation_count;
+        let initial_rebuilds = app
+            .world()
+            .resource::<FrontLineRenderCache>()
+            .line_rebuild_count;
+        let initial_edges = app
+            .world()
+            .resource::<FrontLineRenderCache>()
+            .rendered_edges[&order_id]
+            .clone();
+        for level in [
+            crate::overview::RepresentationLevel::Formations,
+            crate::overview::RepresentationLevel::Macro,
+        ] {
+            app.world_mut()
+                .resource_mut::<crate::overview::Overview>()
+                .level = level;
+            app.update();
+            assert_eq!(
+                app.world()
+                    .resource::<EffectiveFrontLineCache>()
+                    .recomputation_count,
+                initial_recomputations
+            );
+            assert_eq!(
+                app.world()
+                    .resource::<FrontLineRenderCache>()
+                    .rendered_edges[&order_id],
+                initial_edges
+            );
+            assert_eq!(
+                app.world().resource::<FrontLineLayers>().0[&LayerKind::SideAOwnership].mesh(),
+                Some(&mesh)
+            );
+        }
+        assert_eq!(
+            app.world()
+                .resource::<FrontLineRenderCache>()
+                .line_rebuild_count,
+            initial_rebuilds + 2
+        );
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<FrontLineRenderCache>()
+                .line_rebuild_count,
+            initial_rebuilds + 2
+        );
+    }
+
+    #[test]
     fn unrelated_unit_plan_does_not_rebuild_frontline_layers_or_projection() {
         let mut state = state();
         let edge = boundary_edge_at(&state, MicroHexCoord::new(0, 0), FactionId::SideA).unwrap();
@@ -4918,6 +5109,37 @@ mod tests {
         .unwrap();
         assert!(tooltip.contains("Sector:"));
         assert!(tooltip.contains("Command:"));
+    }
+
+    #[test]
+    fn historical_generation_cannot_admit_assignment_even_with_unchanged_edges() {
+        let mut state = state();
+        let edge = state.territorial_boundary(FactionId::SideA).edges()[0];
+        let order_id = create_front_line(&mut state, vec![edge]);
+        let (a, b) = front_line_world_segment(&state, edge).unwrap();
+        let centre = (a + b) * 0.5;
+        let (camera, transform, global) = test_camera(Vec2::new(centre.x, centre.z));
+        let point = camera.world_to_viewport(&global, centre).unwrap();
+        let before = state.clone();
+        let (mut app, window) = input_test_app(state, camera, transform, global);
+        set_test_cursor(&mut app, window, point);
+        assert_eq!(
+            assignment_at_cursor(app.world_mut(), false).map(|hit| hit.0),
+            Some(order_id)
+        );
+        {
+            let mut cache = app.world_mut().resource_mut::<EffectiveFrontLineCache>();
+            let entry = cache.entries.get_mut(&order_id).unwrap();
+            // Simulate a rejected conversion: the old displayed geometry remains
+            // identical, but its generation does not certify current authority.
+            entry.presented_stamp.effective_generation = Some(u64::MAX);
+            assert_eq!(entry.presented_result, entry.result);
+        }
+        assert_eq!(assignment_at_cursor(app.world_mut(), false), None);
+        assert_eq!(
+            app.world().resource::<SimulationResource>().state(),
+            &before
+        );
     }
 
     #[test]
