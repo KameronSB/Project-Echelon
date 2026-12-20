@@ -34,7 +34,10 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
         "Select a command",
         &[
             ("HQ click", "Select the physical HQ alone."),
-            ("HQ double-click", "Select its whole formation."),
+            (
+                "HQ double-click",
+                "Select its whole formation. Ctrl-double-click adds it to your selection.",
+            ),
             (
                 "Card or OOB",
                 "Select a command. Ctrl-click adds or removes a command.",
@@ -47,7 +50,7 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
         &[
             (
                 "Right-click",
-                "March on friendly ground. Advance on a nearby hostile point.",
+                "March on friendly ground. Multiple independent commands get separate assembly areas. Advance on a nearby hostile point.",
             ),
             ("Shift + right", "Queue a leg. A plain order redirects."),
             (
@@ -72,9 +75,34 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
             ),
         ],
     ),
+    (
+        "Read the reports",
+        &[
+            (
+                "Force ratio",
+                "Available local attack divided by the upper estimate of deployed enemy defence. 1.00× means parity. 2.00× means double. Unknown or stale estimates need more observation.",
+            ),
+            (
+                "Reserve",
+                "Held command strength is separate from local available attack. It may be committed only through an admitted order.",
+            ),
+            (
+                "Frontage",
+                "Assigned shows planned responsibility. Held counts physically present defenders. Incoming units are travelling. Empty sectors still need defenders.",
+            ),
+            (
+                "Blocked",
+                "Read the unit or formation's duty and pending reason in Inspect or Organise. Confirm a compatible change or resolve that specific duty. Combat and manual orders stay protected.",
+            ),
+        ],
+    ),
 ];
 
-pub(super) fn spawn(commands: &mut Commands, theme: &OperationalUiTheme) {
+pub(super) fn spawn(
+    commands: &mut Commands,
+    theme: &OperationalUiTheme,
+    review: Option<crate::scenario_catalogue::reviews::Review>,
+) {
     commands
         .spawn((
             Name::new("Command controls"),
@@ -92,6 +120,41 @@ pub(super) fn spawn(commands: &mut Commands, theme: &OperationalUiTheme) {
             crate::ui_theme::UiPointerSurface,
         ))
         .with_children(|panel| {
+            if let Some(review) = review {
+                crate::ui_theme::widgets::heading(panel, "Current test", theme);
+                panel.spawn((
+                    Text::new(review.briefing()),
+                    crate::ui_theme::widgets::label(14., 450),
+                    TextColor(theme.text),
+                    Node {
+                        width: percent(100),
+                        flex_shrink: 0.,
+                        ..default()
+                    },
+                ));
+                if let Some(next) = review.next() {
+                    panel
+                        .spawn((
+                            Button,
+                            crate::session::Action::NextReview(next),
+                            crate::ui_theme::UiButtonEnabled(true),
+                            crate::ui_theme::UiPointerSurface,
+                            Node {
+                                width: percent(100),
+                                min_height: px(32.),
+                                flex_shrink: 0.,
+                                padding: UiRect::all(px(6.)),
+                                ..default()
+                            },
+                            BackgroundColor(theme.button_normal),
+                        ))
+                        .with_child((
+                            Text::new(format!("Next test · {}", next.title)),
+                            crate::ui_theme::widgets::label(14., 550),
+                            TextColor(theme.text),
+                        ));
+                }
+            }
             for &(heading, rows) in GROUPS {
                 crate::ui_theme::widgets::heading(panel, heading, theme);
                 for &(gesture, result) in rows {

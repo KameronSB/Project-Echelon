@@ -493,7 +493,10 @@ fn root_node() -> Node {
 fn setup(
     mut commands: Commands,
     mut images: Option<ResMut<Assets<Image>>>,
-    theme: Res<OperationalUiTheme>,
+    (theme, active_review): (
+        Res<OperationalUiTheme>,
+        Option<Res<crate::session::ActiveReview>>,
+    ),
 
     mut hud: ResMut<HudLayout>,
     mut text_cache: ResMut<HudTextCache>,
@@ -652,7 +655,11 @@ fn setup(
             }
         });
 
-    reference::spawn(&mut commands, &theme);
+    reference::spawn(
+        &mut commands,
+        &theme,
+        active_review.as_ref().and_then(|guide| guide.0),
+    );
     commands
         .spawn((
             Name::new("Encounter objectives"),
