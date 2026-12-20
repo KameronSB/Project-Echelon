@@ -1,5 +1,29 @@
 # Architecture
 
+## Command presentation and measured work
+
+The [player guide](command-ux-performance-v1.md) covers the shelf, map gestures,
+frontage artwork and F1 reference. Shelf paging, compact layout, dotted links,
+control hints and navigation belong to `ech_app`. Inspector links recheck
+the displayed owner and current duty before using the same command review as
+keyboard shortcuts. Decorative marks sample converted, joined components.
+Only the complete committed chain supplies line hits. Shifted labels, coverage
+observations and the historical display cannot confer assignment authority.
+
+Route summaries follow the current effective hierarchy. Each selected group can
+show a real journey and one obstruction. The formations view hides dotted links
+to hidden Battalion counters. Dirty stack rows rebuild per coordinate and
+faction. Large local presence groups maintain exact radius-two counts with
+stable tie-breaking. The renderer owns all these disposable projections.
+
+In `ech_sim` the active march ID set is a disposable index over leases,
+including arrival holds. Ownership changes invalidate it. Save, equality and
+replay still use the actual leases and plans. Local contact traversal shares
+prefixes over the validated degree-two graph and keeps candidate ranking.
+Occupancy entry checks finish before either sorted stack is changed.
+See the [simulation](command-ux-performance-v1-simulation.md) and
+[rendering](command-ux-performance-v1-rendering.md) reports for comparisons.
+
 ## Relative combat strength and force preservation
 
 [Operational AI V3.1](operational-ai-v31.md) selects national policy 4 for

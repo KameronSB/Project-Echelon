@@ -1,7 +1,8 @@
 # Command input compatibility and compact counter access
 
-For current controls see [Formation Movement V1.1](formation-movement-v1-1.md).
-It adds whole-formation terrain clicks, Ctrl-right assignment and U for
+For current controls see the [player guide](command-ux-performance-v1.md).
+Right-click orders a march or advance. Ctrl-right changes reporting or
+reviews joining a friendly line. V reviews withdrawal and U requests
 independence. The Ctrl-right history and capture results below describe V1.
 
 Project Echelon retains the accepted blue/red counter artwork, inspector-first
