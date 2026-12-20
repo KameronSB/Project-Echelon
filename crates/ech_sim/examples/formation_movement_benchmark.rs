@@ -21,10 +21,12 @@ const MEMBERS_PER_DIVISION: u32 = 10;
 
 struct Options {
     divisions: Vec<u32>,
+    total_divisions: Option<u32>,
     repeats: usize,
     ticks: u64,
     output: PathBuf,
     exact: bool,
+    player: bool,
     write_checkpoint: Option<PathBuf>,
     read_checkpoint: Option<PathBuf>,
     shared_choke: bool,
@@ -42,10 +44,12 @@ impl Options {
     fn read() -> Result<Self, String> {
         let mut options = Self {
             divisions: SCALES.to_vec(),
+            total_divisions: None,
             repeats: 3,
             ticks: 280,
             output: "target/formation-movement-v1/benchmark.json".into(),
             exact: false,
+            player: false,
             write_checkpoint: None,
             read_checkpoint: None,
             shared_choke: false,
@@ -59,6 +63,12 @@ impl Options {
                     return Err("divisions must be between 1 and 400".into());
                 }
                 options.divisions = vec![count];
+            } else if let Some(value) = argument.strip_prefix("--total-divisions=") {
+                let count = value.parse().map_err(|_| "invalid --total-divisions")?;
+                if !(1..=2000).contains(&count) {
+                    return Err("total divisions must be between 1 and 2000".into());
+                }
+                options.total_divisions = Some(count);
             } else if let Some(value) = argument.strip_prefix("--repeats=") {
                 options.repeats = value.parse().map_err(|_| "invalid --repeats")?;
             } else if let Some(value) = argument.strip_prefix("--ticks=") {
@@ -77,6 +87,8 @@ impl Options {
                 options.replacement = Some(Replacement::Direct);
             } else if argument == "--mass-transfers" {
                 options.mass_transfers = true;
+            } else if argument == "--player" {
+                options.player = true;
             } else if argument == "--exact" {
                 options.exact = true;
             } else {
@@ -95,10 +107,24 @@ impl Options {
             && (options.shared_choke
                 || options.replacement.is_some()
                 || options.exact
+                || options.player
                 || options.read_checkpoint.is_some()
                 || options.write_checkpoint.is_some())
         {
             return Err("mass transfers use their own measurement workload".into());
+        }
+        if options.exact && options.player {
+            return Err(
+                "exact relocation and player march use different command boundaries".into(),
+            );
+        }
+        if options.total_divisions.is_some_and(|total| {
+            options.divisions.len() != 1
+                || total < options.divisions[0]
+                || options.shared_choke
+                || options.mass_transfers
+        }) {
+            return Err("choose one active division count no larger than the total for mixed lane workloads".into());
         }
         Ok(options)
     }
@@ -118,7 +144,9 @@ fn run() -> Result<(), String> {
     let options = Options::read()?;
     let mut cases = Vec::new();
     for &count in &options.divisions {
-        let (initial, requests) = fixture(count, options.shared_choke, options.mass_transfers)?;
+        let total = options.total_divisions.unwrap_or(count);
+        let (initial, requests) =
+            fixture(count, total, options.shared_choke, options.mass_transfers)?;
         let signature = map_fingerprint(initial.map());
         if options.mass_transfers {
             cases.push(measure_transfers(initial, &requests, &options)?);
@@ -135,7 +163,9 @@ fn run() -> Result<(), String> {
         }
         let checkpoint = verify_restart(initial.clone(), &requests, &options, &warm.state)?;
         cases.push(json!({
-            "divisions":count, "members":initial.units().len(), "map_cells":initial.map().len(),
+            "divisions":count, "total_divisions":total,
+            "members":initial.units().len(), "marching_members":count * MEMBERS_PER_DIVISION,
+            "map_cells":initial.map().len(),
             "map_fingerprint":signature, "outcome":warm.outcome, "timing":timings,
             "restart":checkpoint, "exact_repeated_authority_and_work":true
         }));
@@ -150,11 +180,12 @@ fn run() -> Result<(), String> {
     }
     let report = json!({
         "profile":if cfg!(debug_assertions) { "debug" } else { "release" },
-        "route_mode":if options.mass_transfers { "mass transfers" } else if options.exact { "exact relocation" } else { "shared march" },
+        "route_mode":if options.mass_transfers { "mass transfers" } else if options.exact { "exact relocation" } else if options.player { "player march" } else { "shared march" },
         "ticks":options.ticks, "timed_repeats":options.repeats, "unmeasured_warmups":1,
         "scopes":"explicit production preview, faction admission, and advance_one_tick measured separately; scenario setup, evidence collection, rendering and save handling excluded",
         "memory_scope":"canonical state and codec lengths are exact; sample process resident peak externally",
         "fixture":if options.mass_transfers { "idle Divisions with real HQs and staffing grouped into batches of up to 32 per faction and transferred to physical Corps headquarters" } else if options.shared_choke { "paired same-faction Divisions traverse the same two-cell mountain passage, then assemble at separate anchors" } else { "fixed 24-hex march through alternating obstruction and rough-terrain lanes; two factions at scales above one, with nine Battalions and one actual HQ per Division" },
+        "mixed_load_scope":options.total_divisions.map(|_| "active marching Divisions on standard lanes; background idle Divisions in compact, separate territory, with unchanged physical position checked at each restart tick"),
         "replacement":options.replacement.map(|mode| match mode { Replacement::Direct => "transactional", Replacement::Legacy => "cancel then replace" }),
         "cases":cases
     });
@@ -300,6 +331,7 @@ fn transfer_trial(mut state: GameState, requests: &[RelocationRequest]) -> Resul
 
 fn fixture(
     divisions: u32,
+    total_divisions: u32,
     shared_choke: bool,
     mass_transfers: bool,
 ) -> Result<(GameState, Vec<RelocationRequest>), String> {
@@ -308,7 +340,7 @@ fn fixture(
     let mut formations = Vec::new();
     let mut units = Vec::new();
     let mut requests = Vec::new();
-    for group in 0..divisions {
+    for group in 0..total_divisions {
         let faction = if group % 2 == 0 {
             FactionId::SideA
         } else {
@@ -332,9 +364,12 @@ fn fixture(
             (q, r, 5, q)
         };
         let r = lane_r;
+        let background = group >= divisions;
+        let span = if background { 2 } else { span };
+        let last_row = if background { 4 } else { 34 };
         if !shared_choke || slot % 2 == 0 {
             for dq in -span..=span {
-                for dr in -4..=34 {
+                for dr in -4..=last_row {
                     let position = MicroHexCoord::new(lane_q + dq, r + dr);
                     let traversable = if shared_choke {
                         dr != 12 || (0..=1).contains(&dq)
@@ -447,12 +482,14 @@ fn fixture(
                 ));
             }
         }
-        requests.push(RelocationRequest {
-            issuing_faction: faction,
-            formation: division,
-            hq_destination: MicroHexCoord::new(q, r + 25),
-            facing: HexDirection::SouthEast,
-        });
+        if !background {
+            requests.push(RelocationRequest {
+                issuing_faction: faction,
+                formation: division,
+                hq_destination: MicroHexCoord::new(q, r + 25),
+                facing: HexDirection::SouthEast,
+            });
+        }
     }
     let mut state = GameState::new(map);
     for (position, faction) in cells {
@@ -528,7 +565,7 @@ fn issue(
         ids: Vec::new(),
     };
     for request in requests {
-        issue_one(state, *request, options.exact, &mut planning)?;
+        issue_one(state, *request, options, &mut planning)?;
     }
     if let Some(mode) = options.replacement {
         let previous = std::mem::take(&mut planning.ids);
@@ -554,7 +591,7 @@ fn issue(
             let mut replacement = *request;
             replacement.hq_destination =
                 MicroHexCoord::new(request.hq_destination.q(), request.hq_destination.r() + 2);
-            issue_one(state, replacement, options.exact, &mut planning)?;
+            issue_one(state, replacement, options, &mut planning)?;
             planning.replacement_ns.push(started.elapsed().as_nanos());
         }
     }
@@ -564,11 +601,11 @@ fn issue(
 fn issue_one(
     state: &mut GameState,
     request: RelocationRequest,
-    exact: bool,
+    options: &Options,
     planning: &mut Planning,
 ) -> Result<(), String> {
     let started = Instant::now();
-    let (command, routing_work) = routing::review(state, request, exact)
+    let (command, routing_work) = routing::review(state, request, options.exact, options.player)
         .map_err(|error| format!("preview {:?}: {error:?}", request.formation))?;
     planning.preview_ns.push(started.elapsed().as_nanos());
     planning.routing.add(routing_work);
@@ -601,6 +638,12 @@ fn measure(
     options: &Options,
 ) -> Result<Trial, String> {
     let ticks = options.ticks;
+    let active_members = requests.len() as u32 * MEMBERS_PER_DIVISION;
+    let background_positions = state
+        .units()
+        .filter(|unit| unit.id().value() > active_members)
+        .map(|unit| (unit.id(), unit.position()))
+        .collect::<Vec<_>>();
     let planning = issue(&mut state, requests, options)?;
     let mut ticks_ns = Vec::new();
     let mut active_ticks_ns = Vec::new();
@@ -625,6 +668,7 @@ fn measure(
         return Err("uninterrupted march triggered routing during fixed ticks".into());
     }
     if !options.exact
+        && !options.player
         && planning.routing.shared_searches
             > requests.len() * if options.replacement.is_some() { 2 } else { 1 }
     {
@@ -666,6 +710,13 @@ fn measure(
     if arrived.len() != requests.len() * MEMBERS_PER_DIVISION as usize {
         return Err("complete workload did not preserve every physical member".into());
     }
+    if background_positions.iter().any(|(id, position)| {
+        state
+            .unit(*id)
+            .is_none_or(|unit| unit.position() != *position)
+    }) {
+        return Err("background idle unit was moved during unrelated march".into());
+    }
     let work = json!({
         "proposal_candidates":planning.work.iter().map(|work| work.candidates).sum::<usize>(),
         "proposal_route_searches":planning.work.iter().map(|work| work.route_searches).sum::<usize>(),
@@ -705,7 +756,11 @@ fn verify_restart(
         .map(|unit| (unit.id(), unit.position()))
         .collect::<Vec<_>>();
     for _ in 0..CHECKPOINT_TICK {
-        advance_with_physical_checks(&mut uninterrupted, &mut positions)?;
+        advance_with_physical_checks(
+            &mut uninterrupted,
+            &mut positions,
+            requests.len() as u32 * MEMBERS_PER_DIVISION,
+        )?;
     }
     let frozen = FrozenSimulation::capture(&uninterrupted).map_err(message)?;
     let fingerprint = frozen.map_fingerprint().to_owned();
@@ -739,7 +794,11 @@ fn verify_restart(
         return Err("restored checkpoint authority differs".into());
     }
     for tick in CHECKPOINT_TICK..options.ticks {
-        advance_with_physical_checks(&mut uninterrupted, &mut positions)?;
+        advance_with_physical_checks(
+            &mut uninterrupted,
+            &mut positions,
+            requests.len() as u32 * MEMBERS_PER_DIVISION,
+        )?;
         restored.advance_one_tick();
         if uninterrupted != restored {
             return Err(format!(
@@ -766,11 +825,15 @@ fn verify_restart(
 fn advance_with_physical_checks(
     state: &mut GameState,
     positions: &mut [(UnitId, MicroHexCoord)],
+    active_members: u32,
 ) -> Result<(), String> {
     state.advance_one_tick();
     for (id, previous) in positions {
         let unit = state.unit(*id).ok_or("marching unit disappeared")?;
         let position = unit.position();
+        if id.value() > active_members && *previous != position {
+            return Err(format!("unrelated march moved idle unit {id:?}"));
+        }
         if previous.distance_to(position) > 1
             || state.control_at(position) != Some(TerritorialControl::Controlled(unit.faction()))
             || state.stack_load(position).value() > state.stack_capacity(position).value()

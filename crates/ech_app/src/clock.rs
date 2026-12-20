@@ -739,6 +739,7 @@ pub(crate) fn apply_queued_commands(
             &command,
             ech_sim::GameCommand::FormArmy { .. }
                 | ech_sim::GameCommand::SetFrontLineObjective { .. }
+                | ech_sim::GameCommand::OrderFormationAdvance { .. }
                 | ech_sim::GameCommand::ClearFrontLineObjective { .. }
                 | ech_sim::GameCommand::SetReserveFormation { .. }
                 | ech_sim::GameCommand::CommitReserveFormation { .. }
@@ -790,6 +791,24 @@ pub(crate) fn apply_queued_commands(
                 | ech_sim::GameCommand::KeepFormationIndependent { .. }
         );
         let admission = simulation.apply_player_command(&command);
+        if let ech_sim::GameCommand::OrderFormationAdvance { review } = &command {
+            let message = match &admission {
+                Ok(ech_sim::CommandResult::FrontLineObjective(
+                    ech_sim::FrontLineObjectiveCommandResult::Updated { source, .. },
+                )) => format!(
+                    "Capture and hold accepted on line {source}. Inspect the objective for progress."
+                ),
+                Ok(ech_sim::CommandResult::GroupAreaAdvance(result)) => format!(
+                    "Tactical advance accepted for {} Battalions.",
+                    result.assigned.len()
+                ),
+                Ok(other) => receipts::rejection_reason(other, simulation.state())
+                    .unwrap_or_else(|| "Advance unavailable.".into()),
+                Err(_) => "Advance rejected by country authority.".into(),
+            };
+            outcome.advance_receipt = Some((review.formation, message));
+            outcome.advance_revision = outcome.advance_revision.saturating_add(1);
+        }
         if let ech_sim::GameCommand::SetCommanderPolicy { formation, .. }
         | ech_sim::GameCommand::ReviewCommanderDecision { formation, .. } = &command
         {
@@ -828,6 +847,8 @@ pub(crate) fn apply_queued_commands(
                     ech_sim::GameCommand::RepositionFormation { .. }
                         | ech_sim::GameCommand::MarchFormation { .. }
                         | ech_sim::GameCommand::AppendFormationMarch { .. }
+                        | ech_sim::GameCommand::PlayerFormationMarch { .. }
+                        | ech_sim::GameCommand::MarchFormations { .. }
                         | ech_sim::GameCommand::CancelFormationRelocation { .. }
                 ) {
                     outcome.relocation_result = Some(Err(rejection));
@@ -866,6 +887,19 @@ pub(crate) fn apply_queued_commands(
             outcome.objective_revision = outcome.objective_revision.saturating_add(1);
         }
         if let ech_sim::CommandResult::FormationRelocation(relocation) = &result {
+            if let Some(invalidations) = invalidations.as_deref_mut()
+                && let ech_sim::GameCommand::MarchFormations { batch } = &command
+                && matches!(
+                    relocation,
+                    ech_sim::RelocationCommandResult::Accepted { .. }
+                )
+            {
+                for review in &batch.reviews {
+                    for participant in &review.march.preview.participants {
+                        invalidations.mark_unit(participant.unit_id);
+                    }
+                }
+            }
             outcome.relocation_result = Some(Ok(relocation.clone()));
             outcome.relocation_revision = outcome.relocation_revision.saturating_add(1);
             if let Some(invalidations) = invalidations.as_deref_mut()

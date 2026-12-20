@@ -2647,6 +2647,76 @@ fn ranked_front_line_hit(
         .map(|(_, hit)| hit)
 }
 
+/// Native renderer probe. Aim at the middle of a real delegated rail, leaving
+/// the regular input recognizer to perform the production hit test.
+pub(crate) fn probe_assignment_point(world: &mut World) -> Option<Vec2> {
+    world.resource_scope(|world, mut projections: Mut<EffectiveFrontLineCache>| {
+        let mut cameras = world.query_filtered::<(&Camera, &GlobalTransform), With<Camera3d>>();
+        let (camera, transform) = cameras.single(world).ok()?;
+        let state = world.resource::<SimulationResource>().state();
+        let mut points = Vec::new();
+        for line in state
+            .front_line_orders()
+            .filter(|line| state.delegating_army_source(line.id()).is_some())
+        {
+            for segment in projections.displayed_world_edges(state, line.id())? {
+                let (a, b) = segment.world_segment(COVERAGE_RAIL_CLEARANCE);
+                if let Ok(midpoint) = camera.world_to_viewport(transform, a.lerp(b, 0.5)) {
+                    points.push(midpoint);
+                }
+            }
+        }
+        let centre = camera.logical_viewport_size()? * 0.5;
+        points
+            .into_iter()
+            .min_by(|a, b| a.distance(centre).total_cmp(&b.distance(centre)))
+            .map(|point| point / world.resource::<bevy::ui::UiScale>().0)
+    })
+}
+
+/// Point the assignment chord at the same rendered rail as ordinary selection.
+/// Match a coincident Army rail to the Corps responsible for the actual edge.
+pub(crate) fn assignment_at_cursor(
+    world: &mut World,
+    corps: bool,
+) -> Option<(FrontLineOrderId, u64, u64)> {
+    if !world.contains_resource::<EffectiveFrontLineCache>()
+        || world
+            .get_resource::<crate::ui_theme::UiInputCapture>()
+            .is_some_and(|ui| ui.blocks_map_pointer())
+    {
+        return None;
+    }
+    world.resource_scope(|world, mut projections: Mut<EffectiveFrontLineCache>| {
+        let mut cameras = world.query_filtered::<(&Camera, &GlobalTransform), With<Camera3d>>();
+        let window = world.query_filtered::<&Window, With<PrimaryWindow>>().single(world).ok()?;
+        let cursor = window.cursor_position()?;
+        let ui = front_line_ui_context(window, world.get_resource::<bevy::ui::UiScale>());
+        let (camera, transform) = cameras.single(world).ok()?;
+        let state = world.resource::<SimulationResource>().state();
+        let hit = ranked_front_line_hit(state, &mut projections, camera, transform, cursor, front_line_hit_tolerance(ui), None)?;
+        if hit.unresolved_reason.is_some() { return None; }
+        let source = if corps {
+            state.delegating_army_source(hit.order_id).unwrap_or(hit.order_id)
+        } else if let Some(army) = state.army_delegation(hit.order_id) {
+            let edge = hit.edge?;
+            army.children.values().copied().find(|&id| {
+                matches!(projections.displayed_result(state, id), Some(EffectiveFrontLineResult::Resolved {edges, ..}) if edges.contains(&edge))
+            })?
+        } else { hit.order_id };
+        for id in [hit.order_id, source] {
+            let current = projections.result(state, id)?;
+            let entry = projections.entries.get(&id)?;
+            if !matches!(current, EffectiveFrontLineResult::Resolved { .. })
+                || entry.presented_result.as_ref() != Some(&current) {
+                return None;
+            }
+        }
+        let order = state.front_line_order(source)?;
+        Some((source, order.revision(), order.participation_revision()))
+    })
+}
+
 #[cfg(test)]
 fn front_line_at_cursor(
     state: &ech_sim::GameState,

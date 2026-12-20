@@ -429,8 +429,10 @@ fn project_counters(
             .map(|(key, _)| *key)
     });
     if let Some(key) = hovered {
-        if !context.terrain_drafting() {
-            capture.capture_pointer();
+        if !context.terrain_drafting()
+            && !crate::selection::direct_order_pointer(&view.mouse, Some(&view.keyboard))
+        {
+            capture.capture_counter_pointer(Some(&view.mouse));
         }
         if let Some((_, rect, _, _)) = projected.get(&key) {
             hover.target = Some(FormationHoverTarget {

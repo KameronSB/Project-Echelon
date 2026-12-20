@@ -94,7 +94,10 @@ impl GameState {
         ids: &[FormationId],
     ) -> Result<Vec<Option<FormationId>>, Reject> {
         match action {
-            Action::ReportTo(target) => Ok(vec![Some(target); ids.len()]),
+            Action::ReportTo(target)
+            | Action::ReportAndJoin {
+                superior: target, ..
+            } => Ok(vec![Some(target); ids.len()]),
             Action::ReportToArmy { army, destinations } => {
                 if !self.is_army(army)
                     || ids.len() > MAX_SELECTED
@@ -188,7 +191,39 @@ impl GameState {
         {
             return Err(Reject::Conflict);
         }
-        let operation = matches!(action, Action::Join(_) | Action::Withdraw(_));
+        let operation = matches!(
+            action,
+            Action::Join(_) | Action::Withdraw(_) | Action::LeaveOwned(_)
+        );
+        let joining = match action {
+            Action::ReportAndJoin { superior, source } => {
+                let line = self
+                    .front_line_order(source)
+                    .filter(|line| {
+                        line.commanding_formation() == superior
+                            && line.owning_faction() == faction
+                            && line.is_active()
+                    })
+                    .ok_or(Reject::Conflict)?;
+                if line.deployment().is_unresolved()
+                    || self
+                        .objective_for_source(source)
+                        .is_some_and(|o| o.phase != crate::FrontLineObjectivePhase::Cleared)
+                    || self
+                        .command
+                        .army_by_child_source
+                        .get(&source)
+                        .and_then(|s| self.army_delegation(*s))
+                        .is_some_and(|d| d.overrides.contains_key(&superior))
+                {
+                    return Err(Reject::Geometry(
+                        "Resolve the selected sector or finish its local objective first.".into(),
+                    ));
+                }
+                Some(source)
+            }
+            _ => None,
+        };
         let below = |root, id| root == id || self.oob.is_effective_ancestor_of(root, id, now);
         let overlaps = |a, b| below(a, b) || below(b, a);
         let owns = |id| -> Result<&FormationRecord, Reject> {
@@ -207,7 +242,10 @@ impl GameState {
         }
         let mut arrivals = BTreeMap::<FormationId, Vec<FormationId>>::new();
         for (&id, target) in formations.iter().zip(&targets) {
-            if let Some(target) = target {
+            if let Some(target) = target
+                && !(joining.is_some()
+                    && self.oob.effective_parent(id, now).map(FormationRecord::id) == Some(*target))
+            {
                 arrivals.entry(*target).or_default().push(id);
             }
         }
@@ -242,6 +280,38 @@ impl GameState {
         let mut allowed = BTreeSet::new();
         let mut released_sectors = BTreeSet::new();
         let mut donors = BTreeMap::<FrontLineOrderId, BTreeSet<UnitId>>::new();
+        if let Action::LeaveOwned(source) = action {
+            let [owner] = formations.as_slice() else {
+                return Err(Reject::Selection);
+            };
+            if self
+                .front_line_order_for_formation(*owner)
+                .map(FrontLineOrder::id)
+                != Some(source)
+                || self.command.army_by_child_source.contains_key(&source)
+                || self.can_amend_operation(*owner, false)
+            {
+                return Err(Reject::Conflict);
+            }
+            allowed.insert(source);
+            if let Some(army) = self.army_delegation(source) {
+                allowed.extend(army.children.values().copied());
+            }
+            for &sector in &allowed {
+                let line = self.front_line_order(sector).ok_or(Reject::Conflict)?;
+                owns(line.commanding_formation())?;
+                if self
+                    .objective_for_source(sector)
+                    .is_some_and(|o| o.phase != crate::FrontLineObjectivePhase::Cleared)
+                {
+                    return Err(Reject::Geometry(
+                        "Clear the capture or hold objective first.".into(),
+                    ));
+                }
+            }
+            released_sectors.extend(allowed.iter().copied());
+            sources.extend(allowed.iter().copied());
+        }
         for (&id, &target) in formations.iter().zip(&targets) {
             let parent = target.map(owns).transpose()?;
             let child = owns(id)?;
@@ -266,7 +336,9 @@ impl GameState {
                     | FormationKind::Brigade
                     | FormationKind::Regiment
                     | FormationKind::BattalionFormation
-            ) {
+            ) && !(matches!(action, Action::LeaveOwned(_))
+                && child.kind() == FormationKind::Army)
+            {
                 return Err(Reject::Echelon);
             }
             if child.kind() != FormationKind::BattalionFormation
@@ -290,10 +362,24 @@ impl GameState {
                 return Err(Reject::Temporary);
             }
             if !operation {
-                if old == target {
+                if old == target && joining.is_none() {
                     return Err(Reject::Selection);
                 }
                 if let Some(parent) = parent {
+                    if joining.is_some()
+                        && (!matches!(
+                            (parent.kind(), child.kind()),
+                            (FormationKind::Army, FormationKind::ArmyCorps)
+                                | (
+                                    FormationKind::ArmyCorps,
+                                    FormationKind::Division
+                                        | FormationKind::Brigade
+                                        | FormationKind::Regiment
+                                )
+                        ) || (old == target && !self.can_amend_operation(id, true)))
+                    {
+                        return Err(Reject::Geometry("Choose an eligible subordinate that has not already joined this front.".into()));
+                    }
                     let organic =
                         self.oob.administrative_parent(id).map(FormationRecord::id) == target;
                     if !legal_command_attachment(parent.kind(), child.kind()) && !organic {
@@ -350,7 +436,10 @@ impl GameState {
                         .and_then(|d| d.children.get(&id).copied());
                     allowed.insert(delegated.unwrap_or(line));
                     released_sectors.extend(delegated);
-                    if !matches!(action, Action::Join(_)) && delegated.is_none() {
+                    if !matches!(action, Action::Join(_))
+                        && joining != Some(line)
+                        && delegated.is_none()
+                    {
                         if self.front_line_order(line).is_none_or(|l| {
                             l.participating_formations()
                                 .iter()
@@ -365,6 +454,9 @@ impl GameState {
                 }
             }
             for line in self.front_line_orders() {
+                if matches!(action, Action::LeaveOwned(_)) && allowed.contains(&line.id()) {
+                    continue;
+                }
                 let owner = line.commanding_formation();
                 if below(id, owner) && Some(line.id()) != delegated {
                     return Err(Reject::Conflict);
@@ -438,15 +530,16 @@ impl GameState {
         }
         let waiting = if duties.engaged > 0 {
             Some(HandoffWait::Combat)
-        } else if duties.relocation > 0
-            || self.relocation_plans().any(|p| {
-                let owner = p.preview.request.formation;
-                (formations.iter().any(|&id| overlaps(owner, id))
-                    || targets.iter().flatten().any(|&dest| below(owner, dest)))
-                    && p.participants
-                        .iter()
-                        .any(|m| self.relocation_owner(m.unit_id) == Some(p.id))
-            })
+        } else if !matches!(action, Action::LeaveOwned(_))
+            && (duties.relocation > 0
+                || self.relocation_plans().any(|p| {
+                    let owner = p.preview.request.formation;
+                    (formations.iter().any(|&id| overlaps(owner, id))
+                        || targets.iter().flatten().any(|&dest| below(owner, dest)))
+                        && p.participants
+                            .iter()
+                            .any(|m| self.relocation_owner(m.unit_id) == Some(p.id))
+                }))
         {
             Some(HandoffWait::Relocation)
         } else if donors

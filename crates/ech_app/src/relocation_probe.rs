@@ -113,11 +113,7 @@ fn begin(world: &mut World) {
     let invalid = state
         .map()
         .iter()
-        .filter(|tile| {
-            !tile.is_traversable()
-                || state.control_at(tile.coordinate())
-                    != Some(TerritorialControl::Controlled(FactionId::SideA))
-        })
+        .filter(|tile| !tile.is_traversable())
         .min_by_key(|tile| (origin.distance_to(tile.coordinate()), tile.coordinate()))
         .expect("scenario contains an invalid HQ destination")
         .coordinate();
@@ -241,7 +237,7 @@ fn target_point(world: &mut World, step: u32) -> Option<Vec2> {
         2 => map_point(world, world.resource::<Probe>().invalid),
         3 => None,
         5 | 13 | 18 => map_point(world, world.resource::<Probe>().destination),
-        6 | 14 => button_point(world, RelocationAction::Face(HexDirection::East)),
+        6 | 14 => button_point(world, RelocationAction::AutoFace),
         7 | 15 | 19 => button_point(world, RelocationAction::Confirm),
         8 => button_point(world, ClockButtonAction::SelectSpeed(SpeedLevel::Three)),
         9 | 11 | 22 | 24 | 27 | 29 => button_point(world, ClockButtonAction::PauseToggle),
@@ -293,7 +289,7 @@ fn framework_input(world: &mut World) {
             .set_cursor_position(point.map(|point| point * scale));
     }
     if active && point.is_some() {
-        let button = if step == 21 {
+        let button = if matches!(step, 2 | 5 | 13 | 18 | 21) {
             MouseButton::Right
         } else {
             MouseButton::Left
@@ -334,15 +330,25 @@ fn choose_destination(world: &mut World) {
         .find_map(|hq_destination| {
             attempts += 1;
             state
-                .preview_formation_march(RelocationRequest {
-                    issuing_faction: FactionId::SideA,
-                    formation: probe.formation,
-                    hq_destination,
-                    facing: HexDirection::East,
-                })
+                .preview_player_march(
+                    RelocationRequest {
+                        issuing_faction: FactionId::SideA,
+                        formation: probe.formation,
+                        hq_destination,
+                        facing: state
+                            .automatic_march_facing(
+                                probe.formation,
+                                FactionId::SideA,
+                                hq_destination,
+                                false,
+                            )
+                            .ok()?,
+                    },
+                    false,
+                )
                 .ok()
-                .filter(|review| review.excluded.is_empty())
-                .map(|review| review.preview)
+                .filter(|review| review.march.excluded.is_empty())
+                .map(|review| review.march.preview)
         })
         .expect("bounded probe candidate search finds a complete rear-area preview");
     let baseline = state.clone();

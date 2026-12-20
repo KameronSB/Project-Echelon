@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, btree_map::Entry};
 
 use ech_core::MicroHexCoord;
 
@@ -122,11 +122,15 @@ impl ContactIndex {
     ) {
         let hostile = occupant_faction.opposite();
         for neighbour in representable_neighbours(coordinate) {
-            if let Some(count) = self.counts.get_mut(&(neighbour, hostile)) {
-                *count = count.saturating_sub(1);
+            if let Entry::Occupied(mut entry) = self.counts.entry((neighbour, hostile)) {
+                let remaining = entry.get().saturating_sub(1);
+                if remaining == 0 {
+                    entry.remove();
+                } else {
+                    *entry.get_mut() = remaining;
+                }
             }
         }
-        self.counts.retain(|_, count| *count > 0);
     }
 }
 
@@ -198,6 +202,33 @@ mod tests {
         for neighbour in placed.checked_neighbours().unwrap() {
             assert!(!index.has_hostile_adjacent(FactionId::SideA, neighbour));
         }
+    }
+
+    #[test]
+    fn one_removal_updates_only_six_local_counters_with_large_distant_roster() {
+        let mut index = ContactIndex::new();
+        for q in 0..1_000 {
+            index.add_influence(MicroHexCoord::new(q * 4, 100), FactionId::SideA);
+            index.add_influence(MicroHexCoord::new(q * 4, -100), FactionId::SideB);
+        }
+        let removed = MicroHexCoord::new(-5, -9);
+        let retained = MicroHexCoord::new(-4, -9);
+        index.add_influence(retained, FactionId::SideA);
+        index.add_influence(removed, FactionId::SideB);
+        let expected = index.clone();
+        index.add_influence(removed, FactionId::SideA);
+        let count_before = index.counts.clone();
+
+        index.remove_influence(removed, FactionId::SideA);
+        assert_eq!(index, expected);
+        assert!(index.counts.values().all(|count| *count > 0));
+        assert_eq!(
+            count_before
+                .iter()
+                .filter(|&(key, count)| index.counts.get(key) != Some(count))
+                .count(),
+            6
+        );
     }
 
     #[test]

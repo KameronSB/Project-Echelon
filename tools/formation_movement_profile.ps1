@@ -5,7 +5,10 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$OutputDirectory,
     [int[]]$Divisions = @(1, 10, 50, 100, 200),
+    [int]$TotalDivisions = 0,
+    [int]$Repeats = 3,
     [switch]$Exact,
+    [switch]$Player,
     [switch]$SharedChoke,
     [ValidateSet("none", "legacy", "direct")][string]$Replacement = "none",
     [switch]$MassTransfers,
@@ -16,19 +19,22 @@ $ErrorActionPreference = "Stop"
 $benchmarkExe = (Resolve-Path -LiteralPath $Executable).ProviderPath
 $benchmarkOutput = (New-Item -ItemType Directory -Path $OutputDirectory -Force).FullName
 $memory = foreach ($count in $Divisions) {
-    $report = Join-Path $benchmarkOutput "$count-divisions.json"
+    $label = if ($TotalDivisions -gt 0) { "$count-active-$TotalDivisions-total" } else { "$count-divisions" }
+    $report = Join-Path $benchmarkOutput "$label.json"
     $workerArguments = @(
-        "--divisions=$count", "--ticks=$Ticks", ('--output="{0}"' -f $report)
+        "--divisions=$count", "--ticks=$Ticks", "--repeats=$Repeats", ('--output="{0}"' -f $report)
     )
+    if ($TotalDivisions -gt 0) { $workerArguments += "--total-divisions=$TotalDivisions" }
     if ($Exact) { $workerArguments += "--exact" }
+    if ($Player) { $workerArguments += "--player" }
     if ($SharedChoke) { $workerArguments += "--shared-choke" }
     if ($Replacement -ne "none") { $workerArguments += "--replace-$Replacement" }
     if ($MassTransfers) { $workerArguments += "--mass-transfers" }
     $worker = Start-Process -FilePath $benchmarkExe -ArgumentList $workerArguments `
         -WindowStyle Hidden -PassThru -RedirectStandardOutput (
-        Join-Path $benchmarkOutput "$count.stdout.log"
+        Join-Path $benchmarkOutput "$label.stdout.log"
     ) -RedirectStandardError (
-        Join-Path $benchmarkOutput "$count.stderr.log"
+        Join-Path $benchmarkOutput "$label.stderr.log"
     )
     try {
         # Keep a Windows handle so ExitCode stays available after short runs.
@@ -48,11 +54,12 @@ $memory = foreach ($count in $Divisions) {
         } until ($worker.WaitForExit(10))
         $worker.WaitForExit()
         if ($worker.ExitCode -ne 0) {
-            $diagnostic = Get-Content -LiteralPath (Join-Path $benchmarkOutput "$count.stderr.log") -Raw
+            $diagnostic = Get-Content -LiteralPath (Join-Path $benchmarkOutput "$label.stderr.log") -Raw
             throw "$count-Division measurement exited $($worker.ExitCode): $diagnostic"
         }
         [PSCustomObject]@{
             divisions = $count
+            total_divisions = if ($TotalDivisions -gt 0) { $TotalDivisions } else { $count }
             peak_working_set_bytes = $peakWorking
             sampled_working_set_bytes = $sampledWorking
             samples = $samples

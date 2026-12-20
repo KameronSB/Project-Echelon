@@ -64,6 +64,10 @@ fn name(state: &GameState, id: FormationId) -> &str {
 
 fn destination(state: &GameState, action: HandoffAction) -> String {
     match action {
+        HandoffAction::ReportAndJoin { superior, source } => {
+            format!("Report to {} and join line {source}", name(state, superior))
+        }
+        HandoffAction::LeaveOwned(source) => format!("End owned line {source}"),
         HandoffAction::ReportTo(id) => format!("Transfer to {}", name(state, id)),
         HandoffAction::ReportToArmy { army, .. } => format!("Assign to {}", name(state, army)),
         HandoffAction::Independent => "Unassign to Independent Commands".into(),
@@ -164,10 +168,10 @@ pub(super) enum Duty {
 pub(super) fn setup(main: &mut ChildSpawnerCommands, theme: &OperationalUiTheme) {
     use Duty::*;
     let actions = [
-        (Detach, "Unassign"),
+        (Detach, "Unassign Command [U]"),
         (Organic, "Return to organic command"),
         (Join, "Join operation"),
-        (Withdraw, "Remove from operation"),
+        (Withdraw, "Leave Frontline [V]"),
         (Designate, "Designate as reserve"),
         (ReleaseReserve, "Release reserve"),
         (Commit, "Commit reserve"),
@@ -240,6 +244,12 @@ pub(super) fn options(sim: &SimulationResource, ui: &PersonnelUi) -> Options {
     else {
         return result;
     };
+    if let [id] = ids.as_slice()
+        && state.front_line_order_for_formation(*id).is_some()
+        && !state.can_amend_operation(*id, false)
+    {
+        result.buttons.push(Withdraw);
+    }
     if !ids.iter().all(|&id| {
         state.oob().formation(id).is_some_and(|r| {
             matches!(
@@ -421,7 +431,7 @@ pub(crate) fn review_inspector_handoff(world: &mut World, expected: InspectorHan
     }
 }
 
-fn prepare(
+pub(super) fn prepare(
     sim: &SimulationResource,
     ids: &[FormationId],
     duty: Duty,
@@ -443,6 +453,12 @@ fn prepare(
     let action = match duty {
         Detach => HandoffAction::Independent,
         Organic => HandoffAction::Organic,
+        Withdraw if !state.can_amend_operation(id, false) => {
+            let line = state
+                .front_line_order_for_formation(id)
+                .ok_or("This command has no frontline duty to leave.")?;
+            HandoffAction::LeaveOwned(line.id())
+        }
         Join | Withdraw => {
             let source = state
                 .operation_source_for(id)

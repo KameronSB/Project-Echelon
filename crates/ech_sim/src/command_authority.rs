@@ -46,6 +46,9 @@ impl GameCommand {
                     | Self::RecoverOffensivePlan { .. }
                     | Self::MarchFormation { .. }
                     | Self::AppendFormationMarch { .. }
+                    | Self::OrderFormationAdvance { .. }
+                    | Self::PlayerFormationMarch { .. }
+                    | Self::MarchFormations { .. }
             )
     }
 
@@ -131,6 +134,35 @@ impl GameState {
                 };
         }
         match command {
+            GameCommand::PlayerFormationMarch { review } => {
+                let preview = &review.march.preview;
+                return country.faction == preview.request.issuing_faction
+                    && self.command_formation_country(preview.request.formation) == Some(actor)
+                    && preview
+                        .participants
+                        .iter()
+                        .all(|p| self.unit_country(p.unit_id) == Some(actor));
+            }
+            GameCommand::MarchFormations { batch } => {
+                return batch.reviews.iter().all(|review| {
+                    let preview = &review.march.preview;
+                    country.faction == preview.request.issuing_faction
+                        && self.command_formation_country(preview.request.formation) == Some(actor)
+                        && preview
+                            .participants
+                            .iter()
+                            .all(|p| self.unit_country(p.unit_id) == Some(actor))
+                });
+            }
+            GameCommand::OrderFormationAdvance { review } => {
+                return country.faction == review.faction
+                    && self.command_formation_country(review.formation) == Some(actor)
+                    && self.command_formation_country(review.owner) == Some(actor)
+                    && review
+                        .members
+                        .iter()
+                        .all(|id| self.unit_country(*id) == Some(actor));
+            }
             GameCommand::MarchFormation { review }
             | GameCommand::AppendFormationMarch { review } => {
                 let preview = &review.preview;
@@ -182,9 +214,10 @@ impl GameState {
                         .iter()
                         .all(|&id| self.command_formation_country(id) == Some(actor))
                     && match preview.action {
-                        crate::HandoffAction::ReportTo(parent) => {
-                            self.command_formation_country(parent) == Some(actor)
-                        }
+                        crate::HandoffAction::ReportTo(parent)
+                        | crate::HandoffAction::ReportAndJoin {
+                            superior: parent, ..
+                        } => self.command_formation_country(parent) == Some(actor),
                         crate::HandoffAction::ReportToArmy { army, destinations } => {
                             self.command_formation_country(army) == Some(actor)
                                 && destinations
@@ -383,6 +416,14 @@ impl GameState {
             } => *issuing_faction == faction,
             ApplyBattleGroup { preview, .. } => preview.request.issuing_faction == faction,
             SetFrontLineObjective { preview } => preview.request.issuing_faction == faction,
+            OrderFormationAdvance { review } => review.faction == faction,
+            PlayerFormationMarch { review } => {
+                review.march.preview.request.issuing_faction == faction
+            }
+            MarchFormations { batch } => batch
+                .reviews
+                .iter()
+                .all(|review| review.march.preview.request.issuing_faction == faction),
             ClearFrontLineObjective {
                 issuing_faction, ..
             } => *issuing_faction == faction,
@@ -555,6 +596,21 @@ impl GameState {
                 let preview = &review.preview;
                 formation(preview.request.formation)
                     && preview.participants.iter().all(|p| unit(p.unit_id))
+            }
+            PlayerFormationMarch { review } => {
+                let preview = &review.march.preview;
+                formation(preview.request.formation)
+                    && preview.participants.iter().all(|p| unit(p.unit_id))
+            }
+            MarchFormations { batch } => batch.reviews.iter().all(|review| {
+                let preview = &review.march.preview;
+                formation(preview.request.formation)
+                    && preview.participants.iter().all(|p| unit(p.unit_id))
+            }),
+            OrderFormationAdvance { review } => {
+                formation(review.formation)
+                    && formation(review.owner)
+                    && review.members.iter().copied().all(unit)
             }
             SetFrontLineObjective { preview } => {
                 line(preview.request.source)

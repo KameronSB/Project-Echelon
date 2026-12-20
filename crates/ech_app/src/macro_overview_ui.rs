@@ -584,8 +584,12 @@ fn project_counters(
         if hover.summary != entry.summary {
             hover.summary.clone_from(&entry.summary);
         }
-        if !context.terrain_drafting() {
-            capture.capture_pointer();
+        if !context.terrain_drafting()
+            && !input.mouse.as_deref().is_some_and(|mouse| {
+                crate::selection::direct_order_pointer(mouse, input.keys.as_deref())
+            })
+        {
+            capture.capture_counter_pointer(input.mouse.as_deref());
         }
     }
     complete_macro_browse(

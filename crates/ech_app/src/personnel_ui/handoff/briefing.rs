@@ -47,14 +47,19 @@ pub(in crate::personnel_ui) fn handoff_text(
         let to = match preview.action {
             HandoffAction::Independent => "Independent",
             HandoffAction::Organic => home,
-            HandoffAction::ReportTo(target) => name(state, target),
+            HandoffAction::ReportTo(target)
+            | HandoffAction::ReportAndJoin {
+                superior: target, ..
+            } => name(state, target),
             HandoffAction::ReportToArmy { .. } => name(
                 state,
                 preview
                     .destination_for(id)
                     .ok_or("Missing Corps allocation.")?,
             ),
-            HandoffAction::Join(_) | HandoffAction::Withdraw(_) => old,
+            HandoffAction::Join(_) | HandoffAction::Withdraw(_) | HandoffAction::LeaveOwned(_) => {
+                old
+            }
         };
         let change = if old == to {
             format!("Stays under {old}")
@@ -88,6 +93,8 @@ pub(in crate::personnel_ui) fn handoff_text(
         HandoffAction::Withdraw(source) if state.army_delegation(source).is_some() => {
             "Return this sector to the remaining Corps. The Army front and reporting lines stay in place.".into()
         }
+        HandoffAction::ReportAndJoin { source, .. } => format!("Release previous duties, change command and join line {source}, including its active defence or attack. All changes apply together."),
+        HandoffAction::LeaveOwned(_) => "Delete this command’s line and its delegated sectors. End their automatic operations and retain all reporting relationships.".into(),
         HandoffAction::Withdraw(_) => {
             "Withdraw from this operation. Reporting lines and other commands' orders stay in place.".into()
         }

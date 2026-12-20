@@ -10,7 +10,7 @@ impl GameState {
         &self,
         request: RelocationRequest,
     ) -> Result<FormationMarchReview, RelocationRejection> {
-        self.preview_march(request, false)
+        self.preview_march(request, false, false)
     }
 
     /// Review a queued march using the retained destination of each member.
@@ -19,14 +19,18 @@ impl GameState {
         &self,
         request: RelocationRequest,
     ) -> Result<FormationMarchReview, RelocationRejection> {
-        self.preview_march(request, true)
+        self.preview_march(request, true, false)
     }
 
-    fn preview_march(
+    pub(super) fn preview_march(
         &self,
         request: RelocationRequest,
         append: bool,
+        player: bool,
     ) -> Result<FormationMarchReview, RelocationRejection> {
+        if !player {
+            self.check_legacy_relocation_scope(request)?;
+        }
         let (headquarters, membership) = self.relocation_membership(request)?;
         let march_country = if self.countries.explicit {
             self.command_formation_country(request.formation)
@@ -41,7 +45,9 @@ impl GameState {
                     .or_insert_with(|| self.relocation_cohort(request.formation, member.formation));
             }
         }
-        if roster.len() > RELOCATION_MAX_PARTICIPANTS {
+        if roster.len() > RELOCATION_MAX_PARTICIPANTS
+            || (!player && roster.len() > LEGACY_PARTICIPANTS)
+        {
             return Err(RelocationRejection::ParticipantLimit);
         }
 
@@ -55,6 +61,8 @@ impl GameState {
                 && march_country.is_none_or(|country| self.unit_country(unit_id) != Some(country))
             {
                 Some(RelocationExclusionReason::DifferentCountry)
+            } else if player {
+                self.player_march_exclusion(unit_id, request)
             } else {
                 self.march_exclusion(unit_id, request.issuing_faction, request.formation)
             };
@@ -89,8 +97,11 @@ impl GameState {
         } else {
             BTreeMap::new()
         };
-        let deployment =
-            self.plan_formation_march_deployment(request, headquarters, &eligible, &projected)?;
+        let deployment = if player {
+            self.plan_player_march_deployment(request, headquarters, &eligible, &projected)?
+        } else {
+            self.plan_formation_march_deployment(request, headquarters, &eligible, &projected)?
+        };
         if append && !deployment.excluded.is_empty() {
             return Err(RelocationRejection::UnsafeAppend);
         }
@@ -215,7 +226,7 @@ impl GameState {
         append: bool,
     ) -> RelocationCommandResult {
         let preview = &review.preview;
-        let fresh = match self.preview_march(preview.request, append) {
+        let fresh = match self.preview_march(preview.request, append, false) {
             Ok(value) => value,
             Err(reason) => return RelocationCommandResult::Rejected(reason),
         };
@@ -235,11 +246,21 @@ impl GameState {
         self.install_formation_relocation(fresh.preview, &fresh.excluded, append)
     }
 
-    fn march_exclusion(
+    pub(super) fn march_exclusion(
         &self,
         unit_id: UnitId,
         faction: FactionId,
         formation: FormationId,
+    ) -> Option<RelocationExclusionReason> {
+        self.march_exclusion_for(unit_id, faction, formation, false)
+    }
+
+    pub(super) fn march_exclusion_for(
+        &self,
+        unit_id: UnitId,
+        faction: FactionId,
+        formation: FormationId,
+        player: bool,
     ) -> Option<RelocationExclusionReason> {
         use RelocationExclusionReason as Reason;
         let Some(unit) = self.unit(unit_id).filter(|unit| unit.faction() == faction) else {
@@ -249,7 +270,9 @@ impl GameState {
             return Some(Reason::Engaged);
         }
         if unit.disposition() != UnitDisposition::Active
-            || unit.strength().value() == 0
+            // Newly raised Corps and Army command posts can be active with
+            // zero Battalion combat strength while their staff is filled.
+            || (unit.strength().value() == 0 && (!player || unit.role() != UnitRole::Headquarters))
             || (unit.role() == UnitRole::Battalion && !unit.is_organised_combat_unit())
         {
             return Some(Reason::Unavailable);

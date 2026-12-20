@@ -1287,6 +1287,8 @@ fn focus_march_review(
                 | Opening::ArmyAllocation
                 | Opening::ChangeCorps
                 | Opening::PendingHandoff
+                | Opening::JoinSector
+                | Opening::ArmyMarch
         ) {
             world
                 .resource_mut::<crate::hud::HudLayout>()
@@ -1311,6 +1313,7 @@ fn focus_march_review(
     let point = crate::offensive::world_cell(state, anchor.position());
     let target = review
         .draft()
+        .or_else(|| (review == Opening::JoinSector).then_some(ech_core::MicroHexCoord::new(0, 0)))
         .or_else(|| {
             state
                 .formation_relocation(owner)

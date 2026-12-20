@@ -174,8 +174,31 @@ impl GameState {
         // No release, graph write or allocator advance is observable before all
         // sector/participant checks and the resulting hierarchy have succeeded.
         let mut candidate = self.clone();
+        if let Action::LeaveOwned(order_id) = p.action {
+            let command = GameCommand::DeleteFrontLineOrder {
+                issuing_faction: p.faction,
+                order_id,
+            };
+            let result = candidate.army_command(&command).unwrap_or_else(|| {
+                CommandResult::FrontLineOrder(
+                    candidate.delete_front_line_order(p.faction, order_id),
+                )
+            });
+            if !matches!(
+                result,
+                CommandResult::FrontLineOrder(FrontLineCommandResult::Deleted { .. })
+            ) {
+                return Err(Reject::Conflict);
+            }
+        }
         for &id in &p.formations {
             let (source, join) = match p.action {
+                Action::LeaveOwned(_) => continue,
+                Action::ReportAndJoin { source, .. }
+                    if candidate.operation_source_for(id) == Some(source) =>
+                {
+                    continue;
+                }
                 Action::Join(source) => (source, true),
                 Action::Withdraw(source) => (source, false),
                 _ => match candidate.operation_source_for(id) {
@@ -190,14 +213,41 @@ impl GameState {
             }
             .map_err(|reason| Reject::Geometry(reason.into()))?;
         }
-        if !matches!(p.action, Action::Join(_) | Action::Withdraw(_)) {
+        if !matches!(
+            p.action,
+            Action::Join(_) | Action::Withdraw(_) | Action::LeaveOwned(_)
+        ) {
             let targets = candidate.handoff_targets(p.action, &p.formations)?;
-            let edges: Vec<_> = p.formations.iter().copied().zip(targets).collect();
-            candidate.publish_transfer_edges(&edges).map_err(|_| {
+            let edges: Vec<_> = p
+                .formations
+                .iter()
+                .copied()
+                .zip(targets)
+                .filter(|(id, target)| {
+                    candidate
+                        .oob
+                        .effective_parent(*id, candidate.clock.elapsed())
+                        .map(FormationRecord::id)
+                        != *target
+                })
+                .collect();
+            if !edges.is_empty() {
+                candidate.publish_transfer_edges(&edges).map_err(|_| {
                 Reject::Geometry(
                     "The resulting hierarchy is invalid. Review assignments and available capacity.".into(),
                 )
             })?;
+            }
+            if let Action::ReportAndJoin { source, .. } = p.action {
+                for &id in &p.formations {
+                    if candidate.army_delegation(source).is_some() {
+                        candidate.amend_army_sector(source, id, true)
+                    } else {
+                        candidate.amend_operation_participation(source, id, true)
+                    }
+                    .map_err(|reason| Reject::Geometry(reason.into()))?;
+                }
+            }
         }
         candidate.handoffs.generation = candidate.handoffs.generation.saturating_add(1);
         *self = candidate;
@@ -232,7 +282,7 @@ impl GameState {
                 .is_none_or(|c| c.faction != p.faction)
                 || !p.formations.iter().copied().all(same_faction)
                 || !p.parents.iter().flatten().copied().all(same_faction)
-                || matches!(p.action,Action::ReportTo(target) if !same_faction(target))
+                || matches!(p.action,Action::ReportTo(target) | Action::ReportAndJoin { superior: target, .. } if !same_faction(target))
                 || matches!(p.action, Action::ReportToArmy { army, destinations }
                     if !same_faction(army)
                         || !destinations.iter().take(p.formations.len()).copied().all(same_faction)

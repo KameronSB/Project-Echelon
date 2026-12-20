@@ -18,6 +18,10 @@ const FULL: MicroHexCoord = MicroHexCoord::new(-8, -3);
 /// The CLI and the review browser share these openings and stop times.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MarchReview {
+    ReleaseFront,
+    JoinSector,
+    ArmyMarch,
+    LocalAdvance,
     PhysicalHeadquarters,
     DirectDivision,
     DirectBrigade,
@@ -44,6 +48,10 @@ impl MarchReview {
     pub const fn tick(self) -> u64 {
         match self {
             Self::Intact
+            | Self::ReleaseFront
+            | Self::JoinSector
+            | Self::ArmyMarch
+            | Self::LocalAdvance
             | Self::Protected
             | Self::Obstacle
             | Self::PhysicalHeadquarters
@@ -65,7 +73,8 @@ impl MarchReview {
     /// A draft opens on this cell. Other openings inspect an accepted order.
     pub const fn draft(self) -> Option<MicroHexCoord> {
         match self {
-            Self::Intact | Self::Protected | Self::Transfer => Some(ANCHOR),
+            Self::Intact | Self::Protected | Self::Transfer | Self::ReleaseFront => Some(ANCHOR),
+            Self::LocalAdvance => Some(MicroHexCoord::new(1, 2)),
             Self::Obstacle => Some(MicroHexCoord::new(-12, 12)),
             Self::Congestion => Some(FULL),
             _ => None,
@@ -101,6 +110,34 @@ fn stage(
 ) -> Result<FormationId, String> {
     use MarchReview::*;
     match review {
+        ReleaseFront => {
+            defend(game, actor, FIRST, -4..=3)?;
+        }
+        LocalAdvance => {}
+        JoinSector | ArmyMarch => {
+            let result = issue(
+                game,
+                actor,
+                GameCommand::FormArmy {
+                    issuing_faction: SIDE,
+                    subordinate_formations: vec![
+                        FIRST,
+                        SECOND,
+                        FormationId::new(115),
+                        FormationId::new(112),
+                    ],
+                },
+            )?;
+            let CommandResult::ArmyFormation(ArmyFormationResult::Created { army, .. }) = result
+            else {
+                return Err(format!("Cannot form the review Army · {result:?}"));
+            };
+            if review == ArmyMarch {
+                return Ok(army);
+            }
+            defend(game, actor, army, -6..=6)?;
+            return Ok(FormationId::new(140));
+        }
         PhysicalHeadquarters | DirectDivision => {}
         DirectBrigade => return Ok(FormationId::new(115)),
         DirectRegiment => return Ok(FormationId::new(112)),

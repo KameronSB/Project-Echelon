@@ -2,6 +2,7 @@ use super::*;
 use ech_core::{Elevation, MicroHexTile, TerrainClass};
 
 mod march_tests;
+mod player_march_tests;
 
 const OWNER: FormationId = FormationId::new(10);
 const HQ: UnitId = UnitId::new(100);
@@ -599,7 +600,7 @@ fn relocation_ineligible_and_engaged_participants_are_not_omitted() {
 }
 
 #[test]
-fn relocation_membership_change_releases_old_plan_without_absorbing_new_members() {
+fn relocation_internal_membership_change_preserves_owned_participants() {
     let mut state = fixture(FormationKind::Division, &[3, 3, 3], false);
     let id = admit(&mut state);
     let mut definition = state.oob.definition().clone();
@@ -615,19 +616,18 @@ fn relocation_membership_change_releases_old_plan_without_absorbing_new_members(
         });
     state.install_order_of_battle(definition).unwrap();
     state.advance_one_tick();
-    assert!(state.relocations.owners.is_empty());
+    // A change between organic Regiments inside the same moving Division
+    // does not remove physical participants from the command's authority.
+    assert_eq!(state.relocations.owners.len(), 10);
     assert!(
         state
             .relocation_plan(id)
             .unwrap()
             .participants
             .iter()
-            .all(|p| p.status
-                == RelocationParticipantStatus::Released(
-                    RelocationReleaseReason::MembershipChanged
-                ))
+            .all(|p| state.relocation_owner(p.unit_id) == Some(id))
     );
-    assert_eq!(
+    assert_ne!(
         state.relocation_plan(id).unwrap().status,
         RelocationStatus::Stalled
     );

@@ -18,6 +18,13 @@ pub enum HandoffAction {
         army: FormationId,
         destinations: [FormationId; MAX_SELECTED],
     },
+    /// Change superior where needed, then join exactly the reviewed operation.
+    ReportAndJoin {
+        superior: FormationId,
+        source: FrontLineOrderId,
+    },
+    /// End the selected command's own line, retaining all reporting edges.
+    LeaveOwned(FrontLineOrderId),
 }
 
 /// Counts physical battalions. A controller can also hold frontage.
@@ -138,7 +145,10 @@ impl HandoffPreview {
     pub fn destination_for(&self, formation: FormationId) -> Option<FormationId> {
         let index = self.formations.binary_search(&formation).ok()?;
         match self.action {
-            HandoffAction::ReportTo(target) => Some(target),
+            HandoffAction::ReportTo(target)
+            | HandoffAction::ReportAndJoin {
+                superior: target, ..
+            } => Some(target),
             HandoffAction::ReportToArmy { destinations, .. } => destinations.get(index).copied(),
             _ => None,
         }
