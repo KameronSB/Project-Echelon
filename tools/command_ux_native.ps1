@@ -26,6 +26,7 @@ $strength = @('weak','local-small','reserve','reinforce','contact','advantage-la
 $movement = @('ux','uxline','direct-march-join','direct-march-army-move','direct-march-advance','direct-march-release','pointer','direct-march-regiment','direct-march-organic','direct-march-brigade','direct-march-direct','browser','stack','rapidA','rapidB','handoffA','handoffB','legacy','march-full','march-duty','march-release','march-join','march-army-move','march-advance','hostile-click','march-partial','march-load','march-two')
 $stability = @('stable-flow','stable-ux-hold-front','stable-ux-active-transfer','stable-ux-held-transfer','stable-ux-idle-army','stable-ux-multi','stable-march-pending','stable-corps','stable-army','stable-multi','stable-ctrl','stable-cards','stable-oob')
 $stability += @('stable-tray-actions','stable-army-full-shelf','stable-army-full-oob','stable-army-full-hq','stable-army-full-tray')
+$stability += @('stable-tactical-flow-a','stable-tactical-flow-b','stable-tactical-division')
 $participation = @('participation-A','participation-B')
 $all = $stability + $movement + @($reviews.Keys) + $strength + $participation
 if (!$Cases) { $Cases = $all }
@@ -85,7 +86,7 @@ foreach ($case in $Cases) {
         $route = $case.Substring(7)
         $env:ECH_STABILITY_ROUTE = $route
         $env:ECH_FORMATION_MARCH_CAPTURE = $dir
-        if ($route -in @('army-full-oob','army-full-tray')) {
+        if ($route -in @('army-full-oob','army-full-tray','tactical-flow-b')) {
             $env:ECH_FREE_PLAY_SIDE = 'B'
             $arguments = @('--scenario=free-play','--faction=B')
         }

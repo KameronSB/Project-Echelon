@@ -18,7 +18,7 @@ use bevy::{
     window::PrimaryWindow,
 };
 use ech_sim::{CountryId, FormationId, FormationKind, GameState, UnitId, UnitRole};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) struct CommandTrayPlugin;
 impl Plugin for CommandTrayPlugin {
@@ -118,6 +118,9 @@ pub(crate) struct CommandTray {
     view: Option<Option<FormationId>>,
     stamp: Option<Stamp>,
     rows: Vec<Row>,
+    /// Echelons represented by live national headquarters. Refreshed during
+    /// the existing structural roster scan, never by an action hover.
+    superior_kinds: BTreeSet<FormationKind>,
     filtered: Vec<usize>,
     search: String,
     echelon: Option<FormationKind>,
@@ -223,16 +226,44 @@ impl CommandTray {
             return;
         }
         self.stamp = Some(stamp);
+        self.superior_kinds.clear();
         let records = match parent {
-            Some(id) => oob.effective_children(id, now),
-            None => independent_roots(state, owner, policy)
+            Some(id) => oob
+                .effective_children(id, now)
                 .into_iter()
-                .filter_map(|id| oob.formation(id))
-                .collect(),
+                .filter(|r| allowed(r))
+                .collect::<Vec<_>>(),
+            None => {
+                // Reuse the root walk rather than rescanning the hierarchy to
+                // decide whether an Assign action has any possible recipient.
+                let mut records = Vec::new();
+                for record in oob.formations().filter(|record| allowed(record)) {
+                    if record.kind() != FormationKind::BattalionFormation
+                        && record.capabilities().is_independently_commandable()
+                        && oob
+                            .command_node_formation(record.id())
+                            .and_then(ech_sim::FormationRecord::hq_unit)
+                            .and_then(|id| state.unit(id))
+                            .is_some_and(|unit| {
+                                unit.role() == UnitRole::Headquarters && unit.is_on_map()
+                            })
+                    {
+                        self.superior_kinds.insert(record.kind());
+                    }
+                    if oob.effective_parent(record.id(), now).is_none()
+                        && record
+                            .unit()
+                            .is_none_or(|u| state.unit(u).is_some_and(|u| u.is_on_map()))
+                    {
+                        records.push(record);
+                    }
+                }
+                records
+            }
         };
         let roots = state.independent_commands(owner);
         self.rows.clear();
-        for r in records.into_iter().filter(|r| allowed(r)) {
+        for r in records {
             let id = r.id();
             let root = roots
                 .binary_search_by_key(&id, |row| row.formation)
@@ -318,6 +349,35 @@ impl CommandTray {
         }
         self.rows.sort_by_key(|row| row.id);
         self.filter();
+    }
+
+    fn plausible_root_assignment(&self, id: FormationId, kind: FormationKind) -> bool {
+        if self
+            .rows
+            .binary_search_by_key(&id, |row| row.id)
+            .is_ok_and(|index| self.rows[index].assignable)
+        {
+            return true;
+        }
+        // The reviewed handoff path supports these echelons. A direct transfer
+        // may be blocked by existing duties, so a live potential host still
+        // enables the consequential review.
+        use FormationKind as Kind;
+        self.superior_kinds.iter().any(|parent| match kind {
+            Kind::ArmyCorps => matches!(parent, Kind::Army | Kind::Force),
+            Kind::Division => matches!(parent, Kind::ArmyCorps | Kind::Force),
+            Kind::Brigade => matches!(parent, Kind::ArmyCorps | Kind::Division | Kind::Force),
+            Kind::Regiment => matches!(
+                parent,
+                Kind::ArmyCorps | Kind::Division | Kind::Brigade | Kind::AdHocGroup | Kind::Force
+            ),
+            Kind::BattalionFormation => {
+                matches!(parent, Kind::ArmyCorps | Kind::Regiment | Kind::AdHocGroup)
+            }
+            // No reviewed handoff exists for Army, Army Group or AdHocGroup;
+            // they require a currently available direct transfer.
+            _ => false,
+        })
     }
 
     fn scroll(&mut self, step: isize, n: usize) {
@@ -474,6 +534,32 @@ impl ActionAvailability {
                     .and_then(live)
                     .is_some_and(|u| state.oob().battalion_formation_for_unit(u.id()).is_some())
         };
+        let can_propose = |id| {
+            formation(id).is_some_and(|record| {
+                state
+                    .oob()
+                    .effective_parent(id, state.clock().elapsed())
+                    .is_some()
+                    || tray.plausible_root_assignment(id, record.kind())
+            })
+        };
+        let possible_destination = if !assignable {
+            false
+        } else if units.units().is_empty() {
+            selected.iter().copied().all(can_propose)
+                // The Army chooser can create a missing Corps for a legal
+                // batch of lower commands even when the Army currently has none.
+                || (selected.len() >= 2
+                    && tray.superior_kinds.contains(&FormationKind::Army)
+                    && selected.iter().all(|&id| formation(id).is_some_and(
+                        crate::operational_ui::formation_is_corps_subordinate_candidate
+                    )))
+        } else {
+            units
+                .single_selected_unit()
+                .and_then(|unit| state.oob().battalion_formation_for_unit(unit))
+                .is_some_and(|leaf| can_propose(leaf.id()))
+        };
         let locateable = units.single_selected_unit().and_then(live).is_some()
             || formations
                 .and_then(FormationSelection::selected)
@@ -542,7 +628,13 @@ impl ActionAvailability {
         Self {
             corps,
             army,
-            assign: (!assignable).then_some("Select commands or one Battalion"),
+            assign: if !assignable {
+                Some("Select commands or one Battalion")
+            } else if !possible_destination {
+                Some("No available superior for this selection")
+            } else {
+                None
+            },
             locate: (!locateable).then_some("Select a command or one unit to locate"),
         }
     }
@@ -1542,11 +1634,18 @@ mod tests {
         formations.select(FormationId::new(110));
         let actions = tray.actions(&sim, default(), &formations, &units);
         assert!(actions.reason(Part::CreateCorps).is_some());
-        for part in [Part::FormArmy, Part::Assign, Part::Locate] {
+        assert!(actions.reason(Part::Assign).is_some());
+        for part in [Part::FormArmy, Part::Locate] {
             assert!(actions.reason(part).is_none());
         }
+        formations.select(FormationId::new(112));
+        assert!(
+            tray.actions(&sim, default(), &formations, &units)
+                .reason(Part::Assign)
+                .is_none()
+        );
         formations.toggle_corps_candidate(
-            FormationId::new(112),
+            FormationId::new(110),
             sim.state().oob(),
             sim.clock().elapsed(),
         );
@@ -1582,6 +1681,61 @@ mod tests {
             assert!(actions.reason(part).is_some());
         }
         assert_eq!(sim.state(), &initial);
+    }
+
+    #[test]
+    fn independent_assignment_disables_an_army_without_superior_but_keeps_busy_corps_review() {
+        use ech_sim::{
+            ArmyFormationResult, CommandResult, CorpsCreationResult, FactionId, GameCommand,
+        };
+        let mut sim = SimulationResource::provisional();
+        let faction = FactionId::SideA;
+        let CommandResult::CorpsCreation(CorpsCreationResult::Created {
+            corps_id: corps, ..
+        }) = sim.apply_command(&GameCommand::CreateCorps {
+            issuing_faction: faction,
+            subordinate_formations: [110, 130].map(FormationId::new).to_vec(),
+        })
+        else {
+            panic!("expected Corps");
+        };
+        let CommandResult::ArmyFormation(ArmyFormationResult::Created { army, .. }) = sim
+            .apply_command(&GameCommand::FormArmy {
+                issuing_faction: faction,
+                subordinate_formations: [112, 115, 140].map(FormationId::new).to_vec(),
+            })
+        else {
+            panic!("expected Army");
+        };
+        assert!(matches!(
+            sim.apply_command(&GameCommand::SetReserveFormation {
+                issuing_faction: faction,
+                owner: corps,
+                formation: FormationId::new(130),
+                designated: true,
+            }),
+            CommandResult::ReserveFormation(ech_sim::ReserveFormationResult::Updated(_))
+        ));
+        let baseline = sim.state().clone();
+        let mut tray = CommandTray {
+            view: Some(None),
+            ..default()
+        };
+        tray.refresh(&sim, default());
+        let mut selection = FormationSelection::default();
+        selection.select(army);
+        assert!(
+            tray.actions(&sim, default(), &selection, &MapSelection::default())
+                .reason(Part::Assign)
+                .is_some()
+        );
+        selection.select(corps);
+        assert!(
+            tray.actions(&sim, default(), &selection, &MapSelection::default())
+                .reason(Part::Assign)
+                .is_none()
+        );
+        assert_eq!(sim.state(), &baseline);
     }
 
     #[test]

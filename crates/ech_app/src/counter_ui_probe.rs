@@ -19,6 +19,7 @@ use crate::{
 pub(crate) mod command_input;
 #[path = "force_presentation_probe.rs"]
 mod force_presentation;
+#[cfg(debug_assertions)]
 #[path = "frontline_participation_probe.rs"]
 mod frontline_participation;
 #[path = "inspector_macro_probe.rs"]
@@ -63,6 +64,7 @@ impl Plugin for CounterUiProbePlugin {
             force_presentation::install(app, directory.into());
             return;
         }
+        #[cfg(debug_assertions)]
         if let Some(directory) = std::env::var_os("ECH_FRONTLINE_PARTICIPATION_CAPTURE") {
             frontline_participation::install(app, directory.into());
             return;

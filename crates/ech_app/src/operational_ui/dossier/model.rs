@@ -2,6 +2,7 @@
 //! denominators. Supply is aggregated over distinct physical consumers.
 use super::*;
 use ech_sim::{GameState, PersonnelCounts, SupplyAccessReason};
+use std::collections::BTreeMap;
 
 /// A line may have no offensive plan, or may be an Army with only child
 /// defenders. Never use the whole command roster as a proxy for admission.
@@ -73,6 +74,179 @@ impl Stocks {
         }
         (totals.units > 0).then_some(totals)
     }
+}
+
+#[derive(Default)]
+struct TacticalRoles {
+    attack: usize,
+    support: usize,
+    hold: usize,
+    reserve: usize,
+}
+
+impl TacticalRoles {
+    fn note(&mut self, role: ech_sim::OffensiveLocalRole) {
+        use ech_sim::OffensiveLocalRole as Role;
+        match role {
+            Role::Attack => self.attack += 1,
+            Role::Support => self.support += 1,
+            Role::Hold => self.hold += 1,
+            Role::Reserve => self.reserve += 1,
+        }
+    }
+
+    fn summary(&self) -> String {
+        format!(
+            "{} attack / {} support / {} hold / {} reserve",
+            self.attack, self.support, self.hold, self.reserve
+        )
+    }
+
+    fn branch_summary(&self) -> String {
+        [
+            (self.attack, "attack"),
+            (self.support, "support"),
+            (self.hold, "hold"),
+            (self.reserve, "reserve"),
+        ]
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, role)| format!("{count} {role}"))
+        .collect::<Vec<_>>()
+        .join(" / ")
+    }
+}
+
+fn tactical_branch_name(state: &GameState, id: FormationId) -> String {
+    state.oob().formation(id).map_or_else(
+        || format!("Formation #{}", id.value()),
+        |record| record.technical_label().to_owned(),
+    )
+}
+
+fn tactical_role(role: ech_sim::OffensiveLocalRole) -> &'static str {
+    use ech_sim::OffensiveLocalRole as Role;
+    match role {
+        Role::Attack => "Attack",
+        Role::Support => "Support",
+        Role::Hold => "Hold",
+        Role::Reserve => "Reserve",
+    }
+}
+
+fn tactical_reason(reason: ech_sim::OffensiveDecisionReason) -> &'static str {
+    use ech_sim::OffensiveDecisionReason as Reason;
+    match reason {
+        Reason::AwaitingRevision => "Awaiting local review",
+        Reason::Favourable => "Favourable local step",
+        Reason::FrontageHold => "Commitment ceiling reached",
+        Reason::InsufficientEstimatedStrength => "Estimated strength below threshold",
+        Reason::InsufficientOrganisation => "Organisation needs recovery",
+        Reason::NoLegalTarget => "No legal local target",
+        Reason::NoLegalApproach => "No legal approach",
+        Reason::ManualOverride => "Player order takes priority",
+        Reason::AlreadyEngaged => "Already engaged",
+        Reason::ExposedAdvance => "Unsafe exposure",
+        Reason::OutsideLocalResponsibility => "Outside assigned responsibility",
+        Reason::SourceUnresolved => "Frontline unresolved",
+        Reason::FailedContact => "Failed contact; review before reactivation",
+        Reason::ObjectiveSatisfied => "Objective reached",
+        Reason::Removed => "Participant released",
+        Reason::OperationalReserve => "Withheld reserve",
+        Reason::FrontageSafety => "Required frontage safety",
+        Reason::RejoiningObjective => "Rejoining objective",
+    }
+}
+
+struct TacticalReadout {
+    roles: String,
+    branches: String,
+}
+
+/// Only the retained point execution is consulted. One pass over its admitted
+/// participants provides the whole summary and each effective tactical branch.
+fn point_tactics(
+    state: &GameState,
+    point: &ech_sim::FrontLineObjective,
+) -> Option<TacticalReadout> {
+    if point.objective.mode != ech_sim::FrontLineObjectiveMode::CaptureAndHold
+        || point.phase == ech_sim::FrontLineObjectivePhase::Cleared
+    {
+        return None;
+    }
+    let plan = state.offensive_plan(point.offensive_plan?)?;
+    if !state.is_tactical_point(plan.id)
+        || plan.owner != point.execution_owner
+        || plan.source != point.execution_source
+        || plan.faction != point.faction
+    {
+        return None;
+    }
+    use ech_sim::{OffensiveDecisionReason as Reason, OffensiveParticipantStatus as Status};
+    let mut roles = TacticalRoles::default();
+    let mut branches = BTreeMap::<FormationId, TacticalRoles>::new();
+    let mut failed = 0;
+    let mut stalled = 0;
+    let mut safety = 0;
+    let mut overrides = 0;
+    for participant in &plan.execution.participants {
+        if participant.status == Status::Removed || point.released.contains(&participant.unit_id) {
+            continue;
+        }
+        let decision = &participant.decision;
+        roles.note(decision.role);
+        branches
+            .entry(participant.responsibility)
+            .or_default()
+            .note(decision.role);
+        failed += usize::from(
+            participant.status == Status::Failed || decision.reason == Reason::FailedContact,
+        );
+        stalled += usize::from(participant.status == Status::Stalled);
+        overrides += usize::from(participant.status == Status::ManualOverride);
+        safety += usize::from(
+            plan.execution
+                .safety
+                .holds
+                .contains_key(&participant.unit_id)
+                || matches!(
+                    decision.reason,
+                    Reason::FrontageSafety | Reason::ExposedAdvance
+                ),
+        );
+    }
+    if branches.is_empty() {
+        return None;
+    }
+    const DISPLAY_BRANCHES: usize = 3;
+    let mut details = branches
+        .iter()
+        .take(DISPLAY_BRANCHES)
+        .map(|(&id, counts)| {
+            format!(
+                "{}: {}",
+                tactical_branch_name(state, id),
+                counts.branch_summary()
+            )
+        })
+        .collect::<Vec<_>>();
+    if branches.len() > DISPLAY_BRANCHES {
+        details.push(format!(
+            "+ {} more branches",
+            branches.len() - DISPLAY_BRANCHES
+        ));
+    }
+    Some(TacticalReadout {
+        roles: format!(
+            "Last reviewed: {}\n{} stalled / {} failed / {} safety holds / {} manual",
+            roles.summary(),
+            stalled,
+            failed,
+            safety,
+            overrides,
+        ),
+        branches: details.join("\n"),
+    })
 }
 
 #[derive(Default)]
@@ -422,6 +596,7 @@ impl Sheet {
                 }
             }
             Page::Operations => {
+                let mut tactics = None;
                 result.heading = format!(
                     "{marker}  /  {} direct reports  ·  {} Bn",
                     summary.children.len(),
@@ -527,15 +702,19 @@ impl Sheet {
                             .push((OperationLink::Reserves(line.id()), "Reserves".into()));
                     }
                     if let Some(point) = state.objective_for_source(line.id()) {
+                        let target_row = result.rows.len();
                         result.row(
                             "Target",
                             format!(
-                                "({}, {})  ·  {}",
+                                "({}, {}) | {}\n{} holders / {} required",
                                 point.objective.target.q(),
                                 point.objective.target.r(),
-                                crate::frontline_objective::objective_status(state, point)
+                                crate::frontline_objective::objective_status(state, point),
+                                point.holders.len(),
+                                point.objective.minimum_holders,
                             ),
                         );
+                        tactics = point_tactics(state, point).map(|tactics| (target_row, tactics));
                     }
                 }
                 if account.is_some()
@@ -592,6 +771,36 @@ impl Sheet {
                             reserve.participants.len()
                         ),
                     );
+                }
+                // The retained sheet exposes exactly ROWS widgets. Insert
+                // tactical detail near its target, using existing row capacity
+                // before combining text in a single scrollable row.
+                result.rows.truncate(ROWS);
+                let free = ROWS.saturating_sub(result.rows.len());
+                if let Some((target, tactics)) = tactics
+                    && target < result.rows.len()
+                {
+                    if free == 0 {
+                        result.rows[target].1.push_str(&format!(
+                            "\nTactical review: {}\nBranches\n{}",
+                            tactics.roles, tactics.branches
+                        ));
+                    } else if free == 1 {
+                        result.rows.insert(
+                            target + 1,
+                            (
+                                "Tactical review",
+                                format!("{}\nBranches\n{}", tactics.roles, tactics.branches),
+                            ),
+                        );
+                    } else {
+                        result
+                            .rows
+                            .insert(target + 1, ("Tactical review", tactics.roles));
+                        result
+                            .rows
+                            .insert(target + 2, ("Tactical branches", tactics.branches));
+                    }
                 }
             }
             Page::Personnel => result.personnel(
@@ -715,6 +924,7 @@ impl Sheet {
                         result.unit_command(state, id, &duty);
                     } else {
                         result.unit_orders(state, id, &duty);
+                        result.rows.truncate(ROWS);
                     }
                 } else {
                     result.row("Duty", "Unit assignment unavailable");
@@ -845,6 +1055,30 @@ impl Sheet {
                 },
             ),
         );
+        if let Some(plan) = duty.offensive.and_then(|id| state.offensive_plan(id))
+            && state.is_tactical_point(plan.id)
+            && state
+                .unit(unit)
+                .is_some_and(|record| record.faction() == plan.faction)
+            && let Some(participant) = plan.execution.participants.iter().find(|p| {
+                p.unit_id == unit && p.status != ech_sim::OffensiveParticipantStatus::Removed
+            })
+        {
+            self.row(
+                "Tactical branch",
+                tactical_branch_name(state, participant.responsibility),
+            );
+            let decision = &participant.decision;
+            let mut detail = format!(
+                "{} | {}",
+                tactical_role(decision.role),
+                tactical_reason(decision.reason)
+            );
+            if let Some(target) = decision.target {
+                detail.push_str(&format!("\nLocal target ({}, {})", target.q(), target.r()));
+            }
+            self.row("Tactical review", detail);
+        }
         if let Some(front) = duty.frontage {
             self.row(
                 "Frontline",

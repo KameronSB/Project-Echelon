@@ -43,6 +43,10 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
                 "Select a command. Ctrl-click adds or removes a command.",
             ),
             ("Stack", "Open the list to pick one counter."),
+            (
+                "Independent",
+                "Open the HUD badge. Ctrl-click two Corps and choose Form Army. Check retained duties before confirming.",
+            ),
         ],
     ),
     (
@@ -50,7 +54,7 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
         &[
             (
                 "Right-click",
-                "March on friendly ground. Multiple independent commands get separate assembly areas. Advance on a nearby hostile point.",
+                "March on friendly ground. Independent commands get separate assembly areas. For a tactical advance, choose a hostile point within four hexes of the front.",
             ),
             ("Shift + right", "Queue a leg. A plain order redirects."),
             (
@@ -71,7 +75,7 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
             ("U", "Unassign command. The organic parent stays on record."),
             (
                 "Inspect",
-                "Check current duty and blocked orders. Select the line for coverage.",
+                "Operations shows the formation's local roles or a Battalion's sector, route and reason. Select the line for coverage.",
             ),
         ],
     ),

@@ -71,6 +71,21 @@ use Opening::{Adaptive, Counterattack, Manual, Observe};
 
 pub(crate) const REVIEWS: &[Review] = &[
     Review::march(
+        "tactical-regiment",
+        "Order a Regiment forward",
+        MarchReview::TacticalRegiment,
+    ),
+    Review::march(
+        "tactical-brigade",
+        "Inspect a Brigade approach",
+        MarchReview::TacticalBrigade,
+    ),
+    Review::march(
+        "tactical-contact",
+        "Intervene during combat",
+        MarchReview::TacticalContact,
+    ),
+    Review::march(
         "tactical-army",
         "Form an Army over active Corps",
         MarchReview::ActiveCorps,
@@ -301,6 +316,30 @@ impl Review {
     pub(crate) fn guide(self) -> Guide {
         use Category::*;
         let (category, milestone, start, controls, expected, minutes) = match self.key {
+            "tactical-regiment" => (
+                Tactical,
+                "Tactical Formation AI V1",
+                "Country A's independent Regiment is idle. Country B occupies (1, 2).",
+                "Right-click the hostile cell (1, 2). Resume. Use Inspect → Operations to follow the three Battalions.",
+                "The Regiment approaches, fights and holds the objective. A friendly destination instead starts a march.",
+                2,
+            ),
+            "tactical-brigade" => (
+                Tactical,
+                "Tactical Formation AI V1",
+                "A's independent Brigade is moving to capture (1, 2). Combat has yet to begin.",
+                "Open Operations. Compare the four Battalions with the Brigade HQ. Resume to contact and inspect the battle.",
+                "Local roles change with the approach. The HQ remains behind the attackers. The Brigade takes and holds the point.",
+                2,
+            ),
+            "tactical-contact" => (
+                Tactical,
+                "Tactical Formation AI V1",
+                "A's 1st Division is fighting at (1, 2). Its three Regiments share one capture order.",
+                "Inspect Operations and the battle. Order an unengaged Battalion to a friendly rear hex. Save and reload while paused.",
+                "The battle and objective persist. Resume to see the individual order take priority while the other members continue.",
+                3,
+            ),
             "tactical-army" => (
                 Tactical,
                 "Tactical Formation AI V1",
@@ -983,7 +1022,7 @@ mod tests {
     #[test]
     #[ignore = "paired static browser model timing; run separately from build and native capture"]
     fn review_browser_model_timing() {
-        // Identical old row labels/actions from b67f600, excluding V1.1 rows.
+        // Keep the original b67f600 labels and actions for the reference list.
         // This times model construction only, with the same in-process catalogue.
         let catalogue = ScenarioCatalogue::from_world(&mut World::new());
         let mut browser = ScenarioBrowser::default();
@@ -991,7 +1030,9 @@ mod tests {
         let baseline = || {
             let mut buttons = REVIEWS
                 .iter()
-                .filter(|review| !review.key.starts_with("ux-"))
+                .filter(|review| {
+                    !review.key.starts_with("ux-") && !review.key.starts_with("tactical-")
+                })
                 .copied()
                 .map(|review| {
                     (
@@ -1033,8 +1074,8 @@ mod tests {
         }
         for (name, rows, samples) in [
             ("b67f600 list", old_rows, &mut old),
-            ("V1.1 collapsed", new_rows, &mut new),
-            ("V1.1 exact search", filtered_rows, &mut search),
+            ("Current collapsed", new_rows, &mut new),
+            ("Current exact search", filtered_rows, &mut search),
         ] {
             samples.sort_unstable();
             eprintln!(

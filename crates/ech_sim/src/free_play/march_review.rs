@@ -52,11 +52,17 @@ pub enum MarchReview {
     ActiveCorps,
     /// The 2nd Division reports to the Corps responsible for a distant sector.
     SecondDivision,
+    TacticalRegiment,
+    TacticalBrigade,
+    TacticalContact,
 }
 
 impl MarchReview {
     pub const fn tick(self) -> u64 {
         match self {
+            Self::TacticalRegiment => 0,
+            Self::TacticalBrigade => 40,
+            Self::TacticalContact => 82,
             Self::Intact
             | Self::ReleaseFront
             | Self::JoinSector
@@ -122,6 +128,34 @@ fn stage(
 ) -> Result<FormationId, String> {
     use MarchReview::*;
     match review {
+        TacticalRegiment => return Ok(FormationId::new(112)),
+        TacticalContact | TacticalBrigade => {
+            let owner = if review == TacticalContact {
+                FIRST
+            } else {
+                FormationId::new(115)
+            };
+            let target = MicroHexCoord::new(1, 2);
+            let order = game.preview_formation_advance(owner, SIDE, target, false)?;
+            let result = issue(game, actor, order.command())?;
+            if !matches!(
+                result,
+                CommandResult::FrontLineObjective(
+                    crate::FrontLineObjectiveCommandResult::Updated { .. }
+                )
+            ) {
+                return Err(format!("Tactical approach rejected {result:?}"));
+            }
+            game.advance_ticks(review.tick());
+            let contact = game.active_combat_at(target).is_some();
+            if contact != (review == TacticalContact) {
+                return Err(format!(
+                    "Unexpected contact state at tick {}",
+                    review.tick()
+                ));
+            }
+            return Ok(owner);
+        }
         ActiveCorps => {
             let first = create_corps(game, actor, [FIRST, SECOND])?;
             let brigade = FormationId::new(115);
