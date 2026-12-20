@@ -21,6 +21,18 @@ def quantiles(samples):
     }
 
 
+def checkpoint(sample):
+    """Keep occupancy evidence without publishing every individual member."""
+    result = {k: v for k, v in sample.items() if k != "objectives"}
+    result["physically_secured"] = sum(
+        point["status"] == "Secured"
+        and bool(point["holders"])
+        and point["target_control"] == {"Controlled": point["side"]}
+        for point in sample["objectives"]
+    )
+    return result
+
+
 def read_case(folder, size):
     name = f"tactical-{size}"
     report = json.loads((folder / f"{name}.json").read_text(encoding="utf-8-sig"))
@@ -47,7 +59,7 @@ def read_case(folder, size):
         "counts": first["counts"],
         "work": first["work"],
         "loan_work": first["battle_group_work"],
-        "trace": [{k: v for k, v in sample.items() if k != "objectives"} for sample in first["trace"]],
+        "trace": [checkpoint(sample) for sample in first["trace"]],
         "time": {
             task: quantiles(ns for run in repeats for ns in run[task]["raw_ns"])
             for task in ("ticks", "admission", "preview")
