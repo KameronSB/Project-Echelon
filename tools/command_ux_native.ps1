@@ -1,4 +1,5 @@
-# Native Bevy pointer trials. Run in a fresh PowerShell with the installed V3 map.
+# Native Bevy pointer trials. Use a debug build (cargo build -p ech_app)
+# in a fresh PowerShell with the installed V3 map. Some probes are debug only.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Binary,
@@ -23,7 +24,8 @@ $reviews = [ordered]@{
 }
 $strength = @('weak','local-small','reserve','reinforce','contact','advantage-large','human-A','human-B')
 $movement = @('ux','uxline','direct-march-join','direct-march-army-move','direct-march-advance','direct-march-release','pointer','direct-march-regiment','direct-march-organic','direct-march-brigade','direct-march-direct','browser','stack','rapidA','rapidB','handoffA','handoffB','legacy','march-full','march-duty','march-release','march-join','march-army-move','march-advance','hostile-click','march-partial','march-load','march-two')
-$all = $movement + @($reviews.Keys) + $strength
+$stability = @('stable-flow','stable-ux-hold-front','stable-ux-active-transfer','stable-ux-held-transfer','stable-ux-idle-army','stable-ux-multi','stable-march-pending','stable-corps','stable-army','stable-multi','stable-ctrl','stable-cards','stable-oob')
+$all = $stability + $movement + @($reviews.Keys) + $strength
 if (!$Cases) { $Cases = $all }
 $failed = 0
 foreach ($case in $Cases) {
@@ -41,7 +43,7 @@ foreach ($case in $Cases) {
         'ECH_RELOCATION_CAPTURE', 'ECH_REINFORCEMENT_CAPTURE', 'ECH_RAPID_ROUTE',
         'ECH_HANDOFF_ROUTE', 'ECH_HANDOFF_PENDING', 'ECH_REINFORCEMENT_SCALE',
         'ECH_REINFORCEMENT_COUNTRY', 'ECH_REINFORCEMENT_CORPS_FIRST', 'ECH_COMMAND_INPUT_CAPTURE',
-        'ECH_COMMAND_INPUT_FIXTURE', 'ECH_ADVANCE_ROUTE'
+        'ECH_COMMAND_INPUT_FIXTURE', 'ECH_ADVANCE_ROUTE', 'ECH_STABILITY_ROUTE'
     )) {
         [Environment]::SetEnvironmentVariable($variable, $null, 'Process')
     }
@@ -73,6 +75,13 @@ foreach ($case in $Cases) {
         }
         $env:ECH_FREE_PLAY_SIDE = $env:ECH_REINFORCEMENT_COUNTRY = $side
         $arguments=@('--scenario=free-play',"--faction=$side")
+    } elseif ($case -in $stability) {
+        $route = $case.Substring(7)
+        $env:ECH_STABILITY_ROUTE = $route
+        $env:ECH_FORMATION_MARCH_CAPTURE = $dir
+        if ($route -like 'ux-*' -or $route -eq 'march-pending') {
+            $env:ECH_FRONTAGE_REVIEW = $route
+        }
     } elseif ($case -like 'ux*') {
         $env:ECH_COMMAND_UX_CAPTURE = '1'
         $env:ECH_FORMATION_MARCH_CAPTURE = $dir

@@ -27,6 +27,10 @@ const FORMATION: FormationId = FormationId::new(110);
 const INSPECT_SOURCE: u8 = 37;
 const INSPECT_PARENT: u8 = 38;
 
+#[cfg(debug_assertions)]
+#[path = "stability.rs"]
+mod stability;
+
 #[derive(Resource)]
 struct MarchCapture {
     directory: PathBuf,
@@ -45,6 +49,10 @@ struct MarchCapture {
 }
 
 pub(in crate::counter_ui_probe) fn install_march(app: &mut App, directory: PathBuf) {
+    #[cfg(debug_assertions)]
+    if let Ok(route) = std::env::var("ECH_STABILITY_ROUTE") {
+        return stability::install(app, directory, &route);
+    }
     app.insert_resource(MarchCapture {
         directory,
         start: Instant::now(),
