@@ -171,6 +171,12 @@ pub(crate) enum Action {
     Back,
     Start(Scenario),
     Review(Review),
+    SelectReview(Review),
+    ReviewCategory(crate::scenario_catalogue::reviews::Category),
+    ReviewSearch,
+    ClearReviewSearch,
+    BrowseBattleGroups,
+    NextReview(Review),
     Quit,
     Return,
     Discard,
@@ -186,6 +192,11 @@ pub(crate) enum Action {
 }
 #[derive(Resource, Default)]
 pub(crate) struct ImportedTerrain(pub(crate) Option<ImportedMap>);
+
+/// Client-local guidance for the current prepared opening; reset on replacement,
+/// return to menu or saved-game installation.
+#[derive(Resource, Default)]
+pub(crate) struct ActiveReview(pub(crate) Option<Review>);
 
 /// Derived once at session installation from validated immutable map records.
 /// It is a display cache; simulation objectives retain their exact coordinates.
@@ -446,7 +457,8 @@ impl Plugin for SessionPlugin {
         .add_systems(Startup, start)
         .add_systems(
             PreUpdate,
-            interact
+            (review_search_input, interact)
+                .chain()
                 .after(bevy::ui::UiSystems::Focus)
                 .after(crate::ui_theme::route_ui_input)
                 .before(crate::clock::AuthoritativeFrameBoundary),
@@ -475,6 +487,14 @@ impl Plugin for SessionPlugin {
                     directory: directory.into(),
                     frame: 0,
                 })
+                .init_resource::<ReviewBrowserProbe>()
+                .add_systems(
+                    PreUpdate,
+                    review_browser_probe_input
+                        .after(bevy::input::InputSystems)
+                        .before(bevy::ui::UiSystems::Focus)
+                        .before(crate::ui_theme::route_ui_input),
+                )
                 .add_systems(Last, review_browser_probe.after(transition));
         } else if std::env::var_os("ECH_SCENARIO_PROBE").is_some() {
             app.insert_resource(bevy::winit::WinitSettings::continuous())
@@ -916,6 +936,7 @@ fn clear_battle(world: &mut World) {
         reset(world);
     }
     world.insert_resource(ImportedTerrain::default());
+    world.insert_resource(ActiveReview::default());
     world.insert_resource(V3PlayablePresentation::default());
     world.insert_resource(SimulationResource::new(ech_sim::GameState::new(
         ech_core::MicroHexMap::new(),
@@ -1197,6 +1218,7 @@ fn finish_load(
     match result {
         Ok((simulation, import, focus)) => {
             install_scenario_resources(world, choice, simulation, import);
+            world.insert_resource(ActiveReview(review));
             crate::save_load::cache_identity(world, choice);
             eprintln!("Project Echelon loaded scenario: {choice:?}");
             world.run_schedule(SessionSetup);
@@ -1289,11 +1311,21 @@ fn focus_march_review(
                 | Opening::PendingHandoff
                 | Opening::JoinSector
                 | Opening::ArmyMarch
+                | Opening::HoldFront
+                | Opening::ActiveTransfer
+                | Opening::HeldTransfer
+                | Opening::IdleArmy
+                | Opening::MultiRoot
         ) {
             world
                 .resource_mut::<crate::hud::HudLayout>()
                 .open_details(crate::hud::HudDetails::Selection);
         }
+    }
+    if review == Opening::MultiRoot {
+        world
+            .resource_mut::<crate::overview::Overview>()
+            .force_micro();
     }
     let state = world.resource::<SimulationResource>().state();
     let Some(anchor) = state
@@ -1313,7 +1345,17 @@ fn focus_march_review(
     let point = crate::offensive::world_cell(state, anchor.position());
     let target = review
         .draft()
-        .or_else(|| (review == Opening::JoinSector).then_some(ech_core::MicroHexCoord::new(0, 0)))
+        .or_else(|| match review {
+            Opening::JoinSector | Opening::HoldFront => Some(ech_core::MicroHexCoord::new(0, 0)),
+            Opening::IdleArmy => Some(ech_core::MicroHexCoord::new(-5, 1)),
+            Opening::MultiRoot => state
+                .oob()
+                .formation(ech_sim::FormationId::new(130))
+                .and_then(|second| second.hq_unit())
+                .and_then(|id| state.unit(id))
+                .map(|unit| unit.position()),
+            _ => None,
+        })
         .or_else(|| {
             state
                 .formation_relocation(owner)
@@ -1344,7 +1386,7 @@ fn focus_march_review(
     {
         projection.scale = match review {
             ech_sim::MarchReview::Headquarters => 0.91,
-            ech_sim::MarchReview::Obstacle => 0.76,
+            ech_sim::MarchReview::Obstacle | Opening::HoldFront | Opening::MultiRoot => 0.76,
             _ => 0.54,
         };
     }
@@ -1553,6 +1595,63 @@ fn focus_encounter(world: &mut World) {
         world.resource_mut::<crate::camera::CameraFocusRequest>().0 = Some(target);
     }
 }
+fn review_search_input(
+    mut session: ResMut<Session>,
+    mut browser: ResMut<ScenarioBrowser>,
+    mut events: MessageReader<bevy::input::keyboard::KeyboardInput>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+) {
+    use bevy::input::ButtonState;
+    // The next system performs the ordinary session interaction. During search,
+    // Escape closes text entry and is consumed before it can exit the browser.
+    let mut changed = false;
+    if session.phase != Phase::Browsing
+        || browser.group != ScenarioGroup::Review
+        || !browser.reviews.typing
+    {
+        events.clear();
+        return;
+    }
+    for event in events
+        .read()
+        .filter(|event| event.state == ButtonState::Pressed)
+    {
+        match event.key_code {
+            KeyCode::Escape | KeyCode::Enter => {
+                browser.reviews.typing = false;
+                keys.clear_just_pressed(event.key_code);
+                changed = true;
+                break;
+            }
+            KeyCode::Backspace => {
+                if keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight) {
+                    browser.reviews.query.clear();
+                } else {
+                    browser.reviews.query.pop();
+                }
+                browser.reviews.search_changed();
+                changed = true;
+            }
+            _ => {
+                if let Some(text) = &event.text {
+                    for ch in text.chars().filter(|ch| !ch.is_control()) {
+                        if browser.reviews.query.chars().count() < 80 {
+                            browser.reviews.query.push(ch);
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        browser.reviews.search_changed();
+                    }
+                }
+            }
+        }
+    }
+    if changed {
+        session.dirty = true;
+    }
+}
+
 pub(crate) fn interact(world: &mut World) {
     if world
         .get_resource::<crate::save_load::SaveLoad>()
@@ -1572,16 +1671,19 @@ pub(crate) fn interact(world: &mut World) {
         })
         .collect::<Vec<_>>();
     let phase = world.resource::<Session>().phase;
-    let window_owns_escape = phase == Phase::Playing
-        && (world
-            .get_resource::<crate::frontline::FrontLineToolState>()
-            .is_some_and(|tool| tool.blocks_map_orders())
-            || world
-                .get_resource::<crate::offensive::OffensiveTool>()
-                .is_some_and(|tool| tool.drawing)
-            || world
-                .get_resource::<crate::defensive::DefensivePanel>()
-                .is_some_and(|panel| panel.is_drawing()))
+    let review_search_owns_escape =
+        phase == Phase::Browsing && world.resource::<ScenarioBrowser>().reviews.typing;
+    let window_owns_escape = review_search_owns_escape
+        || phase == Phase::Playing
+            && (world
+                .get_resource::<crate::frontline::FrontLineToolState>()
+                .is_some_and(|tool| tool.blocks_map_orders())
+                || world
+                    .get_resource::<crate::offensive::OffensiveTool>()
+                    .is_some_and(|tool| tool.drawing)
+                || world
+                    .get_resource::<crate::defensive::DefensivePanel>()
+                    .is_some_and(|panel| panel.is_drawing()))
         || phase == Phase::Playing
             && (world
                 .get_resource::<crate::ui_theme::UiInputCapture>()
@@ -1625,6 +1727,53 @@ pub(crate) fn interact(world: &mut World) {
                 world.resource_mut::<ScenarioBrowser>().open_group(group);
                 world.resource_mut::<Session>().dirty = true;
             }
+            (Phase::Browsing, Action::ReviewCategory(category)) => {
+                let mut browser = world.resource_mut::<ScenarioBrowser>();
+                browser.reviews.typing = false;
+                browser.reviews.toggle(category);
+                world.resource_mut::<Session>().dirty = true;
+            }
+            (Phase::Browsing, Action::SelectReview(review)) => {
+                let mut browser = world.resource_mut::<ScenarioBrowser>();
+                browser.reviews.typing = false;
+                browser.reviews.selected = Some(review);
+                world.resource_mut::<Session>().dirty = true;
+            }
+            (Phase::Browsing, Action::ReviewSearch) => {
+                world.resource_mut::<ScenarioBrowser>().reviews.typing = true;
+                world.resource_mut::<Session>().dirty = true;
+            }
+            (Phase::Browsing, Action::ClearReviewSearch) => {
+                let mut browser = world.resource_mut::<ScenarioBrowser>();
+                browser.reviews.query.clear();
+                browser.reviews.search_changed();
+                browser.reviews.typing = false;
+                world.resource_mut::<Session>().dirty = true;
+            }
+            (Phase::Browsing, Action::BrowseBattleGroups) => {
+                let mut browser = world.resource_mut::<ScenarioBrowser>();
+                browser.open_group(ScenarioGroup::DeveloperLegacy);
+                browser.selected = Some(Scenario::BattleGroupSupply);
+                world.resource_mut::<Session>().dirty = true;
+            }
+            (Phase::Playing, Action::NextReview(next)) => {
+                if world
+                    .get_resource::<ActiveReview>()
+                    .and_then(|guide| guide.0)
+                    .and_then(Review::next)
+                    != Some(next)
+                {
+                    continue;
+                }
+                let mut browser = world.resource_mut::<ScenarioBrowser>();
+                browser.open_group(ScenarioGroup::Review);
+                browser.reviews.selected = Some(next);
+                browser.review = Some(next);
+                let mut session = world.resource_mut::<Session>();
+                session.phase = Phase::Replace(Scenario::ItalyFreePlay);
+                session.error = None;
+                session.dirty = true;
+            }
             (Phase::Browsing, Action::ToggleDetails) => {
                 let mut browser = world.resource_mut::<ScenarioBrowser>();
                 browser.show_details = !browser.show_details;
@@ -1665,7 +1814,10 @@ pub(crate) fn interact(world: &mut World) {
                 let browser = world.resource::<ScenarioBrowser>();
                 let (choice, review) = match action {
                     Action::Start(choice) if browser.selected == Some(choice) => (choice, None),
-                    Action::Review(start) if browser.group == ScenarioGroup::Review => {
+                    Action::Review(start)
+                        if browser.group == ScenarioGroup::Review
+                            && browser.reviews.selected == Some(start) =>
+                    {
                         (Scenario::ItalyFreePlay, Some(start))
                     }
                     _ => continue,
@@ -1761,7 +1913,10 @@ pub(crate) fn interact(world: &mut World) {
     }
 }
 fn primary_action(action: Action, playing: bool) -> bool {
-    matches!(action, Action::Start(_) | Action::Cancel) || (!playing && action == Action::Scenarios)
+    matches!(
+        action,
+        Action::Start(_) | Action::Review(_) | Action::Cancel
+    ) || (!playing && action == Action::Scenarios)
 }
 
 fn rebuild_ui(world: &mut World) {
@@ -1885,6 +2040,9 @@ fn rebuild_ui(world: &mut World) {
     let review = world
         .get_resource::<ScenarioBrowser>()
         .and_then(|b| b.review);
+    let active_review = world
+        .get_resource::<ActiveReview>()
+        .and_then(|guide| guide.0);
     let mut add_text = |text: String, size: f32| {
         let heading = size >= 24.;
         let eyebrow = size <= 12.;
@@ -2007,6 +2165,21 @@ fn rebuild_ui(world: &mut World) {
                     18.,
                 );
             }
+            if let Some(review) = active_review {
+                add_text(
+                    format!(
+                        "Current test · {}\nF1 for controls and expected result.",
+                        review.title
+                    ),
+                    14.,
+                );
+                if let Some(next) = review.next() {
+                    buttons.push((
+                        format!("Next test · {}", next.title),
+                        Action::NextReview(next),
+                    ));
+                }
+            }
             let status = playable_status
                 .or_else(|| {
                     active
@@ -2077,10 +2250,9 @@ fn rebuild_ui(world: &mut World) {
     #[derive(Clone, Copy, PartialEq)]
     enum BrowserRow {
         Scenarios,
-        ManualReview,
-        AiReview,
-        StrengthReview,
-        MarchReview,
+        ReviewCategory,
+        ReviewRows,
+        ReviewControls,
         Countries,
         Opponent,
         OpponentPosture,
@@ -2114,11 +2286,11 @@ fn rebuild_ui(world: &mut World) {
                 crate::ui_theme::UiButtonEnabled(enabled),
                 action,
                 Node {
-                    width: if browsing {px(348.)}else if playing{percent(100.)}else{px(358.)},
+                    width: if matches!(action,Action::ReviewCategory(_) | Action::ReviewSearch) {px(704.)} else if browsing {px(348.)}else if playing{percent(100.)}else{px(358.)},
                     max_width:percent(100.),
                     min_height:px(if playing{34.}else if browsing{40.}else{50.}),
                     align_items:AlignItems::Center,
-                    justify_content:if matches!(action,Action::SelectScenario(_) | Action::Review(_)) || playing{JustifyContent::FlexStart}else{JustifyContent::Center},
+                    justify_content:if matches!(action,Action::SelectScenario(_) | Action::SelectReview(_) | Action::ReviewCategory(_) | Action::ReviewSearch) || playing{JustifyContent::FlexStart}else{JustifyContent::Center},
                     border:UiRect::left(px(if matches!(action,Action::SelectScenario(_)){3.}else{0.})),
                     flex_shrink:0.,
                     padding:UiRect::axes(px(14.),px(if playing{5.}else{9.})),
@@ -2154,24 +2326,11 @@ fn rebuild_ui(world: &mut World) {
         world.entity_mut(button).add_child(text);
         let parent = if browsing {
             let group = match action {
-                Action::Review(start) if start.against_ai() => BrowserRow::AiReview,
-                Action::Review(start)
-                    if matches!(
-                        start.opening,
-                        crate::scenario_catalogue::reviews::Opening::Strength(_)
-                    ) =>
-                {
-                    BrowserRow::StrengthReview
+                Action::ReviewCategory(_) => BrowserRow::ReviewCategory,
+                Action::SelectReview(_) | Action::BrowseBattleGroups => BrowserRow::ReviewRows,
+                Action::Review(_) | Action::ReviewSearch | Action::ClearReviewSearch => {
+                    BrowserRow::ReviewControls
                 }
-                Action::Review(start)
-                    if matches!(
-                        start.opening,
-                        crate::scenario_catalogue::reviews::Opening::March(_)
-                    ) =>
-                {
-                    BrowserRow::MarchReview
-                }
-                Action::Review(_) => BrowserRow::ManualReview,
                 Action::SelectScenario(_) => BrowserRow::Scenarios,
                 Action::ChooseFaction(_) => BrowserRow::Countries,
                 Action::ChooseOpponent(_) => BrowserRow::Opponent,
@@ -2195,10 +2354,6 @@ fn rebuild_ui(world: &mut World) {
                         })
                         .id();
                     if let Some(title) = match group {
-                        BrowserRow::ManualReview => Some("MANUAL   /   FRONTLINES AND DEFENCE"),
-                        BrowserRow::AiReview => Some("HUMAN VS AI   /   COMPARE DECISIONS"),
-                        BrowserRow::MarchReview => Some("FORMATION MOVEMENT AND COMMAND"),
-                        BrowserRow::StrengthReview => Some("FORCE ASSESSMENT"),
                         BrowserRow::Scenarios => Some("CHOOSE A SCENARIO"),
                         BrowserRow::Countries => Some("COMMAND COUNTRY"),
                         BrowserRow::Opponent => Some("OPPONENT"),
@@ -2340,69 +2495,214 @@ fn march_review_probe(world: &mut World) {
     }
 }
 
-fn review_browser_probe(world: &mut World) {
-    let mut probe = world.resource_mut::<ReviewCapture>();
-    probe.frame += 1;
-    let frame = probe.frame;
-    let action = match frame {
-        25 => Action::Scenarios,
-        35 => Action::Group(ScenarioGroup::DeveloperLegacy),
-        45 => Action::Group(ScenarioGroup::Review),
-        60 | 95 => {
-            let path = probe.directory.join(if frame == 60 {
-                "reviews.ppm"
+/// Native rendered browser exercise. Pointer coordinates come from retained UI
+/// layout; keyboard and mouse input enter before the actual Bevy focus system.
+#[derive(Resource, Default)]
+struct ReviewBrowserProbe {
+    step: u8,
+    settle: u8,
+    attempts: u16,
+    pointer: Option<Vec2>,
+    click: bool,
+    wheel: f32,
+    text: Option<&'static str>,
+    key: Option<KeyCode>,
+}
+
+fn review_browser_probe_input(world: &mut World) {
+    use bevy::input::{
+        ButtonState,
+        keyboard::{Key, KeyboardInput},
+    };
+    let (point, click, wheel, text, key) = {
+        let mut probe = world.resource_mut::<ReviewBrowserProbe>();
+        (
+            probe.pointer.take(),
+            std::mem::take(&mut probe.click),
+            std::mem::take(&mut probe.wheel),
+            probe.text.take(),
+            probe.key.take(),
+        )
+    };
+    world.resource_mut::<ButtonInput<MouseButton>>().reset_all();
+    world.resource_mut::<ButtonInput<KeyCode>>().reset_all();
+    let Ok((entity, mut window)) = world
+        .query_filtered::<(Entity, &mut Window), With<bevy::window::PrimaryWindow>>()
+        .single_mut(world)
+    else {
+        return;
+    };
+    if point.is_some() {
+        window.bypass_change_detection().focused = true;
+    }
+    let scale = window.scale_factor();
+    window
+        .bypass_change_detection()
+        .set_cursor_position(point.map(|point| point / scale));
+    if let Some(key) = key {
+        world.resource_mut::<ButtonInput<KeyCode>>().press(key);
+    }
+    if click {
+        world
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+    }
+    world
+        .resource_mut::<bevy::input::mouse::AccumulatedMouseScroll>()
+        .delta = Vec2::new(0., wheel);
+    if let Some(value) = text {
+        world.write_message(KeyboardInput {
+            key_code: KeyCode::KeyM,
+            logical_key: Key::Character(value.into()),
+            state: ButtonState::Pressed,
+            text: Some(value.into()),
+            repeat: false,
+            window: entity,
+        });
+    }
+}
+
+fn review_probe_click(world: &mut World, action: Action) -> bool {
+    let buttons: Vec<_> = world
+        .query::<(Entity, &Action, &UiGlobalTransform)>()
+        .iter(world)
+        .filter(|(_, candidate, _)| **candidate == action)
+        .map(|(entity, _, transform)| (entity, transform.affine().translation))
+        .collect();
+    if let Some((_, point)) = buttons
+        .iter()
+        .find(|(entity, _)| crate::hud_probe::rendered_entity(world, *entity))
+    {
+        let mut probe = world.resource_mut::<ReviewBrowserProbe>();
+        probe.pointer = Some(*point);
+        probe.click = true;
+        return true;
+    }
+    if let Some((_, point)) = buttons.first() {
+        let viewport = world
+            .query_filtered::<(&ComputedNode, &UiGlobalTransform), With<MenuScrollViewport>>()
+            .iter(world)
+            .next()
+            .map(|(node, transform)| (transform.affine().translation, node.size().y));
+        if let Some((center, height)) = viewport {
+            let mut probe = world.resource_mut::<ReviewBrowserProbe>();
+            probe.pointer = Some(center);
+            probe.wheel = if point.y > center.y + height * 0.25 {
+                -4.
             } else {
-                "milan.ppm"
-            });
-            if frame == 95 {
-                assert_eq!(active_scenario(world), Some(Scenario::ItalyFreePlay));
-                assert!(world.resource::<crate::clock::ClockControl>().is_paused());
-                let simulation = world.resource::<SimulationResource>();
-                assert_eq!(simulation.clock().elapsed().value(), 102);
-                assert!(simulation.state().opponent().is_none());
-            }
-            crate::hud_probe::save_screenshot(world, path);
+                4.
+            };
+        }
+    }
+    false
+}
+
+fn review_browser_probe(world: &mut World) {
+    let mut capture = world.resource_mut::<ReviewCapture>();
+    capture.frame += 1;
+    if capture.frame < 25 {
+        return;
+    }
+    let directory = capture.directory.clone();
+    let step = {
+        let mut run = world.resource_mut::<ReviewBrowserProbe>();
+        if run.settle > 0 {
+            run.settle -= 1;
             return;
         }
-        64 => {
-            // Milan follows the march and strength rows. Scroll to its
-            // actual location before exercising the retained browser control.
-            let milan = Action::Review(
-                Review::from_launch("milan", ech_sim::FactionId::SideA, false).unwrap(),
+        run.attempts += 1;
+        assert!(
+            run.attempts < 160,
+            "browser pointer step {} unavailable",
+            run.step
+        );
+        run.step
+    };
+    let milan = Review::from_launch("milan", ech_sim::FactionId::SideA, false).unwrap();
+    use crate::scenario_catalogue::reviews::Category;
+    let success = match step {
+        0 => review_probe_click(world, Action::Scenarios),
+        1 => review_probe_click(world, Action::Group(ScenarioGroup::DeveloperLegacy)),
+        2 => review_probe_click(world, Action::Group(ScenarioGroup::Review)),
+        3 => {
+            assert!(
+                world
+                    .resource::<ScenarioBrowser>()
+                    .reviews
+                    .expanded(Category::Essential)
             );
-            let target = world
-                .query::<(&Action, &UiGlobalTransform)>()
-                .iter(world)
-                .find_map(|(action, transform)| {
-                    (*action == milan).then(|| transform.affine().translation.y)
-                })
-                .expect("Milan in review list");
-            for (node,transform,mut scroll) in world.query_filtered::<(&ComputedNode,&UiGlobalTransform,&mut ScrollPosition),With<MenuScrollViewport>>().iter_mut(world) {
-                let offset=(target-transform.affine().translation.y)*node.inverse_scale_factor();
-                let max=(node.content_size().y-node.size().y).max(0.)*node.inverse_scale_factor();
-                scroll.y=(scroll.y+offset).clamp(0.,max);
+            crate::hud_probe::save_screenshot(world, directory.join("reviews.ppm"));
+            review_probe_click(world, Action::ReviewCategory(Category::Essential))
+        }
+        4 => {
+            assert!(
+                !world
+                    .resource::<ScenarioBrowser>()
+                    .reviews
+                    .expanded(Category::Essential)
+            );
+            review_probe_click(world, Action::ReviewCategory(Category::Essential))
+        }
+        5 => {
+            assert!(
+                world
+                    .resource::<ScenarioBrowser>()
+                    .reviews
+                    .expanded(Category::Essential)
+            );
+            review_probe_click(world, Action::ReviewSearch)
+        }
+        6 => {
+            assert!(world.resource::<ScenarioBrowser>().reviews.typing);
+            world.resource_mut::<ReviewBrowserProbe>().text = Some("milan");
+            true
+        }
+        7 => {
+            assert_eq!(world.resource::<ScenarioBrowser>().reviews.query, "milan");
+            crate::hud_probe::save_screenshot(world, directory.join("filtered.ppm"));
+            review_probe_click(world, Action::SelectReview(milan))
+        }
+        8 => {
+            assert_eq!(
+                world.resource::<ScenarioBrowser>().reviews.selected,
+                Some(milan)
+            );
+            crate::hud_probe::save_screenshot(world, directory.join("brief.ppm"));
+            review_probe_click(world, Action::Review(milan))
+        }
+        9 => {
+            if active_scenario(world) != Some(Scenario::ItalyFreePlay) {
+                return;
             }
-            return;
+            assert!(world.resource::<crate::clock::ClockControl>().is_paused());
+            let simulation = world.resource::<SimulationResource>();
+            assert_eq!(simulation.clock().elapsed().value(), 102);
+            assert!(simulation.state().opponent().is_none());
+            assert_eq!(world.resource::<ActiveReview>().0, Some(milan));
+            crate::hud_probe::save_screenshot(world, directory.join("milan.ppm"));
+            world.resource_mut::<ReviewBrowserProbe>().key = Some(KeyCode::F1);
+            true
         }
-        74 => {
-            Action::Review(Review::from_launch("milan", ech_sim::FactionId::SideA, false).unwrap())
+        10 => {
+            assert!(
+                world
+                    .resource::<crate::hud::HudLayout>()
+                    .visible(crate::hud::HudPanel::Reference)
+            );
+            crate::hud_probe::save_screenshot(world, directory.join("keys.ppm"));
+            true
         }
-        110 => {
+        11 => {
             world.write_message(AppExit::Success);
             return;
         }
-        _ => return,
+        _ => unreachable!(),
     };
-    let button = world
-        .query::<(Entity, &Action)>()
-        .iter(world)
-        .find_map(|(entity, candidate)| (*candidate == action).then_some(entity))
-        .expect("review browser control");
-    assert!(crate::hud_probe::rendered_entity(world, button));
-    world.entity_mut(button).insert(Interaction::Pressed);
-    interact(world);
-    if let Ok(mut button) = world.get_entity_mut(button) {
-        button.insert(Interaction::None);
+    if success {
+        let mut run = world.resource_mut::<ReviewBrowserProbe>();
+        run.step += 1;
+        run.attempts = 0;
+        run.settle = 8;
     }
 }
 fn native_probe(world: &mut World) {
@@ -2680,6 +2980,8 @@ fn button_surfaces(
             Action::ChooseOpponent(enabled) => browser.computer_opponent == *enabled,
             Action::ChooseOpponentPosture(posture) => browser.opponent_posture == *posture,
             Action::SelectScenario(choice) => browser.selected == Some(*choice),
+            Action::SelectReview(review) => browser.reviews.selected == Some(*review),
+            Action::ReviewSearch => browser.reviews.typing,
             _ => false,
         };
         color.set_if_neq(BackgroundColor(

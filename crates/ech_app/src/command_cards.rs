@@ -51,12 +51,28 @@ const GAP: f32 = 6.;
 const CREATE_WIDTH: f32 = 115.;
 const CREATE_SPACE: f32 = CREATE_WIDTH + GAP + 10.;
 const CARD_SLOT: f32 = 264.;
+const COMPACT_CARD_HEIGHT: f32 = 84.;
+const COMPACT_CARD_SLOT: f32 = 196.;
 const MAX_CARDS: usize = 5;
 const MIN_WIDTH: f32 = 402.;
+const COMPACT_MIN_WIDTH: f32 = 330.;
 const HEIGHT: f32 = BAR_HEIGHT + CARD_HEIGHT + GAP + 10.;
+const COMPACT_HEIGHT: f32 = BAR_HEIGHT + COMPACT_CARD_HEIGHT + GAP + 10.;
 const EMPTY_HEIGHT: f32 = BAR_HEIGHT + 36. + GAP + 10.;
 
 pub(crate) struct CorpsCommandCardsPlugin;
+
+/// Native left clicks can also reach commands via a visible ancestor link.
+/// Drag and assignment targets still require the physical card.
+#[cfg(debug_assertions)]
+pub(crate) fn selection_entity(world: &mut World, target: FormationId) -> Option<Entity> {
+    card_entity(world, target).or_else(|| {
+        world
+            .query::<(Entity, &Action)>()
+            .iter(world)
+            .find_map(|(entity, action)| (*action == Action::Select(target)).then_some(entity))
+    })
+}
 
 impl Plugin for CorpsCommandCardsPlugin {
     fn build(&self, app: &mut App) {
@@ -137,6 +153,7 @@ struct CardLabel {
     title: Entity,
     command: Option<CommandDetails>,
     count: Entity,
+    readiness: Option<Entity>,
     status: Entity,
     balance: Option<Balance>,
     warnings: Entity,
@@ -168,6 +185,7 @@ struct Page {
     page: usize,
     pages: usize,
     collapsed: bool,
+    compact_cards: bool,
 }
 
 #[derive(Default, Resource)]
@@ -216,6 +234,14 @@ impl CorpsCommandCardCache {
         self.level.len()
     }
 
+    pub(crate) fn compact_cards(&self) -> bool {
+        !self.level.is_empty()
+            && self
+                .level
+                .iter()
+                .all(|id| self.tree.branches.get(id).is_some_and(|b| !b.high))
+    }
+
     pub(crate) fn collapsed(&self) -> bool {
         self.collapsed
     }
@@ -251,7 +277,7 @@ impl CorpsCommandCardCache {
     }
 
     fn show(&mut self, id: Option<FormationId>, selected: &FormationSelection) {
-        if self.focus != id || id.is_none() {
+        if self.focus != id {
             self.page = 0;
         }
         self.selected_count = selected.iter().len();
@@ -275,16 +301,36 @@ impl CorpsCommandCardCache {
         if let Some(id) = self.focus {
             // Selections from the OOB and direct-report tray may name a
             // command whose ancestors have never been visible on the shelf.
-            let mut next = self.tree.high_parent(id);
-            while let Some(parent) = next {
-                self.expansion.insert(parent, true);
-                next = self.tree.high_parent(parent);
+            for parent in self
+                .tree
+                .path(id)
+                .into_iter()
+                .filter(|&parent| parent != id)
+            {
+                if self.tree.expandable(parent) {
+                    self.expansion.insert(parent, true);
+                }
             }
         }
         self.pinned = self
             .tree
             .shelf(self.focus, &self.expansion, &mut self.level);
-        if self.focus.is_none() && !selected.is_empty() {
+        // An expanded Army can fill the first page with its Corps. Keep the
+        // sole assignment destination beside independent sources on later
+        // pages without changing expansion, card order or selection.
+        if self.focus.is_none()
+            && self.tree.roots.len() == 1
+            && selected
+                .iter()
+                .any(|id| self.tree.independent.contains(&id))
+        {
+            self.pinned = 1;
+        }
+        let mut seen = self.level.iter().copied().collect::<BTreeSet<_>>();
+        let lower_focused = self
+            .focus
+            .is_some_and(|id| self.tree.branches.get(&id).is_some_and(|b| !b.high));
+        if !selected.is_empty() && (self.focus.is_none() || lower_focused) {
             // Lower commands must still reach all eligible destination
             // Armies. Attached sources can also transfer to sibling Corps.
             let attached = selected.iter().any(|id| {
@@ -293,7 +339,6 @@ impl CorpsCommandCardCache {
                     .get(&id)
                     .is_some_and(|b| b.parent.is_some())
             });
-            let mut seen = self.level.iter().copied().collect::<BTreeSet<_>>();
             for id in self
                 .tree
                 .attached_armies
@@ -306,11 +351,27 @@ impl CorpsCommandCardCache {
                         .copied()
                         .filter(|_| attached),
                 )
-                .chain(selected.iter())
+                .chain(
+                    selected
+                        .iter()
+                        .filter(|id| !self.tree.independent.contains(id)),
+                )
             {
                 if self.tree.branches.contains_key(&id) && seen.insert(id) {
                     self.level.push(id);
                 }
+            }
+        }
+        if let Some(id) = self.focus
+            && seen.insert(id)
+        {
+            // A lower command selected through Reports retains its own card
+            // beside the high-command path.
+            self.level.push(id);
+        }
+        for &id in &self.tree.independent {
+            if seen.insert(id) {
+                self.level.push(id);
             }
         }
     }
@@ -337,37 +398,62 @@ impl CorpsCommandCardCache {
         }
         if new_tree || self.selection_revision != Some(selection.revision()) {
             self.selection_revision = Some(selection.revision());
-            self.reveal = selection.selected().filter(|id| {
-                selection.iter().len() == 1 && self.tree.branches.get(id).is_some_and(|b| b.high)
-            });
-            let focus = self.reveal.map(|id| {
+            let sole = selection
+                .selected()
+                .filter(|id| selection.iter().len() == 1 && self.tree.branches.contains_key(id));
+            let focus = sole.and_then(|id| {
+                let branch = self.tree.branches.get(&id)?;
+                if !branch.high {
+                    return branch.parent.map(|_| id);
+                }
                 if self.tree.expandable(id) {
                     self.expansion.entry(id).or_insert(true);
-                    id
+                    Some(id)
                 } else if let Some(parent) = self.tree.high_parent(id) {
                     self.expansion.entry(parent).or_insert(true);
-                    parent
+                    Some(parent)
                 } else {
-                    id
+                    Some(id)
                 }
             });
             self.show(focus, selection);
+            self.reveal = sole.filter(|id| self.level.contains(id));
         }
     }
 
     fn visible_page(&mut self, width: f32) -> Page {
-        let capacity = (((width - CREATE_SPACE) / CARD_SLOT).floor() as usize).clamp(1, MAX_CARDS);
+        let compact_cards = self.compact_cards();
+        let slot = if compact_cards {
+            COMPACT_CARD_SLOT
+        } else {
+            CARD_SLOT
+        };
+        let capacity = (((width - CREATE_SPACE) / slot).floor() as usize).clamp(1, MAX_CARDS);
         // Keep the closest parents on every subsequent page. One-slot
         // layouts retain the immediate parent as a labelled header link.
         let pinned = self.pinned.min(capacity - 1);
         let stride = capacity - pinned;
         let pages = 1 + self.level.len().saturating_sub(capacity).div_ceil(stride);
-        let collapsed = self.collapsed || width < MIN_WIDTH;
+        let minimum_width = if compact_cards {
+            COMPACT_MIN_WIDTH
+        } else {
+            MIN_WIDTH
+        };
+        let collapsed = self.collapsed || width < minimum_width;
         if !collapsed
             && let Some(id) = self.reveal.take()
             && let Some(index) = self.level.iter().position(|&card| card == id)
         {
-            self.page = (index + 1).saturating_sub(capacity).div_ceil(stride);
+            // With a single slot the inspector already shows the source.
+            // Keep the available superior one right-click away.
+            self.page = if capacity == 1
+                && self.tree.independent.contains(&id)
+                && !self.tree.roots.is_empty()
+            {
+                0
+            } else {
+                (index + 1).saturating_sub(capacity).div_ceil(stride)
+            };
         }
         self.page = self.page.min(pages - 1);
         let mut cards = Vec::new();
@@ -406,6 +492,7 @@ impl CorpsCommandCardCache {
             page: self.page,
             pages,
             collapsed,
+            compact_cards,
         }
     }
 }
@@ -418,23 +505,34 @@ pub(crate) fn shelf_rect(
     feedback_height: f32,
     collapsed: bool,
     desired_cards: usize,
+    compact_cards: bool,
 ) -> Option<Rect> {
     let available = size.x - map_left - 8.;
     let bottom = size.y - feedback_height - 8.;
     if available < 106. || bottom < 180. {
         return None;
     }
-    let (width, height) = if available < MIN_WIDTH {
+    let minimum_width = if compact_cards {
+        COMPACT_MIN_WIDTH
+    } else {
+        MIN_WIDTH
+    };
+    let (width, height) = if available < minimum_width {
         (106., BAR_HEIGHT + 10.)
     } else if collapsed {
         (206., BAR_HEIGHT + 10.)
     } else if desired_cards == 0 {
         (MIN_WIDTH, EMPTY_HEIGHT)
     } else {
+        let (slot, height) = if compact_cards {
+            (COMPACT_CARD_SLOT, COMPACT_HEIGHT)
+        } else {
+            (CARD_SLOT, HEIGHT)
+        };
         (
-            (CREATE_SPACE + desired_cards.min(MAX_CARDS) as f32 * CARD_SLOT)
-                .clamp(MIN_WIDTH, available),
-            HEIGHT,
+            (CREATE_SPACE + desired_cards.min(MAX_CARDS) as f32 * slot)
+                .clamp(minimum_width, available),
+            height,
         )
     };
     let left = map_left + (available - width) * 0.5;
@@ -662,6 +760,7 @@ fn interact(
                 cache.expansion.clear();
                 cache.reveal = None;
                 cache.range_anchor = None;
+                cache.page = 0;
                 cache.show(None, selected);
             }
             commands.queue(crate::command_tray::close_reports);
@@ -883,7 +982,16 @@ fn header(
     if page.toggle.is_some() {
         room -= toggle_width + 4.;
     }
-    let minimum = if page.toggle.is_some() { 74. } else { 0. };
+    let minimum = if page.toggle.is_some() {
+        74.
+    } else if page
+        .focus
+        .is_some_and(|id| tree.branches.get(&id).is_some_and(|b| b.parent.is_some()))
+    {
+        94.
+    } else {
+        0.
+    };
     let reports = page.reports.filter(|_| room >= minimum + 72.);
     if reports.is_some() {
         room -= 72.;
@@ -913,9 +1021,9 @@ fn header(
         let path = tree.path(id);
         let count = path.len().min((room / 94.).floor() as usize);
         let span = (room / count.max(1) as f32).min(164.);
-        // If only one link fits, prioritise the parent. The selected card
-        // already names the child, but users need a way back up the chain.
-        let end = if count == 1 && path.len() > 1 {
+        // Give scarce links to superiors when the focused card is already
+        // visible. Always keep a way back to the parent with just one link.
+        let end = if count < path.len() && (count == 1 || page.cards.contains(&id)) {
             path.len() - 1
         } else {
             path.len()
@@ -930,17 +1038,14 @@ fn header(
     } else if room >= 116. {
         let heading = if page.selected_count > 0 {
             if room >= 280. && !page.cards.is_empty() {
-                format!(
-                    "{} selected  ·  Right-click + assign, ~ review",
-                    page.selected_count
-                )
+                format!("{} selected  ·  Ctrl-right: assign", page.selected_count)
             } else {
                 format!("{} selected", page.selected_count)
             }
         } else if page.cards.is_empty() {
             "NEW COMMAND".to_owned()
         } else {
-            "HIGH COMMAND".to_owned()
+            "COMMANDS".to_owned()
         };
         bar.spawn(label(&heading, 13., theme.accent));
     }
@@ -1023,7 +1128,7 @@ impl Face {
             FormationKind::ArmyGroup => (Some(54.), 258., CARD_HEIGHT),
             FormationKind::Army => (Some(40.), 258., 94.),
             FormationKind::ArmyCorps => (Some(32.), 224., 88.),
-            _ => (None, 190., 60.),
+            _ => (None, 190., COMPACT_CARD_HEIGHT),
         };
         Self {
             portrait,
@@ -1134,6 +1239,9 @@ fn card(
             top: status_top,
         });
         let warnings = card_text(card, "", 12., theme.warning, width - 49., status_top);
+        let readiness = command
+            .is_none()
+            .then(|| card_text(card, "", 12., theme.secondary, left, 56.));
         // The button's last direct text child is also its accessibility label.
         let title = if command.is_some() {
             card_text(card, "", 14., theme.text, left, 0.)
@@ -1146,6 +1254,7 @@ fn card(
             condition: None,
             command,
             count,
+            readiness,
             status,
             balance,
             warnings,
@@ -1159,7 +1268,12 @@ fn card(
     }
 }
 
-fn creations(parent: &mut ChildSpawnerCommands, theme: &OperationalUiTheme, compact: bool) {
+fn creations(
+    parent: &mut ChildSpawnerCommands,
+    theme: &OperationalUiTheme,
+    compact: bool,
+    body_height: f32,
+) {
     for (action, name) in [
         (None, "Organise"),
         (Some(HierarchyAction::FormArmy), "+  New Army"),
@@ -1174,7 +1288,7 @@ fn creations(parent: &mut ChildSpawnerCommands, theme: &OperationalUiTheme, comp
             if compact {
                 36.
             } else {
-                (CARD_HEIGHT - 2. * GAP) / 3.
+                (body_height - 2. * GAP) / 3.
             },
         );
     }
@@ -1218,13 +1332,18 @@ fn render(
             if page.cards.is_empty() {
                 track
                     .spawn(row(36.))
-                    .with_children(|body| creations(body, &theme, true));
+                    .with_children(|body| creations(body, &theme, true, 36.));
                 return;
             }
+            let body_height = if page.compact_cards {
+                COMPACT_CARD_HEIGHT
+            } else {
+                CARD_HEIGHT
+            };
             track
                 .spawn(Node {
                     align_items: AlignItems::FlexEnd,
-                    ..row(CARD_HEIGHT)
+                    ..row(body_height)
                 })
                 .with_children(|body| {
                     body.spawn(Node {
@@ -1234,7 +1353,7 @@ fn render(
                         width: px(CREATE_WIDTH),
                         ..default()
                     })
-                    .with_children(|p| creations(p, &theme, false));
+                    .with_children(|p| creations(p, &theme, false, body_height));
                     let faces = page.cards.iter().filter_map(|&id| {
                         let kind = sim.state().oob().formation(id)?.kind();
                         Some((id, kind, Face::for_kind(kind)))
@@ -1375,6 +1494,16 @@ fn update_cards(
             };
             widgets.write(card.status, status);
             widgets.write(card.warnings, view.condition.warnings());
+            if let Some(readiness) = card.readiness {
+                widgets.write(
+                    readiness,
+                    format!(
+                        "STR {}   ORG {}",
+                        CommandCondition::percent(view.condition.strength),
+                        CommandCondition::percent(view.condition.organisation)
+                    ),
+                );
+            }
             if let Some(command) = &card.command {
                 widgets.write(command.commander, view.commander);
                 widgets.write(command.policy, facts.policy);
@@ -1491,11 +1620,22 @@ fn show_card_tip(
     if condition.stock {
         message.push_str("\n!S   Unit supply stock below capacity");
     }
-    message.push_str("\nCtrl-click to change the group selection.");
+    let physical_unit = current.is_some_and(|id| {
+        sim.state()
+            .oob()
+            .formation(id)
+            .is_some_and(|r| r.unit().is_some())
+    });
+    let gesture = if physical_unit {
+        "\nClick for this unit · Double-click to locate\nCtrl-click to toggle"
+    } else {
+        "\nClick for the whole command · Double-click to locate HQ\nCtrl-click to toggle · Shift-click for a range"
+    };
+    message.push_str(gesture);
     if let Some(hint) = card.and_then(|card| card.assignment.as_ref()) {
         message = match hint {
             Ok((summary, _)) => format!(
-                "{}{summary}\nRight-click, drop or Shift+Enter to review.",
+                "{}{summary}\nCtrl-right-click (or right-click a card), drop or Shift+Enter to review.",
                 Availability::of(hint).mark()
             ),
             Err(reason) => format!("×  {reason}\nChoose another command or use Organise."),
@@ -1518,7 +1658,22 @@ fn show_card_tip(
         } else {
             ""
         };
-        message = format!("{mark}  {name}  ·  {policy}{review}{officer}\n{message}");
+        let state = sim.state();
+        let parent = state.oob().effective_parent(id, state.clock().elapsed());
+        let reporting = parent.map_or("Independent", |r| r.technical_label());
+        let organic = record
+            .administrative_parent()
+            .and_then(|id| state.oob().formation(id));
+        let relationship = if parent.map(|r| r.id()) != record.administrative_parent() {
+            format!(
+                "Reports to {reporting} · Organic command {}",
+                organic.map_or("Independent", |r| r.technical_label())
+            )
+        } else {
+            format!("Reports to {reporting}")
+        };
+        message =
+            format!("{mark}  {name}  ·  {policy}{review}{officer}\n{relationship}\n{message}");
         if let Some(ratio) = card.and_then(|c| c.facts.as_ref()?.ratio) {
             message.push_str(&format!(
                 "\n{} · {}\nGreen left = our attack   ·   Red right = estimated defence",

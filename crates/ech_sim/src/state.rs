@@ -615,6 +615,10 @@ pub struct GameState {
     relocations: crate::relocation::FormationRelocations,
     #[serde(skip)]
     relocation_checked_membership: NonAuthoritative<Option<(u64, u64)>>,
+    /// Stable iteration over current leases, including completed arrival holds.
+    /// Ownership mutations discard it and restore starts cold.
+    #[serde(skip)]
+    relocation_active_ids: NonAuthoritative<Option<BTreeSet<crate::RelocationPlanId>>>,
     pub(crate) command: crate::operational_command::OperationalCommandState,
     #[serde(skip)]
     gap_diagnostics: NonAuthoritative<BTreeMap<FrontLineOrderId, Vec<crate::GapRepairDiagnostic>>>,
@@ -818,6 +822,7 @@ impl GameState {
             encounter: None,
             relocations: Default::default(),
             relocation_checked_membership: NonAuthoritative::default(),
+            relocation_active_ids: NonAuthoritative::default(),
             command: Default::default(),
             gap_diagnostics: Default::default(),
             map,
@@ -1977,6 +1982,53 @@ impl GameState {
                 crate::OffensivePlanRejection::PointObjectiveOwnsPlan,
             ));
         }
+        // Only a newly submitted frontline assignment may supersede routine
+        // relocation ownership. The projection/planner itself never releases a
+        // hold, and failed geometry or delegated allocation leaves it intact.
+        if let GameCommand::CreateFrontLineOrder {
+            commanding_formation,
+            ..
+        }
+        | GameCommand::CreateDefensiveFrontLineOrder {
+            commanding_formation,
+            ..
+        } = command
+        {
+            match self.review_frontline_marches(*commanding_formation) {
+                Err(reason) => {
+                    return CommandResult::FrontLineOrder(FrontLineCommandResult::Rejected(reason));
+                }
+                Ok(units) if !units.is_empty() => {
+                    if self.branch_handoff_pending(*commanding_formation) {
+                        return CommandResult::FrontLineOrder(FrontLineCommandResult::Rejected(
+                            FrontLineRejection::ConflictingRelocation,
+                        ));
+                    }
+                    let mut candidate = self.clone();
+                    candidate.release_frontline_marches(units);
+                    let result = candidate.apply_command_for_actor(actor, command);
+                    if let CommandResult::FrontLineOrder(FrontLineCommandResult::Created {
+                        order_id,
+                        ..
+                    }) = result
+                    {
+                        if candidate
+                            .front_line_order(order_id)
+                            .is_none_or(|line| line.deployment().is_unresolved())
+                        {
+                            return CommandResult::FrontLineOrder(
+                                FrontLineCommandResult::Rejected(
+                                    FrontLineRejection::UnsafeFrontageChange,
+                                ),
+                            );
+                        }
+                        *self = candidate;
+                    }
+                    return result;
+                }
+                Ok(_) => {}
+            }
+        }
         if let Some(result) = self.army_command(command) {
             self.note_intelligence_command(command, &result);
             self.publish_command_destinations();
@@ -3006,10 +3058,15 @@ impl GameState {
                             .get(unit)
                             .is_some_and(|&source| source != id)
                         || self.command.reserve_by_unit.contains_key(unit)
-                        || self.relocation_owner(*unit).is_some()
                 }))
         {
             return Err(FrontLineRejection::ConflictingResponsibility);
+        }
+        if participating
+            && !self.review_frontline_marches(formation)?.is_empty()
+            && self.branch_handoff_pending(formation)
+        {
+            return Err(FrontLineRejection::ConflictingRelocation);
         }
         Ok(order)
     }
@@ -3033,6 +3090,45 @@ impl GameState {
             }
             Err(index) if participating => participants.insert(index, formation),
             _ => {}
+        }
+        let released = if participating {
+            match self.review_frontline_marches(formation) {
+                Ok(units) => units,
+                Err(reason) => return FrontLineCommandResult::Rejected(reason),
+            }
+        } else {
+            BTreeSet::new()
+        };
+        if !released.is_empty() {
+            let mut candidate = self.clone();
+            candidate.release_frontline_marches(released);
+            let result =
+                candidate.set_front_line_participation(faction, id, formation, participating);
+            if !matches!(result, FrontLineCommandResult::ParticipationSet { .. }) {
+                return result;
+            }
+            // An already-listed explicit return still needs the ordinary
+            // deployment solver after releasing its assembly hold.
+            if self
+                .front_line_order(id)
+                .is_some_and(|line| line.participating_formations().contains(&formation))
+            {
+                candidate.pending_headquarters_positioning.insert(formation);
+                let _ = candidate
+                    .reconcile_front_line_deployment(id, FrontLineReconcileRequest::membership());
+            }
+            if candidate
+                .front_line_order(id)
+                .is_none_or(|line| line.deployment().is_unresolved())
+                || candidate
+                    .effective_operational_manoeuvre_battalion_ids(formation)
+                    .iter()
+                    .any(|unit| candidate.front_line_assignment_by_unit.get(unit) != Some(&id))
+            {
+                return FrontLineCommandResult::Rejected(FrontLineRejection::UnsafeFrontageChange);
+            }
+            *self = candidate;
+            return result;
         }
         let order = self
             .front_line_orders
@@ -8774,31 +8870,34 @@ impl GameState {
             );
         }
 
-        let Some(mut updated_origin) = self.occupancy.get(&actual_origin).cloned() else {
+        let Some(origin_occupants) = self.occupancy.get(&actual_origin) else {
             return Err(UnitEntryRejection::OriginOccupancyMissing {
                 unit_id,
                 origin: actual_origin,
             });
         };
-        let Ok(origin_index) = updated_origin.binary_search(&unit_id) else {
+        let Ok(origin_index) = origin_occupants.binary_search(&unit_id) else {
             return Err(UnitEntryRejection::OriginOccupancyMissing {
                 unit_id,
                 origin: actual_origin,
             });
         };
-        updated_origin.remove(origin_index);
-        let mut updated_destination = self
+        let origin_empties = origin_occupants.len() == 1;
+        let destination_occupants = self
             .occupancy
             .get(&destination)
-            .cloned()
+            .map(Vec::as_slice)
             .unwrap_or_default();
-        if updated_destination.binary_search(&unit_id).is_ok() {
-            return Err(UnitEntryRejection::DestinationAlreadyContainsUnit {
-                coordinate: destination,
-                unit_id,
-            });
-        }
-        if let Some(occupant) = updated_destination.iter().copied().find(|occupant| {
+        let destination_index = match destination_occupants.binary_search(&unit_id) {
+            Ok(_) => {
+                return Err(UnitEntryRejection::DestinationAlreadyContainsUnit {
+                    coordinate: destination,
+                    unit_id,
+                });
+            }
+            Err(index) => index,
+        };
+        if let Some(occupant) = destination_occupants.iter().copied().find(|occupant| {
             self.units
                 .get(occupant)
                 .is_none_or(|occupant_unit| occupant_unit.faction() != faction)
@@ -8820,11 +8919,6 @@ impl GameState {
                 required: stack_cost,
             });
         }
-        let destination_index = updated_destination
-            .binary_search(&unit_id)
-            .unwrap_or_else(|index| index);
-        updated_destination.insert(destination_index, unit_id);
-
         let control_after = if cause.permits_territorial_capture() && can_capture {
             TerritorialControl::Controlled(faction)
         } else {
@@ -8832,12 +8926,25 @@ impl GameState {
         };
         let control_changed = control_after != control_before;
 
-        if updated_origin.is_empty() {
-            self.occupancy.remove(&actual_origin);
+        // All fallible validation is complete. Mutate the two distinct stacks
+        // in place, reusing a single departing occupant's buffer if the new
+        // coordinate is vacant. Stable sorted occupancy is preserved.
+        let departing_stack = if origin_empties {
+            self.occupancy.remove(&actual_origin)
         } else {
-            self.occupancy.insert(actual_origin, updated_origin);
+            if let Some(occupants) = self.occupancy.get_mut(&actual_origin) {
+                occupants.remove(origin_index);
+            }
+            None
+        };
+        match self.occupancy.entry(destination) {
+            std::collections::btree_map::Entry::Occupied(mut entry) => {
+                entry.get_mut().insert(destination_index, unit_id);
+            }
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(departing_stack.unwrap_or_else(|| vec![unit_id]));
+            }
         }
-        self.occupancy.insert(destination, updated_destination);
         self.occupancy_revision = self.occupancy_revision.saturating_add(1);
         self.contact.remove_influence(actual_origin, faction);
         self.contact.add_influence(destination, faction);

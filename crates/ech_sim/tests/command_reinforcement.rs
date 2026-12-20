@@ -1101,10 +1101,10 @@ fn sustainability_live_army() {
     let request = game
         .preview_handoff(country, &[division], HandoffAction::ReportTo(second))
         .unwrap();
-    let CommandResult::Handoff(HandoffResult::Pending(ticket, HandoffWait::Relocation)) =
+    let CommandResult::Handoff(HandoffResult::Completed(ticket)) =
         issue(&mut game, request.command())
     else {
-        panic!("pending relocation")
+        panic!("compatible relocation transfer")
     };
     for (formation, policy) in [
         (first, CommanderPolicy::assisted()),
@@ -1166,7 +1166,7 @@ fn sustainability_live_army() {
         assert!(game == &restored);
         restored
     };
-    assert_eq!(game.pending_handoffs().count(), 1);
+    assert_eq!(game.pending_handoffs().count(), 0);
     let mut restored = checkpoint(&game);
     let roster = |s: &GameState| {
         s.units()
@@ -1288,7 +1288,7 @@ fn sustainability_live_army() {
     assert!(moved > 0 && consumed > 0 && recommendations > 0);
     assert_eq!(
         game.handoff(ticket).map(|r| &r.status),
-        Some(&HandoffStatus::Rejected(HandoffRejection::Expired))
+        Some(&HandoffStatus::Completed)
     );
     assert!(observed_demand > consumed);
     let closing_local: u64 = game

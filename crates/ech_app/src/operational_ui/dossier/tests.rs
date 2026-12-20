@@ -431,6 +431,46 @@ fn dossier_app(sim: SimulationResource, owner: FormationId) -> App {
 }
 
 #[test]
+fn parent_shortcut_changes_only_the_current_selection_and_ignores_stale_clicks() {
+    use crate::personnel_ui::CommandShortcut;
+    let (sim, army, _) = army_orders();
+    let child = FormationId::new(110);
+    let parent = sim
+        .state()
+        .oob()
+        .effective_parent(child, sim.clock().elapsed())
+        .unwrap()
+        .id();
+    assert_ne!(parent, army);
+    let before = sim.state().clone();
+    let mut app = dossier_app(sim, child);
+    app.init_resource::<crate::personnel_ui::PersonnelUi>();
+    let button = app
+        .world_mut()
+        .query::<(Entity, &OperationLinkButton)>()
+        .iter(app.world())
+        .find_map(|(entity, b)| {
+            matches!(b.0,Some(OperationLink::Command(CommandShortcut::Parent(id))) if id==parent)
+                .then_some(entity)
+        })
+        .unwrap();
+    assert!(app.world().get::<UiButtonEnabled>(button).unwrap().0);
+    *app.world_mut().get_mut::<Interaction>(button).unwrap() = Interaction::Pressed;
+    app.update();
+    assert_eq!(
+        app.world().resource::<FormationSelection>().selected(),
+        Some(parent)
+    );
+    CommandShortcut::Parent(army).open(app.world_mut(), child);
+    assert_eq!(
+        app.world().resource::<FormationSelection>().selected(),
+        Some(parent)
+    );
+    assert!(app.world().resource::<SimulationResource>().state() == &before);
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+}
+
+#[test]
 fn force_report_navigation_preserves_state_and_posture_does_not_grant_authority() {
     let (mut sim, army, _) = army_orders();
     sim.advance_one_tick();

@@ -114,7 +114,10 @@ struct OverlayStamp {
     delegation: Option<u64>,
     staging: Vec<(FormationId, MicroHexCoord)>,
     line_selected: bool,
+    component: Option<ech_sim::FrontComponentId>,
+    artwork: super::style::FrontArtwork,
     coverage: bool,
+    missions: Vec<(ech_sim::FrontageMissionId, u64)>,
     gap_index: usize,
     sources: Vec<(FrontLineOrderId, [u64; 10])>,
 }
@@ -373,6 +376,7 @@ pub(super) fn update(
     tool: Option<Res<FrontLineToolState>>,
     inspector: Option<Res<InspectorState>>,
     hud: Option<Res<crate::hud::HudLayout>>,
+    overview: Option<Res<crate::overview::Overview>>,
     mut projections: ResMut<EffectiveFrontLineCache>,
     mut overlay: ResMut<ArmySectorOverlay>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -391,8 +395,8 @@ pub(super) fn update(
     let context = selected_context(state, selected).or_else(|| {
         let selected = selected?;
         let line = state.front_line_order_for_formation(selected)?;
-        (state.oob().formation(selected)?.kind() == FormationKind::ArmyCorps)
-            .then_some((line.id(), selected))
+        state.oob().formation(selected)?;
+        Some((line.id(), selected))
     });
     let stamp = context.map(|(source, selected)| {
         let d = state.army_delegation(source);
@@ -435,7 +439,16 @@ pub(super) fn update(
                         .front_line_order(id)
                         .is_some_and(|order| order.commanding_formation() == selected)
                 }),
+            component: tool
+                .as_deref()
+                .and_then(FrontLineToolState::selected_component),
+            artwork: super::style::FrontArtwork::from_overview(overview.as_deref()),
             coverage: panel.coverage_overlay_enabled(),
+            missions: state
+                .frontage_missions()
+                .filter(|mission| sources.iter().any(|(id, _)| *id == mission.request.source))
+                .map(|mission| (mission.id, mission.revision))
+                .collect(),
             gap_index: panel.coverage_gap_index(),
             sources,
         }
@@ -524,11 +537,18 @@ pub(super) fn update(
         if let Some(accent) = component_accent(&spans, stamp.highlight) {
             geometry.push((u64::MAX - 6, accent, Color::WHITE, false));
         }
-        for scope in scopes
+        let secondary = scopes
             .iter()
-            .filter(|s| s.kind != ech_sim::FrontageRole::Primary)
-            .take(2)
-        {
+            .filter(|s| s.kind != ech_sim::FrontageRole::Primary);
+        // A clicked secondary component gets a label even beyond the passive budget.
+        let selected_scope = secondary
+            .clone()
+            .find(|s| Some(s.component) == stamp.component);
+        for scope in selected_scope.into_iter().chain(
+            secondary
+                .filter(|s| Some(s.component) != stamp.component)
+                .take(2),
+        ) {
             let Some((piece, span)) = spans.iter().find(|(c, _)| c.id == scope.component) else {
                 continue;
             };
@@ -538,7 +558,26 @@ pub(super) fn update(
             } else {
                 Color::srgb(0.81, 0.77, 1.)
             };
-            labels.push((component_name(scope.kind).into(), anchor, tint, rear));
+            let task = state.frontage_missions().find(|mission| {
+                mission.request.source == line.id()
+                    && mission.request.component == scope.component
+                    && mission.status.retains_duty()
+            });
+            let name = if let Some(mission) = task {
+                let duty = match mission.request.kind {
+                    ech_sim::FrontageMissionKind::Contain => "Contain",
+                    ech_sim::FrontageMissionKind::Reduce => "Reduce",
+                    ech_sim::FrontageMissionKind::HoldSecondary => "Hold",
+                };
+                format!(
+                    "{duty} · {} · {} Bn",
+                    sector_name(state, mission.request.owner),
+                    mission.participants.len()
+                )
+            } else {
+                format!("{} · {} Bn", component_name(scope.kind), scope.assigned)
+            };
+            labels.push((name, anchor, tint, rear));
         }
     }
     let mut lower: [Vec<FrontLineWorldEdge>; 2] = std::array::from_fn(|_| Vec::new());
@@ -615,6 +654,22 @@ pub(super) fn update(
         .map_or(&[][..], |audit| audit.sectors.as_slice());
     let mut gap_meshes: [MeshData; 3] = std::array::from_fn(|_| MeshData::default());
     let mut gap_details = Vec::new();
+    let mut physical_meshes: [MeshData; 2] = std::array::from_fn(|_| MeshData::default());
+    let current_summary = state
+        .front_line_order_for_formation(stamp.selected)
+        .filter(|line| warning.is_none() && state.army_delegation(line.id()).is_none())
+        .and_then(|line| {
+            let observation = state.physical_frontage_observation(line.id())?;
+            if !observation.resolved {
+                return None;
+            }
+            if stamp.line_selected || stamp.coverage {
+                physical_marks(state, &observation, &mut physical_meshes);
+            }
+            let details = physical_summary(&observation);
+            text.push_str(&format!("\n{details}"));
+            Some(details)
+        });
     for (index, sector) in sectors.iter().enumerate() {
         let selected = stamp.selected == sector.corps || highlighted_corps == Some(sector.corps);
         let dim = (!army_selected || highlighted_corps.is_some()) && !selected;
@@ -622,7 +677,15 @@ pub(super) fn update(
             .oob()
             .formation(sector.corps)
             .map_or("Corps", |f| f.technical_label());
+        let physical = (warning.is_none() && (army_selected || stamp.coverage))
+            .then(|| state.physical_frontage_observation(sector.source))
+            .flatten()
+            .filter(|p| p.resolved);
         let label = format!("XXX  {name}");
+        let map_label = physical.as_ref().map_or_else(
+            || label.clone(),
+            |p| format!("{label} | {}/{} held", p.occupied(), p.required()),
+        );
         text.push_str(&format!(
             "\n{}{} | CoverageGap {} | Critical {}",
             if selected { "> " } else { "" },
@@ -663,7 +726,7 @@ pub(super) fn update(
             ));
             if army_selected {
                 let (anchor, rear) = label_anchor(segments);
-                labels.push((label, anchor, sector_color(sector.corps, false), rear));
+                labels.push((map_label, anchor, sector_color(sector.corps, false), rear));
             }
         }
         if let Some(phase) = sector.fallback_phase {
@@ -710,7 +773,7 @@ pub(super) fn update(
             }
         }
         if stamp.coverage {
-            if let Some(physical) = state.physical_frontage_observation(sector.source) {
+            if let Some(physical) = physical {
                 text.push_str(&format!("\nPhysical: {}/{} | incoming {} | empty {} | stack +{}\nReserve: {} available / {} committed",
                     physical.occupied(), physical.required(), physical.incoming(), physical.empty(),
                     physical.ordinary_stacked_surplus, physical.reserve_available, physical.reserve_committed));
@@ -807,6 +870,14 @@ pub(super) fn update(
             false,
         ));
     }
+    for (index, data) in physical_meshes.into_iter().enumerate() {
+        geometry.push((
+            u64::MAX - 7 - index as u64,
+            GeneratedGeometry::from_mesh_data(data),
+            [Color::srgb(0.79, 0.89, 1.0), Color::srgb(1.0, 0.57, 0.37)][index],
+            false,
+        ));
+    }
     let next_ids = geometry
         .iter()
         .map(|(id, _, _, _)| *id)
@@ -866,6 +937,14 @@ pub(super) fn update(
             ManagedMeshChange::None => {}
         }
     }
+    // The owner and selected component lead this deterministic budget. The
+    // selected line remains inspectable even when other labels lack free space.
+    let label_budget = match stamp.artwork {
+        super::style::FrontArtwork::Tactical => 12,
+        super::style::FrontArtwork::Formations => 8,
+        super::style::FrontArtwork::Macro => 5,
+    };
+    labels.truncate(label_budget);
     if labels != overlay.label_specs {
         for label in overlay.labels.drain(..) {
             commands.entity(label).despawn();
@@ -878,17 +957,23 @@ pub(super) fn update(
                     Name::new("Command frontage label"),
                     SectorLabel(anchor, rear, width),
                     Text::new(text),
-                    TextLayout::justify(Justify::Center),
+                    TextLayout::no_wrap().with_justify(Justify::Center),
                     TextFont {
                         font_size: FontSize::Px(12.),
                         ..default()
                     },
                     TextColor(color),
-                    BackgroundColor(Color::srgba(0.02, 0.035, 0.045, 0.92)),
+                    BackgroundColor(Color::srgba(0.035, 0.055, 0.075, 0.96)),
+                    BorderColor::all(color),
                     Node {
                         position_type: PositionType::Absolute,
                         width: px(width),
                         padding: UiRect::axes(px(4.), px(2.)),
+                        border: UiRect {
+                            left: px(2.),
+                            ..default()
+                        },
+                        overflow: Overflow::clip(),
                         ..default()
                     },
                     Visibility::Hidden,
@@ -903,11 +988,19 @@ pub(super) fn update(
         let gaps = sectors.iter().map(|s| s.coverage_gaps).sum::<usize>();
         let key = if let Some(message) = warning {
             Some(message.to_owned())
-        } else if stamp.coverage && audit.is_some() {
+        } else if (stamp.line_selected || stamp.coverage) && army_selected {
             Some(format!(
-                "{} Corps sectors   ·   {gaps} power gaps   ·   {critical} critical\nHollow   Thin or open   /   Crossed   Critical\nSector boundaries show assigned responsibility.",
-                sectors.len()
+                "{} Corps sectors | {gaps} power gaps | {critical} critical\n{}",
+                sectors.len(),
+                if stamp.coverage {
+                    "Hollow: thin/open | Crossed: critical"
+                } else {
+                    "Held positions shown on Corps labels. Coverage tool shows gaps."
+                }
             ))
+        } else if stamp.line_selected || stamp.coverage {
+            current_summary
+                .map(|summary| format!("{summary}\nOpen diamond = incoming     X = empty"))
         } else {
             None
         };
@@ -922,17 +1015,47 @@ pub(super) fn update(
     overlay.audit = audit;
 }
 
+pub(crate) fn physical_summary(observation: &ech_sim::PhysicalFrontageObservation) -> String {
+    format!(
+        "{} / {} held · {} incoming · {} empty\nReserves · {} available / {} committed",
+        observation.occupied(),
+        observation.required(),
+        observation.incoming(),
+        observation.empty(),
+        observation.reserve_available,
+        observation.reserve_committed
+    )
+}
+
+/// Prefer the bottom edge. Leave the full map to counters if all corners
+/// are occupied. The same physical figures remain in the inspector.
+fn key_slot(area: Rect, blocked: impl Fn(Rect) -> bool) -> Option<Rect> {
+    let key_size = Vec2::new(370., 84.);
+    let lo = area.min + Vec2::splat(12.);
+    let hi = area.max - key_size - Vec2::splat(12.);
+    [hi, Vec2::new(lo.x, hi.y), Vec2::new(hi.x, lo.y), lo]
+        .into_iter()
+        .map(|corner| Rect::from_corners(corner, corner + key_size))
+        .find(|rect| !blocked(*rect))
+}
+
 // Full observations live in the developer drawer. The compact coverage key
 // and unresolved notices belong inside the usable map.
 pub(super) fn place_key(
     hud: Option<Res<crate::hud::HudLayout>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     scale: Option<Res<UiScale>>,
-    mut key: Query<&mut Node, With<SectorLegend>>,
+    counters: Option<Res<crate::selection::CounterOverlapState>>,
+    mut key: Query<(&mut Node, &Visibility), With<SectorLegend>>,
 ) {
-    let (Some(hud), Ok(window), Ok(mut node)) = (hud, windows.single(), key.single_mut()) else {
+    let (Some(hud), Ok(window), Ok((mut node, visibility))) =
+        (hud, windows.single(), key.single_mut())
+    else {
         return;
     };
+    if *visibility == Visibility::Hidden {
+        return;
+    }
     let size =
         crate::ui_theme::UiScaleContext::from_window(window, scale.as_deref().map_or(1., |s| s.0))
             .logical_size();
@@ -940,14 +1063,24 @@ pub(super) fn place_key(
         crate::playable_encounter::usable_map(Rect::from_corners(Vec2::ZERO, size), |role| {
             hud.rect(role)
         });
-    let Some(area) = area.filter(|r| r.width() >= 396. && r.height() >= 220.) else {
+    let slot = area
+        .filter(|r| r.width() >= 396. && r.height() >= 220.)
+        .and_then(|area| {
+            key_slot(area, |rect| {
+                counters.as_ref().is_some_and(|c| {
+                    c.published()
+                        .any(|(_, counter)| rect.intersect(counter).area() > 0.)
+                })
+            })
+        });
+    let Some(slot) = slot else {
         if node.display != Display::None {
             node.display = Display::None;
         }
         return;
     };
-    let right = px(size.x - area.max.x + 12.);
-    let bottom = px(size.y - area.max.y + 12.);
+    let right = px(size.x - slot.max.x);
+    let bottom = px(size.y - slot.max.y);
     if node.right != right || node.bottom != bottom || node.display != Display::Flex {
         node.right = right;
         node.bottom = bottom;
@@ -1071,11 +1204,29 @@ fn command_labels(
     };
     let (anchor, rear) = label_anchor(primary);
     let army = record.kind() == FormationKind::Army;
-    let mark = if army { "XXXX" } else { "XXX" };
+    let mark = match record.kind() {
+        FormationKind::Force => "XXXXX",
+        FormationKind::ArmyGroup => "XXXXX",
+        FormationKind::Army => "XXXX",
+        FormationKind::ArmyCorps => "XXX",
+        FormationKind::Division => "XX",
+        FormationKind::Brigade => "X",
+        FormationKind::Regiment => "III",
+        FormationKind::BattalionFormation => "II",
+        FormationKind::AdHocGroup => "Group",
+    };
+    let role = if state
+        .offensive_plan_for_source(source)
+        .is_some_and(|plan| plan.execution.phase == ech_sim::OffensiveExecutionPhase::Active)
+    {
+        "Attack"
+    } else {
+        "Primary"
+    };
     labels.insert(
         0,
         (
-            format!("{mark}  {}", record.technical_label()),
+            format!("{mark}  {} · {role}", sector_name(state, selected)),
             anchor,
             crate::ui_theme::BRASS,
             -rear,
@@ -1113,8 +1264,40 @@ fn sector_name(state: &ech_sim::GameState, id: FormationId) -> String {
         .replace("Regiment", "Regt")
 }
 
+/// Physical observations represent unique cells, even when components meet
+/// there. Draw one simple symbol per observed cell, never infer edge ownership.
+fn physical_marks(
+    state: &ech_sim::GameState,
+    observation: &ech_sim::PhysicalFrontageObservation,
+    meshes: &mut [MeshData; 2],
+) {
+    for position in &observation.positions {
+        if position.primary.is_some()
+            || position.reason == Some(ech_sim::PhysicalFrontageReason::IntentionalFallbackRelease)
+        {
+            continue;
+        }
+        let Some(centre) = crate::offensive::world_cell(state, position.coordinate) else {
+            continue;
+        };
+        let point = centre + Vec3::Y * 0.13;
+        if position.incoming.is_some() {
+            crate::offensive::diamond(&mut meshes[0], point, 0.23, false);
+        } else {
+            for direction in [Vec3::new(1., 0., 1.), Vec3::new(-1., 0., 1.)] {
+                crate::offensive::ribbon(
+                    &mut meshes[1],
+                    point - direction * 0.18,
+                    point + direction * 0.18,
+                    0.075,
+                );
+            }
+        }
+    }
+}
+
 fn label_width(text: &str) -> f32 {
-    (text.chars().count() as f32 * 7.0 + 14.).clamp(72., 220.)
+    (text.chars().count() as f32 * 7.0 + 14.).clamp(72., 284.)
 }
 
 #[derive(Default)]
@@ -1376,6 +1559,16 @@ mod tests {
                 || second.max.y <= first.min.y
         );
         assert_eq!(state, before);
+    }
+
+    #[test]
+    fn coverage_key_moves_off_counters_and_yields_a_full_viewport() {
+        let area = Rect::new(400., 90., 1510., 820.);
+        let first = key_slot(area, |_| false).unwrap();
+        let next = key_slot(area, |rect| rect == first).unwrap();
+        assert!(next.max.x < first.min.x);
+        assert_eq!(next.max.y, first.max.y);
+        assert!(key_slot(area, |_| true).is_none());
     }
 
     #[test]

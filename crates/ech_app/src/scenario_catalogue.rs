@@ -296,6 +296,7 @@ pub(crate) struct ScenarioBrowser {
     pub(crate) computer_opponent: bool,
     pub(crate) opponent_posture: ech_sim::ForcePosture,
     pub(crate) review: Option<reviews::Review>,
+    pub(crate) reviews: reviews::ReviewBrowser,
 }
 impl Default for ScenarioBrowser {
     fn default() -> Self {
@@ -307,6 +308,7 @@ impl Default for ScenarioBrowser {
             computer_opponent: false,
             opponent_posture: ech_sim::ForcePosture::Balanced,
             review: None,
+            reviews: reviews::ReviewBrowser::open(),
         }
     }
 }
@@ -315,6 +317,7 @@ impl ScenarioBrowser {
     pub(crate) fn open_group(&mut self, group: ScenarioGroup) {
         self.group = group;
         self.review = None;
+        self.reviews = reviews::ReviewBrowser::open();
         self.selected = (group == ScenarioGroup::NorthernItaly).then_some(Scenario::ItalyFreePlay);
         self.show_details = false;
     }
@@ -335,7 +338,7 @@ pub(crate) fn browser_menu(
     use session::Action;
 
     if browser.group == ScenarioGroup::Review {
-        return reviews::menu(catalogue);
+        return reviews::menu(catalogue, browser, active);
     }
     let theatre = browser.group == ScenarioGroup::NorthernItaly;
     let mut details = vec![
@@ -381,6 +384,9 @@ pub(crate) fn browser_menu(
         let definition = entry.definition;
         if !theatre {
             details.push(definition.purpose.into());
+        }
+        if definition.scenario == Scenario::BattleGroupSupply {
+            details.push("Battle Groups and Supply · 55b8d3d · ~5 min\nKey battle-groups-supply · Country A · paused tick 0\nOpening · Host Regiment with three organic Battalions, no group.\nControls · Tactical, Ctrl-select units 1020 and 1040, Inspect → Create battle group, select host 112, Preview and Confirm.\nExpected · Five Battalions and a separate HQ. Inspect, detach or resume to expiry. Loans return without losing manual orders.".into());
         }
         if let Err(reason) = &entry.availability {
             let help = if definition.scenario.is_v3() {

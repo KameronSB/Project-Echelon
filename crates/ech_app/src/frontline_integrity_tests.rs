@@ -39,7 +39,7 @@ fn contact_audit_open_endpoint_rail_clears_third_incident_raised_tile() {
     let segment = front_line_world_chain(&state, &[edge]).unwrap()[0];
     let GeneratedGeometry::NonEmpty(mesh) = front_line_world_rail_geometry(
         &[segment],
-        SELECTED_OUTLINE_WIDTH,
+        style::FrontArtwork::Tactical.selection_width(),
         SELECTED_OUTLINE_CLEARANCE,
         false,
     ) else {
@@ -543,7 +543,7 @@ fn assert_presented_contact_coverage(app: &App, id: FrontLineOrderId) {
     let segments = entry.world_edges.as_ref().unwrap();
     let GeneratedGeometry::NonEmpty(expected_mesh) = front_line_world_rail_geometry(
         segments,
-        OWNERSHIP_RAIL_WIDTH,
+        style::FrontArtwork::Tactical.face_width(),
         OWNERSHIP_RAIL_CLEARANCE,
         false,
     ) else {
@@ -1299,7 +1299,7 @@ fn accumulated_frontline_generations_keep_authority_render_hit_and_sector_edges_
             .unwrap();
         let GeneratedGeometry::NonEmpty(expected) = front_line_world_rail_geometry(
             &segments,
-            OWNERSHIP_RAIL_WIDTH,
+            style::FrontArtwork::Tactical.face_width(),
             OWNERSHIP_RAIL_CLEARANCE,
             false,
         ) else {

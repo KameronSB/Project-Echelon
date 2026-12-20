@@ -47,13 +47,36 @@ impl GameState {
         append: bool,
         facing: Option<HexDirection>,
     ) -> Result<PlayerMarchBatch, String> {
+        // Validate submitted identities before eliminating redundant descendants.
+        // A malformed selection must not be silently accepted through its ancestor.
+        for &id in selected {
+            let record = self
+                .oob
+                .formation(id)
+                .ok_or_else(|| format!("Formation {id} no longer exists."))?;
+            if record.faction() != faction || !record.is_active() {
+                return Err(format!(
+                    "Formation {id} is inactive or outside command authority."
+                ));
+            }
+        }
         let roots = self
             .oob
-            .canonicalise_formation_selection(selected, self.clock.elapsed());
-        if roots.len() != selected.len() || !(2..=MAX_ROOTS).contains(&roots.len()) {
-            return Err(
-                "Choose 2–16 separate commands without a shared ancestor in the selection.".into(),
-            );
+            .canonicalise_operational_selection(selected, self.clock.elapsed());
+        if !(2..=MAX_ROOTS).contains(&roots.len()) {
+            return Err("Choose 2–16 separate command roots.".into());
+        }
+        if self.countries.explicit {
+            let country = roots
+                .first()
+                .and_then(|&id| self.command_formation_country(id))
+                .ok_or("The selected commands have no country authority.")?;
+            if selected
+                .iter()
+                .any(|&id| self.command_formation_country(id) != Some(country))
+            {
+                return Err("Choose commands belonging to the same country.".into());
+            }
         }
         if self.control_at(target) != Some(TerritorialControl::Controlled(faction))
             || !self
@@ -138,7 +161,7 @@ impl GameState {
         if !(2..=MAX_ROOTS).contains(&ids.len())
             || self
                 .oob
-                .canonicalise_formation_selection(&ids, self.clock.elapsed())
+                .canonicalise_operational_selection(&ids, self.clock.elapsed())
                 != ids
             || batch.reviews.iter().any(|r| {
                 r.append != first.append
@@ -159,5 +182,89 @@ impl GameState {
         }
         *self = next;
         receipt.unwrap_or(invalid)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn batch_march_retains_detached_organic_command_and_deduplicates_effective_child() {
+        let map = ech_core::generate_synthetic_map(ech_core::SyntheticMapConfig::demonstration())
+            .unwrap();
+        let rivers = crate::RiverCrossings::test_environment(&map, &[]);
+        let mut state = crate::build_northern_italy_free_play(map, rivers).unwrap();
+        let faction = FactionId::SideA;
+        let actor = state.unique_country_for_faction(faction).unwrap();
+        let CommandResult::ArmyFormation(crate::ArmyFormationResult::Created {
+            army, corps, ..
+        }) = state
+            .apply_country_command(
+                actor,
+                &GameCommand::FormArmy {
+                    issuing_faction: faction,
+                    subordinate_formations: [110, 112, 115, 130].map(FormationId::new).to_vec(),
+                },
+            )
+            .unwrap()
+        else {
+            panic!("Army creation")
+        };
+        let [detached, remaining] = corps.as_slice() else {
+            panic!("two Corps")
+        };
+        let (detached, remaining) = (*detached, *remaining);
+        let handoff = state
+            .preview_handoff(actor, &[detached], crate::HandoffAction::Independent)
+            .unwrap();
+        assert!(matches!(
+            state
+                .apply_country_command(actor, &handoff.command())
+                .unwrap(),
+            CommandResult::Handoff(crate::HandoffResult::Completed(_))
+        ));
+        assert!(state.oob().is_administrative_ancestor_of(army, detached));
+        assert!(
+            !state
+                .oob()
+                .is_effective_ancestor_of(army, detached, state.clock().elapsed())
+        );
+        let anchor = MicroHexCoord::new(-7, 6);
+        let batch = state
+            .preview_player_marches(
+                &[army, remaining, detached, detached],
+                faction,
+                anchor,
+                false,
+                None,
+            )
+            .unwrap();
+        let alone = state
+            .preview_player_marches(&[detached, army], faction, anchor, false, None)
+            .unwrap();
+        assert_eq!(batch, alone);
+        assert_eq!(batch.reviews.len(), 2);
+        let mut planned = BTreeSet::new();
+        for review in &batch.reviews {
+            let root = review.march.preview.request.formation;
+            assert!(root == army || root == detached);
+            for member in &review.march.preview.participants {
+                assert!(planned.insert(member.unit_id));
+            }
+        }
+        assert!(matches!(
+            state
+                .apply_country_command(actor, &batch.command())
+                .unwrap(),
+            CommandResult::FormationRelocation(RelocationCommandResult::Accepted { .. })
+        ));
+        for review in &batch.reviews {
+            let root = review.march.preview.request.formation;
+            let plan = state.formation_relocation(root).unwrap().id;
+            for member in &review.march.preview.participants {
+                assert_eq!(state.relocation_owner(member.unit_id), Some(plan));
+            }
+        }
     }
 }

@@ -1605,6 +1605,7 @@ impl GameState {
             encounter: self.encounter.clone(),
             relocations: self.relocations.clone(),
             relocation_checked_membership: NonAuthoritative::default(),
+            relocation_active_ids: NonAuthoritative::default(),
             command: self.command.clone(),
             gap_diagnostics: Default::default(),
             reintegration: self.reintegration.clone(),

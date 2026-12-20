@@ -1,6 +1,6 @@
 //! Developer starts are ordinary Free Play sessions. Keep the CLI and browser
 //! on the same opening commands, host grants and stopping ticks.
-use super::{BrowserMenu, ScenarioCatalogue, ScenarioGroup};
+use super::{BrowserMenu, ScenarioBrowser, ScenarioCatalogue, ScenarioGroup};
 use crate::session::{Action, Scenario};
 use ech_sim::{FactionId, FrontageDemo, MarchReview, StrengthReview};
 
@@ -71,6 +71,27 @@ use Opening::{Adaptive, Counterattack, Manual, Observe};
 
 pub(crate) const REVIEWS: &[Review] = &[
     Review::march(
+        "ux-hold-front",
+        "Deploy after assembly",
+        MarchReview::HoldFront,
+    ),
+    Review::march(
+        "ux-active-transfer",
+        "Transfer during a march",
+        MarchReview::ActiveTransfer,
+    ),
+    Review::march(
+        "ux-held-transfer",
+        "Transfer after arrival",
+        MarchReview::HeldTransfer,
+    ),
+    Review::march("ux-idle-army", "Move an idle Army", MarchReview::IdleArmy),
+    Review::march(
+        "ux-multi",
+        "Move independent Divisions together",
+        MarchReview::MultiRoot,
+    ),
+    Review::march(
         "march-single",
         "Select the HQ alone",
         MarchReview::PhysicalHeadquarters,
@@ -124,7 +145,7 @@ pub(crate) const REVIEWS: &[Review] = &[
     ),
     Review::march(
         "march-pending",
-        "Pending withdrawal",
+        "Pending shared march handoff",
         MarchReview::PendingHandoff,
     ),
     Review::march("march", "Intact Division", MarchReview::Intact),
@@ -218,8 +239,606 @@ pub(crate) const REVIEWS: &[Review] = &[
     Review::new("recapture", "B loses ground", 258, Counterattack),
 ];
 
-pub(super) fn menu(catalogue: &ScenarioCatalogue) -> BrowserMenu {
-    let mut details = vec!["Choose a paused Free Play opening. Review orders, then Resume to play. You control A unless marked otherwise.".into()];
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Category {
+    Essential,
+    CommandUx,
+    Movement,
+    OperationalV3,
+    OperationalV31,
+    OperationalV2,
+    BattleGroups,
+}
+
+impl Category {
+    pub(crate) const ALL: [Self; 7] = [
+        Self::Essential,
+        Self::CommandUx,
+        Self::Movement,
+        Self::OperationalV3,
+        Self::OperationalV31,
+        Self::OperationalV2,
+        Self::BattleGroups,
+    ];
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Essential => "Essential tests",
+            Self::CommandUx => "Command UX V1.1",
+            Self::Movement => "Formation Movement",
+            Self::OperationalV3 => "Operational AI V3",
+            Self::OperationalV31 => "Operational AI V3.1",
+            Self::OperationalV2 => "Operational AI V2 / V2.1",
+            Self::BattleGroups => "Battle groups",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Guide {
+    pub(crate) category: Category,
+    pub(crate) milestone: &'static str,
+    pub(crate) start: &'static str,
+    pub(crate) controls: &'static str,
+    pub(crate) expected: &'static str,
+    pub(crate) minutes: u8,
+}
+
+impl Review {
+    pub(crate) fn guide(self) -> Guide {
+        use Category::*;
+        let (category, milestone, start, controls, expected, minutes) = match self.key {
+            "ux-hold-front" => (
+                CommandUx,
+                "Command UX V1.1 · b67f600 follow-up",
+                "Corps assembled at (-7, 6). Arrival hold remains.",
+                "Use Draw front. Drag along q=0 from (0, -4) NE to (0, 3) E. Confirm and resume at speed 5.",
+                "The compatible hold releases. Battalions travel to and physically hold their assigned sectors.",
+                3,
+            ),
+            "ux-active-transfer" => (
+                CommandUx,
+                "Command UX V1.1 · b67f600 follow-up",
+                "Independent 1st Division is marching. Corps 2 is available.",
+                "Keep 1st selected. Use Panels to show the shelf. Ctrl-right-click Corps 2, review, confirm and resume.",
+                "1st reports to Corps 2 immediately and continues its journey.",
+                2,
+            ),
+            "ux-held-transfer" => (
+                CommandUx,
+                "Command UX V1.1 · b67f600 follow-up",
+                "1st Division has arrived and is holding its assembly. Corps 2 is available.",
+                "Keep 1st selected. Use Panels to show the shelf. Ctrl-right-click Corps 2, review, confirm and resume.",
+                "1st reports to Corps 2 immediately and keeps its assembly positions.",
+                2,
+            ),
+            "ux-idle-army" => (
+                CommandUx,
+                "Command UX V1.1 · b67f600 follow-up",
+                "Army without frontage. Subordinate Corps holds its assembly at (-7, 6).",
+                "Select Army on shelf or OOB, right-click (-5, 1), review transferring the Corps hold, confirm and resume.",
+                "The Corps are allocated assembly areas and their eligible units march.",
+                3,
+            ),
+            "ux-multi" => (
+                CommandUx,
+                "Command UX V1.1 · b67f600 follow-up",
+                "Independent 1st and 2nd Divisions, with 1st selected.",
+                "Ctrl-double-click the second HQ or Ctrl-click its card. Right-click friendly (-7, 6), then resume.",
+                "Both commands move to coherent separate areas. Their reporting relationships stay independent.",
+                3,
+            ),
+            "march-single" => (
+                Essential,
+                "Formation Movement V1.1 · ba16929",
+                "Physical HQ alone selected.",
+                "Right-click nearby friendly ground. Then double-click HQ.",
+                "First move is for the HQ alone. Double-click selects its command.",
+                2,
+            ),
+            "march-direct" => (
+                Essential,
+                "Formation Movement V1.1 · ba16929",
+                "Independent Division selected.",
+                "Right-click friendly (-7, 6), confirm if reviewed, resume.",
+                "Eligible members march together and assemble. Inspect arrival counts.",
+                3,
+            ),
+            "march-join" => (
+                Essential,
+                "Formation Movement V1.2 · PR #10",
+                "Independent Division and Army sector available.",
+                "Ctrl-right-click exposed friendly Corps sector, confirm, resume. Press V to review withdrawal.",
+                "Reporting and operation are assigned together. V leaves the front and retains parent.",
+                4,
+            ),
+            "march-release" => (
+                Essential,
+                "Formation Movement V1.2 · PR #10",
+                "A frontline Division has a movement review open.",
+                "Read exclusions. Confirm move, resume to arrival, right-click to redirect.",
+                "Eligible units leave routine duty and assemble while protections survive.",
+                4,
+            ),
+            "march-army-move" => (
+                Movement,
+                "Formation Movement V1.2 · PR #10",
+                "Army formed from four commands, idle.",
+                "Select Army, right-click friendly ground, resume. Inspect Corps.",
+                "Subordinate Corps have separate assembly areas and HQs march.",
+                3,
+            ),
+            "march-advance" => (
+                Movement,
+                "Formation Movement V1.2 · PR #10",
+                "Free command with a nearby enemy point.",
+                "Confirm point (1, 2), resume, inspect View task.",
+                "Capture and hold progresses through local contact and coverage checks.",
+                4,
+            ),
+            "march-brigade" | "march-regiment" | "march-organic" => (
+                Movement,
+                "Formation Movement V1.1 · ba16929",
+                "Lower command selected. The organic Regiment has no HQ.",
+                "Right-click nearby friendly terrain, resume and inspect the route.",
+                "Command moves with its effective members. HQ-less anchor uses actual units.",
+                3,
+            ),
+            "march-repeat" => (
+                Movement,
+                "Formation Movement V1.1 · ba16929",
+                "March already active.",
+                "Right-click a new friendly anchor, then Shift-right-click another.",
+                "Plain order redirects and Shift queues a leg.",
+                3,
+            ),
+            "march-army" => (
+                Movement,
+                "Formation Movement V1.1 · ba16929",
+                "Independent Division selected. Army with two Corps available.",
+                "Ctrl-right-click Army portrait. Review its Corps allocation and confirm.",
+                "Division receives an eligible Corps parent. Reporting alone does not join a frontline.",
+                3,
+            ),
+            "march-corps" => (
+                Movement,
+                "Formation Movement V1.1 · ba16929",
+                "Division already reports through a Corps.",
+                "Ctrl-right-click another Corps portrait, review and confirm. Press U to review independence.",
+                "Effective parent changes. Administrative parent stays recorded.",
+                3,
+            ),
+            "march-pending" => (
+                Movement,
+                "Formation Movement V1.1 · ba16929",
+                "Protected shared Corps march. Division transfer is pending.",
+                "Inspect Division, open Organise to read the waiting reason. Cancel the waiting transfer or resolve the shared march at its owning Corps.",
+                "Pending change retains current authority and protected duties. Cancel preserves prior orders.",
+                3,
+            ),
+            "march" => (
+                Movement,
+                "Formation Movement V1 · PR #9",
+                "Assembly preview for 1st Division and its three Regiments.",
+                "Relocate, rotate facing, Confirm move, resume.",
+                "All nine Battalions and HQ receive eligible destinations.",
+                3,
+            ),
+            "march-terrain" => (
+                Movement,
+                "Formation Movement V1 · PR #9",
+                "Mountain march preview toward Genoa.",
+                "Inspect route and facing, confirm the destination (-12, 12), resume.",
+                "Routes remain traversable and assembly avoids blocked terrain.",
+                3,
+            ),
+            "march-full" => (
+                Movement,
+                "Formation Movement V1 · PR #9",
+                "Four units fill the requested HQ destination (-8, -3).",
+                "Inspect Relocate preview. Click a nearby friendly cell and confirm.",
+                "The full location cannot admit another HQ. A legal destination can be chosen.",
+                3,
+            ),
+            "march-duty" => (
+                Movement,
+                "Formation Movement V1 · PR #9",
+                "A-01 holds its own manual destination.",
+                "Inspect Relocate exclusions, Confirm move, resume.",
+                "Eight eligible Battalions and HQ march. A-01 retains the manual order.",
+                3,
+            ),
+            "march-split" => (
+                Movement,
+                "Formation Movement V1 · PR #9",
+                "Four members have arrived, six are moving.",
+                "Inspect Relocate progress, resume until all arrive.",
+                "Physical members complete the assembly without prematurely holding the journey.",
+                3,
+            ),
+            "march-partial" => (
+                Movement,
+                "Formation Movement V1 · PR #9",
+                "Nine admitted members have arrived. One Battalion was excluded.",
+                "Inspect Relocate roster. Compare the excluded Battalion in Inspect.",
+                "Completed hold covers admitted members. The excluded Battalion keeps its earlier duty.",
+                3,
+            ),
+            "march-override" => (
+                Movement,
+                "Formation Movement V1 · PR #9",
+                "One Battalion received a manual override in an active march.",
+                "Inspect Relocate roster, then Cancel move and examine original Battalion.",
+                "Only the current owned routes are released. The manual override survives.",
+                3,
+            ),
+            "march-transfer" => (
+                Movement,
+                "Formation Movement V1 · PR #9",
+                "New preview after releasing an old march and transferring to a Corps.",
+                "Inspect parent card and Relocate, confirm the fresh draft if desired.",
+                "The Division has its new effective parent. Previous march is not reused silently.",
+                3,
+            ),
+            "march-load" => (
+                Movement,
+                "Formation Movement V1 · PR #9",
+                "Active march restored through the save encoder and decoder.",
+                "Inspect Relocate, resume. Optionally Menu → Save Game then Load Game.",
+                "Restored participant routes and ownership continue from the saved tick.",
+                3,
+            ),
+            "march-two" => (
+                Movement,
+                "Formation Movement V1 · PR #9",
+                "First and Second Divisions travel independently.",
+                "Select one command card. Open Relocate and Cancel move. Inspect the other command.",
+                "Only the selected plan ends. The other continues.",
+                3,
+            ),
+            "march-hq" => (
+                Movement,
+                "Formation Movement V1 · PR #9",
+                "Army and Corps have a distant defensive front.",
+                "Resume and follow physical HQs behind the front. Inspect HQ destination.",
+                "HQs approach acceptable supporting positions behind their owned frontage.",
+                4,
+            ),
+            "weak" => (
+                OperationalV31,
+                "Operational AI V3.1 · PR #8",
+                "84 available attack against 90 estimated defence.",
+                "Inspect → Operations → Force assessment. Change force posture.",
+                "0.93× remains below Preservation requirement. Review reason changes with posture.",
+                2,
+            ),
+            "local" => (
+                OperationalV31,
+                "Operational AI V3.1 · PR #8",
+                "0.93× overall with a stronger local opportunity.",
+                "Inspect → Operations → Force assessment → Locate opportunity.",
+                "Local 26 against 10 gives 2.60×. No automatic general offensive.",
+                2,
+            ),
+            "reinforce" => (
+                OperationalV31,
+                "Operational AI V3.1 · PR #8",
+                "Reinforcement transferred at tick 96.",
+                "Inspect → Operations → Force assessment. Compare available power.",
+                "192 effective attack, 108 available locally. 1.20× falls short of Preservation.",
+                2,
+            ),
+            "advantage" => (
+                OperationalV31,
+                "Operational AI V3.1 · PR #8",
+                "Major offensive eligible. Four-cell plan drawn.",
+                "Inspect → Operations → Force assessment. Review objective and Execute if desired.",
+                "48 against 30 gives 1.60×. Offensive posture permits the major attack.",
+                2,
+            ),
+            "contact" => (
+                OperationalV31,
+                "Operational AI V3.1 · PR #8",
+                "Early enemy observation retained.",
+                "Inspect Force assessment, resume to tick 21 and pause.",
+                "Enemy defence estimate increases from 30 to 50. Observation age resets.",
+                2,
+            ),
+            "reserve" => (
+                OperationalV31,
+                "Operational AI V3.1 · PR #8",
+                "Held Corps reserve and two defensive sectors.",
+                "Inspect → Operations → Force assessment → Review reserve commands.",
+                "Held Corps has 144 attack but zero local available attack.",
+                2,
+            ),
+            "contain" => (
+                OperationalV3,
+                "Operational AI V3 · PR #7",
+                "Independent Third Division and Army primary sector with first pocket.",
+                "Select A Army 1 → Inspect → Operations. Hostile pocket → Review mission. Confirm mission.",
+                "Pocket containment has independent orders and participants. Primary Corps retain their objectives.",
+                4,
+            ),
+            "reduce" => (
+                OperationalV3,
+                "Operational AI V3 · PR #7",
+                "Third Division has accepted pocket reduction.",
+                "Inspect assigned mission then resume. Watch cells (1, -3) and (2, -3).",
+                "Both entries into hostile territory use the accepted independent reduction intent.",
+                4,
+            ),
+            "reconnect" => (
+                OperationalV3,
+                "Operational AI V3 · PR #7",
+                "B advances toward (3, -3) while A contains the pocket.",
+                "Inspect containment mission, resume until link restored.",
+                "Restored friendly link ends the separate containment duty.",
+                4,
+            ),
+            "sectors" => (
+                OperationalV3,
+                "Operational AI V3 · PR #7",
+                "Separate command holds a detached open map-edge span.",
+                "Inspect assigned mission → Highlight mission. Compare the 12 detached edges and 23 primary edges.",
+                "Detached open sector has its own command and holds without merging into primary.",
+                4,
+            ),
+            "recover" => (
+                OperationalV3,
+                "Operational AI V3 · PR #7",
+                "Milan alternate approach amendment already accepted.",
+                "Inspect Army → Operations → Review recovery, locate approach, resume.",
+                "Unit 1027 uses revised approach. Failed contact and existing objective remain.",
+                4,
+            ),
+            "dual" => (
+                OperationalV3,
+                "Operational AI V3 · PR #7",
+                "Two separate pocket missions at tick 89.",
+                "Inspect missions → Next mission. Inspect both commands 112 and 130.",
+                "Missions own distinct contact and participant sets.",
+                3,
+            ),
+            "adaptive" => (
+                OperationalV3,
+                "Operational AI V3 · PR #7",
+                "Opposing AI has assigned containment.",
+                "Open AI header, inspect latest review. F3 for history. Pause and Country → Take over if desired.",
+                "Containment stays separate. Takeover preserves admitted orders.",
+                3,
+            ),
+            "milan" => (
+                OperationalV2,
+                "Operational AI V2.1 · PR #6",
+                "First Milan pocket at tick 102.",
+                "Inspect Army → Operations and inspect Corps. Resume to watch split.",
+                "Primary and secondary contact are separate. Only explicit primary pursues objectives.",
+                4,
+            ),
+            "continued" => (
+                OperationalV2,
+                "Operational AI V2.1 · PR #6",
+                "Two pockets coexist with current primary.",
+                "Inspect Army → Operations, Next sectors then Show on map and Inspect Corps.",
+                "Secondary contacts remain distinct. Parent card returns to Army.",
+                3,
+            ),
+            "stalled" => (
+                OperationalV2,
+                "Operational AI V2.1 · PR #6",
+                "Milan holds one of four targets after capacity blocks and failed contact.",
+                "Inspect Army → Operations → Review recovery. Page blockers and Locate hex.",
+                "Capacity block at (6, -5) and retained failed contact at (7, -5) explain the stop.",
+                3,
+            ),
+            "relief" => (
+                OperationalV2,
+                "Operational AI V2.1 · PR #6",
+                "Third Division sent in with independent pocket orders.",
+                "Inspect Third Division orders and resume.",
+                "Its own mission addresses the pocket. Compare with Milan opening.",
+                4,
+            ),
+            "reduction" => (
+                OperationalV2,
+                "Operational AI V2.1 · PR #6",
+                "First pocket cleared after independent reduction.",
+                "Inspect Army → Operations and compare current components with Milan.",
+                "Cleared pocket no longer needs a containment mission.",
+                3,
+            ),
+            "rejoin" => (
+                OperationalV2,
+                "Operational AI V2.1 · PR #6",
+                "B is trying to reconnect through the split.",
+                "Resume and inspect the Army Operations frontage generations.",
+                "When the link restores, the merged component preserves primary lineage.",
+                4,
+            ),
+            "merged" => (
+                OperationalV2,
+                "Operational AI V2.1 · PR #6",
+                "Link restored. Component 2 merged into 1.",
+                "Inspect Army → Operations and page all sectors.",
+                "Component 3 still remains separate after the merger.",
+                3,
+            ),
+            "approach" => (
+                OperationalV2,
+                "Operational AI V2.1 · PR #6",
+                "Approach warning before breakthrough.",
+                "Inspect involved Corps → Operations. Review defensive priority and reinforcement demand.",
+                "Order evidence identifies the threatened sector and reinforcement need.",
+                3,
+            ),
+            "breakthrough" => (
+                OperationalV2,
+                "Operational AI V2.1 · PR #6",
+                "Breakthrough checkpoint after approach warning.",
+                "Inspect involved Corps → Operations and open active battle.",
+                "The active battle shows where the breakthrough changed defensive priority.",
+                3,
+            ),
+            "coordination" => (
+                OperationalV2,
+                "Operational AI V2.1 · PR #6",
+                "Opponent has lead and holding Corps.",
+                "Open AI header to compare Corps. Pause and Country → Take over if desired.",
+                "Takeover preserves admitted orders. Lead and holding Corps have separate duties.",
+                3,
+            ),
+            "choice" => (
+                OperationalV2,
+                "Operational AI V2.1 · PR #6",
+                "A waits at day-two position.",
+                "Open AI header and observe selected lead and objective. Compare counter opening.",
+                "With no counterattack, AI selects different lead intent from counter opening.",
+                3,
+            ),
+            "counter" => (
+                OperationalV2,
+                "Operational AI V2.1 · PR #6",
+                "A counterattacks at day-two position.",
+                "Open AI header and inspect latest order. Compare choice opening.",
+                "Reactive selection changes the AI lead and objective.",
+                3,
+            ),
+            "recapture" => (
+                OperationalV2,
+                "Operational AI V2.1 · PR #6",
+                "B has lost previously captured ground.",
+                "Open AI header and Operations. Compare completed objective and currently held cells.",
+                "Current held ground reflects recapture. Earlier completion is retained as history.",
+                3,
+            ),
+            _ => (
+                Movement,
+                "Formation Movement",
+                "Paused Free Play review.",
+                "Inspect selection and resume.",
+                "Check actual movement and duty ownership.",
+                3,
+            ),
+        };
+        Guide {
+            category,
+            milestone,
+            start,
+            controls,
+            expected,
+            minutes,
+        }
+    }
+
+    pub(crate) fn briefing(self) -> String {
+        let guide = self.guide();
+        format!(
+            "{} · {} · ~{} min\nKey {} · Country {} · paused tick {} · {}\nOpening · {}\nControls · {}\nExpected · {}",
+            self.title,
+            guide.milestone,
+            guide.minutes,
+            self.key,
+            if self.human() == FactionId::SideA {
+                "A"
+            } else {
+                "B"
+            },
+            self.tick,
+            if self.against_ai() {
+                "versus AI"
+            } else {
+                "manual sandbox"
+            },
+            guide.start,
+            guide.controls,
+            guide.expected
+        )
+    }
+
+    pub(crate) fn next(self) -> Option<Self> {
+        let category = self.guide().category;
+        let slot = REVIEWS.iter().position(|entry| *entry == self)?;
+        REVIEWS[slot + 1..]
+            .iter()
+            .copied()
+            .find(|review| review.guide().category == category)
+    }
+
+    fn matches(self, query: &str) -> bool {
+        let guide = self.guide();
+        let text = format!(
+            "{} {} {} {} country {} tick {} {} {} {} {}",
+            self.title,
+            self.key,
+            guide.category.label(),
+            guide.milestone,
+            if self.human() == FactionId::SideA {
+                "A"
+            } else {
+                "B"
+            },
+            self.tick,
+            if self.against_ai() {
+                "versus AI"
+            } else {
+                "manual sandbox"
+            },
+            guide.start,
+            guide.controls,
+            guide.expected
+        )
+        .to_lowercase();
+        query.split_whitespace().all(|word| text.contains(word))
+    }
+}
+
+const BATTLE_GROUP_SEARCH: &str = "battle groups and supply guided sandbox battle-groups-supply 55b8d3d loan attach detach group expiry";
+
+#[derive(Default)]
+pub(crate) struct ReviewBrowser {
+    pub(crate) query: String,
+    pub(crate) typing: bool,
+    pub(crate) selected: Option<Review>,
+    collapsed: Vec<Category>,
+}
+
+impl ReviewBrowser {
+    pub(crate) fn open() -> Self {
+        Self {
+            collapsed: Category::ALL[1..].to_vec(),
+            ..Default::default()
+        }
+    }
+
+    pub(crate) fn toggle(&mut self, category: Category) {
+        if let Some(index) = self.collapsed.iter().position(|&entry| entry == category) {
+            self.collapsed.remove(index);
+        } else {
+            self.collapsed.push(category);
+        }
+    }
+
+    pub(crate) fn expanded(&self, category: Category) -> bool {
+        !self.collapsed.contains(&category)
+    }
+
+    pub(crate) fn search_changed(&mut self) {
+        self.collapsed.clear();
+        if self.query.trim().is_empty() {
+            self.collapsed.extend_from_slice(&Category::ALL[1..]);
+        }
+        self.selected = None;
+    }
+}
+
+pub(super) fn menu(
+    catalogue: &ScenarioCatalogue,
+    browser: &ScenarioBrowser,
+    active: bool,
+) -> BrowserMenu {
+    let state = &browser.reviews;
+    let mut details = vec!["Choose a paused test. Search by title, key, milestone or control. Select a row for its instructions, then Start test.".into()];
     if let Some(Err(reason)) = catalogue
         .0
         .iter()
@@ -230,26 +849,171 @@ pub(super) fn menu(catalogue: &ScenarioCatalogue) -> BrowserMenu {
             "Map unavailable. {reason}. See docs/northern-italy-v3-package.md."
         ));
     }
-    let mut buttons = REVIEWS
+    let mut buttons = vec![
+        (
+            if active {
+                "Back to current session [Esc]"
+            } else {
+                "Back to Main Menu [Esc]"
+            }
+            .into(),
+            Action::Back,
+        ),
+        (
+            "Back to Developer / Legacy".into(),
+            Action::Group(ScenarioGroup::DeveloperLegacy),
+        ),
+        (
+            "Back to Northern Italy".into(),
+            Action::Group(ScenarioGroup::NorthernItaly),
+        ),
+        (
+            if state.typing {
+                format!("Search: {} | Enter to finish", state.query)
+            } else if state.query.is_empty() {
+                "Search tests…".into()
+            } else {
+                format!("Search: {}", state.query)
+            },
+            Action::ReviewSearch,
+        ),
+    ];
+    if !state.query.is_empty() {
+        buttons.push(("Clear search".into(), Action::ClearReviewSearch));
+    }
+    if let Some(review) = state.selected {
+        details.push(review.briefing());
+        buttons.push(("Start test".into(), Action::Review(review)));
+    }
+    let query = state.query.trim().to_lowercase();
+    // One bounded pass over the immutable catalogue per dirty browser rebuild.
+    // No map, simulation, routing or per-frame filtering is needed.
+    let matching: Vec<_> = REVIEWS
         .iter()
-        .map(|&review| {
-            (
-                format!("{}   ·   tick {}", review.title, review.tick),
-                Action::Review(review),
-            )
-        })
-        .collect::<Vec<_>>();
-    buttons.push((
-        "Back to Developer / Legacy".into(),
-        Action::Group(ScenarioGroup::DeveloperLegacy),
-    ));
-    buttons.push((
-        "Back to Northern Italy".into(),
-        Action::Group(ScenarioGroup::NorthernItaly),
-    ));
+        .copied()
+        .filter(|review| query.is_empty() || review.matches(&query))
+        .collect();
+    for category in Category::ALL {
+        let rows: Vec<_> = matching
+            .iter()
+            .copied()
+            .filter(|review| review.guide().category == category)
+            .collect();
+        let battle = category == Category::BattleGroups
+            && query
+                .split_whitespace()
+                .all(|word| BATTLE_GROUP_SEARCH.contains(word));
+        let count = rows.len() + usize::from(battle);
+        if count == 0 && !query.is_empty() {
+            continue;
+        }
+        let expanded = state.expanded(category);
+        buttons.push((
+            format!(
+                "{} {} · {count}",
+                if expanded { "−" } else { "+" },
+                category.label()
+            ),
+            Action::ReviewCategory(category),
+        ));
+        if expanded {
+            buttons.extend(rows.into_iter().map(|review| {
+                (
+                    format!("{} · {} · tick {}", review.title, review.key, review.tick),
+                    Action::SelectReview(review),
+                )
+            }));
+            if battle {
+                buttons.push((
+                    "Battle Groups and Supply · guided sandbox".into(),
+                    Action::BrowseBattleGroups,
+                ));
+            }
+        }
+    }
+    if matching.is_empty()
+        && !query
+            .split_whitespace()
+            .all(|word| BATTLE_GROUP_SEARCH.contains(word))
+    {
+        details.push("No tests match this search.".into());
+    }
     BrowserMenu {
         title: ScenarioGroup::Review.label(),
         details,
         buttons,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::prelude::{FromWorld, World};
+    use std::{hint::black_box, time::Instant};
+
+    #[test]
+    #[ignore = "paired static browser model timing; run separately from build and native capture"]
+    fn review_browser_model_timing() {
+        // Identical old row labels/actions from b67f600, excluding V1.1 rows.
+        // This times model construction only, with the same in-process catalogue.
+        let catalogue = ScenarioCatalogue::from_world(&mut World::new());
+        let mut browser = ScenarioBrowser::default();
+        browser.open_group(ScenarioGroup::Review);
+        let baseline = || {
+            let mut buttons = REVIEWS
+                .iter()
+                .filter(|review| !review.key.starts_with("ux-"))
+                .copied()
+                .map(|review| {
+                    (
+                        format!("{}   ·   tick {}", review.title, review.tick),
+                        Action::Review(review),
+                    )
+                })
+                .collect::<Vec<_>>();
+            buttons.push((
+                "Back to Developer / Legacy".into(),
+                Action::Group(ScenarioGroup::DeveloperLegacy),
+            ));
+            buttons.push((
+                "Back to Northern Italy".into(),
+                Action::Group(ScenarioGroup::NorthernItaly),
+            ));
+            buttons
+        };
+        let old_rows = baseline().len();
+        let new_rows = menu(&catalogue, &browser, false).buttons.len();
+        let mut filtered = ScenarioBrowser::default();
+        filtered.open_group(ScenarioGroup::Review);
+        filtered.reviews.query = "ux-multi".into();
+        filtered.reviews.search_changed();
+        let filtered_rows = menu(&catalogue, &filtered, false).buttons.len();
+        let mut old = Vec::new();
+        let mut new = Vec::new();
+        let mut search = Vec::new();
+        for _ in 0..101 {
+            let start = Instant::now();
+            black_box(baseline());
+            old.push(start.elapsed().as_nanos());
+            let start = Instant::now();
+            black_box(menu(&catalogue, &browser, false));
+            new.push(start.elapsed().as_nanos());
+            let start = Instant::now();
+            black_box(menu(&catalogue, &filtered, false));
+            search.push(start.elapsed().as_nanos());
+        }
+        for (name, rows, samples) in [
+            ("b67f600 list", old_rows, &mut old),
+            ("V1.1 collapsed", new_rows, &mut new),
+            ("V1.1 exact search", filtered_rows, &mut search),
+        ] {
+            samples.sort_unstable();
+            eprintln!(
+                "{name}: {} rows, median {} ns p95 {} ns p99 {} ns max {} ns",
+                rows, samples[50], samples[95], samples[99], samples[100]
+            );
+        }
+        assert_eq!(old_rows, 54);
+        assert!(new_rows < old_rows && filtered_rows < new_rows);
     }
 }

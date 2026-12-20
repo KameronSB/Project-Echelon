@@ -125,17 +125,19 @@ fn update_command_lines(
     let state = simulation.state();
     let (mut hq, mut formation) =
         command_line_subject(state, &selection, &formation_selection, inspector.focus());
-    // Geographic totals already highlight their local members. Physical
-    // reporting links there imply endpoints the map no longer displays.
-    if overview.as_deref().is_some_and(|v| v.enabled)
-        || formation
-            .and_then(|id| state.oob().formation(id))
-            .is_some_and(|record| {
-                !simulation.can_command_faction(record.faction())
-                    || visibility
-                        .as_deref()
-                        .is_some_and(|policy| !policy.permits(record.faction()))
-            })
+    // Keep only links whose physical endpoints are actually shown. The
+    // formations view keeps HQ counters but replaces individual Battalions.
+    if overview.as_deref().is_some_and(|v| {
+        v.enabled
+            || (v.formations() && !formation.is_some_and(|id| reports_via_headquarters(state, id)))
+    }) || formation
+        .and_then(|id| state.oob().formation(id))
+        .is_some_and(|record| {
+            !simulation.can_command_faction(record.faction())
+                || visibility
+                    .as_deref()
+                    .is_some_and(|policy| !policy.permits(record.faction()))
+        })
     {
         (hq, formation) = (None, None);
     }
@@ -275,15 +277,17 @@ fn command_line_subject(
     })
 }
 
+fn reports_via_headquarters(state: &GameState, command: FormationId) -> bool {
+    state.oob().formation(command).is_some_and(|record| {
+        record.kind() == FormationKind::ArmyCorps
+            || record.kind() == FormationKind::Army
+            || (record.capabilities().is_independently_commandable()
+                && !record.capabilities().can_execute_operations())
+    })
+}
+
 fn command_line_target_unit_ids(state: &GameState, command: FormationId) -> Vec<UnitId> {
-    let Some(record) = state.oob().formation(command) else {
-        return Vec::new();
-    };
-    if record.kind() == FormationKind::ArmyCorps
-        || record.kind() == FormationKind::Army
-        || (record.capabilities().is_independently_commandable()
-            && !record.capabilities().can_execute_operations())
-    {
+    if reports_via_headquarters(state, command) {
         return direct_subordinate_hq_ids(state.oob(), command, state.clock().elapsed());
     }
     reporting_battalion_ids(state.oob(), command, state.clock().elapsed())
@@ -506,6 +510,11 @@ mod tests {
     #[test]
     fn corps_links_its_own_hq_to_direct_effective_command_headquarters() {
         let (state, corps, hq) = corps_scenario();
+        assert!(super::reports_via_headquarters(&state, corps));
+        assert!(!super::reports_via_headquarters(
+            &state,
+            FormationId::new(110)
+        ));
         assert_eq!(
             command_line_target_unit_ids(&state, corps),
             vec![

@@ -42,6 +42,12 @@ pub enum MarchReview {
     Reload,
     Two,
     Headquarters,
+    /// Full 18-Battalion Corps at its assembly with an authored front still to draw.
+    HoldFront,
+    ActiveTransfer,
+    HeldTransfer,
+    IdleArmy,
+    MultiRoot,
 }
 
 impl MarchReview {
@@ -60,8 +66,10 @@ impl MarchReview {
             | Self::DirectRegiment
             | Self::OrganicRegiment
             | Self::ArmyAllocation
-            | Self::ChangeCorps => 0,
-            Self::Repeat | Self::PendingHandoff => 12,
+            | Self::ChangeCorps
+            | Self::MultiRoot => 0,
+            Self::Repeat | Self::PendingHandoff | Self::ActiveTransfer => 12,
+            Self::HoldFront | Self::HeldTransfer | Self::IdleArmy => 600,
             Self::Congestion => 96,
             Self::Split => 90,
             Self::Partial => 192,
@@ -110,6 +118,9 @@ fn stage(
 ) -> Result<FormationId, String> {
     use MarchReview::*;
     match review {
+        HoldFront | ActiveTransfer | HeldTransfer | IdleArmy | MultiRoot => {
+            return transition_review(game, actor, review);
+        }
         ReleaseFront => {
             defend(game, actor, FIRST, -4..=3)?;
         }
@@ -146,7 +157,30 @@ fn stage(
             march(game, actor, FIRST, ANCHOR)?;
             game.advance_ticks(review.tick());
         }
-        ArmyAllocation | ChangeCorps | PendingHandoff => {
+        PendingHandoff => {
+            // A reporting change alone no longer waits on a march. Joining
+            // another line cannot take over the rest of a superior's march.
+            let owner = create_corps(game, actor, [FIRST, FormationId::new(112)])?;
+            let superior = create_corps(game, actor, [SECOND, FormationId::new(140)])?;
+            let source = defend(game, actor, superior, -4..=3)?;
+            player_march(game, actor, owner)?;
+            game.advance_ticks(review.tick());
+            let change = game
+                .preview_handoff(
+                    actor,
+                    &[FIRST],
+                    crate::HandoffAction::ReportAndJoin { superior, source },
+                )
+                .map_err(|e| e.to_string())?;
+            match issue(game, actor, change.command())? {
+                CommandResult::Handoff(crate::HandoffResult::Pending(
+                    _,
+                    crate::HandoffWait::Relocation,
+                )) => return Ok(FIRST),
+                other => return Err(format!("Expected a pending shared march, got {other:?}")),
+            }
+        }
+        ArmyAllocation | ChangeCorps => {
             let incoming = FormationId::new(140);
             let result = issue(
                 game,
@@ -172,23 +206,15 @@ fn stage(
             if review == ArmyAllocation {
                 return Ok(incoming);
             }
-            let (formation, target) = if review == ChangeCorps {
-                (incoming, Some(army))
-            } else {
-                march(game, actor, FIRST, ANCHOR)?;
-                game.advance_ticks(review.tick());
-                (FIRST, None)
-            };
             let order = game
-                .preview_rapid_assignment(actor, &[formation], target)
+                .preview_rapid_assignment(actor, &[incoming], Some(army))
                 .map_err(|error| error.to_string())?;
             let result = issue(game, actor, order.command)?;
-            match (review, result) {
-                (ChangeCorps, CommandResult::Handoff(crate::HandoffResult::Completed(_)))
-                | (PendingHandoff, CommandResult::Handoff(crate::HandoffResult::Pending(..))) => {
-                    return Ok(formation);
+            match result {
+                CommandResult::Handoff(crate::HandoffResult::Completed(_)) => {
+                    return Ok(incoming);
                 }
-                (_, other) => return Err(format!("Unexpected handoff result {other:?}")),
+                other => return Err(format!("Unexpected handoff result {other:?}")),
             }
         }
         Intact | Obstacle => {}
@@ -237,6 +263,107 @@ fn stage(
         }
     }
     Ok(FIRST)
+}
+
+fn create_corps(
+    game: &mut GameState,
+    actor: CountryId,
+    roots: [FormationId; 2],
+) -> Result<FormationId, String> {
+    let result = issue(
+        game,
+        actor,
+        GameCommand::CreateCorps {
+            issuing_faction: SIDE,
+            subordinate_formations: roots.to_vec(),
+        },
+    )?;
+    match result {
+        CommandResult::CorpsCreation(CorpsCreationResult::Created { corps_id, .. }) => Ok(corps_id),
+        other => Err(format!("Corps setup failed {other:?}")),
+    }
+}
+
+/// Use the same automatic facing, admission and travel as a direct map order.
+fn player_march(
+    game: &mut GameState,
+    actor: CountryId,
+    formation: FormationId,
+) -> Result<RelocationPlanId, String> {
+    let facing = game
+        .automatic_march_facing(formation, SIDE, ANCHOR, false)
+        .map_err(|e| e.to_string())?;
+    let review = game
+        .preview_player_march(
+            RelocationRequest {
+                issuing_faction: SIDE,
+                formation,
+                hq_destination: ANCHOR,
+                facing,
+            },
+            false,
+        )
+        .map_err(|e| e.to_string())?;
+    match issue(game, actor, review.command())? {
+        CommandResult::FormationRelocation(RelocationCommandResult::Accepted { plan_id }) => {
+            Ok(plan_id)
+        }
+        other => Err(format!("Player march setup failed {other:?}")),
+    }
+}
+
+fn transition_review(
+    game: &mut GameState,
+    actor: CountryId,
+    review: MarchReview,
+) -> Result<FormationId, String> {
+    use MarchReview::*;
+    let (formation, focus) = match review {
+        MultiRoot => return Ok(FIRST),
+        HoldFront => {
+            let corps = create_corps(game, actor, [FIRST, SECOND])?;
+            (corps, corps)
+        }
+        ActiveTransfer | HeldTransfer => {
+            create_corps(game, actor, [FormationId::new(112), FormationId::new(115)])?;
+            create_corps(game, actor, [SECOND, FormationId::new(140)])?;
+            (FIRST, FIRST)
+        }
+        IdleArmy => {
+            let result = issue(
+                game,
+                actor,
+                GameCommand::FormArmy {
+                    issuing_faction: SIDE,
+                    subordinate_formations: vec![FIRST, SECOND],
+                },
+            )?;
+            let CommandResult::ArmyFormation(ArmyFormationResult::Created { army, corps, .. }) =
+                result
+            else {
+                return Err(format!("Army setup failed {result:?}"));
+            };
+            (*corps.first().ok_or("Missing Army Corps")?, army)
+        }
+        _ => return Err("Invalid command transition review".into()),
+    };
+    let plan = player_march(game, actor, formation)?;
+    game.advance_ticks(review.tick());
+    let order = game.relocation_plan(plan).ok_or("Missing command march")?;
+    let complete = order.status == crate::RelocationStatus::Completed;
+    if complete != (review != ActiveTransfer)
+        || order.participants.is_empty()
+        || order.participants.iter().any(|p| {
+            game.relocation_owner(p.unit_id) != Some(plan)
+                || (complete
+                    && game
+                        .unit(p.unit_id)
+                        .is_none_or(|u| u.position() != p.destination))
+        })
+    {
+        return Err("The required movement or assembly hold was not reached.".into());
+    }
+    Ok(focus)
 }
 
 fn individual(

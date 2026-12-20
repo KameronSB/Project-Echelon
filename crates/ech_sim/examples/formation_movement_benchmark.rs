@@ -32,6 +32,7 @@ struct Options {
     shared_choke: bool,
     replacement: Option<Replacement>,
     mass_transfers: bool,
+    trace: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -55,6 +56,7 @@ impl Options {
             shared_choke: false,
             replacement: None,
             mass_transfers: false,
+            trace: false,
         };
         for argument in std::env::args().skip(1) {
             if let Some(value) = argument.strip_prefix("--divisions=") {
@@ -79,6 +81,8 @@ impl Options {
                 options.write_checkpoint = Some(value.into());
             } else if let Some(value) = argument.strip_prefix("--read-checkpoint=") {
                 options.read_checkpoint = Some(value.into());
+            } else if argument == "--trace" {
+                options.trace = true;
             } else if argument == "--shared-choke" {
                 options.shared_choke = true;
             } else if argument == "--replace-legacy" {
@@ -649,14 +653,18 @@ fn measure(
     let mut active_ticks_ns = Vec::new();
     let mut maximum_backlog = 0;
     let mut first_idle_tick = None;
+    let mut tail_samples = Vec::with_capacity(ticks as usize);
     let tick_work_before = state.work_diagnostics();
     for tick in 0..ticks {
         let backlog = state.active_movement_order_ids().len();
         maximum_backlog = maximum_backlog.max(backlog);
+        let work_before = state.work_diagnostics();
         let started = Instant::now();
         state.advance_one_tick();
         let elapsed = started.elapsed().as_nanos();
         ticks_ns.push(elapsed);
+        let work = state.work_diagnostics().since(work_before);
+        tail_samples.push((elapsed, tick, backlog, work));
         if backlog > 0 {
             active_ticks_ns.push(elapsed);
         } else {
@@ -732,7 +740,10 @@ fn measure(
         "ending_movement_backlog":state.active_movement_order_ids().len(),
         "total_planned_travel_ticks":total_travel_ticks, "planning_and_tick_work":work,
     });
+    tail_samples.sort_unstable_by_key(|(ns, tick, _, _)| (std::cmp::Reverse(*ns), *tick));
+    let largest_ticks = tail_samples.iter().take(8).map(|&(elapsed_ns, tick, backlog, work)| json!({"tick":tick, "elapsed_ns":elapsed_ns, "backlog":backlog,"movement_searches":work.movement_searches,"movement_nodes":work.movement_nodes_visited,"command_summary_units":work.command_summary_units,"front_reconciliations":work.front_line_reconciliations,"hq_reservation_visits":work.headquarters_reservation_visits})).collect::<Vec<_>>();
     let timing = json!({
+        "largest_ticks":largest_ticks,
         "preview_ns":statistics(planning.preview_ns), "admission_ns":statistics(planning.admission_ns),
         "replacement_ns":statistics(planning.replacement_ns),
         "tick_ns":statistics(ticks_ns), "active_tick_ns":statistics(active_ticks_ns),
@@ -751,6 +762,14 @@ fn verify_restart(
     expected: &GameState,
 ) -> Result<Value, String> {
     issue(&mut uninterrupted, requests, options)?;
+    let mut trace = Vec::new();
+    if options.trace {
+        trace.push(
+            FrozenSimulation::capture(&uninterrupted)
+                .and_then(|f| f.canonical_digest())
+                .map_err(message)?,
+        );
+    }
     let mut positions = uninterrupted
         .units()
         .map(|unit| (unit.id(), unit.position()))
@@ -761,6 +780,13 @@ fn verify_restart(
             &mut positions,
             requests.len() as u32 * MEMBERS_PER_DIVISION,
         )?;
+        if options.trace {
+            trace.push(
+                FrozenSimulation::capture(&uninterrupted)
+                    .and_then(|f| f.canonical_digest())
+                    .map_err(message)?,
+            );
+        }
     }
     let frozen = FrozenSimulation::capture(&uninterrupted).map_err(message)?;
     let fingerprint = frozen.map_fingerprint().to_owned();
@@ -799,6 +825,13 @@ fn verify_restart(
             &mut positions,
             requests.len() as u32 * MEMBERS_PER_DIVISION,
         )?;
+        if options.trace {
+            trace.push(
+                FrozenSimulation::capture(&uninterrupted)
+                    .and_then(|f| f.canonical_digest())
+                    .map_err(message)?,
+            );
+        }
         restored.advance_one_tick();
         if uninterrupted != restored {
             return Err(format!(
@@ -818,7 +851,7 @@ fn verify_restart(
         "tick":CHECKPOINT_TICK, "exact_continuation_ticks":options.ticks-CHECKPOINT_TICK,
         "checkpoint_authority_bytes":canonical_bytes, "checkpoint_save_bytes":bytes.len(),
         "checkpoint_read_from_existing_file":options.read_checkpoint.is_some(),
-        "final_authority_digest":final_digest, "friendly_adjacent_movement_and_capacity_checked":true,
+        "final_authority_digest":final_digest, "friendly_adjacent_movement_and_capacity_checked":true, "authority_trace": trace,
     }))
 }
 

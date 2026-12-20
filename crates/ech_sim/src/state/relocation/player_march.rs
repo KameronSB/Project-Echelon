@@ -213,6 +213,20 @@ impl GameState {
                 .participants
                 .iter()
                 .filter_map(|p| {
+                    // An accepted higher-command replacement may supersede a
+                    // routine subordinate march or completed assembly hold.
+                    // Preserve this release in the ordinary player review.
+                    if self
+                        .relocation_owner(p.unit_id)
+                        .and_then(|id| self.relocation_plan(id))
+                        .is_some_and(|prior| prior.preview.request.formation != request.formation)
+                    {
+                        return Some(RelocationExclusion {
+                            unit_id: p.unit_id,
+                            origin: Some(p.origin),
+                            reason: RelocationExclusionReason::ExistingRelocation,
+                        });
+                    }
                     let reason = self.march_exclusion_for(
                         p.unit_id,
                         request.issuing_faction,

@@ -1,0 +1,3 @@
+"case","elapsedMilliseconds","samples","cpuMilliseconds","peakWorkingBytes","sampledWorkingBytes","sampledPrivateBytes"
+"manual","8907.2474","259","25218.75","764096512","743227392","1158574080"
+"dual","10345.5501","310","28906.25","799432704","791539712","1204117504"

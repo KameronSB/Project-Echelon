@@ -792,6 +792,8 @@ pub enum FrontLineRejection {
     UnsafeFrontageChange,
     /// A fallback or independent objective owns an affected sector.
     ActiveFrontlineDuty,
+    /// Resolve the higher or protected march before giving this frontage.
+    ConflictingRelocation,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -2002,20 +2004,21 @@ impl GameState {
                         .as_ref()
                         .map_or(0, |_| projection_physical.len())) as u64,
         );
+        let mut reverse_distances = Vec::new();
         for path in &mut paths {
             let Some((reference_total, reference_maximum)) =
-                authored_distances.evaluate(&path.identities)
+                authored_distances.evaluate(&path.identities, &mut reverse_distances)
             else {
                 return unresolved(
                     order_id,
                     EffectiveFrontLineUnresolvedReason::InvalidReferenceTopology,
                 );
             };
-            let Some((seed_total, seed_maximum)) = seed_distances
-                .as_ref()
-                .unwrap_or(&authored_distances)
-                .evaluate(&path.identities)
-            else {
+            let seed_deviation = match &seed_distances {
+                Some(distances) => distances.evaluate(&path.identities, &mut reverse_distances),
+                None => Some((reference_total, reference_maximum)),
+            };
+            let Some((seed_total, seed_maximum)) = seed_deviation else {
                 return unresolved(
                     order_id,
                     EffectiveFrontLineUnresolvedReason::InvalidEffectiveSeedTopology,
@@ -2395,38 +2398,40 @@ impl BoundaryGraph {
         ends: &[AnchorCandidate],
     ) -> Vec<CandidatePath> {
         let mut paths = Vec::new();
-        let mut seen = BTreeSet::new();
+        let end_displacements = ends
+            .iter()
+            .map(|candidate| (candidate.endpoint, candidate.displacement))
+            .collect::<BTreeMap<_, _>>();
         for start in starts {
             let Some(first_edges) = self.adjacency.get(&start.endpoint) else {
                 continue;
             };
-            for end in ends {
-                if start.endpoint == end.endpoint {
-                    continue;
-                }
-                for first_edge in first_edges {
-                    let Some(identities) =
-                        self.walk_path(start.endpoint, *first_edge, end.endpoint)
-                    else {
-                        continue;
+            for first_edge in first_edges {
+                // A validated boundary has degree at most two. After choosing
+                // its first edge, a directed walk has a unique continuation.
+                // Every reachable candidate end is a prefix of this walk.
+                let mut identities = Vec::new();
+                let mut edges = Vec::new();
+                let mut endpoint = start.endpoint;
+                let mut edge = *first_edge;
+                while let Some(next_endpoint) = edge.other_endpoint(endpoint) {
+                    // A closed component may return to the start. Paths to
+                    // the start itself are never candidates, including cycles.
+                    if next_endpoint == start.endpoint {
+                        break;
+                    }
+                    let Some(directed) = self.edges.get(&edge) else {
+                        break;
                     };
-                    let Some(edges) = identities
-                        .iter()
-                        .map(|identity| self.edges.get(identity).copied())
-                        .collect::<Option<Vec<_>>>()
-                    else {
-                        continue;
-                    };
-                    let key = (start.endpoint, end.endpoint, identities.clone());
-                    if seen.insert(key) {
+                    identities.push(edge);
+                    edges.push(*directed);
+                    if let Some(displacement) = end_displacements.get(&next_endpoint) {
                         paths.push(CandidatePath {
                             start_endpoint: start.endpoint,
-                            end_endpoint: end.endpoint,
-                            identities,
-                            edges,
-                            endpoint_displacement: start
-                                .displacement
-                                .saturating_add(end.displacement),
+                            end_endpoint: next_endpoint,
+                            identities: identities.clone(),
+                            edges: edges.clone(),
+                            endpoint_displacement: start.displacement.saturating_add(*displacement),
                             reference_deviation: BoundaryDeviation::new(0),
                             maximum_reference_deviation: BoundaryDeviation::new(0),
                             reference_endpoint_displacement: BoundaryDisplacement::new(0),
@@ -2434,43 +2439,20 @@ impl BoundaryGraph {
                             maximum_seed_deviation: BoundaryDeviation::new(0),
                         });
                     }
+                    let Some(next_edge) = self.adjacency.get(&next_endpoint).and_then(|incident| {
+                        incident
+                            .iter()
+                            .copied()
+                            .find(|candidate| *candidate != edge)
+                    }) else {
+                        break;
+                    };
+                    endpoint = next_endpoint;
+                    edge = next_edge;
                 }
             }
         }
         paths
-    }
-
-    fn walk_path(
-        &self,
-        start: BoundaryEndpoint,
-        first_edge: PhysicalBoundaryEdge,
-        end: BoundaryEndpoint,
-    ) -> Option<Vec<PhysicalBoundaryEdge>> {
-        let mut current_endpoint = start;
-        let mut current_edge = first_edge;
-        let mut visited = BTreeSet::new();
-        let mut path = Vec::new();
-        loop {
-            if !visited.insert(current_edge) {
-                return None;
-            }
-            path.push(current_edge);
-            let next_endpoint = current_edge.other_endpoint(current_endpoint)?;
-            if next_endpoint == end {
-                return Some(path);
-            }
-            let next_edges = self.adjacency.get(&next_endpoint)?;
-            let mut onward = next_edges
-                .iter()
-                .copied()
-                .filter(|candidate| *candidate != current_edge);
-            let next_edge = onward.next()?;
-            if onward.next().is_some() {
-                return None;
-            }
-            current_endpoint = next_endpoint;
-            current_edge = next_edge;
-        }
     }
 }
 
@@ -2516,11 +2498,13 @@ impl ProjectionDeviationTable {
     fn evaluate(
         &self,
         path: &[PhysicalBoundaryEdge],
+        reverse: &mut Vec<BoundaryDeviation>,
     ) -> Option<(BoundaryDeviation, BoundaryDeviation)> {
         if path.is_empty() || self.reference_length == 0 {
             return None;
         }
-        let mut reverse = vec![BoundaryDeviation::new(u128::MAX); self.reference_length];
+        reverse.resize(self.reference_length, BoundaryDeviation::new(u128::MAX));
+        reverse.fill(BoundaryDeviation::new(u128::MAX));
         let mut total = BoundaryDeviation::new(0);
         let mut maximum = BoundaryDeviation::new(0);
         for edge in path {
@@ -2531,7 +2515,7 @@ impl ProjectionDeviationTable {
                 *nearest = (*nearest).min(*distance);
             }
         }
-        for nearest in reverse {
+        for &nearest in reverse.iter() {
             total = total.saturating_add(nearest);
             maximum = maximum.max(nearest);
         }
@@ -2616,6 +2600,105 @@ mod tests {
     };
 
     #[test]
+    fn candidate_prefix_walks_match_independent_paths_across_open_and_closed_components() {
+        let mut map = MicroHexMap::new();
+        for q in -5..=5 {
+            for r in -5..=5 {
+                map.insert(MicroHexTile::new(
+                    MicroHexCoord::new(q, r),
+                    TerrainClass::Plains,
+                    Elevation::new(0),
+                    true,
+                ))
+                .unwrap();
+            }
+        }
+        let mut state = GameState::new(map);
+        let cells = state
+            .map()
+            .iter()
+            .map(|tile| tile.coordinate())
+            .collect::<Vec<_>>();
+        for cell in cells {
+            let faction = if cell.q() < 0 && cell != MicroHexCoord::new(-3, 0) {
+                FactionId::SideA
+            } else {
+                FactionId::SideB
+            };
+            state
+                .set_control(cell, TerritorialControl::Controlled(faction))
+                .unwrap();
+        }
+        let graph = BoundaryGraph::new(state.territorial_boundary(FactionId::SideA)).unwrap();
+        let anchors = graph
+            .adjacency
+            .keys()
+            .copied()
+            .map(|endpoint| AnchorCandidate {
+                endpoint,
+                displacement: BoundaryEndpoint::ORIGIN.distance_squared(endpoint),
+            })
+            .collect::<Vec<_>>();
+        // Independent pair-by-pair traversal checks every direction and the
+        // two alternate paths around a pocket, plus disconnected endpoints.
+        let mut expected = BTreeSet::new();
+        for start in &anchors {
+            for end in &anchors {
+                if start.endpoint == end.endpoint {
+                    continue;
+                }
+                for &first in &graph.adjacency[&start.endpoint] {
+                    let mut endpoint = start.endpoint;
+                    let mut edge = first;
+                    let mut visited = BTreeSet::new();
+                    let mut path = Vec::new();
+                    while visited.insert(edge) {
+                        path.push(edge);
+                        let next = edge.other_endpoint(endpoint).unwrap();
+                        if next == end.endpoint {
+                            let directed =
+                                path.iter().map(|id| graph.edges[id]).collect::<Vec<_>>();
+                            expected.insert((
+                                start.endpoint,
+                                end.endpoint,
+                                path,
+                                directed,
+                                start.displacement.saturating_add(end.displacement),
+                            ));
+                            break;
+                        }
+                        let Some(next_edge) = graph.adjacency[&next]
+                            .iter()
+                            .copied()
+                            .find(|candidate| *candidate != edge)
+                        else {
+                            break;
+                        };
+                        endpoint = next;
+                        edge = next_edge;
+                    }
+                }
+            }
+        }
+        assert!(expected.len() > anchors.len());
+        let actual = graph.candidate_paths(&anchors, &anchors);
+        assert_eq!(actual.len(), expected.len());
+        let actual_set = actual
+            .into_iter()
+            .map(|path| {
+                (
+                    path.start_endpoint,
+                    path.end_endpoint,
+                    path.identities,
+                    path.edges,
+                    path.endpoint_displacement,
+                )
+            })
+            .collect::<BTreeSet<_>>();
+        assert_eq!(actual_set, expected);
+    }
+
+    #[test]
     fn projection_distance_table_matches_direct_scoring_for_all_local_subpaths() {
         let state = state();
         let edges = state
@@ -2631,18 +2714,21 @@ mod tests {
             for start in 0..edges.len() {
                 for end in start + 1..=edges.len() {
                     let path = &edges[start..end];
-                    assert_eq!(table.evaluate(path), projection_deviation(path, reference));
+                    assert_eq!(
+                        table.evaluate(path, &mut Vec::new()),
+                        projection_deviation(path, reference)
+                    );
                     let reversed = path.iter().rev().copied().collect::<Vec<_>>();
                     assert_eq!(
-                        table.evaluate(&reversed),
+                        table.evaluate(&reversed, &mut Vec::new()),
                         projection_deviation(&reversed, reference)
                     );
                 }
             }
-            assert_eq!(table.evaluate(&[]), None);
+            assert_eq!(table.evaluate(&[], &mut Vec::new()), None);
         }
         assert_eq!(
-            ProjectionDeviationTable::new(&candidates, &[]).evaluate(&edges),
+            ProjectionDeviationTable::new(&candidates, &[]).evaluate(&edges, &mut Vec::new()),
             None
         );
     }

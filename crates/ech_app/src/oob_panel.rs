@@ -2254,7 +2254,7 @@ fn tooltip(
             full_name.push_str("\n!P  Personnel below establishment");
         }
         if s.pending {
-            full_name.push_str("\nHandoff pending");
+            full_name.push_str("\nHandoff pending · current duties continue. Check Organise.");
         }
         if let Some(duty) = &s.duty {
             let formation_name = |id: Option<ech_sim::FormationId>| {
@@ -2298,7 +2298,7 @@ fn tooltip(
             ));
         }
         return Some(format!(
-            "{}\n{}   ·   {}\n{} effective battalions  ·  HQs excluded\nEngaged {}   Moving {}   Blocked {}   Routed {}   Defeated {}\nStationary {}   Protected {}\nReserves    {} uncommitted   {} committed\nOwners    {} direct   {} subordinate   {} other\nCtrl toggles  ·  Shift+click or Shift+Space selects range\nShift+Enter proposes transfer  ·  Double-click locates HQ",
+            "{}\n{}   ·   {}\n{} effective battalions  ·  HQs excluded\nEngaged {}   Moving {}   Blocked {}   Routed {}   Defeated {}\nStationary {}   Protected {}\nReserves    {} uncommitted   {} committed\nOwners    {} direct   {} subordinate   {} other\nClick for whole command · Double-click to locate HQ\nCtrl toggles · Shift+click or Shift+Space selects range\nShift+Enter proposes transfer · V reviews frontline release",
             full_name,
             s.condition(),
             if row.context {

@@ -181,20 +181,31 @@ fn begin_relocation(world: &mut World, side: FactionId, division: FormationId) {
     personnel_ui::inspect(world, division);
 }
 
-fn verify_request(world: &World, division: FormationId, status: HandoffStatus) {
+fn verify_request(world: &World, division: FormationId) {
     let state = game(world);
     let record = state.handoff_for(division).unwrap();
     assert_eq!(record.preview.action, HandoffAction::Independent);
     assert_eq!(record.preview.formations, [division]);
-    assert_eq!(record.status, status);
+    assert_eq!(record.status, HandoffStatus::Completed);
     assert!(world.resource::<crate::clock::ClockControl>().is_paused());
-    // Neither a request nor its cancellation releases the relocation or
-    // changes the current superior.
-    let parent = state
+
+    // Reporting changes preserve this command's own admitted march, including
+    // physical HQ, current routes and positions, across the normal save path.
+    let before = world.resource::<Run>().before.as_ref().unwrap();
+    let old_parent = before
         .oob()
-        .effective_parent(division, state.clock().elapsed())
-        .unwrap();
+        .effective_parent(division, before.clock().elapsed());
+    assert!(old_parent.is_some());
+    assert!(
+        state
+            .oob()
+            .effective_parent(division, state.clock().elapsed())
+            .is_none()
+    );
     let plan = state.formation_relocation(division).unwrap();
+    let previous = before.formation_relocation(division).unwrap();
+    assert_eq!(plan, previous);
+    assert_eq!(plan.status, ech_sim::RelocationStatus::Moving);
     let admitted_parent = plan
         .preview
         .membership
@@ -202,54 +213,41 @@ fn verify_request(world: &World, division: FormationId, status: HandoffStatus) {
         .find(|member| member.formation == division)
         .unwrap()
         .effective_parent;
-    assert_eq!(Some(parent.id()), admitted_parent);
-    assert_eq!(plan.status, ech_sim::RelocationStatus::Moving);
+    assert_eq!(old_parent.map(|f| f.id()), admitted_parent);
     let members = state.effective_operational_manoeuvre_battalion_ids(division);
     assert_eq!(members.len(), 9);
-    assert!(
-        members
-            .iter()
-            .all(|&unit| state.relocation_owner(unit) == Some(plan.id))
-    );
+    assert_eq!(record.preview.duties.relocation, members.len());
+    for member in &plan.preview.participants {
+        assert_eq!(state.relocation_owner(member.unit_id), Some(plan.id));
+        assert_eq!(
+            state.unit(member.unit_id).unwrap().position(),
+            before.unit(member.unit_id).unwrap().position()
+        );
+        assert_eq!(state.order(member.unit_id), before.order(member.unit_id));
+    }
+    state.validate_movement_order_index().unwrap();
+    state.validate_combat_indexes().unwrap();
 }
 
 fn pending(world: &mut World, step: u8, division: FormationId, side: FactionId) -> bool {
-    const SAVE: &str = "Pending handoff";
-    let waiting = HandoffStatus::Waiting(ech_sim::HandoffWait::Relocation);
+    const SAVE: &str = "Independent moving Division";
     match step {
-        65 => begin_relocation(world, side, division),
-        66 | 77 => {
+        65 => {
+            begin_relocation(world, side, division);
+            let before = game(world).clone();
+            world.resource_mut::<Run>().before = Some(before);
+        }
+        66 => {
             assert_selection(world, &[division]);
             click_label(world, "Organise");
         }
         67 => return review(world, "Unassign Command [U]", "31-relocating-division"),
-        68 => return confirm(world, "32-deferred-review"),
+        68 => return confirm(world, "32-compatible-march-review"),
         69 => {
-            verify_request(world, division, waiting);
+            verify_request(world, division);
             assert_selection(world, &[division]);
-            if world.resource::<Run>().waiting == 1 {
-                let hash = digest(world);
-                world.resource_mut::<Run>().digest = hash;
-                let entry =
-                    crate::hud_probe::rendered_button_geometry(world, "INDEPENDENT COMMANDS")
-                        .expect("independence target");
-                let point = world.get::<UiGlobalTransform>(entry).unwrap().translation;
-                assert_eq!(personnel_ui::organisation_at(world, point), Some(None));
-                click_at(world, point, MouseButton::Right, false);
-                return false;
-            }
-            assert_eq!(world.resource::<Run>().digest, digest(world));
             assert!(world.resource::<CommandQueue>().is_empty());
-            let reason = ech_sim::HandoffRejection::Pending.to_string();
-            assert!(
-                world
-                    .query::<(&Text, &InheritedVisibility)>()
-                    .iter(world)
-                    .any(|(text, visible)| visible.get() && text.contains(&reason)),
-                "missing visible blocker: {reason}"
-            );
-            eprintln!("Repeated handoff rejected without changing state: {reason}");
-            capture_frame(world, "33-pending");
+            capture_frame(world, "33-immediate-unassign-march-retained");
         }
         70 => {
             let hash = digest(world);
@@ -269,17 +267,20 @@ fn pending(world: &mut World, step: u8, division: FormationId, side: FactionId) 
         75 => save_load::probe_close_notice(world),
         76 => {
             assert_eq!(world.resource::<Run>().digest, digest(world));
-            verify_request(world, division, waiting);
+            verify_request(world, division);
             personnel_ui::inspect(world, division);
         }
-        78 => return control(world, "Cancel pending handoff", "34-reloaded-pending"),
-        79 => {
-            verify_request(world, division, HandoffStatus::Cancelled);
-            capture_frame(world, "35-cancelled-relocation-retained");
+        77 => {
+            assert_selection(world, &[division]);
+            click_label(world, "Organise");
+        }
+        78 => {
+            verify_request(world, division);
+            capture_frame(world, "34-reloaded-independent-march");
         }
         _ => finish(
             world,
-            "transfer, Battalion return, relocation setup via player command, pending save/reload and cancellation",
+            "transfer, Battalion return, compatible immediate unassign, retained march and save/reload",
         ),
     }
     true

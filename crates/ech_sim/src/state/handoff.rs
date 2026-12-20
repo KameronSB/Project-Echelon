@@ -174,6 +174,17 @@ impl GameState {
         // No release, graph write or allocator advance is observable before all
         // sector/participant checks and the resulting hierarchy have succeeded.
         let mut candidate = self.clone();
+        if matches!(p.action, Action::Join(_) | Action::ReportAndJoin { .. }) {
+            for &formation in &p.formations {
+                let units = candidate.review_frontline_marches(formation).map_err(|_| {
+                    Reject::Geometry(
+                        "Resolve the higher or protected march before joining this frontage."
+                            .into(),
+                    )
+                })?;
+                candidate.release_frontline_marches(units);
+            }
+        }
         if let Action::LeaveOwned(order_id) = p.action {
             let command = GameCommand::DeleteFrontLineOrder {
                 issuing_faction: p.faction,
@@ -238,6 +249,7 @@ impl GameState {
                 )
             })?;
             }
+            candidate.reconcile_handoff_relocations(&p.formations);
             if let Action::ReportAndJoin { source, .. } = p.action {
                 for &id in &p.formations {
                     if candidate.army_delegation(source).is_some() {

@@ -80,7 +80,7 @@ impl Group {
                     })
             })
             && (self.commands.len() < 2
-                || oob.canonicalise_formation_selection(&self.commands, sim.clock().elapsed())
+                || oob.canonicalise_operational_selection(&self.commands, sim.clock().elapsed())
                     == self.commands)
     }
 

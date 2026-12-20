@@ -20,6 +20,7 @@ fn fixture(scenario: Scenario, simulation: SimulationResource) -> App {
     .init_resource::<ScenarioBrowser>()
     .init_resource::<crate::overview::Overview>()
     .init_resource::<crate::camera::OperationalCameraSettings>()
+    .add_message::<bevy::input::keyboard::KeyboardInput>()
     .init_resource::<ButtonInput<KeyCode>>()
     .init_resource::<ButtonInput<MouseButton>>()
     .insert_resource(crate::oob_panel::BrowserFont(Handle::default()))
@@ -30,6 +31,21 @@ fn fixture(scenario: Scenario, simulation: SimulationResource) -> App {
         .init_session_resource::<crate::simulation::CommandQueue>();
     rebuild_ui(app.world_mut());
     app
+}
+
+fn actions(app: &mut App) -> Vec<Action> {
+    app.world_mut()
+        .query::<&Action>()
+        .iter(app.world())
+        .copied()
+        .collect()
+}
+
+fn has_text(app: &mut App, needle: &str) -> bool {
+    app.world_mut()
+        .query::<&Text>()
+        .iter(app.world())
+        .any(|text| text.0.contains(needle))
 }
 
 fn click(app: &mut App, action: Action) {
@@ -266,13 +282,6 @@ fn scenario_browser_back_and_replacement_cancel_preserve_selection_progress_and_
 fn scenario_browser_group_visibility_and_start_admission_use_cached_metadata() {
     let mut app = fixture(Scenario::Original, SimulationResource::provisional());
     click(&mut app, Action::Scenarios);
-    let actions = |app: &mut App| {
-        app.world_mut()
-            .query::<&Action>()
-            .iter(app.world())
-            .copied()
-            .collect::<Vec<_>>()
-    };
     let shown = actions(&mut app);
     let primary: Vec<_> = shown
         .iter()
@@ -289,12 +298,6 @@ fn scenario_browser_group_visibility_and_start_admission_use_cached_metadata() {
     assert!(shown.contains(&Action::ChooseOpponent(true)));
     assert!(shown.contains(&Action::ChooseOpponent(false)));
     assert!(!shown.contains(&Action::Load));
-    let has_text = |app: &mut App, needle: &str| {
-        app.world_mut()
-            .query::<&Text>()
-            .iter(app.world())
-            .any(|text| text.0.contains(needle))
-    };
     assert!(has_text(&mut app, "Recommended"));
     assert!(has_text(&mut app, "Manual sandbox  ·  Selected"));
     click(&mut app, Action::ChooseOpponent(true));
@@ -364,14 +367,26 @@ fn scenario_browser_group_visibility_and_start_admission_use_cached_metadata() {
 
 #[test]
 fn review_browser_uses_cli_starts_and_checks_free_play_before_replacement() {
-    use crate::scenario_catalogue::reviews::REVIEWS;
+    use crate::scenario_catalogue::reviews::{Category, REVIEWS};
     let mut app = fixture(Scenario::Original, SimulationResource::provisional());
     let before = app.world().resource::<SimulationResource>().state().clone();
     click(&mut app, Action::Scenarios);
     click(&mut app, Action::Group(ScenarioGroup::DeveloperLegacy));
     click(&mut app, Action::Group(ScenarioGroup::Review));
     let opening = Review::from_launch("milan", FactionId::SideA, false).unwrap();
-    assert_eq!(REVIEWS.len(), 52);
+    assert_eq!(REVIEWS.len(), 57);
+    assert!(actions(&mut app).contains(&Action::ReviewCategory(Category::CommandUx)));
+    assert!(!actions(&mut app).contains(&Action::SelectReview(opening)));
+    for category in Category::ALL {
+        if !app
+            .world()
+            .resource::<ScenarioBrowser>()
+            .reviews
+            .expanded(category)
+        {
+            click(&mut app, Action::ReviewCategory(category));
+        }
+    }
     for key in [
         "march",
         "march-terrain",
@@ -424,7 +439,7 @@ fn review_browser_uses_cli_starts_and_checks_free_play_before_replacement() {
             app.world_mut()
                 .query::<&Action>()
                 .iter(app.world())
-                .any(|a| *a == Action::Review(review))
+                .any(|a| *a == Action::SelectReview(review))
         );
     }
     let set_available = |app: &mut App, availability| {
@@ -438,6 +453,8 @@ fn review_browser_uses_cli_starts_and_checks_free_play_before_replacement() {
         rebuild_ui(app.world_mut());
     };
     set_available(&mut app, Err("missing V3".into()));
+    click(&mut app, Action::SelectReview(opening));
+    assert!(has_text(&mut app, "Key milan"));
     click(&mut app, Action::Review(opening));
     assert_eq!(app.world().resource::<Session>().phase, Phase::Browsing);
     set_available(&mut app, Ok(()));
@@ -470,6 +487,16 @@ fn gameplay_review_pauses_every_opening_and_does_not_leak_into_free_play() {
         click(&mut app, Action::Scenarios);
         click(&mut app, Action::Group(ScenarioGroup::DeveloperLegacy));
         click(&mut app, Action::Group(ScenarioGroup::Review));
+        let category = review.guide().category;
+        if !app
+            .world()
+            .resource::<ScenarioBrowser>()
+            .reviews
+            .expanded(category)
+        {
+            click(&mut app, Action::ReviewCategory(category));
+        }
+        click(&mut app, Action::SelectReview(review));
         click(&mut app, Action::Review(review));
         click(&mut app, Action::Discard);
         for _ in 0..3 {
@@ -477,6 +504,7 @@ fn gameplay_review_pauses_every_opening_and_does_not_leak_into_free_play() {
         }
         let world = app.world();
         assert_eq!(active_scenario(world), Some(Scenario::ItalyFreePlay));
+        assert_eq!(world.resource::<ActiveReview>().0, Some(review));
         assert!(world.resource::<crate::clock::ClockControl>().is_paused());
         let sim = world.resource::<SimulationResource>();
         assert_eq!(
@@ -536,10 +564,17 @@ fn gameplay_review_pauses_every_opening_and_does_not_leak_into_free_play() {
                     Opening::DirectRegiment => 112,
                     Opening::OrganicRegiment => 111,
                     Opening::ArmyAllocation | Opening::ChangeCorps | Opening::JoinSector => 140,
-                    Opening::ArmyMarch => {
+                    Opening::ArmyMarch | Opening::IdleArmy => {
                         assert_eq!(
                             sim.state().oob().formation(owner).unwrap().kind(),
                             ech_sim::FormationKind::Army
+                        );
+                        owner.value()
+                    }
+                    Opening::HoldFront => {
+                        assert_eq!(
+                            sim.state().oob().formation(owner).unwrap().kind(),
+                            ech_sim::FormationKind::ArmyCorps
                         );
                         owner.value()
                     }
@@ -552,10 +587,22 @@ fn gameplay_review_pauses_every_opening_and_does_not_leak_into_free_play() {
                         ech_sim::HandoffStatus::Waiting(_)
                     ));
                 }
-                assert_eq!(
-                    world.resource::<crate::relocation::RelocationUi>().drafting,
-                    march.draft().is_some()
-                );
+                let drafting = world.resource::<crate::relocation::RelocationUi>().drafting;
+                if matches!(
+                    march,
+                    Opening::HoldFront
+                        | Opening::ActiveTransfer
+                        | Opening::HeldTransfer
+                        | Opening::IdleArmy
+                        | Opening::MultiRoot
+                ) {
+                    assert!(
+                        !drafting,
+                        "new corrective reproduction opens ready for ordinary player input"
+                    );
+                } else {
+                    assert_eq!(drafting, march.draft().is_some());
+                }
             } else {
                 assert!(
                     sim.state()
@@ -1157,4 +1204,94 @@ fn scenario_browser_failed_replacement_and_restart_preserve_cached_save_identity
             &before
         );
     }
+}
+
+#[test]
+fn review_browser_search_is_bounded_and_leaves_authority_unchanged() {
+    use crate::scenario_catalogue::reviews::{Category, REVIEWS};
+    use bevy::input::{
+        ButtonState,
+        keyboard::{Key, KeyboardInput},
+    };
+    let mut app = fixture(Scenario::Original, SimulationResource::provisional());
+    let before = app.world().resource::<SimulationResource>().state().clone();
+    app.add_systems(Update, review_search_input);
+    click(&mut app, Action::Scenarios);
+    click(&mut app, Action::Group(ScenarioGroup::DeveloperLegacy));
+    click(&mut app, Action::Group(ScenarioGroup::Review));
+    let count = actions(&mut app)
+        .iter()
+        .filter(|action| matches!(action, Action::SelectReview(_)))
+        .count();
+    assert!(count > 0 && count < REVIEWS.len());
+    click(&mut app, Action::ReviewSearch);
+    let window = app.world_mut().spawn_empty().id();
+    app.world_mut().write_message(KeyboardInput {
+        key_code: KeyCode::KeyM,
+        logical_key: Key::Character("UX-MULTI".into()),
+        state: ButtonState::Pressed,
+        text: Some("UX-MULTI".into()),
+        repeat: false,
+        window,
+    });
+    app.update();
+    assert!(app.world().resource::<Session>().dirty);
+    rebuild_ui(app.world_mut());
+    assert_eq!(
+        app.world().resource::<ScenarioBrowser>().reviews.query,
+        "UX-MULTI"
+    );
+    let review = Review::from_launch("ux-multi", FactionId::SideA, false).unwrap();
+    assert_eq!(
+        actions(&mut app)
+            .into_iter()
+            .filter_map(|action| if let Action::SelectReview(value) = action {
+                Some(value)
+            } else {
+                None
+            })
+            .collect::<Vec<_>>(),
+        vec![review]
+    );
+    assert!(actions(&mut app).contains(&Action::ReviewCategory(Category::CommandUx)));
+    // An unchanged frame does not rebuild the menu or re-filter the catalogue.
+    let menu = app
+        .world_mut()
+        .query_filtered::<Entity, With<MenuRoot>>()
+        .single(app.world())
+        .unwrap();
+    app.update();
+    transition(app.world_mut());
+    assert!(app.world().get_entity(menu).is_ok());
+    click(&mut app, Action::SelectReview(review));
+    assert!(has_text(&mut app, "Ctrl-double-click"));
+    click(&mut app, Action::ClearReviewSearch);
+    click(&mut app, Action::Back);
+    assert_eq!(
+        app.world().resource::<SimulationResource>().state(),
+        &before
+    );
+}
+
+#[test]
+fn review_next_navigation_uses_replacement_confirmation() {
+    let mut app = fixture(Scenario::ItalyFreePlay, SimulationResource::provisional());
+    let current = Review::from_launch("ux-hold-front", FactionId::SideA, false).unwrap();
+    let next = current.next().unwrap();
+    app.world_mut().insert_resource(ActiveReview(Some(current)));
+    rebuild_ui(app.world_mut());
+    let before = app.world().resource::<SimulationResource>().state().clone();
+    click(&mut app, Action::NextReview(next));
+    assert_eq!(
+        app.world().resource::<Session>().phase,
+        Phase::Replace(Scenario::ItalyFreePlay)
+    );
+    assert_eq!(app.world().resource::<ScenarioBrowser>().review, Some(next));
+    click(&mut app, Action::Cancel);
+    click(&mut app, Action::Back);
+    assert_eq!(app.world().resource::<ActiveReview>().0, Some(current));
+    assert_eq!(
+        app.world().resource::<SimulationResource>().state(),
+        &before
+    );
 }

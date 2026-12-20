@@ -5,7 +5,7 @@ use super::*;
 use crate::toolbar::ToolbarAction;
 use ech_sim::{
     BattleGroupAction, BattleGroupRequest, GameState, HandoffAction, HandoffDuties, HandoffResult,
-    HandoffStatus,
+    HandoffStatus, HandoffWait, RelocationPlanId,
 };
 
 mod briefing;
@@ -96,13 +96,90 @@ fn status(state: &GameState, id: FormationId) -> Option<String> {
     );
     Some(match &record.status {
         HandoffStatus::Waiting(reason) => format!(
-            "Pending · {action}\n{reason} Review expires at tick {}.",
+            "Pending · {action}\n{} Review expires at tick {}.",
+            wait_guidance(*reason),
             record.deadline.value()
         ),
         HandoffStatus::Completed => format!("Last handoff completed · {action}"),
         HandoffStatus::Cancelled => format!("Last handoff cancelled · {action}"),
         HandoffStatus::Rejected(reason) => format!("Rejected · {action}\n{reason}"),
     })
+}
+
+pub(super) fn wait_guidance(reason: HandoffWait) -> &'static str {
+    match reason {
+        HandoffWait::Relocation => {
+            "A higher or protected march blocks this handoff. Choose Review blocking march, then Cancel move in Relocate."
+        }
+        HandoffWait::Combat => {
+            "The handoff waits for combat to end. Existing engagements continue."
+        }
+        HandoffWait::Coverage => {
+            "The handoff waits for replacement coverage. Move friendly replacements to the affected frontline."
+        }
+    }
+}
+
+/// Read the selected effective branch, including physical command posts.
+pub(super) fn march_leases(
+    state: &GameState,
+    ids: &[FormationId],
+) -> Vec<(UnitId, RelocationPlanId)> {
+    let mut leases = std::collections::BTreeMap::new();
+    let mut pending = ids.to_vec();
+    let now = state.clock().elapsed();
+    while let Some(id) = pending.pop() {
+        let Some(record) = state.oob().formation(id).filter(|f| f.is_active()) else {
+            continue;
+        };
+        for unit in record.unit().into_iter().chain(record.hq_unit()) {
+            if let Some(plan) = state.relocation_owner(unit) {
+                leases.insert(unit, plan);
+            }
+        }
+        pending.extend(
+            state
+                .oob()
+                .effective_children(id, now)
+                .iter()
+                .map(|f| f.id()),
+        );
+    }
+    leases.into_iter().collect()
+}
+
+/// Re-affirm a retained Corps line when an assigned subordinate has an
+/// authorised march or assembly hold.
+pub(crate) fn resume_frontline_source(
+    state: &GameState,
+    id: FormationId,
+) -> Option<ech_sim::FrontLineOrderId> {
+    let source = state.operation_source_for(id)?;
+    let line = state.front_line_order(source)?;
+    (line.participating_formations().contains(&id)
+        && state.frontline_march_release(id) != (0, 0)
+        && state
+            .preview_front_line_join(line.owning_faction(), source, id)
+            .is_ok())
+    .then_some(source)
+}
+
+pub(super) fn blocking_march(state: &GameState, ids: &[FormationId]) -> Option<RelocationPlanId> {
+    // Prefer an ancestor-owned lease. A subordinate cannot release that
+    // responsibility through its own frontage assignment.
+    let now = state.clock().elapsed();
+    march_leases(state, ids)
+        .into_iter()
+        .map(|(_, plan)| plan)
+        .filter_map(|id| state.relocation_plan(id))
+        .min_by_key(|plan| {
+            let owner = plan.preview.request.formation;
+            let higher = ids
+                .iter()
+                .any(|id| state.oob().is_effective_ancestor_of(owner, *id, now));
+            (!higher, owner, plan.id)
+        })
+        .map(|plan| plan.id)
 }
 
 fn counts(d: HandoffDuties) -> String {
@@ -163,6 +240,8 @@ pub(super) enum Duty {
     Commit,
     ReleaseLoan,
     CancelPending,
+    ResumeFrontage,
+    ReviewMarch,
 }
 
 pub(super) fn setup(main: &mut ChildSpawnerCommands, theme: &OperationalUiTheme) {
@@ -177,6 +256,8 @@ pub(super) fn setup(main: &mut ChildSpawnerCommands, theme: &OperationalUiTheme)
         (Commit, "Commit reserve"),
         (ReleaseLoan, "Release temporary attachment"),
         (CancelPending, "Cancel pending handoff"),
+        (ResumeFrontage, "Resume frontage"),
+        (ReviewMarch, "Review blocking march"),
     ]
     .map(|(action, title)| (Action::Manage(manager::Control::Duty(action)), title));
     controls(main, theme, &actions);
@@ -230,12 +311,25 @@ pub(super) fn options(sim: &SimulationResource, ui: &PersonnelUi) -> Options {
             .all(|&other| pending(state, other) == pending(state, id))
         {
             result.buttons.push(CancelPending);
+            if state.handoff_for(id).is_some_and(|record| {
+                record.status == HandoffStatus::Waiting(HandoffWait::Relocation)
+                    && blocking_march(state, &record.preview.formations).is_some()
+            }) {
+                result.buttons.push(ReviewMarch);
+            }
         } else {
             result
                 .detail
                 .push_str("\nSelect the pending command alone to cancel.");
         }
         return result;
+    }
+    // This includes Army and Corps owners of an existing line.
+    if let [id] = ids.as_slice()
+        && state.front_line_order_for_formation(*id).is_some()
+        && blocking_march(state, &ids).is_some()
+    {
+        result.buttons.push(ReviewMarch);
     }
     let Some(kind) = ids
         .first()
@@ -266,6 +360,9 @@ pub(super) fn options(sim: &SimulationResource, ui: &PersonnelUi) -> Options {
         result.lock_transfer = true;
         if let [id] = ids.as_slice() {
             result.detail = operation_brief(state, *id);
+            if result.buttons.contains(&ReviewMarch) {
+                result.detail.push_str("\nReview blocking march opens the retained march. Cancel move there to release its hold and resume frontline deployment.");
+            }
         }
         return result;
     }
@@ -292,6 +389,9 @@ pub(super) fn options(sim: &SimulationResource, ui: &PersonnelUi) -> Options {
         source,
         operation_brief(state, id)
     );
+    if result.buttons.contains(&ReviewMarch) {
+        result.detail.push_str("\nReview blocking march opens the retained march. Cancel move there to release its hold and resume frontline deployment.");
+    }
     if result.physical {
         if let Some((group, _)) = loan(state, id) {
             result
@@ -305,6 +405,19 @@ pub(super) fn options(sim: &SimulationResource, ui: &PersonnelUi) -> Options {
     }
     if let Some(source) = state.operation_source_for(id) {
         let mut available = false;
+        if resume_frontline_source(state, id) == Some(source) {
+            result.buttons.push(ResumeFrontage);
+            result.detail.push_str("\nA retained march is holding members away from their assigned frontage. Resume frontage reviews the release and deploys eligible members.");
+            available = true;
+        } else if state
+            .front_line_order(source)
+            .is_some_and(|line| line.participating_formations().contains(&id))
+            && blocking_march(state, &[id]).is_some()
+            && !result.buttons.contains(&ReviewMarch)
+        {
+            result.buttons.push(ReviewMarch);
+            result.detail.push_str("\nA protected march holds members. Review its owner and use Cancel move to release it.");
+        }
         for (join, button) in [(true, Join), (false, Withdraw)] {
             if state.can_amend_operation(id, join) {
                 result.buttons.push(button);
@@ -469,6 +582,17 @@ pub(super) fn prepare(
                 HandoffAction::Withdraw(source)
             }
         }
+        ResumeFrontage => {
+            if ids != [id] {
+                return Err("Select one assigned formation to resume frontage.".into());
+            }
+            let source = resume_frontline_source(state, id)
+                .ok_or("The retained march or frontline changed. Review the command again.")?;
+            return state
+                .preview_front_line_join(record.faction(), source, id)
+                .map_err(|reason| crate::frontline::rejection_hint(reason).to_owned());
+        }
+        ReviewMarch => return Err("Open the blocking march to review its current orders.".into()),
         CancelPending => {
             let key = pending(state, id).ok_or("This handoff is no longer pending.")?;
             if ids.iter().any(|&id| pending(state, id) != Some(key)) {
@@ -525,9 +649,35 @@ pub(super) fn handle(world: &mut World, duty: Duty) {
     let ids = sources(world);
     let sim = world.resource::<SimulationResource>();
     let ui = world.resource::<PersonnelUi>();
-    let proposal = if ids.iter().copied().eq(ui.marked.iter().copied())
-        && options(sim, ui).buttons.contains(&duty)
-    {
+    let available = ids.iter().copied().eq(ui.marked.iter().copied())
+        && options(sim, ui).buttons.contains(&duty);
+    if duty == Duty::ReviewMarch {
+        let plan = available
+            .then(|| {
+                let state = sim.state();
+                let pending = ids
+                    .first()
+                    .and_then(|&id| state.handoff_for(id))
+                    .filter(|record| {
+                        record.status == HandoffStatus::Waiting(HandoffWait::Relocation)
+                    });
+                blocking_march(
+                    state,
+                    pending.map_or(ids.as_slice(), |record| {
+                        record.preview.formations.as_slice()
+                    }),
+                )
+            })
+            .flatten();
+        if plan.is_some_and(|plan| crate::relocation::open_existing_march(world, plan)) {
+            return;
+        }
+        world.resource_mut::<PersonnelUi>().feedback =
+            "The blocking march changed. Review the current command again.".into();
+        world.resource_mut::<PersonnelUi>().displayed = None;
+        return;
+    }
+    let proposal = if available {
         prepare(sim, &ids, duty).and_then(|cmd| {
             sim.permits_command(&cmd)
                 .then_some(cmd)
@@ -537,9 +687,11 @@ pub(super) fn handle(world: &mut World, duty: Duty) {
         Err("Selection or duties changed. Review the command again.".into())
     };
     match proposal {
-        Ok(cmd @ (GameCommand::Reorganise { .. } | GameCommand::ApplyBattleGroup { .. })) => {
-            review_command(world, cmd)
-        }
+        Ok(
+            cmd @ (GameCommand::Reorganise { .. }
+            | GameCommand::ApplyBattleGroup { .. }
+            | GameCommand::SetFrontLineParticipation { .. }),
+        ) => review_command(world, cmd),
         Ok(cmd) => queued(world, cmd),
         Err(reason) => world.resource_mut::<PersonnelUi>().feedback = reason,
     }

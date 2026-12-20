@@ -1618,9 +1618,15 @@ fn direct_order_subject(
         },
         ActiveMapTool::Move => format!("Right-click to move | {} addressed", selected.len()),
         _ if hqs == selected.len() => {
-            format!("Right-click to move | {} HQ addressed", selected.len())
+            format!(
+                "Right-click move; Shift-right queue | {} HQ addressed",
+                selected.len()
+            )
         }
-        _ => format!("Right-click to advance | {} addressed", selected.len()),
+        _ => format!(
+            "Right-click advance; Shift-right queue | {} addressed",
+            selected.len()
+        ),
     };
     let halting = selected
         .iter()
@@ -2017,15 +2023,15 @@ fn update_toolbar_nodes(
                     let owner = front_line.draft_owner().and_then(|id| simulation.state().oob().formation(id))
                         .map_or("Formation", |record| record.technical_label());
                     let verb = if front_line.is_editing() { "Edit" } else { "Draft" };
-                    format!("{verb} · {owner}  |  {}", front_line.draft_hint())
+                    format!("{verb} · {owner}  |  {}", draft_guidance(&front_line, simulation.state()))
                 }
                 ToolbarContext::FrontLineSelection => selected_front_line_order.map_or_else(String::new, |order| {
                     let owner = command_name(order.commanding_formation());
                     if !simulation.can_command_faction(order.owning_faction()) { return "Observed frontline | outside your command".into(); }
                     if let Some(delegation) = simulation.state().army_delegation(order.id()) {
-                        format!("Army frontline | {owner}\n{participant_count} Bn deployed by {} Corps", delegation.children.len())
+                        format!("Army frontline | {owner}\n{participant_count} Bn assigned via {} Corps", delegation.children.len())
                     } else {
-                        format!("Frontline | {owner}\n{participant_count} deployed battalions")
+                        format!("Frontline | {owner}\n{participant_count} assigned battalions")
                     }
                 }),
                 ToolbarContext::OffensivePlan => {
@@ -2052,7 +2058,21 @@ fn update_toolbar_nodes(
                 ToolbarContext::CombatSelection => "Battle presentation controls".into(),
                 ToolbarContext::Hidden | ToolbarContext::FrontLineObjective => String::new(),
                 ToolbarContext::UnitSelection => direct_order_subject(&simulation, &units, map_tool),
-                ToolbarContext::FormationSelection if grouping => format!("Organise | {} formations · {} effective Bn · {} physical units selected", formations.iter().len(), effective_battalions.unwrap_or(0), units.units().len()),
+                ToolbarContext::FormationSelection if grouping => {
+                    let eligible = units.units().is_empty()
+                        && map_tool == ActiveMapTool::None
+                        && formations.iter().all(|id| {
+                            simulation.state().oob().formation(id).is_some_and(|record| {
+                                simulation.can_command_faction(record.faction())
+                                    && crate::relocation::begin_unavailable(Some(record), simulation.state()).is_none()
+                            })
+                        });
+                    if eligible {
+                        format!("{} commands · {} Bn | Right-click to assemble · Ctrl-right assign", formations.iter().len(), effective_battalions.unwrap_or(0))
+                    } else {
+                        format!("Organise | {} formations · {} effective Bn · {} physical units selected", formations.iter().len(), effective_battalions.unwrap_or(0), units.units().len())
+                    }
+                },
                 ToolbarContext::FormationSelection => formations.selected().and_then(|id| simulation.state().oob().formation(id)).map_or_else(String::new, |record| {
                     if !simulation.can_command_faction(record.faction()) { return "Observed formation | outside your command".into(); }
                     let id = record.id();
@@ -2063,6 +2083,12 @@ fn update_toolbar_nodes(
                         // Mixed hierarchy sources and battle-member selection are
                         // explicit exceptions. Map commands address those IDs.
                         text.push_str(&format!("\nDirect map orders: {} selected physical units", units.units().len()));
+                    } else if map_tool == ActiveMapTool::None {
+                        if let Some(reason) = crate::relocation::begin_unavailable(Some(record), simulation.state()) {
+                            text.push_str(&format!(" | {reason}"));
+                        } else {
+                            text.push_str(" | Right-click: march / advance");
+                        }
                     }
                     text
                 }),
@@ -2084,7 +2110,7 @@ fn update_toolbar_nodes(
             ToolbarContext::OffensivePlan => "OFFENSIVE / ENEMY HANDLING",
             ToolbarContext::FrontLineObjective => "FRONTLINE OBJECTIVE",
             ToolbarContext::FrontLineDrawing | ToolbarContext::FrontLineEditing => {
-                text.set_if_neq(Text::new(front_line.draft_hint()));
+                text.set_if_neq(Text::new(draft_guidance(&front_line, simulation.state())));
                 return;
             }
             ToolbarContext::CombatSelection => "COMBAT PRESENTATION",
@@ -2223,6 +2249,23 @@ fn update_toolbar_nodes(
             **text = output;
         }
     }
+}
+
+/// The ordinary draft confirmation is also the player's chance to keep a
+/// previous march. Editing a retained line does not release movement.
+fn draft_guidance(tool: &FrontLineToolState, state: &ech_sim::GameState) -> String {
+    if tool.proposal_ready()
+        && !tool.is_editing()
+        && let Some(owner) = tool.draft_owner()
+    {
+        let (held, moving) = state.frontline_march_release(owner);
+        if held + moving > 0 {
+            return format!(
+                "Confirm to deploy · replaces {held} holds, {moving} moving · Esc keeps orders"
+            );
+        }
+    }
+    tool.draft_hint()
 }
 
 /// Run the ordinary toolbar handler for an opt-in rendered acceptance probe.

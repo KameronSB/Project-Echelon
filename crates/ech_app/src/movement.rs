@@ -665,6 +665,13 @@ enum RouteGroup {
     Formation(FormationId),
 }
 
+impl RouteGroup {
+    /// Keep a stopped column visible alongside the group's representative route.
+    fn representative(self, status: OrderStatus) -> (Self, bool) {
+        (self, status == OrderStatus::Blocked)
+    }
+}
+
 fn route_groups(
     state: &GameState,
     selections: &[FormationId],
@@ -849,7 +856,9 @@ fn update_route_arrows(
             id,
         );
         let candidate = (rank, (id, plan.revision(), unit.position(), plan.status()));
-        let entry = representatives.entry(group).or_insert(candidate);
+        let entry = representatives
+            .entry(group.representative(plan.status()))
+            .or_insert(candidate);
         if candidate.0 < entry.0 {
             *entry = candidate;
         }
@@ -936,8 +945,14 @@ fn update_route_arrows(
         RepresentationLevel::Macro => config.ribbon_width * 1.6,
     };
     context_config.arrowhead_size *= 0.85;
+    context_config.waypoint_marker_size *= match level {
+        RepresentationLevel::Tactical => 1.,
+        RepresentationLevel::Formations => 1.4,
+        RepresentationLevel::Macro => 2.,
+    };
     let mut paths = BTreeSet::new();
     let mut arrowheads = BTreeSet::new();
+    let mut obstructions = BTreeSet::new();
     if let Some(plan) = selected.and_then(|id| state.order(id)) {
         paths.insert(plan.remaining_path());
         arrowheads.extend(plan.remaining_path().last().copied());
@@ -983,17 +998,19 @@ fn update_route_arrows(
                 );
             }
             if let Some(blocked) = display.blocked_endpoint {
+                obstructions.insert(blocked);
                 append_blocked_marker(state, blocked, &config, &mut selected_blocked);
             }
             continue;
         }
 
         let path = plan.remaining_path();
-        if path.len() < 2 {
+        if status == OrderStatus::Blocked || path.len() < 2 {
             if status == OrderStatus::Blocked
                 && let Some(destination) = plan.destination()
+                && obstructions.insert(destination)
             {
-                append_blocked_marker(state, destination, &config, &mut local_blocked);
+                append_blocked_marker(state, destination, &context_config, &mut local_blocked);
             }
             continue;
         }
@@ -2476,6 +2493,20 @@ mod tests {
         assert!(
             far.values()
                 .all(|group| *group == super::RouteGroup::Formation(division))
+        );
+        let grouped = far
+            .values()
+            .flat_map(|group| {
+                [
+                    group.representative(super::OrderStatus::Moving),
+                    group.representative(super::OrderStatus::Blocked),
+                ]
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            grouped.len(),
+            2,
+            "one route and one obstruction for this Division"
         );
         let explicit = super::route_groups(
             state,

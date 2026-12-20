@@ -280,7 +280,18 @@ impl GameState {
         let owned = self.relocation_owner(unit_id);
         let replaceable = owned
             .and_then(|id| self.relocation_plan(id))
-            .is_some_and(|plan| plan.preview.request.formation == formation);
+            .is_some_and(|plan| {
+                let prior = plan.preview.request;
+                prior.formation == formation
+                    || (player
+                        && prior.issuing_faction == faction
+                        && self.oob.is_effective_ancestor_of(
+                            formation,
+                            prior.formation,
+                            self.clock.elapsed(),
+                        )
+                        && self.relocation_member_remains_authorised(plan, unit_id))
+            });
         if owned.is_some() && !replaceable {
             return Some(Reason::ExistingRelocation);
         }

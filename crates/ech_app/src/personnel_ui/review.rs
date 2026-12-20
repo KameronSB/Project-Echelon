@@ -9,6 +9,8 @@ pub(super) struct Review {
     owner: Option<CountryId>,
     membership: u64,
     creation: Option<CommandCreationPreview>,
+    frontage_leases: Vec<(UnitId, ech_sim::RelocationPlanId)>,
+    frontage_revision: Option<(u64, u64)>,
     pub(super) description: Briefing,
 }
 
@@ -31,6 +33,8 @@ impl Review {
         if self.command != old.command
             || self.owner != old.owner
             || self.membership != old.membership
+            || self.frontage_leases != old.frontage_leases
+            || self.frontage_revision != old.frontage_revision
         {
             return false;
         }
@@ -155,6 +159,8 @@ fn propose(sim: &SimulationResource, command: GameCommand) -> Result<Review, Str
     let owner = sim.strategic_country();
     let membership = state.operational_membership_revision();
     let mut creation = None;
+    let mut frontage_leases = Vec::new();
+    let mut frontage_revision = None;
     let description = match &command {
         GameCommand::CreateCorps {
             subordinate_formations,
@@ -181,6 +187,36 @@ fn propose(sim: &SimulationResource, command: GameCommand) -> Result<Review, Str
             preview,
             approved_handoffs,
         } if approved_handoffs.is_empty() => handoff::loan_text(state, preview)?,
+        GameCommand::SetFrontLineParticipation {
+            issuing_faction,
+            order_id,
+            formation,
+            participating: true,
+        } => {
+            if handoff::resume_frontline_source(state, *formation) != Some(*order_id)
+                || state
+                    .preview_front_line_join(*issuing_faction, *order_id, *formation)
+                    .as_ref()
+                    != Ok(&command)
+            {
+                return Err(
+                    "The assigned frontage or march changed. Review the command again.".into(),
+                );
+            }
+            frontage_leases = handoff::march_leases(state, &[*formation]);
+            let (holding, active) = state.frontline_march_release(*formation);
+            let line = state
+                .front_line_order(*order_id)
+                .ok_or("The frontage ended.")?;
+            frontage_revision = Some((line.revision(), line.participation_revision()));
+            Briefing {
+                title: "Resume assigned frontage".into(),
+                scope: format!("{} · {} holding · {} travelling", name(state, *formation), holding, active),
+                lines: vec![format!("Deploy under {}", name(state, line.commanding_formation()))],
+                staffing: format!("{} march members in this review", holding + active),
+                impact: "Release the reviewed routine marches and assembly holds so eligible members can deploy. Combat and protected individual orders remain governed by their current requirements.".into(),
+            }
+        }
         GameCommand::TransferFormations {
             formations,
             parent,
@@ -250,6 +286,8 @@ fn propose(sim: &SimulationResource, command: GameCommand) -> Result<Review, Str
         owner,
         membership,
         creation,
+        frontage_leases,
+        frontage_revision,
         description,
     })
 }
@@ -295,6 +333,9 @@ pub(crate) fn confirm_review(world: &mut World) {
             *formations == handoff::sources(world)
         }
         GameCommand::Reorganise { preview, .. } => preview.formations == handoff::sources(world),
+        GameCommand::SetFrontLineParticipation { formation, .. } => {
+            handoff::sources(world) == [*formation]
+        }
         GameCommand::ApplyBattleGroup { preview, .. } => matches!(
             &preview.request.action,
             ech_sim::BattleGroupAction::Update{remove_units,..}

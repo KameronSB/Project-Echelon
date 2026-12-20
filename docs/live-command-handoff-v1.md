@@ -4,6 +4,13 @@ Start **Northern Italy — Free Play** in a checkout with the [V3 package](north
 
 ## Command and duty
 
+The [V1.1 smoke guide](command-ux-v11.md) covers current movement behaviour.
+A reviewed reporting change or **U** can retain the command's own march,
+including a completed assembly hold. Assigning a frontline can replace those
+orders. If a higher command owns a protected march, choose **Organise →
+Review blocking march** to inspect its members before deciding whether to
+cancel that order. **Cancel pending handoff** leaves the march in place.
+
 Open **Organise** from the shelf or Order of Battle. Select a formation or an individual physical Battalion. **Command** counts current effective manoeuvre Battalions. **Frontage**, **Offence** and **Defence** count the actual assigned units or retained participants, including a paused attack. The same Battalion may have several duties. Do not add these numbers together.
 
 | Intent | Control and result |
@@ -37,7 +44,7 @@ Review the names, affected Battalions, immediate or deferred status and retained
 2. **B and E** Remove the 3rd Division. Check its reporting line and the Army objective, then rejoin. Transfer directly to the other Corps. Compare its position, stocks, personnel and owner with the pre-transfer state. The other Corps gains nine members without automatically admitting nine attackers.
 3. **C** In a fresh session form two Armies. Detach an automatically created Corps from one. Check its HQ and command subtree, give it an independent order and finish that duty. Assign it to the other Army, then return it to its organic Army.
 4. **D** Pick a Battalion outside the active roster, attach it to a Corps, detach it and return it to its Regiment. Check that only one physical counter and the original personnel remain. Repeat with a temporary loan and release it from the host.
-5. **F and H** Reposition an idle Division. Before arrival, request a transfer or detachment. Verify that the request waits and the superior and movement stay unchanged. Save and reload. Cancel the request, then reload again, release relocation and advance four ticks. Check completion. Repeat with combat or a sole holder. Check that engagements and critical coverage are protected.
+5. **F and H** Reposition an idle Division. Before arrival, request a transfer or detachment. Verify that reporting changes immediately and the Division's own movement continues. Save and reload. For a protected shared march, open `march-pending`, cancel the request and check that the superior and march stay unchanged. Reopen it, review and cancel the superior's move and advance four ticks. Check the renewed decision. Repeat with combat or a sole holder. Check that engagements and critical coverage are protected.
 6. **G** With an Army on a resolved defensive front, attach another Corps. Check that joining the Army gives it no sector. Use **Join operation**, inspect the shared boundaries and then remove the Corps. Verify coverage and the original authored master front. Try a short line and check that rejection leaves the old sectors intact.
 7. **Drawing** Start, turn and release offensive, offensive edit and fallback strokes over occupied tiles at close, formation and macro zoom. The line should follow terrain under the cursor without selecting counters or opening stack trays. Check that HUD controls still block map input and Escape cancels the draft. Exit the tool and verify normal counter selection.
 

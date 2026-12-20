@@ -1,0 +1,178 @@
+# pre2/corps
+
+Project Echelon Card(FormationId(110), false) t0 selected=[FormationId(110)]
+Project Echelon Card(FormationId(130), true) t0 selected=[FormationId(110), FormationId(130)]
+Project Echelon CheckPair t0 selected=[FormationId(110), FormationId(130)]
+Project Echelon Root(ArmyCorps) t0 selected=[FormationId(20049)]
+Project Echelon Move(MicroHexCoord { q: -7, r: 6 }) t0 selected=[FormationId(20049)]
+Project Echelon CheckMarch(1) t0 selected=[FormationId(20049)]
+Project Echelon Arrive t144 selected=[FormationId(20049)]
+Project Echelon Commit t191 selected=[FormationId(20049)]
+front never physically deployed
+
+# pre2/multi
+
+Project Echelon Hq(FormationId(110), false) t0 selected=[FormationId(110)]
+Project Echelon Hq(FormationId(130), true) t0 selected=[FormationId(110)]
+Project Echelon CheckPair t0 selected=[FormationId(110)]
+assertion `left == right` failed
+left: [FormationId(110)]
+right: [FormationId(110), FormationId(130)]
+
+# q-native/stable-ux-active-transfer
+
+Project Echelon VerifyTransfer t12 selected=[FormationId(110)]
+Project Echelon Arrive t134 selected=[FormationId(110)]
+Project Echelon Finish t178 selected=[FormationId(110)]
+Project Echelon stability route PASS
+
+# q-native/stable-ux-hold-front
+
+Project Echelon Commit t600 selected=[FormationId(20049)]
+Physical frontage held=8 assigned=18 First Division moved=8 live marches=0
+Project Echelon WaitFront(18) t719 selected=[FormationId(20049)]
+Project Echelon Finish t719 selected=[FormationId(20049)]
+Project Echelon stability route PASS
+
+# q-native/stable-ux-multi
+
+HQ release Hq(FormationId(130), true) 4.6660 s at Some(Vec2(960.00024, 467.21182))
+HQ release Hq(FormationId(130), true) 4.8109 s at Some(Vec2(960.00024, 467.21182))
+Project Echelon Hq(FormationId(130), true) t0 selected=[FormationId(110), FormationId(130)]
+Project Echelon CheckPair(FormationId(110), FormationId(130)) t0 selected=[FormationId(110), FormationId(130)]
+Project Echelon Move(MicroHexCoord { q: -7, r: 6 }) t0 selected=[FormationId(110), FormationId(130)]
+Project Echelon CheckMarch(2) t0 selected=[FormationId(110), FormationId(130)]
+Project Echelon Arrive t144 selected=[FormationId(110), FormationId(130)]
+Project Echelon Finish t212 selected=[FormationId(110), FormationId(130)]
+Project Echelon stability route PASS
+
+# q-native/stable-flow
+
+Project Echelon Card(FormationId(130), false) t0 selected=[FormationId(130)]
+Project Echelon Card(FormationId(140), true) t0 selected=[FormationId(130), FormationId(140)]
+Project Echelon CheckPair(FormationId(130), FormationId(140)) t0 selected=[FormationId(130), FormationId(140)]
+Project Echelon Root(ArmyCorps) t0 selected=[FormationId(20049)]
+Project Echelon Card(FormationId(110), false) t0 selected=[FormationId(110)]
+Project Echelon Move(MicroHexCoord { q: -7, r: 6 }) t0 selected=[FormationId(110)]
+Project Echelon CheckMarch(1) t0 selected=[FormationId(110)]
+Project Echelon Arrive t136 selected=[FormationId(110)]
+Project Echelon VerifyTransfer t206 selected=[FormationId(110)]
+Project Echelon Root(ArmyCorps) t206 selected=[FormationId(20049)]
+Project Echelon Commit t206 selected=[FormationId(20049)]
+Physical frontage held=8 assigned=27 First Division moved=8 live marches=0
+Project Echelon WaitFront(27) t358 selected=[FormationId(20049)]
+Project Echelon VerifyWithdrawal t471 selected=[FormationId(20049)]
+Project Echelon Root(ArmyCorps) t471 selected=[FormationId(20049)]
+Project Echelon Move(MicroHexCoord { q: -5, r: 1 }) t471 selected=[FormationId(20049)]
+Project Echelon CheckMarch(1) t471 selected=[FormationId(20049)]
+Project Echelon Arrive t621 selected=[FormationId(20049)]
+Project Echelon Finish t668 selected=[FormationId(20049)]
+Project Echelon stability route PASS
+
+# q-native/stable-oob
+
+Project Echelon Oob(FormationId(110), false) t0 selected=[FormationId(110)]
+Project Echelon Oob(FormationId(130), true) t0 selected=[FormationId(110), FormationId(130)]
+Project Echelon CheckPair(FormationId(110), FormationId(130)) t0 selected=[FormationId(110), FormationId(130)]
+Project Echelon Move(MicroHexCoord { q: -7, r: 6 }) t0 selected=[FormationId(110), FormationId(130)]
+Project Echelon CheckMarch(2) t0 selected=[FormationId(110), FormationId(130)]
+Project Echelon Arrive t144 selected=[FormationId(110), FormationId(130)]
+Project Echelon Finish t187 selected=[FormationId(110), FormationId(130)]
+Project Echelon stability route PASS
+
+# q-native/stable-ux-held-transfer
+
+Project Echelon VerifyTransfer t600 selected=[FormationId(110)]
+Project Echelon Arrive t652 selected=[FormationId(110)]
+Project Echelon Finish t696 selected=[FormationId(110)]
+Project Echelon stability route PASS
+
+# q-native/stable-march-pending
+
+Project Echelon Pending t12 selected=[FormationId(110)]
+Project Echelon Cancelled t12 selected=[FormationId(110)]
+Project Echelon Finish t12 selected=[FormationId(110)]
+Project Echelon stability route PASS
+
+# q-native/stable-ux-idle-army
+
+Project Echelon OobArmy t600 selected=[FormationId(20049)]
+Project Echelon Move(MicroHexCoord { q: -5, r: 1 }) t600 selected=[FormationId(20049)]
+Project Echelon CheckMarch(1) t600 selected=[FormationId(20049)]
+Project Echelon Arrive t699 selected=[FormationId(20049)]
+Project Echelon Finish t744 selected=[FormationId(20049)]
+Project Echelon stability route PASS
+
+# q-native/stable-corps
+
+Project Echelon Card(FormationId(110), false) t0 selected=[FormationId(110)]
+Project Echelon Card(FormationId(130), true) t0 selected=[FormationId(110), FormationId(130)]
+Project Echelon CheckPair(FormationId(110), FormationId(130)) t0 selected=[FormationId(110), FormationId(130)]
+Project Echelon Root(ArmyCorps) t0 selected=[FormationId(20049)]
+Project Echelon Move(MicroHexCoord { q: -7, r: 6 }) t0 selected=[FormationId(20049)]
+Project Echelon CheckMarch(1) t0 selected=[FormationId(20049)]
+Project Echelon Arrive t146 selected=[FormationId(20049)]
+Project Echelon Commit t199 selected=[FormationId(20049)]
+Physical frontage held=8 assigned=18 First Division moved=8 live marches=0
+Project Echelon WaitFront(18) t349 selected=[FormationId(20049)]
+Project Echelon Finish t453 selected=[FormationId(20049)]
+Project Echelon stability route PASS
+
+# q-native/stable-multi
+
+HQ release Hq(FormationId(110), false) 5.2805 s at Some(Vec2(1154.0001, 507.2118))
+HQ release Hq(FormationId(110), false) 5.4199 s at Some(Vec2(1154.0001, 507.2118))
+Project Echelon Hq(FormationId(110), false) t0 selected=[FormationId(110)]
+HQ release Hq(FormationId(130), true) 6.5567 s at Some(Vec2(960.00024, 467.21182))
+HQ release Hq(FormationId(130), true) 6.7053 s at Some(Vec2(960.00024, 467.21182))
+Project Echelon Hq(FormationId(130), true) t0 selected=[FormationId(110), FormationId(130)]
+Project Echelon CheckPair(FormationId(110), FormationId(130)) t0 selected=[FormationId(110), FormationId(130)]
+Project Echelon Move(MicroHexCoord { q: -7, r: 6 }) t0 selected=[FormationId(110), FormationId(130)]
+Project Echelon CheckMarch(2) t0 selected=[FormationId(110), FormationId(130)]
+Project Echelon Arrive t143 selected=[FormationId(110), FormationId(130)]
+Project Echelon Finish t196 selected=[FormationId(110), FormationId(130)]
+Project Echelon stability route PASS
+
+# q-native/stable-ctrl
+
+Project Echelon Card(FormationId(110), false) t0 selected=[FormationId(110)]
+HQ release Hq(FormationId(130), true) 6.9107 s at Some(Vec2(960.00024, 467.21182))
+HQ release Hq(FormationId(130), true) 7.0567 s at Some(Vec2(960.00024, 467.21182))
+Project Echelon Hq(FormationId(130), true) t0 selected=[FormationId(110), FormationId(130)]
+Project Echelon CheckPair(FormationId(110), FormationId(130)) t0 selected=[FormationId(110), FormationId(130)]
+Project Echelon Move(MicroHexCoord { q: -7, r: 6 }) t0 selected=[FormationId(110), FormationId(130)]
+Project Echelon CheckMarch(2) t0 selected=[FormationId(110), FormationId(130)]
+Project Echelon Arrive t143 selected=[FormationId(110), FormationId(130)]
+Project Echelon Finish t190 selected=[FormationId(110), FormationId(130)]
+Project Echelon stability route PASS
+
+# q-native/stable-army
+
+Project Echelon Card(FormationId(110), false) t0 selected=[FormationId(110)]
+Project Echelon Card(FormationId(130), true) t0 selected=[FormationId(110), FormationId(130)]
+Project Echelon CheckPair(FormationId(110), FormationId(130)) t0 selected=[FormationId(110), FormationId(130)]
+Project Echelon Root(Army) t0 selected=[FormationId(20049)]
+Project Echelon Move(MicroHexCoord { q: -7, r: 6 }) t0 selected=[FormationId(20049)]
+Project Echelon CheckMarch(1) t0 selected=[FormationId(20049)]
+Project Echelon Arrive t177 selected=[FormationId(20049)]
+Project Echelon Finish t231 selected=[FormationId(20049)]
+Project Echelon stability route PASS
+
+# q-native/stable-cards
+
+Project Echelon Card(FormationId(110), false) t0 selected=[FormationId(110)]
+Project Echelon Card(FormationId(130), true) t0 selected=[FormationId(110), FormationId(130)]
+Project Echelon CheckPair(FormationId(110), FormationId(130)) t0 selected=[FormationId(110), FormationId(130)]
+Project Echelon Move(MicroHexCoord { q: -7, r: 6 }) t0 selected=[FormationId(110), FormationId(130)]
+Project Echelon CheckMarch(2) t0 selected=[FormationId(110), FormationId(130)]
+Project Echelon Arrive t142 selected=[FormationId(110), FormationId(130)]
+Project Echelon Finish t187 selected=[FormationId(110), FormationId(130)]
+Project Echelon stability route PASS
+
+# all/stable-ux-hold-front
+
+Project Echelon Commit t600 selected=[FormationId(20049)]
+Physical frontage held=8 assigned=18 First Division moved=8 live marches=0
+Project Echelon WaitFront(18) t727 selected=[FormationId(20049)]
+Project Echelon Finish t792 selected=[FormationId(20049)]
+Project Echelon stability route PASS

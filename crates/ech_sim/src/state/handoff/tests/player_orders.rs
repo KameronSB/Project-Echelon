@@ -200,7 +200,7 @@ fn reviewed_march_pauses_own_offensive_only_after_valid_admission() {
     assert!(s == reload(&s));
 }
 
-fn front(s: &mut GameState, owner: FormationId) -> FrontLineOrderId {
+pub(super) fn front(s: &mut GameState, owner: FormationId) -> FrontLineOrderId {
     let edges = (-3..=3)
         .flat_map(|r| {
             let cell = MicroHexCoord::new(0, r);

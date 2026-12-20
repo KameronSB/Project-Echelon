@@ -586,6 +586,9 @@ pub(crate) fn rejection_hint(reason: Rejection) -> &'static str {
         UnknownOrder => "Order removed · reselect formation",
         FormationAlreadyHasOrder => "Already assigned · open Edit",
         ConflictingResponsibility => "Review current duties in Organise",
+        ConflictingRelocation => {
+            "Review protected duties in Organise. For a shared march select its owner, then Relocate → Cancel move."
+        }
         WrongFaction
         | InactiveFormation
         | FormationNotIndependentlyCommandable

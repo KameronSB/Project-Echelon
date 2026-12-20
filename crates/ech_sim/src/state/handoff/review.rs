@@ -530,16 +530,10 @@ impl GameState {
         }
         let waiting = if duties.engaged > 0 {
             Some(HandoffWait::Combat)
-        } else if !matches!(action, Action::LeaveOwned(_))
-            && (duties.relocation > 0
-                || self.relocation_plans().any(|p| {
-                    let owner = p.preview.request.formation;
-                    (formations.iter().any(|&id| overlaps(owner, id))
-                        || targets.iter().flatten().any(|&dest| below(owner, dest)))
-                        && p.participants
-                            .iter()
-                            .any(|m| self.relocation_owner(m.unit_id) == Some(p.id))
-                }))
+        } else if matches!(action, Action::Join(_) | Action::ReportAndJoin { .. })
+            && formations
+                .iter()
+                .any(|&id| self.review_frontline_marches(id).is_err())
         {
             Some(HandoffWait::Relocation)
         } else if donors
@@ -584,7 +578,17 @@ impl GameState {
             battalions: members.len(),
             duties,
             waiting,
-            membership: self.operational_membership_revision(),
+            // The existing persisted review stamp also covers new march identities
+            // for explicit joins. A later march with the same participant count
+            // must not be released by an older review. Both revisions advance
+            // monotonically, and the legacy serialized field layout stays intact.
+            membership: self.operational_membership_revision().saturating_add(
+                if matches!(action, Action::Join(_) | Action::ReportAndJoin { .. }) {
+                    self.relocations.next_id
+                } else {
+                    0
+                },
+            ),
             generation: self.handoffs.generation,
             responsibilities,
             members,

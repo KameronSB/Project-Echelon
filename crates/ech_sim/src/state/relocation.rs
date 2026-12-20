@@ -41,6 +41,160 @@ impl GameState {
         self.relocations.owners.get(&unit).copied()
     }
 
+    /// Count the currently authorised hold and travel leases that an explicit
+    /// frontage assignment would supersede. No route or geometry work is run.
+    pub fn frontline_march_release(&self, owner: FormationId) -> (usize, usize) {
+        self.review_frontline_marches(owner)
+            .map_or((0, 0), |units| {
+                units.into_iter().fold((0, 0), |(holding, active), unit| {
+                    let arrived = self
+                        .relocation_owner(unit)
+                        .and_then(|id| self.relocation_plan(id))
+                        .and_then(|p| {
+                            p.participants
+                                .binary_search_by_key(&unit, |m| m.unit_id)
+                                .ok()
+                                .and_then(|index| p.participants.get(index))
+                        })
+                        .is_some_and(|p| p.status == RelocationParticipantStatus::Arrived);
+                    (
+                        holding + usize::from(arrived),
+                        active + usize::from(!arrived),
+                    )
+                })
+            })
+    }
+
+    /// Walk only this effective command tree. Corps lines allocate their actual
+    /// eligible subordinate branches, rather than inheriting direct loose units.
+    fn relocation_leases_below(&self, owner: FormationId, frontage: bool) -> BTreeSet<UnitId> {
+        if self.relocations.owners.is_empty() {
+            return BTreeSet::new();
+        }
+        let mut units = BTreeSet::new();
+        let mut pending = vec![owner];
+        while let Some(id) = pending.pop() {
+            let Some(record) = self.oob.formation(id).filter(|r| r.is_active()) else {
+                continue;
+            };
+            units.extend(
+                record
+                    .unit()
+                    .into_iter()
+                    .chain(record.hq_unit())
+                    .filter(|u| self.relocation_owner(*u).is_some()),
+            );
+            if frontage && record.kind() == FormationKind::ArmyCorps {
+                pending.extend(self.front_line_eligible_subordinates_for_formation(id));
+            } else if frontage && record.kind() == FormationKind::Army {
+                pending.extend(
+                    self.oob
+                        .effective_children(id, self.clock.elapsed())
+                        .into_iter()
+                        .filter(|child| {
+                            child.is_active()
+                                && child.kind() == FormationKind::ArmyCorps
+                                && child.capabilities().is_independently_commandable()
+                        })
+                        .map(FormationRecord::id),
+                );
+            } else {
+                pending.extend(
+                    self.oob
+                        .effective_children(id, self.clock.elapsed())
+                        .into_iter()
+                        .map(FormationRecord::id),
+                );
+            }
+        }
+        units
+    }
+
+    /// An explicit frontline may replace a command's own or subordinate routine
+    /// march. A subordinate cannot cancel a superior's shared march. Preserve
+    /// engaged units and any overlapping independent protected duty.
+    pub(super) fn review_frontline_marches(
+        &self,
+        owner: FormationId,
+    ) -> Result<BTreeSet<UnitId>, FrontLineRejection> {
+        let units = self.relocation_leases_below(owner, true);
+        for &unit in &units {
+            let Some(plan) = self
+                .relocation_owner(unit)
+                .and_then(|id| self.relocation_plan(id))
+            else {
+                return Err(FrontLineRejection::ConflictingRelocation);
+            };
+            let march_owner = plan.preview.request.formation;
+            if (owner != march_owner
+                && !self
+                    .oob
+                    .is_effective_ancestor_of(owner, march_owner, self.clock.elapsed()))
+                || !self.relocation_member_remains_authorised(plan, unit)
+                || self.engagement_for_unit(unit).is_some()
+                || self.has_active_destination_intent(unit)
+                || self.offensive.controllers.contains_key(&unit)
+                || self.mission_owns_unit(unit)
+                || self.coherent_reserve_holds(unit)
+                || self
+                    .fallback_plans()
+                    .any(|p| self.fallback_holds_unit(p.source, unit))
+                || self.orders.get(&unit).is_some_and(|order| {
+                    order.status().is_active()
+                        && order.source()
+                            != (MovementPlanSource::FormationRelocation { plan_id: plan.id })
+                })
+            {
+                return Err(FrontLineRejection::ConflictingRelocation);
+            }
+        }
+        Ok(units)
+    }
+
+    pub(super) fn release_frontline_marches(&mut self, units: BTreeSet<UnitId>) {
+        let plans: BTreeSet<_> = units
+            .iter()
+            .filter_map(|&unit| self.relocation_owner(unit))
+            .collect();
+        for unit in units {
+            self.release_relocation_unit(unit, RelocationReleaseReason::Superseded, true);
+        }
+        for plan in plans {
+            let ended = self.relocation_plan(plan).is_some_and(|record| {
+                record
+                    .participants
+                    .iter()
+                    .all(|p| self.relocation_owner(p.unit_id) != Some(plan))
+            });
+            if ended && let Some(record) = self.relocations.records.get_mut(&plan) {
+                record.status = RelocationStatus::Cancelled;
+            }
+        }
+    }
+
+    /// Reporting changes preserve the same march while its original root still
+    /// commands the participant. Only a branch departing that authority loses its
+    /// old lease. The caller publishes this on the reviewed handoff candidate.
+    pub(super) fn reconcile_handoff_relocations(&mut self, roots: &[FormationId]) {
+        let units: BTreeSet<_> = roots
+            .iter()
+            .flat_map(|&root| self.relocation_leases_below(root, false))
+            .collect();
+        for unit in units {
+            if self
+                .relocation_owner(unit)
+                .and_then(|id| self.relocation_plan(id))
+                .is_some_and(|plan| !self.relocation_member_remains_authorised(plan, unit))
+            {
+                self.release_relocation_unit(
+                    unit,
+                    RelocationReleaseReason::MembershipChanged,
+                    true,
+                );
+            }
+        }
+    }
+
     /// Current eligibility and actual physical HQ, if the command owns one.
     /// Organic Regiments may assemble by coordinate under their effective
     /// Division or Brigade. Their parent's HQ is never a participant.
@@ -193,6 +347,12 @@ impl GameState {
         request: RelocationRequest,
     ) -> Result<RelocationPreview, RelocationRejection> {
         self.check_legacy_relocation_scope(request)?;
+        if self.branch_handoff_pending(request.formation) {
+            return Err(RelocationRejection::WithdrawalRequired(
+                "Cancel or resolve this command's pending handoff before replacing its movement."
+                    .into(),
+            ));
+        }
         let (headquarters, membership) = self.relocation_membership(request)?;
         let headquarters = headquarters.ok_or(RelocationRejection::MissingPhysicalHeadquarters)?;
         let mut units = BTreeMap::new();
@@ -542,6 +702,7 @@ impl GameState {
             self.orders.insert(unit_id, order);
             self.synchronize_movement_order_index(unit_id);
             self.relocations.owners.insert(unit_id, id);
+            *self.relocation_active_ids = None;
             self.mark_assigned_front_line_pending(unit_id);
             participants.push(RelocationParticipant {
                 unit_id,
@@ -612,6 +773,7 @@ impl GameState {
         let Some(id) = self.relocations.owners.remove(&unit) else {
             return;
         };
+        *self.relocation_active_ids = None;
         self.invalidate_command_destinations();
         if clear
             && self.order(unit).is_some_and(|order| {
@@ -771,12 +933,20 @@ impl GameState {
     /// Passive progress evaluation: no routing, target replacement, repair or synthetic arrival.
     pub(super) fn refresh_formation_relocations(&mut self) -> Vec<UnitId> {
         let mut changed = Vec::new();
-        for id in self.active_relocation_ids() {
-            let Some(plan) = self.relocations.records.get(&id) else {
+        // Leases survive completion and are still assessed for new obstacles.
+        // Only ownership mutations invalidate the derived stable ID sequence.
+        let ids = self
+            .relocation_active_ids
+            .take()
+            .unwrap_or_else(|| self.active_relocation_ids());
+        for &id in &ids {
+            let Some(plan) = self.relocations.records.get_mut(&id) else {
                 continue;
             };
             let faction = plan.preview.request.issuing_faction;
-            let mut participants = plan.participants.clone();
+            // Progress evaluation only reads live unit, engagement, control and
+            // order state. Reuse the admitted participant allocation.
+            let mut participants = std::mem::take(&mut plan.participants);
             for participant in &mut participants {
                 if self.relocation_owner(participant.unit_id) != Some(id) {
                     continue;
@@ -793,6 +963,7 @@ impl GameState {
                 plan.status = status;
             }
         }
+        *self.relocation_active_ids = Some(ids);
         changed
     }
 

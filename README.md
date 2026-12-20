@@ -13,6 +13,18 @@ country. Choose **Human vs human** for the default manual sandbox. Press
 require the validated Northern Italy V3 runtime files. A fresh clone needs a
 local installation. [V3 package setup](docs/northern-italy-v3-package.md)
 
+For the [15-minute command check](docs/command-ux-v11.md), choose **Scenarios →
+Developer / Legacy → Gameplay review · Free Play → Command UX V1.1**. Search
+by scenario key or expand a category. **F1** shows the current instructions
+and **Next test** opens the next brief. The [V1.1 verification report](docs/command-ux-v11-acceptance.md)
+covers physical deployment, transfer, Army movement and paired measurements.
+
+Press **F1** for command controls. Follow the [20-minute player check and
+extended testing guide](docs/command-ux-performance-v1.md) for HQ selection,
+formation marches, reporting changes, temporary loans, multiple fronts and
+opponent takeover. The [verification report](docs/command-ux-performance-v1-acceptance.md)
+includes native screenshots, release measurements and known limitations.
+
 In a new AI game, choose a **force posture** to set how much advantage the
 opponent needs before attacking. Balanced is the default. For an Army or
 Corps, read the ratio beneath its name or open **Inspect → Operations →

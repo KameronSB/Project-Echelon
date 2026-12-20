@@ -86,6 +86,18 @@ impl CommandTray {
         self.cursor = None;
         self.press = None;
         self.hover = None;
+        self.last_click = None;
+    }
+    fn double_release(&mut self, id: FormationId, mods: SelectionModifiers, seconds: f64) -> bool {
+        let prior = self.last_click.take();
+        if !mods.unmodified() {
+            return false;
+        }
+        if prior.is_some_and(|(previous, at)| previous == id && seconds - at < 0.38) {
+            return true;
+        }
+        self.last_click = Some((id, seconds));
+        false
     }
     fn refresh(&mut self, sim: &SimulationResource, policy: CombatVisibilityPolicy) {
         let Some(parent) = self.view else {
@@ -445,9 +457,7 @@ impl Select<'_> {
             return;
         };
         let (id, unit) = (row.id, row.unit);
-        let double = mods.unmodified()
-            && t.last_click
-                .is_some_and(|(prev, at)| id == prev && seconds - at < 0.38);
+        let double = t.double_release(id, mods, seconds);
         let anchor = t
             .anchor
             .and_then(|a| t.filtered.iter().position(|i| t.rows[*i].id == a));
@@ -504,7 +514,6 @@ impl Select<'_> {
             }
             t.anchor = Some(id);
         }
-        t.last_click = (!double).then_some((id, seconds));
         t.cursor = Some(index);
         if double
             && let Some(u) = unit
@@ -620,10 +629,14 @@ fn input(
     if cursor.is_some_and(|p| area.contains(p)) && scroll.delta.y != 0. {
         t.scroll(if scroll.delta.y < 0. { 1 } else { -1 }, l.n);
         t.press = None;
+        t.last_click = None;
         capture.capture_pointer();
     }
     if mouse.just_pressed(MouseButton::Left) {
         t.press = hover.zip(cursor).map(|(p, x)| (p, x, mods));
+        if !matches!(hover, Some(Part::Row(_))) {
+            t.last_click = None;
+        }
         t.focus = hover.is_some();
         t.typing = hover == Some(Part::Search);
     }
@@ -631,10 +644,12 @@ fn input(
         t.focus = false;
         t.typing = false;
         t.press = None;
+        t.last_click = None;
     }
     if let Some((p, origin, m)) = t.press {
         if cursor.is_none_or(|x| x.distance_squared(origin) > 36.) {
             t.press = None;
+            t.last_click = None;
         } else if mouse.just_released(MouseButton::Left) {
             t.press = None;
             if hover == Some(p) {
@@ -665,6 +680,8 @@ fn input(
                     }
                     Part::Search | Part::Title => {}
                 }
+            } else {
+                t.last_click = None;
             }
         }
     }
@@ -992,6 +1009,22 @@ fn paint(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn roster_double_click_only_locates_after_two_unmodified_releases() {
+        let mut tray = CommandTray::default();
+        let id = FormationId::new(110);
+        let ctrl = SelectionModifiers {
+            control: true,
+            ..default()
+        };
+        assert!(!tray.double_release(id, ctrl, 0.0));
+        assert!(!tray.double_release(id, default(), 0.1));
+        assert!(tray.double_release(id, default(), 0.2));
+        assert!(!tray.double_release(id, default(), 1.0));
+        tray.filter();
+        assert!(!tray.double_release(id, default(), 1.1));
+    }
 
     #[test]
     fn roster_pages_clamp_and_every_click_round_trips_in_bounded_space() {

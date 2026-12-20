@@ -106,7 +106,10 @@ pub(in crate::personnel_ui) fn handoff_text(
             if matches!(other, HandoffAction::ReportToArmy { .. }) {
                 scope.push_str("\nCorps allocation balances current Battalion strength. No new HQs.");
             }
-            let mut summary = if duties.is_empty() { String::new() } else { String::from("Release the listed duties. ") };
+            let mut summary = if duties.is_empty() { String::new() } else { String::from("Resolve the listed duties during reporting. ") };
+            if d.relocation > 0 {
+                summary.push_str("Compatible marches and assembly holds continue under their current authorised owner. Members departing that owner's command lose the old march lease. ");
+            }
             if other==HandoffAction::Independent {
                 summary.push_str("Operate independently.");
                 if preview.formations.iter().all(|&id|state.oob().administrative_parent(id).is_some()){
@@ -118,8 +121,17 @@ pub(in crate::personnel_ui) fn handoff_text(
             summary
         }
     };
-    if preview.waiting.is_some() {
-        impact.push_str("\nCurrent duties continue while pending. Cancel from Organise.");
+    if matches!(
+        preview.action,
+        HandoffAction::Join(_) | HandoffAction::ReportAndJoin { .. }
+    ) && d.relocation > 0
+    {
+        impact.push_str("\nEligible routine marches and assembly holds end when the reviewed frontage assignment succeeds. Protected higher marches require a separate release.");
+    }
+    if let Some(reason) = preview.waiting {
+        impact.push('\n');
+        impact.push_str(wait_guidance(reason));
+        impact.push_str(" Current duties continue while pending. Cancel from Organise.");
     }
     let staffing = if duties.is_empty() {
         String::new()

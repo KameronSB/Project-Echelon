@@ -23,6 +23,90 @@ struct Press {
 #[derive(Default, Resource)]
 pub(super) struct Pending(Option<Press>);
 
+/// Inspector actions describe the relationship the player actually saw.
+/// Recheck it after deferred UI commands and before requesting a new review.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CommandShortcut {
+    Parent(FormationId),
+    Withdraw(ech_sim::FrontLineOrderId),
+    EndLine(ech_sim::FrontLineOrderId),
+    Independent(FormationId),
+}
+
+impl CommandShortcut {
+    pub(crate) fn choices(sim: &SimulationResource, id: FormationId) -> [Option<Self>; 3] {
+        let game = sim.state();
+        let Some(record) = game
+            .oob()
+            .formation(id)
+            .filter(|f| f.is_active() && sim.can_command_faction(f.faction()))
+        else {
+            return [None; 3];
+        };
+        let parent = game
+            .oob()
+            .effective_parent(id, game.clock().elapsed())
+            .map(|p| p.id());
+        let mut actions = [parent.map(Self::Parent), None, None];
+        if sim.encounter_finished()
+            || sim
+                .strategic_country()
+                .is_none_or(|actor| game.command_formation_country(id) != Some(actor))
+        {
+            return actions;
+        }
+        actions[1] = if game.can_amend_operation(id, false) {
+            game.operation_source_for(id).map(Self::Withdraw)
+        } else {
+            game.front_line_order_for_formation(id)
+                .map(|line| Self::EndLine(line.id()))
+        };
+        if record.hq_unit().is_some()
+            && matches!(
+                record.kind(),
+                ech_sim::FormationKind::ArmyCorps
+                    | ech_sim::FormationKind::Division
+                    | ech_sim::FormationKind::Brigade
+                    | ech_sim::FormationKind::Regiment
+            )
+        {
+            actions[2] = parent.map(Self::Independent);
+        }
+        actions
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Parent(_) => "Go to parent",
+            Self::Withdraw(_) => "Leave front [V]",
+            Self::EndLine(_) => "End line [V]",
+            Self::Independent(_) => "Unassign [U]",
+        }
+    }
+
+    pub(crate) fn open(self, world: &mut World, owner: FormationId) {
+        if !world.resource::<FormationSelection>().iter().eq([owner])
+            || !world.resource::<MapSelection>().units().is_empty()
+            || !Self::choices(world.resource::<SimulationResource>(), owner).contains(&Some(self))
+        {
+            manager::notify(world, "Command changed. Select the formation again.");
+            return;
+        }
+        if blocked(world) {
+            manager::notify(
+                world,
+                "Finish the active tool or review before changing command.",
+            );
+            return;
+        }
+        match self {
+            Self::Parent(id) => inspect(world, id),
+            Self::Withdraw(_) | Self::EndLine(_) => front_request(world, None),
+            Self::Independent(_) => request(world, None),
+        }
+    }
+}
+
 fn destination(world: &mut World, point: Vec2, scale: f32) -> Result<Destination, &'static str> {
     if let Some(target) = gesture::hit(world, point) {
         return Ok(Destination::Portrait(target));
@@ -82,8 +166,7 @@ fn blocked(world: &World) -> bool {
     ui.searching
         || ui.manager.press.is_some()
         || ui.manager.assigning
-        || (world.resource::<HudLayout>().visible(HudPanel::Assignment)
-            && (ui.manager.chooser.is_some() || ui.manager.review.is_some()))
+        || super::review_visible(world)
         || gesture::modal(world)
         || world
             .get_resource::<ActiveMapTool>()
@@ -209,6 +292,13 @@ fn front_request(world: &mut World, target: Option<ech_sim::FrontLineOrderId>) {
         .iter()
         .collect::<Vec<_>>();
     let sim = world.resource::<SimulationResource>();
+    if ids.is_empty() {
+        manager::notify(
+            world,
+            "Select a formation card or double-click its HQ first.",
+        );
+        return;
+    }
     let proposal = (|| {
         let country = sim.strategic_country().ok_or("Select a country first.")?;
         let state = sim.state();
