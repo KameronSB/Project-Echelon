@@ -75,7 +75,7 @@ The same openings accept `ECH_FRONTAGE_REVIEW` with the Free Play launch above.
 | `march-duty`, `march-full` | Inspect a protected Battalion or a full destination. |
 | `march-army` | Send the selected Division to the Army with two Corps. |
 | `march-corps` | Change Corps or unassign the selected Division. |
-| `march-pending` | Inspect a withdrawal waiting on a live march. |
+| `march-pending` | Inspect a transfer and join waiting on its superior's shared march. A reporting change alone can now retain compatible movement. |
 
 See the [verification record](formation-movement-v1-1-acceptance.md)
 and [paired simulation measurements](formation-movement-v1-1-performance.md).

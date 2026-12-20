@@ -1,5 +1,9 @@
 # Project Echelon · Player testing guide
 
+Start with the [V1.1 corrective check](command-ux-v11.md) for the searchable
+review browser, Ctrl-double-click, independent marches and deployment after
+assembly. This earlier guide covers the wider V1 regression scenarios.
+
 Use this checklist to try command changes, formation movement, frontline missions and force assessment together. Keep a note of the opening, country, tick, selected command and last receipt if something goes wrong. Times start with the game open.
 
 ## Start here
@@ -74,7 +78,7 @@ Start **Local advantage** (`local`). Select the Army and open **Inspect → Oper
 | **Capture and hold** · `march-advance` | Confirm the point at (1, 2). Resume through contact. Separately, in **Move a Division**, right-click nearby hostile land. Stage nearer before retrying a distant point. | The command teleports across contact, loses its hold or treats a hostile point as a friendly march. |
 | **Reload mid-march** · `march-load` | Save, reload, compare members, endpoints and exclusions, then resume. | A queue restarts from scratch or arrival releases the hold without an order. |
 
-For assignment in ordinary Free Play, Ctrl-select independent commands and use **+ New Corps** or **+ New Army**. Open **Reports** and follow a subordinate back to its parent. Ctrl-right-click a friendly Army or Corps portrait or exposed HQ. A lower command joins an Army through an eligible Corps. Review handoffs before confirmation. Check **Organise** for pending work. A fresh attachment must not quietly join an existing offensive. Use **Transfer or unassign** (`march-corps`), **Assign through Army** (`march-army`) and **Pending withdrawal** (`march-pending`) to compare. A later manual order should survive cancellation of earlier automation.
+For assignment in ordinary Free Play, Ctrl-select independent commands and use **+ New Corps** or **+ New Army**. Open **Reports** and follow a subordinate back to its parent. Ctrl-right-click a friendly Army or Corps portrait or exposed HQ. A lower command joins an Army through an eligible Corps. Review handoffs before confirmation. Check **Organise** for pending work. A fresh attachment must not quietly join an existing offensive. Use **Transfer or unassign** (`march-corps`), **Assign through Army** (`march-army`) and **Pending shared march handoff** (`march-pending`) to compare. A later manual order should survive cancellation of earlier automation.
 
 On a small screen, look above the selected Division for the links to its Army and Corps. Try both links. They should change selection without moving anyone. If you see only one link, follow it one level at a time.
 

@@ -1,5 +1,10 @@
 # Project Echelon · Formation Movement V1.2
 
+See [Command UX V1.1](command-ux-v11.md) for the current rules on replacing
+assembly holds, transferring while moving and selecting independent commands.
+Ctrl-double-click a second HQ to add its entire formation. Ctrl-click a card
+or OOB row to toggle that command.
+
 Start **Northern Italy — Free Play**, select a country and leave the opponent on manual for a two-sided sandbox. You can issue orders while paused. Resume to see travel and combat.
 
 ## Give an order

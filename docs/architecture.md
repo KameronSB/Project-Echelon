@@ -1,5 +1,28 @@
 # Architecture
 
+## Command transitions in Free Play
+
+The [V1.1 controls](command-ux-v11.md) use current operational ancestry for
+selection, recall and March batches. A detached organic Corps and its former
+Army can receive separate destinations. Structural admission still checks
+administrative ancestry. An explicit higher-command march reviews eligible
+lower marches and rechecks the old orders before committing a replacement.
+Route allocation and reservations use the existing movement engine.
+
+Reviewed reporting changes can keep the moving command's own eligible march.
+Leaving a shared superior's command releases the departing branch's claims.
+Explicit frontage creation and participation use validated replacement state
+so a failed command preserves earlier movement. A shared superior march,
+combat or a protected duty can still prevent a join. Review freshness covers
+new march identity as well as membership for join requests. The save layout
+is unchanged. The ordinary command and ownership records remain authoritative.
+
+The review browser filters a static catalogue in `ech_app`. Its search,
+category expansion and navigation belong to the client. Prepared reviews
+reuse the Free Play session and validated simulation commands. They confer
+no authority on a normal launch. The [verification report](command-ux-v11-acceptance.md)
+links to the release measurements and native workflows.
+
 ## Command presentation and measured work
 
 The [player guide](command-ux-performance-v1.md) covers the shelf, map gestures,
@@ -715,7 +738,7 @@ The current startup scene:
 
 The dedicated operational-camera plugin owns camera presentation state, its pitch observation in Developer Work / AI, and a configurable settings resource. `WASD` pans in camera-relative horizontal directions, `Q`/`E` orbits around the viewed point, `R` immediately makes the view steeper, `F` immediately makes it shallower, the mouse wheel changes orthographic scale, middle-mouse drag pans, and `Home` restores a sanitized startup view. Keyboard movement and yaw use analytically integrated local velocities for frame-rate-independent easing; pitch directly integrates configured angular speed over frame time so even short input is visible without sacrificing frame-rate independence. Accumulated wheel and pointer deltas are applied directly because Bevy has already accumulated those events for the frame. Pitch is measured above the horizontal map plane, displayed in degrees, and clamped from 25 to 75 degrees; the text is replaced only when its displayed whole-degree value changes. Zoom and camera height are also bounded, and zoom-aware pan speeds keep the orthographic controls comfortable. The effective minimum camera height is the greater of the sanitized configured floor and `MAX_SYNTHETIC_TERRAIN_HEIGHT + 0.5`; with the current 2.2-unit maximum terrain this is at least 2.7 world units. Finite spatial settings are clamped to a conservative 100,000-world-unit magnitude, and the generated transform is validated with a known-valid default fallback, preventing even extreme configuration values from producing a non-finite camera.
 
-The map-selection plugin owns presentation-only hovered/selected coordinates, a `UnitSelection`, separate formation multi-selection and selected-frontline context. Unit IDs stay in a sorted vector with an optional primary ID and faction. Physical battalion and HQ map clicks select UnitIds and open the unit inspector; Ctrl toggles the stable physical identity without resolving an HQ to its formation. An unmodified HQ double-click explicitly selects its represented FormationId through the canonical path. Formation summaries select their whole formation only through an explicit action or unmodified double-click. Formation selection retains OOB Ctrl multi-selection and canonicalises redundant parent/child selections. The existing active Corps-line assignment gesture has first refusal over ordinary map selection, while dedicated access controls block underlying world input. Only canonical stable IDs cross command boundaries. `UiScaleContext` remains the sole conversion between viewport pixels and authored UI pixels.
+The map-selection plugin owns presentation-only hovered/selected coordinates, a `UnitSelection`, separate formation multi-selection and selected-frontline context. Unit IDs stay in a sorted vector with an optional primary ID and faction. Physical battalion and HQ map clicks select UnitIds and open the unit inspector; Ctrl toggles the stable physical identity without resolving an HQ to its formation. An HQ double-click selects its represented FormationId. Holding Ctrl for both clicks adds that command, removes its transient physical HQ selection and preserves unrelated recipients. Formation summaries select their whole formation only through an explicit action or unmodified double-click. Formation selection retains OOB Ctrl multi-selection and canonicalises redundant parent/child selections. The existing active Corps-line assignment gesture has first refusal over ordinary map selection, while dedicated access controls block underlying world input. Only canonical stable IDs cross command boundaries. `UiScaleContext` remains the sole conversion between viewport pixels and authored UI pixels.
 
 After camera transforms propagate, the primary-window cursor ray uses the app-owned height-aware picker. Current projected counter rectangles consume their own pointer events before terrain fallback. Terrain fallback selects or cycles visible physical occupants and focuses the unit inspector; grouped counters open the existing inspector's member browser. Shift-compatible unit selection and drag-box release remain explicit. Replacement box selection deterministically chooses one faction from sorted visible candidates; additive selection accepts only the current faction. Empty ordinary clicks clear incompatible context. Selection queries never mutate `GameState`.
 
