@@ -626,7 +626,8 @@ fn route_step(world: &mut World, step: u8) -> bool {
         }
         34 => {
             let id = army(world);
-            let card = command_cards::card_entity(world, id).expect("reinforced Army card");
+            let card = command_cards::selection_entity(world, id)
+                .expect("reinforced Army card or ancestor link");
             click(world, card, MouseButton::Left, false);
         }
         35 => {

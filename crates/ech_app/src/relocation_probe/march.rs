@@ -24,6 +24,8 @@ use crate::{
 };
 
 const FORMATION: FormationId = FormationId::new(110);
+const INSPECT_SOURCE: u8 = 37;
+const INSPECT_PARENT: u8 = 38;
 
 #[derive(Resource)]
 struct MarchCapture {
@@ -39,6 +41,7 @@ struct MarchCapture {
     plan: Option<RelocationPlanId>,
     trace: String,
     direct_opening: Option<FormationId>,
+    command_ux: bool,
 }
 
 pub(in crate::counter_ui_probe) fn install_march(app: &mut App, directory: PathBuf) {
@@ -55,6 +58,7 @@ pub(in crate::counter_ui_probe) fn install_march(app: &mut App, directory: PathB
         plan: None,
         trace: "stage,tick,hq_q,hq_r,plan_status\n".into(),
         direct_opening: None,
+        command_ux: std::env::var_os("ECH_COMMAND_UX_CAPTURE").is_some(),
     })
     .insert_resource(bevy::winit::WinitSettings::continuous())
     .add_session_systems(First, prepare)
@@ -175,6 +179,9 @@ fn prepare(world: &mut World) {
     capture.headquarters = Some(headquarters);
     capture.before = Some(baseline);
     capture.expected = Some(expected);
+    if capture.command_ux {
+        capture.step = 30;
+    }
     resize(world, 1920., 1080., 1.);
     world
         .resource_mut::<crate::overview::Overview>()
@@ -215,10 +222,16 @@ fn click_position(world: &mut World, step: u8) -> Option<Vec2> {
             map_point(world, destination)
         }
         6 | 26 | 27 => button_point(world, RelocationAction::Confirm),
-        20 => crate::frontline::probe_assignment_point(world),
+        20 | 24 => crate::frontline::probe_assignment_point(world),
         28 => map_point(world, ech_core::MicroHexCoord::new(1, 2)),
-        21 | 23 => {
-            let entity = crate::hud_probe::rendered_button(world, "Confirm")?;
+        21 | 23 | 31 | 32 | 35 | INSPECT_SOURCE | INSPECT_PARENT => {
+            let entity = match step {
+                31 => crate::command_cards::card_entity(world, FORMATION)?,
+                32 | 35 => crate::hud_probe::rendered_button(world, "Keys F1")?,
+                INSPECT_SOURCE => crate::hud_probe::rendered_button(world, "Inspect")?,
+                INSPECT_PARENT => crate::hud_probe::rendered_button(world, "Go to parent")?,
+                _ => crate::hud_probe::rendered_button(world, "Confirm")?,
+            };
             let ratio = world.query::<&Window>().single(world).ok()?.scale_factor()
                 * world.resource::<UiScale>().0;
             Some(world.get::<UiGlobalTransform>(entity)?.affine().translation / ratio)
@@ -243,13 +256,17 @@ fn pointer(world: &mut World) {
         .delta = Vec2::ZERO;
     let press = phase == 5 || step == 1 && phase == 8;
     let release = phase == 6 || step == 1 && phase == 9;
-    if frame >= 70 && press && step == 22 {
+    if frame >= 70 && press && matches!(step, 22 | 33 | 36) {
         world
             .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::KeyV);
+            .press(match step {
+                33 => KeyCode::F1,
+                36 => KeyCode::Escape,
+                _ => KeyCode::KeyV,
+            });
     }
     let point = if frame >= 70
-        && matches!(step, 0..=4 | 6..=8 | 10 | 11 | 13..=16 | 20 | 21 | 23 | 26..=28)
+        && matches!(step, 0..=4 | 6..=8 | 10 | 11 | 13..=16 | 20 | 21 | 23 | 24 | 26..=28 | 31 | 32 | 35 | INSPECT_SOURCE | INSPECT_PARENT)
     {
         if press {
             let point = click_position(world, step);
@@ -269,7 +286,7 @@ fn pointer(world: &mut World) {
     };
     let scale = world.resource::<UiScale>().0;
     for mut window in world.query::<&mut Window>().iter_mut(world) {
-        if (point.is_some() || step == 22 && press) && !window.focused {
+        if (point.is_some() || matches!(step, 22 | 33 | 36) && press) && !window.focused {
             eprintln!("Project Echelon probe supplies window focus for the pointer gesture");
             window.bypass_change_detection().focused = true;
         }
@@ -309,11 +326,13 @@ fn pointer(world: &mut World) {
 
 fn screenshot(world: &mut World, name: &str) {
     let capture = world.resource::<MarchCapture>();
-    let expected = if capture.step < 5 || capture.direct_opening.is_some() {
-        (1920, 1080)
-    } else {
-        (1280, 720)
-    };
+    let expected =
+        if capture.step < 5 || (30..34).contains(&capture.step) || capture.direct_opening.is_some()
+        {
+            (1920, 1080)
+        } else {
+            (1280, 720)
+        };
     let path = world
         .resource::<MarchCapture>()
         .directory
@@ -425,6 +444,33 @@ fn choose_direct_destination(world: &mut World, append: bool) {
 
 fn check_stage(world: &mut World, step: u8) {
     let capture = world.resource::<MarchCapture>();
+    if (30..=36).contains(&step) {
+        use crate::hud::{HudLayout, HudPanel};
+        assert_eq!(
+            Some(world.resource::<SimulationResource>().state()),
+            capture.before.as_ref()
+        );
+        assert!(world.resource::<CommandQueue>().is_empty());
+        if step > 30 {
+            assert_eq!(
+                world.resource::<FormationSelection>().selected(),
+                Some(FORMATION)
+            );
+        }
+        assert_eq!(
+            world.resource::<HudLayout>().visible(HudPanel::Reference),
+            matches!(step, 32 | 35)
+        );
+        match step {
+            30 => screenshot(world, "opening-shelf"),
+            31 => screenshot(world, "selected-card"),
+            32 => screenshot(world, "controls"),
+            34 => screenshot(world, "compact-command"),
+            35 => screenshot(world, "compact-controls"),
+            _ => {}
+        }
+        return;
+    }
     if step >= 20 {
         let formation = capture.direct_opening.unwrap();
         let state = world.resource::<SimulationResource>().state();
@@ -452,6 +498,49 @@ fn check_stage(world: &mut World, step: u8) {
                 assert_eq!(parent.unwrap().kind(), ech_sim::FormationKind::ArmyCorps);
                 assert!(!state.can_amend_operation(formation, false));
                 "15-left-still-reports"
+            }
+            INSPECT_SOURCE | INSPECT_PARENT => {
+                let expected = if step == INSPECT_SOURCE {
+                    formation
+                } else {
+                    parent.unwrap().id()
+                };
+                assert_eq!(
+                    world.resource::<FormationSelection>().selected(),
+                    Some(expected)
+                );
+                assert!(world.resource::<CommandQueue>().is_empty());
+                assert_eq!(Some(state), capture.before.as_ref());
+                if step == INSPECT_SOURCE {
+                    "inspect-child"
+                } else {
+                    "inspect-parent"
+                }
+            }
+            24 | 25 => {
+                let tool = world.resource::<crate::frontline::FrontLineToolState>();
+                let order = tool
+                    .selected_order()
+                    .expect("click selects a visible order");
+                let line = state
+                    .front_line_order(order)
+                    .expect("selected order exists");
+                assert_eq!(
+                    world.resource::<FormationSelection>().selected(),
+                    Some(line.commanding_formation())
+                );
+                if let Some(topology) = state.last_committed_frontage_presentation(order) {
+                    let selected = tool
+                        .selected_component()
+                        .expect("click selects a committed component");
+                    assert!(topology.component(selected).is_some());
+                }
+                assert!(world.resource::<CommandQueue>().is_empty());
+                if step == 24 {
+                    "selected-line"
+                } else {
+                    "selected-macro"
+                }
             }
             26 => {
                 let plan = state.formation_relocation(formation).unwrap();
@@ -648,8 +737,13 @@ fn advance(world: &mut World) {
         return;
     }
     let (step, phase) = (capture.step, capture.phase);
-    if step == 5 && phase == 0 {
+    if matches!(step, 5 | 34) && phase == 0 {
         resize(world, 1280., 720., 1.25);
+    }
+    if step == 25 && phase == 0 {
+        world
+            .resource_mut::<crate::overview::Overview>()
+            .view_override = crate::overview::ViewOverride::Macro;
     }
     if step == 9 {
         let state = world.resource::<SimulationResource>().state();
@@ -671,7 +765,8 @@ fn advance(world: &mut World) {
     if phase == 22 {
         check_stage(world, step);
     }
-    if (matches!(step, 17 | 23 | 26..=28)
+    if (matches!(step, 17 | 25..=28 | 36)
+        || step == 23 && !world.resource::<MarchCapture>().command_ux
         || step == 13 && world.resource::<MarchCapture>().direct_opening.is_some())
         && phase == 30
     {
@@ -684,9 +779,17 @@ fn advance(world: &mut World) {
         world.write_message(AppExit::Success);
         return;
     }
+    if step == 23 && phase == 30 {
+        let state = world.resource::<SimulationResource>().state().clone();
+        world.resource_mut::<MarchCapture>().before = Some(state);
+    }
     let mut capture = world.resource_mut::<MarchCapture>();
     if phase == 30 || step == 9 {
-        capture.step += 1;
+        capture.step = match step {
+            23 => INSPECT_SOURCE,
+            INSPECT_PARENT => 24,
+            _ => step + 1,
+        };
         capture.phase = 0;
     } else {
         capture.phase += 1;
