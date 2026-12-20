@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)] [string] $OutputDirectory,
     [Parameter(Mandatory)] [string] $MapDirectory,
     [ValidateSet('manual','milan','dual','battle')] [string[]] $Cases = @('manual','milan','dual','battle'),
-    [switch] $RenderDiagnostics
+    [switch] $RenderDiagnostics,
+    [switch] $SampleTimeline
 )
 $ErrorActionPreference = 'Stop'
 $exePath = (Resolve-Path -LiteralPath $Executable).Path
@@ -19,6 +20,7 @@ $outputPath = (New-Item -ItemType Directory -Path $OutputDirectory -Force).FullN
     mapDirectory = $mapPath
     mapSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $mapPath 'northern_italy.echmap')).Hash
     renderDiagnostics = [bool]$RenderDiagnostics
+    sampleTimeline = [bool]$SampleTimeline
     processor = $env:PROCESSOR_IDENTIFIER
     logicalProcessors = $env:NUMBER_OF_PROCESSORS
 } | ConvertTo-Json | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $outputPath 'run.json')
@@ -47,10 +49,12 @@ try {
         $env:ECH_STACK_BATTLE_PROBE = if ($case -eq 'battle') { $casePath } else { $null }
         $env:ECH_FRONTAGE_REVIEW = if ($case -in 'milan','dual') { $case } else { $null }
         $arguments = if ($case -eq 'battle') { @('--scenario=original') } else { @('--scenario=free-play') }
+        $startUtc = [DateTime]::UtcNow
         $clock = [System.Diagnostics.Stopwatch]::StartNew()
         $worker = Start-Process -FilePath $exePath -ArgumentList $arguments -WindowStyle Hidden -PassThru `
             -RedirectStandardOutput (Join-Path $casePath 'stdout.log') -RedirectStandardError (Join-Path $casePath 'stderr.log')
         $samples = 0
+        $timeline = [System.Collections.Generic.List[object]]::new()
         $peakWorking = 0L
         $sampledWorking = 0L
         $privateBytes = 0L
@@ -64,6 +68,13 @@ try {
                     $sampledWorking = [Math]::Max($sampledWorking, $worker.WorkingSet64)
                     $privateBytes = [Math]::Max($privateBytes, $worker.PrivateMemorySize64)
                     $cpuMilliseconds = [Math]::Max($cpuMilliseconds, $worker.TotalProcessorTime.TotalMilliseconds)
+                    if ($SampleTimeline) {
+                        $timeline.Add([pscustomobject]@{
+                            elapsedMilliseconds = $clock.ElapsedMilliseconds
+                            workingBytes = $worker.WorkingSet64
+                            privateBytes = $worker.PrivateMemorySize64
+                        })
+                    }
                     $samples++
                 } catch { if (!$worker.HasExited) { throw } }
                 if ($clock.Elapsed.TotalMinutes -gt 5) { throw "$case exceeded five minutes." }
@@ -80,6 +91,19 @@ try {
         } finally {
             if (!$worker.HasExited) { $worker.Kill(); $worker.WaitForExit() }
             $worker.Dispose()
+            if ($SampleTimeline) {
+                $timeline | Export-Csv -NoTypeInformation -LiteralPath (Join-Path $casePath 'memory-timeline.csv')
+                if ($case -eq 'battle') {
+                    # Capture follows each warm-up. Keep the approximate marker
+                    # time so samples can be compared inside the running phase.
+                    Get-ChildItem -LiteralPath $casePath -Filter '*.ppm' | ForEach-Object {
+                        [pscustomobject]@{
+                            scene = $_.BaseName
+                            elapsedMilliseconds = [long]($_.CreationTimeUtc - $startUtc).TotalMilliseconds
+                        }
+                    } | Export-Csv -NoTypeInformation -LiteralPath (Join-Path $casePath 'capture-times.csv')
+                }
+            }
             $memoryRows | Export-Csv -NoTypeInformation -LiteralPath (Join-Path $outputPath 'memory.csv')
         }
     }

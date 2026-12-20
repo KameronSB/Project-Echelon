@@ -42,6 +42,29 @@ def render_summary(capture):
             print(f'  {name}: {quantiles(samples)}{" ms" if time_sample else " invocations/primitives"}')
 
 
+def battle_memory(directory, scenes):
+    """Compare interior windows after the one-second post-capture settling period."""
+    timeline = directory / 'memory-timeline.csv'
+    if not timeline.exists():
+        return
+    with timeline.open(encoding='utf-8-sig', newline='') as stream:
+        samples = list(csv.DictReader(stream))
+    with (directory / 'capture-times.csv').open(encoding='utf-8-sig', newline='') as stream:
+        markers = {row['scene']: int(row['elapsedMilliseconds']) for row in csv.DictReader(stream)}
+    if set(markers) != set(scenes):
+        raise ValueError(f'{directory} has incomplete battle timing markers')
+    for scene, marker in sorted(markers.items()):
+        for column in ('workingBytes', 'privateBytes'):
+            def window(start):
+                values = [int(row[column]) / 2**20 for row in samples
+                          if start <= int(row['elapsedMilliseconds']) - marker < start + 1000]
+                if len(values) < 5:
+                    raise ValueError(f'{scene} has too few process samples at {start} ms')
+                return statistics.median(values)
+            early, late = window(1500), window(4500)
+            print(f'memory {scene} {column} MiB {early:.2f} -> {late:.2f} ({late-early:+.2f})')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('runs', type=pathlib.Path, nargs='+')
@@ -89,6 +112,7 @@ def main():
             with (battle.parent / 'summary.csv').open(newline='') as stream:
                 summary = list(csv.DictReader(stream))
                 assert len(summary) == len(groups) == 6 and all(row['authoritative_equal'] == 'true' and row['ticks'] == '5' for row in summary)
+            battle_memory(battle.parent, groups)
             for case, rows in groups.items():
                 print(f'battle {case}: frame {quantiles([float(row["frame_ms"]) for row in rows])}; update {quantiles([float(row["update_ms"]) for row in rows])}; post-update {quantiles([float(row["post_update_ms"]) for row in rows])} ms')
 
