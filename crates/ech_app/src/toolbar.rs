@@ -2023,15 +2023,15 @@ fn update_toolbar_nodes(
                     let owner = front_line.draft_owner().and_then(|id| simulation.state().oob().formation(id))
                         .map_or("Formation", |record| record.technical_label());
                     let verb = if front_line.is_editing() { "Edit" } else { "Draft" };
-                    format!("{verb} · {owner}  |  {}", front_line.draft_hint())
+                    format!("{verb} · {owner}  |  {}", draft_guidance(&front_line, simulation.state()))
                 }
                 ToolbarContext::FrontLineSelection => selected_front_line_order.map_or_else(String::new, |order| {
                     let owner = command_name(order.commanding_formation());
                     if !simulation.can_command_faction(order.owning_faction()) { return "Observed frontline | outside your command".into(); }
                     if let Some(delegation) = simulation.state().army_delegation(order.id()) {
-                        format!("Army frontline | {owner}\n{participant_count} Bn deployed by {} Corps", delegation.children.len())
+                        format!("Army frontline | {owner}\n{participant_count} Bn assigned via {} Corps", delegation.children.len())
                     } else {
-                        format!("Frontline | {owner}\n{participant_count} deployed battalions")
+                        format!("Frontline | {owner}\n{participant_count} assigned battalions")
                     }
                 }),
                 ToolbarContext::OffensivePlan => {
@@ -2110,7 +2110,7 @@ fn update_toolbar_nodes(
             ToolbarContext::OffensivePlan => "OFFENSIVE / ENEMY HANDLING",
             ToolbarContext::FrontLineObjective => "FRONTLINE OBJECTIVE",
             ToolbarContext::FrontLineDrawing | ToolbarContext::FrontLineEditing => {
-                text.set_if_neq(Text::new(front_line.draft_hint()));
+                text.set_if_neq(Text::new(draft_guidance(&front_line, simulation.state())));
                 return;
             }
             ToolbarContext::CombatSelection => "COMBAT PRESENTATION",
@@ -2249,6 +2249,23 @@ fn update_toolbar_nodes(
             **text = output;
         }
     }
+}
+
+/// The ordinary draft confirmation is also the player's chance to keep a
+/// previous march. Editing a retained line does not release movement.
+fn draft_guidance(tool: &FrontLineToolState, state: &ech_sim::GameState) -> String {
+    if tool.proposal_ready()
+        && !tool.is_editing()
+        && let Some(owner) = tool.draft_owner()
+    {
+        let (held, moving) = state.frontline_march_release(owner);
+        if held + moving > 0 {
+            return format!(
+                "Confirm to deploy · replaces {held} holds, {moving} moving · Esc keeps orders"
+            );
+        }
+    }
+    tool.draft_hint()
 }
 
 /// Run the ordinary toolbar handler for an opt-in rendered acceptance probe.

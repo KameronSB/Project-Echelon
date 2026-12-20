@@ -133,27 +133,66 @@ fn intelligence_observation_protects_waiting_handoff_and_its_receiver() {
         panic!("Army fixture")
     };
     let receiver = *corps.first().unwrap();
-    assist(&mut state, DIVISION);
-    let move_preview = state
-        .preview_formation_relocation(crate::RelocationRequest {
-            issuing_faction: SIDE,
-            formation: DIVISION,
-            hq_destination: MicroHexCoord::new(-5, 0),
-            facing: HexDirection::East,
-        })
-        .unwrap();
-    issue(
+    let CommandResult::CorpsCreation(crate::CorpsCreationResult::Created {
+        corps_id: old_parent,
+        ..
+    }) = issue(
         &mut state,
-        GameCommand::RepositionFormation {
-            preview: Box::new(move_preview),
+        GameCommand::CreateCorps {
+            issuing_faction: SIDE,
+            subordinate_formations: [DIVISION, FormationId::new(112)].to_vec(),
         },
-    );
+    )
+    else {
+        panic!("original Corps")
+    };
+    let edges = (-3..=3)
+        .flat_map(|r| {
+            let own = MicroHexCoord::new(0, r);
+            [
+                FrontLineEdge::new(own, MicroHexCoord::new(1, r - 1), HexDirection::NorthEast),
+                FrontLineEdge::new(own, MicroHexCoord::new(1, r), HexDirection::East),
+            ]
+        })
+        .collect();
+    let CommandResult::FrontLineOrder(FrontLineCommandResult::Created {
+        order_id: source, ..
+    }) = issue(
+        &mut state,
+        GameCommand::CreateDefensiveFrontLineOrder {
+            issuing_faction: SIDE,
+            commanding_formation: receiver,
+            edges,
+        },
+    )
+    else {
+        panic!("target frontline")
+    };
+    assist(&mut state, DIVISION);
+    let march = state
+        .preview_player_march(
+            crate::RelocationRequest {
+                issuing_faction: SIDE,
+                formation: old_parent,
+                hq_destination: MicroHexCoord::new(-7, 6),
+                facing: HexDirection::West,
+            },
+            false,
+        )
+        .unwrap();
+    assert!(matches!(
+        issue(&mut state, march.command()),
+        CommandResult::FormationRelocation(crate::RelocationCommandResult::Accepted { .. })
+    ));
     assert!(state.observe_command(SIDE, DIVISION).unwrap().manual_orders > 0);
     let p = state
         .preview_handoff(
             state.unique_country_for_faction(SIDE).unwrap(),
             &[DIVISION],
-            crate::HandoffAction::ReportTo(receiver),
+            crate::HandoffAction::ReportAndJoin {
+                superior: receiver,
+                source,
+            },
         )
         .unwrap();
     let CommandResult::Handoff(crate::HandoffResult::Pending(id, _)) =

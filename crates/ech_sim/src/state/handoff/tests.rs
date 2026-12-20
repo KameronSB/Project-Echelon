@@ -262,26 +262,30 @@ fn pending() -> (
 ) {
     let mut s = fixture();
     let (_, target) = army(&mut s, &[130, 140]);
+    let (_, owner) = army(&mut s, &[110, 112]);
+    let source = player_orders::front(&mut s, target);
     let id = FormationId::new(110);
-    let move_preview = s
-        .preview_formation_relocation(RelocationRequest {
-            issuing_faction: SIDE,
-            formation: id,
-            hq_destination: MicroHexCoord::new(-5, 0),
-            facing: HexDirection::East,
-        })
+    let review = s
+        .preview_player_march(
+            RelocationRequest {
+                issuing_faction: SIDE,
+                formation: owner,
+                hq_destination: MicroHexCoord::new(-7, 6),
+                facing: HexDirection::West,
+            },
+            false,
+        )
         .unwrap();
-    let CommandResult::FormationRelocation(RelocationCommandResult::Accepted { plan_id }) = issue(
-        &mut s,
-        GameCommand::RepositionFormation {
-            preview: Box::new(move_preview),
-        },
-    ) else {
-        panic!("reposition")
+    let CommandResult::FormationRelocation(RelocationCommandResult::Accepted { plan_id }) =
+        issue(&mut s, review.command())
+    else {
+        panic!("Corps march")
     };
-    let p = s
-        .preview_handoff(actor(&s), &[id], Action::ReportTo(target))
-        .unwrap();
+    let action = Action::ReportAndJoin {
+        superior: target,
+        source,
+    };
+    let p = s.preview_handoff(actor(&s), &[id], action).unwrap();
     assert_eq!(p.waiting, Some(HandoffWait::Relocation));
     let before = s.clone();
     let CommandResult::Handoff(Outcome::Pending(ticket, HandoffWait::Relocation)) =
@@ -293,7 +297,7 @@ fn pending() -> (
     assert_eq!(s.relocations, before.relocations);
     assert_eq!(s.oob, before.oob);
     assert_eq!(
-        s.preview_handoff(actor(&s), &[id], Action::ReportTo(target)),
+        s.preview_handoff(actor(&s), &[id], action),
         Err(Reject::Pending)
     );
     (s, id, target, ticket, plan_id)
@@ -302,6 +306,8 @@ fn pending() -> (
 #[test]
 fn handoff_pending_roundtrip_cancellation_timeout_and_deterministic_completion() {
     let (mut s, id, target, ticket, plan_id) = pending();
+    let original_parent = parent(&s, id);
+    assert!(original_parent.is_some());
     s.advance_one_tick();
     let mut loaded = reload(&s);
     let mut cancelled = loaded.clone();
@@ -319,7 +325,7 @@ fn handoff_pending_roundtrip_cancellation_timeout_and_deterministic_completion()
         cancelled.handoff(ticket).unwrap().status,
         HandoffStatus::Cancelled
     );
-    assert_eq!(parent(&cancelled, id), None);
+    assert_eq!(parent(&cancelled, id), original_parent);
     assert_eq!(cancelled.relocations, s.relocations);
     let mut expired = s.clone();
     expired.advance_ticks(TIMEOUT);
@@ -327,7 +333,7 @@ fn handoff_pending_roundtrip_cancellation_timeout_and_deterministic_completion()
         expired.handoff(ticket).unwrap().status,
         HandoffStatus::Rejected(Reject::Expired)
     );
-    assert_eq!(parent(&expired, id), None);
+    assert_eq!(parent(&expired, id), original_parent);
     for state in [&mut s, &mut loaded] {
         issue(
             state,
@@ -337,7 +343,7 @@ fn handoff_pending_roundtrip_cancellation_timeout_and_deterministic_completion()
             },
         );
         state.advance_ticks(2);
-        assert_eq!(parent(state, id), None);
+        assert_eq!(parent(state, id), original_parent);
         state.advance_one_tick();
         assert_eq!(
             state.handoff(ticket).unwrap().status,
@@ -599,7 +605,7 @@ fn rapid_assignment_accepts_mixed_corps_and_division_then_unassigns() {
 }
 
 #[test]
-fn rapid_assignment_pending_batch_is_pinned_across_reload() {
+fn rapid_assignment_batch_retains_compatible_march_across_reload() {
     let mut s = fixture();
     let (army_id, _) = two_corps_one_army(&mut s);
     let division = FormationId::new(140);
@@ -625,31 +631,18 @@ fn rapid_assignment_pending_batch_is_pinned_across_reload() {
         .unwrap();
     assert!(reviewed.requires_review);
     let proposal = rapid_preview(&reviewed.command).clone();
-    assert_eq!(proposal.waiting, Some(HandoffWait::Relocation));
-    let CommandResult::Handoff(Outcome::Pending(ticket, HandoffWait::Relocation)) =
-        issue(&mut s, reviewed.command)
-    else {
-        panic!("expected a pending assignment")
+    assert_eq!(proposal.waiting, None);
+    let before = s.relocation_plan(plan_id).unwrap().clone();
+    let CommandResult::Handoff(Outcome::Completed(ticket)) = issue(&mut s, reviewed.command) else {
+        panic!("compatible movement should not block reporting")
     };
-    assert_eq!(parent(&s, division), None);
-    assert_eq!(parent(&s, regiment), None);
+    assert_eq!(parent(&s, division), proposal.destination_for(division));
+    assert_eq!(parent(&s, regiment), proposal.destination_for(regiment));
+    assert_eq!(s.relocation_plan(plan_id), Some(&before));
+    assert_eq!(s.handoff(ticket).unwrap().status, HandoffStatus::Completed);
     let mut loaded = reload(&s);
-    for state in [&mut s, &mut loaded] {
-        issue(
-            state,
-            GameCommand::CancelFormationRelocation {
-                issuing_faction: SIDE,
-                plan_id,
-            },
-        );
-        state.advance_ticks(RETRY);
-        assert_eq!(
-            state.handoff(ticket).unwrap().status,
-            HandoffStatus::Completed
-        );
-        assert_eq!(parent(state, division), proposal.destination_for(division));
-        assert_eq!(parent(state, regiment), proposal.destination_for(regiment));
-    }
+    s.advance_ticks(RETRY);
+    loaded.advance_ticks(RETRY);
     assert!(s == loaded);
 }
 

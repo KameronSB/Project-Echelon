@@ -792,6 +792,8 @@ pub enum FrontLineRejection {
     UnsafeFrontageChange,
     /// A fallback or independent objective owns an affected sector.
     ActiveFrontlineDuty,
+    /// Resolve the higher or protected march before giving this frontage.
+    ConflictingRelocation,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

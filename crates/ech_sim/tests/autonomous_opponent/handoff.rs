@@ -56,28 +56,34 @@ fn loan(game: &mut GameState) -> (FormationId, FormationId) {
     (leaf, regiment)
 }
 
-fn relocate(game: &mut GameState) -> RelocationPlanId {
-    let hq = game.oob().formation(DIVISION).unwrap().hq_unit().unwrap();
+fn relocate(game: &mut GameState, formation: FormationId) -> RelocationPlanId {
+    let hq = game.oob().formation(formation).unwrap().hq_unit().unwrap();
     let at = game.unit(hq).unwrap().position();
     let preview = (0..=2)
         .flat_map(|r| at.checked_ring(r).unwrap())
         .find_map(|hq_destination| {
-            game.preview_formation_relocation(RelocationRequest {
-                issuing_faction: PLAYER,
-                formation: DIVISION,
-                hq_destination,
-                facing: HexDirection::East,
-            })
+            game.preview_player_march(
+                RelocationRequest {
+                    issuing_faction: PLAYER,
+                    formation,
+                    hq_destination,
+                    facing: HexDirection::East,
+                },
+                false,
+            )
             .ok()
-            .filter(|p| p.participants.iter().any(|u| u.origin != u.destination))
+            .filter(|p| {
+                p.march
+                    .preview
+                    .participants
+                    .iter()
+                    .any(|u| u.origin != u.destination)
+            })
         })
         .expect("a legal local relocation");
-    let CommandResult::FormationRelocation(RelocationCommandResult::Accepted { plan_id }) = issue(
-        game,
-        GameCommand::RepositionFormation {
-            preview: Box::new(preview),
-        },
-    ) else {
+    let CommandResult::FormationRelocation(RelocationCommandResult::Accepted { plan_id }) =
+        issue(game, preview.command())
+    else {
         panic!("relocation admission")
     };
     plan_id
@@ -103,10 +109,52 @@ fn pending_handoff_and_temporary_loan_survive_opponent_reload_and_takeover() {
     ) else {
         panic!("player Corps")
     };
+    let CommandResult::CorpsCreation(CorpsCreationResult::Created {
+        corps_id: old_parent,
+        ..
+    }) = issue(
+        &mut game,
+        GameCommand::CreateCorps {
+            issuing_faction: PLAYER,
+            subordinate_formations: [DIVISION, DONOR].to_vec(),
+        },
+    )
+    else {
+        panic!("original Corps")
+    };
+    let edges = (11..=14)
+        .flat_map(|r| {
+            let own = MicroHexCoord::new(0, r);
+            [
+                FrontLineEdge::new(own, MicroHexCoord::new(1, r - 1), HexDirection::NorthEast),
+                FrontLineEdge::new(own, MicroHexCoord::new(1, r), HexDirection::East),
+            ]
+        })
+        .collect();
+    let CommandResult::FrontLineOrder(FrontLineCommandResult::Created {
+        order_id: source, ..
+    }) = issue(
+        &mut game,
+        GameCommand::CreateDefensiveFrontLineOrder {
+            issuing_faction: PLAYER,
+            commanding_formation: corps_id,
+            edges,
+        },
+    )
+    else {
+        panic!("target frontline")
+    };
     let (leaf, regiment) = loan(&mut game);
-    let plan_id = relocate(&mut game);
+    let plan_id = relocate(&mut game, old_parent);
     let transfer = game
-        .preview_handoff(actor, &[DIVISION], HandoffAction::ReportTo(corps_id))
+        .preview_handoff(
+            actor,
+            &[DIVISION],
+            HandoffAction::ReportAndJoin {
+                superior: corps_id,
+                source,
+            },
+        )
         .unwrap();
     let CommandResult::Handoff(HandoffResult::Pending(ticket, HandoffWait::Relocation)) =
         issue(&mut game, transfer.command())
@@ -153,7 +201,7 @@ fn pending_handoff_and_temporary_loan_survive_opponent_reload_and_takeover() {
             CommandResult::FormationRelocation(RelocationCommandResult::Cancelled { plan_id })
         );
         state.advance_ticks(due - state.clock().elapsed().value() - 1);
-        assert_eq!(parent(state, DIVISION), None);
+        assert_eq!(parent(state, DIVISION), Some(old_parent));
         assert_eq!(state.pending_handoffs().count(), 1);
         state.advance_one_tick();
         assert_eq!(

@@ -1982,6 +1982,53 @@ impl GameState {
                 crate::OffensivePlanRejection::PointObjectiveOwnsPlan,
             ));
         }
+        // Only a newly submitted frontline assignment may supersede routine
+        // relocation ownership. The projection/planner itself never releases a
+        // hold, and failed geometry or delegated allocation leaves it intact.
+        if let GameCommand::CreateFrontLineOrder {
+            commanding_formation,
+            ..
+        }
+        | GameCommand::CreateDefensiveFrontLineOrder {
+            commanding_formation,
+            ..
+        } = command
+        {
+            match self.review_frontline_marches(*commanding_formation) {
+                Err(reason) => {
+                    return CommandResult::FrontLineOrder(FrontLineCommandResult::Rejected(reason));
+                }
+                Ok(units) if !units.is_empty() => {
+                    if self.branch_handoff_pending(*commanding_formation) {
+                        return CommandResult::FrontLineOrder(FrontLineCommandResult::Rejected(
+                            FrontLineRejection::ConflictingRelocation,
+                        ));
+                    }
+                    let mut candidate = self.clone();
+                    candidate.release_frontline_marches(units);
+                    let result = candidate.apply_command_for_actor(actor, command);
+                    if let CommandResult::FrontLineOrder(FrontLineCommandResult::Created {
+                        order_id,
+                        ..
+                    }) = result
+                    {
+                        if candidate
+                            .front_line_order(order_id)
+                            .is_none_or(|line| line.deployment().is_unresolved())
+                        {
+                            return CommandResult::FrontLineOrder(
+                                FrontLineCommandResult::Rejected(
+                                    FrontLineRejection::UnsafeFrontageChange,
+                                ),
+                            );
+                        }
+                        *self = candidate;
+                    }
+                    return result;
+                }
+                Ok(_) => {}
+            }
+        }
         if let Some(result) = self.army_command(command) {
             self.note_intelligence_command(command, &result);
             self.publish_command_destinations();
@@ -3011,10 +3058,15 @@ impl GameState {
                             .get(unit)
                             .is_some_and(|&source| source != id)
                         || self.command.reserve_by_unit.contains_key(unit)
-                        || self.relocation_owner(*unit).is_some()
                 }))
         {
             return Err(FrontLineRejection::ConflictingResponsibility);
+        }
+        if participating
+            && !self.review_frontline_marches(formation)?.is_empty()
+            && self.branch_handoff_pending(formation)
+        {
+            return Err(FrontLineRejection::ConflictingRelocation);
         }
         Ok(order)
     }
@@ -3038,6 +3090,45 @@ impl GameState {
             }
             Err(index) if participating => participants.insert(index, formation),
             _ => {}
+        }
+        let released = if participating {
+            match self.review_frontline_marches(formation) {
+                Ok(units) => units,
+                Err(reason) => return FrontLineCommandResult::Rejected(reason),
+            }
+        } else {
+            BTreeSet::new()
+        };
+        if !released.is_empty() {
+            let mut candidate = self.clone();
+            candidate.release_frontline_marches(released);
+            let result =
+                candidate.set_front_line_participation(faction, id, formation, participating);
+            if !matches!(result, FrontLineCommandResult::ParticipationSet { .. }) {
+                return result;
+            }
+            // An already-listed explicit return still needs the ordinary
+            // deployment solver after releasing its assembly hold.
+            if self
+                .front_line_order(id)
+                .is_some_and(|line| line.participating_formations().contains(&formation))
+            {
+                candidate.pending_headquarters_positioning.insert(formation);
+                let _ = candidate
+                    .reconcile_front_line_deployment(id, FrontLineReconcileRequest::membership());
+            }
+            if candidate
+                .front_line_order(id)
+                .is_none_or(|line| line.deployment().is_unresolved())
+                || candidate
+                    .effective_operational_manoeuvre_battalion_ids(formation)
+                    .iter()
+                    .any(|unit| candidate.front_line_assignment_by_unit.get(unit) != Some(&id))
+            {
+                return FrontLineCommandResult::Rejected(FrontLineRejection::UnsafeFrontageChange);
+            }
+            *self = candidate;
+            return result;
         }
         let order = self
             .front_line_orders
