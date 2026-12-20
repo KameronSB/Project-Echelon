@@ -8,6 +8,7 @@ Cargo.lock text eol=lf
 
 # The reference instrumentation applies to LF Rust sources in Windows worktrees.
 tools/operational_ai_v31_reference.patch text eol=lf
+docs/evidence/command-ux-performance-v1/render/reference-instrumentation.patch text eol=lf
 
 # Save bindings fingerprint these immutable sidecars byte-for-byte. Preserve
 # their existing line endings in every checkout without changing the save schema.

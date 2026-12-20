@@ -1,0 +1,88 @@
+﻿[CmdletBinding()]
+param(
+    [Parameter(Mandatory)] [string] $Executable,
+    [Parameter(Mandatory)] [string] $OutputDirectory,
+    [Parameter(Mandatory)] [string] $MapDirectory,
+    [ValidateSet('manual','milan','dual','battle')] [string[]] $Cases = @('manual','milan','dual','battle'),
+    [switch] $RenderDiagnostics
+)
+$ErrorActionPreference = 'Stop'
+$exePath = (Resolve-Path -LiteralPath $Executable).Path
+$mapPath = (Resolve-Path -LiteralPath $MapDirectory).Path
+$outputPath = (New-Item -ItemType Directory -Path $OutputDirectory -Force).FullName
+# Runtime assets are resolved by the compiled application's checkout. A
+# detached checkout must expose the same installed V3 package in its normal
+# location. ECH_V3_ASSET_DIR also identifies the requested reference in logs.
+[pscustomobject]@{
+    executable = $exePath
+    executableSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $exePath).Hash
+    mapDirectory = $mapPath
+    mapSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $mapPath 'northern_italy.echmap')).Hash
+    renderDiagnostics = [bool]$RenderDiagnostics
+    processor = $env:PROCESSOR_IDENTIFIER
+    logicalProcessors = $env:NUMBER_OF_PROCESSORS
+} | ConvertTo-Json | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $outputPath 'run.json')
+$memoryRows = [System.Collections.Generic.List[object]]::new()
+$environment = @{}
+$keys = @('ECH_V3_ASSET_DIR', 'ECH_TIMING_CAPTURE', 'ECH_TIMING_AUTOSTART', 'ECH_ROOM_FIXED_BENCH',
+    'ECH_TIMING_RENDER_DIAGNOSTICS', 'ECH_STACK_BATTLE_PROBE', 'ECH_FRONTAGE_REVIEW',
+    'ECH_SAVE_DIRECTORY', 'ECH_HUD_PREFS_DIRECTORY', 'ECH_FREE_PLAY_OPPONENT', 'ECH_FREE_PLAY_SIDE', 'ECH_STRATEGIC_WIDTH')
+foreach ($key in $keys) { $environment[$key] = [Environment]::GetEnvironmentVariable($key, 'Process') }
+try {
+    $env:ECH_V3_ASSET_DIR = $mapPath
+    $env:ECH_FREE_PLAY_OPPONENT = $null
+    $env:ECH_FREE_PLAY_SIDE = $null
+    $env:ECH_STRATEGIC_WIDTH = '1920'
+    foreach ($case in $Cases) {
+        if (Get-Process -Name @('cargo','rustc','ech_app',[IO.Path]::GetFileNameWithoutExtension($exePath)) -ErrorAction SilentlyContinue) {
+            throw 'Competing build or game process is running.'
+        }
+        $casePath = (New-Item -ItemType Directory -Path (Join-Path $outputPath $case)).FullName
+        $env:ECH_SAVE_DIRECTORY = (New-Item -ItemType Directory -Path (Join-Path $casePath 'saves')).FullName
+        $env:ECH_HUD_PREFS_DIRECTORY = (New-Item -ItemType Directory -Path (Join-Path $casePath 'prefs')).FullName
+        $env:ECH_TIMING_CAPTURE = $casePath
+        $env:ECH_TIMING_AUTOSTART = '1'
+        $env:ECH_TIMING_RENDER_DIAGNOSTICS = if ($RenderDiagnostics) { '1' } else { $null }
+        $env:ECH_ROOM_FIXED_BENCH = if ($case -eq 'battle') { $null } else { '1' }
+        $env:ECH_STACK_BATTLE_PROBE = if ($case -eq 'battle') { $casePath } else { $null }
+        $env:ECH_FRONTAGE_REVIEW = if ($case -in 'milan','dual') { $case } else { $null }
+        $arguments = if ($case -eq 'battle') { @('--scenario=original') } else { @('--scenario=free-play') }
+        $clock = [System.Diagnostics.Stopwatch]::StartNew()
+        $worker = Start-Process -FilePath $exePath -ArgumentList $arguments -WindowStyle Hidden -PassThru `
+            -RedirectStandardOutput (Join-Path $casePath 'stdout.log') -RedirectStandardError (Join-Path $casePath 'stderr.log')
+        $samples = 0
+        $peakWorking = 0L
+        $sampledWorking = 0L
+        $privateBytes = 0L
+        $cpuMilliseconds = 0.0
+        try {
+            $null = $worker.Handle
+            do {
+                try {
+                    $worker.Refresh()
+                    $peakWorking = [Math]::Max($peakWorking, $worker.PeakWorkingSet64)
+                    $sampledWorking = [Math]::Max($sampledWorking, $worker.WorkingSet64)
+                    $privateBytes = [Math]::Max($privateBytes, $worker.PrivateMemorySize64)
+                    $cpuMilliseconds = [Math]::Max($cpuMilliseconds, $worker.TotalProcessorTime.TotalMilliseconds)
+                    $samples++
+                } catch { if (!$worker.HasExited) { throw } }
+                if ($clock.Elapsed.TotalMinutes -gt 5) { throw "$case exceeded five minutes." }
+            } until ($worker.WaitForExit(20))
+            $worker.WaitForExit()
+            if ($worker.ExitCode -ne 0) { throw "$case exited $($worker.ExitCode). See $casePath." }
+            if ($samples -eq 0) { throw "$case received no process samples." }
+            $memoryRows.Add([pscustomobject]@{
+                case = $case; elapsedMilliseconds = $clock.Elapsed.TotalMilliseconds; samples = $samples;
+                cpuMilliseconds = $cpuMilliseconds; peakWorkingBytes = $peakWorking;
+                sampledWorkingBytes = $sampledWorking; sampledPrivateBytes = $privateBytes
+            })
+            Write-Output "$case completed"
+        } finally {
+            if (!$worker.HasExited) { $worker.Kill(); $worker.WaitForExit() }
+            $worker.Dispose()
+            $memoryRows | Export-Csv -NoTypeInformation -LiteralPath (Join-Path $outputPath 'memory.csv')
+        }
+    }
+} finally {
+    foreach ($key in $keys) { [Environment]::SetEnvironmentVariable($key, $environment[$key], 'Process') }
+}

@@ -6,7 +6,14 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use bevy::{prelude::*, time::TimeSystems, window::PrimaryWindow};
+use bevy::{
+    app::MainScheduleOrder,
+    diagnostic::DiagnosticsStore,
+    ecs::schedule::ScheduleLabel,
+    prelude::*,
+    time::{TimeSystems, TimeUpdateStrategy},
+    window::PrimaryWindow,
+};
 
 use crate::{clock::SpeedLevel, simulation::SimulationResource};
 
@@ -14,6 +21,13 @@ const MAX_FRAMES: usize = 20_000;
 const MAX_DURATION: Duration = Duration::from_secs(60);
 
 pub(crate) struct TimingCapturePlugin;
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq, ScheduleLabel)]
+struct BeforeMeasuredUpdate;
+#[derive(Clone, Debug, Eq, Hash, PartialEq, ScheduleLabel)]
+struct AfterMeasuredUpdate;
+#[derive(Clone, Debug, Eq, Hash, PartialEq, ScheduleLabel)]
+struct AfterMeasuredPostUpdate;
 
 /// Opt-in evidence routes publish exit only after their final observed frame.
 #[derive(SystemSet, Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -34,6 +48,8 @@ impl Plugin for TimingCapturePlugin {
             current: None,
             frames: Vec::new(),
             metadata: String::new(),
+            fixed_room: std::env::var_os("ECH_ROOM_FIXED_BENCH").is_some(),
+            render_diagnostics: std::env::var_os("ECH_TIMING_RENDER_DIAGNOSTICS").is_some(),
         })
         .add_systems(
             First,
@@ -42,7 +58,33 @@ impl Plugin for TimingCapturePlugin {
                 .run_if(crate::session::playing),
         )
         .add_systems(Last, end_frame.after(ProbeFrameComplete));
-        if std::env::var_os("ECH_ROOM_BENCH").is_some() {
+        if std::env::var_os("ECH_TIMING_RENDER_DIAGNOSTICS").is_some() {
+            app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
+        }
+        app.init_schedule(BeforeMeasuredUpdate)
+            .init_schedule(AfterMeasuredUpdate)
+            .init_schedule(AfterMeasuredPostUpdate)
+            .add_systems(BeforeMeasuredUpdate, before_measured_update)
+            .add_systems(AfterMeasuredUpdate, after_measured_update)
+            .add_systems(AfterMeasuredPostUpdate, after_measured_post_update);
+        let mut order = app.world_mut().resource_mut::<MainScheduleOrder>();
+        order.insert_before(Update, BeforeMeasuredUpdate);
+        order.insert_after(Update, AfterMeasuredUpdate);
+        order.insert_after(PostUpdate, AfterMeasuredPostUpdate);
+        if std::env::var_os("ECH_ROOM_FIXED_BENCH").is_some() {
+            // Equal elapsed driver inputs through ordinary fixed-step playback.
+            // The inter-frame stopwatch still measures actual wall time.
+            app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_nanos(
+                31_250_000,
+            )))
+            .insert_resource(bevy::winit::WinitSettings::continuous())
+            .add_systems(
+                Last,
+                fixed_room_benchmark
+                    .in_set(ProbeFrameComplete)
+                    .run_if(crate::session::playing),
+            );
+        } else if std::env::var_os("ECH_ROOM_BENCH").is_some() {
             app.insert_resource(bevy::winit::WinitSettings::continuous())
                 .add_systems(
                     Last,
@@ -105,9 +147,98 @@ fn room_benchmark(world: &mut World) {
     }
 }
 
+/// Same frames, camera positions, browser queries and 240 exact ordinary ticks in each run.
+fn fixed_room_benchmark(world: &mut World) {
+    use crate::clock::{ClockButtonAction as Action, ClockControl, apply_clock_button};
+    use bevy::window::PresentMode;
+    let timing = world.resource::<TimingCapture>();
+    if timing.started.is_none() {
+        let mut window = world.query::<&mut Window>().single_mut(world).unwrap();
+        if window.physical_width() != 1920
+            || window.physical_height() != 1080
+            || window.scale_factor() != 1.0
+        {
+            window.resolution.set_scale_factor_override(Some(1.));
+            window.resolution.set(1920., 1080.);
+        }
+        window.present_mode = PresentMode::AutoNoVsync;
+        window.set_cursor_position(None);
+        world
+            .resource_mut::<crate::overview::Overview>()
+            .force_micro();
+        return;
+    }
+    let next = timing.frames.len() + 1;
+    match next {
+        120..240 => {
+            let pan = (next as f32 * 0.105).sin();
+            let target = world
+                .resource::<crate::camera::OperationalCameraSettings>()
+                .initial_target;
+            world.resource_mut::<crate::camera::CameraFocusRequest>().0 =
+                Some(target + Vec3::X * pan * 8.);
+        }
+        240..360 if next.is_multiple_of(4) => {
+            let query = ["Division", "Regiment", "Brigade", ""][(next / 4) % 4];
+            world
+                .resource_mut::<crate::oob_panel::OobPanelState>()
+                .configure_hierarchy_probe_view(query);
+            world.resource_mut::<crate::hud::HudLayout>().open_browser();
+        }
+        360 => {
+            world
+                .resource_mut::<crate::oob_panel::OobPanelState>()
+                .configure_hierarchy_probe_view("");
+            let mut clock = world.resource_mut::<ClockControl>();
+            apply_clock_button(&mut clock, Action::SelectSpeed(SpeedLevel::Four));
+            if clock.is_paused() {
+                apply_clock_button(&mut clock, Action::PauseToggle);
+            }
+        }
+        600 => {
+            world.write_message(bevy::app::AppExit::Success);
+        }
+        _ => {}
+    }
+}
+
+fn before_measured_update(mut capture: ResMut<TimingCapture>) {
+    if let Some(frame) = &mut capture.current {
+        frame.stage_started = Some(Instant::now());
+    }
+}
+fn after_measured_update(mut capture: ResMut<TimingCapture>) {
+    if let Some(frame) = &mut capture.current {
+        frame.update_ns = frame
+            .stage_started
+            .map_or(0, |start| start.elapsed().as_nanos());
+        frame.stage_started = Some(Instant::now());
+    }
+}
+fn after_measured_post_update(mut capture: ResMut<TimingCapture>) {
+    if let Some(frame) = &mut capture.current {
+        frame.post_update_ns = frame
+            .stage_started
+            .map_or(0, |start| start.elapsed().as_nanos());
+    }
+}
+
 #[derive(Default)]
 struct Frame {
     started: Option<Instant>,
+    stage_started: Option<Instant>,
+    update_ns: u128,
+    post_update_ns: u128,
+    micro_update_us: u128,
+    micro_source_visits: usize,
+    macro_source_visits: u64,
+    macro_update_us: u128,
+    micro_projection_us: u128,
+    formation_projection_us: u128,
+    counter_uploads: u64,
+    counter_upload_bytes: u64,
+    counter_clone_bytes: u64,
+    render_diagnostics: Vec<(String, f64)>,
     elapsed_ns: u128,
     inter_frame_ns: u128,
     real_delta_ns: u128,
@@ -138,6 +269,8 @@ pub(crate) struct TimingCapture {
     current: Option<Frame>,
     frames: Vec<Frame>,
     metadata: String,
+    fixed_room: bool,
+    render_diagnostics: bool,
 }
 
 impl TimingCapture {
@@ -153,6 +286,8 @@ impl TimingCapture {
             current: Some(Frame::default()),
             frames: Vec::new(),
             metadata: String::new(),
+            fixed_room: false,
+            render_diagnostics: false,
         }
     }
 
@@ -236,7 +371,7 @@ fn begin_frame(world: &mut World) {
             capture.started = Some(now);
             capture.previous_clock_change = None;
             capture.frames = Vec::with_capacity(MAX_FRAMES);
-            capture.metadata = metadata(world, "start");
+            capture.metadata = metadata(world, "start", capture.fixed_room);
             eprintln!("Timing capture started (F11 to stop, automatic stop at 60 s).");
         }
         let Some(started) = capture.started else {
@@ -259,6 +394,47 @@ fn end_frame(world: &mut World) {
             frame.schedule_wall_ns = frame
                 .started
                 .map_or(0, |started| started.elapsed().as_nanos());
+            if let Some(cache) = world.get_resource::<crate::units::micro_stacks::MicroStackCache>()
+            {
+                frame.micro_update_us = cache.last_update_micros;
+                frame.micro_source_visits = cache.last_source_visits;
+            }
+            if let Some(cache) = world.get_resource::<crate::macro_units::MacroUnitCache>() {
+                frame.macro_update_us = cache.last_update_micros;
+                frame.macro_source_visits = cache.source_visits;
+            }
+            if let Some(diagnostics) =
+                world.get_resource::<crate::units::micro_stacks::MicroCounterDiagnostics>()
+            {
+                frame.micro_projection_us = diagnostics.projection_micros;
+            }
+            if let Some(diagnostics) =
+                world.get_resource::<crate::formation_overview_ui::FormationCounterDiagnostics>()
+            {
+                frame.formation_projection_us = diagnostics.projection_micros;
+            }
+            if let Some(diagnostics) =
+                world.get_resource::<crate::counter_style::CounterUploadDiagnostics>()
+            {
+                frame.counter_uploads = diagnostics.uploads;
+                frame.counter_upload_bytes = diagnostics.bytes;
+                frame.counter_clone_bytes = diagnostics.cloned_bytes;
+            }
+            if capture.render_diagnostics
+                && let Some(diagnostics) = world.get_resource::<DiagnosticsStore>()
+            {
+                frame.render_diagnostics = diagnostics
+                    .iter()
+                    .filter_map(|d| {
+                        let path = d.path().as_str();
+                        if path.starts_with("render/") {
+                            Some((path.to_owned(), d.value()?))
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+            }
             capture.frames.push(frame);
         }
         if capture.frames.len() >= MAX_FRAMES
@@ -275,7 +451,7 @@ fn end_frame(world: &mut World) {
     });
 }
 
-fn metadata(world: &mut World, boundary: &str) -> String {
+fn metadata(world: &mut World, boundary: &str, fixed_room: bool) -> String {
     let mut value = format!(
         "[{boundary}]\nproject=Project Echelon\nexecutable={:?}\ndebug_assertions={}\nargs={:?}\nos={}\narch={}\n",
         std::env::current_exe(),
@@ -297,6 +473,9 @@ fn metadata(world: &mut World, boundary: &str) -> String {
         "ECH_COHESION_UI_PROBE",
         "ECH_SCENARIO_PROBE",
         "ECH_TIMING_AUTOSTART",
+        "ECH_ROOM_FIXED_BENCH",
+        "ECH_TIMING_RENDER_DIAGNOSTICS",
+        "ECH_FRONTAGE_REVIEW",
         "PROCESSOR_IDENTIFIER",
         "NUMBER_OF_PROCESSORS",
     ] {
@@ -313,6 +492,19 @@ fn metadata(world: &mut World, boundary: &str) -> String {
             state.work_diagnostics(),
         ));
     }
+    if fixed_room {
+        // Snapshot only at capture boundaries, outside per-tick measurement.
+        if let Some(simulation) = world.get_resource::<SimulationResource>() {
+            let digest = ech_sim::FrozenSimulation::capture(simulation.state())
+                .and_then(|snapshot| snapshot.canonical_digest());
+            value.push_str(&format!("authority_digest={digest:?}\n"));
+        }
+    }
+    value.push_str(&format!(
+        "entities={}\nui_nodes={}\n",
+        world.entities().len(),
+        world.query_filtered::<(), With<Node>>().iter(world).count()
+    ));
     if let Some(overview) = world.get_resource::<crate::overview::Overview>() {
         value.push_str(&format!(
             "view_override={:?}\nmacro_enabled={}\nterrain_only={}\n",
@@ -352,7 +544,9 @@ fn metadata(world: &mut World, boundary: &str) -> String {
 
 fn finish(world: &mut World, capture: &mut TimingCapture) {
     capture.started = None;
-    capture.metadata.push_str(&metadata(world, "end"));
+    capture
+        .metadata
+        .push_str(&metadata(world, "end", capture.fixed_room));
     match write_capture(capture) {
         Ok(path) => eprintln!("Timing capture written: {}", path.display()),
         Err(error) => eprintln!("Timing capture write failed: {error}"),
@@ -377,7 +571,7 @@ fn write_capture(capture: &TimingCapture) -> io::Result<PathBuf> {
     );
     writeln!(
         output,
-        "frame,elapsed_ns,inter_frame_ns,real_delta_ns,virtual_delta_ns,schedule_wall_ns,paused,speed,requested_ticks_per_second,tick_start,tick_end,ticks,batch_ns,tick_durations_ns,accumulator_ns,backlog_ticks,real_minus_virtual_ns,accumulator_discard_ns,clock_changed,clock_change_interval_ns"
+        "frame,elapsed_ns,inter_frame_ns,real_delta_ns,virtual_delta_ns,schedule_wall_ns,paused,speed,requested_ticks_per_second,tick_start,tick_end,ticks,batch_ns,tick_durations_ns,accumulator_ns,backlog_ticks,real_minus_virtual_ns,accumulator_discard_ns,clock_changed,clock_change_interval_ns,update_ns,post_update_ns,micro_update_us,micro_source_visits,macro_update_us,macro_source_visits_total,micro_projection_us,formation_projection_us,counter_uploads,counter_upload_bytes,counter_clone_bytes"
     )?;
     for (index, frame) in capture.frames.iter().enumerate() {
         let ticks = frame
@@ -388,7 +582,7 @@ fn write_capture(capture: &TimingCapture) -> io::Result<PathBuf> {
             .join(";");
         writeln!(
             output,
-            "{index},{},{},{},{},{},{},{},{},{},{},{},{},\"{ticks}\",{},{},{},{},{},{}",
+            "{index},{},{},{},{},{},{},{},{},{},{},{},{},\"{ticks}\",{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
             frame.elapsed_ns,
             frame.inter_frame_ns,
             frame.real_delta_ns,
@@ -409,9 +603,35 @@ fn write_capture(capture: &TimingCapture) -> io::Result<PathBuf> {
             frame
                 .clock_change_interval_ns
                 .map_or_else(String::new, |ns| ns.to_string()),
+            frame.update_ns,
+            frame.post_update_ns,
+            frame.micro_update_us,
+            frame.micro_source_visits,
+            frame.macro_update_us,
+            frame.macro_source_visits,
+            frame.micro_projection_us,
+            frame.formation_projection_us,
+            frame.counter_uploads,
+            frame.counter_upload_bytes,
+            frame.counter_clone_bytes,
         )?;
     }
     output.flush()?;
+    if capture.render_diagnostics {
+        let mut render_output = BufWriter::new(
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(path.with_extension("render.csv"))?,
+        );
+        writeln!(render_output, "frame,path,value")?;
+        for (index, frame) in capture.frames.iter().enumerate() {
+            for (name, value) in &frame.render_diagnostics {
+                writeln!(render_output, "{index},{name},{value}")?;
+            }
+        }
+        render_output.flush()?;
+    }
     let mut metadata = OpenOptions::new()
         .write(true)
         .create_new(true)
