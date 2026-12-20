@@ -714,7 +714,7 @@ impl Sheet {
                     if tab == Page::Command {
                         result.unit_command(state, id, &duty);
                     } else {
-                        result.unit_orders(state, &duty);
+                        result.unit_orders(state, id, &duty);
                     }
                 } else {
                     result.row("Duty", "Unit assignment unavailable");
@@ -808,9 +808,13 @@ impl Sheet {
         }
     }
 
-    fn unit_orders(&mut self, state: &GameState, duty: &ech_sim::UnitDuty) {
+    fn unit_orders(&mut self, state: &GameState, unit: UnitId, duty: &ech_sim::UnitDuty) {
         self.row("Role", duty.role.label());
         self.row("Execution", duty.execution.label());
+        if let Some(record) = state.unit(unit).filter(|u| u.is_on_map()) {
+            let here = record.position();
+            self.row("Position", format!("({}, {})", here.q(), here.r()));
+        }
         self.row(
             "Destination",
             duty.destination.map_or_else(
@@ -819,6 +823,45 @@ impl Sheet {
             ),
         );
         self.row("Situation", duty.reason.as_str());
+        let route = state.order(unit).filter(|o| o.status().is_active());
+        self.row(
+            "Route",
+            route.map_or_else(
+                || "No active movement route".into(),
+                |order| {
+                    let source = unit_inspector::movement_source_label(order.source());
+                    if let Some(leg) = order.active_route()
+                        && let Some(next) = leg.next_coordinate()
+                    {
+                        format!(
+                            "{source} · next ({}, {}) · {} edges left",
+                            next.q(),
+                            next.r(),
+                            leg.remaining_path().len().saturating_sub(1)
+                        )
+                    } else {
+                        format!("{source} · {:?} · no active leg", order.status())
+                    }
+                },
+            ),
+        );
+        if let Some(front) = duty.frontage {
+            self.row(
+                "Frontline",
+                unit_inspector::formation_label(state, Some(front.owner)),
+            );
+            self.row(
+                "Sector",
+                unit_inspector::formation_label(state, front.sector),
+            );
+            self.row(
+                "Frontage slot",
+                front.target.map_or_else(
+                    || front.status.label().to_owned(),
+                    |cell| format!("({}, {}) · {}", cell.q(), cell.r(), front.status.label()),
+                ),
+            );
+        }
         self.row(
             "Commitment",
             if duty.committed {

@@ -1097,6 +1097,109 @@ impl GameState {
         u64::from(self.aggregate_unit_combat_value(&remaining, false)) >= enemy
     }
 
+    /// A distant approach can be abreast of a sector endpoint. On a hex grid
+    /// both ends of a border edge may then be equally far away even deep in
+    /// friendly territory. Check the actual neighbourhood for transit legs.
+    fn defensive_interior(&self, faction: FactionId, cell: MicroHexCoord) -> bool {
+        self.coverage_friendly_cell(faction, cell)
+            && !self.has_hostile_adjacent(faction, cell)
+            && local_cells(cell, 1).iter().all(|c| {
+                self.control_at(*c)
+                    .is_none_or(|control| control == TerritorialControl::Controlled(faction))
+            })
+    }
+
+    /// Final staging also requires a position behind the owned contact.
+    fn safe_defensive_rear_cell(
+        &self,
+        faction: FactionId,
+        positions: &[MicroHexCoord],
+        component: &crate::FrontComponent,
+        cell: MicroHexCoord,
+    ) -> bool {
+        self.defensive_interior(faction, cell)
+            && positions
+                .iter()
+                .map(|front| cell.distance_to(*front))
+                .min()
+                .is_some_and(|distance| {
+                    distance > 0
+                        && Some(distance)
+                            < component
+                                .edges
+                                .iter()
+                                .map(|edge| cell.distance_to(edge.opposing()))
+                                .min()
+                })
+    }
+
+    /// A bounded local advance through friendly territory for a still-distant
+    /// rear participant. A shared bounded reachability search selects a safe
+    /// endpoint and one ordinary movement admission retains the route. Neither
+    /// query can exceed the existing staging horizon.
+    fn progress_defensive_rear_staging(
+        &mut self,
+        record: &DefensiveOperation,
+        id: UnitId,
+        positions: &[MicroHexCoord],
+        component: &crate::FrontComponent,
+        position: MicroHexCoord,
+    ) -> Option<MicroHexCoord> {
+        let rules = record.intent.posture.rules();
+        let distance =
+            |cell: MicroHexCoord| positions.iter().map(|front| cell.distance_to(*front)).min();
+        let from = distance(position)?;
+        if from <= rules.reserve_acceptable_distance
+            || record.coverage_assignments.contains_key(&id)
+            || !self.defensive_interior(record.faction, position)
+            || !self.physical_donors_safe(record.source, &BTreeSet::from([id]))
+        {
+            return None;
+        }
+        // Include existing inbound destinations in capacity checks. A hop must
+        // get closer without consuming one of the actual front positions.
+        let stack_cost = self.unit(id)?.stack_cost().value();
+        let candidates = local_cells(position, rules.reserve_staging_radius)
+            .into_iter()
+            .filter_map(|cell| {
+                let to = distance(cell)?;
+                (to < from
+                    && if to > rules.reserve_acceptable_distance {
+                        self.defensive_interior(record.faction, cell)
+                    } else {
+                        self.safe_defensive_rear_cell(record.faction, positions, component, cell)
+                    }
+                    && self.rear_inbound_load(id, cell).saturating_add(stack_cost)
+                        <= self.stack_capacity(cell).value())
+                .then_some((cell, to))
+            })
+            .collect::<Vec<_>>();
+        if candidates.is_empty() {
+            return None;
+        }
+        self.record_work(crate::WorkMetric::DefensiveRoutes, 1);
+        let reachable = crate::movement::reachable_friendly_area_from(
+            self,
+            id,
+            position,
+            TravelTicks::new(u64::from(rules.reserve_staging_route_ticks)),
+        )
+        .ok()?;
+        let (_, _, _, target) = candidates
+            .into_iter()
+            .filter_map(|(cell, to)| {
+                Some((
+                    to,
+                    self.rear_inbound_load(id, cell),
+                    reachable.arrival_at(cell)?,
+                    cell,
+                ))
+            })
+            .min()?;
+        self.defensive_move_with_horizon(record, id, target, rules.reserve_staging_route_ticks)
+            .then_some(target)
+    }
+
     fn select_defensive_reserves(
         &mut self,
         record: &mut DefensiveOperation,
@@ -1161,6 +1264,20 @@ impl GameState {
                 .threats
                 .values()
                 .any(|t| t.severity >= DefensiveSeverity::Serious);
+        // Timed legacy encounters and existing national-opponent operations
+        // retain their original rear-staging policy. An intermediate leg is
+        // ordinary administrative staging, not a response to a current crisis,
+        // fallback or a separate objective.
+        let allow_rear_progress = !crisis
+            && record.intent.policy != DefensivePolicy::Hold
+            && self
+                .opponent()
+                .is_none_or(|ai| ai.faction != record.faction)
+            && self.playable_encounter().is_none()
+            && self.fallback_for_source(record.source).is_none()
+            && self
+                .objective_for_source(record.source)
+                .is_none_or(|objective| objective.phase == crate::FrontLineObjectivePhase::Cleared);
         if !crisis && selected > record.reserve_target_power + total / 10 {
             for id in record.reserves.keys().copied().rev().collect::<Vec<_>>() {
                 if selected <= record.reserve_target_power + total / 10 {
@@ -1464,29 +1581,12 @@ impl GameState {
                 continue;
             };
             let position = unit.position();
+            let rules = record.intent.posture.rules();
+            let distance =
+                |cell: MicroHexCoord| positions.iter().map(|front| cell.distance_to(*front)).min();
             let rear = |cell| {
-                self.coverage_friendly_cell(record.faction, cell)
-                    && !self.has_hostile_adjacent(record.faction, cell)
-                    && positions
-                        .iter()
-                        .map(|front| cell.distance_to(*front))
-                        .min()
-                        .is_some_and(|distance| {
-                            distance > 0
-                                && distance
-                                    <= record.intent.posture.rules().reserve_acceptable_distance
-                        })
-                    && positions.iter().map(|front| cell.distance_to(*front)).min()
-                        < component
-                            .edges
-                            .iter()
-                            .map(|edge| cell.distance_to(edge.opposing()))
-                            .min()
-                    && local_cells(cell, 1).iter().all(|c| {
-                        self.control_at(*c).is_none_or(|control| {
-                            control == TerritorialControl::Controlled(record.faction)
-                        })
-                    })
+                self.safe_defensive_rear_cell(record.faction, &positions, component, cell)
+                    && distance(cell).is_some_and(|d| d <= rules.reserve_acceptable_distance)
             };
             if rear(position)
                 && reserve
@@ -1504,11 +1604,31 @@ impl GameState {
                 continue;
             }
             if reserve.destination.is_some_and(|cell| {
-                rear(cell)
-                    && self
-                        .orders
-                        .get(&id)
-                        .is_some_and(|o| o.status().is_active() && o.destination() == Some(cell))
+                self.orders.get(&id).is_some_and(|order| {
+                    if !order.status().is_active() || order.destination() != Some(cell) {
+                        return false;
+                    }
+                    // The origin of the retained leg remains available after
+                    // saving and restoring and after transient route detours.
+                    // Revalidate progress against the current responsibility,
+                    // not merely the unit's instantaneous coordinate.
+                    rear(cell)
+                        || (allow_rear_progress
+                            && order.source()
+                                == (MovementPlanSource::DefensiveResponse {
+                                    source: record.source,
+                                })
+                            && self.defensive_interior(record.faction, cell)
+                            && order
+                                .active_route()
+                                .and_then(|leg| leg.route().path().first())
+                                .and_then(|origin| distance(*origin))
+                                .is_some_and(|from| {
+                                    distance(cell).is_some_and(|to| {
+                                        to > rules.reserve_acceptable_distance && to < from
+                                    })
+                                }))
+                })
             }) {
                 continue;
             }
@@ -1551,25 +1671,28 @@ impl GameState {
                     *cell,
                 )
             });
-            for cell in candidates
-                .into_iter()
-                .take(record.intent.posture.rules().candidate_limit)
-            {
+            let mut destination = None;
+            for cell in candidates.into_iter().take(rules.candidate_limit) {
                 if self.defensive_move_with_horizon(
                     record,
                     id,
                     cell,
-                    record.intent.posture.rules().reserve_staging_route_ticks,
+                    rules.reserve_staging_route_ticks,
                 ) {
-                    if let Some(reserve) = record
-                        .reserves
-                        .get_mut(&id)
-                        .or_else(|| record.surplus.get_mut(&id))
-                    {
-                        reserve.destination = Some(cell);
-                    }
+                    destination = Some(cell);
                     break;
                 }
+            }
+            if destination.is_none() && allow_rear_progress {
+                destination = self
+                    .progress_defensive_rear_staging(record, id, &positions, component, position);
+            }
+            if let Some(reserve) = record
+                .reserves
+                .get_mut(&id)
+                .or_else(|| record.surplus.get_mut(&id))
+            {
+                reserve.destination = destination;
             }
         }
     }

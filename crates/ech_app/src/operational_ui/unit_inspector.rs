@@ -491,9 +491,41 @@ pub(super) fn section_text(
                 ),
                 duty.reason
             );
+            if let Some(frontage) = duty.frontage {
+                text.push_str(&format!(
+                    "\n\nFrontline association: {}\nComponent: {} | Sector: {}\nFrontage target: {}\n{}",
+                    formation_label(state, Some(frontage.owner)),
+                    frontage.component.map_or_else(|| "Pending".to_owned(), |id| id.to_string()),
+                    formation_label(state, frontage.sector),
+                    frontage.target.map_or_else(|| "No slot".to_owned(), |cell| format!("({}, {})", cell.q(), cell.r())),
+                    frontage.status.label(),
+                ));
+            }
+            if let Some(order) = state.order(unit).filter(|order| order.status().is_active()) {
+                text.push_str(&format!(
+                    "\n\nRoute: {} | {:?}",
+                    movement_source_label(order.source()),
+                    order.status()
+                ));
+                if let Some(leg) = order.active_route()
+                    && let Some(next) = leg.next_coordinate()
+                {
+                    text.push_str(&format!(
+                        "\nNext ({}, {}) | {} edges remaining",
+                        next.q(),
+                        next.r(),
+                        leg.remaining_path().len().saturating_sub(1)
+                    ));
+                } else {
+                    text.push_str("\nNo traversable route currently retained");
+                }
+            } else {
+                text.push_str("\nNo active movement route");
+            }
             if state.river_crossings().enabled() {
                 if let Some(leg) = state
                     .order(unit)
+                    .filter(|order| order.status().is_active())
                     .and_then(ech_sim::MovementOrder::active_route)
                     && let Some(next) = leg.next_coordinate()
                     && let Some(cost) = state.adjacent_travel_cost(unit, record.position(), next)
@@ -536,6 +568,23 @@ pub(super) fn section_text(
                 .map(|order| (order.status(), order.source(), order.block_reason())),
             super::ownership_inspector_text(state, unit)
         ),
+    }
+}
+
+pub(super) fn movement_source_label(source: ech_sim::MovementPlanSource) -> &'static str {
+    use ech_sim::MovementPlanSource as Source;
+    match source {
+        Source::Direct => "Player movement",
+        Source::GroupArea => "Player group movement",
+        Source::FrontLine { .. } => "Frontline deployment",
+        Source::FormationRelocation { .. } => "Formation relocation",
+        Source::HeadquartersPositioning { .. } => "HQ positioning",
+        Source::OperationalReserve { .. } => "Reserve staging",
+        Source::OffensivePlan { .. } => "Offensive plan",
+        Source::DefensiveResponse { .. } => "Defensive response",
+        Source::Fallback { .. } => "Fallback",
+        Source::ObjectiveHold { .. } => "Objective hold",
+        Source::FrontageMission { .. } => "Independent frontage mission",
     }
 }
 
@@ -1252,6 +1301,10 @@ mod tests {
             .unwrap();
         assert!(execution.contains(&format!("({}, {})", destination.q(), destination.r())));
         assert!(!execution.contains("No destination assigned"));
+        // The provisional map has no river rules. Route details must still be
+        // visible on the ordinary inspector and refresh on paused commands.
+        assert!(execution.contains("Route: Player movement"));
+        assert!(execution.contains("edges remaining"));
 
         app.init_resource::<crate::hud::HudLayout>();
         app.world_mut().spawn((
@@ -1284,6 +1337,7 @@ mod tests {
                 .any(
                     |(kind, text)| matches!(kind, Content::Section(Section::Execution))
                         && text.contains("No destination assigned")
+                        && text.contains("No active movement route")
                 )
         );
         assert_eq!(

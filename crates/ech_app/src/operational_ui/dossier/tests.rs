@@ -330,6 +330,15 @@ fn dossier_physical_counts_match_authority_and_records_remain_private() {
     let hq_duty = state.unit_duty(summary.hq.unwrap().0).unwrap();
     assert!(overview.brief.contains(hq_duty.execution.label()));
     let orders = Sheet::unit(&sim, unit, Page::Operations).unwrap();
+    assert!(orders.rows.len() <= ROWS);
+    for name in ["Position", "Destination", "Route", "Situation"] {
+        assert!(
+            orders
+                .rows
+                .iter()
+                .any(|(label, value)| *label == name && !value.is_empty())
+        );
+    }
     let duty = state.unit_duty(unit).unwrap();
     assert!(
         orders
