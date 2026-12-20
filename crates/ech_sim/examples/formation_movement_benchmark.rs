@@ -32,6 +32,7 @@ struct Options {
     shared_choke: bool,
     replacement: Option<Replacement>,
     mass_transfers: bool,
+    trace: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -55,6 +56,7 @@ impl Options {
             shared_choke: false,
             replacement: None,
             mass_transfers: false,
+            trace: false,
         };
         for argument in std::env::args().skip(1) {
             if let Some(value) = argument.strip_prefix("--divisions=") {
@@ -79,6 +81,8 @@ impl Options {
                 options.write_checkpoint = Some(value.into());
             } else if let Some(value) = argument.strip_prefix("--read-checkpoint=") {
                 options.read_checkpoint = Some(value.into());
+            } else if argument == "--trace" {
+                options.trace = true;
             } else if argument == "--shared-choke" {
                 options.shared_choke = true;
             } else if argument == "--replace-legacy" {
@@ -751,6 +755,14 @@ fn verify_restart(
     expected: &GameState,
 ) -> Result<Value, String> {
     issue(&mut uninterrupted, requests, options)?;
+    let mut trace = Vec::new();
+    if options.trace {
+        trace.push(
+            FrozenSimulation::capture(&uninterrupted)
+                .and_then(|f| f.canonical_digest())
+                .map_err(message)?,
+        );
+    }
     let mut positions = uninterrupted
         .units()
         .map(|unit| (unit.id(), unit.position()))
@@ -761,6 +773,13 @@ fn verify_restart(
             &mut positions,
             requests.len() as u32 * MEMBERS_PER_DIVISION,
         )?;
+        if options.trace {
+            trace.push(
+                FrozenSimulation::capture(&uninterrupted)
+                    .and_then(|f| f.canonical_digest())
+                    .map_err(message)?,
+            );
+        }
     }
     let frozen = FrozenSimulation::capture(&uninterrupted).map_err(message)?;
     let fingerprint = frozen.map_fingerprint().to_owned();
@@ -799,6 +818,13 @@ fn verify_restart(
             &mut positions,
             requests.len() as u32 * MEMBERS_PER_DIVISION,
         )?;
+        if options.trace {
+            trace.push(
+                FrozenSimulation::capture(&uninterrupted)
+                    .and_then(|f| f.canonical_digest())
+                    .map_err(message)?,
+            );
+        }
         restored.advance_one_tick();
         if uninterrupted != restored {
             return Err(format!(
@@ -818,7 +844,7 @@ fn verify_restart(
         "tick":CHECKPOINT_TICK, "exact_continuation_ticks":options.ticks-CHECKPOINT_TICK,
         "checkpoint_authority_bytes":canonical_bytes, "checkpoint_save_bytes":bytes.len(),
         "checkpoint_read_from_existing_file":options.read_checkpoint.is_some(),
-        "final_authority_digest":final_digest, "friendly_adjacent_movement_and_capacity_checked":true,
+        "final_authority_digest":final_digest, "friendly_adjacent_movement_and_capacity_checked":true, "authority_trace": trace,
     }))
 }
 
