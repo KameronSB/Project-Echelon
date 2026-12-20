@@ -249,9 +249,11 @@ fn advance(world: &mut World) {
         6 if !commands::advance(world) => return,
         6 => {
             let sim = world.resource::<SimulationResource>();
-            let rows = sim
-                .state()
-                .independent_commands(sim.strategic_country().unwrap());
+            let rows = crate::command_tray::independent_roots(
+                sim.state(),
+                sim.strategic_country().unwrap(),
+                *world.resource::<CombatVisibilityPolicy>(),
+            );
             assert_eq!(
                 world
                     .resource::<Notifications>()

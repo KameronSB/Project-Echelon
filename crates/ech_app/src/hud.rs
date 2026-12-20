@@ -14,6 +14,8 @@ mod opponent;
 mod reference;
 pub(crate) use opponent::{opponent_status, opponent_trace};
 mod strategic;
+#[cfg(debug_assertions)]
+pub(crate) use strategic::probe_independent_badge;
 use strategic::{StrategicControl, StripGeometry};
 
 #[derive(Component, Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -980,7 +982,7 @@ pub(crate) fn refresh_layout(world: &mut World) {
         .is_some_and(crate::oob_panel::OobPanelState::browsing_tree);
     let tray = world
         .get_resource::<crate::command_tray::CommandTray>()
-        .and_then(|t| t.active().map(|_| t.row_count()));
+        .and_then(|t| t.active().map(|parent| (parent.is_none(), t.row_count())));
     let (single_width, single_height, wrapped_height) = crate::toolbar::room_size(world);
     let mut hud = world.resource_mut::<HudLayout>();
     let opening = hud.selection_stamp.is_none() && reference_encounter;
@@ -1142,22 +1144,24 @@ pub(crate) fn refresh_layout(world: &mut World) {
     }
     // A short or narrow window borrows the dock or the lower shelf while a roster
     // is open. Keep all pointer hit tests on the exact displayed rectangles.
-    if let Some(rows) = tray.filter(|_| !hud.menu_open && !managing && !hud.draft) {
+    if let Some((independent, rows)) = tray.filter(|_| !hud.menu_open && !managing && !hud.draft) {
         let borrow_dock = map_width < 394.;
         let left = if borrow_dock { 8. } else { map_left };
         let available = if borrow_dock { size.x - 16. } else { map_width };
-        if borrow_dock || deck_top - top < 103. {
+        let minimum_height = if independent { 123. } else { 103. };
+        if borrow_dock || deck_top - top < minimum_height {
             hud.rects.remove(&HudPanel::CommandCards);
             deck_top = bottom;
         }
-        let height = (66. + 38. * rows.clamp(1, 10) as f32).min(deck_top - top);
+        let header = if independent { 92. } else { 66. };
+        let height = (header + 38. * rows.clamp(1, 10) as f32).min(deck_top - top);
         let width = available.min(556.);
         // Anchor to the window centre, independent of how many cards a
         // Ctrl-click adds. Clamp to the currently available dock space.
         let x = ((size.x - width) * 0.5)
             .max(left)
             .min(left + available - width);
-        if height >= 82. && width >= 300. {
+        if height >= (if independent { 123. } else { 82. }) && width >= 300. {
             hud.rects.insert(
                 HudPanel::CommandTray,
                 Rect::new(x, deck_top - height, x + width, deck_top),

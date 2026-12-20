@@ -1315,6 +1315,8 @@ fn focus_march_review(
                 | Opening::ActiveTransfer
                 | Opening::HeldTransfer
                 | Opening::IdleArmy
+                | Opening::ActiveCorps
+                | Opening::SecondDivision
                 | Opening::MultiRoot
         ) {
             world
@@ -1346,7 +1348,10 @@ fn focus_march_review(
     let target = review
         .draft()
         .or_else(|| match review {
-            Opening::JoinSector | Opening::HoldFront => Some(ech_core::MicroHexCoord::new(0, 0)),
+            Opening::JoinSector
+            | Opening::HoldFront
+            | Opening::ActiveCorps
+            | Opening::SecondDivision => Some(ech_core::MicroHexCoord::new(0, 0)),
             Opening::IdleArmy => Some(ech_core::MicroHexCoord::new(-5, 1)),
             Opening::MultiRoot => state
                 .oob()

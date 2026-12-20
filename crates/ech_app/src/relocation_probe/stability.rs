@@ -1,6 +1,8 @@
 //! Manual Free Play pointer routes. Only the view and framework input are
 //! supplied by the harness. Every order travels through a rendered control.
 use super::*;
+use crate::counter_access::AccessAction;
+use crate::counter_ui_probe::command_input::{access_point, unit_group};
 use ech_core::MicroHexCoord as Cell;
 use ech_sim::{FormationKind, FrontLineEdge, HexDirection};
 
@@ -13,7 +15,22 @@ const SECOND_ASSEMBLY: Cell = Cell::new(-5, 1);
 #[derive(Clone, Copy, Debug)]
 enum Step {
     Hq(FormationId, bool),
-    Card(FormationId, bool),
+    HqArmy,
+    OpenStack,
+    Group,
+    CloseStack,
+    FirstCorps,
+    OpenTray,
+    LocateSelected,
+    ChooseSuperior,
+    Tray(FormationId, bool),
+    TrayCorps(usize, bool),
+    TrayArmy,
+    Create(crate::hierarchy_input::HierarchyAction),
+    ConfirmArmy,
+    WaitDefensiveCorps,
+    CheckFullArmyMarch,
+
     Root(FormationKind),
     Oob(FormationId, bool),
     OobArmy,
@@ -52,6 +69,7 @@ struct Run {
     point: Option<Vec2>,
     stroke: Option<(Vec2, Vec2)>,
     before: Option<GameState>,
+    paging: bool,
 }
 
 pub(super) fn install(app: &mut App, directory: PathBuf, route: &str) {
@@ -66,6 +84,100 @@ pub(super) fn install(app: &mut App, directory: PathBuf, route: &str) {
     ];
     let travel = [Speed, Pause, Arrive, Pause, Snapshot("04-hold")];
     match route {
+        "tray-actions" => steps.extend([
+            OpenTray,
+            Tray(FIRST, false),
+            LocateSelected,
+            Snapshot("independent"),
+            Tray(SECOND, true),
+            Create(crate::hierarchy_input::HierarchyAction::CreateCorps),
+            Button("Confirm"),
+            CloseReports,
+            OpenTray,
+            Tray(THIRD, false),
+            ChooseSuperior,
+            Snapshot("choose-superior"),
+        ]),
+        "army-full-shelf" | "army-full-oob" | "army-full-hq" | "army-full-tray" => {
+            use crate::hierarchy_input::HierarchyAction::{CreateCorps, FormArmy};
+            let side_b = matches!(route, "army-full-oob" | "army-full-tray");
+            let offset = if side_b { 100 } else { 0 };
+            let id = |n: u32| FormationId::new(n + offset);
+            let (anchor, target) = if side_b {
+                (Cell::new(7, -6), Cell::new(9, -3))
+            } else {
+                (ASSEMBLY, SECOND_ASSEMBLY)
+            };
+            steps.extend([
+                OpenTray,
+                Tray(id(110), false),
+                Tray(id(130), true),
+                Create(CreateCorps),
+                Button("Confirm"),
+                CloseReports,
+                OpenTray,
+                Tray(id(112), false),
+                Tray(id(115), true),
+                Tray(id(140), true),
+                Create(CreateCorps),
+                Button("Confirm"),
+                CloseReports,
+                OpenTray,
+                TrayCorps(0, false),
+                CloseReports,
+                Draw,
+                Stroke,
+                Commit,
+                Speed,
+                Pause,
+                WaitDefensiveCorps,
+                Pause,
+                Snapshot("01-defended-corps"),
+                OpenTray,
+                TrayCorps(1, false),
+                CloseReports,
+                Move(anchor),
+                CheckMarch(1),
+                Pause,
+                Arrive,
+                Pause,
+                Snapshot("02-second-corps-hold"),
+                OpenTray,
+                TrayCorps(0, false),
+                TrayCorps(1, true),
+                Snapshot("02-corps-selected"),
+                Create(FormArmy),
+                Snapshot("03-army-review"),
+                ConfirmArmy,
+                CloseReports,
+                Snapshot("04-army-created"),
+                FirstCorps,
+                CloseReports,
+            ]);
+            match route {
+                "army-full-shelf" => steps.push(Root(FormationKind::Army)),
+                "army-full-oob" => steps.extend([Button("OOB"), OobArmy, Button("OOB")]),
+                "army-full-hq" => steps.extend([
+                    OpenStack,
+                    Group,
+                    Snapshot("04-hq-stack"),
+                    HqArmy,
+                    CloseStack,
+                ]),
+                "army-full-tray" => steps.extend([OpenTray, TrayArmy, CloseReports]),
+                _ => unreachable!(),
+            }
+            steps.extend([
+                Move(target),
+                Snapshot("05-army-march-review"),
+                AcceptMarch,
+                CheckFullArmyMarch,
+                Pause,
+                Arrive,
+                Pause,
+                Snapshot("06-army-physical-arrival"),
+            ]);
+        }
         "ux-active-transfer" | "ux-held-transfer" => {
             steps.extend([Snapshot("opening"), Button("Panels"), Snapshot("shelf")]);
             steps.extend(transfer);
@@ -101,12 +213,17 @@ pub(super) fn install(app: &mut App, directory: PathBuf, route: &str) {
             };
             match route {
                 "multi" => steps.extend([Hq(FIRST, false), Hq(SECOND, true)]),
-                "ctrl" => steps.extend([Card(FIRST, false), Hq(SECOND, true)]),
+                "ctrl" => {
+                    steps.extend([OpenTray, Tray(FIRST, false), CloseReports, Hq(SECOND, true)])
+                }
                 "ux-multi" => steps.push(Hq(SECOND, true)),
                 "oob" => steps.extend([Button("OOB"), Oob(FIRST, false), Oob(SECOND, true)]),
-                "cards" | "corps" | "army" | "flow" => {
-                    steps.extend([Card(pair.0, false), Card(pair.1, true)])
-                }
+                "cards" | "corps" | "army" | "flow" => steps.extend([
+                    OpenTray,
+                    Tray(pair.0, false),
+                    Tray(pair.1, true),
+                    CloseReports,
+                ]),
                 _ => panic!("unknown stability route {route}"),
             }
             steps.extend([Snapshot("01-selected"), CheckPair(pair.0, pair.1)]);
@@ -125,7 +242,7 @@ pub(super) fn install(app: &mut App, directory: PathBuf, route: &str) {
                 ]);
             }
             if route == "flow" {
-                steps.extend([CloseReports, Card(FIRST, false)]);
+                steps.extend([CloseReports, OpenTray, Tray(FIRST, false), CloseReports]);
             }
             steps.extend([
                 Move(ASSEMBLY),
@@ -184,6 +301,7 @@ pub(super) fn install(app: &mut App, directory: PathBuf, route: &str) {
         point: None,
         stroke: None,
         before: None,
+        paging: false,
     })
     .insert_resource(bevy::winit::WinitSettings::continuous())
     .add_session_systems(First, prepare_view)
@@ -205,12 +323,24 @@ fn hq(world: &World, id: FormationId) -> UnitId {
     state(world).oob().formation(id).unwrap().hq_unit().unwrap()
 }
 
-fn command(world: &World, kind: FormationKind) -> FormationId {
-    state(world)
+fn commands(world: &World, kind: FormationKind) -> Vec<FormationId> {
+    let faction = world
+        .resource::<SimulationResource>()
+        .player_faction()
+        .unwrap_or(FactionId::SideA);
+    let mut ids: Vec<_> = state(world)
         .oob()
         .formations()
-        .filter(|f| f.faction() == FactionId::SideA && f.kind() == kind)
+        .filter(|f| f.faction() == faction && f.kind() == kind)
         .map(|f| f.id())
+        .collect();
+    ids.sort_unstable();
+    ids
+}
+
+fn command(world: &World, kind: FormationKind) -> FormationId {
+    commands(world, kind)
+        .into_iter()
         .max()
         .expect("formed command")
 }
@@ -219,7 +349,13 @@ fn prepare_view(world: &mut World) {
     let mut run = world.resource_mut::<Run>();
     run.frame += 1;
     if run.frame == 1 {
-        resize(world, 1920., 1080., 1.);
+        let compact = std::env::var("ECH_STRATEGIC_WIDTH").as_deref() == Ok("1280");
+        let (width, height) = if compact {
+            (1280., 720.)
+        } else {
+            (1920., 1080.)
+        };
+        resize(world, width, height, 1.);
         world
             .resource_mut::<crate::overview::Overview>()
             .force_micro();
@@ -244,22 +380,26 @@ fn prepare_view(world: &mut World) {
         } else {
             command(world, FormationKind::Army)
         };
-        let name = state(world)
-            .oob()
-            .formation(id)
-            .unwrap()
-            .technical_label()
-            .to_owned();
+        let formation = state(world).oob().formation(id).unwrap();
+        let name = formation.technical_label().to_owned();
+        let side = formation.faction();
         world
             .resource_mut::<crate::oob_panel::OobPanelState>()
-            .configure_hierarchy_probe_view(&name);
+            .configure_hierarchy_probe_for(&name, side);
     }
-    if matches!(step, Step::Assign | Step::Draw | Step::Pending) {
+    if matches!(
+        step,
+        Step::Assign | Step::Draw | Step::Pending | Step::ConfirmArmy
+    ) {
         let before = state(world).clone();
         world.resource_mut::<Run>().before = Some(before);
     }
     let point = match step {
         Step::Hq(id, _) => state(world).unit(hq(world, id)).unwrap().position(),
+        Step::OpenStack => state(world)
+            .unit(hq(world, command(world, FormationKind::Army)))
+            .unwrap()
+            .position(),
         Step::Move(c) => c,
         Step::Draw => Cell::new(0, 0),
         _ => return,
@@ -300,10 +440,27 @@ fn boundary(world: &mut World, r: i32, dr: i32) -> Vec2 {
     cam.world_to_viewport(transform, pos).unwrap() / world.resource::<UiScale>().0
 }
 
+fn tray_point(world: &mut World, id: FormationId) -> Vec2 {
+    if let Some(point) = crate::command_tray::probe_row(world, id) {
+        return point;
+    }
+    world.resource_mut::<Run>().paging = true;
+    crate::command_tray::probe_next(world)
+        .unwrap_or_else(|| panic!("missing tray row {id:?} and no next page"))
+}
+
 fn locate(world: &mut World, step: Step) -> Vec2 {
+    world.resource_mut::<Run>().paging = false;
     let entity = match step {
-        Step::Hq(id, _) => {
+        Step::Hq(..) | Step::HqArmy => {
+            let id = match step {
+                Step::Hq(id, _) => id,
+                _ => command(world, FormationKind::Army),
+            };
             let unit = hq(world, id);
+            if let Some(point) = access_point(world, AccessAction::Unit(unit)) {
+                return point;
+            }
             return world
                 .resource::<MicroCounterDiagnostics>()
                 .counters
@@ -313,8 +470,20 @@ fn locate(world: &mut World, step: Step) -> Vec2 {
                 .rect
                 .center();
         }
-        Step::Card(id, _) => crate::command_cards::card_entity(world, id),
-        Step::Root(kind) => crate::command_cards::card_entity(world, command(world, kind)),
+        Step::Root(kind) => crate::command_cards::selection_entity(world, command(world, kind)),
+        Step::FirstCorps => {
+            crate::command_cards::card_entity(world, commands(world, FormationKind::ArmyCorps)[0])
+        }
+        Step::OpenTray => return crate::command_tray::probe_badge(world).unwrap(),
+        Step::LocateSelected => return crate::command_tray::probe_locate(world).unwrap(),
+        Step::ChooseSuperior => return crate::command_tray::probe_assign(world).unwrap(),
+        Step::Tray(id, _) => return tray_point(world, id),
+        Step::TrayCorps(index, _) => {
+            return tray_point(world, commands(world, FormationKind::ArmyCorps)[index]);
+        }
+        Step::TrayArmy => return tray_point(world, command(world, FormationKind::Army)),
+        Step::Create(action) => return crate::command_tray::probe_create(world, action).unwrap(),
+        Step::ConfirmArmy => crate::hud_probe::rendered_button(world, "Confirm"),
         Step::Assign => {
             crate::command_cards::card_entity(world, command(world, FormationKind::ArmyCorps))
         }
@@ -357,7 +526,7 @@ fn inject(world: &mut World) {
     if frame < 70 {
         return;
     }
-    let double = matches!(step, Step::Hq(..));
+    let double = matches!(step, Step::Hq(..) | Step::HqArmy);
     let press = phase == 8 || double && phase == 10;
     if press && matches!(step, Step::Withdraw) {
         world
@@ -370,6 +539,24 @@ fn inject(world: &mut World) {
         phase == 9 || double && phase == 11
     };
     let cursor = match step {
+        Step::OpenStack | Step::Group | Step::CloseStack if press || release => {
+            if press {
+                let unit = hq(world, command(world, FormationKind::Army));
+                let point = if matches!(step, Step::CloseStack) {
+                    access_point(world, AccessAction::Close)
+                } else if let Some(key) = unit_group(world, unit) {
+                    match step {
+                        Step::OpenStack => access_point(world, AccessAction::Open(key)),
+                        _ if access_point(world, AccessAction::Unit(unit)).is_some() => None,
+                        _ => access_point(world, AccessAction::Group(key)),
+                    }
+                } else {
+                    None
+                };
+                world.resource_mut::<Run>().point = point;
+            }
+            world.resource::<Run>().point
+        }
         Step::CloseAssignment
             if !world
                 .resource::<crate::hud::HudLayout>()
@@ -378,6 +565,7 @@ fn inject(world: &mut World) {
             None
         }
         Step::CloseReports if crate::command_tray::probe_open(world).is_none() => None,
+        Step::OpenTray if crate::command_tray::probe_open(world) == Some(None) => None,
         Step::Stroke if (8..=16).contains(&phase) => {
             if press {
                 let ends = (boundary(world, -4, -1), boundary(world, 3, 0));
@@ -387,7 +575,16 @@ fn inject(world: &mut World) {
             Some(start.lerp(end, (phase - 8) as f32 / 8.))
         }
         Step::Hq(..)
-        | Step::Card(..)
+        | Step::HqArmy
+        | Step::FirstCorps
+        | Step::OpenTray
+        | Step::LocateSelected
+        | Step::ChooseSuperior
+        | Step::Tray(..)
+        | Step::TrayCorps(..)
+        | Step::TrayArmy
+        | Step::Create(..)
+        | Step::ConfirmArmy
         | Step::Root(_)
         | Step::Assign
         | Step::OobArmy
@@ -426,8 +623,13 @@ fn inject(world: &mut World) {
         }
         if matches!(
             step,
-            Step::Hq(_, true) | Step::Card(_, true) | Step::Oob(_, true) | Step::Assign
-        ) {
+            Step::Hq(_, true)
+                | Step::Tray(_, true)
+                | Step::TrayCorps(_, true)
+                | Step::Oob(_, true)
+                | Step::Assign
+        ) && !world.resource::<Run>().paging
+        {
             world
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .press(KeyCode::ControlLeft);
@@ -483,6 +685,24 @@ fn verify(world: &mut World) {
                 assert_eq!(game.relocation_owner(p.unit_id), Some(plan.id));
             }
         }
+    } else if matches!(step, Step::WaitDefensiveCorps) {
+        let before = run.before.as_ref().unwrap();
+        assert!(
+            tick < before.clock().elapsed().value() + 1000,
+            "Corps defence never physically deployed"
+        );
+        let line = game.front_line_orders().next().expect("authored line");
+        if game
+            .physical_frontage_observation(line.id())
+            .is_none_or(|o| o.occupied() < 8)
+        {
+            return;
+        }
+        assert!(game.defensive_operation(line.id()).is_some());
+        assert_eq!(
+            line.commanding_formation(),
+            commands(world, FormationKind::ArmyCorps)[0]
+        );
     } else if let Step::WaitFront(expected) = step {
         let before = run.before.as_ref().unwrap();
         assert!(
@@ -520,6 +740,12 @@ fn verify(world: &mut World) {
         world.resource_mut::<Run>().phase += 1;
         return;
     }
+    if run.paging {
+        let mut run = world.resource_mut::<Run>();
+        run.paging = false;
+        run.phase = 0;
+        return;
+    }
     let selected = world
         .resource::<FormationSelection>()
         .iter()
@@ -533,6 +759,19 @@ fn verify(world: &mut World) {
     match step {
         Step::Snapshot(name) => {
             crate::hud_probe::save_screenshot(world, run.directory.join(format!("{name}.ppm")))
+        }
+        Step::LocateSelected => {
+            assert_eq!(selected, [FIRST]);
+            assert!(world.resource::<CommandQueue>().is_empty());
+        }
+        Step::ChooseSuperior => {
+            assert_eq!(selected, [THIRD]);
+            assert!(
+                world
+                    .resource::<crate::hud::HudLayout>()
+                    .visible(crate::hud::HudPanel::Assignment)
+            );
+            assert!(world.resource::<CommandQueue>().is_empty());
         }
         Step::CheckPair(a, b) => {
             assert_eq!(selected, [a, b]);
@@ -560,7 +799,69 @@ fn verify(world: &mut World) {
                 );
             }
         }
-        Step::OobArmy => assert_eq!(selected, [command(world, FormationKind::Army)]),
+        Step::FirstCorps => {
+            assert_eq!(selected, [commands(world, FormationKind::ArmyCorps)[0]]);
+        }
+        Step::OobArmy | Step::HqArmy | Step::TrayArmy => {
+            assert_eq!(selected, [command(world, FormationKind::Army)]);
+            assert!(world.resource::<MapSelection>().units().is_empty());
+        }
+        Step::ConfirmArmy => {
+            let owner = command(world, FormationKind::Army);
+            let before = run.before.as_ref().unwrap();
+            let corps = commands(world, FormationKind::ArmyCorps);
+            assert_eq!(corps.len(), 2);
+            assert_eq!(
+                game.effective_operational_manoeuvre_battalion_ids(owner)
+                    .len(),
+                34
+            );
+            for child in corps {
+                assert_eq!(
+                    game.oob()
+                        .effective_parent(child, game.clock().elapsed())
+                        .unwrap()
+                        .id(),
+                    owner
+                );
+            }
+            for unit in before.units() {
+                let id = unit.id();
+                assert_eq!(game.unit(id).unwrap().position(), unit.position());
+                assert_eq!(game.order(id), before.order(id));
+                assert_eq!(game.relocation_owner(id), before.relocation_owner(id));
+            }
+            let line = before.front_line_orders().next().unwrap();
+            assert_eq!(game.front_line_order(line.id()), Some(line));
+        }
+        Step::CheckFullArmyMarch => {
+            let owner = command(world, FormationKind::Army);
+            assert_eq!(selected, [owner]);
+            assert_eq!(live_plans(game).count(), 1);
+            let plan = game.formation_relocation(owner).unwrap();
+            assert_eq!(
+                plan.preview
+                    .participants
+                    .iter()
+                    .filter(|p| p.role == ech_sim::UnitRole::Battalion)
+                    .count(),
+                34
+            );
+            assert_eq!(
+                plan.preview
+                    .participants
+                    .iter()
+                    .filter(|p| p.role == ech_sim::UnitRole::Headquarters)
+                    .count(),
+                8
+            );
+            assert_eq!(plan.participants.len(), 42);
+            assert!(
+                plan.participants
+                    .iter()
+                    .all(|p| game.relocation_owner(p.unit_id) == Some(plan.id))
+            );
+        }
         Step::VerifyTransfer => {
             let before = run.before.as_ref().unwrap();
             let corps = command(world, FormationKind::ArmyCorps);

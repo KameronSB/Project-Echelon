@@ -71,6 +71,16 @@ use Opening::{Adaptive, Counterattack, Manual, Observe};
 
 pub(crate) const REVIEWS: &[Review] = &[
     Review::march(
+        "tactical-army",
+        "Form an Army over active Corps",
+        MarchReview::ActiveCorps,
+    ),
+    Review::march(
+        "tactical-depth",
+        "Inspect the 2nd Division",
+        MarchReview::SecondDivision,
+    ),
+    Review::march(
         "ux-hold-front",
         "Deploy after assembly",
         MarchReview::HoldFront,
@@ -242,6 +252,7 @@ pub(crate) const REVIEWS: &[Review] = &[
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Category {
     Essential,
+    Tactical,
     CommandUx,
     Movement,
     OperationalV3,
@@ -251,8 +262,9 @@ pub(crate) enum Category {
 }
 
 impl Category {
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::Essential,
+        Self::Tactical,
         Self::CommandUx,
         Self::Movement,
         Self::OperationalV3,
@@ -264,6 +276,7 @@ impl Category {
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::Essential => "Essential tests",
+            Self::Tactical => "Tactical Formation AI V1",
             Self::CommandUx => "Command UX V1.1",
             Self::Movement => "Formation Movement",
             Self::OperationalV3 => "Operational AI V3",
@@ -288,6 +301,22 @@ impl Review {
     pub(crate) fn guide(self) -> Guide {
         use Category::*;
         let (category, milestone, start, controls, expected, minutes) = match self.key {
+            "tactical-army" => (
+                Tactical,
+                "Tactical Formation AI V1",
+                "Corps 1 defends eight positions. Corps 2 has a Brigade in reserve. Combined strength is 34 Battalions.",
+                "Open Independent. Select Corps 1, Ctrl-click Corps 2, choose Form Army and confirm. Inspect both Corps while paused.",
+                "Both HQs, the line, reserve and orders remain. Only the new Army HQ is added.",
+                3,
+            ),
+            "tactical-depth" => (
+                Tactical,
+                "Tactical Formation AI V1",
+                "The 1st and 2nd Divisions defend six Corps positions from (0, 2) to (0, 7). Battalion 1028 started at (-10, 0).",
+                "Find 1028 in OOB Units. Compare its physical position, task and route with a frontline holder.",
+                "1028 moves up to rear support. The Corps covers six positions without putting all 18 Battalions on the line.",
+                2,
+            ),
             "ux-hold-front" => (
                 CommandUx,
                 "Command UX V1.1 · b67f600 follow-up",
@@ -324,7 +353,7 @@ impl Review {
                 CommandUx,
                 "Command UX V1.1 · b67f600 follow-up",
                 "Independent 1st and 2nd Divisions, with 1st selected.",
-                "Ctrl-double-click the second HQ or Ctrl-click its card. Right-click friendly (-7, 6), then resume.",
+                "Ctrl-double-click the second HQ or Ctrl-click its Independent row. Right-click friendly (-7, 6), then resume.",
                 "Both commands move to coherent separate areas. Their reporting relationships stay independent.",
                 3,
             ),

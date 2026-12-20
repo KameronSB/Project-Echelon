@@ -22,7 +22,7 @@ fn fixture() -> (SimulationResource, FormationId, Vec<FormationId>) {
 }
 
 #[test]
-fn independent_opening_cards_offer_all_five_commands_for_either_country() {
+fn loose_independent_opening_commands_are_in_the_tray_and_only_selected_cards_are_shown() {
     let mut sim = SimulationResource::provisional();
     let baseline = sim.state().clone();
     for (faction, expected) in [
@@ -33,35 +33,34 @@ fn independent_opening_cards_offer_all_five_commands_for_either_country() {
         let mut cache = CorpsCommandCardCache::default();
         let mut selection = FormationSelection::default();
         cache.refresh(&sim, &selection, default());
-        assert!(cache.compact_cards());
-        let wide = cache.visible_page(CREATE_SPACE + 5. * COMPACT_CARD_SLOT);
-        assert_eq!(wide.cards.len(), 5);
+        assert!(cache.level.is_empty());
+        let roots = crate::command_tray::independent_roots(
+            sim.state(),
+            sim.strategic_country().unwrap(),
+            default(),
+        );
         assert_eq!(
-            wide.cards.iter().copied().collect::<BTreeSet<_>>(),
+            roots.into_iter().collect::<BTreeSet<_>>(),
             expected.map(FormationId::new).into_iter().collect()
         );
-        let first = wide.cards[0];
-        let second = wide.cards[1];
-        assert_eq!(cache.visible_page(COMPACT_MIN_WIDTH).cards, [first]);
+        let [first, second, ..] = expected.map(FormationId::new);
         selection.select(first);
         cache.refresh(&sim, &selection, default());
-        let mut sources = assignment::Sources::default();
-        sources.refresh(&selection, &MapSelection::default(), &sim, None);
-        assert!(sources.hint(&sim, second).is_none());
-        cache.page_for_drag(true);
-        assert_eq!(cache.visible_page(COMPACT_MIN_WIDTH).cards, [second]);
+        assert!(cache.compact_cards());
+        assert_eq!(cache.visible_page(COMPACT_MIN_WIDTH).cards, [first]);
         assert!(selection.toggle_corps_candidate(second, sim.state().oob(), sim.clock().elapsed()));
         cache.refresh(&sim, &selection, default());
-        assert_eq!(cache.visible_page(COMPACT_MIN_WIDTH).cards, [second]);
         assert_eq!(
-            selection.iter().collect::<BTreeSet<_>>(),
+            cache.level.iter().copied().collect::<BTreeSet<_>>(),
             [first, second].into_iter().collect()
         );
+        selection.clear();
+        cache.refresh(&sim, &selection, default());
+        assert!(cache.level.is_empty());
         assert_eq!(cache.builds, 1);
         assert_eq!(sim.state(), &baseline);
     }
 }
-
 #[test]
 fn attached_lower_command_retains_parent_and_card_even_on_single_slot_page() {
     let (sim, army, corps) = fixture();
@@ -104,17 +103,15 @@ fn attached_lower_command_retains_parent_and_card_even_on_single_slot_page() {
 }
 
 #[test]
-fn independent_shelf_release_selects_whole_formation_without_an_order() {
+fn focused_independent_shelf_release_selects_whole_formation_without_an_order() {
     let sim = SimulationResource::provisional();
     let baseline = sim.state().clone();
     let mut app = build_app(sim);
-    let first = app
-        .world()
-        .resource::<CorpsCommandCardCache>()
-        .displayed
-        .as_ref()
-        .unwrap()
-        .cards[0];
+    let first = FormationId::new(110);
+    app.world_mut()
+        .resource_mut::<FormationSelection>()
+        .select(first);
+    app.update();
     let entity = card_entity(app.world_mut(), first).unwrap();
     let card = app.world().get::<CardLabel>(entity).unwrap();
     assert!(card.readiness.is_some());
@@ -277,7 +274,7 @@ fn commander_shelf_shows_live_roots_and_effective_path_without_counting_hqs() {
     sim.set_player_faction(FactionId::SideB);
     cache.refresh(&sim, &selection, default());
     assert!(!cache.tree.branches.contains_key(&army));
-    assert_eq!(cache.level.len(), 5);
+    assert!(cache.level.is_empty());
     assert!(
         cache
             .level
@@ -415,7 +412,7 @@ fn rejected_duplicate_corps_creation_does_not_add_an_empty_command_card() {
     let mut cache = CorpsCommandCardCache::default();
     let selection = FormationSelection::default();
     cache.refresh(&sim, &selection, default());
-    assert_eq!(cache.level.len(), 5);
+    assert!(cache.level.is_empty());
     let command = GameCommand::CreateCorps {
         issuing_faction: FactionId::SideA,
         subordinate_formations: [110, 112].map(FormationId::new).to_vec(),
@@ -427,7 +424,7 @@ fn rejected_duplicate_corps_creation_does_not_add_an_empty_command_card() {
     };
     cache.refresh(&sim, &selection, default());
     assert_eq!(cache.level.first(), Some(&corps_id));
-    assert_eq!(cache.level.len(), 4);
+    assert_eq!(cache.level.len(), 1);
     assert!(!cache.level.contains(&FormationId::new(110)));
     assert!(!cache.level.contains(&FormationId::new(112)));
     let corps = &cache.tree.branches[&corps_id];
@@ -444,7 +441,7 @@ fn rejected_duplicate_corps_creation_does_not_add_an_empty_command_card() {
     );
     cache.refresh(&sim, &selection, default());
     assert_eq!(cache.level.first(), Some(&corps_id));
-    assert_eq!(cache.level.len(), 4);
+    assert_eq!(cache.level.len(), 1);
     assert!(!cache.level.contains(&FormationId::new(110)));
     assert!(!cache.level.contains(&FormationId::new(112)));
     assert_eq!(cache.builds, 2);

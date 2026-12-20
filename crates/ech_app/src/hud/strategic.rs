@@ -1,6 +1,7 @@
 //! Retained national counters and persistent conditions for the session's controlled country.
 use super::*;
 use crate::{
+    combat::CombatVisibilityPolicy,
     simulation::SimulationResource,
     strategic_resources::{NationalToolbar, ResourceKind},
     ui_theme::{UiButtonEnabled, UiInputCapture, UiPointerSurface},
@@ -60,7 +61,7 @@ const INDEPENDENT: NotificationDefinition = NotificationDefinition {
     kind: NotificationKind::IndependentCommands,
     priority: 1,
     title: "Independent Commands",
-    description: "Select commands to form an Army or Corps, or right-click a commander card to assign them.",
+    description: "Open the independent roster, select commands, locate them, form an Army or Corps, or review a reporting assignment.",
     destination: HudDetails::Assignment,
 };
 const INDUSTRY: NotificationDefinition = NotificationDefinition {
@@ -96,19 +97,31 @@ struct Notification {
     tooltip: String,
 }
 
+type RootStamp = (CountryId, (u64, u64, u64, u64, CombatVisibilityPolicy));
+
 #[derive(Default, Resource)]
 struct Notifications {
-    stamp: Option<(CountryId, u64)>,
+    stamp: Option<RootStamp>,
+    independent: (usize, usize),
     industry: IndustryAlert,
     visible: Vec<Notification>,
 }
 
 impl Notifications {
-    fn refresh(&mut self, simulation: &SimulationResource) -> bool {
+    fn refresh(&mut self, simulation: &SimulationResource, policy: CombatVisibilityPolicy) -> bool {
         let state = simulation.state();
-        let stamp = simulation
-            .strategic_country()
-            .map(|country| (country, state.independent_commands_revision()));
+        let stamp = simulation.strategic_country().map(|country| {
+            (
+                country,
+                (
+                    state.independent_commands_revision(),
+                    state.oob_structure_revision(),
+                    state.operational_membership_revision(),
+                    state.manoeuvre_roster_revision(),
+                    policy,
+                ),
+            )
+        });
         let industry = stamp
             .and_then(|(id, _)| {
                 Some(IndustryAlert::new(
@@ -121,11 +134,21 @@ impl Notifications {
             return false;
         }
         self.industry = industry;
+        if self.stamp != stamp {
+            self.independent = stamp.map_or((0, 0), |(country, _)| {
+                let roots = crate::command_tray::independent_roots(state, country, policy);
+                let assignable = roots
+                    .iter()
+                    .filter(|&&id| crate::command_tray::root_assignable(state, country, id))
+                    .count();
+                (roots.len(), assignable)
+            });
+        }
         self.stamp = stamp;
         self.visible.clear();
-        let Some((country, _)) = stamp else {
+        if stamp.is_none() {
             return true;
-        };
+        }
         for def in DEFINITIONS {
             let (count, details) = match def.kind {
                 NotificationKind::Industry => {
@@ -158,17 +181,16 @@ impl Notifications {
                     continue;
                 }
                 NotificationKind::IndependentCommands => {
-                    let rows = state.independent_commands(country);
-                    if rows.is_empty() {
+                    let (count, assignable) = self.independent;
+                    if count == 0 {
                         continue;
                     }
-                    let blocked = rows.iter().filter(|r| r.blocked.is_some()).count();
                     (
-                        rows.len(),
+                        count,
                         format!(
-                            "Can join an existing command  {}\nNo eligible destination  {}\nCreation is checked separately.",
-                            rows.len() - blocked,
-                            blocked
+                            "Direct assignment available  {}\nReview or no destination  {}\nCreation is checked separately.",
+                            assignable,
+                            count - assignable
                         ),
                     )
                 }
@@ -197,6 +219,25 @@ impl Notifications {
 pub(super) enum StrategicControl {
     Resource(ResourceKind),
     Notification(NotificationKind),
+}
+
+/// Logical UI position of the built-in roster badge for native pointer probes.
+#[cfg(debug_assertions)]
+pub(crate) fn probe_independent_badge(world: &mut World) -> Option<Vec2> {
+    let entity = world
+        .query::<(Entity, &StrategicControl, &UiButtonEnabled)>()
+        .iter(world)
+        .find_map(|(id, control, enabled)| {
+            (*control == StrategicControl::Notification(NotificationKind::IndependentCommands)
+                && enabled.0)
+                .then_some(id)
+        })?;
+    let position = world.get::<UiGlobalTransform>(entity)?.translation;
+    let window = world
+        .query_filtered::<&Window, With<bevy::window::PrimaryWindow>>()
+        .single(world)
+        .ok()?;
+    Some(position / (window.scale_factor() * world.resource::<UiScale>().0))
 }
 
 impl StrategicControl {
@@ -600,13 +641,17 @@ fn fit_icons(hud: Res<HudLayout>, mut icons: Query<&mut Node, With<AccountIcon>>
 
 fn refresh(
     sim: Res<SimulationResource>,
+    policy: Option<Res<CombatVisibilityPolicy>>,
     mut resources: ResMut<NationalToolbar>,
     mut notifications: ResMut<Notifications>,
 ) {
     if resources.bypass_change_detection().refresh(&sim) {
         resources.set_changed();
     }
-    if notifications.bypass_change_detection().refresh(&sim) {
+    if notifications
+        .bypass_change_detection()
+        .refresh(&sim, policy.as_deref().copied().unwrap_or_default())
+    {
         notifications.set_changed();
     }
 }

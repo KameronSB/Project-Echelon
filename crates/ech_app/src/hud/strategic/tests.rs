@@ -57,24 +57,27 @@ fn inspecting_a_notification_keeps_its_condition_and_country_context() {
         crate::session::load_scenario(crate::session::Scenario::PersonnelCommand).unwrap();
     let before = sim.state().clone();
     let mut notifications = Notifications::default();
-    assert!(notifications.refresh(&sim));
+    assert!(notifications.refresh(&sim, default()));
     let a = sim.strategic_country().unwrap();
     assert_eq!(notifications.stamp.unwrap().0, a);
     let n = notifications
         .get(NotificationKind::IndependentCommands)
         .unwrap();
-    assert_eq!(n.count, sim.state().independent_commands(a).len());
+    assert_eq!(
+        n.count,
+        crate::command_tray::independent_roots(sim.state(), a, default()).len()
+    );
     let mut hud = HudLayout::default();
     hud.open_details(INDEPENDENT.destination);
     hud.open_browser();
-    assert!(!notifications.refresh(&sim));
+    assert!(!notifications.refresh(&sim, default()));
     assert!(
         notifications
             .get(NotificationKind::IndependentCommands)
             .is_some()
     );
     sim.set_player_faction(FactionId::SideB);
-    assert!(notifications.refresh(&sim));
+    assert!(notifications.refresh(&sim, default()));
     assert_ne!(notifications.stamp.unwrap().0, a);
     assert_eq!(&before, sim.state());
 }
