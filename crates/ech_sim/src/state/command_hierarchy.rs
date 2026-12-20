@@ -180,8 +180,54 @@ impl GameState {
             {
                 return Err(Rejection::IneligibleFormation(id));
             }
-            if self.command_creation_conflict(id) {
-                return Err(Rejection::OperationalConflict(id));
+        }
+        // Structural selection also considers administrative ancestry. If that
+        // would discard a separately operating command, require the player to
+        // resolve the selection instead of silently leaving its troops behind.
+        if selected
+            != self
+                .oob
+                .canonicalise_operational_selection(submitted, self.clock.elapsed())
+        {
+            return Err(Rejection::InvalidHierarchy);
+        }
+        let retaining_corps = selected.iter().any(|&id| {
+            self.oob
+                .formation(id)
+                .is_some_and(|f| f.kind() == FormationKind::ArmyCorps)
+        });
+        for &id in submitted {
+            let record = self
+                .oob
+                .formation(id)
+                .ok_or(Rejection::IneligibleFormation(id))?;
+            let retained_by_corps = selected.iter().any(|&root| {
+                root != id
+                    && self
+                        .oob
+                        .formation(root)
+                        .is_some_and(|f| f.kind() == FormationKind::ArmyCorps)
+                    && self
+                        .oob
+                        .is_effective_ancestor_of(root, id, self.clock.elapsed())
+            });
+            if retained_by_corps {
+                continue;
+            }
+            if record.kind() == FormationKind::ArmyCorps {
+                self.review_army_corps_source(id)?;
+            } else {
+                if self.command_creation_conflict(id) {
+                    return Err(Rejection::OperationalConflict(id));
+                }
+                // A mixed selection must not change the reporting authority of an
+                // attached branch while preserving the incumbent Corps' duties.
+                if retaining_corps
+                    && selected.binary_search(&id).is_ok()
+                    && self.army_source_has_parent_conflict(id)
+                {
+                    return Err(Rejection::RequiresReviewedHandoff(id));
+                }
             }
         }
         let force = self
@@ -197,9 +243,93 @@ impl GameState {
         {
             return Err(Rejection::InvalidHierarchy);
         }
-        self.command_headquarters_owner(faction, &selected)
+        let country = self
+            .command_headquarters_owner(faction, &selected)
             .ok_or(Rejection::AmbiguousCountryOwner)?;
+        if self.countries.explicit
+            && submitted
+                .iter()
+                .any(|&id| self.command_formation_country(id) != Some(country))
+        {
+            return Err(Rejection::AmbiguousCountryOwner);
+        }
         Ok((selected, force))
+    }
+
+    /// Retain the Corps' complete effective subtree and every duty it owns.
+    /// A superior with incumbent authority needs an ordinary reviewed handoff.
+    fn review_army_corps_source(&self, id: FormationId) -> Result<(), Rejection> {
+        let now = self.clock.elapsed();
+        let below =
+            |root, other| root == other || self.oob.is_effective_ancestor_of(root, other, now);
+        if !self.command_hq_live(id) {
+            return Err(Rejection::MissingHeadquarters(id));
+        }
+        if self
+            .oob
+            .active_operational_assignment(id, now)
+            .is_some_and(|a| a.expiry_tick.is_some())
+            || self.future_command_source(&[id]).is_some()
+        {
+            return Err(Rejection::TimedReporting(id));
+        }
+        if self.pending_handoffs().any(|record| {
+            let preview = &record.preview;
+            let operation_owner = match preview.action {
+                crate::HandoffAction::Join(source)
+                | crate::HandoffAction::Withdraw(source)
+                | crate::HandoffAction::LeaveOwned(source) => self
+                    .front_line_order(source)
+                    .map(FrontLineOrder::commanding_formation),
+                _ => None,
+            };
+            preview
+                .formations
+                .iter()
+                .copied()
+                .chain(preview.formations.iter().filter_map(|&root| {
+                    preview.destination_for(root).or_else(|| {
+                        if preview.action == crate::HandoffAction::Organic {
+                            // Organic return has an implicit target. A detached
+                            // branch has no effective ancestry with its receiver.
+                            self.oob
+                                .administrative_parent(root)
+                                .map(FormationRecord::id)
+                        } else {
+                            None
+                        }
+                    })
+                }))
+                .chain(operation_owner)
+                .any(|other| below(id, other) || below(other, id))
+        }) {
+            return Err(Rejection::PendingHandoff(id));
+        }
+        // Standalone containment has a stricter independence contract than
+        // ordinary Corps-owned operations and cannot continue below an Army.
+        if self.mission_conflicts_with_formation(id) {
+            return Err(Rejection::IndependentMission(id));
+        }
+        if self.army_source_has_parent_conflict(id) {
+            return Err(Rejection::RequiresReviewedHandoff(id));
+        }
+        Ok(())
+    }
+
+    fn army_source_has_parent_conflict(&self, id: FormationId) -> bool {
+        self.oob
+            .effective_parent(id, self.clock.elapsed())
+            .is_some_and(|parent| {
+                // A container Force still commands the same branch through the new
+                // Army. Other parents would lose reporting authority and need review.
+                parent.kind() != FormationKind::Force
+                    || parent.capabilities().can_execute_operations()
+                    || self
+                        .oob
+                        .nearest_administrative_ancestor_of_kind(id, FormationKind::Force)
+                        .map(FormationRecord::id)
+                        != Some(parent.id())
+            })
     }
 
     fn form_army_transaction(
@@ -208,6 +338,14 @@ impl GameState {
         submitted: &[FormationId],
     ) -> Result<(FormationId, Vec<FormationId>, Vec<FormationId>), Rejection> {
         let (selected, force) = self.army_sources(faction, submitted)?;
+        // Adding reporting edges above independent roots changes no existing
+        // participant roster. Retain active plans exactly and avoid solving
+        // unrelated frontlines while the player is paused.
+        let membership_only = selected.iter().any(|&id| {
+            self.oob
+                .formation(id)
+                .is_some_and(|f| f.kind() == FormationKind::ArmyCorps)
+        });
         self.refresh_command_graph();
         self.refresh_operational_summaries();
         let mut corps = Vec::new();
@@ -231,6 +369,7 @@ impl GameState {
             FormationKind::Army,
             force,
             &corps.iter().chain(&loose).copied().collect::<Vec<_>>(),
+            membership_only,
         )?;
         let groups = loose
             .len()
@@ -268,12 +407,17 @@ impl GameState {
                 cursor = loose.len();
             }
             let members = &loose[start..cursor];
-            let child =
-                self.create_command_node(faction, FormationKind::ArmyCorps, Some(army), members)?;
-            self.assign_command_children(child, members)?;
+            let child = self.create_command_node(
+                faction,
+                FormationKind::ArmyCorps,
+                Some(army),
+                members,
+                membership_only,
+            )?;
+            self.assign_command_children(child, members, membership_only)?;
             created.push(child);
         }
-        self.assign_command_children(army, &corps)?;
+        self.assign_command_children(army, &corps, membership_only)?;
         corps.extend(created.iter().copied());
         corps.sort_unstable();
         self.refresh_command_graph();
@@ -309,6 +453,7 @@ impl GameState {
         kind: FormationKind,
         parent: Option<FormationId>,
         members: &[FormationId],
+        membership_only: bool,
     ) -> Result<FormationId, Rejection> {
         let id = self.next_formation_id.ok_or(Rejection::IdentityExhausted)?;
         let hq = self.next_unit_id.ok_or(Rejection::IdentityExhausted)?;
@@ -366,8 +511,7 @@ impl GameState {
                 .with_capabilities(FormationCapabilities::INDEPENDENTLY_COMMANDABLE)
                 .with_provenance(FormationProvenance::RuntimeCreated),
         );
-        self.install_order_of_battle(definition)
-            .map_err(|_| Rejection::InvalidHierarchy)?;
+        self.publish_army_oob(definition, membership_only)?;
         Ok(id)
     }
 
@@ -375,6 +519,7 @@ impl GameState {
         &mut self,
         parent: FormationId,
         members: &[FormationId],
+        membership_only: bool,
     ) -> Result<(), Rejection> {
         if members.is_empty() {
             return Ok(());
@@ -410,7 +555,67 @@ impl GameState {
                     sequence,
                 });
         }
-        self.install_order_of_battle(definition)
-            .map_err(|_| Rejection::InvalidHierarchy)
+        if membership_only {
+            let mut independence_changed = false;
+            for &id in members {
+                self.handoffs.independence.set(id, now, false);
+                independence_changed |= self.command_personnel.retained_independent.remove(&id);
+            }
+            if independence_changed {
+                self.command_personnel.revision = self.command_personnel.revision.saturating_add(1);
+            }
+        }
+        self.publish_army_oob(definition, membership_only)
+    }
+
+    fn publish_army_oob(
+        &mut self,
+        definition: OrderOfBattleDefinition,
+        membership_only: bool,
+    ) -> Result<(), Rejection> {
+        if !membership_only {
+            return self
+                .install_order_of_battle(definition)
+                .map_err(|_| Rejection::InvalidHierarchy);
+        }
+        if !self.handoffs.independence.within_budget()
+            || definition.operational_assignments.len() > 65_536
+        {
+            return Err(Rejection::IdentityExhausted);
+        }
+        let oob = OrderOfBattle::with_independence(
+            definition,
+            self.units.values(),
+            &self.handoffs.independence,
+        )
+        .map_err(|_| Rejection::InvalidHierarchy)?;
+        let structure_changed = self.oob.definition().formations != oob.definition().formations;
+        self.oob = oob;
+        // A completed same-tick detach can remove the latest assignment from the
+        // definition. The allocators remain monotonic and exhausted IDs stay exhausted.
+        let assignment_id = self.next_operational_assignment_id;
+        let sequence = self.next_operational_assignment_sequence;
+        self.reset_oob_allocators();
+        self.next_operational_assignment_id = self
+            .next_operational_assignment_id
+            .zip(assignment_id)
+            .map(|(next, previous)| next.max(previous));
+        self.next_operational_assignment_sequence = self
+            .next_operational_assignment_sequence
+            .zip(sequence)
+            .map(|(next, previous)| next.max(previous));
+        if structure_changed {
+            self.oob_structure_revision = self.oob_structure_revision.saturating_add(1);
+        }
+        self.operational_membership_revision =
+            self.operational_membership_revision.saturating_add(1);
+        self.observed_oob_operational_boundary_revision =
+            self.oob.operational_revision_at(self.clock.elapsed());
+        self.refresh_command_graph();
+        self.refresh_operational_summaries();
+        self.refresh_personnel_command_indexes();
+        self.refresh_intelligence_hierarchy();
+        self.force_policy.retain_commands(&self.oob);
+        Ok(())
     }
 }

@@ -189,6 +189,12 @@ struct CommandEntry;
 struct Row(usize);
 #[derive(Component)]
 struct ParentRow(usize);
+/// Open the existing superior chooser for the canonical current selection.
+pub(crate) fn open_assignment_choices(world: &mut World) {
+    open_organisation(world, None);
+    manager::handle(world, manager::Control::Assign);
+}
+
 pub(crate) fn open_independent(world: &mut World) {
     if let Some(mut ui) = world.get_resource_mut::<PersonnelUi>() {
         ui.manager = default();
