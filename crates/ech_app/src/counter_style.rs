@@ -319,7 +319,8 @@ struct CounterTemplates(BTreeMap<TemplateKey, Image>);
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct FaceKey {
     template: TemplateKey,
-    bars: Option<(u16, u16)>,
+    // Exact readiness rectangle endpoints in 4x raster pixels.
+    bars: Option<(u32, u32)>,
     selected: bool,
 }
 
@@ -338,16 +339,27 @@ struct CounterFace {
     leader: Entity,
 }
 
+/// CPU-side image writes requested by the counter layer in the current frame.
+/// Counts pixel payload, excluding allocator metadata and GPU staging overhead.
+#[derive(Resource, Default)]
+pub(crate) struct CounterUploadDiagnostics {
+    pub(crate) uploads: u64,
+    pub(crate) bytes: u64,
+    pub(crate) cloned_bytes: u64,
+}
+
 pub(crate) struct CounterStylePlugin;
 impl Plugin for CounterStylePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<CounterTemplates>().add_systems(
-            PostUpdate,
-            (update_faces, update_leaders)
-                .chain()
-                .after(crate::selection::PointerUiGeometryResolved)
-                .before(bevy::ui::UiSystems::Layout),
-        );
+        app.init_resource::<CounterTemplates>()
+            .init_resource::<CounterUploadDiagnostics>()
+            .add_systems(
+                PostUpdate,
+                (update_faces, update_leaders)
+                    .chain()
+                    .after(crate::selection::PointerUiGeometryResolved)
+                    .before(bevy::ui::UiSystems::Layout),
+            );
     }
 }
 
@@ -624,6 +636,48 @@ fn template(key: &TemplateKey) -> Image {
     image
 }
 
+/// The old painter quantized readiness to basis points and then truncated the
+/// rectangle endpoint to a 4x raster coordinate. Preserve that exact pixel.
+fn readiness_raster_endpoint(value: f32, width: f32) -> u32 {
+    let fraction = (value.clamp(0., 1.) * 10_000.) as u16;
+    ((3. + (width - 8.) * f32::from(fraction) / 10_000.) * 4.).max(0.) as u32
+}
+
+fn paint_face_overlays(image: &mut Image, key: &FaceKey, metrics: CounterMetrics) {
+    if let Some((strength, organisation)) = key.bars {
+        for (endpoint, y, color) in [
+            (strength, metrics.meter_tops[0], STRENGTH),
+            (organisation, metrics.meter_tops[1], ORGANISATION),
+        ] {
+            rectangle(
+                image,
+                Vec2::new(3., y),
+                Vec2::new(metrics.size.x - 5., y + metrics.meter_height),
+                TRACK,
+            );
+            rectangle(
+                image,
+                Vec2::new(3., y),
+                Vec2::new(endpoint as f32 / 4., y + metrics.meter_height),
+                color,
+            );
+        }
+    }
+    // Selection marks have the same final paint precedence over the bars.
+    if key.selected {
+        let width = metrics.size.x - 2.;
+        let height = metrics.size.y - 2.;
+        for (min, max) in [
+            (Vec2::ZERO, Vec2::new(7., 2.)),
+            (Vec2::ZERO, Vec2::new(2., 7.)),
+            (Vec2::new(width - 7., height - 2.), Vec2::new(width, height)),
+            (Vec2::new(width - 2., height - 7.), Vec2::new(width, height)),
+        ] {
+            rectangle(image, min, max, [255, 241, 192, 255]);
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn update_faces(
     mut faces: Query<
@@ -636,7 +690,11 @@ fn update_faces(
     mut nodes: Query<&mut Node>,
     mut fonts: Query<&mut TextFont>,
     mut images: Query<&mut ImageNode>,
+    mut diagnostics: Option<ResMut<CounterUploadDiagnostics>>,
 ) {
+    if let Some(value) = diagnostics.as_deref_mut() {
+        *value = CounterUploadDiagnostics::default();
+    }
     for (entity, content, layout, mut face) in &mut faces {
         if content.count.is_empty() {
             continue;
@@ -647,7 +705,9 @@ fn update_faces(
         let force_total = content.symbol == CounterSymbol::ForceTotal;
         let operational = !headquarters && face.nominal_size == OPERATIONAL_SIZE;
         let metrics = counter_metrics(content, face.nominal_size, *layout);
-        face.size = metrics.size;
+        if face.size != metrics.size {
+            face.size = metrics.size;
+        }
         let activity = if force_total {
             content.supplement.clone()
         } else if browser || headquarters {
@@ -669,33 +729,47 @@ fn update_faces(
                 text.0 = value.to_owned();
             }
         }
-        if let Ok(mut node) = nodes.get_mut(entity) {
+        if let Ok(mut node) = nodes.get_mut(entity)
+            && (node.width, node.height) != (px(face.size.x), px(face.size.y))
+        {
             node.width = px(face.size.x);
             node.height = px(face.size.y);
         }
-        if let Ok(mut node) = nodes.get_mut(face.artwork) {
+        if let Ok(mut node) = nodes.get_mut(face.artwork)
+            && (node.width, node.height) != (px(face.size.x - 2.), px(face.size.y - 2.))
+        {
             node.width = px(face.size.x - 2.);
             node.height = px(face.size.y - 2.);
         }
-        if let Ok(mut node) = nodes.get_mut(face.count) {
+        if let Ok(mut node) = nodes.get_mut(face.count)
+            && (node.left, node.top, node.height, node.width)
+                != (
+                    px(metrics.text_left),
+                    px(metrics.text_top),
+                    px(18.),
+                    px(metrics.text_width),
+                )
+        {
             node.left = px(metrics.text_left);
             node.top = px(metrics.text_top);
             node.height = px(18.);
             node.width = px(metrics.text_width);
         }
-        if let Ok(mut font) = fonts.get_mut(face.count) {
+        if let Ok(mut font) = fonts.get_mut(face.count)
+            && font.font_size != FontSize::Px(metrics.font_size)
+        {
             font.font_size = FontSize::Px(metrics.font_size);
         }
         if let Ok(mut node) = nodes.get_mut(face.activity) {
             let header_left = 15. + grade_width(content.echelon);
-            node.left = px(if force_total {
+            let left = px(if force_total {
                 COUNT_LEFT
             } else if operational && !overflow {
                 header_left
             } else {
                 face.size.x - 13.
             });
-            node.top = px(if layout.0 {
+            let top = px(if layout.0 {
                 0.
             } else if force_total {
                 21.
@@ -704,13 +778,18 @@ fn update_faces(
             } else {
                 0.
             });
-            node.width = px(if force_total {
+            let width = px(if force_total {
                 face.size.x - COUNT_LEFT - 2.
             } else if operational && !overflow {
                 face.size.x - header_left - 3.
             } else {
                 11.
             });
+            if (node.left, node.top, node.width) != (left, top, width) {
+                node.left = left;
+                node.top = top;
+                node.width = width;
+            }
         }
         let key = FaceKey {
             template: TemplateKey {
@@ -726,8 +805,8 @@ fn update_faces(
             },
             bars: content.bars.filter(|_| !headquarters).map(|(s, o)| {
                 (
-                    (s.clamp(0., 1.) * 10_000.) as u16,
-                    (o.clamp(0., 1.) * 10_000.) as u16,
+                    readiness_raster_endpoint(s, face.size.x),
+                    readiness_raster_endpoint(o, face.size.x),
                 )
             }),
             selected: content.selected,
@@ -735,54 +814,48 @@ fn update_faces(
         if face.last.as_ref() == Some(&key) {
             continue;
         }
-        let mut image = templates
-            .0
-            .entry(key.template.clone())
-            .or_insert_with(|| template(&key.template))
-            .clone();
-        if let Some((strength, organisation)) = key.bars {
-            for (fraction, y, color) in [
-                (strength, metrics.meter_tops[0], STRENGTH),
-                (organisation, metrics.meter_tops[1], ORGANISATION),
-            ] {
-                rectangle(
-                    &mut image,
-                    Vec2::new(3., y),
-                    Vec2::new(face.size.x - 5., y + metrics.meter_height),
-                    TRACK,
-                );
-                rectangle(
-                    &mut image,
-                    Vec2::new(3., y),
-                    Vec2::new(
-                        3. + (face.size.x - 8.) * f32::from(fraction) / 10_000.,
-                        y + metrics.meter_height,
-                    ),
-                    color,
-                );
-            }
-        }
-        if key.selected {
-            let width = face.size.x - 2.;
-            let height = face.size.y - 2.;
-            for (min, max) in [
-                (Vec2::ZERO, Vec2::new(7., 2.)),
-                (Vec2::ZERO, Vec2::new(2., 7.)),
-                (Vec2::new(width - 7., height - 2.), Vec2::new(width, height)),
-                (Vec2::new(width - 2., height - 7.), Vec2::new(width, height)),
-            ] {
-                rectangle(&mut image, min, max, [255, 241, 192, 255]);
-            }
-        }
-        if let Some(handle) = &face.image
-            && let Some(mut existing) = assets.get_mut(handle)
+        // The base and selection artwork are unchanged for readiness-only
+        // updates. Overwrite both existing meter tracks and selection corners
+        // in place and retain the same asset and allocation.
+        let reused = face.last.as_ref().is_some_and(|last| {
+            last.template == key.template
+                && last.selected == key.selected
+                && last.bars.is_some()
+                && key.bars.is_some()
+        });
+        if reused
+            && let Some(handle) = &face.image
+            && let Some(mut image) = assets.get_mut(handle)
         {
-            *existing = image;
+            paint_face_overlays(&mut image, &key, metrics);
+            if let Some(value) = diagnostics.as_deref_mut() {
+                value.uploads += 1;
+                value.bytes += image.data.as_ref().map_or(0, |data| data.len() as u64);
+            }
         } else {
-            face.image = Some(assets.add(image));
+            let mut image = templates
+                .0
+                .entry(key.template.clone())
+                .or_insert_with(|| template(&key.template))
+                .clone();
+            paint_face_overlays(&mut image, &key, metrics);
+            if let Some(value) = diagnostics.as_deref_mut() {
+                let bytes = image.data.as_ref().map_or(0, |data| data.len() as u64);
+                value.uploads += 1;
+                value.bytes += bytes;
+                value.cloned_bytes += bytes;
+            }
+            if let Some(handle) = &face.image
+                && let Some(mut existing) = assets.get_mut(handle)
+            {
+                *existing = image;
+            } else {
+                face.image = Some(assets.add(image));
+            }
         }
         if let Some(handle) = &face.image
             && let Ok(mut node) = images.get_mut(face.artwork)
+            && node.image != *handle
         {
             node.image = handle.clone();
         }
@@ -1051,6 +1124,76 @@ mod tests {
             app.world_mut().query::<&Node>().iter(app.world()).count(),
             5
         );
+    }
+
+    #[test]
+    fn selected_counter_preserves_opposite_l_corner_artwork() {
+        let (app, root) = fixture(CounterContent {
+            symbol: CounterSymbol::Infantry,
+            count: "1".into(),
+            selected: true,
+            bars: Some((0.5, 0.5)),
+            ..default()
+        });
+        let image = face_image(&app, root);
+        let width = (image.width() / 4) as usize;
+        let height = (image.height() / 4) as usize;
+        let mark = [255, 241, 192, 255];
+        assert_eq!(pixel(image, 1, 5), mark);
+        assert_eq!(pixel(image, 5, 1), mark);
+        assert_eq!(pixel(image, width - 1, height - 5), mark);
+        assert_eq!(pixel(image, width - 5, height - 1), mark);
+        assert_ne!(pixel(image, width - 5, 1), mark);
+        assert_ne!(pixel(image, 5, height - 1), mark);
+    }
+
+    #[test]
+    fn readiness_raster_reuses_exact_pixels_and_existing_image_allocation() {
+        for selected in [false, true] {
+            for compact in [false, true] {
+                let mut content = CounterContent {
+                    symbol: CounterSymbol::Infantry,
+                    count: "1".into(),
+                    bars: Some((0.25, 0.50)),
+                    selected,
+                    ..default()
+                };
+                let (mut app, root) = fixture(content.clone());
+                app.world_mut().init_resource::<CounterUploadDiagnostics>();
+                app.world_mut().get_mut::<CounterLayout>(root).unwrap().0 = compact;
+                app.update();
+                let original = face_image(&app, root).data.clone();
+                let handle = app.world().get::<CounterFace>(root).unwrap().image.clone();
+                content.bars = Some((0.25001, 0.50001));
+                *app.world_mut().get_mut::<CounterContent>(root).unwrap() = content.clone();
+                app.update();
+                assert_eq!(
+                    app.world().resource::<CounterUploadDiagnostics>().uploads,
+                    0
+                );
+                assert_eq!(face_image(&app, root).data, original);
+                // Widen strength and shrink organisation. The latter must erase
+                // old meter pixels while preserving any selected corner marks.
+                content.bars = Some((0.88, 0.11));
+                *app.world_mut().get_mut::<CounterContent>(root).unwrap() = content.clone();
+                app.update();
+                let diagnostics = app.world().resource::<CounterUploadDiagnostics>();
+                assert_eq!(diagnostics.uploads, 1);
+                assert_eq!(diagnostics.cloned_bytes, 0);
+                assert_eq!(app.world().get::<CounterFace>(root).unwrap().image, handle);
+                let (mut fresh, fresh_root) = fixture(content);
+                fresh
+                    .world_mut()
+                    .get_mut::<CounterLayout>(fresh_root)
+                    .unwrap()
+                    .0 = compact;
+                fresh.update();
+                assert_eq!(
+                    face_image(&app, root).data,
+                    face_image(&fresh, fresh_root).data
+                );
+            }
+        }
     }
 
     #[test]

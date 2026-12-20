@@ -5,7 +5,7 @@ use bevy::{ecs::system::SystemParam, prelude::*, window::PrimaryWindow};
 use ech_core::MicroHexCoord;
 use ech_sim::{
     CombatId, CombatProfileId, FactionId, GameState, MovementPlanSource, OrderStatus,
-    ParticipantState, Unit, UnitDisposition, UnitDutyRole, UnitId,
+    ParticipantState, Unit, UnitDisposition, UnitId,
 };
 
 use super::{CounterIdentityLabel, CounterLabelObstacle, CounterRegion};
@@ -199,6 +199,7 @@ pub(crate) struct MicroStackCache {
     groups: BTreeMap<GroupKey, Group>,
     combats: BTreeMap<CombatId, CombatSnapshot>,
     entries: Vec<LocalEntry>,
+    entry_scratch: Vec<LocalEntry>,
     /// Disposable presentation diagnostics, excluded from authoritative state.
     pub(crate) content_generation: u64,
     pub(crate) last_source_visits: usize,
@@ -220,6 +221,7 @@ impl MicroStackCache {
             self.visited = 0;
         }
         self.last_source_visits = 0;
+        self.last_update_micros = 0;
         let stamp = Stamp::new(state, policy);
         if self.stamp == Some(stamp) && changed.is_empty() && !authority_changed {
             return;
@@ -315,7 +317,10 @@ impl MicroStackCache {
         if all {
             dirty.extend(self.groups.keys().copied());
         }
-        let content_changed = !dirty.is_empty();
+        let dirty_blocks: BTreeSet<_> = dirty
+            .iter()
+            .map(|key| (key.coordinate, key.faction))
+            .collect();
         for key in dirty {
             if let Some(group) = self.groups.get_mut(&key) {
                 let hq_formation = key
@@ -378,58 +383,86 @@ impl MicroStackCache {
                 });
             }
         }
-        if content_changed {
-            let mut by_hex = BTreeMap::<_, Vec<_>>::new();
-            for (key, group) in &self.groups {
-                by_hex
-                    .entry((key.coordinate, key.faction))
-                    .or_default()
-                    .push((*key, group));
-            }
-            self.entries = by_hex
-                .values()
-                .flat_map(|groups| local_entries(groups))
-                .collect();
-            centre_local_entries(&mut self.entries);
-            for entry in self
-                .entries
-                .iter_mut()
-                .filter(|entry| entry.filter.group.is_none() && !entry.filter.headquarters_only)
-            {
-                let mut activities = BTreeMap::<Activity, usize>::new();
-                let mut types = BTreeSet::new();
-                let mut rows = BTreeSet::new();
-                for id in &entry.members {
-                    if let Some(fact) = self.facts.get(id) {
-                        *activities.entry(fact.key.activity).or_default() += 1;
-                        types.insert(fact.key.profile);
-                        rows.insert(fact.key);
-                    }
+        if !dirty_blocks.is_empty() {
+            // Both the source and published rows are ordered by occupied cell
+            // and faction. Merge the changed blocks in one pass, moving clean
+            // rows (including their owned strings and member sets) intact.
+            let mut previous_entries = std::mem::take(&mut self.entries);
+            let mut next_entries = std::mem::take(&mut self.entry_scratch);
+            let mut previous = previous_entries.drain(..).peekable();
+            for (coordinate, faction) in dirty_blocks {
+                let block = (coordinate, faction);
+                while previous
+                    .peek()
+                    .is_some_and(|entry| (entry.filter.coordinate, entry.filter.faction) < block)
+                {
+                    next_entries.extend(previous.next());
                 }
-                let activities = activities
-                    .iter()
-                    .map(|(activity, count)| format!("{count} {}", activity.label()))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                let types = types
-                    .into_iter()
-                    .map(CounterType::label)
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let readiness =
-                    crate::readiness::derive_readiness(state, entry.members.iter().copied());
-                entry.description = cached_combat_description(
-                    state,
-                    &entry.members,
-                    entry.filter.coordinate,
-                    entry.filter.faction,
-                    &types,
-                    &activities,
-                    (readiness.combat_unit_count > 0)
-                        .then_some((readiness.personnel_strength_bps, readiness.organisation_bps)),
-                );
-                entry.description.push_str(&format!("\nOverflow: {} hidden rows, {} battalions\nClick: browse this faction's complete local stack", rows.len(), entry.members.len()));
+                while previous
+                    .peek()
+                    .is_some_and(|entry| (entry.filter.coordinate, entry.filter.faction) == block)
+                {
+                    previous.next();
+                }
+                let start = GroupKey {
+                    coordinate,
+                    faction,
+                    profile: CounterType::Infantry,
+                    activity: Activity::Routed,
+                    headquarters: None,
+                };
+                let groups: Vec<_> = self
+                    .groups
+                    .range(start..)
+                    .take_while(|(key, _)| (key.coordinate, key.faction) == block)
+                    .map(|(&key, group)| (key, group))
+                    .collect();
+                let mut rows = local_entries(&groups);
+                for entry in rows
+                    .iter_mut()
+                    .filter(|entry| entry.filter.group.is_none() && !entry.filter.headquarters_only)
+                {
+                    let mut activities = BTreeMap::<Activity, usize>::new();
+                    let mut types = BTreeSet::new();
+                    let mut rows = BTreeSet::new();
+                    for id in &entry.members {
+                        if let Some(fact) = self.facts.get(id) {
+                            *activities.entry(fact.key.activity).or_default() += 1;
+                            types.insert(fact.key.profile);
+                            rows.insert(fact.key);
+                        }
+                    }
+                    let activities = activities
+                        .iter()
+                        .map(|(activity, count)| format!("{count} {}", activity.label()))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    let types = types
+                        .into_iter()
+                        .map(CounterType::label)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let readiness =
+                        crate::readiness::derive_readiness(state, entry.members.iter().copied());
+                    entry.description = cached_combat_description(
+                        state,
+                        &entry.members,
+                        entry.filter.coordinate,
+                        entry.filter.faction,
+                        &types,
+                        &activities,
+                        (readiness.combat_unit_count > 0).then_some((
+                            readiness.personnel_strength_bps,
+                            readiness.organisation_bps,
+                        )),
+                    );
+                    entry.description.push_str(&format!("\nOverflow: {} hidden rows, {} battalions\nClick: browse this faction's complete local stack", rows.len(), entry.members.len()));
+                }
+                next_entries.extend(rows);
             }
+            next_entries.extend(previous);
+            self.entries = next_entries;
+            self.entry_scratch = previous_entries;
             self.content_generation = self.content_generation.wrapping_add(1);
         }
         self.stamp = Some(stamp);
@@ -569,7 +602,7 @@ fn observe(state: &GameState, id: UnitId, policy: CombatVisibilityPolicy) -> Opt
     {
         return None;
     }
-    let duty = state.unit_duty(id)?;
+    let (operational_reserve, committed_reserve) = state.unit_reserve_status(id)?;
     let battle_reserve = state
         .engagement_for_unit(id)
         .and_then(|id| state.combat(id))
@@ -584,8 +617,8 @@ fn observe(state: &GameState, id: UnitId, policy: CombatVisibilityPolicy) -> Opt
             activity,
             headquarters: (unit.combat_profile_id() == CombatProfileId::Headquarters).then_some(id),
         },
-        operational_reserve: duty.role == UnitDutyRole::Reserve,
-        committed_reserve: duty.role == UnitDutyRole::Reserve && duty.committed,
+        operational_reserve,
+        committed_reserve,
         battle_reserve,
         readiness: (
             unit.strength().value(),
@@ -1187,7 +1220,10 @@ fn project_counters(
     } = overlays;
     appearance.refresh(&cache, &selection, highlight.as_deref());
     let started = std::time::Instant::now();
-    let diagnostics = diagnostics.as_deref_mut().filter(|d| d.enabled);
+    if let Some(value) = diagnostics.as_deref_mut() {
+        value.projection_micros = 0;
+    }
+    let diagnostic_enabled = diagnostics.as_deref_mut().filter(|d| d.enabled);
     hover.target = None;
     hover.rect = None;
     hover.generation = cache.content_generation;
@@ -1270,7 +1306,7 @@ fn project_counters(
         if macro_view || formation_view && entry.content.symbol != CounterSymbol::Headquarters {
             continue;
         }
-        if diagnostics.is_some() {
+        if diagnostic_enabled.is_some() {
             eligible.extend(entry.members.iter().copied());
         }
         let world = simulation.tile(entry.filter.coordinate).map(|tile| {
@@ -1281,7 +1317,7 @@ fn project_counters(
                 center.y,
             )
         });
-        if diagnostics.is_some() {
+        if diagnostic_enabled.is_some() {
             let legacy_world = entry
                 .headquarters
                 .and_then(|id| simulation.unit(id))
@@ -1326,7 +1362,7 @@ fn project_counters(
             projected.push((entry, rect, point));
         }
     }
-    if let Some(diagnostics) = diagnostics {
+    if let Some(diagnostics) = diagnostic_enabled {
         diagnostics.cached = cache
             .entries
             .iter()
@@ -1363,7 +1399,6 @@ fn project_counters(
             .iter()
             .flat_map(|i| legacy_projected[*i].0.members.iter().copied())
             .collect();
-        diagnostics.projection_micros = started.elapsed().as_micros();
     }
     if let Some(overlaps) = context.overlaps.as_deref_mut() {
         overlaps.publish(
@@ -1533,13 +1568,17 @@ fn project_counters(
             }
         }
     }
+    if let Some(value) = diagnostics {
+        value.into_inner().projection_micros = started.elapsed().as_micros();
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use ech_sim::{
-        FormationId, GameCommand, MovementProfile, OperationalAssignment, SimTick, UnitRole,
+        FormationId, GameCommand, MovementProfile, OperationalAssignment, SimTick, UnitDutyRole,
+        UnitRole,
     };
 
     fn refresh(cache: &mut MicroStackCache, state: &GameState) {
@@ -1764,6 +1803,9 @@ mod tests {
         assert_eq!(cache.visited, 1);
         assert_eq!(cache.facts[&unit].key.coordinate, origin);
         assert_eq!(cache.facts[&unit].key.activity, Activity::Moving);
+        let mut fresh = MicroStackCache::default();
+        refresh(&mut fresh, &state);
+        assert_eq!(cache.entries, fresh.entries);
         let mut arrived = false;
         for _ in 0..100 {
             let outcome = state.advance_one_tick_detailed();
@@ -1773,6 +1815,9 @@ mod tests {
                 &outcome.changed_units().iter().copied().collect(),
                 true,
             );
+            let mut fresh = MicroStackCache::default();
+            refresh(&mut fresh, &state);
+            assert_eq!(cache.entries, fresh.entries);
             let at = state.unit(unit).unwrap().position();
             assert_eq!(cache.facts[&unit].key.coordinate, at);
             assert_eq!(

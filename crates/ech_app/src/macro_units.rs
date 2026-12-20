@@ -123,6 +123,7 @@ pub(crate) struct MacroUnitCache {
     pub(crate) local_formations: BTreeMap<LocalFormationKey, LocalFormationPresence>,
     /// Source visits occur only during a revision-keyed cache rebuild.
     pub(crate) source_visits: u64,
+    pub(crate) last_update_micros: u128,
     pub(crate) geometry: BTreeMap<MacroId, MacroGeometry>,
     pub(crate) generation: u64,
     membership: BTreeMap<MicroHexCoord, MacroId>,
@@ -140,6 +141,8 @@ impl MacroUnitCache {
         imported: Option<&ImportedMap>,
         visibility: CombatVisibilityPolicy,
     ) -> bool {
+        self.last_update_micros = 0;
+        let started = std::time::Instant::now();
         let map_key = (state.map_revision(), imported.is_some());
         if self.map_key != Some(map_key) {
             self.rebuild_geometry(state, imported);
@@ -163,6 +166,7 @@ impl MacroUnitCache {
             .saturating_add((state.units().len() as u64).saturating_mul(2));
         self.count_key = Some(key);
         self.generation = self.generation.saturating_add(1);
+        self.last_update_micros = started.elapsed().as_micros();
         true
     }
 
@@ -365,6 +369,69 @@ fn occupied_anchor(cells: &BTreeMap<MicroHexCoord, Vec<UnitId>>) -> Option<Micro
 /// Prefer the seed covering most remaining actual members, then coordinate order.
 /// Membership and all tie-breaks use world facts; camera state is absent.
 fn bounded_local_presences(
+    cells: &BTreeMap<MicroHexCoord, Vec<UnitId>>,
+) -> Vec<BTreeMap<MicroHexCoord, Vec<UnitId>>> {
+    // The compact path avoids maintaining two indexes for ordinary small rosters.
+    if cells.len() <= 32 {
+        return small_local_presences(cells);
+    }
+    use std::cmp::Reverse;
+    let mut scores: BTreeMap<_, usize> = cells
+        .keys()
+        .map(|&seed| {
+            let score = radius_two(seed)
+                .filter_map(|coord| cells.get(&coord))
+                .map(Vec::len)
+                .sum();
+            (seed, score)
+        })
+        .collect();
+    // Largest member count first, then ascending coordinate, exactly as before.
+    let mut candidates: BTreeSet<_> = scores
+        .iter()
+        .map(|(&seed, &score)| (Reverse(score), seed))
+        .collect();
+    let mut result = Vec::new();
+    while let Some((_, seed)) = candidates.pop_first() {
+        let mut component = BTreeMap::new();
+        for coordinate in radius_two(seed) {
+            if let Some(score) = scores.remove(&coordinate) {
+                candidates.remove(&(Reverse(score), coordinate));
+                if let Some(ids) = cells.get(&coordinate) {
+                    component.insert(coordinate, ids.clone());
+                }
+            }
+        }
+        // Removed coordinates affect only the surviving seeds within their own
+        // radius-two disks. Each occupied cell leaves the indexes once.
+        for (&coordinate, ids) in &component {
+            for neighbour in radius_two(coordinate) {
+                if let Some(score) = scores.get_mut(&neighbour) {
+                    candidates.remove(&(Reverse(*score), neighbour));
+                    *score -= ids.len();
+                    candidates.insert((Reverse(*score), neighbour));
+                }
+            }
+        }
+        result.push(component);
+    }
+    result
+}
+
+/// Exactly the representable portion of a radius-two axial disk. The partial
+/// disk at an integer coordinate boundary still includes any valid present cells.
+fn radius_two(seed: MicroHexCoord) -> impl Iterator<Item = MicroHexCoord> {
+    (-2i32..=2).flat_map(move |q| {
+        ((-2).max(-q - 2)..=2.min(2 - q)).filter_map(move |r| {
+            Some(MicroHexCoord::new(
+                seed.q().checked_add(q)?,
+                seed.r().checked_add(r)?,
+            ))
+        })
+    })
+}
+
+fn small_local_presences(
     cells: &BTreeMap<MicroHexCoord, Vec<UnitId>>,
 ) -> Vec<BTreeMap<MicroHexCoord, Vec<UnitId>>> {
     let mut remaining = cells.keys().copied().collect::<BTreeSet<_>>();
@@ -1361,6 +1428,61 @@ mod tests {
         );
         assert_eq!(state, before);
     }
+    // Reference preserves the former all-pairs scoring and stable coordinate tie-break.
+    fn reference_local_presences(
+        cells: &BTreeMap<MicroHexCoord, Vec<UnitId>>,
+    ) -> Vec<BTreeMap<MicroHexCoord, Vec<UnitId>>> {
+        let mut remaining = cells.clone();
+        let mut components = Vec::new();
+        while let Some(seed) = remaining.keys().copied().min_by_key(|seed| {
+            let score: usize = remaining
+                .iter()
+                .filter(|(c, _)| seed.distance_to(**c) <= 2)
+                .map(|(_, ids)| ids.len())
+                .sum();
+            (std::cmp::Reverse(score), *seed)
+        }) {
+            let coordinates: Vec<_> = remaining
+                .keys()
+                .copied()
+                .filter(|c| seed.distance_to(*c) <= 2)
+                .collect();
+            let mut component = BTreeMap::new();
+            for coord in coordinates {
+                if let Some(ids) = remaining.remove(&coord) {
+                    component.insert(coord, ids);
+                }
+            }
+            components.push(component);
+        }
+        components
+    }
+
+    #[test]
+    fn formation_overview_local_presence_matches_reference_tie_breaks_and_edges() {
+        let mut random = 17u64;
+        for case in 0..64 {
+            let mut cells = BTreeMap::<_, Vec<_>>::new();
+            for id in 1..=100 {
+                random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
+                let q = ((random >> 32) % 19) as i32 - 9;
+                random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
+                let r = ((random >> 32) % 19) as i32 - 9;
+                let coordinate = match case % 4 {
+                    1 => MicroHexCoord::new(i32::MAX - (q + 9), r),
+                    2 => MicroHexCoord::new(q, i32::MIN + (r + 9)),
+                    3 => MicroHexCoord::new(i32::MIN + (q + 9), i32::MAX - (r + 9)),
+                    _ => MicroHexCoord::new(q, r),
+                };
+                cells.entry(coordinate).or_default().push(UnitId::new(id));
+            }
+            assert_eq!(
+                bounded_local_presences(&cells),
+                reference_local_presences(&cells)
+            );
+        }
+    }
+
     #[test]
     fn formation_overview_nearby_gaps_merge_but_world_neighbourhoods_stay_bounded() {
         let cells = [-6, -4, -2, 0, 2]
