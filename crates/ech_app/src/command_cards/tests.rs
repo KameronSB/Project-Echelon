@@ -22,6 +22,181 @@ fn fixture() -> (SimulationResource, FormationId, Vec<FormationId>) {
 }
 
 #[test]
+fn independent_opening_cards_offer_all_five_commands_for_either_country() {
+    let mut sim = SimulationResource::provisional();
+    let baseline = sim.state().clone();
+    for (faction, expected) in [
+        (FactionId::SideA, [110, 112, 115, 130, 140]),
+        (FactionId::SideB, [210, 212, 215, 230, 240]),
+    ] {
+        sim.set_player_faction(faction);
+        let mut cache = CorpsCommandCardCache::default();
+        let mut selection = FormationSelection::default();
+        cache.refresh(&sim, &selection, default());
+        assert!(cache.compact_cards());
+        let wide = cache.visible_page(CREATE_SPACE + 5. * COMPACT_CARD_SLOT);
+        assert_eq!(wide.cards.len(), 5);
+        assert_eq!(
+            wide.cards.iter().copied().collect::<BTreeSet<_>>(),
+            expected.map(FormationId::new).into_iter().collect()
+        );
+        let first = wide.cards[0];
+        let second = wide.cards[1];
+        assert_eq!(cache.visible_page(COMPACT_MIN_WIDTH).cards, [first]);
+        selection.select(first);
+        cache.refresh(&sim, &selection, default());
+        let mut sources = assignment::Sources::default();
+        sources.refresh(&selection, &MapSelection::default(), &sim, None);
+        assert!(sources.hint(&sim, second).is_none());
+        cache.page_for_drag(true);
+        assert_eq!(cache.visible_page(COMPACT_MIN_WIDTH).cards, [second]);
+        assert!(selection.toggle_corps_candidate(second, sim.state().oob(), sim.clock().elapsed()));
+        cache.refresh(&sim, &selection, default());
+        assert_eq!(cache.visible_page(COMPACT_MIN_WIDTH).cards, [second]);
+        assert_eq!(
+            selection.iter().collect::<BTreeSet<_>>(),
+            [first, second].into_iter().collect()
+        );
+        assert_eq!(cache.builds, 1);
+        assert_eq!(sim.state(), &baseline);
+    }
+}
+
+#[test]
+fn attached_lower_command_retains_parent_and_card_even_on_single_slot_page() {
+    let (sim, army, corps) = fixture();
+    let mut cache = CorpsCommandCardCache::default();
+    let mut selection = FormationSelection::default();
+    cache.refresh(&sim, &selection, default());
+    let parent = corps[1];
+    let child = cache.tree.branches[&parent].children[0];
+    selection.select(child);
+    cache.refresh(&sim, &selection, default());
+    assert_eq!(cache.focus, Some(child));
+    assert_eq!(cache.tree.path(child), [army, parent, child]);
+    assert_eq!(cache.pinned, 2);
+    let compact = cache.visible_page(MIN_WIDTH);
+    assert_eq!(compact.cards, [child]);
+    assert_eq!(compact.focus, Some(child));
+    assert_eq!(cache.expansion.get(&army), Some(&true));
+
+    let mut app = build_app(sim);
+    app.world_mut().resource_mut::<bevy::ui::UiScale>().0 = 1.25;
+    app.world_mut()
+        .resource_mut::<FormationSelection>()
+        .select(child);
+    app.update();
+    // A lower command keeps an explicit superior in the header even while
+    // the card itself occupies the sole available slot.
+    assert!(
+        app.world_mut()
+            .query::<&Action>()
+            .iter(app.world())
+            .any(|&action| action == Action::Select(parent))
+    );
+    assert!(card_entity(app.world_mut(), child).is_some());
+    gesture(&mut app, Action::Select(army), true);
+    assert_eq!(
+        app.world().resource::<FormationSelection>().selected(),
+        Some(army)
+    );
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+}
+
+#[test]
+fn independent_shelf_release_selects_whole_formation_without_an_order() {
+    let sim = SimulationResource::provisional();
+    let baseline = sim.state().clone();
+    let mut app = build_app(sim);
+    let first = app
+        .world()
+        .resource::<CorpsCommandCardCache>()
+        .displayed
+        .as_ref()
+        .unwrap()
+        .cards[0];
+    let entity = card_entity(app.world_mut(), first).unwrap();
+    let card = app.world().get::<CardLabel>(entity).unwrap();
+    assert!(card.readiness.is_some());
+    let count = card.count;
+    assert!(
+        app.world()
+            .get::<Text>(count)
+            .unwrap()
+            .0
+            .contains("Independent")
+    );
+    gesture(&mut app, Action::Select(first), true);
+    assert_eq!(
+        app.world().resource::<FormationSelection>().selected(),
+        Some(first)
+    );
+    assert!(app.world().resource::<MapSelection>().units().is_empty());
+    assert_eq!(
+        app.world().resource::<SimulationResource>().state(),
+        &baseline
+    );
+    assert!(app.world().resource::<CommandQueue>().is_empty());
+}
+
+#[test]
+fn shelf_march_status_requires_a_currently_owned_participant() {
+    let mut map = ech_core::MicroHexMap::new();
+    for q in -12..=12 {
+        for r in -12..=12 {
+            map.insert(ech_core::MicroHexTile::new(
+                ech_core::MicroHexCoord::new(q, r),
+                ech_core::TerrainClass::Plains,
+                ech_core::Elevation::new(0),
+                true,
+            ))
+            .unwrap();
+        }
+    }
+    let mut state = ech_sim::build_provisional_scenario(map).unwrap();
+    let formation = FormationId::new(110);
+    let initial = operation_status(&state, formation);
+    let review = state
+        .preview_player_march(
+            ech_sim::RelocationRequest {
+                issuing_faction: FactionId::SideA,
+                formation,
+                hq_destination: ech_core::MicroHexCoord::new(-8, 0),
+                facing: ech_sim::HexDirection::East,
+            },
+            false,
+        )
+        .unwrap();
+    let CommandResult::FormationRelocation(ech_sim::RelocationCommandResult::Accepted { plan_id }) =
+        state.apply_command(&review.command())
+    else {
+        panic!("march must be admitted");
+    };
+    assert_eq!(operation_status(&state, formation), "Marching");
+    let participants: Vec<_> = state
+        .relocation_plan(plan_id)
+        .unwrap()
+        .participants
+        .iter()
+        .map(|p| p.unit_id)
+        .filter(|&id| state.relocation_owner(id) == Some(plan_id))
+        .collect();
+    assert!(participants.len() > 1);
+    for (index, &unit_id) in participants.iter().enumerate() {
+        state.apply_command(&GameCommand::ClearMovementPlan { unit_id });
+        assert!(state.relocation_owner(unit_id).is_none());
+        if index + 1 < participants.len() {
+            assert_eq!(operation_status(&state, formation), "March blocked");
+        }
+    }
+    assert_eq!(
+        state.relocation_plan(plan_id).unwrap().status,
+        ech_sim::RelocationStatus::Stalled
+    );
+    assert_eq!(operation_status(&state, formation), initial);
+}
+
+#[test]
 fn commander_shelf_offers_direct_attached_corps_and_battalion_hosts() {
     let (sim, army, corps) = fixture();
     let mut cache = CorpsCommandCardCache::default();
@@ -102,7 +277,13 @@ fn commander_shelf_shows_live_roots_and_effective_path_without_counting_hqs() {
     sim.set_player_faction(FactionId::SideB);
     cache.refresh(&sim, &selection, default());
     assert!(!cache.tree.branches.contains_key(&army));
-    assert!(cache.level.is_empty());
+    assert_eq!(cache.level.len(), 5);
+    assert!(
+        cache
+            .level
+            .iter()
+            .all(|&id| sim.state().oob().formation(id).unwrap().faction() == FactionId::SideB)
+    );
     assert_eq!(sim.state(), &baseline);
 }
 
@@ -234,7 +415,7 @@ fn rejected_duplicate_corps_creation_does_not_add_an_empty_command_card() {
     let mut cache = CorpsCommandCardCache::default();
     let selection = FormationSelection::default();
     cache.refresh(&sim, &selection, default());
-    assert!(cache.level.is_empty());
+    assert_eq!(cache.level.len(), 5);
     let command = GameCommand::CreateCorps {
         issuing_faction: FactionId::SideA,
         subordinate_formations: [110, 112].map(FormationId::new).to_vec(),
@@ -245,7 +426,10 @@ fn rejected_duplicate_corps_creation_does_not_add_an_empty_command_card() {
         panic!("valid Corps");
     };
     cache.refresh(&sim, &selection, default());
-    assert_eq!(cache.level, [corps_id]);
+    assert_eq!(cache.level.first(), Some(&corps_id));
+    assert_eq!(cache.level.len(), 4);
+    assert!(!cache.level.contains(&FormationId::new(110)));
+    assert!(!cache.level.contains(&FormationId::new(112)));
     let corps = &cache.tree.branches[&corps_id];
     assert_eq!(corps.children.len(), 2);
     assert!(corps.title(sim.state(), corps_id).starts_with("Ind."));
@@ -259,7 +443,10 @@ fn rejected_duplicate_corps_creation_does_not_add_an_empty_command_card() {
         ))
     );
     cache.refresh(&sim, &selection, default());
-    assert_eq!(cache.level, [corps_id]);
+    assert_eq!(cache.level.first(), Some(&corps_id));
+    assert_eq!(cache.level.len(), 4);
+    assert!(!cache.level.contains(&FormationId::new(110)));
+    assert!(!cache.level.contains(&FormationId::new(112)));
     assert_eq!(cache.builds, 2);
 }
 
@@ -273,15 +460,24 @@ fn shelf_is_centred_over_usable_map_at_both_target_sizes_and_capture_survives_re
         let ui = UiScaleContext::new(size, scale);
         let size = ui.logical_size();
         for left in [8., 336., 456.] {
-            let rect = shelf_rect(size, left, 36., false, 100).unwrap();
+            let rect = shelf_rect(size, left, 36., false, 100, false).unwrap();
             assert!(rect.min.x >= left && rect.max.x <= size.x - 8.);
             assert!(rect.max.y < size.y - 36.);
             assert_eq!(rect.center().x, (size.x - 8. + left) / 2.);
             let cursor = ui.ui_to_screen(rect.center());
             assert!(rect.contains(ui.cursor_to_ui(cursor).unwrap()));
-            assert!(shelf_rect(size, left, 36., true, 100).unwrap().height() < rect.height());
+            assert!(
+                shelf_rect(size, left, 36., true, 100, false)
+                    .unwrap()
+                    .height()
+                    < rect.height()
+            );
         }
     }
+    let compact = shelf_rect(Vec2::new(350., 720.), 8., 36., false, 5, true).unwrap();
+    assert!(compact.width() >= COMPACT_MIN_WIDTH);
+    assert_eq!(compact.height(), COMPACT_HEIGHT);
+    assert!(compact.height() < HEIGHT);
     let mut capture = CorpsCommandCardPointerCapture::default();
     for (over, pressed, held) in [
         (true, true, true),
@@ -597,15 +793,28 @@ fn partial_army() -> (SimulationResource, FormationId, FormationId) {
 }
 
 #[test]
-fn shelf_independent_division_keeps_army_on_first_page_even_with_a_single_slot() {
+fn shelf_prioritises_army_destination_in_one_slot_and_preserves_division_access() {
     let (sim, army, division) = partial_army();
     let mut selection = FormationSelection::default();
     selection.select(division);
     let mut cache = CorpsCommandCardCache::default();
     cache.refresh(&sim, &selection, default());
     assert_eq!(cache.visible_page(MIN_WIDTH).cards, [army]);
+    cache.page_for_drag(true);
+    assert_eq!(cache.visible_page(MIN_WIDTH).cards, [division]);
     assert_eq!(cache.visible_page(1208.).cards, [army, division]);
     assert_eq!(selection.selected(), Some(division));
+    selection.select(army);
+    cache.refresh(&sim, &selection, default());
+    assert_eq!(cache.visible_page(1000.).cards.len(), 3);
+    selection.select(division);
+    cache.refresh(&sim, &selection, default());
+    let second = cache.visible_page(1000.);
+    assert_eq!(second.page, 1);
+    assert_eq!(second.cards, [army, division]);
+    cache.page_for_drag(false);
+    assert_eq!(cache.visible_page(1000.).cards.len(), 3);
+    assert_eq!(cache.expansion.get(&army), Some(&true));
     assert_eq!(cache.builds, 1);
 }
 

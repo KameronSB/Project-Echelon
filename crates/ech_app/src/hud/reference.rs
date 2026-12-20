@@ -1,0 +1,168 @@
+//! A scrollable, non-modal reference uses the same dock and input exclusion as the inspector.
+use super::*;
+
+impl HudLayout {
+    pub(super) fn reference_open(&self) -> bool {
+        self.dock_open && !self.browser_pane && self.details == HudDetails::Reference
+    }
+
+    pub(super) fn toggle_reference(&mut self, review: bool) {
+        if self.draft || review {
+            self.feedback = "Finish or cancel the current review before opening Keys.".into();
+            return;
+        }
+        if self.reference_open() {
+            let (details, browser, open) =
+                self.reference_return
+                    .take()
+                    .unwrap_or((HudDetails::Selection, false, true));
+            self.details = details;
+            self.browser_pane = browser;
+            self.dock_open = open;
+        } else {
+            if self.details != HudDetails::Reference {
+                self.reference_return = Some((self.details, self.browser_pane, self.dock_open));
+            }
+            self.open_details(HudDetails::Reference);
+            self.menu_open = false;
+        }
+    }
+}
+
+const GROUPS: &[(&str, &[(&str, &str)])] = &[
+    (
+        "Select a command",
+        &[
+            ("HQ click", "Select the physical HQ alone."),
+            ("HQ double-click", "Select its whole formation."),
+            (
+                "Card or OOB",
+                "Select a command. Ctrl-click adds or removes a command.",
+            ),
+            ("Stack", "Open the list to pick one counter."),
+        ],
+    ),
+    (
+        "Give orders on the map",
+        &[
+            (
+                "Right-click",
+                "March on friendly ground. Advance on a nearby hostile point.",
+            ),
+            ("Shift + right", "Queue a leg. A plain order redirects."),
+            (
+                "Relocate",
+                "Preview assembly or cancel a march or arrival hold.",
+            ),
+            ("Space", "Pause or resume. Orders work while paused."),
+        ],
+    ),
+    (
+        "Change duties",
+        &[
+            (
+                "Ctrl + right",
+                "On a Corps or Army, change command. On a friendly line, review joining that sector.",
+            ),
+            ("V", "Review leaving the front. Keep the parent command."),
+            ("U", "Unassign command. The organic parent stays on record."),
+            (
+                "Inspect",
+                "Check current duty and blocked orders. Select the line for coverage.",
+            ),
+        ],
+    ),
+];
+
+pub(super) fn spawn(commands: &mut Commands, theme: &OperationalUiTheme) {
+    commands
+        .spawn((
+            Name::new("Command controls"),
+            HudPanel::Reference,
+            Node {
+                flex_direction: FlexDirection::Column,
+                padding: UiRect::all(px(11)),
+                row_gap: px(7),
+                overflow: Overflow::scroll_y(),
+                ..root_node()
+            },
+            ScrollPosition::default(),
+            BackgroundColor(theme.panel_background),
+            GlobalZIndex(30),
+            crate::ui_theme::UiPointerSurface,
+        ))
+        .with_children(|panel| {
+            for &(heading, rows) in GROUPS {
+                crate::ui_theme::widgets::heading(panel, heading, theme);
+                for &(gesture, result) in rows {
+                    panel
+                        .spawn((
+                            Text::new(format!("{gesture}   ")),
+                            crate::ui_theme::widgets::label(14., 600),
+                            TextColor(theme.accent),
+                            Node {
+                                width: percent(100),
+                                flex_shrink: 0.,
+                                ..default()
+                            },
+                        ))
+                        .with_child((
+                            TextSpan::new(result),
+                            crate::ui_theme::widgets::label(14., 450),
+                            TextColor(theme.text),
+                        ));
+                }
+            }
+            panel.spawn((
+                Text::new("Scroll for more   ·   F1 or Esc to return"),
+                crate::ui_theme::widgets::label(13., 500),
+                TextColor(theme.accent),
+            ));
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reference_returns_to_inspector_tree_or_closed_dock_without_changing_preferences() {
+        for (page, browser, open) in [
+            (HudDetails::Operations, false, true),
+            (HudDetails::Selection, true, true),
+            (HudDetails::Battle, false, false),
+        ] {
+            let mut hud = HudLayout {
+                details: page,
+                browser_pane: browser,
+                dock_open: open,
+                ..default()
+            };
+            let revision = hud.preference_revision;
+            hud.toggle_reference(false);
+            assert!(hud.reference_open());
+            hud.toggle_reference(false);
+            assert_eq!(
+                (hud.details, hud.browser_pane, hud.dock_open),
+                (page, browser, open)
+            );
+            assert_eq!(hud.preference_revision, revision);
+        }
+    }
+
+    #[test]
+    fn opening_reference_never_displaces_a_review() {
+        let mut hud = HudLayout {
+            draft: true,
+            details: HudDetails::Relocation,
+            ..default()
+        };
+        hud.toggle_reference(false);
+        assert_eq!(hud.details, HudDetails::Relocation);
+        assert!(hud.draft && !hud.feedback.is_empty());
+        hud.draft = false;
+        hud.details = HudDetails::Assignment;
+        hud.toggle_reference(true);
+        assert_eq!(hud.details, HudDetails::Assignment);
+    }
+}

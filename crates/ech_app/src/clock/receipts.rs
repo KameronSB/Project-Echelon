@@ -412,7 +412,9 @@ pub(super) fn rejection_reason(result: &R, state: &ech_sim::GameState) -> Option
         R::UnreachableDestination { .. } => "no route to destination".into(),
         R::OffensivePlan(OffensivePlanCommandResult::Rejected(reason))
         | R::Defensive(DefensiveCommandResult::Rejected(reason)) => reason.to_string(),
-        R::FormationRelocation(RelocationCommandResult::Rejected(reason)) => reason.to_string(),
+        R::FormationRelocation(RelocationCommandResult::Rejected(reason)) => {
+            crate::relocation::rejection_hint(reason)
+        }
         R::FrontLineObjective(FrontLineObjectiveCommandResult::Rejected(reason)) => {
             reason.to_string()
         }

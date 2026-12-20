@@ -26,6 +26,7 @@ pub(crate) use handoff::{InspectorHandoff, inspector_handoff, review_inspector_h
 pub(crate) use handoff::{operation_brief, physical_formation};
 mod manager;
 mod rapid;
+pub(crate) use rapid::CommandShortcut;
 mod reinforcement;
 mod review;
 pub(crate) use manager::{
@@ -240,6 +241,13 @@ pub(crate) struct PersonnelUi {
     blocked: usize,
     render_builds: u64,
     displayed: Option<PersonnelPanelStamp>,
+}
+
+pub(crate) fn review_visible(world: &World) -> bool {
+    world.get_resource::<PersonnelUi>().is_some_and(|ui| {
+        (ui.manager.chooser.is_some() || ui.manager.review.is_some())
+            && world.resource::<HudLayout>().visible(HudPanel::Assignment)
+    })
 }
 
 pub(crate) fn reset_controlled_faction(world: &mut World) {

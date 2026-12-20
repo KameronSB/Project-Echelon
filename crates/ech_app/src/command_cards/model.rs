@@ -49,6 +49,8 @@ pub(super) struct Branch {
 #[derive(Default)]
 pub(super) struct Tree {
     pub(super) roots: Vec<FormationId>,
+    /// Independent manoeuvre commands are first-class shelf sources.
+    pub(super) independent: Vec<FormationId>,
     pub(super) attached_armies: Vec<FormationId>,
     pub(super) attached_corps: Vec<FormationId>,
     pub(super) battalion_hosts: Vec<FormationId>,
@@ -167,6 +169,10 @@ impl Tree {
                     | FormationKind::Force
             ) {
                 tree.roots.push(id);
+            } else if crate::operational_ui::formation_is_corps_subordinate_candidate(record)
+                && oob.effective_parent(id, state.clock().elapsed()).is_none()
+            {
+                tree.independent.push(id);
             }
         }
         // Show the largest hosts first. Regiments and temporary hosts remain
@@ -311,7 +317,30 @@ impl Branch {
         };
         CardView {
             commander: fit(&leader, 22),
-            count: format!("{} sub  ·  {} Bn", self.children.len(), members.len()),
+            count: if self.high {
+                format!("{} sub  ·  {} Bn", self.children.len(), members.len())
+            } else {
+                let relationship = match self.parent {
+                    None => "Independent",
+                    Some(parent)
+                        if state
+                            .oob()
+                            .formation(id)
+                            .is_some_and(|r| r.administrative_parent() == Some(parent)) =>
+                    {
+                        "Organic"
+                    }
+                    Some(_)
+                        if state
+                            .battle_groups()
+                            .any(|g| g.loans.iter().any(|loan| loan.formation == id)) =>
+                    {
+                        "Loaned"
+                    }
+                    Some(_) => "Attached",
+                };
+                format!("{} Bn  ·  {relationship}", members.len())
+            },
             status,
             condition,
         }
@@ -419,6 +448,20 @@ pub(crate) fn operation_status(state: &GameState, id: FormationId) -> &'static s
             _ => {}
         }
     }
+    let march = state.formation_relocation(id);
+    if let Some(plan) = march.filter(|plan| {
+        plan.participants
+            .iter()
+            .any(|participant| state.relocation_owner(participant.unit_id) == Some(plan.id))
+    }) {
+        match plan.status {
+            ech_sim::RelocationStatus::Moving => return "Marching",
+            ech_sim::RelocationStatus::Stalled => return "March blocked",
+            ech_sim::RelocationStatus::Completed => return "In place",
+            ech_sim::RelocationStatus::PartialCompletion => return "Partly in place",
+            ech_sim::RelocationStatus::Cancelled => {}
+        }
+    }
     if let Some(front) = state.front_line_order_for_formation(id) {
         let source = front.id();
         if state
@@ -452,14 +495,8 @@ pub(crate) fn operation_status(state: &GameState, id: FormationId) -> &'static s
     if state.reserve_formation(id).is_some() {
         return "Reserve";
     }
-    if let Some(plan) = state.formation_relocation(id) {
-        return match plan.status {
-            ech_sim::RelocationStatus::Moving => "Relocating",
-            ech_sim::RelocationStatus::Stalled => "Stalled",
-            ech_sim::RelocationStatus::Completed => "In place",
-            ech_sim::RelocationStatus::PartialCompletion => "Partly in place",
-            ech_sim::RelocationStatus::Cancelled => "Cancelled",
-        };
+    if march.is_some_and(|plan| plan.status == ech_sim::RelocationStatus::Cancelled) {
+        return "Cancelled";
     }
     "No front"
 }

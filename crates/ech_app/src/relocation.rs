@@ -17,6 +17,34 @@ use crate::{
 
 mod march;
 
+/// Both preview failures and later command receipts point to the same remedy.
+pub(crate) fn rejection_hint(reason: &ech_sim::RelocationRejection) -> String {
+    use ech_sim::RelocationRejection as R;
+    match reason {
+        R::UnknownFormation => "Command no longer exists. Select a current card.".into(),
+        R::WrongFaction => "Select a command under your country's control.".into(),
+        R::InvalidPhysicalHeadquarters(id) => format!("HQ {id} is unavailable. Check its counter before trying again."),
+        R::NoParticipants => "No members can move. Check the formation roster.".into(),
+        R::ParticipantLimit | R::GroupLimit => "Order too large. Select fewer commands or move a subordinate separately.".into(),
+        R::CoordinateOverflow => "Choose an assembly point farther inside the map.".into(),
+        R::UnknownPlan => "This march has ended. Reopen Relocate to see current orders.".into(),
+        R::IdentityExhausted => "No new march IDs remain in this session.".into(),
+        R::NoLocalDeployment { unit_id, .. } => format!("Choose a less crowded, reachable area. No local position for unit {unit_id}."),
+        R::UnsafeAppend => "Check existing duties before queuing. Right-click without Shift to review a replacement.".into(),
+        R::InsufficientMarchParticipants { excluded, .. } | R::NoMarchParticipants { excluded } => {
+            let count = match reason {
+                R::InsufficientMarchParticipants { mobile, total, .. } => format!("Only {mobile}/{total} Battalions can march."),
+                _ => "No eligible Battalions.".into(),
+            };
+            excluded.first().map_or_else(
+                || format!("{count} Check duties and destination access."),
+                |first| format!("{count} Unit {} stayed. {}. Check duties and destination access.", first.unit_id, first.reason),
+            )
+        }
+        _ => reason.to_string(),
+    }
+}
+
 pub(crate) struct RelocationPlugin;
 
 impl Plugin for RelocationPlugin {
@@ -230,7 +258,12 @@ impl RelocationUi {
                 self.player = Some(review);
             }
             Err(reason) => {
-                if let ech_sim::RelocationRejection::NoMarchParticipants { excluded } = &reason {
+                if let ech_sim::RelocationRejection::NoMarchParticipants { excluded }
+                | ech_sim::RelocationRejection::InsufficientMarchParticipants {
+                    excluded,
+                    ..
+                } = &reason
+                {
                     self.march_members = march::excluded_rows(simulation.state(), excluded);
                 }
                 self.feedback = if reason
@@ -254,7 +287,7 @@ impl RelocationUi {
                         "No room for assembly at this destination. Choose another friendly hex or wait for traffic to clear.".into()
                     }
                 } else {
-                    format!("Cannot preview the march. {reason}")
+                    rejection_hint(&reason)
                 };
             }
         }
@@ -714,8 +747,7 @@ fn observe_outcome(
                 };
             }
             RelocationCommandResult::Rejected(reason) => {
-                ui.feedback =
-                    format!("Cannot move. {reason}. Choose the destination or facing again.");
+                ui.feedback = rejection_hint(reason);
                 ui.preview = None;
                 ui.march = None;
                 ui.march_members.clear();
@@ -1699,6 +1731,22 @@ mod tests {
             app.world().resource::<SimulationResource>().state(),
             &before
         );
+    }
+
+    #[test]
+    fn march_rejection_identifies_a_protected_member_and_offers_a_remedy() {
+        use ech_sim::{RelocationExclusion, RelocationExclusionReason, RelocationRejection};
+        let hint = rejection_hint(&RelocationRejection::InsufficientMarchParticipants {
+            mobile: 2,
+            total: 9,
+            excluded: vec![RelocationExclusion {
+                unit_id: ech_sim::UnitId::new(90),
+                origin: None,
+                reason: RelocationExclusionReason::Engaged,
+            }],
+        });
+        assert!(hint.contains("2/9") && hint.contains("90") && hint.contains("Check duties"));
+        assert!(rejection_hint(&RelocationRejection::WrongFaction).contains("control"));
     }
 
     #[test]

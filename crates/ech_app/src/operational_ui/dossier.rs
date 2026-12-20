@@ -258,6 +258,7 @@ pub(super) struct ResponsibilityPage(Option<usize>);
 
 #[derive(Clone)]
 enum OperationLink {
+    Command(crate::personnel_ui::CommandShortcut),
     Plan(ech_sim::FrontLineOrderId),
     Reserves(ech_sim::FrontLineOrderId),
     Battle(ech_sim::CombatId),
@@ -269,6 +270,10 @@ pub(super) struct OperationLinkButton(Option<OperationLink>);
 
 impl OperationLink {
     fn open(self, world: &mut World, owner: FormationId) {
+        if let Self::Command(action) = self {
+            action.open(world, owner);
+            return;
+        }
         if let Self::Directive(action) = self {
             action.open(world, owner);
             return;
@@ -371,7 +376,11 @@ pub(super) fn input(
         }
         if map.is_some() || corps.is_some() || paging.is_some() || link.is_some() {
             if let Subject::Formation(owner) = subject
-                && inspector.dossier.page == Page::Operations
+                && (inspector.dossier.page == Page::Operations
+                    || matches!(inspector.dossier.page, Page::Overview | Page::Command)
+                        && link.is_some_and(|button| {
+                            matches!(button.0, Some(OperationLink::Command(_)))
+                        }))
                 && inspector.focus == InspectorFocus::Formation
                 && formations.selected() == Some(owner)
                 && formations.iter().len() == 1

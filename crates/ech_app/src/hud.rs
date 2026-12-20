@@ -11,12 +11,14 @@ use std::{
     sync::{Mutex, mpsc},
 };
 mod opponent;
+mod reference;
 pub(crate) use opponent::{opponent_status, opponent_trace};
 mod strategic;
 use strategic::{StrategicControl, StripGeometry};
 
 #[derive(Component, Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) enum HudPanel {
+    Reference,
     Clock,
     Oob,
     Inspector,
@@ -45,6 +47,7 @@ pub(crate) enum HudPanel {
 }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum HudDetails {
+    Reference,
     #[default]
     Selection,
     Operations,
@@ -89,6 +92,7 @@ pub(crate) struct HudLayout {
     menu_open: bool,
     developer_tab: DeveloperTab,
     developer_return: Option<(HudDetails, bool, bool)>,
+    reference_return: Option<(HudDetails, bool, bool)>,
     draft: bool,
     mission_peek: bool,
     mission_ended: bool,
@@ -111,6 +115,7 @@ impl Default for HudLayout {
             menu_open: false,
             developer_tab: DeveloperTab::Work,
             developer_return: None,
+            reference_return: None,
             draft: false,
             mission_peek: false,
             mission_ended: false,
@@ -269,6 +274,7 @@ impl Plugin for PlayerHudPlugin {
 }
 #[derive(Component, Clone, Copy)]
 pub(crate) enum HudAction {
+    Reference,
     Dock,
     CloseDetails,
     Browser,
@@ -504,6 +510,7 @@ fn setup(
     hud.selection_stamp = None;
     hud.battle_stamp = None;
     hud.developer_return = None;
+    hud.reference_return = None;
     hud.feedback.clear();
     *text_cache = HudTextCache::default();
     *warnings = HudWarnings::default();
@@ -624,26 +631,28 @@ fn setup(
         ))
         .with_children(|parent| {
             for (title, action, x, w) in [
-                ("OOB", HudAction::Browser, 4., 44.),
+                ("OOB", HudAction::Browser, 3., 40.),
                 (
                     "Inspect",
                     HudAction::Details(HudDetails::Selection),
-                    51.,
-                    61.,
+                    46.,
+                    53.,
                 ),
-                ("Battle", HudAction::Details(HudDetails::Battle), 115., 55.),
+                ("Battle", HudAction::Details(HudDetails::Battle), 102., 47.),
                 (
                     "Terrain",
                     HudAction::Details(HudDetails::Terrain),
-                    173.,
-                    60.,
+                    152.,
+                    53.,
                 ),
-                ("Close", HudAction::CloseDetails, 236., 56.),
+                ("Keys F1", HudAction::Reference, 208., 59.),
+                ("Close", HudAction::CloseDetails, 270., 47.),
             ] {
                 button(parent, title, action, x, 4., w, &theme);
             }
         });
 
+    reference::spawn(&mut commands, &theme);
     commands
         .spawn((
             Name::new("Encounter objectives"),
@@ -949,7 +958,7 @@ pub(crate) fn refresh_layout(world: &mut World) {
     let wide_organisation = crate::personnel_ui::wide_organisation(world);
     let shelf = world
         .get_resource::<crate::command_cards::CorpsCommandCardCache>()
-        .map(|c| (c.collapsed(), c.desired_cards()));
+        .map(|c| (c.collapsed(), c.desired_cards(), c.compact_cards()));
     let offensive_selected = world
         .get_resource::<crate::offensive::OffensiveTool>()
         .is_some_and(|t| t.selected.is_some());
@@ -1016,7 +1025,7 @@ pub(crate) fn refresh_layout(world: &mut World) {
     }
     hud.strip.resize(size.x);
     let strip_height = hud.strip.height();
-    let width = hud.dock_width().min((size.x - 32.).max(280.));
+    let width = hud.dock_width().min((size.x - 32.).max(320.));
     hud.narrow = size.x < (2. * width + 744.).max(1460.) || size.y < 700.;
     hud.rects.insert(
         HudPanel::Strip,
@@ -1110,13 +1119,14 @@ pub(crate) fn refresh_layout(world: &mut World) {
     let mut deck_top = bottom;
     if deck
         && !hud.draft
-        && let Some((collapsed, desired)) = shelf
+        && let Some((collapsed, desired, compact_cards)) = shelf
         && let Some(rect) = crate::command_cards::shelf_rect(
             Vec2::new(map_right + 8., size.y),
             map_left,
             feedback_height,
             collapsed,
             desired,
+            compact_cards,
         )
         && rect.min.y > top + if hud.dock_open { 96. } else { 0. }
     {
@@ -1217,6 +1227,7 @@ pub(crate) fn refresh_layout(world: &mut World) {
     if show_details {
         let rect = Rect::new(dock_x, body_top, dock_x + side_width, content_bottom);
         let panel = match hud.details {
+            HudDetails::Reference => HudPanel::Reference,
             HudDetails::Operations => HudPanel::Operations,
             HudDetails::Selection => HudPanel::Inspector,
             HudDetails::Battle => HudPanel::Battle,
@@ -1349,6 +1360,10 @@ pub(crate) fn handle_actions(world: &mut World) {
         })
         .collect::<Vec<_>>();
     let keyboard = world.resource::<ButtonInput<KeyCode>>();
+    let reference = keyboard.just_pressed(KeyCode::F1)
+        && world
+            .get_resource::<crate::ui_theme::UiInputCapture>()
+            .is_none_or(|c| !c.keyboard_focused());
     let toggle_developer = keyboard.just_pressed(KeyCode::F3)
         && world
             .get_resource::<crate::ui_theme::UiInputCapture>()
@@ -1367,11 +1382,15 @@ pub(crate) fn handle_actions(world: &mut World) {
     let independent = actions
         .iter()
         .any(|action| matches!(action, HudAction::Details(HudDetails::Assignment)));
+    let review = crate::personnel_ui::review_visible(world);
     let (consume_escape, next_detail, toggle_supply, locate) = {
         let mut hud = world.resource_mut::<HudLayout>();
         let mut next_detail = false;
         let mut toggle_supply = false;
         let mut locate = false;
+        if reference {
+            hud.toggle_reference(review);
+        }
         if toggle_developer {
             if hud.draft {
                 hud.feedback =
@@ -1382,9 +1401,12 @@ pub(crate) fn handle_actions(world: &mut World) {
                 hud.open_developer();
             }
         }
-        let consume_escape = escape && (hud.mission_peek || hud.menu_open && !hud.draft);
+        let consume_escape =
+            escape && (hud.mission_peek || hud.menu_open && !hud.draft || hud.reference_open());
         if consume_escape && hud.mission_peek {
             hud.mission_peek = false;
+        } else if consume_escape && !hud.menu_open {
+            hud.toggle_reference(false);
         } else if consume_escape {
             hud.menu_open = false;
         }
@@ -1401,6 +1423,8 @@ pub(crate) fn handle_actions(world: &mut World) {
             }
             hud.feedback.clear();
             match action {
+                HudAction::Reference => hud.toggle_reference(review),
+                HudAction::CloseDetails if hud.reference_open() => hud.toggle_reference(false),
                 HudAction::Dock => {
                     hud.dock_open = !hud.dock_open;
                     hud.preference_revision = hud.preference_revision.wrapping_add(1);
@@ -1543,6 +1567,7 @@ fn navigation_faces(
 ) {
     for (a, i, mut bg, enabled) in &mut buttons {
         let selected = match a {
+            HudAction::Reference => hud.reference_open(),
             HudAction::Dock => hud.dock_open,
             HudAction::Details(d) => !hud.browser_pane && *d == hud.details,
             HudAction::Browser => hud.browser_pane,

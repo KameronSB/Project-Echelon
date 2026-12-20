@@ -186,6 +186,17 @@ impl Sources {
     ) -> Option<crate::hierarchy_input::gesture::Hint> {
         if self.ids.is_empty()
             || self.ids.contains(&target)
+            // Selecting an independent command should not mark its peers
+            // as errors across the shelf and OOB. Drags and individual
+            // Battalion selections still show all candidate hosts.
+            || (!self.dragging
+                && self.revision.is_some_and(|(_, physical)| physical.is_none())
+                && sim.state().oob().formation(target).is_some_and(|record| matches!(
+                    record.kind(),
+                    ech_sim::FormationKind::Division
+                        | ech_sim::FormationKind::Regiment
+                        | ech_sim::FormationKind::Brigade
+                )))
             || self.ids.iter().any(|&id| {
                 !sim.state().oob().formation(id).is_some_and(|record| {
                     record.kind() == ech_sim::FormationKind::BattalionFormation

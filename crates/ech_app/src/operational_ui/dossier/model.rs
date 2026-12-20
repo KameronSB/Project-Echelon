@@ -234,6 +234,16 @@ impl Sheet {
         }
         let line = state.front_line_order_for_formation(id);
         let status = order_status(state, id);
+        if matches!(tab, Page::Overview | Page::Command) {
+            for action in crate::personnel_ui::CommandShortcut::choices(sim, id)
+                .into_iter()
+                .flatten()
+            {
+                result
+                    .links
+                    .push((OperationLink::Command(action), action.label().into()));
+            }
+        }
         if tab == Page::Intelligence {
             // Commander observation consumes only retained reports. Even the
             // ordinary frontline participation preview is unnecessary here.
@@ -315,6 +325,29 @@ impl Sheet {
         }
         match tab {
             Page::Overview => {
+                if summary.blocked_units > 0 {
+                    let remedy = if state.formation_relocation(id).is_some_and(|plan| {
+                        plan.participants
+                            .iter()
+                            .any(|p| state.relocation_owner(p.unit_id) == Some(plan.id))
+                    }) {
+                        "Open Relocate to inspect the march."
+                    } else {
+                        "Open Operations to check current duties."
+                    };
+                    result.row(
+                        "Needs orders",
+                        format!("{} blocked. {remedy}", summary.blocked_units),
+                    );
+                } else if let Some(reserve) = state.reserve_formation(id) {
+                    result.row(
+                        "Reserve duty",
+                        format!(
+                            "Held by {} · moving may release this duty",
+                            unit_inspector::formation_label(state, Some(reserve.owner))
+                        ),
+                    );
+                }
                 if !result.rows.iter().any(|(label, _)| *label == "Assigned to") {
                     result.relationship(state, id);
                 }
