@@ -448,6 +448,40 @@ pub(crate) fn open_march_review(
     });
 }
 
+/// Resolve the exact blocking plan, including an older partial order. Opening
+/// the inspector is observational. Cancellation still uses the command queue.
+pub(crate) fn open_existing_march(world: &mut World, plan_id: RelocationPlanId) -> bool {
+    let sim = world.resource::<SimulationResource>();
+    let Some(plan) = sim.state().relocation_plan(plan_id) else {
+        return false;
+    };
+    let owner = plan.preview.request.formation;
+    if !sim.can_command_faction(plan.preview.request.issuing_faction)
+        || !plan
+            .participants
+            .iter()
+            .any(|p| sim.state().relocation_owner(p.unit_id) == Some(plan_id))
+        || world.resource::<RelocationUi>().blocks_map_orders()
+        || world.resource::<RelocationUi>().queued
+    {
+        return false;
+    }
+    let preview = plan.preview.clone();
+    open_march_review(world, owner, None);
+    if world
+        .resource::<crate::operational_ui::FormationSelection>()
+        .selected()
+        != Some(owner)
+    {
+        return false;
+    }
+    let mut ui = world.resource_mut::<RelocationUi>();
+    ui.tracked_plan = Some(plan_id);
+    ui.preview = Some(preview);
+    ui.feedback = "This command owns the march. Cancel move releases its remaining members.".into();
+    true
+}
+
 /// Choose stable grid facing from the approach to the anchor. A queued march
 /// uses the retained prior assembly anchor; a physical HQ-less command uses
 /// its actual manoeuvre members as the approach origins.

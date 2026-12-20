@@ -317,6 +317,29 @@ impl Sheet {
                 }
             }
         }
+        if account.is_some()
+            && matches!(tab, Page::Overview | Page::Operations | Page::Command)
+            && (line.is_some()
+                || state.operation_source_for(id).is_some_and(|source| {
+                    state
+                        .front_line_order(source)
+                        .is_some_and(|front| front.participating_formations().contains(&id))
+                }))
+            && state
+                .effective_operational_manoeuvre_battalion_ids(id)
+                .iter()
+                .any(|&unit| state.relocation_owner(unit).is_some())
+        {
+            let action = if crate::personnel_ui::resume_frontline_source(state, id).is_some() {
+                "Organise → Resume frontage reviews the release of the retained march."
+            } else {
+                "Organise → Review blocking march opens its owner. Cancel move there to release the hold."
+            };
+            result.row(
+                "Deployment held",
+                format!("Members have a retained march or assembly hold. {action}"),
+            );
+        }
         if account.is_some() && matches!(tab, Page::Operations | Page::Command) {
             result.row(
                 "Participation",

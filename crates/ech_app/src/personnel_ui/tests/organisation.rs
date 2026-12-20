@@ -808,3 +808,150 @@ fn organisation_single_battalion_card_and_organic_return_use_the_same_physical_u
         before.unit(unit).unwrap().position()
     );
 }
+
+#[test]
+fn retained_corps_march_is_reachable_from_organise_and_pins_the_real_owner() {
+    let (mut world, _, corps) = army_fixture(2);
+    let owner = corps[0];
+    let edges = crate::frontline::army_sectors::verification_frontage(
+        world.resource::<SimulationResource>().state(),
+    );
+    let result = world
+        .resource_mut::<SimulationResource>()
+        .apply_player_command(&GameCommand::CreateFrontLineOrder {
+            issuing_faction: FactionId::SideA,
+            commanding_formation: owner,
+            edges,
+        })
+        .unwrap();
+    assert!(matches!(
+        result,
+        ech_sim::CommandResult::FrontLineOrder(ech_sim::FrontLineCommandResult::Created { .. })
+    ));
+    let sim = world.resource::<SimulationResource>();
+    let state = sim.state();
+    let subordinate = state
+        .oob()
+        .effective_children(owner, state.clock().elapsed())
+        .into_iter()
+        .find(|record| state.operation_source_for(record.id()).is_some())
+        .unwrap()
+        .id();
+    let review = [(-7, 6), (-5, 1), (-3, 4)]
+        .into_iter()
+        .find_map(|(q, r)| {
+            let hq_destination = ech_core::MicroHexCoord::new(q, r);
+            state
+                .preview_player_march(
+                    ech_sim::RelocationRequest {
+                        issuing_faction: FactionId::SideA,
+                        formation: owner,
+                        hq_destination,
+                        facing: state
+                            .automatic_march_facing(owner, FactionId::SideA, hq_destination, false)
+                            .ok()?,
+                    },
+                    false,
+                )
+                .ok()
+                .filter(|review| review.march.excluded.is_empty())
+        })
+        .expect("Corps can assemble in rear friendly terrain");
+    let result = world
+        .resource_mut::<SimulationResource>()
+        .apply_player_command(&review.command())
+        .unwrap();
+    let ech_sim::CommandResult::FormationRelocation(ech_sim::RelocationCommandResult::Accepted {
+        plan_id,
+    }) = result
+    else {
+        panic!("March refused: {result:?}");
+    };
+    let before = world.resource::<SimulationResource>().state().clone();
+    for id in [owner, subordinate] {
+        world.resource_mut::<FormationSelection>().select(id);
+        show(&mut world, HudDetails::Assignment);
+        let options = handoff::options(world.resource(), world.resource());
+        assert!(options.buttons.contains(&handoff::Duty::ReviewMarch));
+        assert!(options.detail.contains("Cancel move"));
+        assert_eq!(
+            handoff::blocking_march(world.resource::<SimulationResource>().state(), &[id]),
+            Some(plan_id)
+        );
+        // A subordinate's explicit frontage command cannot release a higher
+        // shared march. The real march owner is reachable through Review.
+        assert!(!options.buttons.contains(&handoff::Duty::ResumeFrontage));
+    }
+    assert_eq!(world.resource::<SimulationResource>().state(), &before);
+    assert!(world.resource::<CommandQueue>().is_empty());
+}
+
+#[test]
+fn report_only_review_explains_compatible_march_and_cancel_remains_read_only() {
+    let (mut world, _, corps) = army_fixture(2);
+    let formation = FormationId::new(140);
+    let sim = world.resource::<SimulationResource>();
+    let state = sim.state();
+    let target = state
+        .oob()
+        .formation(formation)
+        .and_then(ech_sim::FormationRecord::hq_unit)
+        .and_then(|hq| state.unit(hq))
+        .unwrap()
+        .position();
+    let review = state
+        .preview_player_march(
+            ech_sim::RelocationRequest {
+                issuing_faction: FactionId::SideA,
+                formation,
+                hq_destination: target,
+                facing: state
+                    .automatic_march_facing(formation, FactionId::SideA, target, false)
+                    .unwrap(),
+            },
+            false,
+        )
+        .unwrap();
+    let result = world
+        .resource_mut::<SimulationResource>()
+        .apply_player_command(&review.command())
+        .unwrap();
+    assert!(matches!(
+        result,
+        ech_sim::CommandResult::FormationRelocation(
+            ech_sim::RelocationCommandResult::Accepted { .. }
+        )
+    ));
+    let sim = world.resource::<SimulationResource>();
+    let preview = sim
+        .state()
+        .preview_handoff(
+            sim.controlled_country(),
+            &[formation],
+            ech_sim::HandoffAction::ReportTo(corps[0]),
+        )
+        .unwrap();
+    assert!(preview.waiting.is_none());
+    assert!(preview.duties.relocation > 0);
+    let before = sim.state().clone();
+    world.resource_mut::<FormationSelection>().select(formation);
+    show(&mut world, HudDetails::Assignment);
+    review_command(&mut world, preview.command());
+    let briefing = &world
+        .resource::<PersonnelUi>()
+        .manager
+        .review
+        .as_ref()
+        .unwrap()
+        .description;
+    assert!(
+        briefing
+            .impact
+            .contains("Compatible marches and assembly holds continue")
+    );
+    assert!(briefing.impact.contains("Membership only"));
+    show(&mut world, HudDetails::Assignment);
+    press(&mut world, Cancel);
+    assert_eq!(world.resource::<SimulationResource>().state(), &before);
+    assert!(world.resource::<CommandQueue>().is_empty());
+}

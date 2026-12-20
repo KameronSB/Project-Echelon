@@ -23,7 +23,7 @@ mod country;
 pub(crate) use country::country_summary;
 mod handoff;
 pub(crate) use handoff::{InspectorHandoff, inspector_handoff, review_inspector_handoff};
-pub(crate) use handoff::{operation_brief, physical_formation};
+pub(crate) use handoff::{operation_brief, physical_formation, resume_frontline_source};
 mod manager;
 mod rapid;
 pub(crate) use rapid::CommandShortcut;
