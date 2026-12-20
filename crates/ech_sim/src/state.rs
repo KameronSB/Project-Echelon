@@ -9,6 +9,8 @@ mod defensive;
 mod enemy_handling;
 mod fallback;
 mod formation_advance;
+mod tactical;
+pub use tactical::TacticalCapability;
 #[cfg(test)]
 mod frontage_profile;
 mod frontline_objective;

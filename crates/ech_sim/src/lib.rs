@@ -53,7 +53,7 @@ mod diagnostics;
 mod frontline;
 mod frontline_objective;
 pub use frontline_objective::*;
-pub use state::{FormationAdvanceReview, PlayerMarchBatch};
+pub use state::{FormationAdvanceReview, PlayerMarchBatch, TacticalCapability};
 mod objective_observation;
 pub use objective_observation::*;
 mod objective_encounter;

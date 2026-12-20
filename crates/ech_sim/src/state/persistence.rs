@@ -1402,7 +1402,11 @@ impl GameState {
         }
         for (&source, objective) in &self.frontline_objectives.records {
             if source != objective.source
-                || objective.policy_version != 1
+                || !matches!(
+                    objective.policy_version,
+                    crate::FrontLineObjectiveRules::VERSION
+                        | crate::FrontLineObjectiveRules::TACTICAL_VERSION
+                )
                 || !(1..=MAX_UNITS_PER_HEX as u16).contains(&objective.objective.minimum_holders)
                 || !objective.released.is_subset(&objective.participants)
                 || !objective
