@@ -1,0 +1,2204 @@
+﻿{
+  "transitions": {
+    "candidate/active-transfer/SideA": {
+      "samples": 6,
+      "authority_and_work": {
+        "case": "active-transfer",
+        "digest": "57607d9d266ff13a0b88a20ed4b3577139a65bf89762b7a42207d5be7a05961a",
+        "march_status": "Completed",
+        "parent_changed": true,
+        "pending": 0,
+        "preview": "None",
+        "receipt": "Handoff(Completed(1))",
+        "retained_holds": 9,
+        "side": "SideA",
+        "terminal": "Some(Completed)",
+        "work": {
+          "command_summary_units": 3205,
+          "front_reconciliations": 0,
+          "front_routes": 0,
+          "headquarters_reservation_visits": 0,
+          "route_nodes": 0,
+          "route_searches": 0
+        }
+      },
+      "timings": {
+        "admission_ms": {
+          "median": 0.521,
+          "p95": 0.6001,
+          "p99": 0.6001,
+          "maximum": 0.6001
+        },
+        "preview_ms": {
+          "median": 0.0085,
+          "p95": 0.03,
+          "p99": 0.03,
+          "maximum": 0.03
+        },
+        "tick_ms": {
+          "median": 0.0024,
+          "p95": 0.0332,
+          "p99": 0.0514,
+          "maximum": 0.0563
+        }
+      }
+    },
+    "candidate/active-transfer/SideB": {
+      "samples": 6,
+      "authority_and_work": {
+        "case": "active-transfer",
+        "digest": "6220bf02ebeb69db62876d5c61744eb88bcac81a32311e31b65f8674274ee5e0",
+        "march_status": "Completed",
+        "parent_changed": true,
+        "pending": 0,
+        "preview": "None",
+        "receipt": "Handoff(Completed(1))",
+        "retained_holds": 9,
+        "side": "SideB",
+        "terminal": "Some(Completed)",
+        "work": {
+          "command_summary_units": 3202,
+          "front_reconciliations": 0,
+          "front_routes": 0,
+          "headquarters_reservation_visits": 0,
+          "route_nodes": 0,
+          "route_searches": 0
+        }
+      },
+      "timings": {
+        "admission_ms": {
+          "median": 0.5111,
+          "p95": 0.7578,
+          "p99": 0.7578,
+          "maximum": 0.7578
+        },
+        "preview_ms": {
+          "median": 0.0074,
+          "p95": 0.0161,
+          "p99": 0.0161,
+          "maximum": 0.0161
+        },
+        "tick_ms": {
+          "median": 0.0022,
+          "p95": 0.0393,
+          "p99": 0.0552,
+          "maximum": 0.0997
+        }
+      }
+    },
+    "candidate/continuous/SideA": {
+      "samples": 6,
+      "authority_and_work": {
+        "case": "continuous",
+        "completed": true,
+        "digest": "070de34d43c4e316c3eb665a854841b01298bf7ba54493664211c59b5470794a",
+        "initial_aligned": 1,
+        "physical_position_changes": 5,
+        "rejoined_aligned": 5,
+        "side": "SideA",
+        "withdrawn": true,
+        "work": {
+          "command_summary_units": 7132,
+          "front_reconciliations": 33,
+          "front_routes": 0,
+          "headquarters_reservation_visits": 7,
+          "route_nodes": 65,
+          "route_searches": 1
+        }
+      },
+      "timings": {
+        "tick_ms": {
+          "median": 0.0009,
+          "p95": 0.073,
+          "p99": 0.1137,
+          "maximum": 1.0627
+        }
+      }
+    },
+    "candidate/continuous/SideB": {
+      "samples": 6,
+      "authority_and_work": {
+        "case": "continuous",
+        "completed": true,
+        "digest": "fbd4dae675fbb5e37efaa7f21d5fe4ad1dc93e5fa87d261e9efd4a4ae4515351",
+        "initial_aligned": 4,
+        "physical_position_changes": 5,
+        "rejoined_aligned": 5,
+        "side": "SideB",
+        "withdrawn": true,
+        "work": {
+          "command_summary_units": 7278,
+          "front_reconciliations": 32,
+          "front_routes": 0,
+          "headquarters_reservation_visits": 8,
+          "route_nodes": 1053,
+          "route_searches": 4
+        }
+      },
+      "timings": {
+        "tick_ms": {
+          "median": 0.0015,
+          "p95": 0.0933,
+          "p99": 0.143,
+          "maximum": 4.1201
+        }
+      }
+    },
+    "candidate/held-front/SideA": {
+      "samples": 6,
+      "authority_and_work": {
+        "admission_work": {
+          "command_summary_units": 0,
+          "front_reconciliations": 1,
+          "front_routes": 8,
+          "headquarters_reservation_visits": 0,
+          "route_nodes": 903,
+          "route_searches": 8
+        },
+        "aligned": 8,
+        "arrival_ticks": 93,
+        "assigned": 18,
+        "case": "held-front",
+        "digest": "5ce174f4698d555661a79d7ae8a50192cd707cabc0a118710ea28ec66be1f442",
+        "frontage_cells": 8,
+        "held": 0,
+        "physical_position_changes": 13,
+        "side": "SideA",
+        "work": {
+          "command_summary_units": 8221,
+          "front_reconciliations": 62,
+          "front_routes": 3,
+          "headquarters_reservation_visits": 8,
+          "route_nodes": 909,
+          "route_searches": 9
+        }
+      },
+      "timings": {
+        "admission_ms": {
+          "median": 2.9644,
+          "p95": 3.8393,
+          "p99": 3.8393,
+          "maximum": 3.8393
+        },
+        "tick_ms": {
+          "median": 0.0533,
+          "p95": 0.6772,
+          "p99": 0.8136,
+          "maximum": 2.41
+        }
+      }
+    },
+    "candidate/held-front/SideB": {
+      "samples": 6,
+      "authority_and_work": {
+        "admission_work": {
+          "command_summary_units": 0,
+          "front_reconciliations": 1,
+          "front_routes": 8,
+          "headquarters_reservation_visits": 0,
+          "route_nodes": 2558,
+          "route_searches": 8
+        },
+        "aligned": 8,
+        "arrival_ticks": 43,
+        "assigned": 18,
+        "case": "held-front",
+        "digest": "496168b94f890891b7118aa40e040535d28b5a33ae209dde55c316268441a540",
+        "frontage_cells": 8,
+        "held": 0,
+        "physical_position_changes": 18,
+        "side": "SideB",
+        "work": {
+          "command_summary_units": 8286,
+          "front_reconciliations": 59,
+          "front_routes": 3,
+          "headquarters_reservation_visits": 8,
+          "route_nodes": 4541,
+          "route_searches": 16
+        }
+      },
+      "timings": {
+        "admission_ms": {
+          "median": 6.943,
+          "p95": 7.1144,
+          "p99": 7.1144,
+          "maximum": 7.1144
+        },
+        "tick_ms": {
+          "median": 0.0624,
+          "p95": 0.6815,
+          "p99": 0.8157,
+          "maximum": 6.2188
+        }
+      }
+    },
+    "candidate/held-transfer/SideA": {
+      "samples": 6,
+      "authority_and_work": {
+        "case": "held-transfer",
+        "digest": "10b70449bb7ba86db25890090c610fd324af8bfa5f1e70e90fa95d7281b8924a",
+        "march_status": "Completed",
+        "parent_changed": true,
+        "pending": 0,
+        "preview": "None",
+        "receipt": "Handoff(Completed(1))",
+        "retained_holds": 9,
+        "side": "SideA",
+        "terminal": "Some(Completed)",
+        "work": {
+          "command_summary_units": 3060,
+          "front_reconciliations": 0,
+          "front_routes": 0,
+          "headquarters_reservation_visits": 0,
+          "route_nodes": 0,
+          "route_searches": 0
+        }
+      },
+      "timings": {
+        "admission_ms": {
+          "median": 0.4985,
+          "p95": 0.5134,
+          "p99": 0.5134,
+          "maximum": 0.5134
+        },
+        "preview_ms": {
+          "median": 0.007,
+          "p95": 0.0079,
+          "p99": 0.0079,
+          "maximum": 0.0079
+        },
+        "tick_ms": {
+          "median": 0.0019,
+          "p95": 0.0291,
+          "p99": 0.0461,
+          "maximum": 0.1091
+        }
+      }
+    },
+    "candidate/held-transfer/SideB": {
+      "samples": 6,
+      "authority_and_work": {
+        "case": "held-transfer",
+        "digest": "ad3deb47742cfaec879278fbab1a6e21fe4eb3a4e5d61243b223a7b2003696ed",
+        "march_status": "Completed",
+        "parent_changed": true,
+        "pending": 0,
+        "preview": "None",
+        "receipt": "Handoff(Completed(1))",
+        "retained_holds": 9,
+        "side": "SideB",
+        "terminal": "Some(Completed)",
+        "work": {
+          "command_summary_units": 3060,
+          "front_reconciliations": 0,
+          "front_routes": 0,
+          "headquarters_reservation_visits": 0,
+          "route_nodes": 0,
+          "route_searches": 0
+        }
+      },
+      "timings": {
+        "admission_ms": {
+          "median": 0.4818,
+          "p95": 0.7751,
+          "p99": 0.7751,
+          "maximum": 0.7751
+        },
+        "preview_ms": {
+          "median": 0.0067,
+          "p95": 0.0142,
+          "p99": 0.0142,
+          "maximum": 0.0142
+        },
+        "tick_ms": {
+          "median": 0.002,
+          "p95": 0.0309,
+          "p99": 0.0509,
+          "maximum": 0.1227
+        }
+      }
+    },
+    "candidate/idle-army/SideA": {
+      "samples": 6,
+      "authority_and_work": {
+        "accepted": true,
+        "arrived": 32,
+        "case": "idle-army",
+        "digest": "f8605b8e820010b194d815454814cc3d6dd1e0f98e2e1fe7d668a48b114ca15d",
+        "members": 32,
+        "side": "SideA",
+        "work": {
+          "command_summary_units": 7488,
+          "front_reconciliations": 0,
+          "front_routes": 0,
+          "headquarters_reservation_visits": 0,
+          "route_nodes": 0,
+          "route_searches": 0
+        }
+      },
+      "timings": {
+        "admission_ms": {
+          "median": 8.6755,
+          "p95": 11.4408,
+          "p99": 11.4408,
+          "maximum": 11.4408
+        },
+        "preview_ms": {
+          "median": 8.6149,
+          "p95": 11.3891,
+          "p99": 11.3891,
+          "maximum": 11.3891
+        },
+        "tick_ms": {
+          "median": 0.0033,
+          "p95": 0.0434,
+          "p99": 0.0683,
+          "maximum": 2.1785
+        }
+      }
+    },
+    "candidate/idle-army/SideB": {
+      "samples": 6,
+      "authority_and_work": {
+        "accepted": true,
+        "arrived": 32,
+        "case": "idle-army",
+        "digest": "4a2b0b480df00fdeb01a4707396294f873400fbcd8db19804b1efdce12f7d457",
+        "members": 32,
+        "side": "SideB",
+        "work": {
+          "command_summary_units": 7145,
+          "front_reconciliations": 0,
+          "front_routes": 0,
+          "headquarters_reservation_visits": 0,
+          "route_nodes": 0,
+          "route_searches": 0
+        }
+      },
+      "timings": {
+        "admission_ms": {
+          "median": 9.2847,
+          "p95": 10.3982,
+          "p99": 10.3982,
+          "maximum": 10.3982
+        },
+        "preview_ms": {
+          "median": 9.2421,
+          "p95": 11.2814,
+          "p99": 11.2814,
+          "maximum": 11.2814
+        },
+        "tick_ms": {
+          "median": 0.0031,
+          "p95": 0.045,
+          "p99": 0.0732,
+          "maximum": 1.7568
+        }
+      }
+    },
+    "candidate/multi-root/SideA": {
+      "samples": 6,
+      "authority_and_work": {
+        "anchors": 2,
+        "arrived": 20,
+        "case": "multi-root",
+        "digest": "62389916c308335e79e48abcf8b787ffa0c25119f5e194bfac0c7742f1eba94f",
+        "members": 20,
+        "roots": 2,
+        "routing_work": [
+          {
+            "fallback_nodes": 0,
+            "fallback_searches": 0,
+            "inbound_orders_examined": 0,
+            "local_nodes": 320,
+            "local_searches": 8,
+            "shared_nodes": 8,
+            "shared_routes": 2,
+            "shared_searches": 1
+          },
+          {
+            "fallback_nodes": 0,
+            "fallback_searches": 0,
+            "inbound_orders_examined": 1,
+            "local_nodes": 360,
+            "local_searches": 9,
+            "shared_nodes": 7,
+            "shared_routes": 1,
+            "shared_searches": 1
+          }
+        ],
+        "side": "SideA",
+        "work": {
+          "command_summary_units": 7115,
+          "front_reconciliations": 0,
+          "front_routes": 0,
+          "headquarters_reservation_visits": 0,
+          "route_nodes": 0,
+          "route_searches": 0
+        }
+      },
+      "timings": {
+        "admission_ms": {
+          "median": 1.6292,
+          "p95": 1.7296,
+          "p99": 1.7296,
+          "maximum": 1.7296
+        },
+        "preview_ms": {
+          "median": 1.7561,
+          "p95": 1.7825,
+          "p99": 1.7825,
+          "maximum": 1.7825
+        },
+        "tick_ms": {
+          "median": 0.0015,
+          "p95": 0.0241,
+          "p99": 0.0435,
+          "maximum": 1.7483
+        }
+      }
+    },
+    "candidate/multi-root/SideB": {
+      "samples": 6,
+      "authority_and_work": {
+        "anchors": 2,
+        "arrived": 20,
+        "case": "multi-root",
+        "digest": "dbaaf6e5b4c7bc4d6e33e2fb1cbac23df30afd899202fe5c68715ca61d7d1b1e",
+        "members": 20,
+        "roots": 2,
+        "routing_work": [
+          {
+            "fallback_nodes": 0,
+            "fallback_searches": 0,
+            "inbound_orders_examined": 0,
+            "local_nodes": 280,
+            "local_searches": 7,
+            "shared_nodes": 16,
+            "shared_routes": 4,
+            "shared_searches": 1
+          },
+          {
+            "fallback_nodes": 0,
+            "fallback_searches": 0,
+            "inbound_orders_examined": 10,
+            "local_nodes": 480,
+            "local_searches": 6,
+            "shared_nodes": 53,
+            "shared_routes": 9,
+            "shared_searches": 1
+          }
+        ],
+        "side": "SideB",
+        "work": {
+          "command_summary_units": 7293,
+          "front_reconciliations": 0,
+          "front_routes": 0,
+          "headquarters_reservation_visits": 0,
+          "route_nodes": 0,
+          "route_searches": 0
+        }
+      },
+      "timings": {
+        "admission_ms": {
+          "median": 2.3126,
+          "p95": 2.5424,
+          "p99": 2.5424,
+          "maximum": 2.5424
+        },
+        "preview_ms": {
+          "median": 2.3937,
+          "p95": 2.5106,
+          "p99": 2.5106,
+          "maximum": 2.5106
+        },
+        "tick_ms": {
+          "median": 0.0018,
+          "p95": 0.0324,
+          "p99": 0.0526,
+          "maximum": 1.7687
+        }
+      }
+    },
+    "reference/active-transfer/SideA": {
+      "samples": 6,
+      "authority_and_work": {
+        "case": "active-transfer",
+        "digest": "2d43ba317b700fcabfc040d7ab9e7310a4f45169f4a8c6346c817f68796880b8",
+        "march_status": "Completed",
+        "parent_changed": false,
+        "pending": 0,
+        "preview": "Some(Relocation)",
+        "receipt": "Handoff(Pending(1, Relocation))",
+        "retained_holds": 9,
+        "side": "SideA",
+        "terminal": "Some(Rejected(Expired))",
+        "work": {
+          "command_summary_units": 3205,
+          "front_reconciliations": 0,
+          "front_routes": 0,
+          "headquarters_reservation_visits": 0,
+          "route_nodes": 0,
+          "route_searches": 0
+        }
+      },
+      "timings": {
+        "admission_ms": {
+          "median": 0.01,
+          "p95": 0.0171,
+          "p99": 0.0171,
+          "maximum": 0.0171
+        },
+        "preview_ms": {
+          "median": 0.0073,
+          "p95": 0.0149,
+          "p99": 0.0149,
+          "maximum": 0.0149
+        },
+        "tick_ms": {
+          "median": 0.0029,
+          "p95": 0.0364,
+          "p99": 0.0513,
+          "maximum": 0.0551
+        }
+      }
+    },
+    "reference/active-transfer/SideB": {
+      "samples": 6,
+      "authority_and_work": {
+        "case": "active-transfer",
+        "digest": "35d44850919618d843c68d7d2d1edbe0e503e7868824f591cbad49fd497febb7",
+        "march_status": "Completed",
+        "parent_changed": false,
+        "pending": 0,
+        "preview": "Some(Relocation)",
+        "receipt": "Handoff(Pending(1, Relocation))",
+        "retained_holds": 9,
+        "side": "SideB",
+        "terminal": "Some(Rejected(Expired))",
+        "work": {
+          "command_summary_units": 3202,
+          "front_reconciliations": 0,
+          "front_routes": 0,
+          "headquarters_reservation_visits": 0,
+          "route_nodes": 0,
+          "route_searches": 0
+        }
+      },
+      "timings": {
+        "admission_ms": {
+          "median": 0.0094,
+          "p95": 0.0108,
+          "p99": 0.0108,
+          "maximum": 0.0108
+        },
+        "preview_ms": {
+          "median": 0.0075,
+          "p95": 0.008,
+          "p99": 0.008,
+          "maximum": 0.008
+        },
+        "tick_ms": {
+          "median": 0.0028,
+          "p95": 0.0361,
+          "p99": 0.0503,
+          "maximum": 0.0591
+        }
+      }
+    },
+    "reference/continuous/SideA": {
+      "samples": 6,
+      "authority_and_work": {
+        "case": "continuous",
+        "completed": false,
+        "first_receipt": "Handoff(Pending(1, Relocation))",
+        "side": "SideA"
+      },
+      "timings": {}
+    },
+    "reference/continuous/SideB": {
+      "samples": 6,
+      "authority_and_work": {
+        "case": "continuous",
+        "completed": false,
+        "first_receipt": "Handoff(Pending(1, Relocation))",
+        "side": "SideB"
+      },
+      "timings": {}
+    },
+    "reference/held-front/SideA": {
+      "samples": 6,
+      "authority_and_work": {
+        "admission_work": {
+          "command_summary_units": 0,
+          "front_reconciliations": 1,
+          "front_routes": 0,
+          "headquarters_reservation_visits": 0,
+          "route_nodes": 0,
+          "route_searches": 0
+        },
+        "aligned": 0,
+        "arrival_ticks": 93,
+        "assigned": 18,
+        "case": "held-front",
+        "digest": "2cd5a544be5501cbf2e5bd7196f258e91b57a6f4b262d93ca96668cbb4616e9d",
+        "frontage_cells": 8,
+        "held": 18,
+        "physical_position_changes": 0,
+        "side": "SideA",
+        "work": {
+          "command_summary_units": 6818,
+          "front_reconciliations": 0,
+          "front_routes": 0,
+          "headquarters_reservation_visits": 0,
+          "route_nodes": 0,
+          "route_searches": 0
+        }
+      },
+      "timings": {
+        "admission_ms": {
+          "median": 0.5853,
+          "p95": 0.9603,
+          "p99": 0.9603,
+          "maximum": 0.9603
+        },
+        "tick_ms": {
+          "median": 0.0019,
+          "p95": 0.072,
+          "p99": 0.0811,
+          "maximum": 0.7778
+        }
+      }
+    },
+    "reference/held-front/SideB": {
+      "samples": 6,
+      "authority_and_work": {
+        "admission_work": {
+          "command_summary_units": 0,
+          "front_reconciliations": 1,
+          "front_routes": 0,
+          "headquarters_reservation_visits": 0,
+          "route_nodes": 0,
+          "route_searches": 0
+        },
+        "aligned": 0,
+        "arrival_ticks": 43,
+        "assigned": 18,
+        "case": "held-front",
+        "digest": "c66ce6be6585588f23b716237d50abb52acfb728fae54ae56f157e410b8c2ac7",
+        "frontage_cells": 8,
+        "held": 18,
+        "physical_position_changes": 0,
+        "side": "SideB",
+        "work": {
+          "command_summary_units": 6800,
+          "front_reconciliations": 0,
+          "front_routes": 0,
+          "headquarters_reservation_visits": 0,
+          "route_nodes": 0,
+          "route_searches": 0
+        }
+      },
+      "timings": {
+        "admission_ms": {
+          "median": 0.575,
+          "p95": 0.5895,
+          "p99": 0.5895,
+          "maximum": 0.5895
+        },
+        "tick_ms": {
+          "median": 0.0023,
+          "p95": 0.0374,
+          "p99": 0.0579,
+          "maximum": 0.6234
+        }
+      }
+    },
+    "reference/held-transfer/SideA": {
+      "samples": 6,
+      "authority_and_work": {
+        "case": "held-transfer",
+        "digest": "2205603544942b9da0d509fcf669f7e4e0f72375e47813da58c87ffc6d26b0bd",
+        "march_status": "Completed",
+        "parent_changed": false,
+        "pending": 0,
+        "preview": "Some(Relocation)",
+        "receipt": "Handoff(Pending(1, Relocation))",
+        "retained_holds": 9,
+        "side": "SideA",
+        "terminal": "Some(Rejected(Expired))",
+        "work": {
+          "command_summary_units": 3060,
+          "front_reconciliations": 0,
+          "front_routes": 0,
+          "headquarters_reservation_visits": 0,
+          "route_nodes": 0,
+          "route_searches": 0
+        }
+      },
+      "timings": {
+        "admission_ms": {
+          "median": 0.009,
+          "p95": 0.0108,
+          "p99": 0.0108,
+          "maximum": 0.0108
+        },
+        "preview_ms": {
+          "median": 0.0052,
+          "p95": 0.0061,
+          "p99": 0.0061,
+          "maximum": 0.0061
+        },
+        "tick_ms": {
+          "median": 0.0018,
+          "p95": 0.0343,
+          "p99": 0.0448,
+          "maximum": 0.0672
+        }
+      }
+    },
+    "reference/held-transfer/SideB": {
+      "samples": 6,
+      "authority_and_work": {
+        "case": "held-transfer",
+        "digest": "baba8c4c10163a284873f5814e5afe22b4eabf467cb686284622a8ad00686ee2",
+        "march_status": "Completed",
+        "parent_changed": false,
+        "pending": 0,
+        "preview": "Some(Relocation)",
+        "receipt": "Handoff(Pending(1, Relocation))",
+        "retained_holds": 9,
+        "side": "SideB",
+        "terminal": "Some(Rejected(Expired))",
+        "work": {
+          "command_summary_units": 3060,
+          "front_reconciliations": 0,
+          "front_routes": 0,
+          "headquarters_reservation_visits": 0,
+          "route_nodes": 0,
+          "route_searches": 0
+        }
+      },
+      "timings": {
+        "admission_ms": {
+          "median": 0.0082,
+          "p95": 0.0094,
+          "p99": 0.0094,
+          "maximum": 0.0094
+        },
+        "preview_ms": {
+          "median": 0.0055,
+          "p95": 0.0081,
+          "p99": 0.0081,
+          "maximum": 0.0081
+        },
+        "tick_ms": {
+          "median": 0.0021,
+          "p95": 0.0352,
+          "p99": 0.0422,
+          "maximum": 0.0542
+        }
+      }
+    },
+    "reference/idle-army/SideA": {
+      "samples": 6,
+      "authority_and_work": {
+        "accepted": true,
+        "arrived": 32,
+        "case": "idle-army",
+        "digest": "f8605b8e820010b194d815454814cc3d6dd1e0f98e2e1fe7d668a48b114ca15d",
+        "members": 32,
+        "side": "SideA",
+        "work": {
+          "command_summary_units": 7488,
+          "front_reconciliations": 0,
+          "front_routes": 0,
+          "headquarters_reservation_visits": 0,
+          "route_nodes": 0,
+          "route_searches": 0
+        }
+      },
+      "timings": {
+        "admission_ms": {
+          "median": 8.8197,
+          "p95": 9.1455,
+          "p99": 9.1455,
+          "maximum": 9.1455
+        },
+        "preview_ms": {
+          "median": 8.9427,
+          "p95": 9.0512,
+          "p99": 9.0512,
+          "maximum": 9.0512
+        },
+        "tick_ms": {
+          "median": 0.003,
+          "p95": 0.0423,
+          "p99": 0.0615,
+          "maximum": 1.697
+        }
+      }
+    },
+    "reference/idle-army/SideB": {
+      "samples": 6,
+      "authority_and_work": {
+        "accepted": true,
+        "arrived": 32,
+        "case": "idle-army",
+        "digest": "4a2b0b480df00fdeb01a4707396294f873400fbcd8db19804b1efdce12f7d457",
+        "members": 32,
+        "side": "SideB",
+        "work": {
+          "command_summary_units": 7145,
+          "front_reconciliations": 0,
+          "front_routes": 0,
+          "headquarters_reservation_visits": 0,
+          "route_nodes": 0,
+          "route_searches": 0
+        }
+      },
+      "timings": {
+        "admission_ms": {
+          "median": 9.4231,
+          "p95": 11.6744,
+          "p99": 11.6744,
+          "maximum": 11.6744
+        },
+        "preview_ms": {
+          "median": 9.4268,
+          "p95": 12.7657,
+          "p99": 12.7657,
+          "maximum": 12.7657
+        },
+        "tick_ms": {
+          "median": 0.003,
+          "p95": 0.0367,
+          "p99": 0.059,
+          "maximum": 1.7407
+        }
+      }
+    },
+    "reference/multi-root/SideA": {
+      "samples": 6,
+      "authority_and_work": {
+        "anchors": 2,
+        "arrived": 20,
+        "case": "multi-root",
+        "digest": "62389916c308335e79e48abcf8b787ffa0c25119f5e194bfac0c7742f1eba94f",
+        "members": 20,
+        "roots": 2,
+        "routing_work": [
+          {
+            "fallback_nodes": 0,
+            "fallback_searches": 0,
+            "inbound_orders_examined": 0,
+            "local_nodes": 320,
+            "local_searches": 8,
+            "shared_nodes": 8,
+            "shared_routes": 2,
+            "shared_searches": 1
+          },
+          {
+            "fallback_nodes": 0,
+            "fallback_searches": 0,
+            "inbound_orders_examined": 1,
+            "local_nodes": 360,
+            "local_searches": 9,
+            "shared_nodes": 7,
+            "shared_routes": 1,
+            "shared_searches": 1
+          }
+        ],
+        "side": "SideA",
+        "work": {
+          "command_summary_units": 7115,
+          "front_reconciliations": 0,
+          "front_routes": 0,
+          "headquarters_reservation_visits": 0,
+          "route_nodes": 0,
+          "route_searches": 0
+        }
+      },
+      "timings": {
+        "admission_ms": {
+          "median": 1.6966,
+          "p95": 1.7263,
+          "p99": 1.7263,
+          "maximum": 1.7263
+        },
+        "preview_ms": {
+          "median": 1.792,
+          "p95": 1.874,
+          "p99": 1.874,
+          "maximum": 1.874
+        },
+        "tick_ms": {
+          "median": 0.0015,
+          "p95": 0.0247,
+          "p99": 0.043,
+          "maximum": 1.7403
+        }
+      }
+    },
+    "reference/multi-root/SideB": {
+      "samples": 6,
+      "authority_and_work": {
+        "anchors": 2,
+        "arrived": 20,
+        "case": "multi-root",
+        "digest": "dbaaf6e5b4c7bc4d6e33e2fb1cbac23df30afd899202fe5c68715ca61d7d1b1e",
+        "members": 20,
+        "roots": 2,
+        "routing_work": [
+          {
+            "fallback_nodes": 0,
+            "fallback_searches": 0,
+            "inbound_orders_examined": 0,
+            "local_nodes": 280,
+            "local_searches": 7,
+            "shared_nodes": 16,
+            "shared_routes": 4,
+            "shared_searches": 1
+          },
+          {
+            "fallback_nodes": 0,
+            "fallback_searches": 0,
+            "inbound_orders_examined": 10,
+            "local_nodes": 480,
+            "local_searches": 6,
+            "shared_nodes": 53,
+            "shared_routes": 9,
+            "shared_searches": 1
+          }
+        ],
+        "side": "SideB",
+        "work": {
+          "command_summary_units": 7293,
+          "front_reconciliations": 0,
+          "front_routes": 0,
+          "headquarters_reservation_visits": 0,
+          "route_nodes": 0,
+          "route_searches": 0
+        }
+      },
+      "timings": {
+        "admission_ms": {
+          "median": 2.3467,
+          "p95": 2.3959,
+          "p99": 2.3959,
+          "maximum": 2.3959
+        },
+        "preview_ms": {
+          "median": 2.4521,
+          "p95": 2.5111,
+          "p99": 2.5111,
+          "maximum": 2.5111
+        },
+        "tick_ms": {
+          "median": 0.0016,
+          "p95": 0.0264,
+          "p99": 0.0514,
+          "maximum": 1.7611
+        }
+      }
+    }
+  },
+  "mixed_march": {
+    "reference-a": {
+      "preview_ns": {
+        "median": 0.84565,
+        "p95": 0.9551,
+        "p99": 1.0158,
+        "maximum": 1.1486
+      },
+      "admission_ns": {
+        "median": 0.81945,
+        "p95": 0.9115,
+        "p99": 1.0331,
+        "maximum": 1.186
+      },
+      "tick_ns": {
+        "median": 1.045,
+        "p95": 5.1831,
+        "p99": 6.0156,
+        "maximum": 31.117
+      },
+      "active_tick_ns": {
+        "median": 1.06375,
+        "p95": 5.2575,
+        "p99": 6.0156,
+        "maximum": 31.117
+      },
+      "largest_ticks": [
+        [
+          {
+            "backlog": 2000,
+            "command_summary_units": 18000,
+            "elapsed_ns": 31117000,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 0
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 7962900,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 17
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 7835900,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 5
+          },
+          {
+            "backlog": 1750,
+            "command_summary_units": 1650,
+            "elapsed_ns": 7582800,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 165
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 7561300,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 11
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 7436100,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 153
+          },
+          {
+            "backlog": 1980,
+            "command_summary_units": 1780,
+            "elapsed_ns": 7277900,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 159
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 6788000,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 59
+          }
+        ],
+        [
+          {
+            "backlog": 2000,
+            "command_summary_units": 18000,
+            "elapsed_ns": 24319500,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 0
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 6189700,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 147
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 6015600,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 141
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5839100,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 5
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5818200,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 129
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5602900,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 135
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5518200,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 153
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5442000,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 23
+          }
+        ],
+        [
+          {
+            "backlog": 2000,
+            "command_summary_units": 18000,
+            "elapsed_ns": 25315900,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 0
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5878600,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 5
+          },
+          {
+            "backlog": 1750,
+            "command_summary_units": 1650,
+            "elapsed_ns": 5661100,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 165
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5503900,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 29
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5501400,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 23
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5473100,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 11
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5466400,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 17
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5450500,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 35
+          }
+        ]
+      ]
+    },
+    "candidate-a": {
+      "preview_ns": {
+        "median": 0.80795,
+        "p95": 0.8841,
+        "p99": 0.9214,
+        "maximum": 1.0507
+      },
+      "admission_ns": {
+        "median": 0.7829,
+        "p95": 0.8595,
+        "p99": 0.8903,
+        "maximum": 1.0573
+      },
+      "tick_ns": {
+        "median": 1.0458,
+        "p95": 4.7477,
+        "p99": 5.318,
+        "maximum": 26.2457
+      },
+      "active_tick_ns": {
+        "median": 1.0569,
+        "p95": 5.1064,
+        "p99": 5.318,
+        "maximum": 26.2457
+      },
+      "largest_ticks": [
+        [
+          {
+            "backlog": 2000,
+            "command_summary_units": 18000,
+            "elapsed_ns": 23346000,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 0
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5742200,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 5
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5299200,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 53
+          },
+          {
+            "backlog": 1980,
+            "command_summary_units": 1780,
+            "elapsed_ns": 5296700,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 159
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5178100,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 11
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5168700,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 35
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5139800,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 47
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5134000,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 29
+          }
+        ],
+        [
+          {
+            "backlog": 2000,
+            "command_summary_units": 18000,
+            "elapsed_ns": 23986800,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 0
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5730400,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 5
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5318000,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 41
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5194000,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 47
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5154300,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 11
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5154100,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 23
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5144000,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 35
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5136100,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 29
+          }
+        ],
+        [
+          {
+            "backlog": 2000,
+            "command_summary_units": 18000,
+            "elapsed_ns": 26245700,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 0
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 6028300,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 17
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5916200,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 11
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5845900,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 5
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5594200,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 23
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5530400,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 29
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5513600,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 35
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5503400,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 53
+          }
+        ]
+      ]
+    },
+    "candidate-b": {
+      "preview_ns": {
+        "median": 0.81835,
+        "p95": 0.902,
+        "p99": 0.9408,
+        "maximum": 1.1787
+      },
+      "admission_ns": {
+        "median": 0.79405,
+        "p95": 0.8679,
+        "p99": 0.9071,
+        "maximum": 1.29
+      },
+      "tick_ns": {
+        "median": 1.0548,
+        "p95": 5.0998,
+        "p99": 5.7305,
+        "maximum": 24.4391
+      },
+      "active_tick_ns": {
+        "median": 1.07925,
+        "p95": 5.2782,
+        "p99": 5.7305,
+        "maximum": 24.4391
+      },
+      "largest_ticks": [
+        [
+          {
+            "backlog": 2000,
+            "command_summary_units": 18000,
+            "elapsed_ns": 24368800,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 0
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 6431000,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 153
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5730500,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 5
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5686100,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 47
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5578200,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 53
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5541600,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 147
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5364300,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 41
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5348800,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 59
+          }
+        ],
+        [
+          {
+            "backlog": 2000,
+            "command_summary_units": 18000,
+            "elapsed_ns": 23814800,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 0
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5870900,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 35
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5682000,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 5
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5550000,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 29
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5385600,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 41
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5293600,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 11
+          },
+          {
+            "backlog": 1980,
+            "command_summary_units": 1780,
+            "elapsed_ns": 5213100,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 159
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5210700,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 17
+          }
+        ],
+        [
+          {
+            "backlog": 2000,
+            "command_summary_units": 18000,
+            "elapsed_ns": 24439100,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 0
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 6336800,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 41
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 6026800,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 47
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5956800,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 53
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5907400,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 5
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5775600,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 35
+          },
+          {
+            "backlog": 1980,
+            "command_summary_units": 1780,
+            "elapsed_ns": 5759100,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 159
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5727900,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 59
+          }
+        ]
+      ]
+    },
+    "reference-b": {
+      "preview_ns": {
+        "median": 0.80605,
+        "p95": 0.8742,
+        "p99": 1.0582,
+        "maximum": 1.1701
+      },
+      "admission_ns": {
+        "median": 0.7807,
+        "p95": 0.8502,
+        "p99": 1.0176,
+        "maximum": 1.1653
+      },
+      "tick_ns": {
+        "median": 1.0401,
+        "p95": 4.6959,
+        "p99": 5.5803,
+        "maximum": 25.4129
+      },
+      "active_tick_ns": {
+        "median": 1.05315,
+        "p95": 5.1305,
+        "p99": 5.5803,
+        "maximum": 25.4129
+      },
+      "largest_ticks": [
+        [
+          {
+            "backlog": 2000,
+            "command_summary_units": 18000,
+            "elapsed_ns": 24486900,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 0
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5887900,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 5
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5326200,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 11
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5225900,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 35
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5218900,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 41
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5180900,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 17
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5178500,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 47
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5178100,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 23
+          }
+        ],
+        [
+          {
+            "backlog": 2000,
+            "command_summary_units": 18000,
+            "elapsed_ns": 25412900,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 0
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 6320100,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 53
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5963200,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 59
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5746800,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 5
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5510000,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 23
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5422800,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 17
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5315000,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 41
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5305200,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 11
+          }
+        ],
+        [
+          {
+            "backlog": 2000,
+            "command_summary_units": 18000,
+            "elapsed_ns": 24239000,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 0
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5771100,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 5
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5580300,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 11
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5283700,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 41
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5264300,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 17
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5247400,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 23
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5223200,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 47
+          },
+          {
+            "backlog": 2000,
+            "command_summary_units": 1800,
+            "elapsed_ns": 5204700,
+            "front_reconciliations": 0,
+            "hq_reservation_visits": 0,
+            "movement_nodes": 0,
+            "movement_searches": 0,
+            "tick": 35
+          }
+        ]
+      ]
+    },
+    "shared_exact_outcome": {
+      "arrivals_digest": "e6f148150a26c3b684f8c257f2e194b4d62d21bfe5fcc4de723f1ca644ca3f09",
+      "arrived_members": 2000,
+      "ending_movement_backlog": 0,
+      "first_empty_movement_tick": 200,
+      "maximum_movement_backlog": 2000,
+      "planning_and_tick_work": {
+        "largest_proposal_route_nodes": 366,
+        "proposal_candidates": 21680,
+        "proposal_route_nodes": 69200,
+        "proposal_route_searches": 500,
+        "shared_routing": {
+          "fallback_nodes": 0,
+          "fallback_searches": 0,
+          "inbound_orders_examined": 0,
+          "local_nodes": 12000,
+          "local_searches": 300,
+          "shared_nodes": 57200,
+          "shared_routes": 2000,
+          "shared_searches": 200
+        },
+        "tick_route_nodes": 0,
+        "tick_route_searches": 0
+      },
+      "total_planned_travel_ticks": 353960
+    },
+    "identical_authority_samples": 281,
+    "authority_trace_sha256": "6363cfa59c1dd034511a30124d715ef35650f555c5623b0a216dda876bc82234"
+  },
+  "identical_unaffected_cases": [
+    "idle-army/SideA",
+    "idle-army/SideB",
+    "multi-root/SideA",
+    "multi-root/SideB"
+  ],
+  "whole_process_memory": [
+    {
+      "worker": "reference-a",
+      "executable_sha256": "9EE6427A14CF4453E25D565CD78B933B95ED0C3F18E4167CD221382F44462487",
+      "peak_working_set_bytes": "25161728",
+      "sampled_private_bytes": "16650240",
+      "sampled_cpu_ms": "1000",
+      "samples": "33"
+    },
+    {
+      "worker": "mixed-reference-a",
+      "executable_sha256": "E84297E9E09BF2CF9196923F908F98C0930AE123D510CF7B9DA2FF020E106688",
+      "peak_working_set_bytes": "185667584",
+      "sampled_private_bytes": "183115776",
+      "sampled_cpu_ms": "34875",
+      "samples": "1027"
+    },
+    {
+      "worker": "candidate-a",
+      "executable_sha256": "409DDE647832BDA8559B4D7597D7609676C3E6272D28D210596AFF3A1B1E0083",
+      "peak_working_set_bytes": "25444352",
+      "sampled_private_bytes": "16580608",
+      "sampled_cpu_ms": "2171.875",
+      "samples": "62"
+    },
+    {
+      "worker": "mixed-candidate-a",
+      "executable_sha256": "B3458E6694E93CE8545840AA16A44CFC1F50079C998F6F30D9A6DC04D058761F",
+      "peak_working_set_bytes": "185073664",
+      "sampled_private_bytes": "183173120",
+      "sampled_cpu_ms": "34125",
+      "samples": "1012"
+    },
+    {
+      "worker": "candidate-b",
+      "executable_sha256": "409DDE647832BDA8559B4D7597D7609676C3E6272D28D210596AFF3A1B1E0083",
+      "peak_working_set_bytes": "25165824",
+      "sampled_private_bytes": "16695296",
+      "sampled_cpu_ms": "2250",
+      "samples": "69"
+    },
+    {
+      "worker": "mixed-candidate-b",
+      "executable_sha256": "B3458E6694E93CE8545840AA16A44CFC1F50079C998F6F30D9A6DC04D058761F",
+      "peak_working_set_bytes": "185655296",
+      "sampled_private_bytes": "183869440",
+      "sampled_cpu_ms": "34328.125",
+      "samples": "1024"
+    },
+    {
+      "worker": "reference-b",
+      "executable_sha256": "9EE6427A14CF4453E25D565CD78B933B95ED0C3F18E4167CD221382F44462487",
+      "peak_working_set_bytes": "25145344",
+      "sampled_private_bytes": "16764928",
+      "sampled_cpu_ms": "968.75",
+      "samples": "33"
+    },
+    {
+      "worker": "mixed-reference-b",
+      "executable_sha256": "E84297E9E09BF2CF9196923F908F98C0930AE123D510CF7B9DA2FF020E106688",
+      "peak_working_set_bytes": "185737216",
+      "sampled_private_bytes": "183566336",
+      "sampled_cpu_ms": "33906.25",
+      "samples": "998"
+    }
+  ]
+}

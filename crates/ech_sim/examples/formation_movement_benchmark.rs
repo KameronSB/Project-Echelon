@@ -653,14 +653,18 @@ fn measure(
     let mut active_ticks_ns = Vec::new();
     let mut maximum_backlog = 0;
     let mut first_idle_tick = None;
+    let mut tail_samples = Vec::with_capacity(ticks as usize);
     let tick_work_before = state.work_diagnostics();
     for tick in 0..ticks {
         let backlog = state.active_movement_order_ids().len();
         maximum_backlog = maximum_backlog.max(backlog);
+        let work_before = state.work_diagnostics();
         let started = Instant::now();
         state.advance_one_tick();
         let elapsed = started.elapsed().as_nanos();
         ticks_ns.push(elapsed);
+        let work = state.work_diagnostics().since(work_before);
+        tail_samples.push((elapsed, tick, backlog, work));
         if backlog > 0 {
             active_ticks_ns.push(elapsed);
         } else {
@@ -736,7 +740,10 @@ fn measure(
         "ending_movement_backlog":state.active_movement_order_ids().len(),
         "total_planned_travel_ticks":total_travel_ticks, "planning_and_tick_work":work,
     });
+    tail_samples.sort_unstable_by_key(|(ns, tick, _, _)| (std::cmp::Reverse(*ns), *tick));
+    let largest_ticks = tail_samples.iter().take(8).map(|&(elapsed_ns, tick, backlog, work)| json!({"tick":tick, "elapsed_ns":elapsed_ns, "backlog":backlog,"movement_searches":work.movement_searches,"movement_nodes":work.movement_nodes_visited,"command_summary_units":work.command_summary_units,"front_reconciliations":work.front_line_reconciliations,"hq_reservation_visits":work.headquarters_reservation_visits})).collect::<Vec<_>>();
     let timing = json!({
+        "largest_ticks":largest_ticks,
         "preview_ns":statistics(planning.preview_ns), "admission_ns":statistics(planning.admission_ns),
         "replacement_ns":statistics(planning.replacement_ns),
         "tick_ns":statistics(ticks_ns), "active_tick_ns":statistics(active_ticks_ns),
