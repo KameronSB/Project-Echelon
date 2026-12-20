@@ -542,6 +542,7 @@ impl GameState {
             self.orders.insert(unit_id, order);
             self.synchronize_movement_order_index(unit_id);
             self.relocations.owners.insert(unit_id, id);
+            *self.relocation_active_ids = None;
             self.mark_assigned_front_line_pending(unit_id);
             participants.push(RelocationParticipant {
                 unit_id,
@@ -612,6 +613,7 @@ impl GameState {
         let Some(id) = self.relocations.owners.remove(&unit) else {
             return;
         };
+        *self.relocation_active_ids = None;
         self.invalidate_command_destinations();
         if clear
             && self.order(unit).is_some_and(|order| {
@@ -771,12 +773,20 @@ impl GameState {
     /// Passive progress evaluation: no routing, target replacement, repair or synthetic arrival.
     pub(super) fn refresh_formation_relocations(&mut self) -> Vec<UnitId> {
         let mut changed = Vec::new();
-        for id in self.active_relocation_ids() {
-            let Some(plan) = self.relocations.records.get(&id) else {
+        // Leases survive completion and are still assessed for new obstacles.
+        // Only ownership mutations invalidate the derived stable ID sequence.
+        let ids = self
+            .relocation_active_ids
+            .take()
+            .unwrap_or_else(|| self.active_relocation_ids());
+        for &id in &ids {
+            let Some(plan) = self.relocations.records.get_mut(&id) else {
                 continue;
             };
             let faction = plan.preview.request.issuing_faction;
-            let mut participants = plan.participants.clone();
+            // Progress evaluation only reads live unit, engagement, control and
+            // order state. Reuse the admitted participant allocation.
+            let mut participants = std::mem::take(&mut plan.participants);
             for participant in &mut participants {
                 if self.relocation_owner(participant.unit_id) != Some(id) {
                     continue;
@@ -793,6 +803,7 @@ impl GameState {
                 plan.status = status;
             }
         }
+        *self.relocation_active_ids = Some(ids);
         changed
     }
 

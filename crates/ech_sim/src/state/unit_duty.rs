@@ -7,12 +7,30 @@ impl GameState {
     /// wakes planners or decides whether a stationary unit is available.
     #[must_use]
     pub fn unit_duty(&self, id: UnitId) -> Option<UnitDuty> {
+        self.observe_unit_duty(id, true)?.0
+    }
+
+    /// Returns reserve identity and existing commitment using the same retained
+    /// facts as `unit_duty`, without deriving labels or HQ diagnostics.
+    #[must_use]
+    pub fn unit_reserve_status(&self, id: UnitId) -> Option<(bool, bool)> {
+        self.observe_unit_duty(id, false).map(|(_, status)| status)
+    }
+
+    fn observe_unit_duty(
+        &self,
+        id: UnitId,
+        detailed: bool,
+    ) -> Option<(Option<UnitDuty>, (bool, bool))> {
         let unit = self.unit(id)?;
         if let Some(relocation) = self
             .relocation_owner(id)
             .and_then(|plan| self.relocation_plan(plan))
             && let Some(participant) = relocation.participants.iter().find(|p| p.unit_id == id)
         {
+            if !detailed {
+                return Some((None, (false, false)));
+            }
             use crate::RelocationParticipantStatus as Status;
             let (execution, reason) = match participant.status {
                 Status::Moving => (Execution::Moving, "Formation relocation: ordinary protected travel".to_owned()),
@@ -21,28 +39,31 @@ impl GameState {
                 Status::Released(reason) => (Execution::Holding, format!("Formation relocation released: {reason:?}")),
                 Status::Excluded(reason) => (Execution::Holding, reason.to_string()),
             };
-            return Some(UnitDuty {
-                role: if unit.role() == UnitRole::Headquarters {
-                    Role::Headquarters
-                } else {
-                    Role::Other
-                },
-                controller: Some(relocation.preview.request.formation),
-                reserve_owner: None,
-                reserve_formation: None,
-                headquarters_formations: self
-                    .oob
-                    .headquarters_supported_formations(id)
-                    .map(FormationRecord::id)
-                    .collect(),
-                source: None,
-                offensive: None,
-                manual_protected: true,
-                committed: true,
-                destination: Some(participant.destination),
-                execution,
-                reason,
-            });
+            return Some((
+                Some(UnitDuty {
+                    role: if unit.role() == UnitRole::Headquarters {
+                        Role::Headquarters
+                    } else {
+                        Role::Other
+                    },
+                    controller: Some(relocation.preview.request.formation),
+                    reserve_owner: None,
+                    reserve_formation: None,
+                    headquarters_formations: self
+                        .oob
+                        .headquarters_supported_formations(id)
+                        .map(FormationRecord::id)
+                        .collect(),
+                    source: None,
+                    offensive: None,
+                    manual_protected: true,
+                    committed: true,
+                    destination: Some(participant.destination),
+                    execution,
+                    reason,
+                }),
+                (false, false),
+            ));
         }
         let mission = self.mission_for_unit(id);
         let source = self.front_line_assignment_by_unit.get(&id).copied();
@@ -64,6 +85,11 @@ impl GameState {
             plan.and_then(|plan| plan.execution.participants.iter().find(|p| p.unit_id == id));
         let offensive_reserve =
             plan.is_some_and(|plan| plan.execution.reserves.selected.contains(&id));
+        let is_reserve = unit.role() != UnitRole::Headquarters
+            && (reserve.is_some() || local_reserve.is_some() || offensive_reserve);
+        if !detailed && !is_reserve {
+            return Some((None, (false, false)));
+        }
         let coverage = plan
             .and_then(|plan| plan.execution.safety.holds.get(&id))
             .or_else(|| defence.and_then(|record| record.coverage_assignments.get(&id)));
@@ -94,25 +120,9 @@ impl GameState {
                     .get(&id)
                     .is_none_or(|&combat| self.engagement_for_unit(id) != Some(combat))
             });
-        let headquarters_formations = self
-            .oob
-            .headquarters_supported_formations(id)
-            .map(FormationRecord::id)
-            .collect::<Vec<_>>();
-        let hq = self
-            .oob
-            .hq_formation_for_unit(id)
-            .and_then(|record| self.headquarters_positioning_diagnostic(record.id()));
-        let headquarters_source = hq.as_ref().and_then(|hq| match &hq.responsibility {
-            crate::HeadquartersResponsibility::ProjectionPending(source)
-            | crate::HeadquartersResponsibility::NoSector(source) => Some(*source),
-            crate::HeadquartersResponsibility::Resolved { order_id, .. }
-            | crate::HeadquartersResponsibility::Unresolved { order_id, .. } => Some(*order_id),
-            crate::HeadquartersResponsibility::NoSource => None,
-        });
         let role = if unit.role() == UnitRole::Headquarters {
             Role::Headquarters
-        } else if reserve.is_some() || local_reserve.is_some() || offensive_reserve {
+        } else if is_reserve {
             Role::Reserve
         } else if surplus.is_some() {
             Role::RearSupport
@@ -130,6 +140,39 @@ impl GameState {
         } else {
             Role::Unassigned
         };
+        let committed = engaged
+            || mission.is_some()
+            || manual_protected
+            || response.is_some()
+            || coverage.is_some()
+            || fallback.is_some()
+            || reserve.is_some_and(|r| r.committed.contains(&id))
+            || reserve.is_some_and(|r| r.withdrawing.contains_key(&id))
+            || plan.is_some_and(|p| {
+                p.execution.breakthroughs.is_committed(id)
+                    || p.execution.breakthroughs.is_halted(id)
+            })
+            || (role == Role::Frontline && assignment.is_some());
+        let reserve_status = (is_reserve, is_reserve && committed);
+        if !detailed {
+            return Some((None, reserve_status));
+        }
+        let headquarters_formations = self
+            .oob
+            .headquarters_supported_formations(id)
+            .map(FormationRecord::id)
+            .collect::<Vec<_>>();
+        let hq = self
+            .oob
+            .hq_formation_for_unit(id)
+            .and_then(|record| self.headquarters_positioning_diagnostic(record.id()));
+        let headquarters_source = hq.as_ref().and_then(|hq| match &hq.responsibility {
+            crate::HeadquartersResponsibility::ProjectionPending(source)
+            | crate::HeadquartersResponsibility::NoSector(source) => Some(*source),
+            crate::HeadquartersResponsibility::Resolved { order_id, .. }
+            | crate::HeadquartersResponsibility::Unresolved { order_id, .. } => Some(*order_id),
+            crate::HeadquartersResponsibility::NoSource => None,
+        });
         let reserve_owner = (role == Role::Reserve)
             .then(|| {
                 reserve
@@ -172,19 +215,7 @@ impl GameState {
             })
             .or(reserve_owner)
             .or_else(|| self.oob.hq_formation_for_unit(id).map(FormationRecord::id));
-        let committed = engaged
-            || mission.is_some()
-            || manual_protected
-            || response.is_some()
-            || coverage.is_some()
-            || fallback.is_some()
-            || reserve.is_some_and(|r| r.committed.contains(&id))
-            || reserve.is_some_and(|r| r.withdrawing.contains_key(&id))
-            || plan.is_some_and(|p| {
-                p.execution.breakthroughs.is_committed(id)
-                    || p.execution.breakthroughs.is_halted(id)
-            })
-            || (role == Role::Frontline && assignment.is_some());
+
         // An anchor is a staging region, not necessarily a unit's exact assigned
         // destination. Never substitute an anchor or current location for a goal.
         let destination = active_order
@@ -436,20 +467,23 @@ impl GameState {
                 "No operational destination assigned".to_owned(),
             )
         };
-        Some(UnitDuty {
-            role,
-            controller,
-            reserve_owner,
-            reserve_formation: reserve.map(|r| r.formation),
-            headquarters_formations,
-            source: source.or(headquarters_source),
-            offensive: plan.map(|p| p.id),
-            manual_protected,
-            committed,
-            destination,
-            execution,
-            reason,
-        })
+        Some((
+            Some(UnitDuty {
+                role,
+                controller,
+                reserve_owner,
+                reserve_formation: reserve.map(|r| r.formation),
+                headquarters_formations,
+                source: source.or(headquarters_source),
+                offensive: plan.map(|p| p.id),
+                manual_protected,
+                committed,
+                destination,
+                execution,
+                reason,
+            }),
+            reserve_status,
+        ))
     }
 }
 

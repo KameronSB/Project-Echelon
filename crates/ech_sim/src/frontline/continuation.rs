@@ -211,7 +211,7 @@ impl GameState {
             inherited_source.len() as u64 * old_source.len() as u64,
         );
         let (_, maximum) = ProjectionDeviationTable::new(&candidate_set, &old_source)
-            .evaluate(&inherited_source)?;
+            .evaluate(&inherited_source, &mut Vec::new())?;
         if maximum > FrontLineProjectionPolicy::PROVISIONAL.maximum_local_deviation() {
             audit.continuation_rejection = Some(FrontContinuationRejection::ExcessiveLocalChange);
             return None;

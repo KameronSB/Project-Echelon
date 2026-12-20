@@ -27,8 +27,14 @@ fn unit_duty_distinguishes_unassigned_from_arrival_and_does_no_planning() {
     let before = state.clone();
     let work = state.work_diagnostics();
     for unit in state.units() {
-        state.unit_duty(unit.id()).unwrap();
+        let duty = state.unit_duty(unit.id()).unwrap();
+        let reserve = duty.role == crate::UnitDutyRole::Reserve;
+        assert_eq!(
+            state.unit_reserve_status(unit.id()),
+            Some((reserve, reserve && duty.committed))
+        );
     }
+    assert_eq!(state.unit_reserve_status(UnitId::new(u32::MAX)), None);
     assert_eq!(state, before);
     assert_eq!(state.work_diagnostics(), work);
 }
@@ -57,6 +63,7 @@ fn unit_duty_manual_protection_does_not_erase_reserve_identity_or_owner() {
     );
     let reserve = state.reserve_formation(formation).unwrap();
     let id = *reserve.participants.first().unwrap();
+    assert_eq!(state.unit_reserve_status(id), Some((true, false)));
     let hq = state.oob.formation(formation).unwrap().hq_unit().unwrap();
     let target = MicroHexCoord::new(-8, 4);
     state.apply_command(&GameCommand::ReplaceMovementPlan {
@@ -69,6 +76,8 @@ fn unit_duty_manual_protection_does_not_erase_reserve_identity_or_owner() {
     assert_eq!(duty.reserve_formation, Some(formation));
     assert!(duty.manual_protected);
     assert!(duty.committed);
+    assert_eq!(state.unit_reserve_status(id), Some((true, true)));
+    assert_eq!(state.unit_reserve_status(hq), Some((false, false)));
     assert_eq!(duty.destination, Some(target));
     assert_eq!(duty.execution, crate::UnitDutyExecution::Moving);
     let headquarters = state.unit_duty(hq).unwrap();

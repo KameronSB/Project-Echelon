@@ -426,6 +426,11 @@ fn relocation_edges_impassable_and_insufficient_local_space_reject_whole_plan() 
 fn relocation_cancel_and_manual_supersession_release_only_accepted_owners() {
     let mut state = fixture(FormationKind::Division, &[3, 3, 3], false);
     let id = admit(&mut state);
+    state.refresh_formation_relocations();
+    assert_eq!(
+        state.relocation_active_ids.as_ref(),
+        Some(&BTreeSet::from([id]))
+    );
     let unit = UnitId::new(1);
     let old = state.clone();
     state.apply_command(&GameCommand::ReplaceMovementPlan {
@@ -443,6 +448,12 @@ fn relocation_cancel_and_manual_supersession_release_only_accepted_owners() {
             ..
         }
     ));
+    assert!(state.relocation_active_ids.is_none());
+    state.refresh_formation_relocations();
+    assert_eq!(
+        state.relocation_active_ids.as_ref(),
+        Some(&BTreeSet::from([id]))
+    );
     assert_eq!(state.relocation_owner(unit), None);
     assert_eq!(
         state.order(unit).unwrap().source(),
@@ -468,6 +479,13 @@ fn relocation_cancel_and_manual_supersession_release_only_accepted_owners() {
     });
     assert_eq!(state.order(unit), Some(&manual));
     assert!(state.relocations.owners.is_empty());
+    assert_eq!(
+        state.relocation_plan(id).unwrap().status,
+        RelocationStatus::Cancelled
+    );
+    assert!(state.relocation_active_ids.is_none());
+    state.refresh_formation_relocations();
+    assert_eq!(state.relocation_active_ids.as_ref(), Some(&BTreeSet::new()));
     assert_eq!(
         state.relocation_plan(id).unwrap().status,
         RelocationStatus::Cancelled

@@ -135,11 +135,7 @@ impl ContactIndex {
 }
 
 fn representable_neighbours(coordinate: MicroHexCoord) -> impl Iterator<Item = MicroHexCoord> {
-    coordinate
-        .checked_neighbours()
-        .map(|neighbours| neighbours.into_iter().collect::<Vec<_>>())
-        .unwrap_or_default()
-        .into_iter()
+    coordinate.checked_neighbours().into_iter().flatten()
 }
 
 #[cfg(test)]
