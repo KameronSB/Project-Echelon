@@ -762,6 +762,16 @@ pub(crate) fn probe_row(world: &World, id: FormationId) -> Option<Vec2> {
     let i = (0..l.n).find(|i| tray.row(tray.offset + i).is_some_and(|row| row.id == id))?;
     l.centre(Part::Row(i))
 }
+#[cfg(debug_assertions)]
+pub(crate) fn probe_row_text(world: &mut World, id: FormationId) -> Option<String> {
+    let tray = world.get_resource::<CommandTray>()?;
+    let l = layout(world)?;
+    let i = (0..l.n).find(|i| tray.row(tray.offset + i).is_some_and(|row| row.id == id))?;
+    world
+        .query::<(&Part, &Text)>()
+        .iter(world)
+        .find_map(|(part, text)| (*part == Part::Row(i)).then(|| text.0.clone()))
+}
 pub(crate) fn probe_next(world: &World) -> Option<Vec2> {
     layout(world)?.centre(Part::Next)
 }
@@ -1420,6 +1430,11 @@ fn paint(
         &mut BorderColor,
     )>,
 ) {
+    // The system keeps running while the tray is closed. Consume the change
+    // here so reopening it while paused cannot reuse pre-order duties.
+    if sim.is_changed() {
+        duties.clear();
+    }
     let Some(area) = hud.rect(HudPanel::CommandTray) else {
         return;
     };
@@ -1436,9 +1451,6 @@ fn paint(
     } else {
         ActionAvailability::default()
     };
-    if sim.is_changed() {
-        duties.clear();
-    }
     duties.retain(|(id, independent), _| {
         *independent == l.independent
             && (0..l.n).any(|i| t.row(t.offset + i).is_some_and(|row| row.id == *id))

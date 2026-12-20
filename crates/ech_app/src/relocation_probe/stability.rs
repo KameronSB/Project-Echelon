@@ -1075,7 +1075,18 @@ fn verify(world: &mut World) {
     );
     match step {
         Step::Snapshot(name) => {
-            crate::hud_probe::save_screenshot(world, run.directory.join(format!("{name}.ppm")))
+            let path = run.directory.join(format!("{name}.ppm"));
+            if name == "02-corps-selected" {
+                assert_eq!(selected.len(), 2);
+                for (&id, expected) in selected.iter().zip(["Defence", "In place"]) {
+                    let label = crate::command_tray::probe_row_text(world, id).unwrap();
+                    assert!(
+                        label.contains(expected),
+                        "Reopened tray for {id:?}: {label}"
+                    );
+                }
+            }
+            crate::hud_probe::save_screenshot(world, path)
         }
         Step::LocateSelected => {
             assert_eq!(selected, [FIRST]);
