@@ -387,6 +387,8 @@ impl Plugin for SimulationPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(if crate::session::starts_in_menu(app) {
             SimulationResource::new(GameState::new(ech_core::MicroHexMap::new()))
+        } else if let Some(state) = crate::timing_capture::scale_roster() {
+            SimulationResource::new(state)
         } else {
             SimulationResource::provisional()
         })

@@ -19,8 +19,28 @@ use crate::{clock::SpeedLevel, simulation::SimulationResource};
 
 const MAX_FRAMES: usize = 20_000;
 const MAX_DURATION: Duration = Duration::from_secs(60);
+// A large roster can exceed one minute before the 600th scripted frame.
+// Keep the benchmark bounded within the runner's five-minute timeout.
+const FIXED_DURATION: Duration = Duration::from_secs(240);
 
 pub(crate) struct TimingCapturePlugin;
+
+/// A timing-only synthetic roster for the fixed-frame script. Ordinary
+/// sessions, Free Play openings and saved games keep their own OOB.
+pub(crate) fn scale_roster() -> Option<ech_sim::GameState> {
+    std::env::var_os("ECH_ROOM_FIXED_BENCH")?;
+    std::env::var_os("ECH_TIMING_CAPTURE")?;
+    let count = std::env::var("ECH_TACTICAL_SCALE")
+        .ok()?
+        .parse::<usize>()
+        .ok()?;
+    if !matches!(count, 1_000 | 5_000 | 10_000 | 20_000) {
+        return None;
+    }
+    let state = crate::personnel_ui::personnel_fixture::fixture(count).ok()?;
+    eprintln!("Project Echelon native timing roster of {count} physical units");
+    Some(state)
+}
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq, ScheduleLabel)]
 struct BeforeMeasuredUpdate;
@@ -93,7 +113,7 @@ impl Plugin for TimingCapturePlugin {
                         .run_if(crate::session::playing),
                 );
         }
-        eprintln!("Timing capture enabled: F11 starts/stops a buffered capture (maximum 60 s).");
+        eprintln!("Timing capture enabled. F11 starts or stops a buffered capture.");
     }
 }
 
@@ -372,7 +392,7 @@ fn begin_frame(world: &mut World) {
             capture.previous_clock_change = None;
             capture.frames = Vec::with_capacity(MAX_FRAMES);
             capture.metadata = metadata(world, "start", capture.fixed_room);
-            eprintln!("Timing capture started (F11 to stop, automatic stop at 60 s).");
+            eprintln!("Timing capture started. Press F11 to stop.");
         }
         let Some(started) = capture.started else {
             return;
@@ -437,10 +457,19 @@ fn end_frame(world: &mut World) {
             }
             capture.frames.push(frame);
         }
+        let duration = if capture.fixed_room {
+            FIXED_DURATION
+        } else {
+            MAX_DURATION
+        };
+        let timed_out = capture
+            .started
+            .is_some_and(|started| started.elapsed() >= duration);
+        if timed_out && capture.fixed_room {
+            world.write_message(bevy::app::AppExit::error());
+        }
         if capture.frames.len() >= MAX_FRAMES
-            || capture
-                .started
-                .is_some_and(|started| started.elapsed() >= MAX_DURATION)
+            || timed_out
             || (capture.started.is_some()
                 && world
                     .get_resource::<Messages<bevy::app::AppExit>>()
