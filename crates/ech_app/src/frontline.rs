@@ -1524,7 +1524,7 @@ fn handle_front_line_assignment_input(
     blockers: FrontLinePointerBlockers,
     simulation: Res<SimulationResource>,
     mut selection: ResMut<MapSelection>,
-    mut tool: ResMut<FrontLineToolState>,
+    tool: Res<FrontLineToolState>,
     mut capture: ResMut<FrontLinePointerCapture>,
     mut assignment_cycle: ResMut<FrontLineAssignmentCycle>,
     mut queue: ResMut<CommandQueue>,
@@ -1539,7 +1539,10 @@ fn handle_front_line_assignment_input(
         }
         return;
     }
-    if !mouse.just_pressed(MouseButton::Left) || !control_pressed(&keyboard) {
+    if tool.blocks_map_orders()
+        || !mouse.just_pressed(MouseButton::Left)
+        || !control_pressed(&keyboard)
+    {
         return;
     }
     let Some(order_id) = tool.selected_order() else {
@@ -1579,9 +1582,6 @@ fn handle_front_line_assignment_input(
     // multi-selection, line selection, or combat-marker input.
     capture.active = true;
     capture.assignment_consumed = true;
-    if tool.blocks_map_orders() {
-        tool.cancel();
-    }
     focus_front_line_context(
         owner,
         FrontLineSelectionTargets {
@@ -1621,10 +1621,85 @@ fn handle_front_line_assignment_input(
     });
 }
 
+/// Winit can deliver a complete drag followed by a hover in a single update.
+/// Keep both button positions and the modifiers held when the stroke started.
+#[derive(SystemParam)]
+struct StrokeInput<'w, 's> {
+    messages: Option<Res<'w, Messages<bevy::window::WindowEvent>>>,
+    reader: Local<'s, bevy::ecs::message::MessageCursor<bevy::window::WindowEvent>>,
+    last: Local<'s, Option<(Entity, Vec2)>>,
+    control: Local<'s, [bool; 2]>,
+}
+
+#[derive(Default)]
+struct StrokeFrame {
+    press: Option<Vec2>,
+    release: Option<Vec2>,
+    connected: Option<bool>,
+    excursion: f32,
+    interrupted: bool,
+}
+
+impl StrokeInput<'_, '_> {
+    fn read(&mut self, window: Entity) -> StrokeFrame {
+        use bevy::window::WindowEvent;
+        let mut frame = StrokeFrame::default();
+        let Some(messages) = self.messages.as_deref() else {
+            return frame;
+        };
+        for event in self.reader.read(messages) {
+            match event {
+                WindowEvent::CursorMoved(moved) if moved.window == window => {
+                    *self.last = Some((window, moved.position));
+                    if frame.release.is_none()
+                        && let Some(origin) = frame.press
+                    {
+                        frame.excursion = frame.excursion.max(origin.distance(moved.position));
+                    }
+                }
+                WindowEvent::CursorLeft(left) if left.window == window => *self.last = None,
+                WindowEvent::WindowFocused(focus) if focus.window == window && !focus.focused => {
+                    *self.last = None;
+                    *self.control = [false; 2];
+                    frame = StrokeFrame {
+                        interrupted: true,
+                        ..default()
+                    };
+                }
+                WindowEvent::KeyboardInput(key) if key.window == window => match key.key_code {
+                    KeyCode::ControlLeft => self.control[0] = key.state.is_pressed(),
+                    KeyCode::ControlRight => self.control[1] = key.state.is_pressed(),
+                    _ => {}
+                },
+                WindowEvent::MouseButtonInput(button)
+                    if button.window == window && button.button == MouseButton::Left =>
+                {
+                    let point = self
+                        .last
+                        .filter(|(id, _)| *id == window)
+                        .map(|(_, pos)| pos);
+                    if button.state.is_pressed() {
+                        frame.press = point;
+                        frame.connected = Some(self.control.contains(&true));
+                        frame.release = None;
+                        frame.excursion = 0.;
+                    } else {
+                        frame.release = point;
+                    }
+                }
+                _ => {}
+            }
+        }
+        frame
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn handle_front_line_map_input(
     mouse: Res<ButtonInput<MouseButton>>,
-    windows: Query<&Window, With<PrimaryWindow>>,
+    keyboard: Option<Res<ButtonInput<KeyCode>>>,
+    windows: Query<(Entity, &Window), With<PrimaryWindow>>,
+    mut stroke: StrokeInput,
     cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     ui_scale: Option<Res<bevy::ui::UiScale>>,
     panel: Res<OobPanelState>,
@@ -1637,14 +1712,29 @@ fn handle_front_line_map_input(
     mut map_selection: ResMut<MapSelection>,
     mut context: FrontLineSelectionContext,
 ) {
+    let Ok((entity, window)) = windows.single() else {
+        return;
+    };
+    let StrokeFrame {
+        press,
+        release,
+        connected,
+        excursion,
+        interrupted,
+    } = stroke.read(entity);
+    if interrupted {
+        if tool.stroke_active {
+            tool.blocked_release(simulation.state());
+        }
+        return;
+    }
     if capture.assignment_consumed {
         return;
     }
     capture.active = tool.blocks_map_orders();
-    let Some(window) = windows.single().ok() else {
-        return;
-    };
-    let cursor = window.cursor_position();
+    let cursor = release
+        .filter(|_| capture.active && mouse.just_released(MouseButton::Left))
+        .or_else(|| window.cursor_position());
     let ui = front_line_ui_context(window, ui_scale.as_deref());
     let hit_tolerance = front_line_hit_tolerance(ui);
     if tool.blocks_map_orders() {
@@ -1659,7 +1749,7 @@ fn handle_front_line_map_input(
         || front_line_pointer_is_blocked(cursor, &panel, &blockers, ui)
     {
         if !mouse.pressed(MouseButton::Left) && tool.stroke_active {
-            tool.finish_boundary_stroke(simulation.state(), false);
+            tool.blocked_release(simulation.state());
         }
         return;
     }
@@ -1707,6 +1797,9 @@ fn handle_front_line_map_input(
     }
     let pressed = mouse.just_pressed(MouseButton::Left);
     let released = mouse.just_released(MouseButton::Left);
+    if pressed && press.is_some() && front_line_pointer_is_blocked(press, &panel, &blockers, ui) {
+        return;
+    }
     if pressed {
         tool.begin_boundary_stroke();
     }
@@ -1721,22 +1814,56 @@ fn handle_front_line_map_input(
     {
         let state = simulation.state();
         stroke_boundary.incident_edges(state, faction);
-        let radius = (hit_tolerance * 1.5).clamp(12., 30.);
+        let radius = snap::drawing_radius(camera, global, cursor, hit_tolerance);
+        let connected = pressed
+            && connected.unwrap_or_else(|| keyboard.as_deref().is_some_and(control_pressed));
+        let origin = press.filter(|_| pressed).unwrap_or(cursor);
+        if pressed {
+            tool.note_pointer_excursion(excursion, radius);
+        }
         if pressed
+            && !connected
             && !tool.preview.is_empty()
             && let Some(handle) =
-                snap::handle_at(state, &tool.preview, camera, global, cursor, hit_tolerance)
+                snap::handle_at(state, &tool.preview, camera, global, origin, hit_tolerance)
         {
-            tool.grab_handle(handle, cursor);
+            tool.grab_handle(handle, origin);
+        }
+        if origin != cursor && !tool.handle_at_rest(origin, hit_tolerance * 0.45) {
+            tool.sample_pointer(
+                state,
+                &stroke_boundary,
+                origin,
+                radius,
+                connected,
+                false,
+                |position| {
+                    stroke_boundary
+                        .bins
+                        .nearest(camera, global, position, radius)
+                },
+            );
         }
         if tool.handle_at_rest(cursor, hit_tolerance * 0.45) {
             valid = true;
-        } else if let Some(edge) = stroke_boundary.bins.nearest(camera, global, cursor, radius) {
-            valid = tool.sample_edge(state, edge, &stroke_boundary.incident);
+        } else {
+            valid = tool.sample_pointer(
+                state,
+                &stroke_boundary,
+                cursor,
+                radius,
+                connected,
+                released,
+                |position| {
+                    stroke_boundary
+                        .bins
+                        .nearest(camera, global, position, radius)
+                },
+            );
         }
     }
     if (released || !mouse.pressed(MouseButton::Left)) && tool.stroke_active {
-        tool.finish_boundary_stroke(simulation.state(), valid);
+        tool.finish_pointer_stroke(simulation.state(), valid);
     }
 }
 
@@ -3900,7 +4027,12 @@ mod tests {
                     } else {
                         assert_eq!(tool.preview, [edge]);
                         assert_eq!(tool.stroke_active, !release);
-                        assert_eq!(tool.proposal_ready, release && !editing);
+                        // A counter face must pass the hit through. A single
+                        // Freehand hit remains a seed until explicitly extended.
+                        assert!(!tool.proposal_ready);
+                        if release && !editing {
+                            assert!(tool.draft_hint().contains("Incomplete"));
+                        }
                     }
                     assert!(app.world().resource::<CommandQueue>().is_empty());
                     assert_eq!(
@@ -5956,6 +6088,7 @@ mod tests {
     }
     include!("frontline_authoring_tests.rs");
     include!("frontline/authoring_tests.rs");
+    include!("frontline/drawing_profile.rs");
     include!("frontline/matrix_tests.rs");
     include!("frontline_integrity_tests.rs");
 }

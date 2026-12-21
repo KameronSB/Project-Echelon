@@ -29,6 +29,18 @@ struct Snapshot {
     edges: Vec<FrontLineEdge>,
     waiting: bool,
     mode: FrontLineAuthoringMode,
+    incomplete: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+struct PointerStroke {
+    press: Option<Vec2>,
+    last: Option<Vec2>,
+    seed: Option<FrontLineEdge>,
+    connected: bool,
+    dragged: bool,
+    missed_start: bool,
+    rejected_end: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -48,6 +60,8 @@ pub(super) struct Draft {
     submitted: bool,
     invalid: bool,
     checked_at: Option<(u64, u64)>,
+    pointer: PointerStroke,
+    incomplete: bool,
 }
 
 type Graph = BTreeMap<BoundaryEndpoint, Vec<FrontLineEdge>>;
@@ -75,6 +89,7 @@ impl FrontLineToolState {
             edges: self.preview.clone(),
             waiting: self.draft.waiting,
             mode: self.draft.mode,
+            incomplete: self.draft.incomplete,
         }
     }
 
@@ -126,6 +141,7 @@ impl FrontLineToolState {
                 self.preview = saved.edges;
                 self.draft.mode = saved.mode;
                 self.draft.waiting = saved.waiting;
+                self.draft.incomplete = saved.incomplete;
                 self.draft.invalid = false;
                 self.draft.checked_at = None;
             }
@@ -147,6 +163,7 @@ impl FrontLineToolState {
 
     fn update_readiness(&mut self) {
         self.proposal_ready = !self.draft.submitted
+            && !self.draft.incomplete
             && !self.stroke_active
             && !self.preview.is_empty()
             && !self.draft.waiting
@@ -166,6 +183,8 @@ impl FrontLineToolState {
                 DraftAction::End => "Pick the new end to shorten or extend",
                 _ => "Replace on next valid stroke · Undo restores",
             }
+        } else if self.draft.incomplete {
+            "Incomplete · extend or replace"
         } else if self.draft.waiting {
             "Pick the end · shortest connected path"
         } else if self.stroke_active {
@@ -182,7 +201,7 @@ impl FrontLineToolState {
             match self.draft.mode {
                 Automatic => "Click a boundary for a local preview",
                 Endpoints => "Pick the first boundary point",
-                Freehand => "Drag along the boundary",
+                Freehand => "Ctrl-click a border or drag part of it",
             }
         };
         match self.preview.len() {
@@ -197,6 +216,7 @@ impl FrontLineToolState {
             return;
         }
         self.draft.before = Some(self.snapshot());
+        self.draft.pointer = PointerStroke::default();
         self.draft.handle = self
             .draft
             .armed
@@ -223,6 +243,156 @@ impl FrontLineToolState {
         }
     }
 
+    pub(super) fn note_pointer_excursion(&mut self, distance: f32, radius: f32) {
+        self.draft.pointer.dragged |= distance > (radius * 0.42).clamp(5., 10.);
+    }
+
+    /// Sample in screen space, join in the exact boundary graph. A coalesced
+    /// mouse move has bounded work even across the whole window. Consecutive
+    /// hits on the same edge require no new path search or validation.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn sample_pointer(
+        &mut self,
+        state: &GameState,
+        boundary: &FrontLineStrokeBoundaryCache,
+        cursor: Vec2,
+        radius: f32,
+        connected: bool,
+        released: bool,
+        nearest: impl Fn(Vec2) -> Option<FrontLineEdge>,
+    ) -> bool {
+        let incident = &boundary.incident;
+        let previous = self.draft.pointer.last.replace(cursor);
+        let end = nearest(cursor);
+        if previous.is_none() {
+            self.draft.pointer.press = Some(cursor);
+            self.draft.pointer.seed = end;
+            self.draft.pointer.connected = connected;
+            self.draft.pointer.missed_start = end.is_none();
+            if connected {
+                self.draft.handle = None;
+            }
+        }
+        if let Some(press) = self.draft.pointer.press {
+            self.note_pointer_excursion(press.distance(cursor), radius);
+        }
+        let pointer = &self.draft.pointer;
+        if pointer.connected && !pointer.dragged && released {
+            let Some(seed) = pointer.seed.filter(|_| end.is_some()) else {
+                return false;
+            };
+            // Grow only through an unambiguous chain. Keep a ring open and
+            // stop at a fork. Never add a second component to fill a quota.
+            let Some(faction) = self.faction else {
+                return false;
+            };
+            const LIMIT: usize = 256;
+            let span = automatic_span(seed, incident, LIMIT + 1).and_then(|edges| {
+                ech_sim::validate_front_line_edges(state, faction, &edges)
+                    .map_err(rejection_hint)?;
+                Ok(edges)
+            });
+            return match span {
+                Ok(edges) => {
+                    self.draft.hint =
+                        (edges.len() > LIMIT).then_some("Long border · drag a shorter sector");
+                    self.draft.incomplete = edges.len() > LIMIT;
+                    self.preview = edges;
+                    self.draft.waiting = false;
+                    self.draft.armed = None;
+                    self.draft.sampled = true;
+                    self.invalid_edge = None;
+                    !self.draft.incomplete
+                }
+                Err(reason) => {
+                    self.draft.hint = Some(reason);
+                    self.draft.incomplete = true;
+                    false
+                }
+            };
+        }
+        let interpolate = self.draft.handle.is_none()
+            && (pointer.connected || self.draft.mode == FrontLineAuthoringMode::Freehand);
+        let start = previous.unwrap_or(cursor);
+        let samples = if interpolate {
+            ((cursor.distance(start) / (radius * 0.9)).ceil() as usize).clamp(1, 24)
+        } else {
+            1
+        };
+        // Prefer one exact path to the release point. Intermediate samples
+        // also rescue a stroke when the pointer leaves the border or the
+        // movement crosses more than one bounded search horizon.
+        if samples > 1
+            && (end.is_none()
+                || self.preview.is_empty()
+                || self
+                    .preview
+                    .last()
+                    .zip(end)
+                    .is_some_and(|(a, b)| a.friendly().distance_to(b.friendly()) > 12))
+        {
+            for i in 1..samples {
+                if let Some(edge) = nearest(start.lerp(cursor, i as f32 / samples as f32))
+                    && self.preview.last() != Some(&edge)
+                {
+                    self.sample_edge(state, edge, incident);
+                }
+            }
+        }
+        let Some(edge) = end else { return false };
+        let retained = self.draft.sampled
+            && self.draft.handle.is_none()
+            && self.preview.last() == Some(&edge)
+            && self.invalid_edge.is_none();
+        let valid = retained || self.sample_edge(state, edge, incident);
+        self.draft.pointer.rejected_end = !valid;
+        valid
+    }
+
+    pub(super) fn blocked_release(&mut self, state: &GameState) {
+        if self
+            .draft
+            .before
+            .as_ref()
+            .is_some_and(|b| b.edges != self.preview)
+        {
+            self.draft.incomplete = true;
+            self.draft.hint = Some("Incomplete · release on the border");
+        }
+        self.finish_boundary_stroke(state, false);
+    }
+
+    pub(super) fn finish_pointer_stroke(&mut self, state: &GameState, valid: bool) {
+        let pointer = &self.draft.pointer;
+        let changed = self
+            .draft
+            .before
+            .as_ref()
+            .is_some_and(|b| self.preview != b.edges);
+        if changed && self.draft.handle.is_none() && !self.draft.waiting {
+            // A backend can coalesce the entire drag into one hit. Keep its
+            // seed editable, but require a second point for a Freehand line.
+            let fragment = self.preview.len() < 3
+                && (pointer.missed_start
+                    || !valid
+                    || (self.preview.len() == 1
+                        && (pointer.dragged
+                            || (!pointer.connected
+                                && self.draft.mode == FrontLineAuthoringMode::Freehand))));
+            if fragment || pointer.rejected_end {
+                self.draft.incomplete = true;
+                self.draft.hint = Some(if pointer.rejected_end {
+                    "Incomplete · pick a connected end"
+                } else {
+                    "Incomplete · extend or replace"
+                });
+            } else if pointer.missed_start && self.draft.hint.is_none() {
+                self.draft.hint = Some("Missed start · check the first handle");
+            }
+        }
+        self.finish_boundary_stroke(state, valid);
+    }
+
     pub(super) fn sample_edge(
         &mut self,
         state: &GameState,
@@ -240,7 +410,11 @@ impl FrontLineToolState {
         let replace = self.draft.armed == Some(DraftAction::Replace);
         let handle = self.draft.handle;
         let mode = self.draft.mode;
-        if self.draft.sampled && handle.is_none() && mode != Freehand {
+        if self.draft.sampled
+            && handle.is_none()
+            && mode != Freehand
+            && !self.draft.pointer.connected
+        {
             return true;
         }
         let mut waiting = false;
@@ -250,6 +424,13 @@ impl FrontLineToolState {
                 return false;
             };
             bounded_extension(state, faction, &base.edges, edge, incident, Some(handle))
+        } else if self.draft.pointer.connected {
+            let base = if self.draft.sampled {
+                &self.preview[..]
+            } else {
+                &[]
+            };
+            bounded_extension(state, faction, base, edge, incident, None)
         } else if !replace
             && !self.preview.is_empty()
             && !self.draft.waiting
@@ -284,6 +465,7 @@ impl FrontLineToolState {
                     || self.draft.hint.is_some();
                 self.preview = edges;
                 self.draft.invalid = false;
+                self.draft.incomplete = false;
                 self.draft.waiting = waiting;
                 self.draft.sampled = true;
                 self.draft.armed = None;
@@ -396,7 +578,7 @@ impl FrontLineToolState {
     }
 
     pub(super) fn preview_invalid(&self) -> bool {
-        self.draft.invalid
+        self.draft.invalid || self.draft.incomplete
     }
 
     pub(crate) fn confirm_checked(

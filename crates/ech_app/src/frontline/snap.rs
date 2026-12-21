@@ -3,6 +3,26 @@
 use super::*;
 
 const BIN: f32 = 6.0;
+
+/// Measure the local scale at the cursor. The floor allows imprecise clicks
+/// at overview zoom and the ceiling prevents snapping across distant fronts.
+pub(super) fn drawing_radius(
+    camera: &Camera,
+    transform: &GlobalTransform,
+    cursor: Vec2,
+    tolerance: f32,
+) -> f32 {
+    let ground = |p| {
+        let ray = camera.viewport_to_world(transform, p).ok()?;
+        (ray.direction.y.abs() > 1e-4).then(|| ray.get_point(-ray.origin.y / ray.direction.y))
+    };
+    let projected = ground(cursor)
+        .zip(ground(cursor + Vec2::X * 8.0))
+        .map(|(a, b)| 8.0 * 3.0 / a.distance(b))
+        .filter(|pixels| pixels.is_finite())
+        .unwrap_or(tolerance);
+    (tolerance + 0.34 * projected).clamp(13.0, 36.0)
+}
 type Bin = (i32, i32);
 
 fn key(p: Vec2) -> Bin {
