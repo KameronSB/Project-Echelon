@@ -1,0 +1,1785 @@
+{
+  "free_play": {
+    "before": {
+      "authority": [
+        "0be28fc95b5cbdad1dc6b4eff8f3b16b70d4f89ac00a57bfc863b8e1ecd5930c",
+        "3abb95a7a3cc5b65ab414acbcdac892d40797732f3d875e2b35fe89424443e4e"
+      ],
+      "tick_ms": {
+        "samples": 240,
+        "median": 0.0134,
+        "p95": 0.1039,
+        "p99": 0.1575,
+        "max": 1.9766
+      },
+      "frame_ms": {
+        "samples": 599,
+        "median": 4.9699,
+        "p95": 6.6057,
+        "p99": 8.5677,
+        "max": 11.3101
+      },
+      "running_frame_ms": {
+        "samples": 240,
+        "median": 5.22085,
+        "p95": 7.4397,
+        "p99": 9.7577,
+        "max": 11.3101
+      },
+      "idle_frame_ms": {
+        "samples": 119,
+        "median": 4.5414,
+        "p95": 5.0693,
+        "p99": 5.8467,
+        "max": 6.8926
+      },
+      "pan_frame_ms": {
+        "samples": 120,
+        "median": 5.01455,
+        "p95": 6.3674,
+        "p99": 6.6918,
+        "max": 7.516
+      },
+      "browser_frame_ms": {
+        "samples": 120,
+        "median": 4.6679,
+        "p95": 5.7304,
+        "p99": 6.392,
+        "max": 6.5077
+      },
+      "post_update_ms": {
+        "samples": 600,
+        "median": 3.2733,
+        "p95": 4.2804,
+        "p99": 5.4475,
+        "max": 8.1407
+      },
+      "peak_backlog_ticks": 0,
+      "discarded_ns": 0,
+      "peak_working_bytes": 684199936,
+      "sampled_private_bytes": 1113399296
+    },
+    "after": {
+      "authority": [
+        "0be28fc95b5cbdad1dc6b4eff8f3b16b70d4f89ac00a57bfc863b8e1ecd5930c",
+        "3abb95a7a3cc5b65ab414acbcdac892d40797732f3d875e2b35fe89424443e4e"
+      ],
+      "tick_ms": {
+        "samples": 240,
+        "median": 0.0094,
+        "p95": 0.0912,
+        "p99": 0.122,
+        "max": 1.9287
+      },
+      "frame_ms": {
+        "samples": 599,
+        "median": 4.4642,
+        "p95": 5.2067,
+        "p99": 5.7986,
+        "max": 7.2793
+      },
+      "running_frame_ms": {
+        "samples": 240,
+        "median": 4.6085,
+        "p95": 5.3155,
+        "p99": 5.7986,
+        "max": 7.2793
+      },
+      "idle_frame_ms": {
+        "samples": 119,
+        "median": 4.1247,
+        "p95": 4.9129,
+        "p99": 5.6707,
+        "max": 7.0673
+      },
+      "pan_frame_ms": {
+        "samples": 120,
+        "median": 4.47505,
+        "p95": 5.0102,
+        "p99": 5.5302,
+        "max": 5.6674
+      },
+      "browser_frame_ms": {
+        "samples": 120,
+        "median": 4.24105,
+        "p95": 5.2359,
+        "p99": 5.9342,
+        "max": 6.176
+      },
+      "post_update_ms": {
+        "samples": 600,
+        "median": 2.94845,
+        "p95": 3.4012,
+        "p99": 3.6568,
+        "max": 4.2115
+      },
+      "peak_backlog_ticks": 0,
+      "discarded_ns": 0,
+      "peak_working_bytes": 684838912,
+      "sampled_private_bytes": 1112211456
+    }
+  },
+  "battle": {
+    "before": {
+      "cases": {
+        "01-1920-closed": {
+          "size": [
+            1920,
+            1080
+          ],
+          "scale": 1.0,
+          "frame_ms": {
+            "samples": 962,
+            "median": 5.059850000000001,
+            "p95": 6.7636,
+            "p99": 9.2686,
+            "max": 11.0582
+          }
+        },
+        "02-1920-open": {
+          "size": [
+            1920,
+            1080
+          ],
+          "scale": 1.0,
+          "frame_ms": {
+            "samples": 969,
+            "median": 4.9431,
+            "p95": 6.9057,
+            "p99": 9.2047,
+            "max": 10.1886
+          }
+        },
+        "03-1366-closed": {
+          "size": [
+            1366,
+            768
+          ],
+          "scale": 1.0,
+          "frame_ms": {
+            "samples": 1077,
+            "median": 4.574,
+            "p95": 5.8007,
+            "p99": 6.5639,
+            "max": 7.6306
+          }
+        },
+        "04-1366-open": {
+          "size": [
+            1366,
+            768
+          ],
+          "scale": 1.0,
+          "frame_ms": {
+            "samples": 1026,
+            "median": 4.6504,
+            "p95": 6.3406,
+            "p99": 9.0383,
+            "max": 11.3034
+          }
+        },
+        "05-1366-scale125-closed": {
+          "size": [
+            1366,
+            768
+          ],
+          "scale": 1.25,
+          "frame_ms": {
+            "samples": 1069,
+            "median": 4.561,
+            "p95": 5.943,
+            "p99": 7.3512,
+            "max": 9.4835
+          }
+        },
+        "06-1366-scale125-open": {
+          "size": [
+            1366,
+            768
+          ],
+          "scale": 1.25,
+          "frame_ms": {
+            "samples": 1072,
+            "median": 4.5701,
+            "p95": 5.7091,
+            "p99": 6.5397,
+            "max": 14.1726
+          }
+        }
+      },
+      "peak_working_bytes": 783384576
+    },
+    "after": {
+      "cases": {
+        "01-1920-closed": {
+          "size": [
+            1920,
+            1080
+          ],
+          "scale": 1.0,
+          "frame_ms": {
+            "samples": 1019,
+            "median": 4.8366,
+            "p95": 5.9434,
+            "p99": 7.4058,
+            "max": 8.6421
+          }
+        },
+        "02-1920-open": {
+          "size": [
+            1920,
+            1080
+          ],
+          "scale": 1.0,
+          "frame_ms": {
+            "samples": 1013,
+            "median": 4.854,
+            "p95": 6.1163,
+            "p99": 7.8655,
+            "max": 10.3286
+          }
+        },
+        "03-1366-closed": {
+          "size": [
+            1366,
+            768
+          ],
+          "scale": 1.0,
+          "frame_ms": {
+            "samples": 1060,
+            "median": 4.662,
+            "p95": 5.6763,
+            "p99": 6.3794,
+            "max": 9.131
+          }
+        },
+        "04-1366-open": {
+          "size": [
+            1366,
+            768
+          ],
+          "scale": 1.0,
+          "frame_ms": {
+            "samples": 1105,
+            "median": 4.4603,
+            "p95": 5.4954,
+            "p99": 6.298,
+            "max": 8.6466
+          }
+        },
+        "05-1366-scale125-closed": {
+          "size": [
+            1366,
+            768
+          ],
+          "scale": 1.25,
+          "frame_ms": {
+            "samples": 1066,
+            "median": 4.5821,
+            "p95": 6.0463,
+            "p99": 7.2053,
+            "max": 9.3137
+          }
+        },
+        "06-1366-scale125-open": {
+          "size": [
+            1366,
+            768
+          ],
+          "scale": 1.25,
+          "frame_ms": {
+            "samples": 1107,
+            "median": 4.4444,
+            "p95": 5.5286,
+            "p99": 6.5626,
+            "max": 13.0415
+          }
+        }
+      },
+      "peak_working_bytes": 787849216
+    }
+  },
+  "physical": {
+    "1000": {
+      "before": {
+        "authority": [
+          "78e4657e4a8ffded9e8c94d5590edf0c9912a92d1176fbe29b25119c405a95ce",
+          "a1a5ed874d72726aefa809fb52c482f45f6071290af36cfde032f1dde02088b3"
+        ],
+        "tick_ms": {
+          "samples": 240,
+          "median": 0.0144,
+          "p95": 0.0223,
+          "p99": 0.0253,
+          "max": 1.3691
+        },
+        "frame_ms": {
+          "samples": 599,
+          "median": 10.4741,
+          "p95": 13.494,
+          "p99": 16.3832,
+          "max": 20.5806
+        },
+        "running_frame_ms": {
+          "samples": 240,
+          "median": 10.83275,
+          "p95": 14.4227,
+          "p99": 17.7768,
+          "max": 20.5806
+        },
+        "idle_frame_ms": {
+          "samples": 119,
+          "median": 9.04,
+          "p95": 13.494,
+          "p99": 15.521,
+          "max": 15.9459
+        },
+        "pan_frame_ms": {
+          "samples": 120,
+          "median": 10.65315,
+          "p95": 13.0181,
+          "p99": 14.3243,
+          "max": 14.5033
+        },
+        "browser_frame_ms": {
+          "samples": 120,
+          "median": 9.2186,
+          "p95": 12.7129,
+          "p99": 15.6812,
+          "max": 16.1148
+        },
+        "post_update_ms": {
+          "samples": 600,
+          "median": 8.2588,
+          "p95": 10.5627,
+          "p99": 13.1491,
+          "max": 16.7313
+        },
+        "peak_backlog_ticks": 0,
+        "discarded_ns": 0,
+        "peak_working_bytes": 996786176,
+        "sampled_private_bytes": 1390125056
+      },
+      "after": {
+        "authority": [
+          "78e4657e4a8ffded9e8c94d5590edf0c9912a92d1176fbe29b25119c405a95ce",
+          "a1a5ed874d72726aefa809fb52c482f45f6071290af36cfde032f1dde02088b3"
+        ],
+        "tick_ms": {
+          "samples": 240,
+          "median": 0.0128,
+          "p95": 0.0176,
+          "p99": 0.0274,
+          "max": 1.2962
+        },
+        "frame_ms": {
+          "samples": 599,
+          "median": 10.3398,
+          "p95": 11.8725,
+          "p99": 17.1577,
+          "max": 19.2729
+        },
+        "running_frame_ms": {
+          "samples": 240,
+          "median": 10.7632,
+          "p95": 12.1368,
+          "p99": 18.0746,
+          "max": 19.2729
+        },
+        "idle_frame_ms": {
+          "samples": 119,
+          "median": 8.5144,
+          "p95": 10.0395,
+          "p99": 10.6832,
+          "max": 17.7207
+        },
+        "pan_frame_ms": {
+          "samples": 120,
+          "median": 10.73495,
+          "p95": 11.758,
+          "p99": 12.2724,
+          "max": 12.753
+        },
+        "browser_frame_ms": {
+          "samples": 120,
+          "median": 8.822,
+          "p95": 11.5513,
+          "p99": 13.4261,
+          "max": 13.5425
+        },
+        "post_update_ms": {
+          "samples": 600,
+          "median": 7.968,
+          "p95": 9.4251,
+          "p99": 11.3002,
+          "max": 15.8223
+        },
+        "peak_backlog_ticks": 0,
+        "discarded_ns": 0,
+        "peak_working_bytes": 1031041024,
+        "sampled_private_bytes": 1417191424
+      }
+    },
+    "5000": {
+      "before": {
+        "authority": [
+          "ad724e13bdafbaed1f10d2f2c50ccd03b26f33aa7bcb66e8da431e2801b9d0e6",
+          "958f9d95f79be2e431081ced0d485667b53b0336691f7693b6a695df67e475b6"
+        ],
+        "tick_ms": {
+          "samples": 240,
+          "median": 0.0156,
+          "p95": 0.0263,
+          "p99": 0.0385,
+          "max": 5.3882
+        },
+        "frame_ms": {
+          "samples": 599,
+          "median": 34.9854,
+          "p95": 44.9664,
+          "p99": 57.8352,
+          "max": 72.5527
+        },
+        "running_frame_ms": {
+          "samples": 240,
+          "median": 35.9617,
+          "p95": 54.4626,
+          "p99": 59.5898,
+          "max": 72.5527
+        },
+        "idle_frame_ms": {
+          "samples": 119,
+          "median": 28.2442,
+          "p95": 34.3409,
+          "p99": 40.4513,
+          "max": 42.5614
+        },
+        "pan_frame_ms": {
+          "samples": 120,
+          "median": 36.55085,
+          "p95": 42.5631,
+          "p99": 44.9664,
+          "max": 45.4199
+        },
+        "browser_frame_ms": {
+          "samples": 120,
+          "median": 28.82965,
+          "p95": 37.2413,
+          "p99": 45.4936,
+          "max": 46.2422
+        },
+        "post_update_ms": {
+          "samples": 600,
+          "median": 30.1328,
+          "p95": 40.6986,
+          "p99": 53.4383,
+          "max": 67.453
+        },
+        "peak_backlog_ticks": 0,
+        "discarded_ns": 0,
+        "peak_working_bytes": 1945030656,
+        "sampled_private_bytes": 3027173376
+      },
+      "after": {
+        "authority": [
+          "ad724e13bdafbaed1f10d2f2c50ccd03b26f33aa7bcb66e8da431e2801b9d0e6",
+          "958f9d95f79be2e431081ced0d485667b53b0336691f7693b6a695df67e475b6"
+        ],
+        "tick_ms": {
+          "samples": 240,
+          "median": 0.0153,
+          "p95": 0.0209,
+          "p99": 0.0318,
+          "max": 5.3401
+        },
+        "frame_ms": {
+          "samples": 599,
+          "median": 34.3218,
+          "p95": 40.1658,
+          "p99": 47.0632,
+          "max": 64.0406
+        },
+        "running_frame_ms": {
+          "samples": 240,
+          "median": 34.98985,
+          "p95": 41.2651,
+          "p99": 48.0816,
+          "max": 64.0406
+        },
+        "idle_frame_ms": {
+          "samples": 119,
+          "median": 28.2937,
+          "p95": 33.8072,
+          "p99": 45.7364,
+          "max": 47.0632
+        },
+        "pan_frame_ms": {
+          "samples": 120,
+          "median": 35.80065,
+          "p95": 41.8725,
+          "p99": 46.084,
+          "max": 49.1757
+        },
+        "browser_frame_ms": {
+          "samples": 120,
+          "median": 28.32225,
+          "p95": 30.3199,
+          "p99": 41.2215,
+          "max": 47.7504
+        },
+        "post_update_ms": {
+          "samples": 600,
+          "median": 28.9345,
+          "p95": 33.8516,
+          "p99": 39.8566,
+          "max": 59.4988
+        },
+        "peak_backlog_ticks": 0,
+        "discarded_ns": 0,
+        "peak_working_bytes": 1942831104,
+        "sampled_private_bytes": 3025035264
+      }
+    },
+    "10000": {
+      "before": {
+        "authority": [
+          "b00305ce4b2d15a5c4930ce5f898092aeaafe61714dd9818793919a847859939",
+          "59424acd5411df9ba84914ea002fed7f1f4092409cc6d1cda6406a9567183e56"
+        ],
+        "tick_ms": {
+          "samples": 240,
+          "median": 0.0163,
+          "p95": 0.0235,
+          "p99": 0.0385,
+          "max": 10.7005
+        },
+        "frame_ms": {
+          "samples": 599,
+          "median": 60.5185,
+          "p95": 70.5659,
+          "p99": 83.7216,
+          "max": 103.707
+        },
+        "running_frame_ms": {
+          "samples": 240,
+          "median": 65.1116,
+          "p95": 73.086,
+          "p99": 91.8455,
+          "max": 103.707
+        },
+        "idle_frame_ms": {
+          "samples": 119,
+          "median": 50.1332,
+          "p95": 65.8421,
+          "p99": 78.5566,
+          "max": 78.6273
+        },
+        "pan_frame_ms": {
+          "samples": 120,
+          "median": 58.74075,
+          "p95": 66.0436,
+          "p99": 71.2576,
+          "max": 86.8905
+        },
+        "browser_frame_ms": {
+          "samples": 120,
+          "median": 49.56935,
+          "p95": 62.668,
+          "p99": 68.6556,
+          "max": 72.2237
+        },
+        "post_update_ms": {
+          "samples": 600,
+          "median": 51.0498,
+          "p95": 65.3944,
+          "p99": 77.9172,
+          "max": 98.2477
+        },
+        "peak_backlog_ticks": 0,
+        "discarded_ns": 0,
+        "peak_working_bytes": 3105333248,
+        "sampled_private_bytes": 4581883904
+      },
+      "after": {
+        "authority": [
+          "b00305ce4b2d15a5c4930ce5f898092aeaafe61714dd9818793919a847859939",
+          "59424acd5411df9ba84914ea002fed7f1f4092409cc6d1cda6406a9567183e56"
+        ],
+        "tick_ms": {
+          "samples": 240,
+          "median": 0.0156,
+          "p95": 0.0221,
+          "p99": 0.0291,
+          "max": 10.3989
+        },
+        "frame_ms": {
+          "samples": 599,
+          "median": 57.8966,
+          "p95": 66.0807,
+          "p99": 77.0774,
+          "max": 85.2968
+        },
+        "running_frame_ms": {
+          "samples": 240,
+          "median": 63.8194,
+          "p95": 66.8703,
+          "p99": 79.3684,
+          "max": 85.2968
+        },
+        "idle_frame_ms": {
+          "samples": 119,
+          "median": 48.7647,
+          "p95": 52.3239,
+          "p99": 66.9225,
+          "max": 69.636
+        },
+        "pan_frame_ms": {
+          "samples": 120,
+          "median": 57.6917,
+          "p95": 62.2317,
+          "p99": 73.8955,
+          "max": 79.5409
+        },
+        "browser_frame_ms": {
+          "samples": 120,
+          "median": 48.81695,
+          "p95": 53.1886,
+          "p99": 59.6671,
+          "max": 67.2928
+        },
+        "post_update_ms": {
+          "samples": 600,
+          "median": 49.2274,
+          "p95": 62.1802,
+          "p99": 65.8388,
+          "max": 81.5548
+        },
+        "peak_backlog_ticks": 0,
+        "discarded_ns": 0,
+        "peak_working_bytes": 3104301056,
+        "sampled_private_bytes": 4557402112
+      }
+    },
+    "20000": {
+      "before": {
+        "authority": [
+          "2ec6e5c26b3bf2b62d7c537f1f35a5b9389870380556c6b936986e635ba9d3f6",
+          "ca885c2cd9072be4b6a4c6513c277ecce6319d912892bc52fce80f1f4586b964"
+        ],
+        "tick_ms": {
+          "samples": 240,
+          "median": 0.0155,
+          "p95": 0.0232,
+          "p99": 0.0403,
+          "max": 22.5809
+        },
+        "frame_ms": {
+          "samples": 599,
+          "median": 109.3066,
+          "p95": 135.8371,
+          "p99": 149.8747,
+          "max": 159.0715
+        },
+        "running_frame_ms": {
+          "samples": 240,
+          "median": 126.99845,
+          "p95": 141.6841,
+          "p99": 157.5618,
+          "max": 159.0715
+        },
+        "idle_frame_ms": {
+          "samples": 119,
+          "median": 95.3958,
+          "p95": 106.0103,
+          "p99": 138.5385,
+          "max": 141.9312
+        },
+        "pan_frame_ms": {
+          "samples": 120,
+          "median": 105.75,
+          "p95": 120.999,
+          "p99": 141.589,
+          "max": 148.5326
+        },
+        "browser_frame_ms": {
+          "samples": 120,
+          "median": 95.5018,
+          "p95": 110.6843,
+          "p99": 123.4019,
+          "max": 124.1551
+        },
+        "post_update_ms": {
+          "samples": 600,
+          "median": 96.2998,
+          "p95": 127.9828,
+          "p99": 139.4096,
+          "max": 152.8649
+        },
+        "peak_backlog_ticks": 0,
+        "discarded_ns": 0,
+        "peak_working_bytes": 5149052928,
+        "sampled_private_bytes": 7437811712
+      },
+      "after": {
+        "authority": [
+          "2ec6e5c26b3bf2b62d7c537f1f35a5b9389870380556c6b936986e635ba9d3f6",
+          "ca885c2cd9072be4b6a4c6513c277ecce6319d912892bc52fce80f1f4586b964"
+        ],
+        "tick_ms": {
+          "samples": 240,
+          "median": 0.0158,
+          "p95": 0.0231,
+          "p99": 0.0346,
+          "max": 21.445
+        },
+        "frame_ms": {
+          "samples": 599,
+          "median": 107.0108,
+          "p95": 126.393,
+          "p99": 133.2127,
+          "max": 148.6931
+        },
+        "running_frame_ms": {
+          "samples": 240,
+          "median": 124.3336,
+          "p95": 127.5412,
+          "p99": 134.7467,
+          "max": 148.6931
+        },
+        "idle_frame_ms": {
+          "samples": 119,
+          "median": 94.3505,
+          "p95": 100.0506,
+          "p99": 110.3383,
+          "max": 135.5249
+        },
+        "pan_frame_ms": {
+          "samples": 120,
+          "median": 105.43215,
+          "p95": 115.0919,
+          "p99": 119.5232,
+          "max": 134.306
+        },
+        "browser_frame_ms": {
+          "samples": 120,
+          "median": 94.54735,
+          "p95": 100.6263,
+          "p99": 110.9846,
+          "max": 112.4358
+        },
+        "post_update_ms": {
+          "samples": 600,
+          "median": 94.46175,
+          "p95": 120.92,
+          "p99": 122.822,
+          "max": 131.5239
+        },
+        "peak_backlog_ticks": 0,
+        "discarded_ns": 0,
+        "peak_working_bytes": 5144535040,
+        "sampled_private_bytes": 7421915136
+      }
+    }
+  },
+  "transfers": {
+    "1000": {
+      "before": {
+        "physical_units": 1002,
+        "active_divisions": 20,
+        "map_cells": 12180,
+        "map_fingerprint": "961b1a7722be6f4469061681bcd9ae05828a0e890039ec4b0fb3b84c7aab8f4a",
+        "initial_authority": "5e68d369e32a0ad2c970a9b830ebe68e69ddd172656c2a1ec67c3086dcefc234",
+        "final_authority": "09f12233ef41d05b326037b741d244d12dbdd064d2cb556b1006dbbc9361dced",
+        "measured_ticks": 280,
+        "repeats": 2,
+        "unmeasured_warmups": 1,
+        "exact_repeated_authority_and_work": true,
+        "outcome": {
+          "active_plans": 20,
+          "arrived_members": 200,
+          "completed_commands": 4,
+          "ending_movement_backlog": 0,
+          "membership_revision_delta": 4,
+          "oob_revision_delta": 0,
+          "pending_handoffs": 0,
+          "trace": [
+            [
+              40,
+              "18f702f09f22b4293423244fa77e678661864752681f1db8f35628fd9db602b8"
+            ],
+            [
+              80,
+              "90db84d288de9a4101a7bf6efc3b90738a2ea24c4b87b9c51d4c62b3fb54160d"
+            ],
+            [
+              120,
+              "a08d5d1b7dcaf3efede6d91c3675308e908d09ec966f89a552af555c04fedd6d"
+            ],
+            [
+              160,
+              "930c3d8c471ed52d4a82d2b09a14c5901a5ae9942e2725b532d9c0c6bf7d9113"
+            ],
+            [
+              200,
+              "a037fdfdd9f1cba0b3e54b347e9e13844cd73a4263604a9e29fa9ba0f73d81cf"
+            ],
+            [
+              240,
+              "6016bae4cd77502458dff82eca962435292751f4d6aad3b36305de8da244077a"
+            ],
+            [
+              280,
+              "09f12233ef41d05b326037b741d244d12dbdd064d2cb556b1006dbbc9361dced"
+            ]
+          ],
+          "transfer_digest": "ec3b50260209cad6a7c4a46f65d501d248af03e4b92ff547d52d092b1e36163a",
+          "transferred_roots": 40,
+          "work": {
+            "tick_hq_reservation_visits": 0,
+            "tick_route_nodes": 0,
+            "tick_route_searches": 0,
+            "tick_summary_units": 35000,
+            "transfer_frontline_reconciliations": 0,
+            "transfer_route_nodes": 0,
+            "transfer_route_searches": 0,
+            "transfer_summary_units": 3600
+          }
+        },
+        "time_ms": {
+          "preview": {
+            "samples": 8,
+            "median": 0.04325,
+            "p95": 0.0516,
+            "p99": 0.0516,
+            "max": 0.0516
+          },
+          "admission": {
+            "samples": 8,
+            "median": 5.12655,
+            "p95": 5.7564,
+            "p99": 5.7564,
+            "max": 5.7564
+          },
+          "tick": {
+            "samples": 560,
+            "median": 0.08285,
+            "p95": 0.4022,
+            "p99": 0.4559,
+            "max": 0.9036
+          }
+        },
+        "memory_bytes": {
+          "peak_working_set_bytes": 26177536,
+          "sampled_working_set_bytes": 26165248,
+          "sampled_private_bytes": 21004288
+        },
+        "memory_samples": 11
+      },
+      "after": {
+        "physical_units": 1002,
+        "active_divisions": 20,
+        "map_cells": 12180,
+        "map_fingerprint": "961b1a7722be6f4469061681bcd9ae05828a0e890039ec4b0fb3b84c7aab8f4a",
+        "initial_authority": "5e68d369e32a0ad2c970a9b830ebe68e69ddd172656c2a1ec67c3086dcefc234",
+        "final_authority": "09f12233ef41d05b326037b741d244d12dbdd064d2cb556b1006dbbc9361dced",
+        "measured_ticks": 280,
+        "repeats": 2,
+        "unmeasured_warmups": 1,
+        "exact_repeated_authority_and_work": true,
+        "outcome": {
+          "active_plans": 20,
+          "arrived_members": 200,
+          "completed_commands": 4,
+          "ending_movement_backlog": 0,
+          "membership_revision_delta": 4,
+          "oob_revision_delta": 0,
+          "pending_handoffs": 0,
+          "trace": [
+            [
+              40,
+              "18f702f09f22b4293423244fa77e678661864752681f1db8f35628fd9db602b8"
+            ],
+            [
+              80,
+              "90db84d288de9a4101a7bf6efc3b90738a2ea24c4b87b9c51d4c62b3fb54160d"
+            ],
+            [
+              120,
+              "a08d5d1b7dcaf3efede6d91c3675308e908d09ec966f89a552af555c04fedd6d"
+            ],
+            [
+              160,
+              "930c3d8c471ed52d4a82d2b09a14c5901a5ae9942e2725b532d9c0c6bf7d9113"
+            ],
+            [
+              200,
+              "a037fdfdd9f1cba0b3e54b347e9e13844cd73a4263604a9e29fa9ba0f73d81cf"
+            ],
+            [
+              240,
+              "6016bae4cd77502458dff82eca962435292751f4d6aad3b36305de8da244077a"
+            ],
+            [
+              280,
+              "09f12233ef41d05b326037b741d244d12dbdd064d2cb556b1006dbbc9361dced"
+            ]
+          ],
+          "transfer_digest": "ec3b50260209cad6a7c4a46f65d501d248af03e4b92ff547d52d092b1e36163a",
+          "transferred_roots": 40,
+          "work": {
+            "tick_hq_reservation_visits": 0,
+            "tick_route_nodes": 0,
+            "tick_route_searches": 0,
+            "tick_summary_units": 35000,
+            "transfer_frontline_reconciliations": 0,
+            "transfer_route_nodes": 0,
+            "transfer_route_searches": 0,
+            "transfer_summary_units": 3600
+          }
+        },
+        "time_ms": {
+          "preview": {
+            "samples": 8,
+            "median": 0.0405,
+            "p95": 0.0516,
+            "p99": 0.0516,
+            "max": 0.0516
+          },
+          "admission": {
+            "samples": 8,
+            "median": 4.5363,
+            "p95": 5.6431,
+            "p99": 5.6431,
+            "max": 5.6431
+          },
+          "tick": {
+            "samples": 560,
+            "median": 0.08075,
+            "p95": 0.3946,
+            "p99": 0.4387,
+            "max": 0.4615
+          }
+        },
+        "memory_bytes": {
+          "peak_working_set_bytes": 26439680,
+          "sampled_working_set_bytes": 25821184,
+          "sampled_private_bytes": 20561920
+        },
+        "memory_samples": 9
+      },
+      "exact_cross_build_authority": true,
+      "exact_cross_build_work": true,
+      "changed_outcome_fields": []
+    },
+    "5000": {
+      "before": {
+        "physical_units": 5002,
+        "active_divisions": 100,
+        "map_cells": 60900,
+        "map_fingerprint": "30a13167e4dc35965e2a5930a05c62c273c0c9c561ba911f1f2b563cc0b74e20",
+        "initial_authority": "512f9714effb368536f26b21a6daf68e337d96ba82b39392de8c4b7363684f75",
+        "final_authority": "6b62323b6ae902ad43e1ab2f2706bd8e23b8a1330648c67a9e10ca8f0b8d3bcc",
+        "measured_ticks": 280,
+        "repeats": 2,
+        "unmeasured_warmups": 1,
+        "exact_repeated_authority_and_work": true,
+        "outcome": {
+          "active_plans": 100,
+          "arrived_members": 1000,
+          "completed_commands": 8,
+          "ending_movement_backlog": 0,
+          "membership_revision_delta": 8,
+          "oob_revision_delta": 0,
+          "pending_handoffs": 0,
+          "trace": [
+            [
+              40,
+              "f30c99bb168895cf3de87e459211f805db9d6cc387b79dcc180bbcff04ddcd2a"
+            ],
+            [
+              80,
+              "f1daa70c35c5294d34562b897aa3c13a0bce816657ef56af150f9ffc8e12744b"
+            ],
+            [
+              120,
+              "f77f1292194c127101d3eadd20a82be64d1e9daff796e78cf971cf7e65f1e66d"
+            ],
+            [
+              160,
+              "9815de89182f3f8458cf48da9f916e7fd34832768f0a6aa8d7bb585392168eec"
+            ],
+            [
+              200,
+              "c0eecf26891034a654b69b46c4ed2cec193e5a0a9ef543385095b79bed2cfc1f"
+            ],
+            [
+              240,
+              "f5a207e8f8be6d7c23e2f36c710ac455de80aafd3740a75ca9d10459c26b826c"
+            ],
+            [
+              280,
+              "6b62323b6ae902ad43e1ab2f2706bd8e23b8a1330648c67a9e10ca8f0b8d3bcc"
+            ]
+          ],
+          "transfer_digest": "c276d851458cc4535f17092f0698143c7ab87b02522725f492993b03f2cc40b2",
+          "transferred_roots": 200,
+          "work": {
+            "tick_hq_reservation_visits": 0,
+            "tick_route_nodes": 0,
+            "tick_route_searches": 0,
+            "tick_summary_units": 175000,
+            "transfer_frontline_reconciliations": 0,
+            "transfer_route_nodes": 0,
+            "transfer_route_searches": 0,
+            "transfer_summary_units": 36000
+          }
+        },
+        "time_ms": {
+          "preview": {
+            "samples": 16,
+            "median": 0.1708,
+            "p95": 0.3075,
+            "p99": 0.3075,
+            "max": 0.3075
+          },
+          "admission": {
+            "samples": 16,
+            "median": 40.0802,
+            "p95": 46.3495,
+            "p99": 46.3495,
+            "max": 46.3495
+          },
+          "tick": {
+            "samples": 560,
+            "median": 0.52485,
+            "p95": 2.3559,
+            "p99": 2.6224,
+            "max": 3.5992
+          }
+        },
+        "memory_bytes": {
+          "peak_working_set_bytes": 95035392,
+          "sampled_working_set_bytes": 94941184,
+          "sampled_private_bytes": 92778496
+        },
+        "memory_samples": 111
+      },
+      "after": {
+        "physical_units": 5002,
+        "active_divisions": 100,
+        "map_cells": 60900,
+        "map_fingerprint": "30a13167e4dc35965e2a5930a05c62c273c0c9c561ba911f1f2b563cc0b74e20",
+        "initial_authority": "512f9714effb368536f26b21a6daf68e337d96ba82b39392de8c4b7363684f75",
+        "final_authority": "6b62323b6ae902ad43e1ab2f2706bd8e23b8a1330648c67a9e10ca8f0b8d3bcc",
+        "measured_ticks": 280,
+        "repeats": 2,
+        "unmeasured_warmups": 1,
+        "exact_repeated_authority_and_work": true,
+        "outcome": {
+          "active_plans": 100,
+          "arrived_members": 1000,
+          "completed_commands": 8,
+          "ending_movement_backlog": 0,
+          "membership_revision_delta": 8,
+          "oob_revision_delta": 0,
+          "pending_handoffs": 0,
+          "trace": [
+            [
+              40,
+              "f30c99bb168895cf3de87e459211f805db9d6cc387b79dcc180bbcff04ddcd2a"
+            ],
+            [
+              80,
+              "f1daa70c35c5294d34562b897aa3c13a0bce816657ef56af150f9ffc8e12744b"
+            ],
+            [
+              120,
+              "f77f1292194c127101d3eadd20a82be64d1e9daff796e78cf971cf7e65f1e66d"
+            ],
+            [
+              160,
+              "9815de89182f3f8458cf48da9f916e7fd34832768f0a6aa8d7bb585392168eec"
+            ],
+            [
+              200,
+              "c0eecf26891034a654b69b46c4ed2cec193e5a0a9ef543385095b79bed2cfc1f"
+            ],
+            [
+              240,
+              "f5a207e8f8be6d7c23e2f36c710ac455de80aafd3740a75ca9d10459c26b826c"
+            ],
+            [
+              280,
+              "6b62323b6ae902ad43e1ab2f2706bd8e23b8a1330648c67a9e10ca8f0b8d3bcc"
+            ]
+          ],
+          "transfer_digest": "c276d851458cc4535f17092f0698143c7ab87b02522725f492993b03f2cc40b2",
+          "transferred_roots": 200,
+          "work": {
+            "tick_hq_reservation_visits": 0,
+            "tick_route_nodes": 0,
+            "tick_route_searches": 0,
+            "tick_summary_units": 175000,
+            "transfer_frontline_reconciliations": 0,
+            "transfer_route_nodes": 0,
+            "transfer_route_searches": 0,
+            "transfer_summary_units": 36000
+          }
+        },
+        "time_ms": {
+          "preview": {
+            "samples": 16,
+            "median": 0.1663,
+            "p95": 0.2941,
+            "p99": 0.2941,
+            "max": 0.2941
+          },
+          "admission": {
+            "samples": 16,
+            "median": 39.837,
+            "p95": 43.0258,
+            "p99": 43.0258,
+            "max": 43.0258
+          },
+          "tick": {
+            "samples": 560,
+            "median": 0.52505,
+            "p95": 2.3174,
+            "p99": 2.6984,
+            "max": 2.9892
+          }
+        },
+        "memory_bytes": {
+          "peak_working_set_bytes": 94625792,
+          "sampled_working_set_bytes": 94400512,
+          "sampled_private_bytes": 91684864
+        },
+        "memory_samples": 104
+      },
+      "exact_cross_build_authority": true,
+      "exact_cross_build_work": true,
+      "changed_outcome_fields": []
+    },
+    "10000": {
+      "before": {
+        "physical_units": 10002,
+        "active_divisions": 200,
+        "map_cells": 121800,
+        "map_fingerprint": "c384186ddc8aa0e98b715088094d4e9df46fe055561dafb37844d070b382e14b",
+        "initial_authority": "7150b789687adec0e6c945d32a77d92e384728a88df82ad782e81c57dc6b407c",
+        "final_authority": "fa2066a9173a068b395781625695ea5d6e79fd7434322803d684c5c136198448",
+        "measured_ticks": 280,
+        "repeats": 2,
+        "unmeasured_warmups": 1,
+        "exact_repeated_authority_and_work": true,
+        "outcome": {
+          "active_plans": 200,
+          "arrived_members": 2000,
+          "completed_commands": 16,
+          "ending_movement_backlog": 0,
+          "membership_revision_delta": 16,
+          "oob_revision_delta": 0,
+          "pending_handoffs": 0,
+          "trace": [
+            [
+              40,
+              "2b7a69c74252c43967374f915e6f93633a087732f259f1cb15d7faa38f7462ff"
+            ],
+            [
+              80,
+              "e4281365955a965bd0f4cc71a95e1d4b1b6d7b2578be46ff3f1683ad7be61f8b"
+            ],
+            [
+              120,
+              "50137ab1a59f0200d5ace90be2a6fdfb94b009bca216b95b4f5ef29f5bb55c2c"
+            ],
+            [
+              160,
+              "dcd1425b2a4f88b59aff64a8c91af17f15924b0706bc82e9ac7a68a8f88f05e4"
+            ],
+            [
+              200,
+              "0fb3aae8a429ba47e0898010c6e02a9386721523cd662bfc33df2a284e77fe5b"
+            ],
+            [
+              240,
+              "a08281c0f7e28ae1fccc7afb022673915540f7ad62b8f82989ccd3d29c097470"
+            ],
+            [
+              280,
+              "fa2066a9173a068b395781625695ea5d6e79fd7434322803d684c5c136198448"
+            ]
+          ],
+          "transfer_digest": "f6dfc1a0879491928c8e040f60be5393f802b7d7da94f236e8a25dc688bd5854",
+          "transferred_roots": 400,
+          "work": {
+            "tick_hq_reservation_visits": 0,
+            "tick_route_nodes": 0,
+            "tick_route_searches": 0,
+            "tick_summary_units": 350000,
+            "transfer_frontline_reconciliations": 0,
+            "transfer_route_nodes": 0,
+            "transfer_route_searches": 0,
+            "transfer_summary_units": 144000
+          }
+        },
+        "time_ms": {
+          "preview": {
+            "samples": 32,
+            "median": 0.24615,
+            "p95": 0.2969,
+            "p99": 0.3919,
+            "max": 0.3919
+          },
+          "admission": {
+            "samples": 32,
+            "median": 95.4408,
+            "p95": 110.1675,
+            "p99": 118.9895,
+            "max": 118.9895
+          },
+          "tick": {
+            "samples": 560,
+            "median": 1.11645,
+            "p95": 5.0983,
+            "p99": 5.4603,
+            "max": 6.7439
+          }
+        },
+        "memory_bytes": {
+          "peak_working_set_bytes": 189800448,
+          "sampled_working_set_bytes": 189767680,
+          "sampled_private_bytes": 188669952
+        },
+        "memory_samples": 388
+      },
+      "after": {
+        "physical_units": 10002,
+        "active_divisions": 200,
+        "map_cells": 121800,
+        "map_fingerprint": "c384186ddc8aa0e98b715088094d4e9df46fe055561dafb37844d070b382e14b",
+        "initial_authority": "7150b789687adec0e6c945d32a77d92e384728a88df82ad782e81c57dc6b407c",
+        "final_authority": "fa2066a9173a068b395781625695ea5d6e79fd7434322803d684c5c136198448",
+        "measured_ticks": 280,
+        "repeats": 2,
+        "unmeasured_warmups": 1,
+        "exact_repeated_authority_and_work": true,
+        "outcome": {
+          "active_plans": 200,
+          "arrived_members": 2000,
+          "completed_commands": 16,
+          "ending_movement_backlog": 0,
+          "membership_revision_delta": 16,
+          "oob_revision_delta": 0,
+          "pending_handoffs": 0,
+          "trace": [
+            [
+              40,
+              "2b7a69c74252c43967374f915e6f93633a087732f259f1cb15d7faa38f7462ff"
+            ],
+            [
+              80,
+              "e4281365955a965bd0f4cc71a95e1d4b1b6d7b2578be46ff3f1683ad7be61f8b"
+            ],
+            [
+              120,
+              "50137ab1a59f0200d5ace90be2a6fdfb94b009bca216b95b4f5ef29f5bb55c2c"
+            ],
+            [
+              160,
+              "dcd1425b2a4f88b59aff64a8c91af17f15924b0706bc82e9ac7a68a8f88f05e4"
+            ],
+            [
+              200,
+              "0fb3aae8a429ba47e0898010c6e02a9386721523cd662bfc33df2a284e77fe5b"
+            ],
+            [
+              240,
+              "a08281c0f7e28ae1fccc7afb022673915540f7ad62b8f82989ccd3d29c097470"
+            ],
+            [
+              280,
+              "fa2066a9173a068b395781625695ea5d6e79fd7434322803d684c5c136198448"
+            ]
+          ],
+          "transfer_digest": "f6dfc1a0879491928c8e040f60be5393f802b7d7da94f236e8a25dc688bd5854",
+          "transferred_roots": 400,
+          "work": {
+            "tick_hq_reservation_visits": 0,
+            "tick_route_nodes": 0,
+            "tick_route_searches": 0,
+            "tick_summary_units": 350000,
+            "transfer_frontline_reconciliations": 0,
+            "transfer_route_nodes": 0,
+            "transfer_route_searches": 0,
+            "transfer_summary_units": 144000
+          }
+        },
+        "time_ms": {
+          "preview": {
+            "samples": 32,
+            "median": 0.2594,
+            "p95": 0.3016,
+            "p99": 0.3025,
+            "max": 0.3025
+          },
+          "admission": {
+            "samples": 32,
+            "median": 97.95645,
+            "p95": 109.4214,
+            "p99": 110.3089,
+            "max": 110.3089
+          },
+          "tick": {
+            "samples": 560,
+            "median": 1.095,
+            "p95": 5.2305,
+            "p99": 6.102,
+            "max": 7.814
+          }
+        },
+        "memory_bytes": {
+          "peak_working_set_bytes": 189607936,
+          "sampled_working_set_bytes": 189575168,
+          "sampled_private_bytes": 188387328
+        },
+        "memory_samples": 411
+      },
+      "exact_cross_build_authority": true,
+      "exact_cross_build_work": true,
+      "changed_outcome_fields": []
+    },
+    "20000": {
+      "before": {
+        "physical_units": 20002,
+        "active_divisions": 200,
+        "map_cells": 166800,
+        "map_fingerprint": "bc4ad1b5e7f690f61033710a0d00f88f5d31b64c74c4a74c95fbfbd89213a280",
+        "initial_authority": "1db7a512ce7106828280498bbdfa3b602b3cdd2a4c109fef1aed0ba960c0ab7e",
+        "final_authority": "f903b6d19c487f4053499413c49beb076fd4d7f5fd6506d19338bff13225a84e",
+        "measured_ticks": 280,
+        "repeats": 2,
+        "unmeasured_warmups": 1,
+        "exact_repeated_authority_and_work": true,
+        "outcome": {
+          "active_plans": 200,
+          "arrived_members": 2000,
+          "completed_commands": 16,
+          "ending_movement_backlog": 0,
+          "membership_revision_delta": 16,
+          "oob_revision_delta": 0,
+          "pending_handoffs": 0,
+          "trace": [
+            [
+              40,
+              "4dbcc1ffda572fdfb3743126394043fd745643396ee7b9652e3adaac05fcbfa2"
+            ],
+            [
+              80,
+              "af7cc40fd2831b14c12927b729d955d8bae2fe84e29944ea943810b7b3c245e7"
+            ],
+            [
+              120,
+              "4fa0938ee53fc85a2f3adcdce7d871f003f913d399a03193c7d814355ba51af6"
+            ],
+            [
+              160,
+              "a3dbf8fdb2c1510e04be547e8451b46eabda210d118548e533f5344db1fd2cb0"
+            ],
+            [
+              200,
+              "2abab106f403791361775cf106b80d4527991ef02268c1d8e7b58460d42826cd"
+            ],
+            [
+              240,
+              "7c4d4f8575ed5b02836bf0f53c6713210262e856e15c47767949e4eb76dea572"
+            ],
+            [
+              280,
+              "f903b6d19c487f4053499413c49beb076fd4d7f5fd6506d19338bff13225a84e"
+            ]
+          ],
+          "transfer_digest": "b8e2ee0953bd9426191d02fc5427b3cd453f8642f705918db098e2d437184896",
+          "transferred_roots": 400,
+          "work": {
+            "tick_hq_reservation_visits": 0,
+            "tick_route_nodes": 0,
+            "tick_route_searches": 0,
+            "tick_summary_units": 350000,
+            "transfer_frontline_reconciliations": 0,
+            "transfer_route_nodes": 0,
+            "transfer_route_searches": 0,
+            "transfer_summary_units": 288000
+          }
+        },
+        "time_ms": {
+          "preview": {
+            "samples": 32,
+            "median": 0.2666,
+            "p95": 0.3025,
+            "p99": 0.3114,
+            "max": 0.3114
+          },
+          "admission": {
+            "samples": 32,
+            "median": 200.8156,
+            "p95": 219.4228,
+            "p99": 220.5527,
+            "max": 220.5527
+          },
+          "tick": {
+            "samples": 560,
+            "median": 1.12585,
+            "p95": 5.1693,
+            "p99": 5.8583,
+            "max": 6.6276
+          }
+        },
+        "memory_bytes": {
+          "peak_working_set_bytes": 325439488,
+          "sampled_working_set_bytes": 325382144,
+          "sampled_private_bytes": 329371648
+        },
+        "memory_samples": 771
+      },
+      "after": {
+        "physical_units": 20002,
+        "active_divisions": 200,
+        "map_cells": 166800,
+        "map_fingerprint": "bc4ad1b5e7f690f61033710a0d00f88f5d31b64c74c4a74c95fbfbd89213a280",
+        "initial_authority": "1db7a512ce7106828280498bbdfa3b602b3cdd2a4c109fef1aed0ba960c0ab7e",
+        "final_authority": "f903b6d19c487f4053499413c49beb076fd4d7f5fd6506d19338bff13225a84e",
+        "measured_ticks": 280,
+        "repeats": 2,
+        "unmeasured_warmups": 1,
+        "exact_repeated_authority_and_work": true,
+        "outcome": {
+          "active_plans": 200,
+          "arrived_members": 2000,
+          "completed_commands": 16,
+          "ending_movement_backlog": 0,
+          "membership_revision_delta": 16,
+          "oob_revision_delta": 0,
+          "pending_handoffs": 0,
+          "trace": [
+            [
+              40,
+              "4dbcc1ffda572fdfb3743126394043fd745643396ee7b9652e3adaac05fcbfa2"
+            ],
+            [
+              80,
+              "af7cc40fd2831b14c12927b729d955d8bae2fe84e29944ea943810b7b3c245e7"
+            ],
+            [
+              120,
+              "4fa0938ee53fc85a2f3adcdce7d871f003f913d399a03193c7d814355ba51af6"
+            ],
+            [
+              160,
+              "a3dbf8fdb2c1510e04be547e8451b46eabda210d118548e533f5344db1fd2cb0"
+            ],
+            [
+              200,
+              "2abab106f403791361775cf106b80d4527991ef02268c1d8e7b58460d42826cd"
+            ],
+            [
+              240,
+              "7c4d4f8575ed5b02836bf0f53c6713210262e856e15c47767949e4eb76dea572"
+            ],
+            [
+              280,
+              "f903b6d19c487f4053499413c49beb076fd4d7f5fd6506d19338bff13225a84e"
+            ]
+          ],
+          "transfer_digest": "b8e2ee0953bd9426191d02fc5427b3cd453f8642f705918db098e2d437184896",
+          "transferred_roots": 400,
+          "work": {
+            "tick_hq_reservation_visits": 0,
+            "tick_route_nodes": 0,
+            "tick_route_searches": 0,
+            "tick_summary_units": 350000,
+            "transfer_frontline_reconciliations": 0,
+            "transfer_route_nodes": 0,
+            "transfer_route_searches": 0,
+            "transfer_summary_units": 288000
+          }
+        },
+        "time_ms": {
+          "preview": {
+            "samples": 32,
+            "median": 0.28255,
+            "p95": 0.324,
+            "p99": 0.3683,
+            "max": 0.3683
+          },
+          "admission": {
+            "samples": 32,
+            "median": 202.41725,
+            "p95": 226.0672,
+            "p99": 228.4652,
+            "max": 228.4652
+          },
+          "tick": {
+            "samples": 560,
+            "median": 1.09265,
+            "p95": 5.1245,
+            "p99": 6.2173,
+            "max": 7.8132
+          }
+        },
+        "memory_bytes": {
+          "peak_working_set_bytes": 324947968,
+          "sampled_working_set_bytes": 324898816,
+          "sampled_private_bytes": 328663040
+        },
+        "memory_samples": 761
+      },
+      "exact_cross_build_authority": true,
+      "exact_cross_build_work": true,
+      "changed_outcome_fields": []
+    }
+  },
+  "point_sweep": {
+    "matched_cases": 96,
+    "before": {
+      "dispositions": {
+        "Secured": 60,
+        "Waiting": 22,
+        "Capturing": 2,
+        "PreviewRejected": 12
+      },
+      "wait_reasons": {
+        "FailedContact": 3,
+        "DonorWouldOpenGap": 17,
+        "InsufficientAttackStrength": 1,
+        "OutsideLocalScope": 1
+      },
+      "rejection_reasons": {
+        "Choose an objective within four hexes of friendly contact. Stage the formation first.": 12
+      },
+      "secured_ticks": {
+        "samples": 60,
+        "median": 103.0,
+        "p95": 206.0,
+        "p99": 362.0,
+        "max": 362.0
+      },
+      "physical_target_occupations": 60,
+      "physically_moved_members": 436,
+      "with_contact": 23,
+      "with_target_contact": 10,
+      "hq_safe_cases": 96,
+      "decision_reason_case_counts": {
+        "ObjectiveSatisfied": 60,
+        "FrontageSafety": 24,
+        "FailedContact": 3,
+        "OperationalReserve": 5,
+        "Favourable": 2,
+        "InsufficientEstimatedStrength": 1,
+        "ExposedAdvance": 2,
+        "FrontageHold": 3,
+        "OutsideLocalResponsibility": 1
+      }
+    },
+    "after": {
+      "dispositions": {
+        "Secured": 60,
+        "Waiting": 22,
+        "Capturing": 2,
+        "PreviewRejected": 12
+      },
+      "wait_reasons": {
+        "FailedContact": 3,
+        "DonorWouldOpenGap": 17,
+        "InsufficientAttackStrength": 1,
+        "OutsideLocalScope": 1
+      },
+      "rejection_reasons": {
+        "Choose an objective within four hexes of friendly contact. Stage the formation first.": 12
+      },
+      "secured_ticks": {
+        "samples": 60,
+        "median": 103.0,
+        "p95": 206.0,
+        "p99": 362.0,
+        "max": 362.0
+      },
+      "physical_target_occupations": 60,
+      "physically_moved_members": 436,
+      "with_contact": 23,
+      "with_target_contact": 10,
+      "hq_safe_cases": 96,
+      "decision_reason_case_counts": {
+        "ObjectiveSatisfied": 60,
+        "FrontageSafety": 24,
+        "FailedContact": 3,
+        "OperationalReserve": 5,
+        "Favourable": 2,
+        "InsufficientEstimatedStrength": 1,
+        "ExposedAdvance": 2,
+        "FrontageHold": 3,
+        "OutsideLocalResponsibility": 1
+      }
+    },
+    "by_side": {
+      "SideA": {
+        "before": {
+          "dispositions": {
+            "Secured": 32,
+            "Waiting": 14,
+            "Capturing": 2
+          },
+          "wait_reasons": {
+            "FailedContact": 3,
+            "DonorWouldOpenGap": 10,
+            "InsufficientAttackStrength": 1
+          },
+          "rejection_reasons": {},
+          "secured_ticks": {
+            "samples": 32,
+            "median": 117.0,
+            "p95": 306.0,
+            "p99": 362.0,
+            "max": 362.0
+          },
+          "physical_target_occupations": 32,
+          "physically_moved_members": 249,
+          "with_contact": 13,
+          "with_target_contact": 6,
+          "hq_safe_cases": 48,
+          "decision_reason_case_counts": {
+            "ObjectiveSatisfied": 32,
+            "FrontageSafety": 16,
+            "FailedContact": 3,
+            "OperationalReserve": 5,
+            "Favourable": 2,
+            "InsufficientEstimatedStrength": 1,
+            "ExposedAdvance": 1
+          }
+        },
+        "after": {
+          "dispositions": {
+            "Secured": 32,
+            "Waiting": 14,
+            "Capturing": 2
+          },
+          "wait_reasons": {
+            "FailedContact": 3,
+            "DonorWouldOpenGap": 10,
+            "InsufficientAttackStrength": 1
+          },
+          "rejection_reasons": {},
+          "secured_ticks": {
+            "samples": 32,
+            "median": 117.0,
+            "p95": 306.0,
+            "p99": 362.0,
+            "max": 362.0
+          },
+          "physical_target_occupations": 32,
+          "physically_moved_members": 249,
+          "with_contact": 13,
+          "with_target_contact": 6,
+          "hq_safe_cases": 48,
+          "decision_reason_case_counts": {
+            "ObjectiveSatisfied": 32,
+            "FrontageSafety": 16,
+            "FailedContact": 3,
+            "OperationalReserve": 5,
+            "Favourable": 2,
+            "InsufficientEstimatedStrength": 1,
+            "ExposedAdvance": 1
+          }
+        }
+      },
+      "SideB": {
+        "before": {
+          "dispositions": {
+            "Secured": 28,
+            "Waiting": 8,
+            "PreviewRejected": 12
+          },
+          "wait_reasons": {
+            "DonorWouldOpenGap": 7,
+            "OutsideLocalScope": 1
+          },
+          "rejection_reasons": {
+            "Choose an objective within four hexes of friendly contact. Stage the formation first.": 12
+          },
+          "secured_ticks": {
+            "samples": 28,
+            "median": 95.0,
+            "p95": 206.0,
+            "p99": 307.0,
+            "max": 307.0
+          },
+          "physical_target_occupations": 28,
+          "physically_moved_members": 187,
+          "with_contact": 10,
+          "with_target_contact": 4,
+          "hq_safe_cases": 48,
+          "decision_reason_case_counts": {
+            "ObjectiveSatisfied": 28,
+            "FrontageSafety": 8,
+            "FrontageHold": 3,
+            "OutsideLocalResponsibility": 1,
+            "ExposedAdvance": 1
+          }
+        },
+        "after": {
+          "dispositions": {
+            "Secured": 28,
+            "Waiting": 8,
+            "PreviewRejected": 12
+          },
+          "wait_reasons": {
+            "DonorWouldOpenGap": 7,
+            "OutsideLocalScope": 1
+          },
+          "rejection_reasons": {
+            "Choose an objective within four hexes of friendly contact. Stage the formation first.": 12
+          },
+          "secured_ticks": {
+            "samples": 28,
+            "median": 95.0,
+            "p95": 206.0,
+            "p99": 307.0,
+            "max": 307.0
+          },
+          "physical_target_occupations": 28,
+          "physically_moved_members": 187,
+          "with_contact": 10,
+          "with_target_contact": 4,
+          "hq_safe_cases": 48,
+          "decision_reason_case_counts": {
+            "ObjectiveSatisfied": 28,
+            "FrontageSafety": 8,
+            "FrontageHold": 3,
+            "OutsideLocalResponsibility": 1,
+            "ExposedAdvance": 1
+          }
+        }
+      }
+    },
+    "newly_secured": [],
+    "formerly_secured": [],
+    "newly_admitted": [],
+    "newly_rejected": [],
+    "hq_safety_regressions": [],
+    "safety_nonregression": true,
+    "secured_claims_physically_supported": true,
+    "exact_final_authority_cases": 12,
+    "identical_contact_and_disposition": 96,
+    "matching_cases_by_field": {
+      "admitted": 96,
+      "moved_members": 96,
+      "occupying_ids": 96,
+      "first_target_contact": 96,
+      "ticks": 96,
+      "disposition": 96,
+      "reason": 96,
+      "control": 96,
+      "hq_safe_all_ticks": 96
+    }
+  }
+}

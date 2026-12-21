@@ -1,5 +1,42 @@
 # Architecture
 
+## Tactical Formation AI V1.2
+
+The [player guide](tactical-formation-ai-v12.md) describes the Free Play
+controls. A whole-command hostile click goes through formation advance
+preview. For a delegated local task the selected command, author of the
+line and executing formation can be three different identities. Follow the
+actual child line back to its source. Require a resolved, single open
+primary and the selected branch's committed sector. A nearer sector in the
+Corps or Army excludes the target. A parent review is a fresh proposal for
+the displayed command. It needs its own approval.
+
+The existing country command revalidates the preview before committing it.
+The Army owns the point objective, its Corps owns execution and the admitted
+snapshot is restricted to eligible selected members. Standalone commands
+can own both. Neither selection nor a sector grants a second plan on a busy
+source. A scope retains the execution line, selected branch, sector and
+positions. Compare topology, responsibility, line, participation, membership
+and roster revisions before recomputing the partition. Lost authority
+prevents further execution. Physical protection of the executing parent's
+front still takes priority over an offensive step.
+
+V1.2 resolves Auto at admission. A short directed terrain search retains
+cost by cell and steps remaining within the four-hex objective radius.
+Related approaches share local friendly cells. Each participant keeps its
+own permitted hostile lane and terminal. Reserve allocation, ordinary
+attacks and breach widening respect the retained lanes. The existing
+offensive planner, coverage checks, local estimator, failed-contact latches,
+movement reservations, recovery and topology publication remain responsible
+for execution. A colour change cannot satisfy a terminal without a physical
+eligible holder. An emptied shoulder stays required and reports
+`NoEligibleSnapshotHolder`. See [save compatibility](save-load-v1.md).
+
+Ctrl-right uses the original handoff or temporary group command. The
+client resolves an exact destination, preserves UI button capture through
+release, and clears no simulation ownership during preview. Effective
+command can change while administrative ancestry stays intact.
+
 ## Tactical Formation AI V1.1
 
 The [Free Play guide](tactical-formation-ai-v11.md) covers the controls.

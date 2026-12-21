@@ -1,0 +1,325 @@
+--- a/crates/ech_app/src/relocation_probe/stability.rs
++++ b/crates/ech_app/src/relocation_probe/stability.rs
+@@ -14,5 +14,5 @@
+ const SECOND_ASSEMBLY: Cell = Cell::new(-5, 1);
+
+-#[derive(Clone, Copy, Debug)]
++#[derive(Clone, Copy, Debug, PartialEq)]
+ enum Step {
+     Hq(FormationId, bool),
+@@ -41,4 +41,8 @@
+     HostileObjective,
+     DepthTarget(Cell),
++    PiacenzaStroke,
++    WaitPiacenza,
++    PiacenzaTarget,
++    CheckPiacenzaRefusal,
+     VerifyCapture(FormationId),
+     InspectDivision,
+@@ -110,4 +114,5 @@
+     intervention: Option<(UnitId, Cell)>,
+     saved: Option<GameState>,
++    advance_revision: u64,
+ }
+
+@@ -255,4 +260,49 @@
+             Snapshot("division-contact"),
+         ]),
++        "v12-piacenza-baseline" => {
++            use crate::hierarchy_input::HierarchyAction::{CreateCorps, FormArmy};
++            steps.extend([
++                OpenTray,
++                Tray(FIRST, false),
++                Tray(SECOND, true),
++                Create(CreateCorps),
++                Button("Confirm"),
++                CloseReports,
++                OpenTray,
++                Tray(FormationId::new(112), false),
++                Tray(FormationId::new(115), true),
++                Tray(THIRD, true),
++                Create(CreateCorps),
++                Button("Confirm"),
++                CloseReports,
++                OpenTray,
++                TrayCorps(0, false),
++                Create(FormArmy),
++                Button("Confirm"),
++                CheckFirstArmy,
++                CloseReports,
++                OpenTray,
++                TrayCorps(1, false),
++                CloseReports,
++                AssignArmy,
++                CheckArmyAssignment,
++                CloseAssignment,
++                Root(FormationKind::Army),
++                CloseReports,
++                Draw,
++                PiacenzaStroke,
++                Snapshot("01-army-front-preview"),
++                Commit,
++                Speed,
++                Pause,
++                WaitPiacenza,
++                PauseContact,
++                Oob(THIRD, false),
++                Snapshot("02-division-selected"),
++                PiacenzaTarget,
++                CheckPiacenzaRefusal,
++                Snapshot("03-refusal"),
++            ]);
++        }
+         "tactical-flow-a" | "tactical-flow-b" => {
+             use crate::hierarchy_input::HierarchyAction::{CreateCorps, FormArmy};
+@@ -556,4 +606,5 @@
+         intervention: None,
+         saved: None,
++        advance_revision: 0,
+     })
+     .insert_resource(bevy::winit::WinitSettings::continuous())
+@@ -655,4 +706,16 @@
+         world.resource_mut::<Run>().before = Some(before);
+     }
++    if matches!(step, Step::PiacenzaTarget) {
++        let before = state(world).clone();
++        let target = piacenza_target(&before);
++        let tick = before.clock().elapsed();
++        let revision = world
++            .resource::<crate::simulation::CommandOutcome>()
++            .advance_revision;
++        let mut run = world.resource_mut::<Run>();
++        run.objective = Some((target, tick));
++        run.before = Some(before);
++        run.advance_revision = revision;
++    }
+     if matches!(step, Step::HostileObjective | Step::DepthTarget(_)) {
+         let faction = world
+@@ -688,5 +751,5 @@
+             .position(),
+         Step::Move(c) => c,
+-        Step::HostileObjective | Step::DepthTarget(_) => {
++        Step::HostileObjective | Step::DepthTarget(_) | Step::PiacenzaTarget => {
+             world.resource::<Run>().objective.unwrap().0
+         }
+@@ -696,5 +759,21 @@
+             .position(),
+         Step::OverrideMove => world.resource::<Run>().intervention.unwrap().1,
+-        Step::Draw => Cell::new(0, 0),
++        Step::Draw => {
++            if world
++                .resource::<Run>()
++                .steps
++                .contains(&Step::PiacenzaStroke)
++            {
++                for mut projection in world
++                    .query_filtered::<&mut Projection, With<Camera3d>>()
++                    .iter_mut(world)
++                {
++                    if let Projection::Orthographic(ref mut ortho) = *projection {
++                        ortho.scale = 0.90;
++                    }
++                }
++            }
++            Cell::new(0, 0)
++        }
+         _ => return,
+     };
+@@ -794,5 +873,5 @@
+                 .expect("visible physical Battalion for override");
+         }
+-        Step::HostileObjective | Step::DepthTarget(_) => {
++        Step::HostileObjective | Step::DepthTarget(_) | Step::PiacenzaTarget => {
+             let target = world.resource::<Run>().objective.unwrap().0;
+             return map_point(world, target).unwrap();
+@@ -871,5 +950,5 @@
+     let release = if matches!(step, Step::SameFrame) {
+         press
+-    } else if matches!(step, Step::Stroke) {
++    } else if matches!(step, Step::Stroke | Step::PiacenzaStroke) {
+         phase == 16
+     } else {
+@@ -949,7 +1028,12 @@
+             boundary(world, 3, 0) + Vec2::new(4., -2.)
+         }),
+-        Step::Stroke if (8..=16).contains(&phase) => {
++        Step::Stroke | Step::PiacenzaStroke if (8..=16).contains(&phase) => {
+             if press {
+-                let ends = (boundary(world, -4, -1), boundary(world, 3, 0));
++                let (first, last) = if step == Step::PiacenzaStroke {
++                    (-6, 5)
++                } else {
++                    (-4, 3)
++                };
++                let ends = (boundary(world, first, -1), boundary(world, last, 0));
+                 world.resource_mut::<Run>().stroke = Some(ends);
+             }
+@@ -974,4 +1058,5 @@
+         | Step::HostileObjective
+         | Step::DepthTarget(_)
++        | Step::PiacenzaTarget
+         | Step::SelectOverride
+         | Step::MoveTool
+@@ -1037,4 +1122,5 @@
+                 | Step::HostileObjective
+                 | Step::DepthTarget(_)
++                | Step::PiacenzaTarget
+                 | Step::OverrideMove
+         ) {
+@@ -1052,4 +1138,63 @@
+         }
+     }
++}
++
++fn piacenza_target(game: &GameState) -> Cell {
++    let members = game.effective_operational_manoeuvre_battalion_ids(THIRD);
++    assert_eq!(members.len(), 9);
++    let corps = game
++        .oob()
++        .effective_parent(THIRD, game.clock().elapsed())
++        .unwrap();
++    let army = game
++        .oob()
++        .effective_parent(corps.id(), game.clock().elapsed())
++        .unwrap();
++    assert_eq!(corps.kind(), FormationKind::ArmyCorps);
++    assert_eq!(army.kind(), FormationKind::Army);
++    let master = game.front_line_order_for_formation(army.id()).unwrap();
++    let delegated = game.army_delegation(master.id()).unwrap();
++    let source = delegated.children[&corps.id()];
++    let effective = game.committed_effective_front_line_result(source).unwrap();
++    let partition = game
++        .front_line_subordinate_sector_partition_for_effective(source, effective)
++        .unwrap()
++        .unwrap();
++    let sector = partition
++        .sectors()
++        .iter()
++        .find(|sector| sector.direct_subordinate() == THIRD)
++        .unwrap();
++    let positions = partition.positions_for_sector(*sector).unwrap();
++    assert!(
++        !positions.is_empty(),
++        "F140 must actually own a delegated sector"
++    );
++    let target = effective
++        .edges()
++        .unwrap()
++        .iter()
++        .filter_map(|edge| {
++            let cell = edge.opposing();
++            (positions.contains(&edge.friendly())
++                && game.control_at(cell) == Some(TerritorialControl::Controlled(FactionId::SideB))
++                && game
++                    .map()
++                    .get(cell)
++                    .is_some_and(|tile| tile.is_traversable())
++                && game.occupants_at(cell).is_empty())
++            .then_some(cell)
++        })
++        .min_by_key(|cell| (cell.distance_to(Cell::new(1, 0)), *cell))
++        .expect("a vacant adjacent hostile point in F140's actual sector");
++    eprintln!(
++        "PIACENZA hierarchy F140 -> {} ({}) -> {} ({}) master={} delegated={source} sector={positions:?} target={target:?}",
++        corps.id(),
++        corps.technical_label(),
++        army.id(),
++        army.technical_label(),
++        master.id()
++    );
++    target
+ }
+
+@@ -1133,5 +1278,22 @@
+     let game = state(world);
+     let tick = game.clock().elapsed().value();
+-    if matches!(step, Step::Arrive) {
++    if step == Step::PiacenzaTarget && phase == 9 {
++        let target = run.objective.unwrap().0;
++        let hover = world.resource::<MapSelection>().hovered();
++        let tool = *world.resource::<crate::toolbar::ActiveMapTool>();
++        eprintln!(
++            "PIACENZA pointer={:?} projected={target:?} hovered={hover:?} tool={tool:?}",
++            run.point
++        );
++        assert_eq!(hover, Some(target), "production terrain pick");
++        assert_eq!(tool, crate::toolbar::ActiveMapTool::None);
++    }
++    if step == Step::WaitPiacenza {
++        if tick < 600 {
++            return;
++        }
++        let target = piacenza_target(game);
++        eprintln!("PIACENZA settled at t{tick}, target {target:?}");
++    } else if matches!(step, Step::Arrive) {
+         assert!(live_plans(game).next().is_some());
+         assert!(
+@@ -1300,5 +1462,11 @@
+                 .all(|&id| game.relocation_owner(id).is_none())
+         );
+-    } else if phase < if matches!(step, Step::Stroke) { 23 } else { 16 } {
++    } else if phase
++        < if matches!(step, Step::Stroke | Step::PiacenzaStroke) {
++            23
++        } else {
++            16
++        }
++    {
+         world.resource_mut::<Run>().phase += 1;
+         return;
+@@ -1353,4 +1521,55 @@
+             assert!(world.resource::<CommandQueue>().is_empty());
+         }
++        Step::PiacenzaStroke => {
++            let tool = world.resource::<crate::frontline::FrontLineToolState>();
++            assert_eq!(tool.probe_edges().len(), 24);
++            assert!(tool.proposal_ready());
++        }
++        Step::PiacenzaTarget => {
++            assert_eq!(selected, [THIRD]);
++            assert!(world.resource::<MapSelection>().units().is_empty());
++        }
++        Step::CheckPiacenzaRefusal => {
++            assert_eq!(selected, [THIRD]);
++            let outcome = world.resource::<crate::simulation::CommandOutcome>();
++            let ui = world.resource::<RelocationUi>();
++            let feedback = world.resource::<crate::selection::ContextualOrderFeedback>();
++            let target = run.objective.unwrap().0;
++            let before = run.before.as_ref().unwrap();
++            eprintln!(
++                "PIACENZA baseline target={target:?} selected={selected:?} receipt={:?} revision={} feedback={:?} contextual={:?} detail={:?}",
++                outcome.advance_receipt,
++                outcome.advance_revision,
++                ui.feedback,
++                feedback.message(),
++                feedback.receipt_detail()
++            );
++            assert_eq!(outcome.advance_revision, run.advance_revision);
++            assert!(!ui.drafting);
++            assert!(ui.feedback.contains("Already on duty"), "{}", ui.feedback);
++            assert!(world.resource::<CommandQueue>().is_empty());
++            assert!(
++                game == before,
++                "refused pointer changed authoritative state"
++            );
++            game.validate_combat_indexes().unwrap();
++            game.validate_movement_order_index().unwrap();
++            let digest = ech_sim::FrozenSimulation::capture(game)
++                .unwrap()
++                .canonical_digest()
++                .unwrap();
++            fs::write(
++                run.directory.join("piacenza-baseline.txt"),
++                format!(
++                    "tick={tick} selected={selected:?} target={target:?} tool=None
++receipt={:?} revision={}
++feedback={}
++digest={digest:?}
++",
++                    outcome.advance_receipt, outcome.advance_revision, ui.feedback
++                ),
++            )
++            .unwrap();
++        }
+         Step::Connected | Step::Fast | Step::SameFrame | Step::Undo => {
+             let tool = world.resource::<crate::frontline::FrontLineToolState>();

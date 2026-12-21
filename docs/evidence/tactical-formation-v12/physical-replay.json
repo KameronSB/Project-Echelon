@@ -1,0 +1,16 @@
+[
+  "SideA retained outcome at tick 755: Secured, holders {UnitId(1045)}, control Some(Controlled(SideA))",
+  "SideA fresh-process delegated replay matched 219d1d4d78e42d04095f4beb89a4fa26a49d33daddc7ecdb15314fa29ca743b3",
+  "SideB retained outcome at tick 751: Secured, holders {UnitId(2044)}, control Some(Controlled(SideB))",
+  "SideB fresh-process delegated replay matched c38794e721e3cb9af1e628a043bfef11f844c6e6e63a87b3740a2acd98cc08da",
+  "SideA Broad MicroHexCoord { q: 2, r: 5 } & MicroHexCoord { q: 1, r: 6 } physically held at t126, tip Some(125), shoulder Some(100), reserve 1, centre elements 5",
+  "SideA Concentrated MicroHexCoord { q: 2, r: 5 } & MicroHexCoord { q: 1, r: 6 } physically held at t126, tip Some(125), shoulder Some(98), reserve 1, centre elements 7",
+  "SideB Broad MicroHexCoord { q: -2, r: -5 } & MicroHexCoord { q: -1, r: -5 } physically held at t98, tip Some(97), shoulder Some(75), reserve 1, centre elements 4",
+  "SideB Concentrated MicroHexCoord { q: -2, r: -5 } & MicroHexCoord { q: -1, r: -5 } physically held at t96, tip Some(95), shoulder Some(81), reserve 1, centre elements 7",
+  "SideA retained policy 2, 25 authoritative checkpoints and physical target capture",
+  "SideB retained policy 2, 25 authoritative checkpoints and physical target capture",
+  "SideA retained policy 3, 25 authoritative checkpoints and physical target capture",
+  "SideB retained policy 3, 25 authoritative checkpoints and physical target capture",
+  "Receiving Corps 20050 HQ 2592 at MicroHexCoord { q: -7, r: -3 }, Handoff(Completed(1))",
+  "All 10 physical participants arrived by tick 133"
+]
