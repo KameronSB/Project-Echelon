@@ -820,12 +820,14 @@ fn shelf_right_click_keyboard_and_selected_card_drop_only_open_a_proposal() {
     #[derive(Clone, Copy)]
     enum Gesture {
         Right,
+        Context,
         Keyboard,
         Drop,
         Clipped,
     }
     for gesture in [
         Gesture::Right,
+        Gesture::Context,
         Gesture::Keyboard,
         Gesture::Drop,
         Gesture::Clipped,
@@ -851,11 +853,22 @@ fn shelf_right_click_keyboard_and_selected_card_drop_only_open_a_proposal() {
             1.25
         };
         world.resource_mut::<bevy::ui::UiScale>().0 = scale;
-        world.resource_mut::<FormationSelection>().select(division);
+        let selected = if matches!(gesture, Gesture::Context) {
+            army
+        } else {
+            division
+        };
+        world.resource_mut::<FormationSelection>().select(selected);
+        if matches!(gesture, Gesture::Context) {
+            world.insert_resource(ActiveMapTool::None);
+        }
         app.update();
-        let target = card_entity(app.world_mut(), army).expect("Army is visible");
-        let card = app.world().get::<CardLabel>(target).unwrap();
-        assert!(matches!(card.assignment, Some(Ok(_))));
+        let target_id = army;
+        let target = card_entity(app.world_mut(), target_id).expect("Command is visible");
+        if !matches!(gesture, Gesture::Context) {
+            let card = app.world().get::<CardLabel>(target).unwrap();
+            assert!(matches!(card.assignment, Some(Ok(_))));
+        }
         let rect = app
             .world()
             .resource::<HudLayout>()
@@ -878,7 +891,7 @@ fn shelf_right_click_keyboard_and_selected_card_drop_only_open_a_proposal() {
                 .insert(bevy::ui::CalculatedClip::FullyClipped);
         }
         let clipped = matches!(gesture, Gesture::Clipped);
-        assert_eq!(card_at_point(world, point), (!clipped).then_some(army));
+        assert_eq!(card_at_point(world, point), (!clipped).then_some(target_id));
         if matches!(gesture, Gesture::Drop) {
             let source = card_entity(world, division).unwrap();
             world
@@ -913,7 +926,7 @@ fn shelf_right_click_keyboard_and_selected_card_drop_only_open_a_proposal() {
         let world = app.world();
         assert_eq!(
             world.resource::<HudLayout>().visible(HudPanel::Assignment),
-            !clipped
+            !clipped && !matches!(gesture, Gesture::Context)
         );
         assert!(
             world
@@ -922,8 +935,14 @@ fn shelf_right_click_keyboard_and_selected_card_drop_only_open_a_proposal() {
         );
         assert_eq!(
             world.resource::<FormationSelection>().selected(),
-            Some(division)
+            Some(selected)
         );
+        if matches!(gesture, Gesture::Context) {
+            assert_eq!(
+                crate::operational_ui::dossier::visible_page(world),
+                Some(crate::operational_ui::dossier::Page::Command)
+            );
+        }
         assert!(world.resource::<CommandQueue>().is_empty());
         assert_eq!(world.resource::<SimulationResource>().state(), &baseline);
     }

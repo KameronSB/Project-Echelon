@@ -367,6 +367,7 @@ pub(super) fn setup(body: &mut ChildSpawnerCommands, theme: &OperationalUiTheme)
                 (M(Clear), "Clear selection"),
                 (M(Create(HierarchyAction::CreateCorps)), "Create Corps"),
                 (M(Create(HierarchyAction::FormArmy)), "Form Army"),
+                (M(Create(HierarchyAction::FormArmyGroup)), "Form Army Group"),
                 (M(Assign), "Transfer to…"),
                 (M(CancelAssign), "Cancel assignment"),
                 (M(Inspect), "Inspect"),
@@ -645,6 +646,9 @@ pub(super) fn eligible(state: &GameState, id: FormationId, intent: HierarchyActi
     };
     match intent {
         HierarchyAction::FormArmy => state.validate_army_sources(f.faction(), &[id]).is_ok(),
+        HierarchyAction::FormArmyGroup => state
+            .validate_army_group_sources(f.faction(), &[id])
+            .is_ok(),
         HierarchyAction::CreateCorps => matches!(
             state.validate_corps_sources(f.faction(), &[id]),
             Ok(_) | Err(ech_sim::CorpsCreationRejection::TooFewFormations { .. })
@@ -795,6 +799,7 @@ pub(super) fn describe(key: Caption, ui: &PersonnelUi, state: &GameState) -> Str
             }
             let intent = match ui.manager.intent {
                 Some(HierarchyAction::CreateCorps) => "Corps · select at least two lower commands",
+                Some(HierarchyAction::FormArmyGroup) => "Army Group · select one or more Armies",
                 _ => "Army · select one or more commands",
             };
             let focus = if ui.manager.intent.is_some() {
@@ -804,7 +809,7 @@ pub(super) fn describe(key: Caption, ui: &PersonnelUi, state: &GameState) -> Str
             };
             let battalions = ui.manager.battalions;
             let hint = if !ui.marked.is_empty() && !ui.manager.expanded {
-                "\nCtrl + right-click HQ or line to assign\nV Leave Frontline · U Unassign Command"
+                "\nCtrl + right-click HQ or line to assign\nV Leave Frontline · U Make Independent"
             } else {
                 ""
             };
@@ -1153,7 +1158,14 @@ pub(crate) fn assignment_pointer(world: &mut World, card: Option<FormationId>) {
     if right {
         if let Some(target) = target {
             let ids = handoff::sources(world);
-            propose(world, &ids, target.parent);
+            if let Some(id) = target.parent
+                && ids == [id]
+                && world.resource::<MapSelection>().units().is_empty()
+            {
+                super::rapid::context(world, id);
+            } else if target.parent.is_some() || target.panel == HudPanel::Assignment {
+                propose(world, &ids, target.parent);
+            }
         }
         return;
     }
@@ -1486,6 +1498,7 @@ pub(super) fn apply(world: &mut World) {
     let has_selection = !ui.marked.is_empty();
     let corps = selection_command(world, HierarchyAction::CreateCorps);
     let army = selection_command(world, HierarchyAction::FormArmy);
+    let army_group = selection_command(world, HierarchyAction::FormArmyGroup);
     let has_corps = ui.marked.iter().any(|id| {
         world
             .resource::<SimulationResource>()
@@ -1506,6 +1519,7 @@ pub(super) fn apply(world: &mut World) {
         match intent {
             HierarchyAction::CreateCorps => corps.as_ref(),
             HierarchyAction::FormArmy => army.as_ref(),
+            HierarchyAction::FormArmyGroup => army_group.as_ref(),
         }
         .err()
         .cloned()
@@ -1516,6 +1530,8 @@ pub(super) fn apply(world: &mut World) {
         // The held-out formation can be inspected even though it cannot
         // immediately form another command under the retained operation.
         "Inspect the assigned formation to review frontline participation.".into()
+    } else if army_group.is_ok() {
+        String::new()
     } else if let Err(reason) = &army {
         format!("Form Army · {reason}")
     } else if let Err(reason) = &corps {
@@ -1616,6 +1632,7 @@ pub(super) fn apply(world: &mut World) {
             NextChange => (review_page + 1) * PAGE_SIZE < review_count,
             Create(HierarchyAction::CreateCorps) => corps.is_ok(),
             Create(HierarchyAction::FormArmy) => army.is_ok(),
+            Create(HierarchyAction::FormArmyGroup) => army_group.is_ok(),
             _ => true,
         };
     }

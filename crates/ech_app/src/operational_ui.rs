@@ -199,7 +199,7 @@ pub(crate) fn formation_is_command_candidate(record: &ech_sim::FormationRecord) 
     formation_is_corps_subordinate_candidate(record)
         || (matches!(
             record.kind(),
-            FormationKind::ArmyCorps | FormationKind::Army
+            FormationKind::ArmyCorps | FormationKind::Army | FormationKind::ArmyGroup
         ) && record.is_active()
             && record.capabilities().is_independently_commandable())
 }

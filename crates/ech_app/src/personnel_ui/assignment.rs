@@ -414,6 +414,9 @@ fn availability(
     };
     let army = manager::eligible(state, row.formation, HierarchyAction::FormArmy);
     let corps = manager::eligible(state, row.formation, HierarchyAction::CreateCorps);
+    if manager::eligible(state, row.formation, HierarchyAction::FormArmyGroup) {
+        label.push_str(" · Army Group candidate");
+    }
     label.push_str(match (army, corps) {
         (true, true) => " · Army or Corps candidate",
         (true, false) => " · Army candidate",

@@ -501,7 +501,7 @@ fn organisation_detaches_an_organic_corps_and_reviews_return() {
         .as_ref()
         .unwrap()
         .description;
-    assert!(review.title.contains("Independent Commands"));
+    assert!(review.title.contains("Make independent"));
     assert!(review.scope.contains("Immediate"));
     assert!(review.lines[0].contains(reinforcement::name(&before, army)));
     assert_eq!(world.resource::<SimulationResource>().state(), &before);
@@ -598,6 +598,144 @@ fn rapid_army_assignment_uses_one_admission_and_shortcut_respects_input_capture(
         Some(source)
     );
     assert!(before.units().eq(state.units()));
+}
+
+#[test]
+fn army_group_creation_and_explicit_rapid_independence_keep_subordinate_rosters() {
+    let (mut world, army, corps) = army_fixture(4);
+    let faction = FactionId::SideA;
+    let source = FormationId::new(140);
+    let ech_sim::CommandResult::ArmyFormation(ech_sim::ArmyFormationResult::Created {
+        army: incoming,
+        ..
+    }) = world
+        .resource_mut::<SimulationResource>()
+        .apply_player_command(&GameCommand::FormArmy {
+            issuing_faction: faction,
+            subordinate_formations: vec![source],
+        })
+        .unwrap()
+    else {
+        panic!("valid incoming Army");
+    };
+    world.resource_mut::<FormationSelection>().select(army);
+    let before = world.resource::<SimulationResource>().state().clone();
+    open_organisation(&mut world, Some(FormArmyGroup));
+    show(&mut world, HudDetails::Assignment);
+    let review = world
+        .resource::<PersonnelUi>()
+        .manager
+        .review
+        .as_ref()
+        .unwrap();
+    assert!(review.description.scope.contains("1 Army"));
+    assert_eq!(world.resource::<SimulationResource>().state(), &before);
+    admit_review(&mut world);
+    let state = world.resource::<SimulationResource>().state();
+    let group = state
+        .oob()
+        .effective_parent(army, state.clock().elapsed())
+        .unwrap()
+        .id();
+    assert_eq!(
+        state.oob().formation(group).unwrap().kind(),
+        FormationKind::ArmyGroup
+    );
+    assert_eq!(
+        state
+            .oob()
+            .effective_children(army, state.clock().elapsed())
+            .iter()
+            .map(|f| f.id())
+            .collect::<Vec<_>>(),
+        corps
+    );
+    for unit in before.units() {
+        assert_eq!(state.unit(unit.id()).unwrap().position(), unit.position());
+    }
+    let after = state.clone();
+    world.resource_mut::<FormationSelection>().select(incoming);
+    // Drive the same completed Ctrl + right press/release route used for the
+    // physical HQ counter. Published hover identifies the exact live group HQ.
+    world.init_resource::<ButtonInput<MouseButton>>();
+    world.init_resource::<rapid::Pending>();
+    let point = Vec2::new(900., 300.);
+    world
+        .query_filtered::<&mut Window, With<PrimaryWindow>>()
+        .single_mut(&mut world)
+        .unwrap()
+        .set_cursor_position(Some(point));
+    let hq = world
+        .resource::<SimulationResource>()
+        .state()
+        .oob()
+        .formation(group)
+        .unwrap()
+        .hq_unit()
+        .unwrap();
+    world.insert_resource(crate::units::micro_stacks::MicroCounterHover {
+        unit: Some(hq),
+        rect: Some(Rect::from_center_size(point, Vec2::splat(36.))),
+        ..default()
+    });
+    world
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::ControlLeft);
+    world
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Right);
+    rapid::route(&mut world);
+    assert!(world.resource::<CommandQueue>().is_empty());
+    {
+        let mut mouse = world.resource_mut::<ButtonInput<MouseButton>>();
+        mouse.clear();
+        mouse.release(MouseButton::Right);
+    }
+    rapid::route(&mut world);
+    world.resource_mut::<ButtonInput<KeyCode>>().reset_all();
+    world.resource_mut::<ButtonInput<MouseButton>>().reset_all();
+    if world.resource::<PersonnelUi>().manager.review.is_some() {
+        admit_review(&mut world);
+    } else {
+        world
+            .run_system_once(crate::clock::apply_queued_commands)
+            .unwrap();
+    }
+    let state = world.resource::<SimulationResource>().state();
+    assert_eq!(
+        state
+            .oob()
+            .effective_parent(incoming, state.clock().elapsed())
+            .unwrap()
+            .id(),
+        group
+    );
+    assert!(state.units().eq(after.units()));
+    let attached = state.clone();
+    rapid::request(&mut world, Some(group));
+    assert!(world.resource::<CommandQueue>().is_empty());
+    assert!(world.resource::<PersonnelUi>().manager.review.is_none());
+    assert_eq!(world.resource::<SimulationResource>().state(), &attached);
+    assert!(
+        CommandShortcut::choices(world.resource(), incoming)
+            .contains(&Some(CommandShortcut::Independent(group)))
+    );
+    rapid::request(&mut world, None);
+    if world.resource::<PersonnelUi>().manager.review.is_some() {
+        admit_review(&mut world);
+    } else {
+        world
+            .run_system_once(crate::clock::apply_queued_commands)
+            .unwrap();
+    }
+    let state = world.resource::<SimulationResource>().state();
+    assert!(
+        state
+            .oob()
+            .effective_parent(incoming, state.clock().elapsed())
+            .is_none()
+    );
+    assert!(state.units().eq(attached.units()));
 }
 
 #[test]

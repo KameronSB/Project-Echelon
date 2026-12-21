@@ -31,23 +31,24 @@ pub(crate) enum CommandShortcut {
     Withdraw(ech_sim::FrontLineOrderId),
     EndLine(ech_sim::FrontLineOrderId),
     Independent(FormationId),
+    Transfer(FormationId),
 }
 
 impl CommandShortcut {
-    pub(crate) fn choices(sim: &SimulationResource, id: FormationId) -> [Option<Self>; 3] {
+    pub(crate) fn choices(sim: &SimulationResource, id: FormationId) -> [Option<Self>; 4] {
         let game = sim.state();
         let Some(record) = game
             .oob()
             .formation(id)
             .filter(|f| f.is_active() && sim.can_command_faction(f.faction()))
         else {
-            return [None; 3];
+            return [None; 4];
         };
         let parent = game
             .oob()
             .effective_parent(id, game.clock().elapsed())
             .map(|p| p.id());
-        let mut actions = [parent.map(Self::Parent), None, None];
+        let mut actions = [parent.map(Self::Parent), None, None, None];
         if sim.encounter_finished()
             || sim
                 .strategic_country()
@@ -65,12 +66,16 @@ impl CommandShortcut {
             && matches!(
                 record.kind(),
                 ech_sim::FormationKind::ArmyCorps
+                    | ech_sim::FormationKind::Army
+                    | ech_sim::FormationKind::ArmyGroup
+                    | ech_sim::FormationKind::AdHocGroup
                     | ech_sim::FormationKind::Division
                     | ech_sim::FormationKind::Brigade
                     | ech_sim::FormationKind::Regiment
             )
         {
             actions[2] = parent.map(Self::Independent);
+            actions[3] = Some(Self::Transfer(id));
         }
         actions
     }
@@ -78,9 +83,10 @@ impl CommandShortcut {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Parent(_) => "Go to parent",
-            Self::Withdraw(_) => "Leave front [V]",
-            Self::EndLine(_) => "End line [V]",
-            Self::Independent(_) => "Unassign [U]",
+            Self::Withdraw(_) => "Leave frontline [V]",
+            Self::EndLine(_) => "Leave owned frontline [V]",
+            Self::Independent(_) => "Make independent [U]",
+            Self::Transfer(_) => "Transfer...",
         }
     }
 
@@ -103,13 +109,18 @@ impl CommandShortcut {
             Self::Parent(id) => inspect(world, id),
             Self::Withdraw(_) | Self::EndLine(_) => front_request(world, None),
             Self::Independent(_) => request(world, None),
+            Self::Transfer(_) => super::open_assignment_choices(world),
         }
     }
 }
 
 fn destination(world: &mut World, point: Vec2, scale: f32) -> Result<Destination, &'static str> {
     if let Some(target) = gesture::hit(world, point) {
-        return Ok(Destination::Portrait(target));
+        return if target.parent.is_some() || target.panel == HudPanel::Assignment {
+            Ok(Destination::Portrait(target))
+        } else {
+            Err("Independent opens the roster. Use U or Make independent to change command.")
+        };
     }
     // Projection already applies visibility, the current zoom level and panel clipping.
     // Never infer an HQ from the terrain under a stack or a macro summary.
@@ -143,7 +154,7 @@ fn destination(world: &mut World, point: Vec2, scale: f32) -> Result<Destination
             }
         }
         return Err(
-            "Ctrl + right-click a Corps or Army portrait, physical HQ or exposed frontline.",
+            "Ctrl + right-click a Corps, Army or Army Group portrait, physical HQ or exposed frontline.",
         );
     };
     if world
@@ -156,9 +167,24 @@ fn destination(world: &mut World, point: Vec2, scale: f32) -> Result<Destination
                 .is_some()
         })
     {
-        return Err("Counters overlap. Use the Corps or Army portrait to choose the destination.");
+        return Err("Counters overlap. Use the superior's portrait to choose the destination.");
     }
     Ok(Destination::Headquarters(unit, id))
+}
+
+pub(super) fn context(world: &mut World, id: FormationId) {
+    if blocked(world) || !world.resource::<FormationSelection>().iter().eq([id]) {
+        return;
+    }
+    if CommandShortcut::choices(world.resource::<SimulationResource>(), id)
+        .iter()
+        .all(Option::is_none)
+    {
+        return;
+    }
+    crate::command_tray::close(world);
+    inspect(world, id);
+    crate::operational_ui::dossier::show_formation_command(world, id);
 }
 
 fn blocked(world: &World) -> bool {
@@ -342,6 +368,20 @@ pub(super) fn request(world: &mut World, parent: Option<FormationId>) {
     let Some(owner) = sim.strategic_country() else {
         return;
     };
+    if parent.is_some_and(|parent| {
+        ids.iter().all(|&id| {
+            sim.state()
+                .oob()
+                .effective_parent(id, sim.state().clock().elapsed())
+                .is_some_and(|current| current.id() == parent)
+        })
+    }) {
+        manager::notify(
+            world,
+            "Already reports here. Use Make independent [U] to leave the command.",
+        );
+        return;
+    }
     let proposal = match sim.state().preview_rapid_assignment(owner, &ids, parent) {
         Ok(proposal) if sim.permits_command(&proposal.command) => proposal,
         Ok(_) => {

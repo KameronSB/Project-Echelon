@@ -198,6 +198,11 @@ pub(super) fn advance(world: &mut World, step: u8, side: FactionId) -> bool {
             capture_frame(world, "rapid-06-hq");
         }
         28 => {
+            // Reporting to the same superior is a no-op; release explicitly.
+            assert_eq!(parent(world, division), previous);
+            world.resource_mut::<Run>().chord = Some(KeyCode::KeyU);
+        }
+        29 => {
             assert_eq!(parent(world, division), None);
             let before = world.resource::<Run>().before.as_ref().unwrap();
             assert!(game(world).units().eq(before.units()));
