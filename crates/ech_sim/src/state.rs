@@ -10,11 +10,12 @@ mod enemy_handling;
 mod fallback;
 mod formation_advance;
 mod tactical;
-pub use tactical::TacticalCapability;
+pub use tactical::{TacticalAdvanceMode, TacticalCapability};
 #[cfg(test)]
 mod frontage_profile;
 mod frontline_objective;
 pub use formation_advance::FormationAdvanceReview;
+pub(crate) use formation_advance::TacticalAdvanceScope;
 mod handoff;
 pub(crate) mod intelligence;
 mod movement_reservations;
@@ -589,6 +590,8 @@ pub struct GameState {
     #[serde(skip)]
     pub(crate) force_policy: intelligence::ForcePolicyState,
     #[serde(skip)]
+    pub(crate) tactical_advance_scopes: BTreeMap<FrontLineOrderId, TacticalAdvanceScope>,
+    #[serde(skip)]
     strength: NonAuthoritative<strength::StrengthCache>,
     #[serde(skip)]
     pub(crate) frontage_missions: crate::containment::FrontageMissions,
@@ -810,6 +813,7 @@ impl GameState {
             production: Default::default(),
             opponent: None,
             force_policy: Default::default(),
+            tactical_advance_scopes: Default::default(),
             strength: Default::default(),
             frontage_missions: Default::default(),
             offensive_recovery: Default::default(),

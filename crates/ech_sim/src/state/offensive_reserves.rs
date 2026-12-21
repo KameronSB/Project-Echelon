@@ -156,6 +156,26 @@ impl GameState {
                     .filter_map(|position| position.primary)
             })
             .collect::<BTreeSet<_>>();
+        let cohesive = self.cohesive_tactical_advance(plan);
+        let mut lane_strength = BTreeMap::new();
+        if cohesive {
+            for (p, input) in execution.participants.iter().zip(&planner.units) {
+                if input.member
+                    && input.organised
+                    && !point_primaries.contains(&p.unit_id)
+                    && !execution.safety.holds.contains_key(&p.unit_id)
+                    && !matches!(
+                        p.status,
+                        crate::OffensiveParticipantStatus::Failed
+                            | crate::OffensiveParticipantStatus::Removed
+                    )
+                    && !self.has_offensive_manual_override(plan.id, p.unit_id)
+                    && let Some(&target) = p.objectives.last()
+                {
+                    *lane_strength.entry(target).or_insert(0_usize) += 1;
+                }
+            }
+        }
         let edges = self
             .committed_effective_front_line_result(plan.source)
             .and_then(crate::EffectiveFrontLineResult::edges)
@@ -197,6 +217,11 @@ impl GameState {
                         committed: execution.breakthroughs.is_committed(p.unit_id)
                             || execution.breakthroughs.is_halted(p.unit_id),
                         selectable: eligible
+                            && (!cohesive
+                                || p.objectives.last().is_none_or(|target| {
+                                    lane_strength.get(target).is_some_and(|count| *count > 1)
+                                        && input.position != Some(*target)
+                                }))
                             && !point_primaries.contains(&p.unit_id)
                             && !execution.safety.holds.contains_key(&p.unit_id)
                             && !execution
@@ -273,6 +298,35 @@ impl GameState {
             .filter(|c| c.eligible && c.committed && previous.contains(&c.unit))
             .map(|c| c.unit)
             .collect::<BTreeSet<_>>();
+        // A reserve selection may not exhaust an admitted tactical axis.
+        // Count all retained eligible members once, then debit each withheld
+        // Battalion as part of the existing deterministic selection.
+        let mut lane_by_unit = BTreeMap::new();
+        let mut lane_room = BTreeMap::new();
+        if self.cohesive_tactical_advance(plan) {
+            for (p, c) in execution.participants.iter().zip(&inputs.candidates) {
+                if c.eligible
+                    && (c.selectable || c.committed)
+                    && let Some(&cell) = p.objectives.last()
+                {
+                    lane_by_unit.insert(p.unit_id, cell);
+                    if !selected.contains(&p.unit_id) {
+                        *lane_room.entry(cell).or_insert(0_usize) += 1;
+                    }
+                }
+            }
+        }
+        let mut may_withhold = |id| {
+            lane_by_unit.get(&id).is_none_or(|cell| {
+                let count = lane_room.entry(*cell).or_default();
+                if *count <= 1 {
+                    false
+                } else {
+                    *count -= 1;
+                    true
+                }
+            })
+        };
         for c in inputs
             .candidates
             .iter()
@@ -281,7 +335,9 @@ impl GameState {
             if selected.len() >= target {
                 break;
             }
-            selected.insert(c.unit);
+            if !selected.contains(&c.unit) && may_withhold(c.unit) {
+                selected.insert(c.unit);
+            }
         }
         // Readiness is considered only when a material vacancy is filled. Tiny
         // numerical differences never displace a retained valid reserve.
@@ -299,11 +355,13 @@ impl GameState {
             })
             .collect::<Vec<_>>();
         additions.sort_unstable();
-        for (_, _, unit) in additions
-            .into_iter()
-            .take(target.saturating_sub(selected.len()))
-        {
-            selected.insert(unit);
+        for (_, _, unit) in additions {
+            if selected.len() >= target {
+                break;
+            }
+            if may_withhold(unit) {
+                selected.insert(unit);
+            }
         }
         if execution.reserves.selected != selected || execution.reserves.target != target {
             execution.reserves.selected = selected;

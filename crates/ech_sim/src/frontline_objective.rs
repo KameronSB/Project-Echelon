@@ -163,6 +163,7 @@ pub enum FrontLineObjectiveRejection {
     InvalidOffensiveHandoff,
     ConflictingOperation,
     AdmissionFailed,
+    NoCoordinatedApproach,
 }
 impl std::fmt::Display for FrontLineObjectiveRejection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -190,6 +191,7 @@ impl std::fmt::Display for FrontLineObjectiveRejection {
             InvalidOffensiveHandoff=>"The offensive handoff is stale or belongs to another source.",
             ConflictingOperation=>"A fallback, delegated operation or another objective currently owns this scope.",
             AdmissionFailed=>"The existing subordinate executor could not admit this objective.",
+            NoCoordinatedApproach=>"No suitable related approach lanes are available for this coordination mode. Choose Auto or Concentrated, adjust the target within the owned sector, or stage the formation closer.",
         })
     }
 }
@@ -216,6 +218,8 @@ impl FrontLineObjectiveRules {
     pub const TACTICAL_VERSION: u16 = 2;
     /// New tactical reviews distinguish physical progress from a safety hold.
     pub const TACTICAL_REVIEW_VERSION: u16 = 3;
+    pub const TACTICAL_CONCENTRATED_VERSION: u16 = 4;
+    pub const TACTICAL_BROAD_VERSION: u16 = 5;
     pub const LOCAL_RADIUS: u64 = 4;
     pub const MAX_HOLDERS: u16 = 4;
     pub const CAPTURE_CADENCE: u64 = 8;

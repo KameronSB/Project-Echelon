@@ -181,6 +181,9 @@ impl GameState {
         if plan.participant_scope.is_some() {
             return Err("Finish the scoped counterattack before amending participation.");
         }
+        if self.tactical_advance_owner(plan.id).is_some() {
+            return Err("Finish the scoped objective before amending its offensive participants.");
+        }
         let mut execution = plan.execution.clone();
         if join {
             let mut additions = members.clone();

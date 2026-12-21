@@ -168,7 +168,7 @@ mod tests {
         );
         let valid = encode_save(&metadata(&state), &snapshot).unwrap();
         let mut bytes = valid.clone();
-        let unsupported = crate::FORCE_POLICY_SAVE_FORMAT_VERSION + 1;
+        let unsupported = crate::TACTICAL_ADVANCE_SAVE_FORMAT_VERSION + 1;
         bytes[8..12].copy_from_slice(&unsupported.to_le_bytes());
         assert!(matches!(
             decode_save(&bytes),
@@ -558,6 +558,9 @@ impl GameState {
         self.validate_intelligence().map_err(invalid)?;
         self.validate_opponent().map_err(invalid)?;
         self.validate_force_policy(&self.oob).map_err(invalid)?;
+        self.validate_tactical_advance_scopes(&self.oob)
+            .map_err(invalid)?;
+        self.validate_tactical_advance_runtime().map_err(invalid)?;
         self.validate_persistence_bounds()?;
         self.validate_mission_formations(&self.oob)
             .map_err(invalid)?;
@@ -1407,6 +1410,8 @@ impl GameState {
                     crate::FrontLineObjectiveRules::VERSION
                         | crate::FrontLineObjectiveRules::TACTICAL_VERSION
                         | crate::FrontLineObjectiveRules::TACTICAL_REVIEW_VERSION
+                        | crate::FrontLineObjectiveRules::TACTICAL_CONCENTRATED_VERSION
+                        | crate::FrontLineObjectiveRules::TACTICAL_BROAD_VERSION
                 )
                 || !(1..=MAX_UNITS_PER_HEX as u16).contains(&objective.objective.minimum_holders)
                 || !objective.released.is_subset(&objective.participants)
@@ -1597,6 +1602,7 @@ impl GameState {
             production: self.production.clone(),
             opponent: self.opponent.clone(),
             force_policy: self.force_policy.clone(),
+            tactical_advance_scopes: self.tactical_advance_scopes.clone(),
             strength: Default::default(),
             frontage_missions: self.frontage_missions.clone(),
             offensive_recovery: self.offensive_recovery.clone(),

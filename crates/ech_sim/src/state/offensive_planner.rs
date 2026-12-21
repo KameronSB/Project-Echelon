@@ -30,6 +30,8 @@ struct LocalAttack {
 struct LocalForces {
     positions: BTreeMap<MicroHexCoord, Vec<usize>>,
     tactical: bool,
+    cohesive: bool,
+    held_targets: BTreeSet<MicroHexCoord>,
 }
 
 impl LocalForces {
@@ -260,7 +262,10 @@ impl GameState {
     ) -> OffensivePlannerInputs {
         let members = self
             .oob
-            .effective_descendant_unit_ids(plan.owner, self.clock.elapsed())
+            .effective_descendant_unit_ids(
+                self.tactical_advance_owner(plan.id).unwrap_or(plan.owner),
+                self.clock.elapsed(),
+            )
             .into_iter()
             .collect::<BTreeSet<_>>();
         let cells = lanes
@@ -450,6 +455,12 @@ impl GameState {
         inputs: &OffensivePlannerInputs,
     ) {
         let rules = execution.posture.rules();
+        let cohesive = self.cohesive_tactical_advance(plan);
+        let held_targets = if cohesive {
+            self.tactical_held_targets(plan)
+        } else {
+            BTreeSet::new()
+        };
         // Preserve contact failure before defeated participants are permanently
         // removed and their local role/target diagnostics are cleared.
         execution.failed_contacts.extend(
@@ -499,6 +510,26 @@ impl GameState {
                 safety.insert(p.unit_id);
                 p.decision.role = Role::Reserve;
                 p.decision.reason = Reason::OperationalReserve;
+            }
+        }
+        if cohesive {
+            for p in &mut execution.participants {
+                if p.objectives.last().is_some_and(|target| {
+                    held_targets.contains(target)
+                        && self
+                            .unit(p.unit_id)
+                            .is_some_and(|u| u.position() == *target)
+                }) && !self.offensive_hard_commitment(plan, p.unit_id)
+                    && !matches!(
+                        p.status,
+                        Status::Failed | Status::Removed | Status::ManualOverride
+                    )
+                {
+                    safety.insert(p.unit_id);
+                    p.status = Status::Satisfied;
+                    p.decision.role = Role::Hold;
+                    p.decision.reason = Reason::ObjectiveSatisfied;
+                }
             }
         }
         self.refresh_operational_reserves(plan, execution, inputs);
@@ -596,7 +627,12 @@ impl GameState {
                     .iter()
                     .copied()
                     .find(|cell| {
-                        self.control_at(*cell) != Some(TerritorialControl::Controlled(plan.faction))
+                        if cohesive {
+                            !held_targets.contains(cell)
+                        } else {
+                            self.control_at(*cell)
+                                != Some(TerritorialControl::Controlled(plan.faction))
+                        }
                     })
                     .into_iter()
                     .collect()
@@ -763,6 +799,8 @@ impl GameState {
         let mut forces = LocalForces {
             positions: BTreeMap::new(),
             tactical,
+            cohesive,
+            held_targets,
         };
         let contacts = steps
             .iter()
@@ -879,7 +917,18 @@ impl GameState {
             // supply), watched terrain, contact friction and crossing costs.
             for p in &execution.participants {
                 if p.status == Status::Advancing {
-                    advancing.insert(p.responsibility);
+                    advancing.insert((
+                        if cohesive {
+                            plan.owner
+                        } else {
+                            p.responsibility
+                        },
+                        if cohesive {
+                            p.objectives.last().copied()
+                        } else {
+                            None
+                        },
+                    ));
                 }
                 // Include still-moving staging and safety orders, even before
                 // a lead is chosen. Other formations remain under ordinary
@@ -928,8 +977,20 @@ impl GameState {
             let leads = steps
                 .iter()
                 .filter_map(|s| {
-                    led.insert(execution.participants[s.participant].responsibility)
-                        .then_some(s.participant)
+                    let p = &execution.participants[s.participant];
+                    led.insert((
+                        if cohesive {
+                            plan.owner
+                        } else {
+                            p.responsibility
+                        },
+                        if cohesive {
+                            p.objectives.last().copied()
+                        } else {
+                            None
+                        },
+                    ))
+                    .then_some(s.participant)
                 })
                 .collect::<BTreeSet<_>>();
             steps.sort_by_key(|s| !leads.contains(&s.participant));
@@ -964,7 +1025,13 @@ impl GameState {
             let rejoining = execution.local_tasks.rejoin_cells.contains_key(&p.unit_id)
                 && self.coverage_friendly_cell(plan.faction, step.target);
             if !rejoining
-                && !self.offensive_exposure_allowed(plan.faction, p, step.target, execution.posture)
+                && (!self.offensive_exposure_allowed(
+                    plan.faction,
+                    p,
+                    step.target,
+                    execution.posture,
+                ) || (cohesive
+                    && !self.tactical_step_supported(plan, p, step.target, &forces.held_targets)))
             {
                 p.decision.reason = Reason::ExposedAdvance;
                 continue;
@@ -1015,7 +1082,18 @@ impl GameState {
                 p.decision.role = if tactical {
                     let load = inbound.entry(step.target).or_default();
                     *load = load.saturating_add(cost);
-                    if advancing.insert(p.responsibility) {
+                    if advancing.insert((
+                        if cohesive {
+                            plan.owner
+                        } else {
+                            p.responsibility
+                        },
+                        if cohesive {
+                            p.objectives.last().copied()
+                        } else {
+                            None
+                        },
+                    )) {
                         Role::Attack
                     } else {
                         Role::Support
@@ -1161,7 +1239,8 @@ impl GameState {
                 p.source_anchor.distance_to(primary.source_anchor) <= 2
                     && p.lane.iter().any(|cell| cell.distance_to(step.target) <= 1)
                     && (p.lane.contains(&step.target)
-                        || self.recovery_corridor(plan.id, p.unit_id).is_none())
+                        || (!forces.cohesive
+                            && self.recovery_corridor(plan.id, p.unit_id).is_none()))
                     && self.attack_eligibility(p.unit_id, step.target).is_ok()
             })
             .collect::<Vec<_>>();
@@ -1190,7 +1269,9 @@ impl GameState {
             primary,
             step.target,
             execution.posture,
-        ) {
+        ) || (forces.cohesive
+            && !self.tactical_step_supported(plan, primary, step.target, &forces.held_targets))
+        {
             Reason::ExposedAdvance
         } else if budget == 0 {
             Reason::FrontageHold
