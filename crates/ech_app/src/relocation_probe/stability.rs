@@ -33,8 +33,14 @@ enum Step {
     CheckFullArmyMarch,
     CheckFirstArmy,
     AssignArmy,
+    AssignGroup,
+    Independent,
+    CheckGroup(bool),
+    CheckLive,
     CheckArmyAssignment,
     HostileObjective,
+    DepthTarget(Cell),
+    VerifyCapture(FormationId),
     InspectDivision,
     ScrollTactics,
     CheckObjective,
@@ -76,6 +82,10 @@ enum Step {
     Arrive,
     Draw,
     Stroke,
+    Connected,
+    Undo,
+    Fast,
+    SameFrame,
     Commit,
     WaitFront(usize),
     CheckPair(FormationId, FormationId),
@@ -113,6 +123,123 @@ pub(super) fn install(app: &mut App, directory: PathBuf, route: &str) {
     ];
     let travel = [Speed, Pause, Arrive, Pause, Snapshot("04-hold")];
     match route {
+        "live-a" | "live-b" | "border-a" | "border-b" => {
+            use crate::hierarchy_input::HierarchyAction::{CreateCorps, FormArmy, FormArmyGroup};
+            let b = route.ends_with("-b");
+            let id = |n| FormationId::new(if b { n + 100 } else { n });
+            let live = route.starts_with("live");
+            steps.extend([OpenTray, Tray(id(110), false), Tray(id(130), true)]);
+            if live {
+                let target = if b { Cell::new(9, -3) } else { SECOND_ASSEMBLY };
+                steps.extend([
+                    CloseReports,
+                    Move(target),
+                    CheckMarch(2),
+                    OpenTray,
+                    Snapshot("01-marching"),
+                ]);
+            }
+            steps.extend([
+                Create(CreateCorps),
+                Snapshot("02-review"),
+                Button("Confirm"),
+                CloseReports,
+                OpenTray,
+                TrayCorps(0, false),
+            ]);
+            if live {
+                steps.extend([
+                    Create(FormArmy),
+                    Button("Confirm"),
+                    CloseReports,
+                    OpenTray,
+                    TrayArmy,
+                    Create(FormArmyGroup),
+                    Snapshot("03-group-review"),
+                    Button("Confirm"),
+                    CloseReports,
+                    CheckLive,
+                    CheckGroup(true),
+                    Root(FormationKind::Army),
+                    Independent,
+                    Snapshot("04-independent"),
+                    Button("Confirm"),
+                    CheckGroup(false),
+                    CloseAssignment,
+                    CloseReports,
+                    OpenTray,
+                    TrayArmy,
+                    CloseReports,
+                    AssignGroup,
+                    Snapshot("05-transfer"),
+                    Button("Confirm"),
+                    CheckGroup(true),
+                    CheckLive,
+                    Speed,
+                    Pause,
+                    Arrive,
+                    Pause,
+                    Snapshot("06-held"),
+                ]);
+            } else {
+                steps.extend([
+                    CloseReports,
+                    Draw,
+                    Connected,
+                    Snapshot("03-connected"),
+                    Undo,
+                    SameFrame,
+                    Undo,
+                    Fast,
+                    Snapshot("04-partial"),
+                    Commit,
+                    Speed,
+                    Pause,
+                    WaitDefensiveCorps,
+                    Pause,
+                    Snapshot("05-deployed"),
+                    Withdraw,
+                    Snapshot("06-release"),
+                    Button("Confirm"),
+                    VerifyWithdrawal,
+                ]);
+            }
+        }
+        "depth-a" | "depth-b" | "progress-a" | "resistance-a" | "resistance-b" => {
+            let b = route.ends_with("-b");
+            let resisted = route.starts_with("resistance");
+            let id = FormationId::new(if b { 200 } else { 100 } + if resisted { 10 } else { 12 });
+            let order = if resisted {
+                HostileObjective
+            } else if route == "progress-a" {
+                DepthTarget(Cell::new(3, 5))
+            } else {
+                DepthTarget(Cell::new(if b { -2 } else { 3 }, 0))
+            };
+            steps.extend([
+                OpenTray,
+                Tray(id, false),
+                CloseReports,
+                order,
+                Snapshot("01-admission"),
+            ]);
+            if resisted {
+                steps.extend([
+                    ContactSpeed,
+                    Pause,
+                    WaitContact,
+                    PauseContact,
+                    Snapshot("02-combat"),
+                ]);
+            }
+            steps.extend([
+                Speed,
+                Pause,
+                VerifyCapture(id),
+                PauseContact,
+                Snapshot("03-outcome"),
+            ]);
+        }
         "tactical-division" => steps.extend([
             OpenTray,
             Tray(FIRST, false),
@@ -517,12 +644,17 @@ fn prepare_view(world: &mut World) {
     }
     if matches!(
         step,
-        Step::Assign | Step::AssignArmy | Step::Draw | Step::Pending | Step::ConfirmArmy
+        Step::Assign
+            | Step::AssignArmy
+            | Step::Draw
+            | Step::Pending
+            | Step::ConfirmArmy
+            | Step::CheckMarch(2)
     ) {
         let before = state(world).clone();
         world.resource_mut::<Run>().before = Some(before);
     }
-    if matches!(step, Step::HostileObjective) {
+    if matches!(step, Step::HostileObjective | Step::DepthTarget(_)) {
         let faction = world
             .resource::<SimulationResource>()
             .player_faction()
@@ -534,7 +666,10 @@ fn prepare_view(world: &mut World) {
         } else {
             1004
         };
-        let cell = state(world).unit(UnitId::new(opponent)).unwrap().position();
+        let cell = match step {
+            Step::DepthTarget(target) => target,
+            _ => state(world).unit(UnitId::new(opponent)).unwrap().position(),
+        };
         assert_eq!(
             state(world).control_at(cell),
             Some(TerritorialControl::Controlled(faction.opposite()))
@@ -552,7 +687,9 @@ fn prepare_view(world: &mut World) {
             .unwrap()
             .position(),
         Step::Move(c) => c,
-        Step::HostileObjective => world.resource::<Run>().objective.unwrap().0,
+        Step::HostileObjective | Step::DepthTarget(_) => {
+            world.resource::<Run>().objective.unwrap().0
+        }
         Step::OpenOverrideStack => state(world)
             .unit(world.resource::<Run>().intervention.unwrap().0)
             .unwrap()
@@ -647,13 +784,16 @@ fn locate(world: &mut World, step: Step) -> Vec2 {
         Step::AssignArmy => {
             crate::command_cards::card_entity(world, command(world, FormationKind::Army))
         }
+        Step::AssignGroup => {
+            crate::command_cards::card_entity(world, command(world, FormationKind::ArmyGroup))
+        }
         Step::SelectOverride => {
             let unit = world.resource::<Run>().intervention.unwrap().0;
             return access_point(world, AccessAction::Unit(unit))
                 .or_else(|| unit_point(world, unit))
                 .expect("visible physical Battalion for override");
         }
-        Step::HostileObjective => {
+        Step::HostileObjective | Step::DepthTarget(_) => {
             let target = world.resource::<Run>().objective.unwrap().0;
             return map_point(world, target).unwrap();
         }
@@ -718,7 +858,19 @@ fn inject(world: &mut World) {
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::KeyV);
     }
-    let release = if matches!(step, Step::Stroke) {
+    if press && matches!(step, Step::Independent) {
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyU);
+    }
+    if press && matches!(step, Step::Undo) {
+        let mut keys = world.resource_mut::<ButtonInput<KeyCode>>();
+        keys.press(KeyCode::ControlLeft);
+        keys.press(KeyCode::KeyZ);
+    }
+    let release = if matches!(step, Step::SameFrame) {
+        press
+    } else if matches!(step, Step::Stroke) {
         phase == 16
     } else {
         phase == press_phase + 1 || double && phase == 11
@@ -764,6 +916,38 @@ fn inject(world: &mut World) {
         }
         Step::CloseReports if crate::command_tray::probe_open(world).is_none() => None,
         Step::OpenTray if crate::command_tray::probe_open(world) == Some(None) => None,
+        Step::Connected if press || release => Some(boundary(world, 0, 0)),
+        Step::SameFrame if press => {
+            use bevy::{
+                input::{ButtonState, mouse::MouseButtonInput},
+                window::{CursorMoved, PrimaryWindow, WindowEvent},
+            };
+            let window = world
+                .query_filtered::<Entity, With<PrimaryWindow>>()
+                .single(world)
+                .unwrap();
+            let scale = world.resource::<UiScale>().0;
+            let start = boundary(world, -4, -1);
+            let end = boundary(world, 3, 0);
+            for (point, state) in [(start, ButtonState::Pressed), (end, ButtonState::Released)] {
+                world.write_message(WindowEvent::CursorMoved(CursorMoved {
+                    window,
+                    position: point * scale,
+                    delta: None,
+                }));
+                world.write_message(WindowEvent::MouseButtonInput(MouseButtonInput {
+                    window,
+                    button: MouseButton::Left,
+                    state,
+                }));
+            }
+            Some(end)
+        }
+        Step::Fast if press || release => Some(if press {
+            boundary(world, -4, -1) + Vec2::new(-4., 2.)
+        } else {
+            boundary(world, 3, 0) + Vec2::new(4., -2.)
+        }),
         Step::Stroke if (8..=16).contains(&phase) => {
             if press {
                 let ends = (boundary(world, -4, -1), boundary(world, 3, 0));
@@ -786,7 +970,9 @@ fn inject(world: &mut World) {
         | Step::Root(_)
         | Step::Assign
         | Step::AssignArmy
+        | Step::AssignGroup
         | Step::HostileObjective
+        | Step::DepthTarget(_)
         | Step::SelectOverride
         | Step::MoveTool
         | Step::OverrideMove
@@ -834,6 +1020,8 @@ fn inject(world: &mut World) {
                 | Step::Oob(_, true)
                 | Step::Assign
                 | Step::AssignArmy
+                | Step::AssignGroup
+                | Step::Connected
         ) && !world.resource::<Run>().paging
         {
             world
@@ -845,7 +1033,9 @@ fn inject(world: &mut World) {
             Step::Move(_)
                 | Step::Assign
                 | Step::AssignArmy
+                | Step::AssignGroup
                 | Step::HostileObjective
+                | Step::DepthTarget(_)
                 | Step::OverrideMove
         ) {
             MouseButton::Right
@@ -957,6 +1147,55 @@ fn verify(world: &mut World) {
                 assert_eq!(game.relocation_owner(p.unit_id), Some(plan.id));
             }
         }
+    } else if let Step::VerifyCapture(owner) = step {
+        let (target, started) = run.objective.unwrap();
+        let source = game
+            .front_line_order_for_formation(owner)
+            .expect("objective source");
+        let objective = game
+            .objective_for_source(source.id())
+            .expect("retained objective");
+        assert_eq!(objective.objective.target, target);
+        if tick < started.value() + 480
+            && objective.status != ech_sim::FrontLineObjectiveStatus::Secured
+        {
+            return;
+        }
+        let occupied = game
+            .occupants_at(target)
+            .iter()
+            .any(|unit| objective.participants.contains(unit));
+        eprintln!(
+            "Physical point {owner} {target:?} t{tick} status={:?} control={:?} occupied={occupied}",
+            objective.status,
+            game.control_at(target)
+        );
+        assert!(
+            objective
+                .participants
+                .iter()
+                .any(|&id| game.unit(id).unwrap().position()
+                    != run.before.as_ref().unwrap().unit(id).unwrap().position())
+        );
+        if target == Cell::new(3, 0) && owner == FormationId::new(112) {
+            assert!(matches!(
+                objective.status,
+                ech_sim::FrontLineObjectiveStatus::Waiting(_)
+            ));
+            assert!(!occupied);
+            assert_eq!(
+                game.control_at(target),
+                Some(TerritorialControl::Controlled(objective.faction.opposite()))
+            );
+        } else {
+            assert_eq!(
+                game.control_at(target),
+                Some(TerritorialControl::Controlled(objective.faction))
+            );
+            assert!(occupied);
+            assert_eq!(objective.status, ech_sim::FrontLineObjectiveStatus::Secured);
+        }
+        game.validate_combat_indexes().unwrap();
     } else if matches!(step, Step::WaitContact) {
         let (_, started) = run.objective.unwrap();
         assert!(
@@ -966,7 +1205,14 @@ fn verify(world: &mut World) {
         let owner = commands(world, FormationKind::Army)
             .first()
             .copied()
-            .unwrap_or(FIRST);
+            .unwrap_or_else(|| {
+                if world.resource::<SimulationResource>().player_faction() == Some(FactionId::SideB)
+                {
+                    FormationId::new(210)
+                } else {
+                    FIRST
+                }
+            });
         if !first_contact(game, owner) {
             return;
         }
@@ -1105,6 +1351,51 @@ fn verify(world: &mut World) {
             assert_eq!(selected, [a, b]);
             assert!(world.resource::<MapSelection>().units().is_empty());
             assert!(world.resource::<CommandQueue>().is_empty());
+        }
+        Step::Connected | Step::Fast | Step::SameFrame | Step::Undo => {
+            let tool = world.resource::<crate::frontline::FrontLineToolState>();
+            let edges = tool.probe_edges().len();
+            eprintln!("Preview edges={edges} ready={}", tool.proposal_ready());
+            match step {
+                Step::Connected => assert!(tool.proposal_ready() && edges > 16),
+                Step::Fast | Step::SameFrame => assert!(tool.proposal_ready() && edges == 16),
+                _ => assert_eq!(edges, 0),
+            }
+        }
+        Step::CheckLive => {
+            let before = run.before.as_ref().unwrap();
+            assert_eq!(live_plans(game).count(), 2);
+            assert!(game.relocation_plans().eq(before.relocation_plans()));
+            for unit in live_plans(before).flat_map(|p| &p.participants) {
+                let id = unit.unit_id;
+                assert_eq!(game.relocation_owner(id), before.relocation_owner(id));
+                assert_eq!(game.order(id), before.order(id));
+                assert_eq!(
+                    game.unit(id).unwrap().position(),
+                    before.unit(id).unwrap().position()
+                );
+            }
+        }
+        Step::CheckGroup(attached) => {
+            let group = command(world, FormationKind::ArmyGroup);
+            let army = command(world, FormationKind::Army);
+            assert!(game.unit(hq(world, group)).is_some());
+            assert_eq!(
+                game.oob()
+                    .effective_parent(army, game.clock().elapsed())
+                    .is_some_and(|p| p.id() == group),
+                attached
+            );
+            assert_eq!(
+                game.effective_operational_manoeuvre_battalion_ids(army)
+                    .len(),
+                18
+            );
+            assert_eq!(
+                game.effective_operational_manoeuvre_battalion_ids(group)
+                    .len(),
+                if attached { 18 } else { 0 }
+            );
         }
         Step::CheckMarch(n) => {
             let roots = live_plans(game)
@@ -1415,9 +1706,16 @@ fn verify(world: &mut World) {
         }
         Step::VerifyWithdrawal => {
             let corps = command(world, FormationKind::ArmyCorps);
+            let division = if world.resource::<SimulationResource>().player_faction()
+                == Some(FactionId::SideB)
+            {
+                FormationId::new(210)
+            } else {
+                FIRST
+            };
             assert_eq!(
                 game.oob()
-                    .effective_parent(FIRST, game.clock().elapsed())
+                    .effective_parent(division, game.clock().elapsed())
                     .unwrap()
                     .id(),
                 corps

@@ -32,6 +32,7 @@ struct Options {
     shared_choke: bool,
     replacement: Option<Replacement>,
     mass_transfers: bool,
+    active_transfers: bool,
     trace: bool,
 }
 
@@ -56,6 +57,7 @@ impl Options {
             shared_choke: false,
             replacement: None,
             mass_transfers: false,
+            active_transfers: false,
             trace: false,
         };
         for argument in std::env::args().skip(1) {
@@ -91,6 +93,9 @@ impl Options {
                 options.replacement = Some(Replacement::Direct);
             } else if argument == "--mass-transfers" {
                 options.mass_transfers = true;
+            } else if argument == "--active-transfers" {
+                options.mass_transfers = true;
+                options.active_transfers = true;
             } else if argument == "--player" {
                 options.player = true;
             } else if argument == "--exact" {
@@ -126,7 +131,7 @@ impl Options {
             options.divisions.len() != 1
                 || total < options.divisions[0]
                 || options.shared_choke
-                || options.mass_transfers
+                || (options.mass_transfers && !options.active_transfers)
         }) {
             return Err("choose one active division count no larger than the total for mixed lane workloads".into());
         }
@@ -184,11 +189,11 @@ fn run() -> Result<(), String> {
     }
     let report = json!({
         "profile":if cfg!(debug_assertions) { "debug" } else { "release" },
-        "route_mode":if options.mass_transfers { "mass transfers" } else if options.exact { "exact relocation" } else if options.player { "player march" } else { "shared march" },
+        "route_mode":if options.active_transfers { "active mass transfers" } else if options.mass_transfers { "mass transfers" } else if options.exact { "exact relocation" } else if options.player { "player march" } else { "shared march" },
         "ticks":options.ticks, "timed_repeats":options.repeats, "unmeasured_warmups":1,
         "scopes":"explicit production preview, faction admission, and advance_one_tick measured separately; scenario setup, evidence collection, rendering and save handling excluded",
         "memory_scope":"canonical state and codec lengths are exact; sample process resident peak externally",
-        "fixture":if options.mass_transfers { "idle Divisions with real HQs and staffing grouped into batches of up to 32 per faction and transferred to physical Corps headquarters" } else if options.shared_choke { "paired same-faction Divisions traverse the same two-cell mountain passage, then assemble at separate anchors" } else { "fixed 24-hex march through alternating obstruction and rough-terrain lanes; two factions at scales above one, with nine Battalions and one actual HQ per Division" },
+        "fixture":if options.active_transfers { "marching Divisions with real HQs and staffing grouped into batches of up to 32 per faction and transferred to physical Corps headquarters, then returned to independence and marched to physical arrival" } else if options.mass_transfers { "idle Divisions with real HQs and staffing grouped into batches of up to 32 per faction and transferred to physical Corps headquarters" } else if options.shared_choke { "paired same-faction Divisions traverse the same two-cell mountain passage, then assemble at separate anchors" } else { "fixed 24-hex march through alternating obstruction and rough-terrain lanes; two factions at scales above one, with nine Battalions and one actual HQ per Division" },
         "mixed_load_scope":options.total_divisions.map(|_| "active marching Divisions on standard lanes; background idle Divisions in compact, separate territory, with unchanged physical position checked at each restart tick"),
         "replacement":options.replacement.map(|mode| match mode { Replacement::Direct => "transactional", Replacement::Legacy => "cancel then replace" }),
         "cases":cases
@@ -216,10 +221,21 @@ fn measure_transfers(
     requests: &[RelocationRequest],
     options: &Options,
 ) -> Result<Value, String> {
-    let warm = transfer_trial(initial.clone(), requests)?;
+    let mut initial = initial;
+    let plans = if options.active_transfers {
+        let planning = issue(&mut initial, requests, options)?;
+        initial.advance_one_tick();
+        if initial.active_movement_order_ids().next().is_none() {
+            return Err("active transfer fixture has no moving members".into());
+        }
+        planning.ids
+    } else {
+        Vec::new()
+    };
+    let warm = transfer_trial(initial.clone(), requests, &plans, options.ticks)?;
     let mut timings = Vec::new();
     for _ in 0..options.repeats {
-        let trial = transfer_trial(initial.clone(), requests)?;
+        let trial = transfer_trial(initial.clone(), requests, &plans, options.ticks)?;
         if trial.state != warm.state || trial.outcome != warm.outcome {
             return Err("mass transfer repetition changed authority or work".into());
         }
@@ -236,6 +252,7 @@ fn measure_transfers(
         "members":initial.units().len(),
         "map_cells":initial.map().len(),
         "map_fingerprint":map_fingerprint(initial.map()),
+        "initial_authority_digest":FrozenSimulation::capture(&initial).map_err(message)?.canonical_digest().map_err(message)?,
         "outcome":warm.outcome,
         "timing":timings,
         "final_authority_digest":complete_digest,
@@ -243,9 +260,15 @@ fn measure_transfers(
     }))
 }
 
-fn transfer_trial(mut state: GameState, requests: &[RelocationRequest]) -> Result<Trial, String> {
+fn transfer_trial(
+    mut state: GameState,
+    requests: &[RelocationRequest],
+    plans: &[RelocationPlanId],
+    ticks: u64,
+) -> Result<Trial, String> {
     use ech_sim::{HandoffAction, HandoffResult};
     let original_units = state.units().cloned().collect::<Vec<_>>();
+    let before = state.clone();
     let original_structure = state.oob().definition().formations.clone();
     let initial_oob = state.oob_structure_revision();
     let initial_membership = state.operational_membership_revision();
@@ -253,6 +276,7 @@ fn transfer_trial(mut state: GameState, requests: &[RelocationRequest]) -> Resul
     let mut admission_ns = Vec::new();
     let mut completed = 0;
     let mut commands = 0;
+    let transfer_work_before = state.work_diagnostics();
     for faction in [FactionId::SideA, FactionId::SideB] {
         let ids = requests
             .iter()
@@ -304,9 +328,15 @@ fn transfer_trial(mut state: GameState, requests: &[RelocationRequest]) -> Resul
     if state.units().cloned().collect::<Vec<_>>() != original_units
         || state.oob().definition().formations != original_structure
         || state.pending_handoffs().next().is_some()
-        || state.active_movement_order_ids().next().is_some()
+        || original_units.iter().any(|unit| {
+            let id = unit.id();
+            state.order(id) != before.order(id)
+                || state.destination_intent(id) != before.destination_intent(id)
+                || state.relocation_owner(id) != before.relocation_owner(id)
+                || state.engagement_for_unit(id) != before.engagement_for_unit(id)
+        })
     {
-        return Err("idle transfer modified physical roster, administration or execution".into());
+        return Err("transfer modified physical roster, administration or execution".into());
     }
     state
         .validate_movement_order_index()
@@ -314,6 +344,70 @@ fn transfer_trial(mut state: GameState, requests: &[RelocationRequest]) -> Resul
     state
         .validate_combat_indexes()
         .map_err(|error| format!("{error:?}"))?;
+    let transfer_work = state.work_diagnostics().since(transfer_work_before);
+    let transfers_digest = FrozenSimulation::capture(&state)
+        .map_err(message)?
+        .canonical_digest()
+        .map_err(message)?;
+    let mut tick_ns = Vec::new();
+    let mut trace = Vec::new();
+    let mut arrived = 0;
+    let tick_work_before = state.work_diagnostics();
+    if !plans.is_empty() {
+        for id in plans {
+            if state.relocation_plan(*id) != before.relocation_plan(*id) {
+                return Err(format!("transfer changed active relocation {id:?}"));
+            }
+        }
+        for tick in 1..=ticks {
+            let started = Instant::now();
+            state.advance_one_tick();
+            tick_ns.push(started.elapsed().as_nanos());
+            if tick % 40 == 0 || tick == ticks {
+                state
+                    .validate_movement_order_index()
+                    .map_err(|e| format!("{e:?}"))?;
+                state
+                    .validate_destination_intent_index()
+                    .map_err(|e| format!("{e:?}"))?;
+                state
+                    .validate_combat_indexes()
+                    .map_err(|e| format!("{e:?}"))?;
+                trace.push((
+                    tick,
+                    FrozenSimulation::capture(&state)
+                        .map_err(message)?
+                        .canonical_digest()
+                        .map_err(message)?,
+                ));
+            }
+        }
+        for &id in plans {
+            let plan = state
+                .relocation_plan(id)
+                .ok_or("active transfer lost relocation")?;
+            if plan.status != RelocationStatus::Completed {
+                return Err(format!(
+                    "transferred march {id:?} failed to arrive: {:?}",
+                    plan.status
+                ));
+            }
+            for assignment in &plan.preview.participants {
+                if state
+                    .unit(assignment.unit_id)
+                    .is_none_or(|unit| unit.position() != assignment.destination)
+                    || state.relocation_owner(assignment.unit_id) != Some(id)
+                {
+                    return Err(format!(
+                        "transferred member {:?} failed physical arrival",
+                        assignment.unit_id
+                    ));
+                }
+                arrived += 1;
+            }
+        }
+    }
+    let tick_work = state.work_diagnostics().since(tick_work_before);
     let outcome = json!({
         "transferred_roots":completed,
         "completed_commands":commands,
@@ -321,10 +415,25 @@ fn transfer_trial(mut state: GameState, requests: &[RelocationRequest]) -> Resul
         "membership_revision_delta":state.operational_membership_revision()-initial_membership,
         "pending_handoffs":state.pending_handoffs().count(),
         "ending_movement_backlog":state.active_movement_order_ids().count(),
+        "transfer_digest":transfers_digest,
+        "active_plans":plans.len(), "arrived_members":arrived,
+        "trace":trace,
+        "work": {
+            "transfer_route_searches": transfer_work.movement_searches,
+            "transfer_route_nodes": transfer_work.movement_nodes_visited,
+            "transfer_summary_units": transfer_work.command_summary_units,
+            "transfer_frontline_reconciliations": transfer_work.front_line_reconciliations,
+            "tick_route_searches": tick_work.movement_searches,
+            "tick_route_nodes": tick_work.movement_nodes_visited,
+            "tick_summary_units": tick_work.command_summary_units,
+            "tick_hq_reservation_visits": tick_work.headquarters_reservation_visits
+        }
     });
     let timing = json!({
-        "preview_ns":statistics(preview_ns),
-        "admission_ns":statistics(admission_ns),
+        "preview_ns":statistics(preview_ns.clone()),
+        "admission_ns":statistics(admission_ns.clone()),
+        "tick_ns":statistics(tick_ns.clone()),
+        "raw_preview_ns":preview_ns, "raw_admission_ns":admission_ns, "raw_tick_ns":tick_ns,
     });
     Ok(Trial {
         state,
@@ -402,7 +511,7 @@ fn fixture(
         }
         if mass_transfers && slot == 0 {
             let corps = transfer_corps(faction);
-            let corps_hq = UnitId::new(divisions * MEMBERS_PER_DIVISION + group + 1);
+            let corps_hq = UnitId::new(total_divisions * MEMBERS_PER_DIVISION + group + 1);
             formations.push(
                 FormationRecord::new(
                     corps,

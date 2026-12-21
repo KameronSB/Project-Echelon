@@ -6,7 +6,7 @@ param(
     [Parameter(Mandatory)] [string] $OutputDirectory,
     [Parameter(Mandatory)] [string] $MapDirectory,
     [string] $StageExecutable,
-    [ValidateSet('all','fronts','march','congestion','intelligence','tactical')] [string] $RunSet = 'all',
+    [ValidateSet('all','fronts','march','congestion','intelligence','tactical','transfers')] [string] $RunSet = 'all',
     [int] $Repeats = 3,
     [int[]] $Sizes = @(1000,5000,10000,20000)
 )
@@ -58,6 +58,13 @@ function Invoke-SimWorker {
 }
 try {
     $env:ECH_V3_ASSET_DIR = $assets
+    if ($RunSet -eq 'transfers') {
+        foreach ($size in $Sizes) {
+            $count = [Math]::Min(200, $size / 50)
+            $label = "transfers-$size"
+            Invoke-SimWorker $label (Join-Path $examples 'formation_movement_benchmark.exe') @("--divisions=$count", "--total-divisions=$($size / 10)", '--active-transfers', '--trace', '--ticks=280', "--repeats=$Repeats", ('--output="{0}"' -f (Join-Path $output "$label.json")))
+        }
+    }
     if ($RunSet -eq 'tactical') {
         foreach ($size in $Sizes) {
             $name = "tactical-$size"
